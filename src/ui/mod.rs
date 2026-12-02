@@ -376,7 +376,7 @@ pub use shortcuts::{Chord, Scope, ShortcutError};
 pub use text_edit::Clipboard;
 pub use theme::{StateColors, Theme, WidgetStyle};
 pub use theme_text::ThemeError;
-pub use views::{RowSource, SelectionMode, ViewRow};
+pub use views::{starts_with_folded, RowSource, SelectionMode, ViewRow};
 
 use crate::surface::{Color, Rect, Surface};
 use crate::text::Font;
@@ -718,6 +718,15 @@ pub enum UiEventKind {
     ThumbnailWanted {
         /// The item's key.
         key: u64,
+    },
+    /// The user dragged a movable row ([`ViewRow::movable`]) to another place among its siblings (0.34 4b2a): move
+    /// it in the source's data so that it is the parent's row `index` (counted with it taken out), then call
+    /// [`Ui::view_invalidate`]. The view changes nothing itself.
+    RowMoved {
+        /// The row's key.
+        key: u64,
+        /// Its new index among its siblings.
+        index: u32,
     },
 }
 
@@ -1706,6 +1715,9 @@ impl Ui {
                 self.capture = None;
             }
             self.finish_dock_drag(d, x, y);
+            if let panels::Drag::View { view } = d {
+                self.view_drag_end(view);
+            }
             self.layout();
             self.update_hover(x, y);
             self.draw_dirty = true;

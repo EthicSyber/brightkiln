@@ -2197,6 +2197,15 @@ parent, 0 at the top level); `key` and `find` are optional shortcuts, and `relea
 when the Ui lets go of the source. `bk_ui_set_view_source(ui, view, &source)` copies the struct (null: no rows);
 `bk_ui_view_invalidate` makes the view ask again after your data changed.
 
+Text typed while a view has focus (`bk_ui_type_text`) finds a row: the cursor goes to the first row from it whose
+first cell begins with the text, case ignored, and the same letter again steps on through the rows starting with it;
+a pause of a second of `bk_ui_step` starts again (plain printable keys are not taken as shortcuts while a view has
+focus). In views that select several, a drag from empty space, or from a row past its text, draws a rubber band
+selecting what it meets (Shift adds, Ctrl toggles, Escape puts the selection back; `bk_ui_step` scrolls while the
+pointer is past the top or bottom). A row marked with `bk_ui_row_set_movable(row, 1)` can be dragged among its
+siblings: `BK_UI_EVENT_ROW_MOVED` gives its key in `data` and its new index among them (counted with it taken out)
+in `ascending`; move it in your data and call `bk_ui_view_invalidate`.
+
 The callbacks run inside Ui calls (layout, drawing, input and the row queries), on the calling thread, while the Ui
 is locked: a callback that calls into the same Ui gets `BK_ERR_INVALID` ("inside a row callback"). Other Uis are fine.
 
@@ -2812,6 +2821,9 @@ it unless it is selected already) before a context menu opens, and the Menu key 
   pictures changed.
 - `bk_ui_thumbnail_rect(ui, grid, key, &rect)` gives an item's box as of the last layout (1, or 0 when it does not
   show) and `bk_ui_grid_columns` how many items fit across.
+- `bk_ui_set_thumbnail_display(ui, grid, transform)` shows the copies through a colour transform (null: as they are;
+  see Colour management): each copy is mapped when it is made, so a new transform drops them and the items that show
+  are asked for again.
 
 ```c
 #include <stdint.h>
@@ -3886,8 +3898,8 @@ The reference list (every `bk_img_` function, grouped):
   `bk_img_doc_profile` (the working profile), `bk_img_doc_assign_profile` (null: none),
   `bk_img_doc_convert_profile`, `bk_img_doc_linear_light`, `bk_img_doc_set_linear_light` (history steps when the
   history is on). Views and pickers: `bk_img_view_set_display_profile` (null: none),
-  `bk_img_view_display_profile`, `bk_img_view_display_color`, `bk_ui_set_color_picker_display` (a transform,
-  null for none). The `convert_profile` step, `LoadOptions`' and `ExportOptions`' `profile` take a profile as text:
+  `bk_img_view_display_profile`, `bk_img_view_display_color`, `bk_ui_set_color_picker_display` and
+  `bk_ui_set_thumbnail_display` (a transform, null for none). The `convert_profile` step, `LoadOptions`' and `ExportOptions`' `profile` take a profile as text:
   a built-in name or `{"icc": "<base64>"}` (`bk_img_profile_icc` gives the bytes).
 
 ## Complete examples

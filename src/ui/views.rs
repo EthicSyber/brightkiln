@@ -13,6 +13,7 @@ use crate::keys::{
 };
 use crate::surface::Rect;
 
+mod gesture;
 mod thumbs;
 pub(crate) use thumbs::shrink_rgba;
 
@@ -59,6 +60,9 @@ pub struct ViewRow {
     pub check: Option<bool>,
     /// Whether the row has children it can be expanded to show (trees and tables).
     pub has_children: bool,
+    /// Whether the user may drag the row to another place among its siblings (0.34 4b2a): the view queues
+    /// [`UiEventKind::RowMoved`] and the app moves it in its data.
+    pub movable: bool,
 }
 
 impl ViewRow {
@@ -74,6 +78,7 @@ impl ViewRow {
         self.icon = None;
         self.check = None;
         self.has_children = false;
+        self.movable = false;
     }
 }
 
@@ -115,6 +120,35 @@ pub trait RowSource: Send {
         }
         (0..n).find(|&i| self.key(parent, i) == key)
     }
+
+    /// Type-ahead find (0.34 4b2a): the index of the first top-level row from `from` on, wrapping round to the
+    /// start, whose first cell begins with `prefix`, case ignored (`prefix` comes lowercased by
+    /// [`char::to_lowercase`]; compare with [`starts_with_folded`]). By default it fills each row in turn; give a
+    /// quicker one for large sources. Only asked while the view shows the top level alone, in order (lists, grids,
+    /// tables and trees with nothing expanded).
+    fn find_prefix(&mut self, prefix: &str, from: usize) -> Option<usize> {
+        let n = self.count(None);
+        let mut row = ViewRow::default();
+        (from.min(n)..n).chain(0..from.min(n)).find(|&i| {
+            row.reset(i);
+            self.row(None, i, &mut row);
+            row.cells.first().is_some_and(|c| starts_with_folded(c, prefix))
+        })
+    }
+}
+
+/// Whether `text` begins with `prefix` when lowercased by [`char::to_lowercase`] (`prefix` given lowercased): the
+/// rule of type-ahead find in views ([`RowSource::find_prefix`]).
+///
+/// ```
+/// use brightkiln::ui::starts_with_folded;
+/// assert!(starts_with_folded("Éclair.PNG", "écl"));
+/// assert!(!starts_with_folded("Éclair.PNG", "Écl")); // the prefix comes lowercased
+/// assert!(starts_with_folded("anything", ""));
+/// ```
+pub fn starts_with_folded(text: &str, prefix: &str) -> bool {
+    let mut t = text.chars().flat_map(char::to_lowercase);
+    prefix.chars().all(|p| t.next() == Some(p))
 }
 
 /// The source of a view that has none: no rows.
@@ -200,6 +234,11 @@ pub(super) struct ViewState {
     pitch: f32,
     /// A thumbnail grid's settings, copies and layout.
     grid: Option<Box<thumbs::Grid>>,
+    /// Type-ahead find: the text typed so far and when it was last typed to ([`Ui::time`]).
+    typed: String,
+    typed_at: f64,
+    /// A press that may become a drag (a rubber band, a row moved), or the drag under way.
+    gesture: Option<Box<gesture::Gesture>>,
 }
 
 impl ViewState {
@@ -229,6 +268,9 @@ impl ViewState {
             cols: 1,
             pitch: 1.0,
             grid: (kind == WidgetKind::Thumbnails).then(|| Box::new(thumbs::Grid::new())),
+            typed: String::new(),
+            typed_at: 0.0,
+            gesture: None,
         }
     }
 
@@ -476,7 +518,14 @@ impl Ui {
     /// [`Ui::selection`]): a click selects one, the arrow keys, Home, End, Page Up and Page Down move the cursor (with
     /// Shift they select a range, with Ctrl they move only the cursor), and Enter or a double click (timed by
     /// [`Ui::step`]) submits the cursor's row. Changes come as [`UiEventKind::Changed`] (the selection),
-    /// [`UiEventKind::Submitted`] (read [`Ui::view_cursor`]) and [`UiEventKind::Scrolled`]. All rows are as tall as
+    /// [`UiEventKind::Submitted`] (read [`Ui::view_cursor`]) and [`UiEventKind::Scrolled`].
+    ///
+    /// Typing while it has focus finds a row (type-ahead): the cursor goes to the first row from it whose first cell
+    /// begins with what was typed, case ignored (the same letter again steps on through the rows starting with it);
+    /// a pause of a second ([`Ui::step`]) starts again. In views that select several, dragging from empty space, or
+    /// from a row past its text, draws a rubber band selecting what it meets (Shift adds to the selection, Ctrl
+    /// toggles; Escape puts it back; the view scrolls while the pointer is past its top or bottom), and rows marked
+    /// [`ViewRow::movable`] can be dragged among their siblings ([`UiEventKind::RowMoved`]). All rows are as tall as
     /// the `row` style's text plus its padding; with `Fit` sizes a view asks for 200 logical pixels across and up to
     /// ten rows down. Rows are drawn in the theme's `row` style (selected rows pressed, the row under the pointer
     /// hovered, the cursor's row outlined in its state's border colour while the view has focus), inside the `view`
@@ -1050,11 +1099,22 @@ impl Ui {
         self.mods = mods;
     }
 
-    /// A left press on a view (not on a scrollbar). A drag it starts, if any.
-    pub(super) fn view_press(&mut self, id: WidgetId, part: Option<PartKind>, lx: f32) -> Option<Drag> {
+    /// A left press on a view (not on a scrollbar) at (`lx`, `ly`), logical. A drag it starts, if any: a press
+    /// on empty space of a view that selects several may become a rubber band, as may one on a row past its text
+    /// (lists, trees and tables: the press selects as before, and a drag then bands); one on a movable row may move
+    /// it.
+    pub(super) fn view_press(&mut self, id: WidgetId, part: Option<PartKind>, lx: f32, ly: f32) -> Option<Drag> {
         let mods = self.mods;
         let (now, stepped) = (self.time, self.stepped);
-        match part? {
+        let before = self
+            .with_view(id, |v, _| {
+                v.typed.clear();
+                v.gesture = None;
+                v.selection.clone()
+            })
+            .ok()?;
+        let Some(part) = part else { return self.begin_band(id, [lx, ly], before, true) };
+        match part {
             PartKind::Header(c) => {
                 let ascending = self.view(id).ok()?.sort != Some((c, true));
                 self.with_view(id, |v, _| v.sort = Some((c, ascending))).ok()?;
@@ -1118,10 +1178,43 @@ impl Ui {
                     self.activate(id);
                 }
                 self.layout_dirty = true;
+                let movable = self.with_view(id, |v, src| v.row_at(src, f).is_some_and(|sh| sh.row.movable));
+                if movable == Ok(true) {
+                    return self.begin_move(id, f, [lx, ly]);
+                }
+                if self.kind(id) != Some(WidgetKind::Thumbnails) && self.row_text_end(id, f).is_some_and(|e| lx > e) {
+                    return self.begin_band(id, [lx, ly], before, false);
+                }
                 None
             }
             _ => None,
         }
+    }
+
+    /// Where (logical x) the first cell's text of the row at shown position `f` ends, as laid out now.
+    fn row_text_end(&mut self, id: WidgetId, f: usize) -> Option<f32> {
+        let s = self.scale;
+        let n = self.node(id).ok()?;
+        let font = n.font.0 as usize - 1;
+        let (row_pad, indent, px) = (self.theme.row.padding, self.theme.tree_indent, self.theme.row.text_px * s);
+        let (sh, x0, text_h, slot, kind) = self
+            .with_view(id, |v, src| {
+                let sh = v.row_at(src, f)?;
+                Some((sh, v.scroll.view[0] - v.scroll.offset[0], v.text_h, v.slot, v.kind))
+            })
+            .ok()??;
+        let mut x = x0 + row_pad.left + if kind == WidgetKind::List { 0.0 } else { sh.depth as f32 * indent };
+        if slot {
+            x += text_h;
+        }
+        if sh.row.check.is_some() {
+            x += text_h * 1.2;
+        }
+        if sh.row.icon.is_some() {
+            x += text_h * 1.2;
+        }
+        let text = sh.row.cells.first().map_or("", |c| c.as_str());
+        Some(x + self.fonts[font].measure(text, px).0 as f32 / s)
     }
 
     /// A right press that opens a context menu, on a view: an item or row under it gets the cursor first, and the
@@ -1234,6 +1327,18 @@ impl Ui {
         let Ok(v) = self.view(id) else { return false };
         let (kind, mode) = (v.kind, v.mode);
         let ctrl = mods.contains(Mods::CTRL) || mods.contains(Mods::SUPER);
+        if code == BK_K_SPACE && !ctrl && self.view_typing(id) {
+            return true; // a space inside type-ahead find: its text comes through `type_text`
+        }
+        let used = self.view_key_used(id, kind, mode, code, mods);
+        if used {
+            let _ = self.with_view(id, |v, _| v.typed.clear());
+        }
+        used
+    }
+
+    fn view_key_used(&mut self, id: WidgetId, kind: WidgetKind, mode: SelectionMode, code: i32, mods: Mods) -> bool {
+        let ctrl = mods.contains(Mods::CTRL) || mods.contains(Mods::SUPER);
         let pick = if ctrl {
             Pick::Only
         } else if mods.contains(Mods::SHIFT) {
@@ -1323,6 +1428,7 @@ impl Ui {
         self.stepped = true;
         self.text_step();
         self.anim_step(before);
+        self.view_autoscroll(dt);
         Ok(())
     }
 
@@ -1484,6 +1590,7 @@ pub(super) fn draw(ui: &mut Ui, cmds: &mut Vec<DrawCmd>, id: WidgetId) {
             }
         }
     }
+    gesture::overlay(ui, cmds, id);
     cmds.push(DrawCmd::PopClip);
     // The header.
     if kind == WidgetKind::Table && header[3] > header[1] && !columns.is_empty() {

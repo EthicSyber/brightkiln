@@ -2919,7 +2919,10 @@ code, with a `DockTarget` (`tab`, `split`, `float`). Each change queues ``"docke
 **Views** show your data without copying it: `add_list`, `add_tree` and `add_table` ask a `RowSource` for the rows
 they show, so a list of a million items costs only the visible rows. Rows are named by keys you choose, which the
 selection (`selection`, ``"single"`` or ``"multi"``), the cursor (`view_cursor`) and expanded rows keep across
-changes; call `view_invalidate` when your data changes. A **text area** (`add_text_area`) edits many lines with
+changes; call `view_invalidate` when your data changes. Typing while a view has focus finds a row by its first cell
+(`type_text` does it; ``"multi"`` views also select by a rubber band dragged from empty space), and rows marked
+`movable` can be dragged among their siblings: the view queues ``"row_moved"`` with the row's `key` and new `index`,
+and your data moves it. A **text area** (`add_text_area`) edits many lines with
 selection, undo (`undo`, Ctrl+Z), the clipboard (`set_clipboard` connects the system's), wrapping (`set_wrap`) and
 IME composition (`ime_preedit`, `ime_commit`). Call `step(dt)` on your fixed step: it times double clicks and undo
 groups.
@@ -3241,7 +3244,9 @@ when a thread has made it. The grid keeps a copy that fits its box (`set_thumbna
 first) at the screen's pixel size, shrunk by an area average and never enlarged, and drops copies to stay under a
 byte budget (`set_thumbnail_budget`, 64 MiB): the least recently shown first, and never one that shows. Dropped
 items, and all of them after a change of scale or size, are asked for again when they show; `forget_thumbnail`
-drops copies whose pictures changed. The copies are images the UI owns, freed with the grid.
+drops copies whose pictures changed. The copies are images the UI owns, freed with the grid. Pictures in a colour
+profile other than the screen's go through a transform: `set_thumbnail_display(grid, imaging.Transform(...))` maps
+each copy as it is made.
 
 ```python
 import brightkiln as bk

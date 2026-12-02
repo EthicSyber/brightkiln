@@ -812,6 +812,15 @@ pub unsafe extern "C" fn bk_ui_row_set_has_children(row: *mut BkUiRow, has: i32)
     })
 }
 
+/// Says whether the user may drag a row to another place among its siblings (`BK_UI_EVENT_ROW_MOVED`).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_row_set_movable(row: *mut BkUiRow, movable: i32) -> i32 {
+    run(|| {
+        row_arg(row)?.movable = movable != 0;
+        Ok(BK_OK)
+    })
+}
+
 /// Tells a view its data changed: it asks its source again at the next layout.
 #[no_mangle]
 pub unsafe extern "C" fn bk_ui_view_invalidate(ui: *mut BkUi, id: u32) -> i32 {

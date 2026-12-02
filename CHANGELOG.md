@@ -864,6 +864,24 @@
   `tests/imaging_browse_thumbs.rs` (every codec, size and bucket against a reference built from public calls,
   profiles, orientation, every embedded preview, limits, damaged files, the disk cache's keys, damage, versions,
   pruning order and odd paths, the thumbnailer's caches); fuzz `browse_thumbnail`.
+- **Image editor**, piece 4b2a: what every list, tree, table and thumbnail grid does besides clicks and keys (`ui`;
+  C and Python too). Type-ahead find: text typed while a view has focus (`Ui::type_text`) moves the cursor to the
+  first row from it whose first cell begins with it, case ignored by `char::to_lowercase` (`starts_with_folded`);
+  the same letter again steps on through the rows starting with it, a second's pause of `Ui::step` starts again,
+  Space inside a search is text, and plain printable keys are not taken as shortcuts while a view has focus.
+  `RowSource::find_prefix` (Rust) answers it for large sources (by default it fills rows in turn). Rubber bands:
+  in views that select several, a drag from empty space (a grid's gaps, below a list's rows), or from a row past
+  its text (the press still selects the row; a drag then bands), selects what the band meets, Shift adding to and
+  Ctrl toggling the selection before the press; Escape puts it back, the view scrolls on each step while the
+  pointer is past its top or bottom, the cursor ends on the item under the band's corner, and a plain click on
+  empty space clears the selection. Rows marked `ViewRow::movable` (C `bk_ui_row_set_movable`, Python
+  `ViewRow.movable`) can be dragged among their siblings (lists, trees, grids; a line shows where they go):
+  `UiEventKind::RowMoved { key, index }` (C `BK_UI_EVENT_ROW_MOVED`, the index in `ascending`; Python
+  ``"row_moved"`` with `UiEvent.index`), and the app moves it. A thumbnail grid's copies can go through a display
+  map (`Ui::set_thumbnail_display`, C `bk_ui_set_thumbnail_display` and Python `Ui.set_thumbnail_display` with a
+  colour transform), as a colour picker's images do. Dialogs keep a fixed size given by `set_size` (tested; no
+  change needed). Tests: `tests/ui_view_gestures.rs` (goldens `ui_gestures_band_*`, `ui_gestures_move_*`),
+  `tests/ffi_ui_gestures.rs`, `python/tests/test_ui_gestures.py`; fuzz `ui_events` with the new ops.
 
 ## 0.33.0 (2026-11-25)
 

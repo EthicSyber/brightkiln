@@ -10,11 +10,13 @@
 //! highlight is a row of the innermost one, the open dialogs are live dialogs inside the viewport, the focus is a
 //! live widget inside the top dialog (when one is open), the grid's cursor is one of its items, its copies fit its
 //! box and are owned by it, and they pass the budget only by copies that show; the UI is drawn every few steps.
+//! 0.34 4b2a adds type-ahead text and steps of the clock (rubber bands scroll on them), movable items (a moved
+//! item's new index is within the grid) and the grid's display map.
 use brightkiln::actions::Mods;
 use brightkiln::keys::*;
 use brightkiln::ui::{
-    Buttons, Chord, CommandCheck, CommandId, PickerPart, Platform, RowSource, Scope, SelectionMode, Size, Ui, ViewRow,
-    WidgetId, WidgetKind,
+    Buttons, Chord, ColorMap, CommandCheck, CommandId, PickerPart, Platform, RowSource, Scope, SelectionMode, Size, Ui,
+    UiEventKind, ViewRow, WidgetId, WidgetKind,
 };
 use brightkiln::Surface;
 use libfuzzer_sys::fuzz_target;
@@ -44,6 +46,22 @@ const KEYS: [i32; 22] = [
     BK_K_F2,
 ];
 
+/// A display map: inverts the colours, named by `key`.
+struct Invert(u8);
+
+impl ColorMap for Invert {
+    fn map_rgba8(&self, px: &mut [u8]) {
+        for p in px.as_chunks_mut::<4>().0 {
+            for c in &mut p[..3] {
+                *c = !*c;
+            }
+        }
+    }
+    fn key(&self) -> u64 {
+        u64::from(self.0 & 1)
+    }
+}
+
 /// The grid's items: `n` of them, keys `3 * index`, every third with a long label.
 struct Items(usize);
 
@@ -54,6 +72,7 @@ impl RowSource for Items {
     fn row(&mut self, _: Option<u64>, index: usize, row: &mut ViewRow) {
         row.key = 3 * index as u64;
         row.cell(if index.is_multiple_of(3) { "A label much too long for any thumbnail box" } else { "x" });
+        row.movable = index % 4 == 1;
     }
     fn key(&mut self, _: Option<u64>, index: usize) -> u64 {
         3 * index as u64
@@ -206,7 +225,10 @@ fuzz_target!(|data: &[u8]| {
                 ui.pointer_wheel(0.0, b(1) as f32 - 128.0, x, y);
             }
             10 => {
-                ui.type_text("x");
+                ui.type_text(["x", "a", "A", " ", "é", "xa"][b(1) as usize % 6]);
+                if b(2) & 1 == 0 {
+                    let _ = ui.step(f32::from(b(3)) / 100.0);
+                }
             }
             11 => {
                 let w = ws[b(1) as usize % ws.len()];
@@ -216,6 +238,10 @@ fuzz_target!(|data: &[u8]| {
                     2 if b(3) == 255 => ui.remove(w),
                     _ => ui.open_menu(w, x, y),
                 };
+            }
+            12 if b(3) & 3 == 3 => {
+                let map = (b(2) & 1 == 0).then(|| std::sync::Arc::new(Invert(b(2))) as std::sync::Arc<dyn ColorMap>);
+                let _ = ui.set_thumbnail_display(grid, map);
             }
             12 => {
                 let c = cmds[b(1) as usize % cmds.len()];
@@ -289,7 +315,12 @@ fuzz_target!(|data: &[u8]| {
         }
         ui.layout();
         check(&mut ui, grid, &given);
-        while ui.poll().is_some() {}
+        let items = ui.view_row_count(grid).unwrap_or(0);
+        while let Some(e) = ui.poll() {
+            if let UiEventKind::RowMoved { index, .. } = e.kind {
+                assert!((index as usize) < items.max(1), "a moved item's index {index} of {items}");
+            }
+        }
         if n % 8 == 7 {
             ui.draw(&mut surface);
         }

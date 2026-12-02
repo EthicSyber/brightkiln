@@ -338,7 +338,27 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    transforms in linear values: **Done**); 4a4 C, Python, docs and demo for 4a: **Done**;
    4b in four tarballs, 4b1a and 4b1b in one chat (from af2bdaf): 4b1a the folder model (listing, filters, sorting,
    watching, file details on worker threads, places): **Done**; 4b1b the thumbnailer, the memory cache and the PNG
-   disk cache: **Done**; 4b2 the open and save dialogs and a browser panel; 4b3 C, Python, docs, demo and fuzzing for 4b.
+   disk cache: **Done**; 4b2 and 4b3 in six tarballs (from 99dbd17, one chat if it holds): 4b2a type-ahead find,
+   rubber-band selection, rows dragged among their siblings and the grid's display map in every view (`ui`, with C
+   and Python): **Done**; 4b2b the open and save dialogs and the browser panel (`imaging::browse`, Rust); 4b2c
+   folder thumbnails, new folder, rename, path completion and the dialog's state as text; 4b3a C and Python for all
+   of 4b, fuzz `browse_ffi_calls`; 4b3b the docs and editor_lab's `browser` section. Choices made for 4b2 and 4b3
+   (from 99dbd17): a focused view takes plain printable keys (codes 32 to 126 without Ctrl, Cmd or Alt) from
+   shortcuts, as a focused text input does; the band is the theme's `selection` colour with a one-pixel outline of
+   it opaque (no theme field, so the C `BkUiTheme` is unchanged); a new display map (another key) drops the grid's
+   copies and asks again (the grid keeps no originals); the dialog and panel share an optional `Arc<Thumbnailer>`,
+   else make their own with memory caching only (nothing written to the user's cache folder unasked); sizes in
+   decimal units ("999 bytes", "1.2 MB"); the kind column the format's name, "Folder", or the extension in capitals
+   and " file"; the open dialog has a filter button of the app's `Filter`s; folder thumbnails, bookmarks dragged,
+   new folder, rename, path completion and the state text pulled in (delete waits for 0.36's Trash). Made in 4b2a:
+   `views/gesture.rs` (a child module of `views`: `Gesture` in `ViewState::gesture`, held by `Drag::View`; the
+   band's selection worked out again from the press on every move, in content coordinates so scrolling extends it;
+   a moved row's gap found by a binary search over its siblings' shown positions, the segments giving them; the
+   overlay drawn inside the view's clip); `ViewState::typed` / `typed_at` (cleared by a press and by any key the
+   view uses; Space inside a search returns used and lets its text come); `RowSource::find_prefix` asked only while
+   the shown rows are the top level in order; `Ui::step` runs `view_autoscroll` (10 px/s per px past the edge,
+   40 to 2400); `Grid::display` maps each copy after shrinking it; `UiEventKind::RowMoved` reaches C through
+   `BkUiEvent::ascending` (no struct change).
    Choices made for 4b (from af2bdaf): `imaging::browse` (no window; imaging uses `ui`, never the reverse); watching
    by reading the folder again every second (native watchers are 0.36's platform services); dates in UTC unless the
    app gives its offset (Python gives `time.localtime().tm_gmtoff`); thumbnails shrunk (3b3's area average) and
@@ -424,8 +444,7 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    tutorial chapter; 5c 0.34.0.
 
 Chats: piece 1 in the first chat (1a, 1b1, 1b2, 1b3); then 2a to 2c, 2d and 2e, 3, 4 and 5 each in a fresh chat.
-Next: 4b2 (the open and save dialogs and a browser panel, type-ahead find, rubber-band selection, the grid's
-display map), in a fresh chat; then 4b3 (C, Python, docs, the demo and fuzzing).
+Next: 4b2b (the open and save dialogs and the browser panel), then 4b2c, 4b3a and 4b3b.
 
 Roadmap reordered (after 3c2): Web Kiln is divided into I to V; Web Kiln I (HTML, CSS and URLs as data, HTML a
 data format behind an `html` feature, the rest in `brightkiln::web`) and II (pages and sites from code) are 0.37 and
@@ -813,4 +832,11 @@ Carried as they were at the release; the imaging points are where the editor may
   as given (one file reached by two paths is kept twice); on Windows, entries for paths that are not UTF-8 are
   pruned for room only. `file_info` (4b1a) sees a PNG's `eXIf` only within the first 256 KiB. Video and audio
   thumbnails wait for 0.53; an encrypted cache for 0.49.
+- 4b2a: type-ahead compares the first cell only, as typed (no search across columns, no accents folded beyond
+  `char::to_lowercase`), and a large source without `find_prefix` (all of C and Python's) fills its rows in turn
+  on each key; the search resets only by time when the app calls `Ui::step`. A band starts from empty space or a
+  row past its first cell's text (other columns of a table count as past it), selects by whole rows in lists and
+  tables, and computes the keys of every row it covers on each move (a band over a million rows is slow). A row
+  moves among its own siblings only (not into another parent, not between views); the dragged row is not drawn
+  under the pointer (only the line). Rows are not dragged out to other apps (0.36).
 

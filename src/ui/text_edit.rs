@@ -956,13 +956,20 @@ impl Ui {
     }
 
     /// Type `text` into the focused text input or text area, replacing the selection (control characters are
-    /// dropped; a text area keeps line breaks). Returns whether one has focus (so the game should not take the
-    /// text as input).
+    /// dropped; a text area keeps line breaks), or find a row with it in a focused list, tree, table or grid
+    /// (type-ahead: [`Ui::add_list`]). Returns whether either took it (so the game should not take the text as
+    /// input).
     pub fn type_text(&mut self, text: &str) -> bool {
         if self.menus_active() {
             return true; // keys drive the open menu; their text goes nowhere
         }
-        let Some(f) = self.focused_editor() else { return false };
+        let Some(f) = self.focused_editor() else {
+            // Type-ahead find in a focused list, tree, table or grid.
+            return match self.focus.filter(|&f| self.kind(f).is_some_and(WidgetKind::is_view)) {
+                Some(v) => self.view_type(v, text),
+                None => false,
+            };
+        };
         let now = self.time;
         let e = self.editor_mut(f).expect("a text widget");
         let (a, b) = e.sel();

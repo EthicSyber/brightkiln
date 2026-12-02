@@ -65,6 +65,7 @@ for _n, _a in {
     "bk_img_view_display_profile": [_P, _PP],
     "bk_img_view_display_color": [_P, _P, POINTER(c_uint16), POINTER(c_uint8)],
     "bk_ui_set_color_picker_display": [_P, _U, _P],
+    "bk_ui_set_thumbnail_display": [_P, _U, _P],
 }.items():
     _fn = getattr(_L, _n)
     _fn.restype, _fn.argtypes = c_int32, _a
@@ -473,3 +474,14 @@ def _set_picker_display(self, picker, transform):
 
 
 _ui.Ui.set_color_picker_display = _set_picker_display
+
+
+def _set_thumbnail_display(self, grid, transform):
+    """Shows a thumbnail grid's thumbnails through a `Transform` (None: as they are). Each copy is mapped when it is
+    made, so a new transform (or None) drops the copies and the items that show are asked for again."""
+    if transform is not None and not isinstance(transform, Transform):
+        raise TypeError(f"transform must be an imaging.Transform or None, not {type(transform).__name__}")
+    _ui._check(_L.bk_ui_set_thumbnail_display(self._handle, _ui._id(grid), transform._h if transform else None))
+
+
+_ui.Ui.set_thumbnail_display = _set_thumbnail_display

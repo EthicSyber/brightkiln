@@ -247,7 +247,7 @@ impl Ui {
             let held = self.keys_held.iter().position(|&k| k == code);
             return held.map(|i| self.keys_held.swap_remove(i)).is_some() || tapped;
         }
-        if code == BK_K_ESCAPE && self.cancel_dock_drag() {
+        if code == BK_K_ESCAPE && (self.cancel_dock_drag() || self.cancel_view_drag()) {
             if !self.keys_held.contains(&code) {
                 self.keys_held.push(code);
             }

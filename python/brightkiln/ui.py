@@ -55,7 +55,7 @@ KINDS = ("row", "column", "grid", "anchor_box", "label", "button", "image", "che
          "menu_bar", "menu", "menu_item", "menu_separator", "dialog", "color_picker", "thumbnails")
 EVENT_KINDS = ("clicked", "changed", "submitted", "back", "scrolled", "reordered", "docked", "expanded", "collapsed",
                "toggled", "sorted", "column_resized", "edited", "anim_done", "command", "menu_opened", "menu_closed",
-               "dialog_closed", "dialog_response", "thumbnail_wanted")
+               "dialog_closed", "dialog_response", "thumbnail_wanted", "row_moved")
 BUTTONS = ("ok", "ok_cancel", "yes_no", "yes_no_cancel")
 PICKER_PARTS = ("square", "hue", "alpha", "old", "new", "red", "green", "blue", "opacity", "hue_field", "saturation",
                 "value", "hex")
@@ -339,6 +339,7 @@ _sig = {
     "bk_ui_row_set_icon": [_P, c_uint32],
     "bk_ui_row_set_check": [_P, POINTER(c_int32)],
     "bk_ui_row_set_has_children": [_P, c_int32],
+    "bk_ui_row_set_movable": [_P, c_int32],
     "bk_ui_view_invalidate": [_P, _W],
     "bk_ui_view_row_count": [_P, _W, POINTER(c_size_t)],
     "bk_ui_view_row_at": [_P, _W, c_size_t, POINTER(c_uint64)],
@@ -690,12 +691,14 @@ class ViewRow:
     """One row of a view, as `RowSource.row` fills it: `key` (an int naming the row, unique in the view and stable
     while the data does not change; it comes set to the row's index), `cells` (a list of str, one per column; a list
     or tree shows the first), `icon` (a registered image id, or None), `check` (None for no check box, else whether
-    it is checked) and `has_children` (whether a tree's or table's row can be expanded)."""
+    it is checked), `has_children` (whether a tree's or table's row can be expanded) and `movable` (whether the
+    user may drag it among its siblings: ``"row_moved"``)."""
 
-    __slots__ = ("key", "cells", "icon", "check", "has_children")
+    __slots__ = ("key", "cells", "icon", "check", "has_children", "movable")
 
     def __init__(self, key=0):
         self.key, self.cells, self.icon, self.check, self.has_children = key, [], None, None, False
+        self.movable = False
 
     def cell(self, text):
         """Add a cell's text (the next column); returns the row."""
@@ -704,7 +707,7 @@ class ViewRow:
 
     def __repr__(self):
         return (f"ui.ViewRow(key={self.key}, cells={self.cells!r}, icon={self.icon!r}, check={self.check!r}, "
-                f"has_children={self.has_children!r})")
+                f"has_children={self.has_children!r}, movable={self.movable!r})")
 
 
 class RowSource:
@@ -781,6 +784,8 @@ def _row_cb(user, has, parent, index, row):
         if r.check is not None:
             _check(_L.bk_ui_row_set_check(row, ctypes.byref(c_int32(_bool(r.check, "ViewRow.check")))))
         _check(_L.bk_ui_row_set_has_children(row, _bool(r.has_children, "ViewRow.has_children")))
+        if r.movable:
+            _check(_L.bk_ui_row_set_movable(row, _bool(r.movable, "ViewRow.movable")))
     except BaseException as e:  # noqa: BLE001
         _fail(e)
 
@@ -1469,14 +1474,17 @@ class UiEvent:
     item's, for ``"thumbnail_wanted"``; the property's, for ``"edited"`` and an inspector's groups), `column` (for ``"sorted"`` and ``"column_resized"``),
     `ascending` (for ``"sorted"``), `anim` (the animation's id, for ``"anim_done"``) and `command` (the command's id,
     for ``"command"``: a menu item chosen, the widget being the item, or a shortcut pressed, the widget being the
-    focused one or the root) and `result` (a dialog's, for ``"dialog_closed"`` and ``"dialog_response"``); None where
-    they do not apply. ``"menu_opened"`` and ``"menu_closed"`` name a menu."""
+    focused one or the root), `result` (a dialog's, for ``"dialog_closed"`` and ``"dialog_response"``) and `index`
+    (for ``"row_moved"``: the row `key` dragged to this index among its siblings, counted with it taken out; move it
+    in the source's data and call `Ui.view_invalidate`); None where they do not apply. ``"menu_opened"`` and
+    ``"menu_closed"`` name a menu."""
 
-    __slots__ = ("widget", "kind", "key", "column", "ascending", "anim", "command", "result")
+    __slots__ = ("widget", "kind", "key", "column", "ascending", "anim", "command", "result", "index")
 
-    def __init__(self, widget, kind, key=None, column=None, ascending=None, anim=None, command=None, result=None):
+    def __init__(self, widget, kind, key=None, column=None, ascending=None, anim=None, command=None, result=None,
+                 index=None):
         self.widget, self.kind, self.key, self.column, self.ascending = widget, kind, key, column, ascending
-        self.anim, self.command, self.result = anim, command, result
+        self.anim, self.command, self.result, self.index = anim, command, result, index
 
     def __eq__(self, other):
         return isinstance(other, UiEvent) and all(getattr(self, n) == getattr(other, n) for n in self.__slots__)
@@ -1937,8 +1945,9 @@ class Ui:
 
     def type_text(self, text):
         """Type `text` into the focused text input or text area, replacing its selection (a text area keeps line
-        breaks; other control characters are dropped). Returns whether one has focus, so the game should not take
-        the text."""
+        breaks; other control characters are dropped), or find a row with it in a focused list, tree, table or grid
+        (type-ahead: the first row from the cursor whose first cell begins with what was typed, case ignored; a pause
+        of a second of `step` starts again). Returns whether either took it, so the game should not take the text."""
         t = _text(text)
         return _check(_L.bk_ui_type_text(self._handle, t, len(t))) == 1
 
@@ -2079,6 +2088,8 @@ class Ui:
             return UiEvent(e.widget, kind, command=e.data)
         if kind in ("dialog_closed", "dialog_response"):
             return UiEvent(e.widget, kind, result=e.data)
+        if kind == "row_moved":
+            return UiEvent(e.widget, kind, key=e.data, index=e.ascending)
         return UiEvent(e.widget, kind)
 
     def clicked(self, widget):

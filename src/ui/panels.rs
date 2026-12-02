@@ -185,6 +185,11 @@ pub(super) enum Drag {
     Text {
         widget: WidgetId,
     },
+    /// A press on a list, tree, table or grid that may become a rubber band or a row moved (its state is the
+    /// view's own).
+    View {
+        view: WidgetId,
+    },
 }
 
 impl Drag {
@@ -197,6 +202,7 @@ impl Drag {
             Drag::FloatSize { float, .. } => float,
             Drag::Column { table, .. } => table,
             Drag::Text { widget } => widget,
+            Drag::View { view } => view,
         }
     }
 
@@ -769,7 +775,7 @@ impl Ui {
                 if !self.is_enabled(h) {
                     return true;
                 }
-                self.view_press(h, part, lx)
+                self.view_press(h, part, lx, ly)
             }
             (1, Some(k), Some(PartKind::Thumb(a))) if k.scrolls() && self.is_enabled(h) => {
                 let st = self.scroll_state(h).expect("a scroll box");
@@ -819,6 +825,7 @@ impl Ui {
             Drag::Tab { tabs, page } => self.tab_drag_to(tabs, page, p),
             Drag::Column { table, column, grab } => self.column_drag_to(table, column, grab, p[0]),
             Drag::Text { widget } => self.text_drag(widget, x, y),
+            Drag::View { view } => self.view_drag_to(view, p),
             Drag::Dock { .. } | Drag::FloatSize { .. } => self.dock_drag_to(d, p),
             Drag::Thumb { scroll, axis: a, grab } => {
                 let Ok(st) = self.scroll_state(scroll) else { return };

@@ -3649,7 +3649,7 @@ The widget kind names `Ui.kind` returns: ``"row"``, ``"column"``, ``"grid"``, ``
 
 The `UiEvent.kind` names: ``("clicked", "changed", "submitted", "back", "scrolled", "reordered", "docked",
 "expanded", "collapsed", "toggled", "sorted", "column_resized", "edited", "anim_done", "command", "menu_opened",
-"menu_closed", "dialog_closed", "dialog_response", "thumbnail_wanted")``. ``"changed"`` comes only from the user (a checkbox
+"menu_closed", "dialog_closed", "dialog_response", "thumbnail_wanted", "row_moved")``. ``"changed"`` comes only from the user (a checkbox
 toggled, a slider moved, text typed, a split's bar moved, a tab picked, a view's selection changed), never from your
 own `set_*` calls; ``"submitted"`` is Enter in a text input (Ctrl+Enter in a text area) or Enter or a double click on
 a view's row (read `Ui.view_cursor`); ``"back"`` is Escape or the back action (on the focused widget, or the root
@@ -3663,7 +3663,9 @@ widget being the focused one or the root) carries its `UiEvent.command` id; ``"m
 name a menu the user opened or that closed. ``"dialog_closed"`` (a dialog closed: by a button, Enter, Escape or
 `Ui.close_dialog`) and ``"dialog_response"`` (a holding dialog answered) carry its `UiEvent.result`.
 ``"thumbnail_wanted"`` (an item shows in a thumbnail grid without a thumbnail: answer with `Ui.set_thumbnail`)
-carries the item's `UiEvent.key`.
+carries the item's `UiEvent.key`. ``"row_moved"`` (a `ViewRow.movable` row dragged among its siblings) carries the
+row's `UiEvent.key` and its new `UiEvent.index` among them, counted with it taken out: move it in the source's data
+and call `Ui.view_invalidate`.
 
 ### ui.BUTTONS
 
@@ -4048,9 +4050,11 @@ A text input's or text area's character limit, or None.
 ### Ui.type_text(text)
 
 Type `text` into the focused text input or text area at the caret, replacing its selection (a text area keeps line
-breaks; other control characters are dropped), queuing ``"changed"``. Returns whether one has focus, so the game
-should not take the text. (`handle_event` does this for ``TEXTINPUT``
-events.)
+breaks; other control characters are dropped), queuing ``"changed"``; or, in a focused list, tree, table or
+thumbnail grid, find a row with it (type-ahead: the cursor goes to the first row from it whose first cell begins with
+what was typed, case ignored, and the same letter again steps on through the rows starting with it; a pause of a
+second of `Ui.step` starts again). Returns whether either took it, so the game should not take the text.
+(`handle_event` does this for ``TEXTINPUT`` events.)
 
 ```python
 from brightkiln import ui
@@ -4360,7 +4364,11 @@ Rearrange a dock from the layout text file at `path` (``OSError`` if it cannot b
 ### Ui.add_list(parent)
 
 Add a list: rows from a `RowSource` (`set_view_source`), only the visible ones made, so it can show
-millions. Returns its id.
+millions. Returns its id. With focus, typing finds a row (`Ui.type_text`). In views that select several, a drag from
+empty space, or from a row past its text, draws a rubber band selecting what it meets (Shift adds to the selection,
+Ctrl toggles, Escape puts it back; the view scrolls on `Ui.step` while the pointer is past its top or bottom), and a
+plain click on empty space clears the selection. Rows with `ViewRow.movable` can be dragged among their siblings
+(``"row_moved"``).
 
 ### Ui.add_tree(parent)
 
@@ -4959,7 +4967,8 @@ The index of the row with `key` among `parent`'s rows, or None (by default: inde
 One row of a view, as `RowSource.row` fills it: `key` (an int naming the row, unique in the view and stable
 while the data does not change; it comes set to the row's index), `cells` (a list of str, one per column; a list
 or tree shows the first), `icon` (a registered image id, or None), `check` (None for no check box, else whether
-it is checked) and `has_children` (whether a tree's or table's row can be expanded).
+it is checked), `has_children` (whether a tree's or table's row can be expanded) and `movable` (whether the
+user may drag it to another place among its siblings, which queues ``"row_moved"``).
 
 ### ViewRow.cell(text)
 
@@ -5454,7 +5463,8 @@ extends, Ctrl moves only the cursor); Space toggles, Ctrl+A selects all, Enter o
 before a context menu opens; the Menu key opens it at the cursor's item. Labels too wide are cut and end in
 ``"..."``. An item that comes into view without a thumbnail queues ``"thumbnail_wanted"`` (its `key`), once while it
 shows: answer with `Ui.set_thumbnail`. Until then its box shows the icon scaled to fit, or the theme's
-`placeholder`.
+`placeholder`. Typing finds an item by its label (`Ui.type_text`), a drag from the space between items draws a
+rubber band (as in `Ui.add_list`), and `ViewRow.movable` items can be dragged to another place.
 
 ```python
 from brightkiln import ui
@@ -5484,6 +5494,12 @@ Give the item with `key` its thumbnail: the grid keeps a copy of `surface` that 
 any it had, and drops older copies if the budget is passed. Any key may be given, also one that does not show yet.
 The copy is made for the current scale and size: after a change to either it is dropped and asked for again.
 Nothing is queued. ``ValueError`` for a surface without pixels or a widget that is not a thumbnail grid.
+
+### Ui.set_thumbnail_display(grid, transform)
+
+Shows a grid's thumbnails through an `imaging.Transform` (None: as they are), as `Ui.set_color_picker_display` does
+a picker's images. Each copy is mapped when it is made, so a new transform (or None) drops the copies and the items
+that show are asked for again; icons are not mapped. Available once `brightkiln.imaging` is imported.
 
 ### Ui.forget_thumbnail(grid, key=None)
 

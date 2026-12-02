@@ -642,3 +642,22 @@ pub unsafe extern "C" fn bk_ui_set_color_picker_display(
         crate::ffi_ui::ok(u.set_color_picker_display(w, map))
     })
 }
+
+/// Shows a thumbnail grid's thumbnails through `transform` (null: as they are): each copy is mapped when it is made,
+/// so a new transform (or none) drops the copies and the items that show are asked for again (0.34 4b2a).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_set_thumbnail_display(ui: *mut BkUi, id: u32, transform: *const BkImgTransform) -> i32 {
+    let t = if transform.is_null() {
+        None
+    } else {
+        match irun_value(|| transform_of(transform)) {
+            Ok(t) => Some(t),
+            Err(e) => return e,
+        }
+    };
+    crate::ffi_ui::with(ui, |u| {
+        let w = crate::ffi_ui::live(u, id)?;
+        let map = t.map(|t| Arc::new(t) as Arc<dyn crate::ui::ColorMap>);
+        crate::ffi_ui::ok(u.set_thumbnail_display(w, map))
+    })
+}

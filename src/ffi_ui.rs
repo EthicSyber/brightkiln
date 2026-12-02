@@ -176,6 +176,9 @@ pub const BK_UI_EVENT_DIALOG_CLOSED: u32 = 17;
 pub const BK_UI_EVENT_DIALOG_RESPONSE: u32 = 18;
 /// An item shows in a thumbnail grid without a thumbnail; `data` is its key: give it one with `bk_ui_set_thumbnail`.
 pub const BK_UI_EVENT_THUMBNAIL_WANTED: u32 = 19;
+/// The user dragged a movable row among its siblings; `data` is its key and `ascending` its new index among them
+/// (counted with it taken out): move it in the source's data, then `bk_ui_view_invalidate`.
+pub const BK_UI_EVENT_ROW_MOVED: u32 = 20;
 
 /// `BkUiDrawCmd.kind`: fill `rect` with `color`.
 pub const BK_UI_DRAW_RECT: u32 = 0;
@@ -388,10 +391,10 @@ pub struct BkUiEvent {
     /// `BK_UI_EVENT_*`.
     pub kind: u32,
     /// The property's key (`BK_UI_EVENT_EDITED`), the animation's id (`BK_UI_EVENT_ANIM_DONE`), or:
-    /// The row's key (`BK_UI_EVENT_EXPANDED`, `_COLLAPSED`, `_TOGGLED`; the item's for `_THUMBNAIL_WANTED`) or the
+    /// The row's key (`BK_UI_EVENT_EXPANDED`, `_COLLAPSED`, `_TOGGLED`, `_ROW_MOVED`; the item's for `_THUMBNAIL_WANTED`) or the
     /// column (`BK_UI_EVENT_SORTED`, `_COLUMN_RESIZED`); 0 for the other kinds.
     pub data: u64,
-    /// 1 if a `BK_UI_EVENT_SORTED` column sorts ascending, else 0.
+    /// 1 if a `BK_UI_EVENT_SORTED` column sorts ascending, else 0; a `BK_UI_EVENT_ROW_MOVED` row's new index.
     pub ascending: u32,
 }
 
@@ -768,6 +771,7 @@ fn c_event_kind(k: UiEventKind) -> u32 {
         UiEventKind::DialogClosed { .. } => BK_UI_EVENT_DIALOG_CLOSED,
         UiEventKind::DialogResponse { .. } => BK_UI_EVENT_DIALOG_RESPONSE,
         UiEventKind::ThumbnailWanted { .. } => BK_UI_EVENT_THUMBNAIL_WANTED,
+        UiEventKind::RowMoved { .. } => BK_UI_EVENT_ROW_MOVED,
     }
 }
 
@@ -780,6 +784,7 @@ pub(crate) fn c_event(e: crate::ui::UiEvent) -> BkUiEvent {
         | UiEventKind::Edited { key }
         | UiEventKind::ThumbnailWanted { key } => (key, 0),
         UiEventKind::Sorted { column, ascending } => (column as u64, ascending as u32),
+        UiEventKind::RowMoved { key, index } => (key, index),
         UiEventKind::AnimDone { anim } => (anim.0 as u64, 0),
         UiEventKind::ColumnResized { column } => (column as u64, 0),
         UiEventKind::Command { command } => (command.0 as u64, 0),
@@ -1528,8 +1533,8 @@ pub unsafe extern "C" fn bk_ui_max_chars(ui: *const BkUi, id: u32, max: *mut usi
 }
 
 /// Types `len` bytes of UTF-8 text into the focused text input or text area, replacing its selection (a text area
-/// keeps line breaks, other control characters are dropped): 1 if one has focus (so the game should not take the
-/// text), else 0.
+/// keeps line breaks, other control characters are dropped), or finds a row with it in a focused list, tree, table
+/// or grid (type-ahead): 1 if either took it (so the game should not take the text), else 0.
 #[no_mangle]
 pub unsafe extern "C" fn bk_ui_type_text(ui: *mut BkUi, s: *const c_char, len: usize) -> i32 {
     with(ui, |u| {

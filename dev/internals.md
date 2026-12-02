@@ -216,6 +216,26 @@ module others will reuse.
   `tests/ffi_ui_thumbs.rs` (the scene through C: random ops against Rust, events, usage and pixels; every call),
   `tests/c/ui_thumbs_smoke.c`, `python/tests/test_ui_thumbs.py`, the `shrink` lib test; fuzz `ui_events`.
 
+## Type-ahead, rubber bands and moved rows (`ui/views/gesture.rs`, 0.34 4b2a)
+
+- A child module of `views` beside `thumbs`, reading `ViewState`'s private fields and `Grid::metrics`. A press on a
+  view (`view_press`, which now takes `ly` too) returns `Drag::View { view }` when it may become a drag: empty space
+  (no part) in `Multi` mode (`begin_band`, `clear` for a plain press), a movable row (`begin_move`), or a row past
+  its first cell's text (`row_text_end` rebuilds the arrange's x: indent, expander slot, check, icon) in lists,
+  trees and tables in `Multi` mode. The state is `ViewState::gesture` (`Gesture`: kind, the press on the screen and
+  in content coordinates, where it is now, `started` once 3 logical pixels away, the selection before the press).
+- `view_drag_to` (from `drag_to`) recomputes a band's selection from scratch (`band_flats`: rows by y in lists,
+  rows by columns in grids, from the item spans) or a move's gap (`gap_at`); `view_drag_end` (from the drag's
+  release in `pointer_button`) moves the cursor (`Pick::Only`), clears after a plain click or queues `RowMoved`;
+  `cancel_view_drag` (Escape in `key`, after `cancel_dock_drag`) restores `before`; `view_autoscroll` runs in
+  `Ui::step`. `overlay` draws inside the view's clip, from `views::draw` and `thumbs::draw`, only while `ui.drag`
+  is this view's.
+- Type-ahead: `type_text` sends text to `view_type` when no editor has focus and a view does; `shortcut_key`
+  skips plain codes 32 to 126 while a view has focus; `view_key` returns used for Space inside a search and clears
+  `typed` after any key it uses (split into `view_key_used`).
+- Tests: `tests/ui_view_gestures.rs`, `tests/ffi_ui_gestures.rs`, `python/tests/test_ui_gestures.py`; fuzz
+  `ui_events`.
+
 ## Turned views and overlays (`imaging/doc/view.rs`, `overlay.rs`, 0.34 3c1)
 
 - `View` keeps `turn` (degrees in [0, 360)) and `flip`; `to_plane` / `onto_view` map between view and plane pixels

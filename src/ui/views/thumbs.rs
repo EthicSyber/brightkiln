@@ -50,9 +50,16 @@ pub(in crate::ui) struct Grid {
     gap: f32,
     text_h: f32,
     pad: super::super::Edges,
+    /// The map the copies are made through (0.34 4b2a).
+    display: Option<super::super::picker::Shown>,
 }
 
 impl Grid {
+    /// As of the last layout (logical): an item's width and height, and the gap between items.
+    pub(super) fn metrics(&self) -> ([f32; 2], f32) {
+        (self.cell, self.gap)
+    }
+
     pub(super) fn new() -> Self {
         Self {
             size: 96.0,
@@ -68,6 +75,7 @@ impl Grid {
             gap: 0.0,
             text_h: 0.0,
             pad: super::super::Edges::ZERO,
+            display: None,
         }
     }
 }
@@ -349,7 +357,12 @@ impl Ui {
         check(picture.width() > 0 && picture.height() > 0, "a thumbnail needs at least one pixel")?;
         let side = self.grid_side(size);
         self.grid_restale(grid, side);
-        let copy = shrink(picture, side);
+        let mut copy = shrink(picture, side);
+        if let Some(map) = &self.grid(grid)?.display {
+            let mut px = copy.as_bytes().to_vec();
+            map.0.map_rgba8(&mut px);
+            copy = Surface::from_rgba(copy.width(), copy.height(), px).expect("the same size");
+        }
         let bytes = copy.as_bytes().len();
         let old = self.grid(grid)?.copies.get(&key).copied();
         let image = match old {
@@ -405,6 +418,33 @@ impl Ui {
             self.layout_dirty = true;
         }
         Ok(())
+    }
+
+    /// Show a grid's thumbnails through a display map (0.34 4b2a), as a colour picker's images
+    /// ([`Ui::set_color_picker_display`]): each copy is mapped when it is made, so a new map (one with another
+    /// [`ColorMap::key`](crate::ui::ColorMap::key), or none) drops the copies and the items that show are asked for again. Icons are not mapped
+    /// (the UI's own colours are not colour-managed).
+    pub fn set_thumbnail_display(
+        &mut self,
+        grid: WidgetId,
+        map: Option<std::sync::Arc<dyn super::super::ColorMap>>,
+    ) -> Result<(), UiError> {
+        let g = self.grid_mut(grid)?;
+        let same = match (&g.display, &map) {
+            (None, None) => true,
+            (Some(a), Some(b)) => a.0.key() == b.key(),
+            _ => false,
+        };
+        g.display = map.map(super::super::picker::Shown);
+        if !same {
+            self.forget_thumbnail(grid, None)?;
+        }
+        Ok(())
+    }
+
+    /// Whether a grid has a display map.
+    pub fn thumbnail_has_display(&self, grid: WidgetId) -> bool {
+        self.grid(grid).is_ok_and(|g| g.display.is_some())
     }
 
     /// The side of a grid's thumbnail boxes, in logical pixels.
@@ -698,6 +738,7 @@ pub(super) fn draw(ui: &mut Ui, cmds: &mut Vec<DrawCmd>, id: WidgetId) {
         let ty = ((it.o[1] + pad.top + size + pad.bottom) * s).round() as i32;
         cmds.push(DrawCmd::Text { x: tx as i32, y: ty, text, px, color: colors.text, font });
     }
+    super::gesture::overlay(ui, cmds, id);
     cmds.push(DrawCmd::PopClip);
 }
 

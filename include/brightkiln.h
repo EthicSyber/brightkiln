@@ -2160,6 +2160,12 @@
 #define BK_UI_EVENT_THUMBNAIL_WANTED 19
 
 /**
+ * The user dragged a movable row among its siblings; `data` is its key and `ascending` its new index among them
+ * (counted with it taken out): move it in the source's data, then `bk_ui_view_invalidate`.
+ */
+#define BK_UI_EVENT_ROW_MOVED 20
+
+/**
  * `BkUiDrawCmd.kind`: fill `rect` with `color`.
  */
 #define BK_UI_DRAW_RECT 0
@@ -6305,12 +6311,12 @@ typedef struct {
   uint32_t kind;
   /**
    * The property's key (`BK_UI_EVENT_EDITED`), the animation's id (`BK_UI_EVENT_ANIM_DONE`), or:
-   * The row's key (`BK_UI_EVENT_EXPANDED`, `_COLLAPSED`, `_TOGGLED`; the item's for `_THUMBNAIL_WANTED`) or the
+   * The row's key (`BK_UI_EVENT_EXPANDED`, `_COLLAPSED`, `_TOGGLED`, `_ROW_MOVED`; the item's for `_THUMBNAIL_WANTED`) or the
    * column (`BK_UI_EVENT_SORTED`, `_COLUMN_RESIZED`); 0 for the other kinds.
    */
   uint64_t data;
   /**
-   * 1 if a `BK_UI_EVENT_SORTED` column sorts ascending, else 0.
+   * 1 if a `BK_UI_EVENT_SORTED` column sorts ascending, else 0; a `BK_UI_EVENT_ROW_MOVED` row's new index.
    */
   uint32_t ascending;
 } BkUiEvent;
@@ -12776,8 +12782,8 @@ int32_t bk_ui_max_chars(const BkUi *ui,
 
 /**
  * Types `len` bytes of UTF-8 text into the focused text input or text area, replacing its selection (a text area
- * keeps line breaks, other control characters are dropped): 1 if one has focus (so the game should not take the
- * text), else 0.
+ * keeps line breaks, other control characters are dropped), or finds a row with it in a focused list, tree, table
+ * or grid (type-ahead): 1 if either took it (so the game should not take the text), else 0.
  */
 int32_t bk_ui_type_text(BkUi *ui,
                         const char *s,
@@ -13308,6 +13314,12 @@ int32_t bk_ui_row_set_check(BkUiRow *row, const int32_t *checked);
  * Says whether a row has children it can be expanded to show (trees and tables).
  */
 int32_t bk_ui_row_set_has_children(BkUiRow *row, int32_t has);
+
+/**
+ * Says whether the user may drag a row to another place among its siblings (`BK_UI_EVENT_ROW_MOVED`).
+ */
+int32_t bk_ui_row_set_movable(BkUiRow *row,
+                              int32_t movable);
 
 /**
  * Tells a view its data changed: it asks its source again at the next layout.
@@ -19810,6 +19822,14 @@ int32_t bk_img_view_display_color(BkImgView *view,
 int32_t bk_ui_set_color_picker_display(BkUi *ui,
                                        uint32_t id,
                                        const BkImgTransform *transform);
+
+/**
+ * Shows a thumbnail grid's thumbnails through `transform` (null: as they are): each copy is mapped when it is made,
+ * so a new transform (or none) drops the copies and the items that show are asked for again (0.34 4b2a).
+ */
+int32_t bk_ui_set_thumbnail_display(BkUi *ui,
+                                    uint32_t id,
+                                    const BkImgTransform *transform);
 
 #if defined(BK_GPU)
 /**

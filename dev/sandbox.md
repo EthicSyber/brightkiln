@@ -1149,3 +1149,16 @@ GitHub). None of this applies on the maintainer's Mac.
 - clippy flags an `if` whose body is only another `if` (`collapsible_if`, both toolchains), and `if d == 0 { 0 }
   else { n / d }` in test code (`manual_checked_div`): write `n.checked_div(d).map_or(0, ...)`.
 
+## View gestures (0.34, 4b2a)
+
+- A dialog given `Size::Fixed` by `set_size` already keeps that size (capped to the viewport less 16 per side), and
+  turning its body's scroll axes off lets a `Fill` view inside fill it: no `ui` change was needed for the file dialog.
+- Finding a list row's rectangle in tests by scanning `view_row_at_point` from the view's top meets the view's
+  padding first (no row there): scan for the first row's key, then for where it ends.
+- A band or a row move needs the press's `Drag` returned from `view_press` (the `capture` then holds the pointer);
+  `pointer_left` drops the drag but not the view's `gesture`, which the next press replaces and the overlay ignores
+  while `ui.drag` is not this view's.
+- `bk_ui_type_text` returns 1 (taken), not `BK_OK`; a bogus C handle in a test must not be a small number (other
+  tests' handles can be live in the same process): use something like `0x7654_3210`.
+- The C `BkUiEvent` had no field for a second number besides `ascending`: `RowMoved`'s index rides there.
+

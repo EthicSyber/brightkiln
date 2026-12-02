@@ -116,7 +116,7 @@ impl Ui {
             Drag::Dock { .. } => BK_CURSOR_MOVE,
             Drag::Pan { .. } => BK_CURSOR_GRABBING,
             Drag::Text { .. } => BK_CURSOR_TEXT,
-            Drag::Tab { .. } | Drag::Thumb { .. } => BK_CURSOR_ARROW,
+            Drag::Tab { .. } | Drag::Thumb { .. } | Drag::View { .. } => BK_CURSOR_ARROW,
         }
     }
 }

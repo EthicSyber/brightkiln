@@ -1,4 +1,4 @@
-# piece 4b1b (0.34): the image browser's thumbnails (thumbnailer, memory and disk caches).
+# piece 4b2a (0.34): type-ahead find, rubber bands, movable rows and a grid's display map in every view.
 # What scripts/test_quick.sh runs for this sub-piece; each tarball rewrites it for its own changes.
 #   lib <filter>                 lib tests (release)
 #   doc <filter>                 doc tests whose name holds the filter (release)
@@ -8,9 +8,16 @@
 #   profile <workload>           tests/imaging_profile.rs workload sampled with macOS's `sample`
 #   pytest <file>                python/tests/<file> (after a release build of the library)
 #   c <file> [-D...]             tests/c/<file> built against the release library and run
-lib imaging::browse
-lib ui::views
-doc browse
-test imaging_browse
-test imaging_browse_thumbs
+lib ui::
+doc starts_with_folded
+doc add_list
+doc add_thumbnail_grid
+test ui_view_gestures
+test ffi_ui_gestures
 test ui_thumbs
+test ui_views
+test ffi_ui_thumbs
+test ui_shortcuts
+pytest test_ui_gestures.py
+pytest test_ui_thumbs.py
+pytest test_ui.py
