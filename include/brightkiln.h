@@ -3843,6 +3843,26 @@
 #define BK_IMG_TOOL_CURSOR_TEXT 19
 
 /**
+ * A curve that is `y = x` ([`BkImgCurve`]'s `kind`).
+ */
+#define BK_IMG_CURVE_IDENTITY 0
+
+/**
+ * A curve `y = x^g`, `g` in `params[0]`.
+ */
+#define BK_IMG_CURVE_GAMMA 1
+
+/**
+ * A curve of `count` samples (0 to 65535) spread evenly over 0..1, interpolated linearly.
+ */
+#define BK_IMG_CURVE_SAMPLED 2
+
+/**
+ * An ICC parametric curve: function `para` (1 to 4) of `params` `g, a, b, c, d, e, f`.
+ */
+#define BK_IMG_CURVE_PARAMETRIC 3
+
+/**
  * Standard buttons, by position: the bottom face button (A on an Xbox pad, Cross on a PlayStation pad).
  */
 #define BK_PAD_BUTTON_SOUTH 0
@@ -4525,6 +4545,11 @@ typedef struct BkImgPipeline BkImgPipeline;
 typedef struct BkImgPreview BkImgPreview;
 
 /**
+ * An ICC colour profile brightkiln can apply (RGB matrix/TRC or grey TRC). Free with `bk_img_profile_free`.
+ */
+typedef struct BkImgProfile BkImgProfile;
+
+/**
  * A raster: an image in any pixel format, stored as shared tiles (copying one is cheap). Free with
  * `bk_img_raster_free`.
  */
@@ -4555,6 +4580,11 @@ typedef struct BkImgSources BkImgSources;
  * A tool controller. Free with `bk_img_tools_free`.
  */
 typedef struct BkImgTools BkImgTools;
+
+/**
+ * A colour transform from one profile to another (relative colorimetric). Free with `bk_img_transform_free`.
+ */
+typedef struct BkImgTransform BkImgTransform;
 
 /**
  * A canvas view. Free with `bk_img_view_free` (which stops its drawing and waits for its thread).
@@ -8567,6 +8597,118 @@ typedef struct {
    */
   uint32_t sel_h;
 } BkImgToolEvent;
+
+/**
+ * CIE x, y chromaticities of a white point and three primaries (`bk_img_profile_rgb`).
+ */
+typedef struct {
+  /**
+   * The white point's x, y.
+   */
+  double white[2];
+  /**
+   * Red's x, y.
+   */
+  double red[2];
+  /**
+   * Green's x, y.
+   */
+  double green[2];
+  /**
+   * Blue's x, y.
+   */
+  double blue[2];
+} BkImgPrimaries;
+
+/**
+ * A tone curve: how a stored value (0 to 1) maps to linear light.
+ */
+typedef struct {
+  /**
+   * `BK_IMG_CURVE_*`.
+   */
+  uint32_t kind;
+  /**
+   * The parametric function (1 to 4) of a `BK_IMG_CURVE_PARAMETRIC` curve.
+   */
+  uint32_t para;
+  /**
+   * The gamma (`params[0]`) or the parametric curve's `g, a, b, c, d, e, f` (unused ones 0).
+   */
+  double params[7];
+  /**
+   * A sampled curve's samples (given to the library; null when a curve is read: see `bk_img_profile_curve`).
+   */
+  const uint16_t *samples;
+  /**
+   * How many samples (at least 2 for a sampled curve).
+   */
+  size_t count;
+} BkImgCurve;
+
+/**
+ * What a profile is (`bk_img_profile_info`).
+ */
+typedef struct {
+  /**
+   * The ICC version, major and minor.
+   */
+  uint8_t major;
+  /**
+   * See `major`.
+   */
+  uint8_t minor;
+  /**
+   * 1 for a grey profile, 0 for an RGB one.
+   */
+  uint8_t grey;
+  /**
+   * How many tone curves (1 or 3).
+   */
+  uint8_t curves;
+  /**
+   * Linear RGB to D50 XYZ, rows X, Y, Z (an RGB profile's colorants; zeros for a grey one).
+   */
+  double matrix[9];
+  /**
+   * The FNV-1a of the profile's bytes (two profiles mapping colours alike can have other bytes).
+   */
+  uint64_t fingerprint;
+} BkImgProfileInfo;
+
+/**
+ * What an ICC profile's header says, read without refusing kinds brightkiln cannot apply (`bk_img_icc_header`).
+ */
+typedef struct {
+  /**
+   * The ICC version, major and minor.
+   */
+  uint8_t major;
+  /**
+   * See `major`.
+   */
+  uint8_t minor;
+  /**
+   * 1 when `bk_img_profile_parse` reads it.
+   */
+  uint8_t supported;
+  /**
+   * Unused (0).
+   */
+  uint8_t reserved;
+  /**
+   * The class signature (`mntr`, `scnr`, `prtr`, `link`, ...).
+   */
+  uint8_t device_class[4];
+  /**
+   * The data colour space signature (`RGB `, `GRAY`, `CMYK`, `Lab `, ...).
+   */
+  uint8_t space[4];
+  /**
+   * The connection space signature (`XYZ ` or `Lab `).
+   */
+  uint8_t pcs[4];
+} BkImgIccHeader;
 
 #if defined(BK_WINDOW)
 /**
@@ -19480,6 +19622,194 @@ int32_t bk_img_tools_transform_quad(const BkImgTools *tools,
  */
 int32_t bk_img_tools_crop_box(const BkImgTools *tools,
                               double *crop);
+
+/**
+ * Reads an ICC profile of `len` bytes (version 2 or 4, RGB matrix/TRC or grey TRC) into `*profile`. Other kinds
+ * (lookup tables, CMYK, Lab, device links, ...) fail with `BK_IMG_ERR_FORMAT`, saying which; any bytes are safe
+ * to give.
+ */
+int32_t bk_img_profile_parse(const uint8_t *data,
+                             size_t len,
+                             BkImgProfile **profile);
+
+/**
+ * A built-in profile by name: `"srgb"`, `"linear_srgb"` or `"display_p3"`.
+ */
+int32_t bk_img_profile_builtin(const char *name, size_t len, BkImgProfile **profile);
+
+/**
+ * An RGB profile from chromaticities and one curve for the three channels, named `name` (UTF-8, may be empty),
+ * written as an ICC version 4 display profile and read back. Fails for a chromaticity whose y is 0 or not finite,
+ * primaries that make no colour space, or a curve that cannot be written.
+ */
+int32_t bk_img_profile_rgb(const BkImgPrimaries *primaries,
+                           const BkImgCurve *curve,
+                           const char *name,
+                           size_t name_len,
+                           BkImgProfile **profile);
+
+/**
+ * A grey profile with this curve, named `name`.
+ */
+int32_t bk_img_profile_grey(const BkImgCurve *curve,
+                            const char *name,
+                            size_t name_len,
+                            BkImgProfile **profile);
+
+/**
+ * The profile an image's metadata gives (its ICC profile; else the sRGB chunk; else gamma and chromaticities):
+ * 1 with it in `*profile`, 0 when the metadata gives none (`*profile` null; most software then takes sRGB).
+ * Fails for an ICC profile `bk_img_profile_parse` refuses.
+ */
+int32_t bk_img_profile_from_meta(const BkImgMeta *meta,
+                                 BkImgProfile **profile);
+
+/**
+ * Frees a profile (transforms, documents and views using it keep their own).
+ */
+int32_t bk_img_profile_free(BkImgProfile *profile);
+
+/**
+ * The profile's ICC bytes (up to `cap` into `buf`, the full length in `*len`), to embed or save.
+ */
+int32_t bk_img_profile_icc(const BkImgProfile *profile, uint8_t *buf, size_t cap, size_t *len);
+
+/**
+ * The profile's description (UTF-8; up to `cap` bytes into `buf`, the full length in `*len`).
+ */
+int32_t bk_img_profile_name(const BkImgProfile *profile, uint8_t *buf, size_t cap, size_t *len);
+
+/**
+ * The profile's version, kind, matrix, curve count and fingerprint.
+ */
+int32_t bk_img_profile_info(const BkImgProfile *profile, BkImgProfileInfo *info);
+
+/**
+ * Curve `index` (0 to 2 for red, green, blue; 0 for grey) into `*curve`; a sampled curve's samples (up to `cap`)
+ * into `samples` (`curve->count` is their full number; `curve->samples` is left null).
+ */
+int32_t bk_img_profile_curve(const BkImgProfile *profile,
+                             size_t index,
+                             BkImgCurve *curve,
+                             uint16_t *samples,
+                             size_t cap);
+
+/**
+ * 1 when two profiles map colours the same way (the same colorants and curves, whatever their names), else 0.
+ */
+int32_t bk_img_profile_equal(const BkImgProfile *a,
+                             const BkImgProfile *b);
+
+/**
+ * Describes any ICC profile's header (`len` bytes) without refusing kinds brightkiln cannot apply; its
+ * description (UTF-8, up to `cap` bytes into `name`, the full length in `*name_len`; may be null with 0). Fails
+ * only for bytes that are not an ICC profile at all.
+ */
+int32_t bk_img_icc_header(const uint8_t *data,
+                          size_t len,
+                          BkImgIccHeader *header,
+                          uint8_t *name,
+                          size_t cap,
+                          size_t *name_len);
+
+/**
+ * The transform from `src` to `dst` into `*transform`.
+ */
+int32_t bk_img_transform_new(const BkImgProfile *src,
+                             const BkImgProfile *dst,
+                             BkImgTransform **transform);
+
+/**
+ * Frees a transform.
+ */
+int32_t bk_img_transform_free(BkImgTransform *transform);
+
+/**
+ * 1 when the two profiles compare equal (applying it changes nothing), else 0.
+ */
+int32_t bk_img_transform_is_identity(const BkImgTransform *transform);
+
+/**
+ * A raster transformed into a new raster `*out` (its size, depth and colour-space tag kept; grey becomes RGB
+ * with an RGB destination and RGB grey with a grey one), on the control's threads (null: one per core).
+ */
+int32_t bk_img_transform_apply(const BkImgTransform *transform,
+                               const BkImgRaster *img,
+                               const BkImgControl *control,
+                               BkImgRaster **result);
+
+/**
+ * Transforms `len` bytes of packed pixels of format `fmt` in place. The mode must stay as it is (RGB or RGBA
+ * between RGB profiles, grey or grey and alpha between grey profiles); indexed and CMYK are refused.
+ */
+int32_t bk_img_transform_apply_pixels(const BkImgTransform *transform,
+                                      const BkImgPixelFormat *fmt,
+                                      uint8_t *data,
+                                      size_t len);
+
+/**
+ * The document's working profile (its metadata's; sRGB when none) into `*profile`. Fails, changing nothing,
+ * for a profile in the metadata that brightkiln does not apply.
+ */
+int32_t bk_img_doc_profile(const BkImgDoc *doc,
+                           BkImgProfile **profile);
+
+/**
+ * Assigns a profile (null: none, so sRGB): the colours the pixels mean change, their values do not. A step
+ * named `"assign profile"` when the history is on.
+ */
+int32_t bk_img_doc_assign_profile(BkImgDoc *doc,
+                                  const BkImgProfile *profile);
+
+/**
+ * Converts the document to a profile: every pixel layer's pixels and text colour go from the working profile to
+ * `profile`, which is then assigned. A step named `"convert to profile"` when the history is on.
+ */
+int32_t bk_img_doc_convert_profile(BkImgDoc *doc,
+                                   const BkImgProfile *profile);
+
+/**
+ * 1 when the document is drawn in linear light, 0 when on its stored values.
+ */
+int32_t bk_img_doc_linear_light(const BkImgDoc *doc);
+
+/**
+ * Draws the document in linear light (`on` 1) or on its stored values (0): layers composite, and painting,
+ * gradients and resampling work, in the working profile's linear values. A step named `"linear light"` when
+ * the history is on and the setting changes.
+ */
+int32_t bk_img_doc_set_linear_light(BkImgDoc *doc,
+                                    uint8_t on);
+
+/**
+ * Draws the view's canvas through a monitor profile (null: none, the default, so the stored values are shown as
+ * they are): each chunk is converted from the document's working profile to `profile`. The next
+ * `bk_img_view_update` shows it.
+ */
+int32_t bk_img_view_set_display_profile(BkImgView *view,
+                                        const BkImgProfile *profile);
+
+/**
+ * The view's display profile: 1 with it in `*profile`, 0 when it has none (`*profile` null).
+ */
+int32_t bk_img_view_display_profile(const BkImgView *view, BkImgProfile **profile);
+
+/**
+ * The 8-bit RGBA a swatch of a document colour should show in this view: `codes` (four codes at the document's
+ * depth) through the view's display transform (as they are without a display profile) into `rgba`.
+ */
+int32_t bk_img_view_display_color(BkImgView *view,
+                                  const BkImgDoc *doc,
+                                  const uint16_t *codes,
+                                  uint8_t *rgba);
+
+/**
+ * Draws a colour picker's square, strips and swatches through `transform` (null: as they are), so they show the
+ * stored colours as a document's display would; its colour and fields stay the stored codes.
+ */
+int32_t bk_ui_set_color_picker_display(BkUi *ui,
+                                       uint32_t id,
+                                       const BkImgTransform *transform);
 
 #if defined(BK_GPU)
 /**

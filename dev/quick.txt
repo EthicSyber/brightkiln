@@ -1,4 +1,4 @@
-# piece 4a3b (0.34): editing in linear light (painting, fills, gradients, geometry, layer transforms).
+# piece 4a4 (0.34): colour management from C and Python, docs and the demo.
 # What scripts/test_quick.sh runs for this sub-piece; each tarball rewrites it for its own changes.
 #   lib <filter>                 lib tests (release)
 #   doc <filter>                 doc tests whose name holds the filter (release)
@@ -9,15 +9,13 @@
 #   pytest <file>                python/tests/<file> (after a release build of the library)
 #   c <file> [-D...]             tests/c/<file> built against the release library and run
 lib imaging::color
-lib imaging::doc
-doc set_linear_light
-test imaging_doc_paint
-test imaging_doc_fill
-test imaging_doc_geom
-test imaging_doc_xform
+doc color
+doc ImagingGuide
+doc EditorGuide
+test ffi_imaging_color
+test editor_lab
 test imaging_doc_linear
-test imaging_doc
-test imaging_doc_tools_paint
-test imaging_doc_script
+pytest test_imaging_color.py
+pytest test_editor_lab.py
 pytest test_resample_reference.py
 pytest test_docs.py

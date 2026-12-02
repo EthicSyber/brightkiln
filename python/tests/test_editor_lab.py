@@ -25,7 +25,14 @@ FILES = {"document/flat.png", "document/part.png", "document/plain.png", "docume
          "view/retina_200.png", "view/ants_0.png", "view/ants_3.png", "view/overlays.png", "view/changed.png",
          "view/level_2.png", "ui/view_menu.png", "ui/context.png", "ui/file_menu.png", "ui/shortcuts.txt",
          "ui/dialog.png", "ui/message.png", "ui/picker.png", "ui/thumbs.png", "ui/thumbs_end.png",
-         "tools/gradient_open.png", "tools/turned.png", "tools/final.png"}
+         "tools/gradient_open.png", "tools/turned.png", "tools/final.png",
+         "color/p3.png", "color/linear.png", "color/linear.bkimage", "color/display_srgb.png",
+         "color/export_srgb.png", "color/gamma18.icc"}
+
+COLOR_LINES = ["color: working profile sRGB", "color: converted to Display P3, pixel 308 164 is [73, 131, 52, 255]",
+               "color: in linear light, pixel 308 164 is [104, 133, 54, 255]", "color: linear.bkimage is version 3",
+               "color: P3 234 51 35 shows as [255, 0, 0, 255] on an sRGB display",
+               'color: export_srgb.png embeds "sRGB"', "color: gamma18.icc, version 4.4, mntr RGB, 552 bytes"]
 
 
 VIEW_LINES = ["view: fitted at 0.7500, origin 0 5", "view: zoom 0.3333, origin 33 24",
@@ -194,6 +201,9 @@ def test_the_python_demo_writes_every_file(python_files):
     colour_lines, thumb_lines = colour_lines[:tl], colour_lines[tl:]
     ol = next(i for i, l in enumerate(thumb_lines) if l.startswith("tools: "))  # the tool controller (3c3, 3c4)
     thumb_lines, tool_lines = thumb_lines[:ol], thumb_lines[ol:]
+    kl = next(i for i, l in enumerate(tool_lines) if l.startswith("color: "))  # colour management (4a4)
+    tool_lines, color_lines = tool_lines[:kl], tool_lines[kl:]
+    assert color_lines == COLOR_LINES, color_lines
     assert tool_lines == TOOL_LINES, tool_lines
     assert thumb_lines == THUMB_LINES, thumb_lines
     assert colour_lines == COLOUR_LINES, colour_lines

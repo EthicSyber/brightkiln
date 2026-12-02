@@ -853,6 +853,102 @@ assert bad.status == "failed" and bad.error_kind == "format"
 print(report.to_text().splitlines()[1])               #   "format": "brightkiln_report",
 ```
 
+## Colour management
+
+A raster's values mean colours only through a colour profile: sRGB's code 255 red is a less saturated red than
+Display P3's. brightkiln keeps the profile an image file holds in its metadata (`ImageMeta::icc`, PNG's colour
+chunks) and never applies it unless asked, so every decode, operation and encode works on the stored values as
+before. When colours must be carried from one profile to another, `imaging::color` reads ICC profiles and converts
+between them.
+
+**Profiles.** `Profile` reads ICC version 2 and 4 profiles of the two kinds screens, cameras and image files use
+most: RGB matrix/TRC (three colorants and three tone curves) and grey TRC. Other kinds (lookup tables, CMYK, Lab,
+device links) are refused with a format error; `ProfileInfo::read` (`bk_img_icc_header`,
+`imaging.profile_header`) describes any profile without refusing it, so it can be kept as it is. sRGB, linear sRGB
+and Display P3 are built in, and `Profile::rgb` / `Profile::grey` build others from chromaticities and a curve
+(`Curve`: gamma, sampled, or an ICC parametric function), written as ICC version 4 profiles that `Profile::icc`
+gives back to embed. `Profile::from_meta` finds an image's profile from its metadata (the ICC profile, else the sRGB
+chunk, else gamma and chromaticities). Two profiles are equal when they map colours the same way, whatever their
+names.
+
+**Transforms.** A `Transform` maps colours from one profile to another by the relative colorimetric intent: each
+sample decoded by its source curve, through the two colorant matrices, encoded by the destination's curve; colours
+outside the destination clip. It runs on whole rasters (`apply`, on threads) or packed pixels in place
+(`apply_pixels`), and gives exactly what its documented rule gives, code for code (checked against an independent
+reference, and against Little CMS within one code). The `convert_profile` step does it inside pipelines and on a
+raster with its metadata: from the image's own profile (or `assume`d sRGB) to `to`, embedding `to` by default.
+Loading a document (`profile` in `LoadOptions`) and exporting one (`profile` in `ExportOptions`) convert the same
+way; option and step text names a profile as `"srgb"`, `"linear_srgb"`, `"display_p3"` or `{"icc": "<base64>"}`.
+
+```rust
+use brightkiln::imaging::color::{Curve, Primaries, Profile, Transform};
+use brightkiln::imaging::{ImageMeta, PixelFormat, Raster, Runner};
+
+let red = Raster::from_bytes(1, 1, PixelFormat::RGB8, &[255, 0, 0]).unwrap();
+let t = Transform::new(&Profile::srgb(), &Profile::display_p3()).unwrap();
+assert_eq!(t.apply(&red, &Runner::default()).unwrap().to_bytes(), vec![234, 51, 35]);
+
+// a profile of your own, embedded in metadata and found there again
+let g22 = Profile::rgb(&Primaries::SRGB, Curve::Gamma(2.2), "sRGB primaries, gamma 2.2").unwrap();
+let meta = ImageMeta { icc: Some(g22.to_meta()), ..ImageMeta::default() };
+assert_eq!(Profile::from_meta(&meta).unwrap(), Some(g22.clone()));
+assert_eq!(Profile::parse(g22.icc()).unwrap(), g22);
+```
+
+```python
+from brightkiln import imaging
+
+red = imaging.Raster.from_bytes(1, 1, imaging.RGB8, bytes([255, 0, 0]))
+t = imaging.Transform(imaging.Profile.srgb(), imaging.Profile.display_p3())
+assert t.apply(red).tobytes() == bytes([234, 51, 35])
+assert red.convert_profile(to=imaging.Profile.display_p3()).tobytes() == bytes([234, 51, 35])
+
+g22 = imaging.Profile.rgb(imaging.SRGB_PRIMARIES, imaging.Curve.gamma(2.2), "sRGB primaries, gamma 2.2")
+meta = imaging.Meta()
+meta.icc = (g22.name, g22.icc)
+assert imaging.Profile.from_meta(meta) == g22
+assert imaging.profile_header(g22.icc).supported
+```
+
+```c
+#include <stdint.h>
+#include <string.h>
+#include "brightkiln.h"
+
+int main(void) {
+    BkImgProfile *srgb = NULL, *p3 = NULL, *g22 = NULL;
+    if (bk_img_profile_builtin("srgb", 4, &srgb) != BK_OK) return 1;
+    if (bk_img_profile_builtin("display_p3", 10, &p3) != BK_OK) return 1;
+    BkImgTransform *t = NULL;
+    if (bk_img_transform_new(srgb, p3, &t) != BK_OK) return 1;
+    uint8_t px[4] = {255, 0, 0, 255};
+    BkImgPixelFormat rgba = {BK_IMG_MODE_RGBA, BK_IMG_DEPTH_U8, BK_IMG_SPACE_SRGB};
+    if (bk_img_transform_apply_pixels(t, &rgba, px, sizeof px) != BK_OK) return 1;
+    int ok = px[0] == 234 && px[1] == 51 && px[2] == 35;
+
+    /* a profile of your own: sRGB's primaries and a gamma of 2.2 */
+    BkImgPrimaries pr = {{0.3127, 0.3290}, {0.64, 0.33}, {0.30, 0.60}, {0.15, 0.06}};
+    BkImgCurve gamma = {BK_IMG_CURVE_GAMMA, 0, {2.2, 0, 0, 0, 0, 0, 0}, NULL, 0};
+    const char *name = "sRGB primaries, gamma 2.2";
+    if (bk_img_profile_rgb(&pr, &gamma, name, strlen(name), &g22) != BK_OK) return 1;
+    uint8_t icc[1024];
+    size_t n = 0;
+    if (bk_img_profile_icc(g22, icc, sizeof icc, &n) != BK_OK || n > sizeof icc) return 1;
+    BkImgIccHeader h;
+    if (bk_img_icc_header(icc, n, &h, NULL, 0, NULL) != BK_OK) return 1;
+    ok = ok && h.supported == 1 && memcmp(h.space, "RGB ", 4) == 0;
+
+    bk_img_transform_free(t);
+    bk_img_profile_free(g22);
+    bk_img_profile_free(p3);
+    bk_img_profile_free(srgb);
+    return ok ? 0 : 1;
+}
+```
+
+Layered documents have a working profile, can be drawn in linear light, and are shown through a monitor profile:
+see [the image editor](editor.md#colour).
+
 ## Errors and limits
 
 Every failure has a kind:

@@ -1101,3 +1101,19 @@ GitHub). None of this applies on the maintainer's Mac.
 - Fuzzing 4a3b (all targets built, about 10 minutes): `tool_events` (documents drawn in linear light from a byte)
   and `session_script` each about 146 runs/s for 3 minutes, with no crash. A check script made by joining two
   scripts lost the second one's `cd`: give each step's paths in full.
+
+## Colour management from C and Python (0.34, 4a4)
+
+- 4a4 was written in a third worktree (`../bk3`, `CARGO_TARGET_DIR=/home/claude/t3`) while 4a3b's checks ran;
+  Python was tried against `t3/release` with `BRIGHTKILN_LIB`.
+- cbindgen renames a struct field called `class` to `class_` (a C++ keyword): name such fields otherwise
+  (`BkImgIccHeader::device_class`).
+- A PNG the demos save may be RGB when the image is opaque (the encoder reduces): read pixels back with an
+  explicit format (`tobytes(imaging.RGBA8)`) before indexing them by 4.
+- `python/tests/test_docs.py`'s reference check lists a named tuple's `count` and `index` as public names: a
+  class meant for the reference is better a small class with `__slots__`, `__eq__` and `__hash__`.
+- `tests/editor_lab.rs` lists every file the demo writes and the summary's last lines: a new demo section adds its
+  files there and its lines as a block of their own (the earlier last block gets an end index).
+- Fuzzing 4a4 (all targets built, about 10 minutes): `profile_ffi_calls` did about 7 000 runs/s for 5 minutes from
+  5 seeds (an ICC profile, four curves), `icc_profile` about 670, with no crash. The whole Python suite under
+  xvfb-run fails only where this sandbox lacks a GPU build or python-xlib (window and input tests).

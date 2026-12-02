@@ -59,7 +59,10 @@
  * name typed, the box and the slider changed from the keyboard, OK answered by a dialog that holds while a question
  * stacked over it is answered (dialog.png), then a message of the result (message.png); the events listed. Then
  * (3b2b) colours: a colour dialog at 16 bits answered from its hex and hue fields (its codes, floats and the recent
- * colours listed), and a picker at 8 bits with presets clicked on its square and a preset (picker.png).
+ * colours listed), and a picker at 8 bits with presets clicked on its square and a preset (picker.png). Then (4a)
+ * colour, in OUT_FOLDER/color: the working profile, the document converted to Display P3 (p3.png) and drawn in linear
+ * light (linear.png, linear.bkimage of version 3), a view through an sRGB display (display_srgb.png) and a swatch's
+ * colour there, an export to sRGB with the profile embedded (export_srgb.png) and a profile of its own (gamma18.icc).
  * examples/editor_lab.rs (Rust) and python/editor_lab.py (Python) do the same work and write the same files, byte for byte
  * (python/tests/test_editor_lab.py checks it). POSIX only (mkdir, opendir). */
 #include <dirent.h>
@@ -2142,6 +2145,105 @@ static void editor_tools(BkImgDoc *src, size_t threads) {
     bk_img_doc_free(td);
 }
 
+/* Writes `len` bytes into a file under the output folder. */
+static void write_bytes(const char *rel, const uint8_t *data, size_t len) {
+    FILE *f = fopen(at(rel), "wb");
+    if (!f || fwrite(data, 1, len, f) != len || fclose(f) != 0) check(BK_ERR_IO, rel);
+}
+
+/* The name of a profile (into a buffer of `cap` bytes, NUL-ended). */
+static const char *profile_name(BkImgProfile *p, char *buf, size_t cap) {
+    size_t n = 0;
+    check(bk_img_profile_name(p, (uint8_t *)buf, cap - 1, &n), "a profile's name");
+    buf[n < cap - 1 ? n : cap - 1] = 0;
+    return buf;
+}
+
+/* Colour (4a): the working profile, the document converted to Display P3 and drawn in linear light, a view through
+ * an sRGB display, an export to sRGB with the profile embedded, and a profile of its own. */
+static void editor_color(BkImgDoc *doc, size_t threads) {
+    make_dir(at("color"));
+    check(bk_img_doc_set_threads(doc, (uint32_t)threads), "threads");
+    char name[128];
+    BkImgProfile *p = NULL, *srgb = NULL, *p3 = NULL;
+    check(bk_img_profile_builtin("srgb", 4, &srgb), "sRGB");
+    check(bk_img_profile_builtin("display_p3", 10, &p3), "Display P3");
+    check(bk_img_doc_profile(doc, &p), "the working profile");
+    line("color: working profile %s", profile_name(p, name, sizeof name));
+    bk_img_profile_free(p);
+    check(bk_img_doc_convert_profile(doc, p3), "convert");
+    check(bk_img_doc_profile(doc, &p), "the working profile");
+    profile_name(p, name, sizeof name);
+    bk_img_profile_free(p);
+    const char *names[2] = {"color/p3.png", "color/linear.png"};
+    for (int k = 0; k < 2; k++) {
+        if (k == 1) check(bk_img_doc_set_linear_light(doc, 1), "linear light");
+        BkImgRaster *r = NULL;
+        check(bk_img_doc_flatten(doc, ctl, &r), "flatten");
+        uint8_t px[4];
+        BkImgRect one = {308, 164, 1, 1};
+        check(bk_img_raster_read(r, &one, &RGBA8, px, 4, 0), "a pixel");
+        if (k == 0)
+            line("color: converted to %s, pixel 308 164 is [%u, %u, %u, %u]", name, px[0], px[1], px[2], px[3]);
+        else
+            line("color: in linear light, pixel 308 164 is [%u, %u, %u, %u]", px[0], px[1], px[2], px[3]);
+        save(names[k], r);
+    }
+    uint8_t *file = NULL;
+    size_t len = 0;
+    check(bk_img_doc_to_bkimage(doc, NULL, 0, ctl, &file, &len), "linear.bkimage");
+    line("color: linear.bkimage is version %u", len > 21 ? (unsigned)file[20] | (unsigned)file[21] << 8 : 0);
+    write_bytes("color/linear.bkimage", file, len);
+    bk_buffer_free(file, len);
+
+    BkImgView *v = NULL;
+    check(bk_img_view_new(240, 160, 1.0, &v), "a view");
+    check(bk_img_view_set_threads(v, (uint32_t)threads), "threads");
+    check(bk_img_view_fit(v, doc), "fit");
+    check(bk_img_view_set_display_profile(v, srgb), "the display profile");
+    BkImgRaster *shown = NULL;
+    check(bk_img_view_render(v, doc, &shown), "render");
+    save("color/display_srgb.png", shown);
+    uint16_t codes[4] = {234, 51, 35, 255};
+    uint8_t c[4];
+    check(bk_img_view_display_color(v, doc, codes, c), "a swatch");
+    line("color: P3 234 51 35 shows as [%u, %u, %u, %u] on an sRGB display", c[0], c[1], c[2], c[3]);
+    bk_img_view_free(v);
+
+    const char *eo = "{\"profile\": \"srgb\"}";
+    check(bk_img_doc_export(doc, eo, strlen(eo), ctl, &file, &len), "export");
+    write_bytes("color/export_srgb.png", file, len);
+    BkImgDecoded dec = {0};
+    check(bk_img_decode(file, len, NULL, 0, ctl, &dec), "decode");
+    bk_buffer_free(file, len);
+    size_t nl = 0, dl = 0;
+    int has = bk_img_meta_icc(dec.meta, (uint8_t *)name, sizeof name - 1, &nl, NULL, 0, &dl);
+    name[nl < sizeof name - 1 ? nl : sizeof name - 1] = 0;
+    line("color: export_srgb.png embeds \"%s\"", has == 1 ? name : "none");
+    bk_img_raster_free(dec.raster);
+    bk_img_meta_free(dec.meta);
+
+    BkImgPrimaries pr = {{0.3127, 0.3290}, {0.64, 0.33}, {0.30, 0.60}, {0.15, 0.06}};
+    BkImgCurve gamma = {BK_IMG_CURVE_GAMMA, 0, {1.8, 0, 0, 0, 0, 0, 0}, NULL, 0};
+    const char *gname = "sRGB primaries, gamma 1.8";
+    BkImgProfile *g18 = NULL;
+    check(bk_img_profile_rgb(&pr, &gamma, gname, strlen(gname), &g18), "a profile of its own");
+    uint8_t icc[4096];
+    size_t n = 0;
+    check(bk_img_profile_icc(g18, icc, sizeof icc, &n), "its bytes");
+    if (n > sizeof icc) check(BK_ERR_LIMIT, "a profile larger than 4096 bytes");
+    write_bytes("color/gamma18.icc", icc, n);
+    BkImgIccHeader h;
+    check(bk_img_icc_header(icc, n, &h, NULL, 0, NULL), "its header");
+    int sl = 4;
+    while (sl > 0 && h.space[sl - 1] == ' ') sl--;
+    line("color: gamma18.icc, version %u.%u, %.4s %.*s, %zu bytes", h.major, h.minor,
+         (const char *)h.device_class, sl, (const char *)h.space, n);
+    bk_img_profile_free(g18);
+    bk_img_profile_free(p3);
+    bk_img_profile_free(srgb);
+}
+
 int main(int argc, char **argv) {
     size_t threads = 0;
     for (int i = 1; i < argc; i++) {
@@ -2235,6 +2337,9 @@ int main(int argc, char **argv) {
     editor_thumbs();
     fresh = build();
     editor_tools(fresh, threads);
+    bk_img_doc_free(fresh);
+    fresh = build();
+    editor_color(fresh, threads);
     bk_img_doc_free(fresh);
 
     FILE *f = fopen(at("document/summary.txt"), "wb");

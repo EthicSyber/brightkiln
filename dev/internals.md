@@ -346,6 +346,19 @@ module others will reuse.
   samples too); the reference `Ref` in `tests/imaging_doc.rs` takes `lin` (layers decoded, adjustments on encoded
   backdrops, the result encoded); `imaging_doc_cache.rs`'s `levels_of` and the view's `Ref` use `LinRef::levels`.
 
+## Colour management in C and Python (`src/ffi_imaging_color.rs`, `python/brightkiln/_imaging_color.py`, 0.34 4a4)
+
+- `PROFILES` and `TRANSFORMS` tables of immutable values (a handle is a clone: `profile()` / `transform()` copy it
+  out). `curve_in` checks a `BkImgCurve` (finite values, gamma above 0, 2 to 2^20 samples, functions 1 to 4);
+  `curve_c` describes one (a sampled curve's samples copied by `bk_img_profile_curve`). `irun_value` runs a check
+  outside `with_hist` so a bad profile handle fails before the document is locked. The picker's display wraps the
+  transform as `Arc<dyn ColorMap>`.
+- Python: `_imaging_color.py` is imported at the end of `imaging.py`, after `_imaging_doc` (it patches `Document`,
+  `View` and `ui.Ui`); `imaging._json_value` turns objects with `_json` (a Profile) into JSON in every option text,
+  `_Pictures.walk` likewise in steps.
+- Tests: `tests/ffi_imaging_color.rs` (C against Rust), `python/tests/test_imaging_color.py`, editor_lab's `color`
+  section (three languages, same bytes), the docs' examples; fuzz `profile_ffi_calls`.
+
 ## A document's files (`imaging/doc/bkimage.rs`, `files.rs`, `batch/text/doc.rs`, 0.34 1b1)
 
 - `bkimage.rs`: `write` walks the layers depth first giving each raster a number (pixels, then mask), writes the

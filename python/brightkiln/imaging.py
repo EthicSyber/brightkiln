@@ -307,10 +307,18 @@ def _uint(v, name, bits=32):
     return v
 
 
+def _json_value(v):
+    """Objects that stand for a JSON value in option text (a colour `Profile` as ``{"icc": base64}``)."""
+    to = getattr(v, "_json", None)
+    if to is None:
+        raise TypeError(f"{type(v).__name__} is not a JSON value")
+    return to()
+
+
 def _text(options):
     """Option text from keyword arguments: JSON with the keys as given (tuples become arrays)."""
     try:
-        return _json.dumps(options, allow_nan=False).encode("utf-8")
+        return _json.dumps(options, allow_nan=False, default=_json_value).encode("utf-8")
     except TypeError as e:
         raise TypeError(f"options must be JSON values (numbers, strings, bools, lists and dicts): {e}") from None
     except ValueError as e:
@@ -1763,6 +1771,8 @@ class _Pictures:
             return [self.walk(x) for x in v]
         if isinstance(v, Projective):
             return list(v.matrix)
+        if hasattr(v, "_json"):
+            return v._json()
         return v
 
     @property
@@ -2721,3 +2731,10 @@ __all__ += ["Document", "Layer", "LayerMask", "Renderer", "BLEND_MODES", "LayerF
             "LiveStroke", "FilterPreview", "View", "RenderCache", "CacheStats", "VIEW_DEFAULTS", "Tools", "ToolEvent",
             "TOOLS", "TOOL_CURSORS", "TOOL_EVENT_KINDS",
             "CACHE_DEFAULT_BUDGET"]
+
+# Colour management (0.34 4a): in its own file, imported here.
+from ._imaging_color import (Curve, Profile, ProfileHeader, Transform, profile_header, SRGB_PRIMARIES,  # noqa: E402
+                             DISPLAY_P3_PRIMARIES)
+
+__all__ += ["Curve", "Profile", "ProfileHeader", "Transform", "profile_header", "SRGB_PRIMARIES",
+            "DISPLAY_P3_PRIMARIES"]

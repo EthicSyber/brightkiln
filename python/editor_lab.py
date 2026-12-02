@@ -54,7 +54,11 @@ submenu), a context menu on the canvas viewport and shortcuts (one only while th
 from the keyboard and the pointer; the events listed, three frames drawn (view_menu.png, context.png, file_menu.png),
 the shortcuts written as shortcuts.txt, then changed from text and a colliding change refused. Then (3b2) a layer's
 properties in a modal dialog (dialog.png with a question stacked over it, message.png). Then (3b2b) colours: a
-colour dialog at 16 bits answered from its fields, and a picker at 8 bits used by the pointer (picker.png).
+colour dialog at 16 bits answered from its fields, and a picker at 8 bits used by the pointer (picker.png). Then
+(4a) colour, in OUT_FOLDER/color: the working profile, the document converted to Display P3 (p3.png) and drawn in
+linear light (linear.png, linear.bkimage of version 3), a view through an sRGB display (display_srgb.png) and a
+swatch's colour there, an export to sRGB with the profile embedded (export_srgb.png) and a profile of its own
+(gamma18.icc).
 examples/editor_lab.rs (Rust) and examples/editor_lab.c (C) do the same work and write the same files, byte for byte
 (python/tests/test_editor_lab.py checks it).
 """
@@ -171,6 +175,7 @@ def run(out, threads=0):
     editor_colours(out, lines)
     editor_thumbs(out, lines)
     editor_tools(build(), out, control, threads, lines)
+    editor_color(build(), out, control, threads, lines)
 
     with open(os.path.join(folder, "summary.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write("".join(l + "\n" for l in lines))
@@ -1249,6 +1254,51 @@ def editor_tools(src, out, control, threads, lines):
     t.close()
     v.close()
 
+
+
+def editor_color(doc, out, control, threads, lines):
+    """Colour (4a): the working profile, the document converted to Display P3 and drawn in linear light, a view
+    through an sRGB display, an export to sRGB with the profile embedded, and a profile of its own."""
+    folder = os.path.join(out, "color")
+    os.makedirs(folder, exist_ok=True)
+    doc.set_threads(threads)
+
+    def px(r):
+        b = r.tobytes()
+        i = (164 * W + 308) * 4
+        return "[%d, %d, %d, %d]" % tuple(b[i:i + 4])
+
+    lines.append("color: working profile %s" % doc.profile.name)
+    doc.convert_profile(imaging.Profile.display_p3())
+    flat = doc.flatten(control)
+    lines.append("color: converted to %s, pixel 308 164 is %s" % (doc.profile.name, px(flat)))
+    imaging.save(os.path.join(folder, "p3.png"), flat)
+    doc.linear_light = True
+    lin = doc.flatten(control)
+    lines.append("color: in linear light, pixel 308 164 is %s" % px(lin))
+    imaging.save(os.path.join(folder, "linear.png"), lin)
+    data = doc.to_bkimage(control)
+    lines.append("color: linear.bkimage is version %d" % struct.unpack("<H", data[20:22]))
+    with open(os.path.join(folder, "linear.bkimage"), "wb") as f:
+        f.write(data)
+    with imaging.View(240, 160) as v:
+        v.threads = threads
+        v.fit(doc)
+        v.display_profile = imaging.Profile.srgb()
+        imaging.save(os.path.join(folder, "display_srgb.png"), v.render(doc))
+        lines.append("color: P3 234 51 35 shows as [%d, %d, %d, %d] on an sRGB display"
+                     % v.display_color(doc, (234, 51, 35, 255)))
+    png = doc.export("png", control=control, profile=imaging.Profile.srgb())
+    with open(os.path.join(folder, "export_srgb.png"), "wb") as f:
+        f.write(png)
+    icc = imaging.decode(png).meta.icc
+    lines.append("color: export_srgb.png embeds \"%s\"" % (icc[0] if icc else "none"))
+    g18 = imaging.Profile.rgb(imaging.SRGB_PRIMARIES, imaging.Curve.gamma(1.8), "sRGB primaries, gamma 1.8")
+    with open(os.path.join(folder, "gamma18.icc"), "wb") as f:
+        f.write(g18.icc)
+    h = imaging.profile_header(g18.icc)
+    lines.append("color: gamma18.icc, version %d.%d, %s %s, %d bytes"
+                 % (h.version[0], h.version[1], h.cls, h.space.rstrip(), len(g18.icc)))
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])

@@ -1965,6 +1965,126 @@ int main(void) {
 }
 ```
 
+## Colour
+
+A document's colours mean something only through its **working profile**: the profile its metadata holds (an
+opened image's ICC profile or PNG colour chunks), sRGB when it holds none (`Document::profile`,
+`bk_img_doc_profile`, `imaging.Document.profile`). A grey profile stands as an RGB profile of its curve with
+sRGB's primaries. A profile brightkiln cannot apply (lookup tables, CMYK) is kept in the metadata as it is, and
+`profile` fails for it. Profiles and transforms themselves are covered in the [imaging guide](imaging.md#colour-management).
+
+- **Assigning** a profile (`assign_profile`, a step `"assign profile"`) keeps the pixels' values and changes the
+  colours they mean, as an image opened with the wrong profile is put right. It marks no canvas tile (views keep
+  their chunks under the new profile's key), except in a document drawn in linear light.
+- **Converting** (`convert_profile`, a step `"convert to profile"`) keeps the colours and changes the values: every
+  pixel layer and every text layer's colour goes through the transform from the working profile to the new one,
+  which is then assigned. Masks are coverage and adjustment layers' settings are left alone; each layer is converted
+  on its own, so where layers blend the result can differ from converting the flattened image, as in every editor.
+- **Loading** keeps a file's profile (`LoadOptions::profile` converts what is loaded instead); **exporting** writes
+  the working profile's values with that profile embedded (`ExportOptions::profile` and
+  `LayerExportOptions::profile` convert the flattened image and embed the target).
+- **Linear light** (`set_linear_light`, a step `"linear light"`; [above](#linear-light)) composites the layers,
+  and paints and resamples, in the working profile's linear values.
+
+**The display profile.** A canvas view shows the stored values as they are unless it is given the monitor's profile
+(`View::set_display_profile`, `bk_img_view_set_display_profile`, `imaging.View.display_profile`): then each chunk
+is converted from the document's working profile to it before it goes on the checkerboard, so a Display P3
+document looks right on an sRGB screen and the other way round. The view's own colours (checkerboard, grids,
+outlines, overlays) are not converted. `View::display_color` gives the 8-bit colour a swatch of a document colour
+should show (the colour picker's swatches, the eyedropper's sample); a colour picker draws its square, strips and
+swatches through a transform (`Ui::set_color_picker_display`, `bk_ui_set_color_picker_display`,
+`Ui.set_color_picker_display`) while its colour and fields stay the stored codes.
+
+brightkiln never asks the system for the monitor's profile: the app passes it. On a Mac it depends on how the
+window shows its pixels:
+
+- A **GPU window** (wgpu 30 on Metal): the surface is configured with an sRGB colour space, which wgpu applies by
+  setting the `CAMetalLayer`'s `colorspace` to nil, and Apple documents nil as "the rendered content isn't
+  color-matched": the pixels go to the screen as they are. Pass the screen's own profile, which an app reads from
+  `NSScreen.colorSpace` (its `ICCProfileData`) or `CGDisplayCopyColorSpace` with `CGColorSpaceCopyICCData`. The
+  built-in displays of recent Macs are close to Display P3, so `Profile::display_p3()` is a fair stand-in when the
+  app cannot read it.
+- A **software window** (softbuffer 0.4.6): each frame is a `CGImage` in `CGColorSpaceCreateDeviceRGB()`, which
+  current macOS treats as sRGB and colour-matches to the screen. Pass sRGB as the display profile (a document
+  in another working profile is then converted to sRGB and macOS does the rest; colours outside sRGB clip), or
+  nothing when the document is sRGB itself. Apple does not document how it treats device RGB, so check the app
+  against Preview on a wide-gamut screen.
+
+On Windows and Linux the system usually shows a window's pixels as they are: pass the monitor's profile, as for a
+Mac GPU window (where Windows 11's automatic colour management is on, it treats them as sRGB: pass sRGB then).
+
+```rust
+use brightkiln::imaging::color::Profile;
+use brightkiln::imaging::doc::{Document, Layer, View};
+use brightkiln::imaging::{Depth, PixelFormat, Raster};
+
+let mut d = Document::new(64, 64, Depth::U8).unwrap();
+d.push(Layer::pixels("red", Raster::from_bytes(1, 1, PixelFormat::RGBA8, &[255, 0, 0, 255]).unwrap())).unwrap();
+assert_eq!(d.profile().unwrap(), Profile::srgb());
+d.convert_profile(&Profile::display_p3(), 0).unwrap(); // the same red, as Display P3 codes
+assert_eq!(d.flatten(&Default::default()).unwrap().to_bytes()[..4], [234, 51, 35, 255]);
+
+let mut v = View::new(64, 64, 1.0).unwrap();
+v.set_display_profile(Some(Profile::srgb())); // an sRGB screen: shown as sRGB red again
+assert_eq!(v.display_color(&d, [234, 51, 35, 255]), [255, 0, 0, 255]);
+d.set_linear_light(true);
+assert!(d.linear_light());
+```
+
+```python
+from brightkiln import imaging
+
+d = imaging.Document.new(64, 64, 8)
+d.add_pixels(imaging.Raster.from_bytes(1, 1, imaging.RGBA8, bytes([255, 0, 0, 255])))
+assert d.profile == imaging.Profile.srgb()
+d.convert_profile(imaging.Profile.display_p3())
+assert d.flatten().tobytes()[:4] == bytes([234, 51, 35, 255])
+
+with imaging.View(64, 64) as v:
+    v.display_profile = imaging.Profile.srgb()
+    assert v.display_color(d, (234, 51, 35, 255)) == (255, 0, 0, 255)
+d.linear_light = True
+assert d.linear_light
+```
+
+```c
+#include <stdint.h>
+#include "brightkiln.h"
+
+int main(void) {
+    BkImgDoc *d = NULL;
+    if (bk_img_doc_new(64, 64, BK_IMG_DEPTH_U8, &d) != BK_OK) return 1;
+    BkImgPixelFormat rgba = {BK_IMG_MODE_RGBA, BK_IMG_DEPTH_U8, BK_IMG_SPACE_SRGB};
+    uint8_t red[4] = {255, 0, 0, 255};
+    BkImgRaster *r = NULL;
+    if (bk_img_raster_from_bytes(1, 1, &rgba, red, 4, 0, &r) != BK_OK) return 1;
+    BkImgNewLayer place = {0, 0, NULL, 0};
+    uint64_t id = 0;
+    if (bk_img_doc_add_pixels(d, &place, r, 0, 0, &id) != BK_OK) return 1;
+
+    BkImgProfile *srgb = NULL, *p3 = NULL;
+    if (bk_img_profile_builtin("srgb", 4, &srgb) != BK_OK) return 1;
+    if (bk_img_profile_builtin("display_p3", 10, &p3) != BK_OK) return 1;
+    if (bk_img_doc_convert_profile(d, p3) != BK_OK) return 1;
+
+    BkImgView *v = NULL;
+    if (bk_img_view_new(64, 64, 1.0, &v) != BK_OK) return 1;
+    if (bk_img_view_set_display_profile(v, srgb) != BK_OK) return 1;
+    uint16_t codes[4] = {234, 51, 35, 255};
+    uint8_t shown[4];
+    if (bk_img_view_display_color(v, d, codes, shown) != BK_OK) return 1;
+    if (bk_img_doc_set_linear_light(d, 1) != BK_OK) return 1;
+    int ok = shown[0] == 255 && shown[1] == 0 && bk_img_doc_linear_light(d) == 1;
+
+    bk_img_view_free(v);
+    bk_img_profile_free(p3);
+    bk_img_profile_free(srgb);
+    bk_img_raster_free(r);
+    bk_img_doc_free(d);
+    return ok ? 0 : 1;
+}
+```
+
 ## Files
 
 A document is saved in brightkiln's own format, **`.bkimage`**, which keeps every part of it: layers, groups,

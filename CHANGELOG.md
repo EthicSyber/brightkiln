@@ -802,6 +802,23 @@
   documents without it paint and resample exactly as before. Tests: the stroke, fill, gradient, shape, geometry and
   layer-transform references gain a linear mode (`LinRef::composite_keeping`), live strokes in linear light, a
   flat curve's untouched codes kept.
+- **Image editor**, piece 4a4: colour management from C and Python, with docs and a demo. C: `BkImgProfile` handles
+  (`bk_img_profile_parse`, `_builtin`, `_rgb`, `_grey` from `BkImgPrimaries` and a `BkImgCurve`, `_from_meta`,
+  `_icc`, `_name`, `_info`, `_curve`, `_equal`, `_free`), `bk_img_icc_header` (any profile's header),
+  `BkImgTransform` handles (`bk_img_transform_new`, `_apply` on rasters, `_apply_pixels` in place,
+  `_is_identity`, `_free`), documents (`bk_img_doc_profile`, `_assign_profile`, `_convert_profile`,
+  `_linear_light`, `_set_linear_light`, history steps when on), views (`bk_img_view_set_display_profile`,
+  `_display_profile`, `_display_color`) and pickers (`bk_ui_set_color_picker_display`). Python: `imaging.Profile`,
+  `Curve`, `Transform`, `profile_header`, `SRGB_PRIMARIES` / `DISPLAY_P3_PRIMARIES`; `Document.profile`,
+  `assign_profile`, `convert_profile`, `linear_light`; `View.display_profile`, `display_color`;
+  `Ui.set_color_picker_display`; a Profile wherever an option or step takes a profile, and `profile=` on
+  `Document.export` and its kin. Docs: a colour management section in the imaging guide, a colour section in the
+  editor guide (working profile, assign and convert, linear light, the display profile and which one a Mac app
+  should pass for GPU and software windows), the C API and Python reference; editor_lab's `color` section in
+  Rust, C and Python (the same files byte for byte). Tests: `tests/ffi_imaging_color.rs`,
+  `python/tests/test_imaging_color.py`; fuzz `profile_ffi_calls`.
+- Roadmap: numerics added as 0.39.0 (arrays, linear algebra, the FFT, statistics, numerical methods and charts, for
+  the rest of the library to build on); later versions move up by one, and Type III gains maths typesetting.
 
 ## 0.33.0 (2026-11-25)
 

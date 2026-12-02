@@ -1256,33 +1256,35 @@ class Document:
         _check(_L.bk_img_doc_save_psd(self._handle, b, len(b), t, len(t), _ctl(control)))
         return _decoded_warnings()
 
-    def export(self, format="png", background=None, control=None, **options):
+    def export(self, format="png", background=None, control=None, profile=None, **options):
         """The document flattened and encoded as `format` (a `Format` or its key; also ``"pfm"``) with that
         format's `options`, as `imaging.encode` takes them. `background` ``(r, g, b)`` (8-bit) flattens the image
         onto that colour; with None, formats with alpha keep it, JPEG fills it as its ``alpha`` option says (white)
-        and PFM is flattened onto white."""
-        t = _export_text(format, background, options)
+        and PFM is flattened onto white. `profile` (an `imaging.Profile` or a built-in name; None: the working
+        profile's colours as they are) converts the flattened image to it and embeds it."""
+        t = _export_text(format, background, options, profile)
         return _bytes_out(_L.bk_img_doc_export, self._handle, t, len(t), _ctl(control))
 
-    def export_to(self, path, format=None, background=None, control=None, **options):
+    def export_to(self, path, format=None, background=None, control=None, profile=None, **options):
         """Exports as `export` into the file at `path`; with no `format`, it comes from the path's extension."""
         b = _os.fsdecode(path).encode("utf-8")
-        if format is None and not options and background is None:
+        if format is None and not options and background is None and profile is None:
             t = b""
         else:
             if format is None:
                 format = _os.path.splitext(_os.fsdecode(path))[1].lstrip(".")
-            t = _export_text(format, background, options)
+            t = _export_text(format, background, options, profile)
         _check(_L.bk_img_doc_export_to(self._handle, b, len(b), t, len(t), _ctl(control)))
 
     def export_layers(self, format="png", background=None, names=None, trim=False, groups=False, hidden=True,
-                      control=None, **options):
+                      control=None, profile=None, **options):
         """Each layer drawn alone (visible, normal, not clipped, with its opacity and mask; adjustment layers left
         out) and encoded as `export` does, in the order of `all_layers`; a list of `LayerFile`. `names` is the
         file name template (``{index}``, ``{index:N}``, ``{name}``, ``{id}``; default ``"{index:3}-{name}"``),
         `trim` gives each file the layer's own rectangle instead of the canvas, `groups` writes each group of the
-        document's own stack as one file, and `hidden=False` leaves out hidden layers."""
-        t = _layers_text(format, background, names, trim, groups, hidden, options)
+        document's own stack as one file, `hidden=False` leaves out hidden layers, and `profile` converts each file
+        as `export` does."""
+        t = _layers_text(format, background, names, trim, groups, hidden, options, profile)
         h = c_void_p()
         _check(_L.bk_img_doc_export_layers(self._handle, t, len(t), _ctl(control), ctypes.byref(h)))
         try:
@@ -1299,11 +1301,11 @@ class Document:
             _L.bk_img_layer_files_free(h)
 
     def export_layers_to(self, folder, format="png", background=None, names=None, trim=False, groups=False,
-                         hidden=True, control=None, **options):
+                         hidden=True, control=None, profile=None, **options):
         """Writes `export_layers`' files into `folder` (made if missing; files of the same names are replaced)
         and returns how many it wrote."""
         b = _os.fsdecode(folder).encode("utf-8")
-        t = _layers_text(format, background, names, trim, groups, hidden, options)
+        t = _layers_text(format, background, names, trim, groups, hidden, options, profile)
         n = c_size_t()
         _check(_L.bk_img_doc_export_layers_to(self._handle, b, len(b), t, len(t), _ctl(control), ctypes.byref(n)))
         return n.value
@@ -1799,17 +1801,21 @@ def _format_value(format, options):
     return _json.loads(_encode_text(format, options).decode("utf-8"))
 
 
-def _export_text(format, background, options):
+def _export_text(format, background, options, profile=None):
     o = {"format": _format_value(format, options)}
     if background is not None:
         o["background"] = [int(v) for v in background]
+    if profile is not None:
+        o["profile"] = profile
     return _text(o)
 
 
-def _layers_text(format, background, names, trim, groups, hidden, options):
+def _layers_text(format, background, names, trim, groups, hidden, options, profile=None):
     o = {"format": _format_value(format, options)}
     if background is not None:
         o["background"] = [int(v) for v in background]
+    if profile is not None:
+        o["profile"] = profile
     if names is not None:
         o["names"] = names
     o.update(trim=bool(trim), groups=bool(groups), hidden=bool(hidden))
@@ -1826,7 +1832,8 @@ def load_document(data, control=None, **options):
     file (its layers, with warnings for what brightkiln reads differently), or an image file of any codec imported
     (one layer, ``Background``; an animation's frames or a TIFF file's pages one layer each, only the first
     visible). Options: `decode`'s, then ``max_layers``, ``max_document_bytes``, ``frames_as_layers`` (default
-    True) and ``zip`` (an OpenRaster file's archive limits: ``max_entries``, ``max_entry_size``, ``max_total``).
+    True), ``zip`` (an OpenRaster file's archive limits: ``max_entries``, ``max_entry_size``, ``max_total``) and
+    ``profile`` (an `imaging.Profile` or a built-in name: what is loaded is converted to it).
     Returns a `LoadedDocument`."""
     p, n, keep = _buffer(data)
     t = _text(options) if options else b""

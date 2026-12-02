@@ -198,6 +198,8 @@ mod ffi_imaging_doc_view;
 pub use ffi_imaging_doc_view::*;
 mod ffi_imaging_doc_tools;
 pub use ffi_imaging_doc_tools::*;
+mod ffi_imaging_color;
+pub use ffi_imaging_color::*;
 pub mod gamepad;
 mod particle_draw;
 mod particle_text;

@@ -63,7 +63,10 @@
 //! dialog that holds while a question stacked over it is answered (`dialog.png`), then a message of the result
 //! (`message.png`); the events listed. Then (3b2b) colours, in OUT_FOLDER/ui: a colour dialog at 16 bits answered
 //! from its hex and hue fields (its codes, floats and the recent colours listed), and a picker at 8 bits with presets
-//! clicked on its square and a preset (`picker.png`).
+//! clicked on its square and a preset (`picker.png`). Then (4a) colour, in OUT_FOLDER/color: the working profile,
+//! the document converted to Display P3 (`p3.png`) and drawn in linear light (`linear.png`, `linear.bkimage` of
+//! version 3), a view through an sRGB display (`display_srgb.png`) and a swatch's colour there, an export to sRGB
+//! with the profile embedded (`export_srgb.png`) and a profile of its own (`gamma18.icc`).
 //! `python/editor_lab.py` (Python) and `examples/editor_lab.c` (C) do the same work and
 //! write the same files, byte for byte (`python/tests/test_editor_lab.py` checks it; `tests/editor_lab.rs` runs
 //! this one).
@@ -273,6 +276,7 @@ pub fn run(out: &Path, threads: usize) -> Result<Vec<String>, String> {
     editor_colours(out, &mut lines)?;
     editor_thumbs(out, &mut lines)?;
     editor_tools(&build().map_err(e)?, out, threads, &mut lines)?;
+    editor_color(&build().map_err(e)?, out, threads, &mut lines)?;
 
     let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
     fs::write(dir.join("summary.txt"), text).map_err(|e| format!("summary.txt: {e}"))?;
@@ -1046,6 +1050,63 @@ fn canvas_view(doc: &Document, out: &Path, threads: usize, lines: &mut Vec<Strin
     let o = RenderOptions { threads, ..Default::default() };
     let level = r.render_level(h.document(), 2, Rect { x: 0, y: 0, w: lw as i32, h: lh as i32 }, &o).map_err(e)?;
     save(&dir.join("level_2.png"), &level)
+}
+
+/// Colour (4a), in OUT_FOLDER/color: the working profile, the document converted to Display P3 (`p3.png`) and drawn
+/// in linear light (`linear.png`, saved as a version 3 `linear.bkimage`), a view of it through an sRGB display
+/// (`display_srgb.png`) and a swatch's colour there, the document exported to sRGB with the profile embedded
+/// (`export_srgb.png`, its profile read back), and a profile of its own (`gamma18.icc`, its header).
+fn editor_color(doc: &Document, out: &Path, threads: usize, lines: &mut Vec<String>) -> Result<(), String> {
+    use brightkiln::imaging::color::{Curve, Primaries, Profile, ProfileInfo};
+    let e = |e: imaging::ImagingError| e.to_string();
+    let dir = out.join("color");
+    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let o = RenderOptions { threads, ..Default::default() };
+    let px = |r: &Raster| -> Vec<u8> {
+        let b = r.to_bytes();
+        let i = (164 * W as usize + 308) * 4;
+        b[i..i + 4].to_vec()
+    };
+    let mut h = History::new(doc.clone(), Default::default());
+    h.set_threads(threads);
+    lines.push(format!("color: working profile {}", h.document().profile().map_err(e)?.name()));
+    h.convert_profile(&Profile::display_p3()).map_err(e)?;
+    let flat = h.document().flatten(&o).map_err(e)?;
+    let name = h.document().profile().map_err(e)?.name().to_string();
+    lines.push(format!("color: converted to {name}, pixel 308 164 is {:?}", px(&flat)));
+    save(&dir.join("p3.png"), &flat)?;
+    h.set_linear_light(true).map_err(e)?;
+    let lin = h.document().flatten(&o).map_err(e)?;
+    lines.push(format!("color: in linear light, pixel 308 164 is {:?}", px(&lin)));
+    save(&dir.join("linear.png"), &lin)?;
+    let file = h.document().to_bkimage(&SaveOptions { threads, ..Default::default() }).map_err(e)?;
+    lines.push(format!("color: linear.bkimage is version {}", u16::from_le_bytes([file[20], file[21]])));
+    fs::write(dir.join("linear.bkimage"), &file).map_err(|e| format!("linear.bkimage: {e}"))?;
+    let mut v = View::new(240, 160, 1.0).map_err(e)?;
+    v.set_threads(threads);
+    v.fit(h.document());
+    v.set_display_profile(Some(Profile::srgb()));
+    save(&dir.join("display_srgb.png"), &v.render(h.document()).map_err(e)?)?;
+    let c = v.display_color(h.document(), [234, 51, 35, 255]);
+    lines.push(format!("color: P3 234 51 35 shows as {:?} on an sRGB display", c));
+    let eo = ExportOptions { threads, profile: Some(Profile::srgb()), ..Default::default() };
+    let png = h.document().export(&eo).map_err(e)?;
+    fs::write(dir.join("export_srgb.png"), &png).map_err(|e| format!("export_srgb.png: {e}"))?;
+    let back = imaging::decode(&png, &Default::default()).map_err(e)?;
+    let embedded = back.meta.icc.as_ref().map_or("none".to_string(), |p| p.name.clone());
+    lines.push(format!("color: export_srgb.png embeds \"{embedded}\""));
+    let g18 = Profile::rgb(&Primaries::SRGB, Curve::Gamma(1.8), "sRGB primaries, gamma 1.8").map_err(e)?;
+    fs::write(dir.join("gamma18.icc"), g18.icc()).map_err(|e| format!("gamma18.icc: {e}"))?;
+    let i = ProfileInfo::read(g18.icc()).map_err(e)?;
+    lines.push(format!(
+        "color: gamma18.icc, version {}.{}, {} {}, {} bytes",
+        i.version.0,
+        i.version.1,
+        i.class,
+        i.space.trim_end(),
+        g18.icc().len()
+    ));
+    Ok(())
 }
 
 /// The editor's UI (3b): a menu bar, a submenu, a context menu on the canvas viewport and shortcuts, driven by keys

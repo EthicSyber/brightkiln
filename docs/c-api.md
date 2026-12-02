@@ -3876,6 +3876,19 @@ The reference list (every `bk_img_` function, grouped):
   hold baked or left out with a warning each), `_read_preview` (a null raster when the file has none), `_export`, `_export_to`,
   `_export_layers`, `_export_layers_to`; the files of `bk_img_doc_export_layers` (`BkImgLayerFile`: id, name,
   bytes, valid while the handle lives): `bk_img_layer_files_count`, `_get`, `_free`, `_live_handles`.
+- Colour management (0.34 4a; `BkImgProfile *` and `BkImgTransform *` handles, immutable once made; `BkImgCurve`
+  with `BK_IMG_CURVE_IDENTITY`, `BK_IMG_CURVE_GAMMA`, `BK_IMG_CURVE_SAMPLED`, `BK_IMG_CURVE_PARAMETRIC`;
+  `BkImgPrimaries`, `BkImgProfileInfo`, `BkImgIccHeader`): `bk_img_profile_parse`, `_builtin` (`"srgb"`,
+  `"linear_srgb"`, `"display_p3"`), `_rgb`, `_grey`, `_from_meta` (1 with a profile, 0 when the metadata gives
+  none), `_free`, `_icc`, `_name`, `_info`, `_curve` (a sampled curve's samples copied into a buffer of yours),
+  `_equal`; `bk_img_icc_header` (any profile's header, kinds not applied included); `bk_img_transform_new`, `_free`,
+  `_is_identity`, `_apply` (a new raster), `_apply_pixels` (packed pixels in place). Documents:
+  `bk_img_doc_profile` (the working profile), `bk_img_doc_assign_profile` (null: none),
+  `bk_img_doc_convert_profile`, `bk_img_doc_linear_light`, `bk_img_doc_set_linear_light` (history steps when the
+  history is on). Views and pickers: `bk_img_view_set_display_profile` (null: none),
+  `bk_img_view_display_profile`, `bk_img_view_display_color`, `bk_ui_set_color_picker_display` (a transform,
+  null for none). The `convert_profile` step, `LoadOptions`' and `ExportOptions`' `profile` take a profile as text:
+  a built-in name or `{"icc": "<base64>"}` (`bk_img_profile_icc` gives the bytes).
 
 ## Complete examples
 

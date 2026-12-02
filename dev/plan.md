@@ -335,7 +335,7 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    **Done**; 4a2 documents (working profile, assign, convert, import and export), the view's display transform,
    the picker's swatches and the eyedropper: **Done**; 4a3 linear light per document, in two tarballs (4a3a the
    option, drawing, caches, pyramid and files: **Done**; 4a3b painting, fills, gradients, geometry and layer
-   transforms in linear values: **Done**); 4a4 C, Python, docs and demo for 4a;
+   transforms in linear values: **Done**); 4a4 C, Python, docs and demo for 4a: **Done**;
    4b1 the folder model, the thumbnailer and its caches; 4b2 the open and save dialogs; 4b3 C, Python, docs and
    demo for 4b. Choices made (from d9e3d3a): profiles that are not matrix/TRC (lookup tables, CMYK, Lab, links)
    are recognised and refused, or passed through with a warning where a document or file only keeps them; one
@@ -379,18 +379,34 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    one composite, encode, a pixel equal to the decoded backdrop or source keeping its codes, so flat curves lose
    nothing); gradients give linear floats from stops decoded unrounded (`Lin::linear`); `geom::in_light` wraps
    resampling of pixel rasters (image size, rotation, free transform, the lifted part), skipping the nearest
-   sampler; the lifted part's composite keeps codes too.
+   sampler; the lifted part's composite keeps codes too. Made in 4a4: `src/ffi_imaging_color.rs` (`BkImgProfile`
+   and `BkImgTransform` handles, `BkImgCurve` with `BK_IMG_CURVE_*`, `BkImgPrimaries`, `BkImgProfileInfo`,
+   `BkImgIccHeader` (its class field is `device_class`: cbindgen renames `class`); the document, view and picker
+   calls live there too); profiles in option and step text stay text (`{"icc": base64}`); Python's
+   `_imaging_color.py` (`Curve` a small class, not a named tuple, so the reference names no tuple methods;
+   `Profile`, `Transform`, `profile_header`, the primaries; `Document.profile` / `assign_profile` /
+   `convert_profile` / `linear_light`, `View.display_profile` / `display_color` and `Ui.set_color_picker_display`
+   patched on; a Profile in options or steps becomes `{"icc": base64}` through `_json_value`; `export` and its
+   kin gain `profile=`); docs: imaging.md "Colour management", editor.md "Colour" (the Mac's GPU and software
+   windows), c-api.md, reference.md; editor_lab's `color` section in three languages; fuzz `profile_ffi_calls`.
 5. **The app and the release**: 5a the editor app (dock, panels, menus, documents in tabs, layout saved); 5b entry
    points (`editor::run`, `bk_editor_run`, `brightkiln.editor.run`), the demo windowed and scripted, docs and a
    tutorial chapter; 5c 0.34.0.
 
 Chats: piece 1 in the first chat (1a, 1b1, 1b2, 1b3); then 2a to 2c, 2d and 2e, 3, 4 and 5 each in a fresh chat.
-Next: 4a4 (C, Python, docs and demo for 4a).
+Next: 4b (the image browser), in a fresh chat: 4b1 the folder model, the thumbnailer and its caches; 4b2 the
+open and save dialogs; 4b3 C, Python, docs and demo for 4b.
 
 Roadmap reordered (after 3c2): Web Kiln is divided into I to V; Web Kiln I (HTML, CSS and URLs as data, HTML a
 data format behind an `html` feature, the rest in `brightkiln::web`) and II (pages and sites from code) are 0.37 and
 0.38, every later version moves up by two (III and IV at 0.57 and 0.58, V under "Then"). 0.35's proposal must cover
 the rich-text style model aligned one to one with CSS properties (font, size, weight, style, colour, decoration).
+
+Roadmap reordered (after 4a4): numerics is 0.39 (n-dimensional arrays, linear algebra, the FFT, statistics and
+random generators, numerical methods, charts; NumPy and SciPy as test-only references), placed before the curves
+(now 0.40) and the 3D math (now in 0.42's 3D core) that build on it; every later version moves up by one
+(compression, encryption and signatures 0.49, Web Kiln III and IV 0.58 and 0.59). Type III (now 0.56) gains maths
+typesetting (TeX-style layout, TeX-like text or MathML), which Web Kiln III uses to draw MathML.
 
 ## How pieces go (from 0.33)
 
@@ -740,6 +756,11 @@ Carried as they were at the release; the imaging points are where the editor may
   clone stamp's merged source is the encoded merged image decoded again; resampled pixel layers in linear light
   are encoded once per operation (repeated transforms round each time, as on stored values); a filter's selection
   mix stays on stored values.
+- 4a4: the monitor's profile is the app's to read (brightkiln asks no system); the Mac advice in docs/editor.md
+  comes from wgpu 30's and softbuffer 0.4.6's sources and Apple's documentation (device RGB treated as sRGB is
+  observed, not documented): not checked on a Mac's screen here. Python's `Curve` has no `from_bytes`; C has no
+  call writing a profile into metadata (`bk_img_meta_set_icc` with `bk_img_profile_icc` and `_name` does it); the
+  picker's display map in C and Python takes a transform only (Rust takes any `ColorMap`).
 - 3a3b: the demo's view lines count chunks as `progress` does (a chunk's base and its outline are drawn apart, so
   a change of settings that leaves the outline alone redraws only bases); the guide's examples poll with short
   waits rather than a frame loop.

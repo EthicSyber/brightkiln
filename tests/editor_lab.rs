@@ -91,6 +91,12 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
         [
             "archive/copy.zip",
             "archive/lab.zip",
+            "color/display_srgb.png",
+            "color/export_srgb.png",
+            "color/gamma18.icc",
+            "color/linear.bkimage",
+            "color/linear.png",
+            "color/p3.png",
             "document/deep.png",
             "document/flat.png",
             "document/part.png",
@@ -414,7 +420,7 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
     );
     // the tool controller (3c3, 3c4)
     assert_eq!(
-        lines[n + 169..],
+        lines[n + 169..n + 183],
         [
             "tools: view at 1.0000, 4 options",
             "tools: marquee 40 30 80 60: step select rectangle",
@@ -431,6 +437,19 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
             "tools: 10 steps: select rectangle, move selected, deselect, free transform, brush, eraser, fill, gradient, \
              add text, crop",
             "tools: played back: the same document",
+        ]
+    );
+    // colour management (4a4)
+    assert_eq!(
+        lines[n + 183..],
+        [
+            "color: working profile sRGB",
+            "color: converted to Display P3, pixel 308 164 is [73, 131, 52, 255]",
+            "color: in linear light, pixel 308 164 is [104, 133, 54, 255]",
+            "color: linear.bkimage is version 3",
+            "color: P3 234 51 35 shows as [255, 0, 0, 255] on an sRGB display",
+            "color: export_srgb.png embeds \"sRGB\"",
+            "color: gamma18.icc, version 4.4, mntr RGB, 552 bytes",
         ]
     );
     let sel = brightkiln::imaging::open(a.0.join("selection/selection.png"), &Default::default()).unwrap().raster;

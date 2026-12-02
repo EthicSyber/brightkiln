@@ -5376,6 +5376,12 @@ fields follow.
 
 A picker's preset swatches: up to 16 ``(r, g, b[, a])`` 8-bit colours; a click picks one.
 
+### Ui.set_color_picker_display(picker, transform)
+
+Draws a picker's square, strips and swatches through an `imaging.Transform` (None: as they are), so they show the
+stored colours as a document's display does (`imaging.Transform(doc.profile, view.display_profile)`); its colour and
+fields stay the stored codes. Available once `brightkiln.imaging` is imported.
+
 ### Ui.color_picker_part(picker, part)
 
 The widget a picker is made of for `part` (one of `PICKER_PARTS`): to focus, style or test it.
@@ -7274,8 +7280,8 @@ Every step is also a method, with the step's keys as keyword arguments, `meta=` 
 `imaging.Raster.alpha_to_grey`, `imaging.Raster.alpha_from_grey`, `imaging.Raster.overlay`,
 `imaging.Raster.quantize`, `imaging.Raster.project` (0.34 2d2: a perspective, `matrix=` an `imaging.Projective` or
 nine numbers, or `quad=`), `imaging.Raster.convert_profile` (0.34 4a1: colours from the image's profile to
-`to=` (`"srgb"`, `"linear_srgb"`, `"display_p3"` or `{"file": icc_bytes}`), and `source=`, `assume=`, `embed=`,
-`keep_unsupported=`)
+`to=` (`"srgb"`, `"linear_srgb"`, `"display_p3"`, an `imaging.Profile` or `{"file": icc_bytes}`), and `source=`,
+`assume=`, `embed=`, `keep_unsupported=`; see `imaging.Profile`)
 (`r.resize(long_edge=1200, only_shrink=True)`). `imaging.step_names()` lists every step
 name in order and `imaging.normalize_step(step)` gives a step's normal form (one line, defaults left out).
 
@@ -7290,6 +7296,39 @@ points where w > 0 (in front of the horizon). `imaging.Projective(matrix=identit
 without area, three corners on a line or a quad that folds over); `imaging.Projective.then(other)` (this map, then
 `other`), `imaging.Projective.inverse()` (raises when singular), `imaging.Projective.apply(x, y)` (raises behind
 the horizon). Maps compare equal by their numbers.
+
+### imaging.Profile
+
+An ICC colour profile brightkiln can apply (0.34 4a): RGB matrix/TRC or grey TRC, version 2 or 4. Two profiles are
+equal when they map colours the same way, whatever their names and other tags; a Profile can be given wherever an
+option or step takes a profile (`to=`, `profile=`), as can a built-in name.
+
+- Making one: `imaging.Profile(data)` and `imaging.Profile.parse(data)` read a profile's bytes (other kinds raise
+  `ImagingError`: describe any profile first with `imaging.profile_header`); `imaging.Profile.builtin(name)`
+  (`"srgb"`, `"linear_srgb"`, `"display_p3"`), `imaging.Profile.srgb()`, `imaging.Profile.linear_srgb()`,
+  `imaging.Profile.display_p3()`; `imaging.Profile.rgb(primaries, curve, name="")` (four `(x, y)` chromaticities,
+  white, red, green, blue, such as `imaging.SRGB_PRIMARIES` or `imaging.DISPLAY_P3_PRIMARIES`, and one
+  `imaging.Curve`; written as an ICC version 4 profile and read back) and `imaging.Profile.grey(curve, name="")`;
+  `imaging.Profile.from_meta(meta)` (an `imaging.Meta`'s ICC profile, else its sRGB chunk, else gamma and
+  chromaticities; None when it gives none).
+- Reading one: `imaging.Profile.icc` (its bytes, to embed), `imaging.Profile.name`, `imaging.Profile.version`
+  (`(major, minor)`), `imaging.Profile.is_grey`, `imaging.Profile.matrix` (linear RGB to D50 XYZ, three rows; None
+  for grey), `imaging.Profile.curves` (three `imaging.Curve`s, or one), `imaging.Profile.fingerprint` (the FNV-1a of
+  its bytes).
+
+`imaging.Curve` is a tone curve (`kind`, `params`, `samples`; equal curves compare equal): `imaging.Curve.identity()`,
+`imaging.Curve.gamma(g)`, `imaging.Curve.sampled(samples)` (2 or more values 0 to 65535), `imaging.Curve.parametric(
+function, params)` (ICC function 1 to 4, `g, a, b, c, d, e, f`) and `imaging.Curve.srgb()`.
+
+`imaging.profile_header(data)` describes any ICC profile's bytes as an `imaging.ProfileHeader` (`version`, `cls`,
+`space`, `pcs`, `name`, `supported`), raising only for bytes that are not a profile at all.
+
+### imaging.Transform
+
+`imaging.Transform(src, dst)`: a colour transform between two profiles (or built-in names), relative colorimetric.
+`imaging.Transform.apply(raster, control=None)` gives a new `imaging.Raster` (its size, depth and tag kept; grey
+becomes RGB with an RGB destination), `imaging.Transform.apply_pixels(fmt, data)` changes packed pixels of a
+`PixelFormat` in a writable buffer in place, and `imaging.Transform.is_identity` says the two profiles are equal.
 
 ### imaging.Meta
 
@@ -7463,16 +7502,23 @@ guide and the Rust documentation of `brightkiln::imaging::doc`; every result is 
   control=None, **options)` (the warnings); `imaging.Document.to_psd(control=None, **options)` (a PSD file as an
   `imaging.PsdFile`: `data` and `warnings`; `compression`: `"rle"`, `"raw"` or `"zip"`; `grey`: `"rgb"`,
   `"auto"` or `"grey"`) and `imaging.Document.save_psd(path, control=None, **options)` (the warnings);
-  `imaging.Document.export(format="png", background=None, control=None, **options)` (flattened, through a codec
-  with that format's options) and `imaging.Document.export_to(path, format=None, background=None, control=None,
-  **options)` (no format: from the extension); `imaging.Document.export_layers(format="png", background=None,
-  names=None, trim=False, groups=False, hidden=True, control=None, **options)` (a list of `imaging.LayerFile`:
+  `imaging.Document.export(format="png", background=None, control=None, profile=None, **options)` (flattened,
+  through a codec with that format's options; `profile` converts to that profile and embeds it) and
+  `imaging.Document.export_to(path, format=None, background=None, control=None, profile=None, **options)` (no
+  format: from the extension); `imaging.Document.export_layers(format="png", background=None, names=None,
+  trim=False, groups=False, hidden=True, control=None, profile=None, **options)` (a list of `imaging.LayerFile`:
   `id`, `name`, `data`) and `imaging.Document.export_layers_to(folder, ...)` (how many files it wrote).
+- Colour (0.34 4a): `imaging.Document.profile` (the working profile, an `imaging.Profile`: the metadata's, sRGB when
+  none; raises for one brightkiln cannot apply), `imaging.Document.assign_profile(profile)` (None: none; the pixels
+  keep their values), `imaging.Document.convert_profile(profile)` (every pixel layer and text colour converted, then
+  assigned), `imaging.Document.linear_light` (True draws the document in linear light: layers composite, and
+  painting, gradients and resampling work, in the working profile's linear values; False, the default, on stored
+  values); each change is a step when the history is on.
 - `imaging.load_document(data, control=None, **options)` and `imaging.open_document(path, control=None,
   **options)`: a `.bkimage` file read whole, an OpenRaster or PSD file read, or an image file imported, as an
   `imaging.LoadedDocument` (`document`, `format`: `"bkimage"`, `"openraster"`, `"psd"` or the image's `Format`,
   `warnings`); options are `decode`'s, then `max_layers`, `max_document_bytes`, `frames_as_layers`, `zip` (the
-  archive limits of an OpenRaster file). `imaging.read_preview(data, **options)`: a `.bkimage`
+  archive limits of an OpenRaster file), `profile` (convert what is loaded to it). `imaging.read_preview(data, **options)`: a `.bkimage`
   file's preview as an 8-bit RGBA `Raster`, or None.
 - History (the [editor guide](editor.md#history)): `imaging.Document.history_on(max_bytes=1 << 30,
   max_steps=100)` turns it on (or changes its limits), after which every change is a step of its own, or part of
@@ -7655,6 +7701,10 @@ the fits take one, copying it as it is then.
   over the canvas, a list of dicts in canvas coordinates: `{"path": {"points", "closed", "line"}}`, `{"ellipse":
   {"rect", "line"}}`, `{"handle": {"at", "kind", "hot"}}`, `{"shade": {"points"}}`, a line `"ants"`, `"contrast"`
   or `{"solid": [r, g, b, a]}`; a `Tools` sets them; bad shapes raise `brightkiln.data.DataError`).
+- Display (0.34 4a4): `imaging.View.display_profile` (the monitor `imaging.Profile` the canvas is drawn through,
+  converted from the document's working profile; None, the default, shows the stored values as they are),
+  `imaging.View.display_color(doc, codes)` (the 8-bit `(r, g, b, a)` a swatch of a document colour, four codes at its
+  depth, should show in this view).
 
 ### imaging.Tools
 
