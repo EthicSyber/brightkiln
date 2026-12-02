@@ -1180,6 +1180,14 @@ GitHub). None of this applies on the maintainer's Mac.
   here: run the dialog tests with `TMPDIR` set to a long folder too. The bar keeps 48 logical pixels empty after its
   parts (`MIN_EMPTY`) so there is always space to click for the path as text.
 - Option text leaves out values equal to their defaults: a test of a JPEG quality edited to 75 sees `{}`.
+- From C and Python (4b3a): `bk_img_thumbnail` takes the bucket's size, so a 64 px request is kept in the disk cache
+  under bucket 128 (`browse::bucket`); a test of file names uses the bucket. A temporary folder on macOS is under a
+  link (`/var` to `/private/var`): the tests take `realpath` first, as the dialogs show cleaned paths without
+  resolving links. A thumbnail grid is filled only after layouts and its `thumbnail_wanted` events: pump the panel
+  as the dialog is pumped before counting.
+- Fuzz `browse_ffi_calls` with `-detect_leaks=0`: a freed thumbnailer's or dialog's worker threads finish on their
+  own after the input, and LeakSanitizer counts their thread-local storage as leaked (128 bytes in 4 allocations,
+  from `std::thread::spawnhook`). 32 000 runs in 9 minutes here, none failing.
 - Goldens of the dialog need a folder at a fixed path (`/tmp/brightkiln-golden-dialog`, Unix only), fixed dates
   (`File::set_modified`, UTC) and `BrowserOptions::system_places`, so they draw the same on the Mac.
 

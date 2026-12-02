@@ -778,6 +778,39 @@ fn c_event_kind(k: UiEventKind) -> u32 {
     }
 }
 
+/// A C event back as the Rust one (for handles that take the Ui's events: the browser's dialogs and panel), or
+/// `None` for an unknown kind.
+pub(crate) fn rust_event(e: &BkUiEvent) -> Option<crate::ui::UiEvent> {
+    use crate::ui::{AnimId, CommandId};
+    let key = e.data;
+    let kind = match e.kind {
+        BK_UI_EVENT_CLICKED => UiEventKind::Clicked,
+        BK_UI_EVENT_CHANGED => UiEventKind::Changed,
+        BK_UI_EVENT_SUBMITTED => UiEventKind::Submitted,
+        BK_UI_EVENT_BACK => UiEventKind::Back,
+        BK_UI_EVENT_SCROLLED => UiEventKind::Scrolled,
+        BK_UI_EVENT_REORDERED => UiEventKind::Reordered,
+        BK_UI_EVENT_DOCKED => UiEventKind::Docked,
+        BK_UI_EVENT_EXPANDED => UiEventKind::Expanded { key },
+        BK_UI_EVENT_COLLAPSED => UiEventKind::Collapsed { key },
+        BK_UI_EVENT_TOGGLED => UiEventKind::Toggled { key },
+        BK_UI_EVENT_SORTED => UiEventKind::Sorted { column: key as u32, ascending: e.ascending != 0 },
+        BK_UI_EVENT_COLUMN_RESIZED => UiEventKind::ColumnResized { column: key as u32 },
+        BK_UI_EVENT_EDITED => UiEventKind::Edited { key },
+        BK_UI_EVENT_ANIM_DONE => UiEventKind::AnimDone { anim: AnimId(key as u32) },
+        BK_UI_EVENT_COMMAND => UiEventKind::Command { command: CommandId(key as u32) },
+        BK_UI_EVENT_MENU_OPENED => UiEventKind::MenuOpened,
+        BK_UI_EVENT_MENU_CLOSED => UiEventKind::MenuClosed,
+        BK_UI_EVENT_DIALOG_CLOSED => UiEventKind::DialogClosed { result: key as u32 },
+        BK_UI_EVENT_DIALOG_RESPONSE => UiEventKind::DialogResponse { result: key as u32 },
+        BK_UI_EVENT_THUMBNAIL_WANTED => UiEventKind::ThumbnailWanted { key },
+        BK_UI_EVENT_ROW_MOVED => UiEventKind::RowMoved { key, index: e.ascending },
+        BK_UI_EVENT_COMPLETE => UiEventKind::Complete,
+        _ => return None,
+    };
+    Some(crate::ui::UiEvent { widget: WidgetId(e.widget), kind })
+}
+
 /// An event as a C struct, with its data.
 pub(crate) fn c_event(e: crate::ui::UiEvent) -> BkUiEvent {
     let (data, ascending) = match e.kind {

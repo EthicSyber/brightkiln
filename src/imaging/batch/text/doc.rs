@@ -712,13 +712,30 @@ super::io::text_struct!(PsdOptions, psd_fields);
 super::io::text_struct!(ExportOptions, export_fields);
 
 /// A [`SaveFormat`] as read and written: exactly one of the four.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Debug)]
 struct FormatRec {
     bkimage: Option<SaveOptions>,
     ora: Option<OraOptions>,
     psd: Option<PsdOptions>,
-    image: Option<ExportOptions>,
+    image: Option<ImageRec>,
 }
+
+/// An image format's options in a save format's text: as [`ExportOptions`]' text, but `format` is always written
+/// (the codec is what the format is).
+#[derive(Clone, Default, Debug)]
+struct ImageRec(ExportOptions);
+
+fn image_rec_fields(o: &mut Obj<'_, '_, '_>, v: &mut ImageRec) {
+    if o.reading() {
+        export_fields(o, &mut v.0);
+    } else {
+        o.put("format", &v.0.encode);
+        o.some("background", &mut v.0.background);
+        o.some("profile", &mut v.0.profile);
+    }
+}
+
+super::io::text_struct!(ImageRec, image_rec_fields);
 
 fn format_fields(o: &mut Obj<'_, '_, '_>, v: &mut FormatRec) {
     o.some("bkimage", &mut v.bkimage);
@@ -740,6 +757,9 @@ impl SaveFormat {
     /// assert_eq!((f.name(), f.extension()), ("JPEG", "jpg"));
     /// assert_eq!(f.to_text().unwrap(), r#"{"image": {"format": {"jpeg": {"quality": 80}}}}"#);
     /// assert_eq!(SaveFormat::from_text(r#"{"ora": {}}"#).unwrap().name(), "OpenRaster");
+    /// // the codec is always written, even PNG's defaults
+    /// let png = SaveFormat::from_text(r#"{"image": {}}"#).unwrap();
+    /// assert_eq!(png.to_text().unwrap(), r#"{"image": {"format": {"png": {}}}}"#);
     /// assert!(SaveFormat::from_text(r#"{"ora": {}, "psd": {}}"#).is_err());
     /// assert!(SaveFormat::from_text("{}").is_err());
     /// ```
@@ -749,7 +769,7 @@ impl SaveFormat {
             FormatRec { bkimage: Some(o), .. } => SaveFormat::BkImage(o),
             FormatRec { ora: Some(o), .. } => SaveFormat::OpenRaster(o),
             FormatRec { psd: Some(o), .. } => SaveFormat::Psd(o),
-            FormatRec { image: Some(o), .. } => SaveFormat::Image(o),
+            FormatRec { image: Some(o), .. } => SaveFormat::Image(o.0),
             _ => {
                 return Err(DataError::new(data::Pos::default(), "a save format is one of bkimage, ora, psd or image"))
             }
@@ -763,8 +783,46 @@ impl SaveFormat {
             SaveFormat::BkImage(o) => r.bkimage = Some(o.clone()),
             SaveFormat::OpenRaster(o) => r.ora = Some(o.clone()),
             SaveFormat::Psd(o) => r.psd = Some(o.clone()),
-            SaveFormat::Image(o) => r.image = Some(o.clone()),
+            SaveFormat::Image(o) => r.image = Some(ImageRec(o.clone())),
         }
         write_obj(&r, format_fields)
+    }
+}
+
+super::io::text_struct!(FormatRec, format_fields);
+
+impl FormatRec {
+    fn of(f: &SaveFormat) -> FormatRec {
+        let mut r = FormatRec::default();
+        match f {
+            SaveFormat::BkImage(o) => r.bkimage = Some(o.clone()),
+            SaveFormat::OpenRaster(o) => r.ora = Some(o.clone()),
+            SaveFormat::Psd(o) => r.psd = Some(o.clone()),
+            SaveFormat::Image(o) => r.image = Some(ImageRec(o.clone())),
+        }
+        r
+    }
+
+    fn format(self) -> Option<SaveFormat> {
+        Some(match self {
+            FormatRec { bkimage: Some(o), .. } => SaveFormat::BkImage(o),
+            FormatRec { ora: Some(o), .. } => SaveFormat::OpenRaster(o),
+            FormatRec { psd: Some(o), .. } => SaveFormat::Psd(o),
+            FormatRec { image: Some(o), .. } => SaveFormat::Image(o.0),
+            _ => return None,
+        })
+    }
+}
+
+/// A save format inside other option text (the file dialog's `formats`).
+impl super::io::Text for SaveFormat {
+    fn get(c: &mut super::io::Ctx<'_>, n: Node<'_>) -> Option<Self> {
+        <FormatRec as super::io::Text>::get(c, n)?.format()
+    }
+    fn put(&self, c: &mut super::io::Ctx<'_>) -> Option<Value> {
+        FormatRec::of(self).put(c)
+    }
+    fn same(&self, o: &Self) -> bool {
+        self.to_text().ok() == o.to_text().ok()
     }
 }

@@ -437,6 +437,14 @@ module others will reuse.
   (`BrowserState`, text in `batch/text/browse.rs`); `TextEditor::completes` read in `focus.rs`'s `key_down`.
 - Tests: `tests/imaging_browse_dialog.rs` (a `pump` that gives every event and updates until the workers are
   done), lib tests in `dialog/text.rs` and `dialog/save.rs`.
+- 4b3a, C (`src/ffi_imaging_browse.rs`): `FolderH` (listing, watcher, dims given, last `Applied`), `InfosH` and
+  `ThumbsH` (a queue so answers come one per poll; `ThumbsH::asked` the keys asked through the handle, so
+  `poll_where` leaves a sharing dialog's answers alone), `DialogH` / `BrowserH` (the dialog or browser, the `BkUi`
+  handle's address, the last result or event). Calls on a dialog lock the `BkUi` (`ffi_ui::with`) and then the
+  dialog; `rust_event` (in `ffi_ui.rs`) maps a `BkUiEvent` back. Option texts in `batch/text/browse.rs`
+  (`ListRec`, `ThumbRec`, `BrowserRec`, `DialogRec`, `FilterT`). Python: `python/brightkiln/browse.py`, the
+  `_c_event` helper building a `_CUiEvent` from a `UiEvent`. Tests: `tests/ffi_imaging_browse.rs`,
+  `tests/c/imaging_browse_smoke.c`, `python/tests/test_browse.py`; fuzz `browse_ffi_calls`.
 
 ## A document's files (`imaging/doc/bkimage.rs`, `files.rs`, `batch/text/doc.rs`, 0.34 1b1)
 

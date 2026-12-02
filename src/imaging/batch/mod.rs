@@ -215,7 +215,7 @@ mod run;
 mod sched;
 mod step;
 mod template;
-mod text;
+pub(crate) mod text;
 
 pub use geometry::{Anchor, Region, Size};
 pub use input::{FolderInput, Input, Select};

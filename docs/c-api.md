@@ -3904,6 +3904,41 @@ The reference list (every `bk_img_` function, grouped):
   `bk_img_view_display_profile`, `bk_img_view_display_color`, `bk_ui_set_color_picker_display` and
   `bk_ui_set_thumbnail_display` (a transform, null for none). The `convert_profile` step, `LoadOptions`' and `ExportOptions`' `profile` take a profile as text:
   a built-in name or `{"icc": "<base64>"}` (`bk_img_profile_icc` gives the bytes).
+- The image browser (0.34 4b3; paths as bytes, UTF-8 or on Unix whatever bytes the system takes, given out up to
+  `cap` with the full length in `*len`; answers from worker threads polled one at a time, a failed one's code in
+  `*status` and its message from `*_error`; `BK_IMG_PRIORITY_VISIBLE`, `_SOON`, `_LATER`). Folders (`BkImgFolder *`,
+  listed in order and read again by a thread of its own every `watch_ms`, 0 for never; `BkImgEntry` with
+  `BK_IMG_ENTRY_FILE`, `_FOLDER`, `_OTHER`; listing options as text: `filter` (`"openable"`, `"images"`,
+  `"documents"`, `"all"` or extensions as `"png,jpg"`), `hidden`, `max_entries`, `sort` (`"name"`, `"size"`,
+  `"date"`, `"kind"`, `"dimensions"`), `descending`, `folders_first`): `bk_img_folder_open`, `_free`, `_count`,
+  `_entry`, `_index_of`, `_name`, `_path_of`, `_path`, `_sort` (key 0 to 4), `_set_dims`, `_poll` and `_refresh`
+  (`BkImgFolderChanges`), `_changed_keys` (0 added, 1 removed, 2 changed), `_error`, `_truncated`. Details
+  (`BkImgFileInfo` with `BK_IMG_FILE_BKIMAGE`, `_OPENRASTER`, `_PSD`, `_IMAGE` and the image's `BK_IMG_FORMAT_*`):
+  `bk_img_file_info`; `bk_img_infos_new`, `_free`, `_request`, `_cancel`, `_poll`, `_error`, `_pending`, `_wait`.
+  Thumbnails (new 8-bit sRGB RGBA rasters; `BkImgThumbInfo` with `BK_IMG_THUMB_MEMORY`, `_DISK`, `_EMBEDDED`,
+  `_DECODED` and `BK_IMG_THUMB_CONVERTED`, `_ASSUMED`, `_UNSUPPORTED`; thumbnailer options as text: `threads`,
+  `memory_bytes`, `disk` (a folder, `""` for none, left out for the system's usual place), `disk_bytes`,
+  `disk_min_file`, `embedded`, `max_file_bytes`, `max_pixels`, `flatten_documents`): `bk_img_thumbnail`,
+  `bk_img_folder_thumbnail`; `bk_img_thumbnailer_new`, `_free`, `_request` (a folder's with `folder` 1), `_cancel`,
+  `_poll`, `_error`, `_wait`, `_usage`, `_forget`. A thumbnailer handle given to dialogs and panels is shared: each
+  polls only the keys it asked for, and freeing the handle leaves theirs. The disk cache (`BkImgDiskCache *`, files
+  named by the MD5 of the path, a 0 byte and the bucket, 128 to 1024): `bk_img_disk_cache_new`, `_free`,
+  `_default_dir`, `_file_for`, `_get`, `_put`, `_remove` (null: all), `_usage`, `_prune` (`BkImgPruned`). Places
+  and dates: `bk_img_places` (JSON text: `name`, `path`, `kind`), `bk_img_format_time`. The open and save dialogs
+  (`BkImgFileDialog *` on a `BkUi`, every call taking that `BkUi`; options as `FileDialogOptions` text: `mode`,
+  `title`, `browser` (as the panel's), `filters`, `formats`, `name`, `size`): `bk_img_file_dialog_new` (a
+  thumbnailer to share and a display transform, either null), `_free`, `_open`, `_close`, `_is_open`, `_update`
+  (each frame), `_busy`, `_handle` (each `BkUiEvent` the UI polls: 1 when the user is done), `bk_img_file_dialog_result`
+  (`BK_IMG_DIALOG_OPENED`, `_SAVED`, `_CANCELLED` and the number of paths), `_result_path`, `_result_format` (the
+  save format as text: `{"bkimage": {}}`, `{"image": {"format": {"png": {}}}}`, ...), `_parts`
+  (`BkImgFileDialogParts` holding `BkImgBrowserParts`), `_overlay` (0 the options, 1 the replace question, 2 the
+  name dialog, 3 the completions), `_folder`, `_go`, `_refresh`, `_state` and `_set_state` (`BrowserState` text),
+  `_user_places`, `_choice` and `_set_choice` (the format when saving, the filter when opening). The panel
+  (`BkImgBrowser *` filling a widget; options as `BrowserOptions` text: `folder`, `view`, `sort`, `descending`,
+  `folders_first`, `hidden`, `filter`, `multiple`, `places`, `system_places`, `utc_offset`, `thumbnail_size`,
+  `watch_ms`): `bk_img_browser_new`, `_free`, `_update`, `_busy`, `_handle` (`BK_IMG_BROWSER_ACTIVATED`,
+  `_SELECTED`, `_FOLDER_CHANGED` or 0), `_event_path`, `_parts`, `_folder`, `_go`, `_state`, `_set_state`,
+  `_ask_name` (0 a new folder, 1 renaming), `_user_places`.
 
 ## Complete examples
 

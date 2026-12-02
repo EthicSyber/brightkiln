@@ -7788,6 +7788,72 @@ pixels (512 MiB by default): `imaging.RenderCache.stats` (an `imaging.CacheStats
 `imaging.ImagingIOError` (also an `OSError`), `imaging.InvalidError` (also a `ValueError`) and `imaging.Cancelled`.
 Option and document text errors are `brightkiln.data.DataError`.
 
+## browse
+
+`from brightkiln import browse` (0.34 4b3): the image browser's parts. Paths go in as str, bytes or path-like and
+come back as str (`os.fsdecode`); options are keywords named as in the option text; answers from worker threads are
+polled, `poll()` giving one or None. Every handle class frees its native object on `close()` (also when collected,
+or at the end of a `with` block); later calls raise `imaging.ImagingError`. Failures are `imaging.ImagingError`s,
+bad option text `data.DataError`.
+
+- `browse.Folder(path, watch=0.0, **options)`: a folder listed in order; options `filter` (`"openable"`, the
+  default, `"images"`, `"documents"`, `"all"` or extensions as `"png,jpg"`), `hidden`, `max_entries`, `sort` (one of
+  `browse.SORT_KEYS`: `"name"`, `"size"`, `"date"`, `"kind"`, `"dimensions"`), `descending`, `folders_first`;
+  `watch` seconds between reads on a thread of its own (0: only `refresh`). `len(f)`, `f[i]` (slices too) and
+  `iter(f)` give `browse.Entry`s (`key`, `name`, `kind` `"file"`, `"folder"` or `"other"`, `size`, `modified`
+  seconds or None, `link`, `hidden`, `error`). `browse.Folder.path`, `browse.Folder.index_of(key)` (or None),
+  `browse.Folder.path_of(key)`, `browse.Folder.sort(key="name", descending=False, folders_first=True)`,
+  `browse.Folder.set_dims(key, width, height)` (for sorting by dimensions), `browse.Folder.poll()` (what watching
+  found) and `browse.Folder.refresh()` (reads now), both giving `browse.Changes` (`added`, `removed`, `changed`
+  keys), `browse.Folder.error` (why it cannot be read now, or None), `browse.Folder.truncated`,
+  `browse.Folder.close()`.
+- `browse.file_info(path)`: what a file is, from its first bytes: a `browse.FileInfo` (`kind` `"bkimage"`,
+  `"openraster"`, `"psd"` or `"image"`, `format` an `imaging.Format` or None, `stored_size`, `size` as shown,
+  `orientation`, `animated`, `frames` or None, `extension_matches`). `browse.Infos(threads=0)` reads them on
+  workers: `browse.Infos.request(key, path, priority="visible")` (one of `browse.PRIORITIES`: `"visible"`,
+  `"soon"`, `"later"`), `browse.Infos.poll()` (`(key, FileInfo)`, `(key, error)` or None),
+  `browse.Infos.cancel(key=None)` (None: all), `browse.Infos.pending`, `browse.Infos.wait(timeout=1.0)`,
+  `browse.Infos.close()`.
+- `browse.thumbnail(path, side, **options)` and `browse.folder_thumbnail(path, side, **options)` (up to four of a
+  folder's pictures in a drawn folder) make one now: `(imaging.Raster, browse.ThumbInfo)` with `source`
+  (`"memory"`, `"disk"`, `"embedded"`, `"decoded"`), `profile` (`"converted"`, `"assumed"`, `"unsupported"`) and the
+  picture's `size` or None. `browse.Thumbnailer(**options)` makes them on workers with a memory and a disk cache
+  (options `threads`, `memory_bytes`, `disk` a folder, `""` for none, left out for the system's usual place,
+  `disk_bytes`, `disk_min_file`, `embedded`, `max_file_bytes`, `max_pixels`, `flatten_documents`):
+  `browse.Thumbnailer.request(key, path, side, priority="visible", folder=False)`, `browse.Thumbnailer.poll()`
+  (`(key, Raster, ThumbInfo)`, `(key, error, None)` or None), `browse.Thumbnailer.cancel(key=None)`,
+  `browse.Thumbnailer.wait(timeout=1.0)`, `browse.Thumbnailer.usage` (`(pending, thumbnails, bytes)`),
+  `browse.Thumbnailer.forget(path)`, `browse.Thumbnailer.close()`. One may be shared with dialogs and panels: each
+  polls only its own.
+- `browse.DiskCache(folder, max_bytes=256 MiB)`: the disk cache by itself, its files named by the MD5 of the path, a
+  0 byte and the size bucket (128, 256, 512 or 1024): `browse.DiskCache.default_dir()` (or None),
+  `browse.DiskCache.file_for(path, bucket)`, `browse.DiskCache.get(path, bucket)` (a raster when kept at the file's
+  size and date now, else None), `browse.DiskCache.put(path, bucket, raster)`, `browse.DiskCache.remove(path=None)`
+  (None: all), `browse.DiskCache.usage` (`(files, bytes)`), `browse.DiskCache.prune()` (a `browse.Pruned`: `old`,
+  `gone`, `temporary`, `files`, `bytes`), `browse.DiskCache.close()`.
+- `browse.places()`: the system's places that exist, as `browse.Place`s (`name`, `path`, `kind`).
+  `browse.format_time(seconds, utc_offset=0)`: `"YYYY-MM-DD HH:MM"`.
+- `browse.FileDialog(ui, thumbnailer=None, display=None, **options)`: an open or save dialog on a `ui.Ui` (options
+  `mode` `"open"` or `"save"`, `title`, `browser` a dict of the panel's options, `filters`, `formats`, `name`,
+  `size`; `display` an `imaging.Transform` for the thumbnails). `browse.FileDialog.open()`,
+  `browse.FileDialog.dismiss()` (closes it from code), `browse.FileDialog.is_open`, `browse.FileDialog.update()`
+  (each frame), `browse.FileDialog.busy`, `browse.FileDialog.handle(event)` (each `ui.UiEvent`: a
+  `browse.DialogResult` when the user is done, with `kind` `"opened"`, `"saved"` or `"cancelled"`, `paths` and the
+  save `format` as a dict, else None), `browse.FileDialog.parts` (a `browse.DialogParts` holding
+  `browse.BrowserParts`), `browse.FileDialog.overlay(which)` (`"options"`, `"confirm"`, `"name"`,
+  `"completions"`: a widget id or None), `browse.FileDialog.choice` (the format or filter's index; settable),
+  `browse.FileDialog.folder`, `browse.FileDialog.go(path)`, `browse.FileDialog.refresh()`,
+  `browse.FileDialog.state()` and `browse.FileDialog.set_state(state)` (a dict to keep between runs),
+  `browse.FileDialog.user_places` (bookmarks and recent folders), `browse.FileDialog.close()`.
+- `browse.Browser(ui, parent, thumbnailer=None, display=None, **options)`: the browser as a panel filling `parent`
+  (options `folder`, `view` `"list"` or `"grid"`, `sort`, `descending`, `folders_first`, `hidden`, `filter`,
+  `multiple`, `places`, `system_places`, `utc_offset`, `thumbnail_size`, `watch_ms`). `browse.Browser.update()`,
+  `browse.Browser.busy`, `browse.Browser.handle(event)` (a `browse.BrowserEvent`: `kind` `"activated"`,
+  `"selected"` or `"folder_changed"` and its `paths`, or None), `browse.Browser.parts`, `browse.Browser.folder`,
+  `browse.Browser.go(path)`, `browse.Browser.state()`, `browse.Browser.set_state(state)`,
+  `browse.Browser.new_folder()` (as Ctrl+Shift+N), `browse.Browser.rename()` (as F2), `browse.Browser.user_places`,
+  `browse.Browser.close()`.
+
 ## audio
 
 ```python no-run

@@ -3874,6 +3874,121 @@
 #define BK_IMG_CURVE_PARAMETRIC 3
 
 /**
+ * `BkImgEntry.kind`: a file.
+ */
+#define BK_IMG_ENTRY_FILE 0
+
+/**
+ * A folder.
+ */
+#define BK_IMG_ENTRY_FOLDER 1
+
+/**
+ * Anything else (a device, a link to nothing, an entry whose details could not be read).
+ */
+#define BK_IMG_ENTRY_OTHER 2
+
+/**
+ * How soon a job is wanted: showing now.
+ */
+#define BK_IMG_PRIORITY_VISIBLE 0
+
+/**
+ * About to show.
+ */
+#define BK_IMG_PRIORITY_SOON 1
+
+/**
+ * Wanted some time.
+ */
+#define BK_IMG_PRIORITY_LATER 2
+
+/**
+ * `BkImgFileInfo.kind`: a `.bkimage` document.
+ */
+#define BK_IMG_FILE_BKIMAGE 0
+
+/**
+ * An OpenRaster document.
+ */
+#define BK_IMG_FILE_OPENRASTER 1
+
+/**
+ * A PSD document.
+ */
+#define BK_IMG_FILE_PSD 2
+
+/**
+ * An image of one of the codecs (`format` says which).
+ */
+#define BK_IMG_FILE_IMAGE 3
+
+/**
+ * `BkImgThumbInfo.source`: the thumbnailer's memory cache.
+ */
+#define BK_IMG_THUMB_MEMORY 0
+
+/**
+ * The disk cache.
+ */
+#define BK_IMG_THUMB_DISK 1
+
+/**
+ * The file's own preview.
+ */
+#define BK_IMG_THUMB_EMBEDDED 2
+
+/**
+ * The image decoded (or a folder drawn).
+ */
+#define BK_IMG_THUMB_DECODED 3
+
+/**
+ * `BkImgThumbInfo.profile`: the file's profile was applied.
+ */
+#define BK_IMG_THUMB_CONVERTED 0
+
+/**
+ * The file gives no profile: its values are taken as sRGB.
+ */
+#define BK_IMG_THUMB_ASSUMED 1
+
+/**
+ * The file's profile cannot be applied: the values are shown as stored.
+ */
+#define BK_IMG_THUMB_UNSUPPORTED 2
+
+/**
+ * `bk_img_file_dialog_result`: files to open.
+ */
+#define BK_IMG_DIALOG_OPENED 1
+
+/**
+ * A file to save (its path and format).
+ */
+#define BK_IMG_DIALOG_SAVED 2
+
+/**
+ * The user cancelled.
+ */
+#define BK_IMG_DIALOG_CANCELLED 3
+
+/**
+ * `bk_img_browser_handle`: files were opened (read them with `bk_img_browser_event_path`).
+ */
+#define BK_IMG_BROWSER_ACTIVATED 1
+
+/**
+ * The selection changed (the paths selected).
+ */
+#define BK_IMG_BROWSER_SELECTED 2
+
+/**
+ * The folder shown changed (its path).
+ */
+#define BK_IMG_BROWSER_FOLDER_CHANGED 3
+
+/**
  * Standard buttons, by position: the bottom face button (A on an Xbox pad, Cross on a PlayStation pad).
  */
 #define BK_PAD_BUTTON_SOUTH 0
@@ -4511,6 +4626,11 @@ typedef struct BkImgAnim BkImgAnim;
 typedef struct BkImgBatch BkImgBatch;
 
 /**
+ * The browser as a panel on a `BkUi`. Free with `bk_img_browser_free` (its widgets stay in the UI).
+ */
+typedef struct BkImgBrowser BkImgBrowser;
+
+/**
  * A cache of drawn tiles (canvas tiles, the tile pyramid's levels and composed groups), shared by the documents,
  * renderers and views given it. Free with `bk_img_cache_free` (the cache lives on while anything still uses it).
  */
@@ -4523,15 +4643,35 @@ typedef struct BkImgCache BkImgCache;
 typedef struct BkImgControl BkImgControl;
 
 /**
+ * A thumbnail disk cache. Free with `bk_img_disk_cache_free`.
+ */
+typedef struct BkImgDiskCache BkImgDiskCache;
+
+/**
  * A layered document. Free with `bk_img_doc_free`.
  */
 typedef struct BkImgDoc BkImgDoc;
+
+/**
+ * An open or save dialog on a `BkUi`. Free with `bk_img_file_dialog_free` (its widgets stay in the UI).
+ */
+typedef struct BkImgFileDialog BkImgFileDialog;
+
+/**
+ * A folder listed, and watched when asked. Free with `bk_img_folder_free`.
+ */
+typedef struct BkImgFolder BkImgFolder;
 
 /**
  * A histogram: counts per bin for each stored channel and, when asked, the luma. Free with
  * `bk_img_histogram_free`.
  */
 typedef struct BkImgHistogram BkImgHistogram;
+
+/**
+ * File details made on worker threads. Free with `bk_img_infos_free`.
+ */
+typedef struct BkImgInfos BkImgInfos;
 
 /**
  * Files made by `bk_img_doc_export_layers`. Free with `bk_img_layer_files_free`.
@@ -4586,6 +4726,12 @@ typedef struct BkImgScript BkImgScript;
  * profile's file) takes the raster or bytes added under that name. Free with `bk_img_sources_free`.
  */
 typedef struct BkImgSources BkImgSources;
+
+/**
+ * Thumbnails made on worker threads, with a memory cache and a disk cache. Free with `bk_img_thumbnailer_free`
+ * (dialogs and panels using it keep their own share).
+ */
+typedef struct BkImgThumbnailer BkImgThumbnailer;
 
 /**
  * A tool controller. Free with `bk_img_tools_free`.
@@ -8720,6 +8866,292 @@ typedef struct {
    */
   uint8_t pcs[4];
 } BkImgIccHeader;
+
+/**
+ * One entry of a folder (its name and path come apart: `bk_img_folder_name`, `bk_img_folder_path_of`).
+ */
+typedef struct {
+  /**
+   * The entry's key: the same for the same name while the folder handle lives.
+   */
+  uint64_t key;
+  /**
+   * The size in bytes (0 for folders).
+   */
+  uint64_t size;
+  /**
+   * When it was last changed: seconds from 1970 (negative before), when `has_modified`.
+   */
+  int64_t modified_sec;
+  /**
+   * The nanoseconds of that second.
+   */
+  uint32_t modified_nsec;
+  /**
+   * 1 when the system gives a date.
+   */
+  uint32_t has_modified;
+  /**
+   * `BK_IMG_ENTRY_*`.
+   */
+  uint32_t kind;
+  /**
+   * 1 for a symbolic link.
+   */
+  uint32_t link;
+  /**
+   * 1 for a hidden entry.
+   */
+  uint32_t hidden;
+  /**
+   * 1 when its details could not be read.
+   */
+  uint32_t error;
+} BkImgEntry;
+
+/**
+ * What a folder handle's last poll changed (`bk_img_folder_poll`; the keys with `bk_img_folder_changed_keys`).
+ */
+typedef struct {
+  /**
+   * Entries added.
+   */
+  size_t added;
+  /**
+   * Entries removed (their keys are gone from the folder).
+   */
+  size_t removed;
+  /**
+   * Entries changed (their details and thumbnails are stale).
+   */
+  size_t changed;
+} BkImgFolderChanges;
+
+/**
+ * What a file is (`bk_img_file_info`, `bk_img_infos_poll`).
+ */
+typedef struct {
+  /**
+   * `BK_IMG_FILE_*`.
+   */
+  uint32_t kind;
+  /**
+   * The image format (`BK_IMG_FORMAT_*`) of a `BK_IMG_FILE_IMAGE` (and `BK_IMG_FORMAT_PSD` for a PSD).
+   */
+  uint32_t format;
+  /**
+   * The width and height as stored.
+   */
+  uint32_t stored_width;
+  /**
+   * See `stored_width`.
+   */
+  uint32_t stored_height;
+  /**
+   * The width and height as shown (turned by the EXIF orientation).
+   */
+  uint32_t width;
+  /**
+   * See `width`.
+   */
+  uint32_t height;
+  /**
+   * The EXIF orientation, 1 to 8.
+   */
+  uint32_t orientation;
+  /**
+   * 1 for an animation.
+   */
+  uint32_t animated;
+  /**
+   * The number of frames, when the file says (0 when not).
+   */
+  uint32_t frames;
+  /**
+   * 1 when the name's extension is one of the format's.
+   */
+  uint32_t extension_matches;
+} BkImgFileInfo;
+
+/**
+ * How a thumbnail was made (`bk_img_thumbnail`, `bk_img_thumbnailer_poll`).
+ */
+typedef struct {
+  /**
+   * `BK_IMG_THUMB_MEMORY` to `_DECODED`.
+   */
+  uint32_t source;
+  /**
+   * `BK_IMG_THUMB_CONVERTED` to `_UNSUPPORTED`.
+   */
+  uint32_t profile;
+  /**
+   * 1 when the picture's size as shown is known.
+   */
+  uint32_t has_size;
+  /**
+   * The picture's width and height as shown.
+   */
+  uint32_t width;
+  /**
+   * See `width`.
+   */
+  uint32_t height;
+} BkImgThumbInfo;
+
+/**
+ * What a disk cache's pruning did (`bk_img_disk_cache_prune`).
+ */
+typedef struct {
+  /**
+   * Entries dropped as least recently used.
+   */
+  size_t old;
+  /**
+   * Entries whose pictures are gone.
+   */
+  size_t gone;
+  /**
+   * Leftover temporary files.
+   */
+  size_t temporary;
+  /**
+   * Entries left.
+   */
+  size_t files;
+  /**
+   * Bytes left.
+   */
+  uint64_t bytes;
+} BkImgPruned;
+
+/**
+ * A browser's widgets (`bk_img_browser_parts`, and inside `BkImgFileDialogParts`).
+ */
+typedef struct {
+  /**
+   * The column holding everything.
+   */
+  uint32_t root;
+  /**
+   * Back.
+   */
+  uint32_t back;
+  /**
+   * Forward.
+   */
+  uint32_t forward;
+  /**
+   * Up.
+   */
+  uint32_t up;
+  /**
+   * The path bar.
+   */
+  uint32_t path_bar;
+  /**
+   * "...": the path's parts that do not fit.
+   */
+  uint32_t more;
+  /**
+   * The path bar's empty space.
+   */
+  uint32_t filler;
+  /**
+   * The path as text.
+   */
+  uint32_t path_field;
+  /**
+   * The View button.
+   */
+  uint32_t view_button;
+  /**
+   * The View menu.
+   */
+  uint32_t view_menu;
+  /**
+   * The places tree.
+   */
+  uint32_t places;
+  /**
+   * The folder as a table.
+   */
+  uint32_t table;
+  /**
+   * The folder as a thumbnail grid.
+   */
+  uint32_t grid;
+  /**
+   * A message in place of the folder.
+   */
+  uint32_t message;
+  /**
+   * The preview's picture.
+   */
+  uint32_t preview;
+  /**
+   * The preview's lines: name, kind, dimensions, size, date.
+   */
+  uint32_t details[5];
+  /**
+   * The entries' context menu.
+   */
+  uint32_t entry_menu;
+  /**
+   * The places' context menu.
+   */
+  uint32_t place_menu;
+  /**
+   * The preview pane.
+   */
+  uint32_t side;
+  /**
+   * The column holding the folder's views.
+   */
+  uint32_t main;
+} BkImgBrowserParts;
+
+/**
+ * A file dialog's widgets (`bk_img_file_dialog_parts`); 0 for those its mode has none of.
+ */
+typedef struct {
+  /**
+   * The dialog.
+   */
+  uint32_t dialog;
+  /**
+   * Open or Save.
+   */
+  uint32_t accept;
+  /**
+   * Cancel.
+   */
+  uint32_t cancel;
+  /**
+   * Save: the name field.
+   */
+  uint32_t name;
+  /**
+   * The format (save) or filter (open) button.
+   */
+  uint32_t chooser;
+  /**
+   * Its menu.
+   */
+  uint32_t chooser_menu;
+  /**
+   * Save: Options...
+   */
+  uint32_t options;
+  /**
+   * Save: New folder.
+   */
+  uint32_t new_folder;
+  /**
+   * The browser's parts.
+   */
+  BkImgBrowserParts browser;
+} BkImgFileDialogParts;
 
 #if defined(BK_WINDOW)
 /**
@@ -19848,6 +20280,578 @@ int32_t bk_ui_set_color_picker_display(BkUi *ui,
 int32_t bk_ui_set_thumbnail_display(BkUi *ui,
                                     uint32_t id,
                                     const BkImgTransform *transform);
+
+/**
+ * Lists a folder (`path`, `len` bytes) with listing options (JSON text: `filter`, `hidden`, `max_entries`, `sort`,
+ * `descending`, `folders_first`; null for the defaults), watching it by reading it again every `watch_ms`
+ * milliseconds (0: only when `bk_img_folder_refresh` asks). Fails when the folder cannot be read.
+ */
+int32_t bk_img_folder_open(const char *path,
+                           size_t len,
+                           const char *options,
+                           size_t options_len,
+                           uint64_t watch_ms,
+                           BkImgFolder **folder);
+
+/**
+ * Frees a folder handle (its watching stops).
+ */
+int32_t bk_img_folder_free(BkImgFolder *folder);
+
+/**
+ * How many entries the folder lists.
+ */
+int32_t bk_img_folder_count(const BkImgFolder *folder, size_t *count);
+
+/**
+ * The entry at `index` in the folder's order.
+ */
+int32_t bk_img_folder_entry(const BkImgFolder *folder, size_t index, BkImgEntry *entry);
+
+/**
+ * Where the entry with `key` is in the order: 1 with `*index`, or 0 when there is none.
+ */
+int32_t bk_img_folder_index_of(const BkImgFolder *folder, uint64_t key, size_t *index);
+
+/**
+ * The name of the entry with `key`, as bytes (up to `cap` into `buf`, the length in `*len`).
+ */
+int32_t bk_img_folder_name(const BkImgFolder *folder,
+                           uint64_t key,
+                           uint8_t *buf,
+                           size_t cap,
+                           size_t *len);
+
+/**
+ * The full path of the entry with `key`, as bytes.
+ */
+int32_t bk_img_folder_path_of(const BkImgFolder *folder,
+                              uint64_t key,
+                              uint8_t *buf,
+                              size_t cap,
+                              size_t *len);
+
+/**
+ * The folder's own path, as bytes.
+ */
+int32_t bk_img_folder_path(const BkImgFolder *folder, uint8_t *buf, size_t cap, size_t *len);
+
+/**
+ * Sorts again: `key` (0 name, 1 size, 2 date, 3 kind, 4 dimensions, from `bk_img_folder_set_dims`), largest
+ * first when `descending`, folders before files when `folders_first`.
+ */
+int32_t bk_img_folder_sort(BkImgFolder *folder,
+                           uint32_t key,
+                           int32_t descending,
+                           int32_t folders_first);
+
+/**
+ * Gives an entry's picture size (from `bk_img_infos_poll`), for sorting by dimensions; sorts again.
+ */
+int32_t bk_img_folder_set_dims(BkImgFolder *folder, uint64_t key, uint32_t width, uint32_t height);
+
+/**
+ * Takes in what watching found since the last poll (`bk_img_folder_refresh`: reads the folder now first), sorted
+ * again; `*changes` counts what was added, removed and changed.
+ */
+int32_t bk_img_folder_poll(BkImgFolder *folder,
+                           BkImgFolderChanges *changes);
+
+/**
+ * Reads the folder now and takes in what changed (as `bk_img_folder_poll`).
+ */
+int32_t bk_img_folder_refresh(BkImgFolder *folder, BkImgFolderChanges *changes);
+
+/**
+ * The keys the last poll added (`which` 0), removed (1) or changed (2): up to `cap` into `keys`, how many in
+ * `*count`.
+ */
+int32_t bk_img_folder_changed_keys(const BkImgFolder *folder,
+                                   uint32_t which,
+                                   uint64_t *keys,
+                                   size_t cap,
+                                   size_t *count);
+
+/**
+ * Why the folder cannot be read now, when watching found it so: 1 with the message, or 0.
+ */
+int32_t bk_img_folder_error(const BkImgFolder *folder, uint8_t *buf, size_t cap, size_t *len);
+
+/**
+ * Whether the folder holds more entries than `max_entries` lists: 1 or 0.
+ */
+int32_t bk_img_folder_truncated(const BkImgFolder *folder);
+
+/**
+ * What a file is, from its first bytes (format, size, orientation; the pixels are not read).
+ */
+int32_t bk_img_file_info(const char *path, size_t len, BkImgFileInfo *info);
+
+/**
+ * Worker threads for file details (`threads` 0: one per core, at most 4).
+ */
+int32_t bk_img_infos_new(size_t threads, BkImgInfos **infos);
+
+/**
+ * Frees the details' workers (a file being read finishes on its own).
+ */
+int32_t bk_img_infos_free(BkImgInfos *infos);
+
+/**
+ * Asks for a file's details under `key` (`BK_IMG_PRIORITY_*`).
+ */
+int32_t bk_img_infos_request(BkImgInfos *infos,
+                             uint64_t key,
+                             const char *path,
+                             size_t len,
+                             uint32_t prio);
+
+/**
+ * Drops a key's request (`all` 1: every request and answer not yet polled).
+ */
+int32_t bk_img_infos_cancel(BkImgInfos *infos, uint64_t key, int32_t all);
+
+/**
+ * Takes the next answer: 1 with its `*key` and, when `*status` is `BK_OK`, `*info` (else `*status` is the
+ * error's code and `bk_img_infos_error` its message); 0 when none has come.
+ */
+int32_t bk_img_infos_poll(BkImgInfos *infos,
+                          uint64_t *key,
+                          BkImgFileInfo *info,
+                          int32_t *status);
+
+/**
+ * The message of the last error `bk_img_infos_poll` gave.
+ */
+int32_t bk_img_infos_error(const BkImgInfos *infos, uint8_t *buf, size_t cap, size_t *len);
+
+/**
+ * Requests waiting or being read.
+ */
+int32_t bk_img_infos_pending(const BkImgInfos *infos, size_t *count);
+
+/**
+ * Waits up to `ms` milliseconds (at most a minute) for an answer: 1 when one can be polled, 0 when the time
+ * passed.
+ */
+int32_t bk_img_infos_wait(const BkImgInfos *infos,
+                          uint64_t ms);
+
+/**
+ * A file's thumbnail at `side` physical pixels, made now on this thread (no caches): a new 8-bit sRGB RGBA raster
+ * in `*thumb`, how it was made in `*info` (may be null). `options` as `bk_img_thumbnailer_new`'s (only how
+ * thumbnails are made counts; null for the defaults).
+ */
+int32_t bk_img_thumbnail(const char *path,
+                         size_t len,
+                         uint32_t side,
+                         const char *options,
+                         size_t options_len,
+                         BkImgRaster **thumb,
+                         BkImgThumbInfo *info);
+
+/**
+ * A folder's thumbnail (up to four of its pictures in a drawn folder), as `bk_img_thumbnail`.
+ */
+int32_t bk_img_folder_thumbnail(const char *path,
+                                size_t len,
+                                uint32_t side,
+                                const char *options,
+                                size_t options_len,
+                                BkImgRaster **thumb,
+                                BkImgThumbInfo *info);
+
+/**
+ * A thumbnailer: worker threads, a memory cache and a disk cache, from options (JSON text: `threads`,
+ * `memory_bytes`, `disk` (a folder; `""` for none; absent: the system's usual place), `disk_bytes`,
+ * `disk_min_file`, `embedded`, `max_file_bytes`, `max_pixels`, `flatten_documents`; null for the defaults).
+ */
+int32_t bk_img_thumbnailer_new(const char *options,
+                               size_t options_len,
+                               BkImgThumbnailer **thumbnailer);
+
+/**
+ * Frees a thumbnailer handle (dialogs and panels given it keep theirs).
+ */
+int32_t bk_img_thumbnailer_free(BkImgThumbnailer *thumbnailer);
+
+/**
+ * Asks for a file's thumbnail at `side` physical pixels under `key` (`folder` 1: a folder's,
+ * `bk_img_folder_thumbnail`'s). The file's size and date are read now for the memory cache.
+ */
+int32_t bk_img_thumbnailer_request(BkImgThumbnailer *thumbnailer,
+                                   uint64_t key,
+                                   const char *path,
+                                   size_t len,
+                                   uint32_t side,
+                                   uint32_t prio,
+                                   int32_t folder);
+
+/**
+ * Drops a key's request (`all` 1: every request and answer not yet polled).
+ */
+int32_t bk_img_thumbnailer_cancel(BkImgThumbnailer *thumbnailer, uint64_t key, int32_t all);
+
+/**
+ * Takes the next answer: 1 with `*key` and, when `*status` is `BK_OK`, a new raster in `*thumb` and how it was made
+ * in `*info` (else the error's code, its message from `bk_img_thumbnailer_error`); 0 when none has come.
+ */
+int32_t bk_img_thumbnailer_poll(BkImgThumbnailer *thumbnailer,
+                                uint64_t *key,
+                                BkImgRaster **thumb,
+                                BkImgThumbInfo *info,
+                                int32_t *status);
+
+/**
+ * The message of the last error `bk_img_thumbnailer_poll` gave.
+ */
+int32_t bk_img_thumbnailer_error(const BkImgThumbnailer *thumbnailer,
+                                 uint8_t *buf,
+                                 size_t cap,
+                                 size_t *len);
+
+/**
+ * Waits up to `ms` milliseconds (at most a minute) for an answer: 1 when one can perhaps be polled (an answer for
+ * a dialog sharing the thumbnailer wakes it too), 0 when the time passed.
+ */
+int32_t bk_img_thumbnailer_wait(const BkImgThumbnailer *thumbnailer,
+                                uint64_t ms);
+
+/**
+ * Requests waiting or being made, and the memory cache's thumbnails and bytes (any pointer may be null).
+ */
+int32_t bk_img_thumbnailer_usage(const BkImgThumbnailer *thumbnailer,
+                                 size_t *pending,
+                                 size_t *count,
+                                 size_t *bytes);
+
+/**
+ * Drops a picture's thumbnails from memory and disk (it changed).
+ */
+int32_t bk_img_thumbnailer_forget(BkImgThumbnailer *thumbnailer, const char *path, size_t len);
+
+/**
+ * A disk cache in `dir` (made private to its owner on Unix) of at most `max_bytes`.
+ */
+int32_t bk_img_disk_cache_new(const char *dir,
+                              size_t len,
+                              uint64_t max_bytes,
+                              BkImgDiskCache **cache);
+
+/**
+ * Frees a disk cache handle (its files stay).
+ */
+int32_t bk_img_disk_cache_free(BkImgDiskCache *cache);
+
+/**
+ * The system's usual place for thumbnails (`~/.cache/brightkiln/thumbnails` and the like): 1 with its bytes, 0
+ * when there is none.
+ */
+int32_t bk_img_disk_cache_default_dir(uint8_t *buf,
+                                      size_t cap,
+                                      size_t *len);
+
+/**
+ * The file a picture's thumbnail at `bucket` is kept in (named by the MD5 of the path, a 0 byte and the bucket).
+ */
+int32_t bk_img_disk_cache_file_for(const BkImgDiskCache *cache,
+                                   const char *path,
+                                   size_t path_len,
+                                   uint32_t bucket,
+                                   uint8_t *buf,
+                                   size_t cap,
+                                   size_t *len);
+
+/**
+ * A picture's kept thumbnail at `bucket`, when it was kept at the file's size and date now: 1 with a new raster,
+ * or 0.
+ */
+int32_t bk_img_disk_cache_get(const BkImgDiskCache *cache,
+                              const char *path,
+                              size_t len,
+                              uint32_t bucket,
+                              BkImgRaster **thumb);
+
+/**
+ * Keeps a picture's thumbnail (an 8-bit RGBA raster) at `bucket`, stamped with the file's size and date now.
+ */
+int32_t bk_img_disk_cache_put(const BkImgDiskCache *cache,
+                              const char *path,
+                              size_t len,
+                              uint32_t bucket,
+                              const BkImgRaster *thumb);
+
+/**
+ * Drops a picture's kept thumbnails (`path` null: all of them).
+ */
+int32_t bk_img_disk_cache_remove(const BkImgDiskCache *cache, const char *path, size_t len);
+
+/**
+ * The cache's entries and bytes (either pointer may be null).
+ */
+int32_t bk_img_disk_cache_usage(const BkImgDiskCache *cache, size_t *files, uint64_t *bytes);
+
+/**
+ * Prunes the cache: entries whose pictures are gone, leftover temporary files, then the least recently used down
+ * to 90% of the budget.
+ */
+int32_t bk_img_disk_cache_prune(const BkImgDiskCache *cache,
+                                BkImgPruned *pruned);
+
+/**
+ * The system's places that exist now, as JSON text: an array of objects of `name`, `path` and `kind`.
+ */
+int32_t bk_img_places(uint8_t *buf,
+                      size_t cap,
+                      size_t *len);
+
+/**
+ * A time (`sec` from 1970 and `nsec`) as `YYYY-MM-DD HH:MM`, `utc_offset` seconds from UTC.
+ */
+int32_t bk_img_format_time(int64_t sec,
+                           uint32_t nsec,
+                           int32_t utc_offset,
+                           uint8_t *buf,
+                           size_t cap,
+                           size_t *len);
+
+/**
+ * Makes an open or save dialog (closed) on `ui` from options (JSON text, as `FileDialogOptions::from_text` reads:
+ * `mode`, `title`, `browser`, `filters`, `formats`, `name`, `size`; null for an open dialog's defaults), with a
+ * thumbnailer to share (null: its own) and a display transform for its thumbnails (null: none).
+ */
+int32_t bk_img_file_dialog_new(BkUi *ui,
+                               const char *options,
+                               size_t options_len,
+                               const BkImgThumbnailer *thumbnailer,
+                               const BkImgTransform *display,
+                               BkImgFileDialog **dialog);
+
+/**
+ * Frees a dialog handle (closing it; its widgets stay in the UI, unused).
+ */
+int32_t bk_img_file_dialog_free(BkImgFileDialog *dialog);
+
+/**
+ * Opens the dialog (at the folder it was left in; the start folder the first time).
+ */
+int32_t bk_img_file_dialog_open(BkImgFileDialog *dialog, BkUi *ui);
+
+/**
+ * Closes the dialog from code (nothing is given back).
+ */
+int32_t bk_img_file_dialog_close(BkImgFileDialog *dialog, BkUi *ui);
+
+/**
+ * Whether the dialog is open: 1 or 0.
+ */
+int32_t bk_img_file_dialog_is_open(BkImgFileDialog *dialog, BkUi *ui);
+
+/**
+ * Takes in what the workers and the folder's watcher found (call it each frame while open): 1 when something
+ * changed, else 0.
+ */
+int32_t bk_img_file_dialog_update(BkImgFileDialog *dialog,
+                                  BkUi *ui);
+
+/**
+ * Whether workers still owe answers: 1 or 0.
+ */
+int32_t bk_img_file_dialog_busy(BkImgFileDialog *dialog, BkUi *ui);
+
+/**
+ * Handles one of the UI's events (give it every event): 1 when the user is done (read `bk_img_file_dialog_result`;
+ * the dialog is closed), else 0.
+ */
+int32_t bk_img_file_dialog_handle(BkImgFileDialog *dialog,
+                                  BkUi *ui,
+                                  const BkUiEvent *event);
+
+/**
+ * What the user chose last: `BK_IMG_DIALOG_OPENED`, `_SAVED` or `_CANCELLED`, and how many paths (1 when saved);
+ * 0 before any.
+ */
+int32_t bk_img_file_dialog_result(const BkImgFileDialog *dialog,
+                                  size_t *count);
+
+/**
+ * The result's path `index`, as bytes.
+ */
+int32_t bk_img_file_dialog_result_path(const BkImgFileDialog *dialog,
+                                       size_t index,
+                                       uint8_t *buf,
+                                       size_t cap,
+                                       size_t *len);
+
+/**
+ * A save result's format and options, as JSON text (`SaveFormat::to_text`: `{"bkimage": {...}}`,
+ * `{"image": {"format": ...}}`, ...).
+ */
+int32_t bk_img_file_dialog_result_format(const BkImgFileDialog *dialog,
+                                         uint8_t *buf,
+                                         size_t cap,
+                                         size_t *len);
+
+/**
+ * The dialog's widgets.
+ */
+int32_t bk_img_file_dialog_parts(const BkImgFileDialog *dialog, BkImgFileDialogParts *parts);
+
+/**
+ * A dialog open above this one (`which`: 0 the format's options, 1 the replace question, 2 the name dialog, 3 the
+ * completions' menu): 1 with its widget id, or 0 when none is.
+ */
+int32_t bk_img_file_dialog_overlay(const BkImgFileDialog *dialog,
+                                   uint32_t which,
+                                   uint32_t *id);
+
+/**
+ * The folder shown, as bytes.
+ */
+int32_t bk_img_file_dialog_folder(const BkImgFileDialog *dialog,
+                                  uint8_t *buf,
+                                  size_t cap,
+                                  size_t *len);
+
+/**
+ * Goes into a folder (relative to the one shown; `~` for home); fails, changing nothing, when it cannot be read.
+ */
+int32_t bk_img_file_dialog_go(BkImgFileDialog *dialog,
+                              BkUi *ui,
+                              const char *path,
+                              size_t len);
+
+/**
+ * Reads the folder again now (as F5 does).
+ */
+int32_t bk_img_file_dialog_refresh(BkImgFileDialog *dialog, BkUi *ui);
+
+/**
+ * The dialog's state (`BrowserState::to_text`: folder, view, sort, hidden files, panes, box size), as JSON text.
+ */
+int32_t bk_img_file_dialog_state(BkImgFileDialog *dialog,
+                                 BkUi *ui,
+                                 uint8_t *buf,
+                                 size_t cap,
+                                 size_t *len);
+
+/**
+ * Shows a state again (JSON text as `bk_img_file_dialog_state` gives); its folder when it can be read (an
+ * error, the rest kept, when it cannot).
+ */
+int32_t bk_img_file_dialog_set_state(BkImgFileDialog *dialog,
+                                     BkUi *ui,
+                                     const char *text,
+                                     size_t len);
+
+/**
+ * The bookmarks and recent folders as the user left them (`UserPlaces::to_text`), as JSON text.
+ */
+int32_t bk_img_file_dialog_user_places(const BkImgFileDialog *dialog,
+                                       uint8_t *buf,
+                                       size_t cap,
+                                       size_t *len);
+
+/**
+ * The chosen format (save) or filter (open), as an index into the options' list.
+ */
+int32_t bk_img_file_dialog_choice(const BkImgFileDialog *dialog, size_t *index);
+
+/**
+ * Chooses a format (save) or filter (open) by index.
+ */
+int32_t bk_img_file_dialog_set_choice(BkImgFileDialog *dialog, BkUi *ui, size_t index);
+
+/**
+ * Makes the browser panel inside `parent` (filling it) from options (JSON text as `BrowserOptions::from_text`;
+ * null for the defaults), with a thumbnailer to share and a display transform (either null), and shows its start
+ * folder.
+ */
+int32_t bk_img_browser_new(BkUi *ui,
+                           uint32_t parent,
+                           const char *options,
+                           size_t options_len,
+                           const BkImgThumbnailer *thumbnailer,
+                           const BkImgTransform *display,
+                           BkImgBrowser **browser);
+
+/**
+ * Frees a browser handle (its widgets stay in the UI, unused).
+ */
+int32_t bk_img_browser_free(BkImgBrowser *browser);
+
+/**
+ * Takes in what the workers and the watcher found (each frame): 1 when something changed, else 0.
+ */
+int32_t bk_img_browser_update(BkImgBrowser *browser, BkUi *ui);
+
+/**
+ * Whether workers still owe answers: 1 or 0.
+ */
+int32_t bk_img_browser_busy(BkImgBrowser *browser, BkUi *ui);
+
+/**
+ * Handles one of the UI's events: `BK_IMG_BROWSER_ACTIVATED`, `_SELECTED` or `_FOLDER_CHANGED` when one happened
+ * (its paths with `bk_img_browser_event_path`), else 0.
+ */
+int32_t bk_img_browser_handle(BkImgBrowser *browser,
+                              BkUi *ui,
+                              const BkUiEvent *event);
+
+/**
+ * The last event's paths: how many (`buf` null), or path `index` as bytes.
+ */
+int32_t bk_img_browser_event_path(const BkImgBrowser *browser,
+                                  size_t index,
+                                  size_t *count,
+                                  uint8_t *buf,
+                                  size_t cap,
+                                  size_t *len);
+
+/**
+ * The browser's widgets.
+ */
+int32_t bk_img_browser_parts(const BkImgBrowser *browser, BkImgBrowserParts *parts);
+
+/**
+ * The folder shown, as bytes.
+ */
+int32_t bk_img_browser_folder(const BkImgBrowser *browser, uint8_t *buf, size_t cap, size_t *len);
+
+/**
+ * Goes into a folder (relative to the one shown; `~` for home).
+ */
+int32_t bk_img_browser_go(BkImgBrowser *browser, BkUi *ui, const char *path, size_t len);
+
+/**
+ * The browser's state as JSON text (as `bk_img_file_dialog_state`).
+ */
+int32_t bk_img_browser_state(BkImgBrowser *browser,
+                             BkUi *ui,
+                             uint8_t *buf,
+                             size_t cap,
+                             size_t *len);
+
+/**
+ * Shows a state again (as `bk_img_file_dialog_set_state`).
+ */
+int32_t bk_img_browser_set_state(BkImgBrowser *browser, BkUi *ui, const char *text, size_t len);
+
+/**
+ * Asks for a new folder's name (`rename` 0, as Ctrl+Shift+N) or a new name for the entry under the cursor (1, as
+ * F2), in a dialog above.
+ */
+int32_t bk_img_browser_ask_name(BkImgBrowser *browser,
+                                BkUi *ui,
+                                int32_t rename);
+
+/**
+ * The bookmarks and recent folders as JSON text.
+ */
+int32_t bk_img_browser_user_places(const BkImgBrowser *browser,
+                                   uint8_t *buf,
+                                   size_t cap,
+                                   size_t *len);
 
 #if defined(BK_GPU)
 /**

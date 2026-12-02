@@ -348,3 +348,9 @@ name = "browse_thumbnail"
 path = "fuzz_targets/browse_thumbnail.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "browse_ffi_calls"
+path = "fuzz_targets/browse_ffi_calls.rs"
+test = false
+doc = false

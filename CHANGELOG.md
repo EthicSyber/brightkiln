@@ -916,6 +916,19 @@
   `UiEventKind::Complete` instead of moving the focus (C `bk_ui_set_tab_completes`, `BK_UI_EVENT_COMPLETE`; Python
   `Ui.set_tab_completes`, ``"complete"``). Tests: `tests/imaging_browse_dialog.rs` (the new parts; goldens with a
   folder's thumbnail), `tests/ui_view_gestures.rs`, `tests/ffi_ui_gestures.rs`, `python/tests/test_ui_gestures.py`.
+- **Image editor**, piece 4b3a: the image browser from C and Python. C (`src/ffi_imaging_browse.rs`): folders
+  (`bk_img_folder_*`: listed, sorted, watched, polled for changes by key), file details (`bk_img_file_info`,
+  `bk_img_infos_*` on workers), thumbnails (`bk_img_thumbnail`, `bk_img_folder_thumbnail`, `bk_img_thumbnailer_*`
+  on workers, shareable with dialogs and panels, each polling only its own keys), the disk cache
+  (`bk_img_disk_cache_*`), `bk_img_places`, `bk_img_format_time`, the open and save dialogs
+  (`bk_img_file_dialog_*`: made, opened, updated and given the `BkUi`'s events, the result's paths and save format
+  as text, parts, overlays, state, choice) and the panel (`bk_img_browser_*`); paths as bytes, options as text
+  (new `from_text` / `to_text` for `ListOptions`, `ThumbnailerOptions`, `BrowserOptions`, `FileDialogOptions`).
+  Python: `brightkiln.browse` (`Folder`, `file_info`, `Infos`, `thumbnail`, `folder_thumbnail`, `Thumbnailer`,
+  `DiskCache`, `places`, `format_time`, `FileDialog`, `Browser`). A save format's text always names the codec
+  (`{"image": {"format": {"png": {}}}}`, not `{"image": {}}`). Tests: `tests/ffi_imaging_browse.rs`,
+  `tests/c/imaging_browse_smoke.c`, `python/tests/test_browse.py` (the disk cache's names against hashlib's MD5);
+  fuzz `browse_ffi_calls`.
 
 ## 0.33.0 (2026-11-25)
 

@@ -342,7 +342,7 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    rubber-band selection, rows dragged among their siblings and the grid's display map in every view (`ui`, with C
    and Python): **Done**; 4b2b the open and save dialogs and the browser panel (`imaging::browse`, Rust): **Done**; 4b2c
    folder thumbnails, new folder, rename, path completion and the dialog's state as text: **Done**; 4b3a C and Python for all
-   of 4b, fuzz `browse_ffi_calls`; 4b3b the docs and editor_lab's `browser` section. Choices made for 4b2 and 4b3
+   of 4b, fuzz `browse_ffi_calls`: **Done**; 4b3b the docs and editor_lab's `browser` section. Choices made for 4b2 and 4b3
    (from 99dbd17): a focused view takes plain printable keys (codes 32 to 126 without Ctrl, Cmd or Alt) from
    shortcuts, as a focused text input does; the band is the theme's `selection` colour with a one-pixel outline of
    it opaque (no theme field, so the C `BkUiTheme` is unchanged); a new display map (another key) drops the grid's
@@ -376,7 +376,14 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    holds its answer, so a refused name keeps it under a message); completion reads the folder with `read_dir` on
    each Tab (names not UTF-8 left out) and keeps up to 32 commands for its menu; `Ui::set_tab_completes` is a flag
    on the text editor, read in `key_down` before Tab moves the focus; `BrowserState`'s text lives in
-   `batch/text/browse.rs` (`text_names!` for the view and sort key).
+   `batch/text/browse.rs` (`text_names!` for the view and sort key). Made in 4b3a: `src/ffi_imaging_browse.rs`
+   (handles in `Table`s like the rest of imaging; a dialog or panel handle remembers its `BkUi` and every call takes
+   it, locked first; worker answers queued per handle and given one per poll; a C thumbnailer handle polls only the
+   keys asked through it, so a dialog sharing its `Arc` keeps its own; UI errors in these calls are `BK_ERR_INVALID`
+   of the imaging kind, so Python raises `imaging.InvalidError`; `ffi_ui::rust_event` turns a `BkUiEvent` back into
+   a `UiEvent`); every option set the C API takes has text (`ListOptions`, `ThumbnailerOptions`, `BrowserOptions`,
+   `FileDialogOptions`, `places_text`); `SaveFormat`'s text always writes the image codec (`ImageRec`); Python's
+   `browse` passes the same texts from keywords.
    Choices made for 4b (from af2bdaf): `imaging::browse` (no window; imaging uses `ui`, never the reverse); watching
    by reading the folder again every second (native watchers are 0.36's platform services); dates in UTC unless the
    app gives its offset (Python gives `time.localtime().tm_gmtoff`); thumbnails shrunk (3b3's area average) and
@@ -462,8 +469,8 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    tutorial chapter; 5c 0.34.0.
 
 Chats: piece 1 in the first chat (1a, 1b1, 1b2, 1b3); then 2a to 2c, 2d and 2e, 3, 4 and 5 each in a fresh chat.
-Next: 4b3a (C and Python for all of 4b, fuzz `browse_ffi_calls`), then 4b3b (docs and editor_lab's `browser`
-section).
+Next: 4b3b (docs: editor.md "The image browser", the tutorial's "File dialogs"; editor_lab's `browser` section in
+Rust, C and Python), which ends 4b.
 
 Roadmap reordered (after 3c2): Web Kiln is divided into I to V; Web Kiln I (HTML, CSS and URLs as data, HTML a
 data format behind an `html` feature, the rest in `brightkiln::web`) and II (pages and sites from code) are 0.37 and
@@ -871,4 +878,9 @@ Carried as they were at the release; the imaging points are where the editor may
   is no delete (0.36's Trash) and no undo of a rename. Completion lists one folder level per Tab, ignores names that
   are not UTF-8, and its menu shows at most 32 matches. `BrowserState` holds no dialog size (the dialogs are of a
   fixed size) and no bookmarks (`UserPlaces` has its own text).
+- 4b3a: C and Python get the dialogs' and panel's results and events after the fact (no callbacks); a folder
+  handle's sort by dimensions uses only the sizes given with `bk_img_folder_set_dims`; paths not UTF-8 work on Unix
+  only (elsewhere they are refused or come back with replacements); the disk cache handle and a thumbnailer may use
+  the same folder at once (each writes whole files through a temporary name). `bk_img_browser_event_path` gives the
+  last event's paths only.
 

@@ -21,7 +21,7 @@ import sys
 import pytest
 
 import brightkiln as bk
-from brightkiln import actions, audio, camera, collide, compress, data, ecs, gamepad, gpu, imaging, particles, tiles, ui
+from brightkiln import actions, audio, browse, camera, collide, compress, data, ecs, gamepad, gpu, imaging, particles, tiles, ui
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 DOCS = os.path.join(ROOT, "docs")
@@ -243,6 +243,10 @@ def test_the_reference_describes_every_public_name():
                 if f"compress.{n}" not in reference]
     # imaging: every exported name (classes, records, functions, presets) and PixelFormat's own properties
     missing += [f"imaging.{n}" for n in imaging.__all__ if f"imaging.{n}" not in reference]
+    missing += [f"browse.{n}" for n in browse.__all__ if f"browse.{n}" not in reference]
+    for cls in (browse.Folder, browse.Infos, browse.Thumbnailer, browse.DiskCache, browse.FileDialog, browse.Browser):
+        missing += [f"browse.{cls.__name__}.{n}" for n in public_members(cls)
+                    if f"browse.{cls.__name__}.{n}" not in reference]
     missing += [f"imaging.PixelFormat.{n}" for n in own_members(imaging.PixelFormat)
                 if f"imaging.PixelFormat.{n}" not in reference]
     missing += [f"tiles.{n}" for n in dir(tiles) if n.isupper() and not n.startswith("_") and n != "POINTER"

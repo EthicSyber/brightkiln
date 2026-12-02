@@ -457,6 +457,14 @@ fn transform_of(h: *const BkImgTransform) -> Result<Transform, i32> {
     transform(h)
 }
 
+/// A transform handle as a display map (null: none), for the browser's thumbnails (0.34 4b3a).
+pub(crate) fn transform_map(h: *const BkImgTransform) -> Result<Option<Arc<dyn crate::ui::ColorMap>>, i32> {
+    if h.is_null() {
+        return Ok(None);
+    }
+    Ok(Some(Arc::new(transform(h)?)))
+}
+
 /// A raster transformed into a new raster `*out` (its size, depth and colour-space tag kept; grey becomes RGB
 /// with an RGB destination and RGB grey with a grey one), on the control's threads (null: one per core).
 #[no_mangle]
