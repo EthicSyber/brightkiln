@@ -364,6 +364,14 @@ module others will reuse.
   (`close_mark`: the tab's text size, inside its right padding, after `CLOSE_GAP`), whose part `TabClose(page)` comes
   after `Tab(page)` so `part_at` finds it first; `press_panel` queues `CloseRequested` for it (left) or for a
   closable header (middle); the mark is drawn as two diagonals of small squares, filled on hover.
+- Around the canvas (`canvas.rs`, 5a2b): a document's panel is a row (the units button, the top ruler image) over
+  a row (the left ruler image, the viewport); the three images come from `free_images` first. Rulers redraw only
+  when a key of what they show changes (`Rulers::drawn`). A left press on a shown ruler is taken before the `Ui`
+  (image widgets consume presses): `guide_from_ruler` with the point in the view's logical pixels (outside the
+  view), then `held` as for a canvas press. The toolbox marks the current tool with a style whose normal and hovered
+  colours are the pressed ones, and the tool commands are radios (group 1; units group 2). The options bar is rebuilt
+  when what it shows changes (`BarKind`: none, a tool, a free transform, a crop box) and filled every frame except
+  the focused field; tool options go through `ToolSettings` text (the line replaced, read back whole).
 - Tests: `tests/editor_app.rs`, `tests/ui_dock.rs` `closable_panels_ask_to_close`, `tests/imaging_doc_history.rs`
   `state_*`.
 

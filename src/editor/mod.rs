@@ -31,6 +31,7 @@
 //! assert!(app.documents().is_empty());
 //! ```
 
+mod canvas;
 mod files;
 mod menus;
 mod settings;
@@ -44,7 +45,7 @@ use crate::imaging::browse::{
 };
 use crate::imaging::color::Profile;
 use crate::imaging::doc::tools::{Button, Device, Input, Sample, Tool, ToolEvent, ToolSettings, Tools};
-use crate::imaging::doc::{Document, History, LayerId, SaveFormat, View, ViewState};
+use crate::imaging::doc::{Document, History, LayerId, RulerUnits, SaveFormat, View, ViewState};
 use crate::imaging::{ErrorKind, ImagingError};
 use crate::ui::{CommandId, ImageId, Platform, Scope, Size, Ui, UiError, UiEvent, UiEventKind, WidgetId};
 use crate::Surface;
@@ -141,6 +142,8 @@ struct Doc {
     saved: u64,
     /// The title last given to the tab.
     shown_title: String,
+    /// Its rulers.
+    rulers: canvas::Rulers,
     /// The view needs `update`, its picture needs showing, it has not been fitted yet.
     dirty: bool,
     show: bool,
@@ -212,8 +215,13 @@ pub struct App {
     held: Option<(DocId, u8)>,
     mods: Mods,
     menus: menus::Menus,
-    /// Viewport images of closed documents, for new ones (a `Ui` keeps its images).
+    /// Images of closed documents (viewport, rulers), for new ones (a `Ui` keeps its images).
     free_images: Vec<ImageId>,
+    /// The toolbox's buttons and the tool they show pressed.
+    toolbox: Vec<(Tool, WidgetId)>,
+    shown_tool: Option<Tool>,
+    /// The options bar.
+    bar: canvas::Bar,
 }
 
 fn ui_err(e: UiError) -> ImagingError {
@@ -230,7 +238,7 @@ fn button_of(b: i32) -> Option<Button> {
 }
 
 /// The default arrangement: the toolbox along the left, the documents filling the rest.
-const DEFAULT_LAYOUT: &str = "brightkiln dock 1\nsplit horizontal\n  1 tabs *tools\n  24 tabs *documents\n";
+const DEFAULT_LAYOUT: &str = "brightkiln dock 1\nsplit horizontal\n  1 tabs *tools\n  10 tabs *documents\n";
 
 impl App {
     /// Makes the app: its widgets, menus and shortcuts, the file dialogs (one thumbnailer shared by all), and the
@@ -356,7 +364,16 @@ impl App {
             mods: Mods::NONE,
             menus,
             free_images: Vec::new(),
+            toolbox: Vec::new(),
+            shown_tool: None,
+            bar: canvas::Bar { kind: canvas::BarKind::Empty, fields: Vec::new(), snap: None },
         };
+        app.build_toolbox().map_err(ui_err)?;
+        let (rulers, units, snap) =
+            (app.settings.rulers, app.settings.ruler_units, app.tool_settings.options.general.snap);
+        app.set_rulers(rulers);
+        app.set_units(units);
+        app.set_snapping(snap);
         if let Some(state) = &loaded.browser {
             for d in [&mut app.open_dialog, &mut app.save_dialog, &mut app.export_dialog] {
                 if let Err(e) = d.set_state(&mut app.ui, state) {
@@ -525,23 +542,30 @@ impl App {
         let ui = &mut self.ui;
         let free = &mut self.free_images;
         let panel = ui.add_dock_panel(self.parts.document_dock, &format!("doc.{}", id.0), name).map_err(ui_err)?;
-        let made = (|| -> Result<(WidgetId, ImageId), UiError> {
+        let units = self.settings.ruler_units;
+        let made = (|| -> Result<(WidgetId, canvas::Rulers, ImageId), UiError> {
             ui.set_tab_closable(panel, true)?;
-            let image = match free.pop() {
-                Some(i) => i,
-                None => ui.register_image(&Surface::new(1, 1))?,
-            };
-            let viewport = ui.add_viewport(panel, image)?;
-            ui.set_size(viewport, Size::Fill(1.0), Size::Fill(1.0))?;
-            Ok((viewport, image))
+            let mut images = [ImageId(0); 3];
+            for i in &mut images {
+                *i = match free.pop() {
+                    Some(i) => i,
+                    None => ui.register_image(&Surface::new(1, 1))?,
+                };
+            }
+            let (viewport, rulers) = canvas::build_panel(ui, panel, images, units)?;
+            Ok((viewport, rulers, images[2]))
         })();
-        let (viewport, image) = match made {
+        let (viewport, rulers, image) = match made {
             Ok(v) => v,
             Err(e) => {
                 let _ = ui.remove(panel);
                 return Err(ui_err(e));
             }
         };
+        if !self.settings.rulers {
+            let _ = self.ui.set_visible(rulers.top, false);
+            let _ = self.ui.set_visible(rulers.v.0, false);
+        }
         self.next_doc += 1;
         let mut hist = History::new(doc, Default::default());
         hist.set_threads(self.threads);
@@ -567,6 +591,7 @@ impl App {
             name: name.to_string(),
             saved,
             shown_title: name.to_string(),
+            rulers,
             dirty: true,
             show: true,
             fit: true,
@@ -647,8 +672,10 @@ impl App {
         let mut d = self.docs.remove(i);
         d.view.cancel();
         let _ = self.ui.remove(d.panel);
-        let _ = self.ui.update_image(d.image, &Surface::new(1, 1));
-        self.free_images.push(d.image);
+        for i in [d.image, d.rulers.h.1, d.rulers.v.1] {
+            let _ = self.ui.update_image(i, &Surface::new(1, 1));
+            self.free_images.push(i);
+        }
         if self.hover == Some(id) {
             self.hover = None;
         }
@@ -725,6 +752,13 @@ impl App {
     /// took it.
     pub fn pointer_button(&mut self, button: i32, down: bool, x: i32, y: i32) -> bool {
         let blocked = self.blocked();
+        if down && button == 1 && !blocked && self.held.is_none() && !self.ui.menus_active() {
+            if let Some((id, vertical)) = self.ruler_at(x, y) {
+                self.ui.pointer_moved(x, y);
+                self.ruler_pressed(id, vertical, x, y);
+                return true;
+            }
+        }
         let over = if blocked { None } else { self.canvas_at(x, y) };
         let taken = self.ui.pointer_button(button, down, x, y);
         let Some(b) = button_of(button) else { return taken };
@@ -942,6 +976,8 @@ impl App {
             }
         }
         self.tool_events();
+        self.refresh_toolbox();
+        self.refresh_bar();
         self.ui.layout();
         self.update_views(false);
         self.refresh_commands();
@@ -1006,6 +1042,9 @@ impl App {
                 d.dirty = false;
                 d.show = true;
             }
+            if self.settings.rulers {
+                d.draw_rulers(&mut self.ui, self.settings.ruler_units);
+            }
             let state = if wait { d.view.wait() } else { d.view.state() };
             if d.show || state == ViewState::Working {
                 if state != ViewState::Working {
@@ -1056,6 +1095,9 @@ impl App {
                     self.close(id);
                 }
             }
+            UiEventKind::Changed if self.ui.kind(e.widget) == Some(crate::ui::WidgetKind::Checkbox) => {
+                self.bar_edited(e.widget);
+            }
             UiEventKind::Changed => {
                 // a tab picked in a stack of the document dock
                 if self.ui.dock_of(e.widget) == Some(self.parts.document_dock) {
@@ -1067,6 +1109,12 @@ impl App {
                 }
             }
             UiEventKind::Docked if e.widget == self.parts.dock => self.write_layout(),
+            UiEventKind::Clicked => {
+                let _ = self.toolbox_clicked(e.widget) || self.corner_clicked(e.widget);
+            }
+            UiEventKind::Submitted => {
+                self.bar_edited(e.widget);
+            }
             UiEventKind::DialogClosed { result } => self.dialog_closed(e.widget, result),
             _ => {}
         }
@@ -1117,6 +1165,16 @@ impl App {
                 self.menus.set_recent(&mut self.ui, &[]).map_err(ui_err)?;
             }
             "app.quit" => self.quit(),
+            "view.rulers" => self.set_rulers(!self.settings.rulers),
+            "view.snap" => {
+                let on = !self.snapping();
+                self.set_snapping(on);
+            }
+            "view.clear_guides" => self.clear_guides()?,
+            n if n.starts_with("view.units_") => match RulerUnits::from_name(&n["view.units_".len()..]) {
+                Some(u) => self.set_units(u),
+                None => return Ok(false),
+            },
             "window.next" | "window.previous" => self.cycle(name == "window.next"),
             _ => {
                 let Some(id) = self.active else { return Ok(Tools::commands().iter().any(|c| c.0 == name)) };

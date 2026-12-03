@@ -1222,4 +1222,11 @@ GitHub). None of this applies on the maintainer's Mac.
 - A file dialog's start folder in a test: write `browser.txt` with `BrowserState { folder }` into the app's
   settings folder (the dialogs start at home otherwise); pass `system_places: Some(vec![])`.
 - `Ui::dock_layout_text` already ends with a line feed (the settings file holds it as written).
+- `Ui::style` gives the effective style (the theme's when none is set): compare colours, not `is_some`.
+- Two trees for two tarballs: the first sub-piece's checks ran in a copy (`git ls-files -co` into its own folder,
+  its own `CARGO_TARGET_DIR`) while the next was written in the main tree.
+- `cargo fuzz build -O` was killed for memory here (the library in one codegen unit with ASAN took over 6 GB of a
+  7 GB sandbox), even alone with `CARGO_BUILD_JOBS=1` (`cargo fuzz build` takes no `-j`) and with `-s none` (no
+  sanitizer): 5a2 was not fuzzed here. A later chat could build one target with a smaller library (a feature set
+  without `audio`) or ask the Mac to run `cargo fuzz` for the UI and browser targets.
 

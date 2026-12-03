@@ -362,7 +362,7 @@ fn settings_come_back_and_bad_ones_give_defaults() {
     assert_eq!(notes.len(), 2, "{notes:?}");
     assert!(a.recent_files().is_empty());
     assert_eq!(a.settings().ruler_units, RulerUnits::Pixels);
-    assert!(a.ui().dock_layout_text(a.parts().dock).unwrap().contains("24 tabs *documents"));
+    assert!(a.ui().dock_layout_text(a.parts().dock).unwrap().contains("10 tabs *documents"));
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -521,4 +521,201 @@ fn shortcuts_follow_the_platform() {
     assert!(a.new_dialog().is_some());
     let events: Vec<UiEventKind> = std::iter::from_fn(|| a.ui_mut().poll()).map(|e| e.kind).collect();
     assert!(events.is_empty());
+}
+
+// ---------------------------------------------------------------------- 5a2b: around the canvas
+
+/// The rulers' marks drawn: some pixel of the top ruler is the marks' colour.
+fn ruler_has_marks(a: &mut App, id: DocId) -> bool {
+    let shot = a.screenshot();
+    let (panel, _) = a.document_widgets(id).unwrap();
+    let top_row = a.ui().children(panel).unwrap()[0];
+    let h = a.ui().children(top_row).unwrap()[1];
+    let r = a.ui().rect(h).unwrap();
+    (r.x..r.x + r.w).any(|x| shot.get(x, r.y + r.h - 3).is_some_and(|c| c.r > 150 && c.g > 150))
+}
+
+#[test]
+fn rulers_show_their_units_and_turn_off() {
+    let mut a = app();
+    let id = a.add_document(doc(300, 200), "rulers").unwrap();
+    frames(&mut a, 2);
+    assert!(ruler_has_marks(&mut a, id));
+    let (panel, _) = a.document_widgets(id).unwrap();
+    let top_row = a.ui().children(panel).unwrap()[0];
+    let corner = a.ui().children(top_row).unwrap()[0];
+    assert_eq!(a.ui().text(corner), Some("px"));
+    // the corner button goes through the units; the menu's radio follows
+    let r = a.ui().rect(corner).unwrap();
+    a.pointer_moved(r.x + r.w / 2, r.y + r.h / 2);
+    a.pointer_button(1, true, r.x + r.w / 2, r.y + r.h / 2);
+    a.pointer_button(1, false, r.x + r.w / 2, r.y + r.h / 2);
+    a.frame(0.5);
+    assert_eq!(a.ui().text(corner), Some("in"));
+    assert_eq!(a.settings().ruler_units, RulerUnits::Inches);
+    assert!(a.ui().command_checked(a.ui().command("view.units_inches").unwrap()).unwrap());
+    a.run_command("view.units_millimeters").unwrap();
+    assert_eq!(a.ui().text(corner), Some("mm"));
+    // Ctrl+R hides them, and the viewport takes the room
+    let (_, viewport) = a.document_widgets(id).unwrap();
+    let before = a.ui().rect(viewport).unwrap();
+    key(&mut a, brightkiln::keys::BK_K_R, Mods::CTRL);
+    frames(&mut a, 2);
+    assert!(!a.settings().rulers && !a.ui().is_visible(top_row));
+    let after = a.ui().rect(viewport).unwrap();
+    assert!(after.w > before.w && after.h > before.h);
+    assert!(!a.ui().command_checked(a.ui().command("view.rulers").unwrap()).unwrap());
+    a.run_command("view.rulers").unwrap();
+    assert!(a.settings().rulers && a.ui().is_visible(top_row));
+}
+
+#[test]
+fn guides_come_out_of_the_rulers_and_snap() {
+    let mut a = app();
+    let id = a.add_document(doc(300, 200), "guides").unwrap();
+    frames(&mut a, 2);
+    let (panel, viewport) = a.document_widgets(id).unwrap();
+    let top_row = a.ui().children(panel).unwrap()[0];
+    let left = a.ui().children(a.ui().children(panel).unwrap()[1]).unwrap()[0];
+    let vr = a.ui().rect(viewport).unwrap();
+    let v = a.view(id).unwrap();
+    // a vertical guide out of the left ruler, let go a little off the canvas's middle: it snaps to x 150
+    let lr = a.ui().rect(left).unwrap();
+    let (mx, my) = v.to_screen(152.0, 100.0);
+    let (tx, ty) = (vr.x + mx.round() as i32, vr.y + my.round() as i32);
+    a.pointer_moved(lr.x + 4, ty);
+    a.pointer_button(1, true, lr.x + 4, ty);
+    for i in 1..=6 {
+        a.pointer_moved(lr.x + 4 + (tx - lr.x - 4) * i / 6, ty);
+    }
+    a.pointer_button(1, false, tx, ty);
+    a.frame(0.5);
+    let g = a.history(id).unwrap().document().guides().to_vec();
+    assert_eq!(g.len(), 1, "{g:?}");
+    assert!(g[0].is_vertical() && g[0].position() == 150.0, "{g:?}");
+    assert_eq!(a.history(id).unwrap().undo_name(), Some("add guide"));
+    // with snapping off (the options bar's check box) a horizontal guide lands where it is let go
+    a.run_command("view.snap").unwrap();
+    assert!(!a.tools(id).unwrap().settings().options.general.snap);
+    let hr = a.ui().rect(a.ui().children(top_row).unwrap()[1]).unwrap();
+    let (_, gy) = a.view(id).unwrap().to_screen(10.0, 97.0);
+    let gy = vr.y + gy.round() as i32;
+    a.pointer_button(1, true, tx, hr.y + 4);
+    a.pointer_moved(tx, gy);
+    a.pointer_button(1, false, tx, gy);
+    a.frame(0.6);
+    let g = a.history(id).unwrap().document().guides().to_vec();
+    assert_eq!(g.len(), 2);
+    assert!(!g[1].is_vertical() && (g[1].position() - 97.0).abs() <= 1.0, "{g:?}");
+    a.run_command("view.clear_guides").unwrap();
+    assert!(a.history(id).unwrap().document().guides().is_empty());
+    a.run_command("edit.undo").unwrap();
+    assert_eq!(a.history(id).unwrap().document().guides().len(), 2);
+}
+
+#[test]
+fn the_toolbox_and_tools_menu_choose_the_tool() {
+    let mut a = app();
+    let id = a.add_document(doc(64, 64), "tools").unwrap();
+    frames(&mut a, 2);
+    let toolbox = a.parts().toolbox;
+    let col = a.ui().children(toolbox).unwrap()[0];
+    let buttons = a.ui().children(col).unwrap().to_vec();
+    let eraser = *buttons.iter().find(|&&b| a.ui().text(b) == Some("Eraser")).unwrap();
+    let r = a.ui().rect(eraser).unwrap();
+    a.pointer_moved(r.x + r.w / 2, r.y + r.h / 2);
+    a.pointer_button(1, true, r.x + r.w / 2, r.y + r.h / 2);
+    a.pointer_button(1, false, r.x + r.w / 2, r.y + r.h / 2);
+    a.frame(0.5);
+    assert_eq!(a.tools(id).unwrap().tool().name(), "eraser");
+    assert!(a.ui().command_checked(a.ui().command("tool.eraser").unwrap()).unwrap());
+    let pressed = a.ui().theme().button.pressed.background;
+    assert_eq!(a.ui().style(eraser).unwrap().normal.background, pressed);
+    // a shortcut from the canvas: M is the marquee
+    key(&mut a, brightkiln::keys::BK_K_M, Mods::NONE);
+    a.frame(0.6);
+    assert_eq!(a.tools(id).unwrap().tool().name(), "marquee");
+    assert_ne!(a.ui().style(eraser).unwrap().normal.background, pressed);
+}
+
+#[test]
+fn the_options_bar_edits_the_tools_options_and_numbers() {
+    let mut a = app();
+    let id = a.add_document(doc(200, 100), "bar").unwrap();
+    frames(&mut a, 2);
+    let bar = a.parts().options_bar;
+    let kids = a.ui().children(bar).unwrap().to_vec();
+    let size = kids.iter().position(|&w| a.ui().text(w) == Some("Size")).map(|i| kids[i + 1]).unwrap();
+    assert_eq!(a.ui().text(size), Some("20"));
+    a.ui_mut().focus(size).unwrap();
+    a.ui_mut().set_text(size, "35").unwrap();
+    key(&mut a, BK_K_RETURN, Mods::NONE);
+    a.frame(0.5);
+    assert_eq!(a.tools(id).unwrap().settings().options.brush.size, 35.0);
+    // a value refused: the field shows the option again, with a note
+    a.ui_mut().focus(size).unwrap();
+    a.ui_mut().set_text(size, "huge").unwrap();
+    key(&mut a, BK_K_RETURN, Mods::NONE);
+    a.frame(0.6);
+    assert_eq!(a.ui().text(size), Some("35"));
+    assert!(!a.take_notes().is_empty());
+    // ] makes the brush larger: the field follows
+    let (_, viewport) = a.document_widgets(id).unwrap();
+    a.ui_mut().focus(viewport).unwrap();
+    key(&mut a, brightkiln::keys::BK_K_RIGHTBRACKET, Mods::NONE);
+    a.frame(0.7);
+    let now = a.tools(id).unwrap().settings().options.brush.size;
+    assert!(now > 35.0);
+    assert_eq!(a.ui().text(size).unwrap().parse::<f32>().unwrap(), now);
+    // a check box of the wand
+    a.run_command("tool.wand").unwrap();
+    a.frame(0.8);
+    let kids = a.ui().children(bar).unwrap().to_vec();
+    let contiguous = *kids.iter().find(|&&w| a.ui().text(w) == Some("Contiguous")).unwrap();
+    let r = a.ui().rect(contiguous).unwrap();
+    a.pointer_button(1, true, r.x + 4, r.y + r.h / 2);
+    a.pointer_button(1, false, r.x + 4, r.y + r.h / 2);
+    a.frame(0.9);
+    assert!(!a.tools(id).unwrap().settings().options.wand.contiguous);
+    // free transform: its numbers, edited
+    a.run_command("edit.free_transform").unwrap();
+    a.frame(1.0);
+    let kids = a.ui().children(bar).unwrap().to_vec();
+    let field = |n: &str| kids.iter().position(|&w| a.ui().text(w) == Some(n)).map(|i| kids[i + 1]).unwrap();
+    let (w, x) = (field("W"), field("X"));
+    assert_eq!(a.ui().text(w), Some("200"));
+    assert_eq!(a.ui().text(x), Some("100"));
+    a.ui_mut().focus(w).unwrap();
+    a.ui_mut().set_text(w, "100").unwrap();
+    key(&mut a, BK_K_RETURN, Mods::NONE);
+    a.frame(1.1);
+    let n = a.tools(id).unwrap().transform_numbers().unwrap();
+    assert_eq!((n.width, n.x), (100.0, 100.0));
+    key(&mut a, BK_K_ESCAPE, Mods::NONE);
+    a.frame(1.2);
+    assert!(a.tools(id).unwrap().transform_numbers().is_none());
+    assert!(a.ui().children(bar).unwrap().iter().all(|&w| a.ui().text(w) != Some("W")));
+}
+
+#[test]
+fn every_tool_command_is_in_a_menu() {
+    let a = app();
+    let bar = a.parts().menu_bar;
+    let mut seen = std::collections::HashSet::new();
+    let mut stack: Vec<_> = a.ui().children(bar).unwrap().to_vec();
+    while let Some(w) = stack.pop() {
+        if let Some(c) = a.ui().menu_item_command(w) {
+            if let Some(n) = a.ui().command_name(c) {
+                seen.insert(n.to_string());
+            }
+        }
+        stack.extend(a.ui().children(w).unwrap_or(&[]).iter().copied());
+    }
+    for (name, _) in brightkiln::imaging::doc::tools::Tools::commands() {
+        let skip = ["tool.fill_group", "tool.fill_cycle", "tool.cancel", "tool.finish"];
+        assert!(skip.contains(&name) || seen.contains(name), "{name} is in no menu");
+    }
+    for n in ["file.new", "file.save_as", "file.export", "app.quit", "view.rulers", "view.snap", "window.next"] {
+        assert!(seen.contains(n), "{n}");
+    }
 }

@@ -1,9 +1,10 @@
 //! The app's commands, menus and shortcuts (0.34 5a2): the app's own commands, bound everywhere, beside the
 //! tools' ([`Tools::install`](crate::imaging::doc::tools::Tools::install), bound in the document area).
 
+use super::canvas::TOOLBOX;
 use super::MAX_RECENT;
 use crate::imaging::doc::tools::Tools;
-use crate::ui::{Chord, CommandId, Scope, Ui, UiError, WidgetId};
+use crate::ui::{Chord, CommandCheck, CommandId, Scope, Ui, UiError, WidgetId};
 use std::path::PathBuf;
 
 /// The app's commands and their default shortcuts (`primary` is Cmd on the Mac, Ctrl elsewhere).
@@ -18,6 +19,13 @@ pub(super) const APP_COMMANDS: &[(&str, &str)] = &[
     ("app.quit", "primary+q"),
     ("window.next", "ctrl+tab"),
     ("window.previous", "ctrl+shift+tab"),
+    ("view.rulers", "primary+r"),
+    ("view.snap", "primary+shift+semicolon"),
+    ("view.clear_guides", ""),
+    ("view.units_pixels", ""),
+    ("view.units_inches", ""),
+    ("view.units_centimeters", ""),
+    ("view.units_millimeters", ""),
 ];
 
 /// Tools' commands that also get a shortcut everywhere (undo and redo with the focus in a panel, say).
@@ -92,15 +100,90 @@ impl Menus {
         ui.add_menu_separator(file)?;
         ui.add_menu_item(file, "&Quit", Some(c(ui, "app.quit")?))?;
 
+        let items = |ui: &mut Ui, menu: WidgetId, list: &[(&str, &str)]| -> Result<(), UiError> {
+            for &(text, name) in list {
+                if name.is_empty() {
+                    ui.add_menu_separator(menu)?;
+                } else {
+                    let cmd = c(ui, name)?;
+                    ui.add_menu_item(menu, text, Some(cmd))?;
+                }
+            }
+            Ok(())
+        };
         let edit = ui.add_menu(bar, "&Edit")?;
-        ui.add_menu_item(edit, "&Undo", Some(c(ui, "edit.undo")?))?;
-        ui.add_menu_item(edit, "&Redo", Some(c(ui, "edit.redo")?))?;
+        items(
+            ui,
+            edit,
+            &[
+                ("&Undo", "edit.undo"),
+                ("&Redo", "edit.redo"),
+                ("", ""),
+                ("Free &Transform", "edit.free_transform"),
+                ("Paint on &Mask", "edit.paint_mask"),
+            ],
+        )?;
+        let select = ui.add_menu(bar, "&Select")?;
+        items(ui, select, &[("&All", "select.all"), ("&None", "select.none"), ("&Invert", "select.invert")])?;
 
         let view = ui.add_menu(bar, "&View")?;
-        ui.add_menu_item(view, "Zoom &In", Some(c(ui, "view.zoom_in")?))?;
-        ui.add_menu_item(view, "Zoom &Out", Some(c(ui, "view.zoom_out")?))?;
-        ui.add_menu_item(view, "&Fit on Screen", Some(c(ui, "view.fit")?))?;
-        ui.add_menu_item(view, "&Actual Size", Some(c(ui, "view.actual_size")?))?;
+        items(
+            ui,
+            view,
+            &[
+                ("Zoom &In", "view.zoom_in"),
+                ("Zoom &Out", "view.zoom_out"),
+                ("&Fit on Screen", "view.fit"),
+                ("&Actual Size", "view.actual_size"),
+                ("", ""),
+                ("&Reset Rotation", "view.reset_rotation"),
+                ("Fl&ip", "view.flip"),
+                ("", ""),
+                ("R&ulers", "view.rulers"),
+            ],
+        )?;
+        let units = ui.add_menu(view, "Ruler U&nits")?;
+        items(
+            ui,
+            units,
+            &[
+                ("&Pixels", "view.units_pixels"),
+                ("&Inches", "view.units_inches"),
+                ("&Centimeters", "view.units_centimeters"),
+                ("&Millimeters", "view.units_millimeters"),
+            ],
+        )?;
+        items(ui, view, &[("&Snap", "view.snap"), ("&Clear Guides", "view.clear_guides")])?;
+        for n in ["view.rulers", "view.snap"] {
+            ui.set_command_check(c(ui, n)?, CommandCheck::Check)?;
+        }
+        for n in ["pixels", "inches", "centimeters", "millimeters"] {
+            ui.set_command_check(c(ui, &format!("view.units_{n}"))?, CommandCheck::Radio(2))?;
+        }
+
+        let tools = ui.add_menu(bar, "&Tools")?;
+        for (tool, label) in TOOLBOX {
+            let cmd = c(ui, &format!("tool.{}", tool.name()))?;
+            ui.set_command_check(cmd, CommandCheck::Radio(1))?;
+            ui.add_menu_item(tools, label, Some(cmd))?;
+        }
+        items(
+            ui,
+            tools,
+            &[
+                ("", ""),
+                ("Marquee &Shape", "tool.marquee_shape"),
+                ("Lasso &Mode", "tool.lasso_mode"),
+                ("", ""),
+                ("Brush S&maller", "brush.smaller"),
+                ("Brush &Larger", "brush.larger"),
+                ("Brush So&fter", "brush.softer"),
+                ("Brush &Harder", "brush.harder"),
+                ("", ""),
+                ("S&wap Colours", "color.swap"),
+                ("&Default Colours", "color.reset"),
+            ],
+        )?;
 
         let window = ui.add_menu(bar, "&Window")?;
         let next = c(ui, "window.next")?;
@@ -109,7 +192,7 @@ impl Menus {
         ui.add_menu_item(window, "&Previous Document", Some(previous))?;
 
         let mut with_doc = Vec::new();
-        for n in ["file.save", "file.save_as", "file.export", "file.close"] {
+        for n in ["file.save", "file.save_as", "file.export", "file.close", "view.clear_guides"] {
             with_doc.push(c(ui, n)?);
         }
         for (n, _) in Tools::commands() {

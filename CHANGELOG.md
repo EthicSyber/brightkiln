@@ -989,6 +989,19 @@
   target's state below them), `Ui::set_tab_closable` / `tab_closable` / `tab_close_rect` and
   `UiEventKind::CloseRequested` (a close mark on the tab, or a middle click on the header; `BK_UI_EVENT_CLOSE_REQUESTED`
   and Python's `"close_requested"`, the setters from C and Python with 5b1), `FileDialog::set_user_places`.
+- **Image editor**, piece 5a2b: the editor app's canvas surroundings. Each document's panel has rulers along its top
+  and left (`View::ruler_marks` drawn into the `Ui`'s images when the view, its size or the units change; numbers
+  along the top, one character under another down the left), a corner button cycling the units (pixels, inches,
+  centimetres, millimetres), View > Rulers (primary+R) and Ruler Units; a press on a ruler drags out a guide
+  (`Tools::guide_from_ruler`: horizontal from the top, vertical from the left), snapping on by default (View >
+  Snap, primary+Shift+;, and a check box in the options bar, for every document), View > Clear Guides as a step. The
+  toolbox is a button per tool (the current one drawn pressed and checked in the Tools menu). The options bar shows
+  the chosen tool's options from its text (check boxes for true and false, fields for the rest, applied on Enter, a
+  refused value shown again with a note) and, while a free transform or a crop box is open, their numbers (centre,
+  width, height, angle: `set_transform_numbers`, `set_crop_box`). The menus hold every tool command: Edit (undo,
+  redo, free transform, paint on mask), Select (all, none, invert), View (zoom, fit, actual size, reset rotation,
+  flip, rulers, units, snap, clear guides), Tools (each tool, marquee shape, lasso mode, brush size and hardness,
+  swap and default colours) and Window. The default layout gives the toolbox a tenth of the width.
 
 ## 0.33.0 (2026-11-25)
 

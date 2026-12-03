@@ -1,4 +1,4 @@
-# piece 5a2a (0.34): the editor app's shell (brightkiln::editor), History::state, closable tabs.
+# piece 5a2b (0.34): the editor app's canvas: rulers, guides, toolbox, options bar, menus (with 5a2a's shell).
 # What scripts/test_quick.sh runs for this sub-piece; each tarball rewrites it for its own changes.
 #   lib <filter>                 lib tests (release)
 #   doc <filter>                 doc tests whose name holds the filter (release)
