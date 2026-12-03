@@ -1,4 +1,4 @@
-# piece 4b3a (0.34): the image browser from C (ffi_imaging_browse.rs) and Python (brightkiln.browse).
+# piece 4b3b (0.34): the image browser's guide (docs/editor.md) and editor_lab's browser section.
 # What scripts/test_quick.sh runs for this sub-piece; each tarball rewrites it for its own changes.
 #   lib <filter>                 lib tests (release)
 #   doc <filter>                 doc tests whose name holds the filter (release)
@@ -8,10 +8,8 @@
 #   profile <workload>           tests/imaging_profile.rs workload sampled with macOS's `sample`
 #   pytest <file>                python/tests/<file> (after a release build of the library)
 #   c <file> [-D...]             tests/c/<file> built against the release library and run
-lib imaging::batch::text
-doc SaveFormat
-test ffi_imaging_browse
-test imaging_browse_dialog
-c imaging_browse_smoke.c
-pytest test_browse.py
+doc EditorGuide
+test editor_lab
+pytest test_editor_lab.py
 pytest test_docs.py
+pytest test_browse.py

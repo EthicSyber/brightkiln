@@ -445,6 +445,13 @@ module others will reuse.
   (`ListRec`, `ThumbRec`, `BrowserRec`, `DialogRec`, `FilterT`). Python: `python/brightkiln/browse.py`, the
   `_c_event` helper building a `_CUiEvent` from a `UiEvent`. Tests: `tests/ffi_imaging_browse.rs`,
   `tests/c/imaging_browse_smoke.c`, `python/tests/test_browse.py`; fuzz `browse_ffi_calls`.
+- 4b3b, docs and demo: docs/editor.md's "The image browser" (Rust examples are doctests of `EditorGuide`; the C and
+  Python ones run in a temporary current folder, so they use relative paths). editor_lab's `editor_browser` (Rust
+  `InFolder` guard, Python `_browser` in a `try`/`finally`, C `chdir` back at the end) runs last and works in
+  OUT_FOLDER/browser as the current folder: `pictures/` (formula pictures, `BROWSER_PICTURES`, dates from
+  `BROWSER_DATE` a day apart), `cache/` (a `DiskCache` emptied first; the thumbnailers' `disk` with
+  `disk_min_file` 0), then a save dialog given the folder's real path (canonicalize, realpath, getcwd) whose result
+  is printed relative to it.
 
 ## A document's files (`imaging/doc/bkimage.rs`, `files.rs`, `batch/text/doc.rs`, 0.34 1b1)
 

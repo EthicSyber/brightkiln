@@ -1,5 +1,5 @@
 //! The editor_lab demo (`examples/editor_lab.rs`) runs end to end in a temporary folder, and gives the same files
-//! with one thread and with all of them (its document's files too, 1b1, OpenRaster, 1b2b, the history, 2a1, its script, 2a2, selections, 2b, painting, 2c1 and 2c2, geometry, 2d1, layer transforms, 2d2, text layers, 2d3, filters, 2e, the canvas view, 3a, and the editor's UI, 3b). `python/tests/test_editor_lab.py` checks that the Python and C demos write
+//! with one thread and with all of them (its document's files too, 1b1, OpenRaster, 1b2b, the history, 2a1, its script, 2a2, selections, 2b, painting, 2c1 and 2c2, geometry, 2d1, layer transforms, 2d2, text layers, 2d3, filters, 2e, the canvas view, 3a, the editor's UI, 3b, colour, 4a4, and the image browser, 4b3b). `python/tests/test_editor_lab.py` checks that the Python and C demos write
 //! these same files.
 
 #[allow(dead_code)] // the example's `main` and usage text are not called from here
@@ -91,6 +91,14 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
         [
             "archive/copy.zip",
             "archive/lab.zip",
+            "browser/cache/08c554b3a2b77968a57f8458b1df3eed.png",
+            "browser/cache/9adba80e1c57ab3f17cb3c7e8482f550.png",
+            "browser/cache/ec47a27b92511486310a85abdcee6c5a.png",
+            "browser/cache/f2f5d05ae94ee92123fca8efb41c5a2d.png",
+            "browser/pictures/a.png",
+            "browser/pictures/b.png",
+            "browser/pictures/c.png",
+            "browser/pictures/d.png",
             "color/display_srgb.png",
             "color/export_srgb.png",
             "color/gamma18.icc",
@@ -450,6 +458,21 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
             "color: P3 234 51 35 shows as [255, 0, 0, 255] on an sRGB display",
             "color: export_srgb.png embeds \"sRGB\"",
             "color: gamma18.icc, version 4.4, mntr RGB, 552 bytes",
+            // the image browser (4b3b): its disk cache's names are the MD5 of paths relative to its folder, the same
+            // on every machine
+            "browser: by name: old/, a.png, b.png, c.png, d.png",
+            "browser: by size: old/, c.png, b.png, a.png, d.png (858, 969, 1624, 4023 bytes)",
+            "browser: by dimensions: old/, b.png, a.png, d.png, c.png (48x48, 96x64, 80x100, 160x90)",
+            "browser: thumbnails, first pass: a.png decoded, b.png decoded, c.png decoded, d.png decoded",
+            "browser: thumbnails, second pass: a.png disk, b.png disk, c.png disk, d.png disk",
+            "browser: cache: 4 files",
+            "browser:   08c554b3a2b77968a57f8458b1df3eed.png pictures/a.png 128",
+            "browser:   9adba80e1c57ab3f17cb3c7e8482f550.png pictures/c.png 128",
+            "browser:   ec47a27b92511486310a85abdcee6c5a.png pictures/d.png 128",
+            "browser:   f2f5d05ae94ee92123fca8efb41c5a2d.png pictures/b.png 128",
+            "browser: save dialog offers \"Untitled.png\"",
+            "browser: \"b.png\" exists: asked to replace it",
+            "browser: saved pictures/b.png as {\"image\": {\"format\": {\"png\": {}}}}",
         ]
     );
     let sel = brightkiln::imaging::open(a.0.join("selection/selection.png"), &Default::default()).unwrap().raster;

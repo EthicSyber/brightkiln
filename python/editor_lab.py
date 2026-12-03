@@ -58,19 +58,25 @@ colour dialog at 16 bits answered from its fields, and a picker at 8 bits used b
 (4a) colour, in OUT_FOLDER/color: the working profile, the document converted to Display P3 (p3.png) and drawn in
 linear light (linear.png, linear.bkimage of version 3), a view through an sRGB display (display_srgb.png) and a
 swatch's colour there, an export to sRGB with the profile embedded (export_srgb.png) and a profile of its own
-(gamma18.icc).
+(gamma18.icc). Then (4b) the image browser, in OUT_FOLDER/browser (the current folder for that section, so the paths
+it prints are relative to it): four pictures and a folder with fixed dates in pictures/, listed by name, size and
+dimensions (the details read on worker threads), thumbnails made twice through a disk cache in cache/ (decoded, then
+found on disk; the cache's file names listed), and a save dialog driven headless: a name typed over an existing file,
+the replace question answered Yes, the path and the format's text printed.
 examples/editor_lab.rs (Rust) and examples/editor_lab.c (C) do the same work and write the same files, byte for byte
 (python/tests/test_editor_lab.py checks it).
 """
 import argparse
+import json
 import math
 import os
 import struct
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import brightkiln as bk  # noqa: E402
-from brightkiln import compress, imaging, keys, ui  # noqa: E402
+from brightkiln import browse, compress, imaging, keys, ui  # noqa: E402
 
 W, H = 320, 200
 
@@ -176,6 +182,7 @@ def run(out, threads=0):
     editor_thumbs(out, lines)
     editor_tools(build(), out, control, threads, lines)
     editor_color(build(), out, control, threads, lines)
+    editor_browser(out, lines)
 
     with open(os.path.join(folder, "summary.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write("".join(l + "\n" for l in lines))
@@ -1299,6 +1306,126 @@ def editor_color(doc, out, control, threads, lines):
     h = imaging.profile_header(g18.icc)
     lines.append("color: gamma18.icc, version %d.%d, %s %s, %d bytes"
                  % (h.version[0], h.version[1], h.cls, h.space.rstrip(), len(g18.icc)))
+
+BROWSER_PICTURES = (("a.png", 96, 64, 3), ("b.png", 48, 48, 5), ("c.png", 160, 90, 0), ("d.png", 80, 100, 11))
+BROWSER_DATE = 1_767_225_600  # 2026-01-01 00:00 UTC; the files a day apart
+
+
+def browser_pixel(s):
+    return lambda x, y: (((x * x + y * s) % 256), ((x * s + y * y) % 256), (((x ^ y) * s) % 256), 255)
+
+
+def editor_browser(out, lines):
+    """The image browser (4b), in OUT_FOLDER/browser, which this section works in (as the current folder, given
+    back at the end) so that every path it uses or prints is relative to it: pictures and a folder with fixed
+    dates, listed and sorted by name, size and dimensions (from file details on worker threads), thumbnails made
+    twice through a disk cache (decoded, then found on disk; the cache's file names are the MD5 of the relative
+    path, a 0 byte and the bucket), and a save dialog driven headless: "b" typed over the offered name, which gives
+    an existing b.png, the replace question answered Yes, the path and format printed."""
+    folder = os.path.join(out, "browser")
+    os.makedirs(os.path.join(folder, "pictures", "old"), exist_ok=True)
+    old_cwd = os.getcwd()
+    os.chdir(folder)
+    try:
+        _browser(lines)
+    finally:
+        os.chdir(old_cwd)
+
+
+def _until(fn, n, timeout=30.0):
+    """Polls `fn` until it has given `n` answers (each a list of them) or the time is up."""
+    got, end = [], time.monotonic() + timeout
+    while len(got) < n and time.monotonic() < end:
+        a = fn()
+        if a is None:
+            time.sleep(0.005)
+        else:
+            got.append(a)
+    return got
+
+
+def _browser(lines):
+    # the thumbnails' cache, emptied first (a run into the same folder again starts afresh)
+    cache = browse.DiskCache("cache", 1 << 20)
+    cache.remove()
+    for i, (name, w, h, s) in enumerate(BROWSER_PICTURES):
+        p = os.path.join("pictures", name)
+        imaging.save(p, picture(w, h, browser_pixel(s)))
+        t = BROWSER_DATE + 86_400 * i
+        os.utime(p, (t, t))
+    f = browse.Folder("pictures")
+
+    def shown():
+        return ", ".join(e.name + "/" if e.kind == "folder" else e.name for e in f)
+
+    lines.append("browser: by name: %s" % shown())
+    f.sort("size")
+    lines.append("browser: by size: %s (%s bytes)" % (shown(), ", ".join(str(e.size) for e in f
+                                                                          if e.kind != "folder")))
+    # the dimensions come from each file's details, read on worker threads
+    files = [e for e in f if e.kind != "folder"]
+    infos = browse.Infos(2)
+    for e in files:
+        infos.request(e.key, f.path_of(e.key))
+    dims = dict(_until(infos.poll, len(files)))
+    infos.close()
+    for k, info in dims.items():
+        f.set_dims(k, *info.size)
+    f.sort("dimensions")
+    lines.append("browser: by dimensions: %s (%s)" % (shown(), ", ".join("%dx%d" % dims[e.key].size for e in f
+                                                                         if e.kind != "folder")))
+    # thumbnails through a disk cache, twice: each pass with a thumbnailer of its own (an empty memory cache)
+    for which in ("first", "second"):
+        t = browse.Thumbnailer(threads=2, disk="cache", disk_min_file=0)
+        for e in files:
+            t.request(e.key, f.path_of(e.key), 64)
+        got = sorted((f[f.index_of(k)].name, info.source) for k, _, info in _until(t.poll, len(files)))
+        t.close()
+        lines.append("browser: thumbnails, %s pass: %s" % (which, ", ".join("%s %s" % g for g in got)))
+    # each file is named by the MD5 of the picture's path as given, a 0 byte and the bucket (64 asked: 128)
+    whose = {os.path.basename(cache.file_for(f.path_of(e.key), 128)): f.path_of(e.key) for e in files}
+    cache.close()
+    cached = sorted(os.listdir("cache"))
+    lines.append("browser: cache: %d files" % len(cached))
+    for c in cached:
+        lines.append("browser:   %s %s 128" % (c, whose.get(c, "?").replace(os.sep, "/")))
+    # a save dialog: the name typed over an existing file, the replace question answered Yes (Enter)
+    here = os.path.realpath(".")
+    u = ui.Ui(1000, 680)
+    u.platform = "other"
+    formats = [{"image": {"format": {"png": {}}}}, {"image": {"format": {"jpeg": {}}}}]
+    d = browse.FileDialog(u, mode="save", name="Untitled", formats=formats,
+                          browser={"folder": os.path.join(here, "pictures"), "watch_ms": 0, "system_places": []})
+    d.open()
+
+    def pump():
+        got, quiet, end = None, 0, time.monotonic() + 20
+        while quiet < 3 and time.monotonic() < end:
+            u.layout()
+            for e in iter(u.poll, None):
+                got = d.handle(e) or got
+            quiet = 0 if d.update() or d.busy else quiet + 1
+            time.sleep(0.005)
+        return got
+
+    pump()
+    name = d.parts.name
+    lines.append("browser: save dialog offers \"%s\"" % u.text(name))
+    u.type_text("b")
+    u.key(keys.K_RETURN, True)
+    u.key(keys.K_RETURN, False)
+    if pump() is not None or d.overlay("confirm") is None:
+        raise RuntimeError("the save dialog did not ask before replacing b.png")
+    lines.append("browser: \"%s\" exists: asked to replace it" % u.text(name))
+    u.key(keys.K_RETURN, True)
+    u.key(keys.K_RETURN, False)
+    r = pump()
+    if r is None or r.kind != "saved":
+        raise RuntimeError("the save dialog gave %r" % (r,))
+    rel = os.path.relpath(r.paths[0], here).replace(os.sep, "/")
+    lines.append("browser: saved %s as %s" % (rel, json.dumps(r.format)))
+    d.close()
+
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])

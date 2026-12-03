@@ -14,9 +14,10 @@ the canvas's **geometry**: crops, canvas and image sizes, turns and mirrors, and
 layers**: text of one font, size and colour in several lines, drawn from the font's outlines and kept editable;
 and **filters**: the imaging guide's filters and adjustments applied to a layer inside the selection, with
 **previews** computed on a thread of their own while the settings change; and the **canvas view**: a document
-shown zoomed and panned on a screen, drawn in the background and shown headless, in a UI viewport or on the GPU.
-It builds on the [imaging guide](imaging.md): a layer's pixels are a `Raster`, layers blend by
-[compositing](imaging.md#operations)'s blend modes, and adjustment layers apply its colour adjustment steps.
+shown zoomed and panned on a screen, drawn in the background and shown headless, in a UI viewport or on the GPU;
+and the **image browser**: folders listed, sorted and watched, thumbnails made on worker threads and cached, and
+the open and save dialogs. It builds on the [imaging guide](imaging.md): a layer's pixels are a `Raster`, layers
+blend by [compositing](imaging.md#operations)'s blend modes, and adjustment layers apply its colour adjustment steps.
 
 The editor_lab demo is a complete program in each language ([Rust](../examples/editor_lab.rs),
 [C](../examples/editor_lab.c), [Python](../python/editor_lab.py)): it builds a document of every kind of layer,
@@ -34,7 +35,9 @@ file, playing that session back too; and it blurs, sharpens and adjusts a layer 
 selection, previews a blur on a thread (cancelling one preview for a newer one, polling the progress, drawing the
 preview) and applies it, playing that session back too; and it shows the document in a canvas view, rendered
 headless at five zooms, on a high-DPI screen, with the selection's ants, grids, bounds and guides, and again after a
-change, which redraws only the chunks over it. The three write the same files byte for byte. Every example below is run by the test suite.
+change, which redraws only the chunks over it; and it lists a folder of pictures by name, size and dimensions,
+makes their thumbnails through a disk cache twice (decoded, then from the disk) and saves over a file through a
+save dialog driven by keys. The three write the same files byte for byte. Every example below is run by the test suite.
 
 ## The shape of it
 
@@ -2433,6 +2436,563 @@ version 1, as every brightkiln of 0.34 before text layers reads it, unless it ho
 drawn in linear light (version 3). A reader refuses a newer version, a required chunk it does not know, or a manifest
 with keys it does not know, saying the file was made by a newer brightkiln; it skips optional chunks it does not
 know with a warning. A file whose manifest is wrong gives an error with the line, column and key.
+
+## The image browser
+
+The browser is how a user finds pictures: folders listed and sorted, details and thumbnails made on worker threads
+and kept in caches, the places to start from, and the **open and save dialogs** and a **browser panel** built from
+these parts. It lives in `brightkiln::imaging::browse` (Rust), `bk_img_folder_*`, `bk_img_infos_*`,
+`bk_img_thumbnailer_*`, `bk_img_disk_cache_*`, `bk_img_file_dialog_*` and `bk_img_browser_*` (C,
+[C API](c-api.md#imaging)) and `brightkiln.browse` (Python, [reference](reference.md#browse)). It needs no window:
+the model is plain data your app shows its own way, and the dialogs are `ui` widgets that a headless `Ui` drives as
+well as a window does. Nothing waits on a worker: you poll for answers each frame, as you poll the UI's events.
+
+### Folders
+
+A **listing** reads a folder once (one `read_dir`) and keeps its entries in order: folders first by default, then
+by name in natural order (`IMG_2` before `IMG_10`), by size, date, kind or dimensions, up or down. The default
+filter shows the files brightkiln can open (images and documents, by extension); `Filter::Images`, `Documents`,
+`All` or a list of extensions (`"png,jpg"` in the text) choose others, and hidden files are left out unless asked.
+Each entry has a **key**, a number made from its name, that stays the same while the order changes and while the
+folder is watched, so an app keys its rows, its details and its thumbnails by it.
+
+A **watcher** reads the folder again every second (or the interval you give, `watch_ms` in C and Python; zero for
+never) on a thread of its own and gives what changed: entries added, removed, changed (written again: their details
+and thumbnails are stale) and the folder becoming unreadable or readable again. Applying the changes keeps every
+other entry's key. F5 in the dialogs and `refresh` read it at once.
+
+**Details** say what a file is without decoding it: `file_info` reads the first bytes (256 KiB at most, more only
+when a header runs past them) for the kind (image, `.bkimage`, OpenRaster, PSD), the format, the size as shown
+(turned by its EXIF orientation), whether it is animated and how many frames. `Infos` does the same on worker
+threads for a whole folder, the rows on screen first (`Priority::Visible`, then `Soon`, then `Later`). Sorting by
+dimensions uses the sizes the details gave (by area; an entry without one goes last).
+
+```rust
+use brightkiln::imaging::browse::{file_info, Infos, ListOptions, Listing, Priority, SortKey, Watcher};
+use brightkiln::imaging::{self, EncodeOptions, PixelFormat, Raster};
+use std::collections::HashMap;
+use std::time::Duration;
+
+let dir = std::env::temp_dir().join(format!("bk_guide_browse_{}", std::process::id()));
+std::fs::create_dir_all(dir.join("old")).unwrap();
+for (name, w, h) in [("wide.png", 64, 20), ("tall.png", 8, 40), ("square.png", 32, 32)] {
+    let r = Raster::new(w, h, PixelFormat::RGBA8).unwrap();
+    imaging::save(dir.join(name), &r, &Default::default(), &EncodeOptions::Png(Default::default())).unwrap();
+}
+std::fs::write(dir.join("notes.txt"), "not a picture").unwrap();
+
+let mut list = Listing::read(&dir, &ListOptions::default()).unwrap();
+let names = |l: &Listing| l.entries().iter().map(|e| e.display_name()).collect::<Vec<_>>();
+assert_eq!(names(&list), ["old", "square.png", "tall.png", "wide.png"]); // folders first, no notes.txt
+
+assert_eq!(file_info(dir.join("tall.png"), &Default::default()).unwrap().size(), (8, 40));
+let infos = Infos::new(2, Default::default()).unwrap();
+for e in &list.entries()[1..] {
+    infos.request(e.key, list.path_of(e.key).unwrap(), Priority::Visible);
+}
+let mut dims = HashMap::new();
+while dims.len() < 3 && infos.wait(Duration::from_secs(10)) {
+    for (key, info) in infos.poll() {
+        dims.insert(key, info.unwrap().size());
+    }
+}
+list.set_sort(SortKey::Dimensions.ascending(), |k| dims.get(&k).copied());
+assert_eq!(names(&list), ["old", "tall.png", "square.png", "wide.png"]); // 320, 1024 and 1280 pixels
+
+let watcher = Watcher::new(&list, Duration::from_secs(1));
+let key = list.key_of("wide.png".as_ref()).unwrap();
+std::fs::rename(dir.join("square.png"), dir.join("box.png")).unwrap();
+let applied = list.apply(&watcher.poll_now(), |k| dims.get(&k).copied()); // poll() each frame in an app
+assert_eq!((applied.added.len(), applied.removed.len()), (1, 1));
+assert_eq!(list.key_of("wide.png".as_ref()), Some(key)); // the others keep their keys
+std::fs::remove_dir_all(&dir).unwrap();
+```
+
+```python
+import os
+from brightkiln import browse, imaging
+
+os.makedirs("pics/old")
+for name, w, h in (("wide.png", 64, 20), ("tall.png", 8, 40), ("square.png", 32, 32)):
+    imaging.save(os.path.join("pics", name), imaging.Raster.new(w, h))
+
+with browse.Folder("pics") as f:                          # Folder("pics", watch=1.0) reads it again each second
+    assert [e.name for e in f] == ["old", "square.png", "tall.png", "wide.png"]
+    assert browse.file_info("pics/tall.png").size == (8, 40)
+    infos = browse.Infos(2)
+    for e in f[1:]:
+        infos.request(e.key, f.path_of(e.key))
+    got = 0
+    while got < 3:
+        answer = infos.poll()                              # (key, FileInfo or the error) or None
+        if answer:
+            f.set_dims(answer[0], *answer[1].size)
+            got += 1
+    f.sort("dimensions")
+    assert [e.name for e in f] == ["old", "tall.png", "square.png", "wide.png"]
+    os.rename("pics/square.png", "pics/box.png")
+    changes = f.refresh()                                  # or poll() each frame while watching
+    assert (len(changes.added), len(changes.removed)) == (1, 1)
+```
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include "brightkiln.h"
+
+int main(void) {
+    mkdir("pics", 0777);
+    mkdir("pics/old", 0777);
+    const char *names[3] = {"pics/wide.png", "pics/tall.png", "pics/square.png"};
+    uint32_t sizes[3][2] = {{64, 20}, {8, 40}, {32, 32}};
+    BkImgPixelFormat rgba = {BK_IMG_MODE_RGBA, BK_IMG_DEPTH_U8, BK_IMG_SPACE_SRGB};
+    for (int i = 0; i < 3; i++) {
+        BkImgRaster *r = NULL;
+        bk_img_raster_new(sizes[i][0], sizes[i][1], &rgba, &r);
+        bk_img_save(names[i], strlen(names[i]), r, NULL, NULL, 0, NULL);
+        bk_img_raster_free(r);
+    }
+    BkImgFolder *f = NULL;
+    const char *by_dims = "{\"sort\": \"dimensions\"}";
+    if (bk_img_folder_open("pics", 4, by_dims, strlen(by_dims), 0, &f) != BK_OK) return 1;
+    BkImgInfos *infos = NULL;
+    bk_img_infos_new(2, &infos);
+    for (size_t i = 1; i < 4; i++) {
+        BkImgEntry e;
+        char path[256];
+        size_t n = 0;
+        bk_img_folder_entry(f, i, &e);
+        bk_img_folder_path_of(f, e.key, (uint8_t *)path, sizeof path, &n);
+        bk_img_infos_request(infos, e.key, path, n, BK_IMG_PRIORITY_VISIBLE);
+    }
+    for (int got = 0; got < 3 && bk_img_infos_wait(infos, 10000) == 1;) {
+        uint64_t key;
+        BkImgFileInfo info;
+        int32_t status;
+        while (bk_img_infos_poll(infos, &key, &info, &status) == 1 && status == BK_OK) {
+            bk_img_folder_set_dims(f, key, info.width, info.height); /* sorts again */
+            got++;
+        }
+    }
+    BkImgEntry first;
+    char name[64];
+    size_t n = 0;
+    bk_img_folder_entry(f, 1, &first);
+    bk_img_folder_name(f, first.key, (uint8_t *)name, sizeof name - 1, &n);
+    name[n] = 0;
+    int ok = strcmp(name, "tall.png") == 0;
+    rename("pics/square.png", "pics/box.png");
+    BkImgFolderChanges ch;
+    ok = ok && bk_img_folder_refresh(f, &ch) == BK_OK && ch.added == 1 && ch.removed == 1;
+    bk_img_infos_free(infos);
+    bk_img_folder_free(f);
+    return ok ? 0 : 1;
+}
+```
+
+### Thumbnails and their caches
+
+`thumbnail` makes one picture's thumbnail now, on the calling thread; a `Thumbnailer` makes them on worker
+threads (two by default), the visible ones first, and keeps them. Thumbnails are 8-bit sRGB RGBA, shrunk by area
+averaging to a **bucket**: the size asked is rounded up to 128, 256, 512 or 1024 pixels on the long side, so a
+grid that zooms a little reuses what it has. A picture smaller than its bucket keeps its own size (never
+enlarged), and its colours are converted from its profile to sRGB (`ThumbProfile` says whether they were, were
+assumed sRGB, or had a profile brightkiln cannot apply). The answer says where it came from (`ThumbSource`):
+
+| Source | When |
+|---|---|
+| memory | the thumbnailer made it before, and the file's size and date are unchanged (an LRU of 128 MiB by default) |
+| disk | the disk cache holds it, stamped with the same size and date |
+| embedded | the file's own preview: `.bkimage`'s, OpenRaster's thumbnail, PSD's thumbnail resource, a JPEG's EXIF thumbnail, used only when its long side reaches the bucket (`Embedded::IfLargeEnough`, the default; `Never`, `Always`) |
+| decoded | the picture decoded (a JPEG at a reduced scale, a document drawn); refused for files over 512 MiB or images over 100 megapixels |
+
+The **disk cache** is a folder of PNG files of brightkiln's own (not the freedesktop layout). Each file is named by
+the MD5 of the picture's path as given (its UTF-8 text, else `hex:` and its bytes), a 0 byte and the bucket in
+decimal, so `pictures/a.png` at bucket 128 is `md5("pictures/a.png" + "\0" + "128").png`; the same picture
+reached by two paths is kept twice. Text keys in the file (`bk:path`, `bk:size`, `bk:mtime`, `bk:bucket`, ...) are
+checked on reading, so a stale or damaged entry is made again. The cache holds 512 MiB by default and prunes
+itself: entries whose pictures are gone, left-over temporary files, then the least recently used. Pictures under
+64 KiB are not kept on disk (`disk_min_file`: they are about as quick to make again), nor files inside the cache
+folder itself. `DiskCache::default_dir` is the system's usual place (`~/.cache/brightkiln/thumbnails`,
+`~/Library/Caches/brightkiln/thumbnails`, `%LOCALAPPDATA%\brightkiln\thumbnails`). A thumbnailer you make writes
+there unless told otherwise; the dialogs' own thumbnailers keep memory only, so nothing is written to a user's cache
+folder unasked.
+
+A **folder's thumbnail** (`folder_thumbnail`, `request_folder`) is up to four of its pictures shrunk into cells
+over a folder shape; it is kept in memory only. **Share one thumbnailer** between the dialogs, the browser panel
+and the app's own views (the `thumbnailer` option): each polls only the keys it asked for, and its caches serve
+them all.
+
+```rust
+use brightkiln::imaging::browse::{
+    bucket, DiskCache, Priority, Stamp, ThumbSource, Thumbnail, Thumbnailer, ThumbnailerOptions,
+};
+use brightkiln::imaging::{self, EncodeOptions, PixelFormat, Raster};
+use std::time::Duration;
+
+let dir = std::env::temp_dir().join(format!("bk_guide_thumbs_{}", std::process::id()));
+std::fs::create_dir_all(&dir).unwrap();
+let photo = dir.join("photo.png");
+let mut r = Raster::new(600, 300, PixelFormat::RGBA8).unwrap();
+r.fill([0.2, 0.5, 0.8, 1.0]);
+imaging::save(&photo, &r, &Default::default(), &EncodeOptions::Png(Default::default())).unwrap();
+
+let options = || ThumbnailerOptions { disk: Some(dir.join("cache")), disk_min_file: 0, ..Default::default() };
+let ask = |t: &Thumbnailer| -> Thumbnail {
+    t.request(1, &photo, Stamp::read(&photo).unwrap(), 200, Priority::Visible); // 200: bucket 256
+    let mut got = Vec::new();
+    while got.is_empty() && t.wait(Duration::from_secs(10)) {
+        got = t.poll(); // each frame in an app
+    }
+    got.remove(0).1.unwrap()
+};
+let t = Thumbnailer::new(options()).unwrap();
+let thumb = ask(&t);
+assert_eq!((thumb.raster.width(), thumb.raster.height(), thumb.source), (256, 128, ThumbSource::Decoded));
+assert_eq!(ask(&t).source, ThumbSource::Memory);
+let t = Thumbnailer::new(options()).unwrap(); // a new one: an empty memory cache, the same disk cache
+assert_eq!(ask(&t).source, ThumbSource::Disk);
+let cache = DiskCache::new(dir.join("cache"), 1 << 20).unwrap();
+assert!(cache.file_for(&photo, bucket(200)).is_file());
+assert_eq!(cache.usage().0, 1);
+std::fs::remove_dir_all(&dir).unwrap();
+```
+
+```python
+import hashlib, os
+from brightkiln import browse, imaging
+
+r = imaging.Raster.new(600, 300)
+r.fill((0.2, 0.5, 0.8))
+imaging.save("photo.png", r)
+sources = []
+for _ in range(2):                                   # a new thumbnailer each time: an empty memory cache
+    with browse.Thumbnailer(disk="cache", disk_min_file=0) as t:
+        t.request(1, "photo.png", 200)               # bucket 256
+        answer = None
+        while answer is None:
+            t.wait(10)
+            answer = t.poll()                         # (key, Raster or the error, ThumbInfo) or None
+        key, thumb, info = answer
+        assert thumb.size == (256, 128) and info.size == (600, 300)
+        sources.append(info.source)
+assert sources == ["decoded", "disk"]
+name = hashlib.md5(b"photo.png" + b"\x00" + b"256").hexdigest() + ".png"
+assert os.listdir("cache") == [name]
+assert os.path.basename(browse.DiskCache("cache").file_for("photo.png", 256)) == name
+```
+
+In Python, write the 0 byte as `b"\x00"`: `b"\0128"` would be an octal escape (a line feed and `8`).
+
+```c
+#include <stdint.h>
+#include <string.h>
+#include "brightkiln.h"
+
+int main(void) {
+    BkImgPixelFormat rgba = {BK_IMG_MODE_RGBA, BK_IMG_DEPTH_U8, BK_IMG_SPACE_SRGB};
+    BkImgRaster *r = NULL;
+    bk_img_raster_new(600, 300, &rgba, &r);
+    bk_img_save("photo.png", 9, r, NULL, NULL, 0, NULL);
+    bk_img_raster_free(r);
+    const char *o = "{\"disk\": \"cache\", \"disk_min_file\": 0}";
+    int ok = 1;
+    for (int pass = 0; pass < 2; pass++) {
+        BkImgThumbnailer *t = NULL;
+        if (bk_img_thumbnailer_new(o, strlen(o), &t) != BK_OK) return 1;
+        bk_img_thumbnailer_request(t, 1, "photo.png", 9, 200, BK_IMG_PRIORITY_VISIBLE, 0);
+        uint64_t key = 0;
+        BkImgRaster *thumb = NULL;
+        BkImgThumbInfo info;
+        int32_t status = -1;
+        while (bk_img_thumbnailer_poll(t, &key, &thumb, &info, &status) == 0) bk_img_thumbnailer_wait(t, 10000);
+        uint32_t w = 0;
+        ok = ok && status == BK_OK && bk_img_raster_info(thumb, &w, NULL, NULL) == BK_OK && w == 256;
+        ok = ok && info.source == (pass == 0 ? BK_IMG_THUMB_DECODED : BK_IMG_THUMB_DISK);
+        bk_img_raster_free(thumb);
+        bk_img_thumbnailer_free(t);
+    }
+    BkImgDiskCache *c = NULL;
+    size_t files = 0;
+    uint64_t bytes = 0;
+    bk_img_disk_cache_new("cache", 5, 1 << 20, &c);
+    ok = ok && bk_img_disk_cache_usage(c, &files, &bytes) == BK_OK && files == 1;
+    bk_img_disk_cache_free(c);
+    return ok ? 0 : 1;
+}
+```
+
+### Places
+
+The places a browser starts from are the system's (`places`: the home folder, the desktop, documents, downloads and
+pictures folders where they exist, as `user-dirs.dirs` names them on Linux, the disks (`/Volumes` on the Mac,
+`/media/$USER` and `/run/media/$USER` elsewhere on Unix, the drive letters on Windows) and the root) and the user's
+own (`UserPlaces`: **bookmarks**, folders the user adds from a folder's context menu ("Add to bookmarks"), removes
+from the places' context menu and drags to change their order, and **recent** folders, the last ten by default,
+added each time a dialog gives a result). An app keeps the user's places between runs as text
+(`UserPlaces::to_text`, the `user_places` of a dialog or panel in C and Python) and gives them back in the browser's
+`places` option. Tests and sandboxed apps give `system_places` themselves (an empty list: none) instead of asking
+the system.
+
+```python
+from brightkiln import browse
+
+for p in browse.places():                            # Place(name, path, kind)
+    assert p.kind in ("home", "desktop", "documents", "downloads", "pictures", "volume", "root")
+places = {"bookmarks": [{"name": "Shots", "path": "/tmp/shots"}], "recent": ["/tmp"], "max_recent": 10}
+# browse.FileDialog(u, browser={"places": places, "system_places": []}) shows them; d.user_places gives them back
+```
+
+### The open and save dialogs
+
+`FileDialog` is a `ui` dialog made once and opened as often as needed: `FileDialogOptions::open()` to pick files,
+`FileDialogOptions::save(name)` to pick a name, a folder and a format. Its parts:
+
+- **Places** on the left: the system's places, bookmarks and recent folders, as a tree.
+- **The path bar**: one button per part of the folder (the first parts behind a "..." menu when they do not fit).
+  Ctrl+L (Cmd+L on the Mac), or a click on the bar's empty space, turns it into a text field taking a path (`~` for
+  home); **Tab** there completes the path from the folder's names, one level per press, with a menu of the
+  matches.
+- **The folder** as a table (name, size, kind, dimensions, date; a click on a header sorts) or a grid of thumbnails
+  (folders show four of their pictures). Typing finds a file by its name; a band dragged from empty space selects
+  several (open dialogs select several unless `multiple` is off).
+- **The preview**: a 256-pixel thumbnail of the selected file and its details.
+- **Open**: the filter button chooses what is listed (the app's `filters`; by default images and documents,
+  images, documents, all files).
+- **Save**: the name field (a typed extension of a format offered picks that format; a name without one gets the
+  chosen format's), the format button with a menu of the `formats` offered, and **Options...**, a dialog of the
+  chosen format's main options (JPEG's quality, PNG's compression, ...; the rest kept as the app gave them).
+  Saving over an existing file asks first ("Replace it?"): **Yes** gives the result, **No** goes back to the
+  name.
+- **New folder** (Ctrl+Shift+N) and **Rename** (F2) ask for a name in a small dialog of their own; a refused name
+  (one that exists, a slash) keeps the dialog open under a message.
+
+| Keys | Do |
+|---|---|
+| Tab, Shift+Tab | move between the parts (in the path field: complete) |
+| Enter | open the selected file, or go into the selected folder; Save in the name field |
+| Escape | cancel |
+| Backspace, Alt+Up | the folder above |
+| Alt+Left, Alt+Right | back and forward |
+| Ctrl+L | type a path |
+| Ctrl+1, Ctrl+2 | the table, the grid |
+| Ctrl+H | show hidden files |
+| F5 | read the folder again |
+| Ctrl+Shift+N | new folder |
+| F2 | rename |
+| letters | find a file by name |
+
+On the Mac, Cmd takes Ctrl's place (`Ui::platform`).
+
+**Embedding.** Make the dialog with `FileDialog::new` on your `Ui`, `open` it from a menu command, then each frame
+call `update` (details, thumbnails and the watcher's changes come in) and give it every event the UI polls
+(`handle`). When the user is done, `handle` gives the result: `Opened` with the paths, `Saved` with the path and the
+`SaveFormat` (whose `write` saves a document so), or `Cancelled`; the dialog is closed by then. `busy` says whether
+workers still owe answers. The dialog's **state** (folder, view, order, hidden files, the panes' widths, the grid's
+box size) is `BrowserState`, as text with `to_text`, to keep in the app's settings and give back with `set_state`
+the next time.
+
+```rust
+use brightkiln::actions::Mods;
+use brightkiln::imaging::browse::{BrowserState, FileDialog, FileDialogOptions, FileDialogResult};
+use brightkiln::imaging::{self, EncodeOptions, PixelFormat, Raster};
+use brightkiln::keys::BK_K_RETURN;
+use brightkiln::ui::Ui;
+use std::time::Duration;
+
+let dir = std::env::temp_dir().join(format!("bk_guide_dialog_{}", std::process::id()));
+std::fs::create_dir_all(&dir).unwrap();
+let dir = std::fs::canonicalize(&dir).unwrap(); // the dialog shows paths as given (macOS's /var is a link)
+let r = Raster::new(8, 8, PixelFormat::RGBA8).unwrap();
+imaging::save(dir.join("cat.png"), &r, &Default::default(), &EncodeOptions::Png(Default::default())).unwrap();
+
+let mut ui = Ui::new(1000, 680);
+let mut o = FileDialogOptions::save("Untitled");
+o.browser.folder = Some(dir.clone());
+o.browser.system_places = Some(Vec::new());
+let mut d = FileDialog::new(&mut ui, o).unwrap();
+// frames: lay out, give every event to the dialog, take in the workers' answers, until all is quiet
+let frame = |ui: &mut Ui, d: &mut FileDialog| -> Option<FileDialogResult> {
+    let (mut done, mut quiet) = (None, 0);
+    for _ in 0..2000 {
+        ui.layout();
+        while let Some(e) = ui.poll() {
+            done = d.handle(ui, &e).or(done);
+        }
+        quiet = if d.update(ui) || d.busy() { 0 } else { quiet + 1 };
+        if quiet == 3 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    done
+};
+d.open(&mut ui).unwrap(); // from the app's File > Save As... command
+frame(&mut ui, &mut d);
+ui.set_text(d.parts().name.unwrap(), "cat.png").unwrap(); // the user types a name...
+let enter = |ui: &mut Ui| {
+    ui.key(BK_K_RETURN, true, Mods::NONE);
+    ui.key(BK_K_RETURN, false, Mods::NONE);
+};
+enter(&mut ui);
+assert!(frame(&mut ui, &mut d).is_none() && d.confirm_dialog().is_some()); // ...which exists: replace it?
+enter(&mut ui); // Yes
+match frame(&mut ui, &mut d) {
+    Some(FileDialogResult::Saved { path, format }) => {
+        assert_eq!(path, dir.join("cat.png"));
+        assert_eq!(format.to_text().unwrap(), r#"{"image": {"format": {"png": {}}}}"#);
+    }
+    other => panic!("{other:?}"),
+}
+let kept = d.state(&ui).to_text().unwrap(); // into the app's settings, and back next time
+let again = BrowserState::from_text(&kept).unwrap();
+assert_eq!(again.folder.as_deref(), Some(dir.as_path()));
+d.set_state(&mut ui, &again).unwrap();
+std::fs::remove_dir_all(&dir).unwrap();
+```
+
+```python
+import json, os, time
+from brightkiln import browse, imaging, keys, ui
+
+imaging.save("cat.png", imaging.Raster.new(8, 8))
+u = ui.Ui(1000, 680)
+d = browse.FileDialog(u, mode="save", name="Untitled", browser={"folder": ".", "system_places": []})
+
+
+def frame():
+    """Gives every event to the dialog and takes in its workers' answers, until all is quiet: the result or None."""
+    done, quiet = None, 0
+    while quiet < 3:
+        u.layout()
+        for e in iter(u.poll, None):
+            done = d.handle(e) or done
+        quiet = 0 if d.update() or d.busy else quiet + 1
+        time.sleep(0.005)
+    return done
+
+
+d.open()                                           # from the app's File > Save As... command
+frame()
+u.set_text(d.parts.name, "cat.png")                # the user types a name...
+u.key(keys.K_RETURN, True)
+u.key(keys.K_RETURN, False)
+assert frame() is None and d.overlay("confirm")    # ...which exists: replace it?
+u.key(keys.K_RETURN, True)                         # Yes
+u.key(keys.K_RETURN, False)
+r = frame()
+assert r.kind == "saved" and os.path.basename(r.paths[0]) == "cat.png"
+assert r.format == {"image": {"format": {"png": {}}}}
+with open("settings.json", "w") as f:              # the dialog's state, kept between runs
+    json.dump({"save_dialog": d.state(), "places": d.user_places}, f)
+with open("settings.json") as f:
+    d.set_state(json.load(f)["save_dialog"])
+```
+
+```c
+#include <stdint.h>
+#include <string.h>
+#include <time.h>
+#include "brightkiln.h"
+
+static BkUi *ui;
+static BkImgFileDialog *dialog;
+
+/* Lays out, gives every event to the dialog and takes in its workers' answers, until all is quiet: 1 when the
+ * user is done. */
+static int frame(void) {
+    int done = 0, quiet = 0;
+    for (int i = 0; i < 2000 && quiet < 3; i++) {
+        bk_ui_layout(ui);
+        BkUiEvent e;
+        while (bk_ui_poll(ui, &e) == 1)
+            if (bk_img_file_dialog_handle(dialog, ui, &e) == 1) done = 1;
+        int changed = bk_img_file_dialog_update(dialog, ui) == 1 || bk_img_file_dialog_busy(dialog, ui) == 1;
+        quiet = changed ? 0 : quiet + 1;
+        struct timespec t = {0, 5000000L};
+        nanosleep(&t, NULL);
+    }
+    return done;
+}
+
+static void enter(void) {
+    bk_ui_key(ui, BK_K_RETURN, 1, 0);
+    bk_ui_key(ui, BK_K_RETURN, 0, 0);
+}
+
+int main(void) {
+    BkImgPixelFormat rgba = {BK_IMG_MODE_RGBA, BK_IMG_DEPTH_U8, BK_IMG_SPACE_SRGB};
+    BkImgRaster *r = NULL;
+    bk_img_raster_new(8, 8, &rgba, &r);
+    bk_img_save("cat.png", 7, r, NULL, NULL, 0, NULL);
+    bk_img_raster_free(r);
+    bk_ui_new(1000, 680, &ui);
+    const char *o = "{\"mode\": \"save\", \"name\": \"Untitled\", \"browser\": {\"folder\": \".\", "
+                    "\"system_places\": []}}";
+    if (bk_img_file_dialog_new(ui, o, strlen(o), NULL, NULL, &dialog) != BK_OK) return 1;
+    bk_img_file_dialog_open(dialog, ui); /* from the app's File > Save As... command */
+    frame();
+    BkImgFileDialogParts parts;
+    bk_img_file_dialog_parts(dialog, &parts);
+    bk_ui_set_text(ui, parts.name, "cat.png", 7); /* the user types a name... */
+    enter();
+    uint32_t question = 0;
+    int ok = !frame() && bk_img_file_dialog_overlay(dialog, 1, &question) == 1; /* ...which exists */
+    enter(); /* Yes */
+    size_t n = 0, len = 0;
+    ok = ok && frame() && bk_img_file_dialog_result(dialog, &n) == BK_IMG_DIALOG_SAVED && n == 1;
+    char format[256], state[4096];
+    ok = ok && bk_img_file_dialog_result_format(dialog, (uint8_t *)format, sizeof format - 1, &len) == BK_OK;
+    format[len] = 0;
+    ok = ok && strcmp(format, "{\"image\": {\"format\": {\"png\": {}}}}") == 0;
+    /* the state as text, kept in the app's settings and given back next time */
+    ok = ok && bk_img_file_dialog_state(dialog, ui, (uint8_t *)state, sizeof state - 1, &len) == BK_OK;
+    ok = ok && bk_img_file_dialog_set_state(dialog, ui, state, len) == BK_OK;
+    bk_img_file_dialog_free(dialog);
+    bk_ui_free(ui);
+    return ok ? 0 : 1;
+}
+```
+
+### The browser panel
+
+`Browser` is the same browser as a panel filling a widget of your layout, for an app's dock: no name field, no
+buttons, and events instead of a result. `handle` gives `Selected` (the selection changed: its paths),
+`Activated` (files opened by Enter, a double click or the menu's Open) and `FolderChanged`; `new_folder` and
+`rename` ask for a name as the dialogs do. Its state and the user's places are kept as the dialog's are.
+
+```python
+import time
+from brightkiln import browse, imaging, keys, ui
+
+imaging.save("cat.png", imaging.Raster.new(8, 8))
+u = ui.Ui(800, 500)
+b = browse.Browser(u, ui.ROOT, folder=".", view="grid", system_places=[], watch_ms=0)
+quiet = 0
+while quiet < 3:                                      # the frames before the user acts
+    u.layout()
+    for e in iter(u.poll, None):
+        b.handle(e)
+    quiet = 0 if b.update() or b.busy else quiet + 1
+    time.sleep(0.005)
+u.focus(b.parts.grid)
+events = []
+for k in (keys.K_HOME, keys.K_RETURN):
+    u.key(k, True)
+    u.key(k, False)
+    events += [b.handle(e) for e in iter(u.poll, None)]
+assert [e.kind for e in events if e] == ["selected", "activated"]
+assert b.state()["view"] == "grid"
+```
+
+**Limits.** Folders are watched by reading them again, so a file changed twice within the interval (or without
+its size or date changing) may be missed; native watchers come with 0.36's platform services, with the local time
+zone (dates are UTC unless the app gives `utc_offset`), dragging files out to other apps and a Trash for deleting.
+Thumbnails are 8-bit and shrunk on stored values; animations give their first frame and TIFF its first page.
+Previews embedded in files carry no profile and are taken as sRGB. A dialog's size is fixed. Paths that are not
+UTF-8 work everywhere in Rust; from C and Python, on Unix only.
 
 ## Errors and limits
 

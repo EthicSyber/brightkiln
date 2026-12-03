@@ -929,6 +929,17 @@
   (`{"image": {"format": {"png": {}}}}`, not `{"image": {}}`). Tests: `tests/ffi_imaging_browse.rs`,
   `tests/c/imaging_browse_smoke.c`, `python/tests/test_browse.py` (the disk cache's names against hashlib's MD5);
   fuzz `browse_ffi_calls`.
+- **Image editor**, piece 4b3b: the image browser's guide and demo, which ends 4b. `docs/editor.md` gains "The
+  image browser" (after "Files"): folders listed, sorted and watched, file details on workers, thumbnails (buckets,
+  the memory cache, the disk cache and its file names, embedded previews, folder thumbnails, one thumbnailer
+  shared), places, bookmarks and recent folders, the open and save dialogs (their parts and keys), embedding a
+  dialog (each frame's `update` and `handle`, the result, the state kept as text) and the browser panel, with
+  examples in Rust, C and Python run by the test suite. editor_lab gains a `browser` section in all three languages,
+  working in OUT_FOLDER/browser as its current folder so every path is relative and the output the same on any
+  machine: four pictures and a folder with fixed dates, listed by name, size and dimensions, thumbnails made twice
+  through a disk cache (decoded, then from the disk) and the cache's file names, and a save dialog driven by keys
+  over an existing file (the replace question answered Yes). The tutorial's "File dialogs" chapter moves to 0.36,
+  whose documentation pass ends with a review by CI tests on GitHub (ROADMAP).
 
 ## 0.33.0 (2026-11-25)
 

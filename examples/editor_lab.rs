@@ -66,7 +66,12 @@
 //! clicked on its square and a preset (`picker.png`). Then (4a) colour, in OUT_FOLDER/color: the working profile,
 //! the document converted to Display P3 (`p3.png`) and drawn in linear light (`linear.png`, `linear.bkimage` of
 //! version 3), a view through an sRGB display (`display_srgb.png`) and a swatch's colour there, an export to sRGB
-//! with the profile embedded (`export_srgb.png`) and a profile of its own (`gamma18.icc`).
+//! with the profile embedded (`export_srgb.png`) and a profile of its own (`gamma18.icc`). Then (4b) the image
+//! browser, in OUT_FOLDER/browser (the current folder for that section, so the paths it prints are relative to it):
+//! four pictures and a folder with fixed dates in `pictures/`, listed by name, size and dimensions (the details read
+//! on worker threads), thumbnails made twice through a disk cache in `cache/` (decoded, then found on disk; the
+//! cache's file names listed), and a save dialog driven headless: a name typed over an existing file, the replace
+//! question answered Yes, the path and the format's text printed.
 //! `python/editor_lab.py` (Python) and `examples/editor_lab.c` (C) do the same work and
 //! write the same files, byte for byte (`python/tests/test_editor_lab.py` checks it; `tests/editor_lab.rs` runs
 //! this one).
@@ -277,6 +282,7 @@ pub fn run(out: &Path, threads: usize) -> Result<Vec<String>, String> {
     editor_thumbs(out, &mut lines)?;
     editor_tools(&build().map_err(e)?, out, threads, &mut lines)?;
     editor_color(&build().map_err(e)?, out, threads, &mut lines)?;
+    editor_browser(out, &mut lines)?;
 
     let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
     fs::write(dir.join("summary.txt"), text).map_err(|e| format!("summary.txt: {e}"))?;
@@ -1106,6 +1112,188 @@ fn editor_color(doc: &Document, out: &Path, threads: usize, lines: &mut Vec<Stri
         i.space.trim_end(),
         g18.icc().len()
     ));
+    Ok(())
+}
+
+/// The browser's pictures: name, size and a seed for the formula (integer arithmetic, the same bytes everywhere).
+const BROWSER_PICTURES: [(&str, u32, u32, i32); 4] =
+    [("a.png", 96, 64, 3), ("b.png", 48, 48, 5), ("c.png", 160, 90, 0), ("d.png", 80, 100, 11)];
+
+/// The dates given to the browser's files: 2026-01-01 00:00 UTC, a day apart.
+const BROWSER_DATE: u64 = 1_767_225_600;
+
+fn browser_pixel(s: i32) -> impl Fn(i32, i32) -> [u8; 4] {
+    move |x, y| [((x * x + y * s) % 256) as u8, ((x * s + y * y) % 256) as u8, (((x ^ y) * s) % 256) as u8, 255]
+}
+
+/// Sets the current folder and puts the old one back when dropped (on errors too).
+struct InFolder(std::path::PathBuf);
+
+impl InFolder {
+    fn enter(dir: &Path) -> Result<InFolder, String> {
+        let old = std::env::current_dir().map_err(|e| format!("the current folder: {e}"))?;
+        std::env::set_current_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        Ok(InFolder(old))
+    }
+}
+
+impl Drop for InFolder {
+    fn drop(&mut self) {
+        let _ = std::env::set_current_dir(&self.0);
+    }
+}
+
+/// The image browser (4b), in OUT_FOLDER/browser, which this section works in (as the current folder, given back
+/// at the end) so that every path it uses or prints is relative to it: pictures and a folder made in `pictures/`
+/// with fixed dates, listed and sorted by name, size and dimensions (from file details on worker threads),
+/// thumbnails made twice through a disk cache in `cache/` (decoded, then found on disk; the cache's file names are
+/// the MD5 of the relative path, a 0 byte and the bucket), and a save dialog driven headless: `b` typed over the
+/// offered name, which gives an existing `b.png`, the replace question answered Yes, the path and format printed.
+fn editor_browser(out: &Path, lines: &mut Vec<String>) -> Result<(), String> {
+    use brightkiln::actions::Mods;
+    use brightkiln::imaging::browse::{
+        bucket, DiskCache, EntryKind, FileDialog, FileDialogOptions, FileDialogResult, Infos, ListOptions, Listing,
+        Priority, SortKey, Stamp, Thumbnailer, ThumbnailerOptions,
+    };
+    use brightkiln::imaging::doc::SaveFormat;
+    use brightkiln::keys::BK_K_RETURN;
+    use brightkiln::ui::{Platform, Ui};
+    use std::collections::BTreeMap;
+    use std::time::{Duration, Instant, SystemTime};
+    let e = |e: imaging::ImagingError| e.to_string();
+    let dir = out.join("browser");
+    fs::create_dir_all(dir.join("pictures/old")).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let _here = InFolder::enter(&dir)?;
+    // the thumbnails' cache, emptied first (a run into the same folder again starts afresh)
+    let cache = DiskCache::new("cache", 1 << 20).map_err(e)?;
+    cache.clear();
+    let date = |i: u64| SystemTime::UNIX_EPOCH + Duration::from_secs(BROWSER_DATE + 86_400 * i);
+    for (i, &(name, w, h, s)) in BROWSER_PICTURES.iter().enumerate() {
+        let p = Path::new("pictures").join(name);
+        save(&p, &picture(w, h, browser_pixel(s)))?;
+        let f = fs::File::options().write(true).open(&p).map_err(|e| format!("{name}: {e}"))?;
+        f.set_modified(date(i as u64)).map_err(|e| format!("{name}: {e}"))?;
+    }
+    let mut list = Listing::read("pictures", &ListOptions::default()).map_err(e)?;
+    let shown = |list: &Listing| -> String {
+        let names: Vec<String> = list
+            .entries()
+            .iter()
+            .map(|en| if en.kind == EntryKind::Folder { format!("{}/", en.display_name()) } else { en.display_name() })
+            .collect();
+        names.join(", ")
+    };
+    lines.push(format!("browser: by name: {}", shown(&list)));
+    list.set_sort(SortKey::Size.ascending(), |_| None);
+    let bytes: Vec<String> =
+        list.entries().iter().filter(|en| en.kind != EntryKind::Folder).map(|en| en.size.to_string()).collect();
+    lines.push(format!("browser: by size: {} ({} bytes)", shown(&list), bytes.join(", ")));
+    // the dimensions come from each file's details, read on worker threads
+    let infos = Infos::new(2, Default::default()).map_err(e)?;
+    let files: Vec<_> = list.entries().iter().filter(|en| en.kind != EntryKind::Folder).map(|en| en.key).collect();
+    for &k in &files {
+        infos.request(k, list.path_of(k).ok_or("a listed file has no path")?, Priority::Visible);
+    }
+    let mut dims = BTreeMap::new();
+    let end = Instant::now() + Duration::from_secs(30);
+    while dims.len() < files.len() && Instant::now() < end {
+        infos.wait(Duration::from_millis(50));
+        for (k, r) in infos.poll() {
+            dims.insert(k, r.map_err(e)?.size());
+        }
+    }
+    list.set_sort(SortKey::Dimensions.ascending(), |k| dims.get(&k).copied());
+    let sizes: Vec<String> =
+        list.entries().iter().filter_map(|en| dims.get(&en.key).map(|(w, h)| format!("{w}x{h}"))).collect();
+    lines.push(format!("browser: by dimensions: {} ({})", shown(&list), sizes.join(", ")));
+    // thumbnails through a disk cache, twice: each pass with a thumbnailer of its own (an empty memory cache)
+    for pass in ["first", "second"] {
+        let t = Thumbnailer::new(ThumbnailerOptions {
+            threads: 2,
+            disk: Some("cache".into()),
+            disk_min_file: 0,
+            ..Default::default()
+        })
+        .map_err(e)?;
+        for &k in &files {
+            let en = list.entry(k).ok_or("a listed file is gone")?;
+            t.request(k, list.path_of(k).ok_or("no path")?, Stamp::of(en), 64, Priority::Visible);
+        }
+        let mut got = BTreeMap::new();
+        let end = Instant::now() + Duration::from_secs(30);
+        while got.len() < files.len() && Instant::now() < end {
+            t.wait(Duration::from_millis(50));
+            for (k, r) in t.poll() {
+                let th = r.map_err(e)?;
+                let name = list.entry(k).ok_or("no entry")?.display_name();
+                got.insert(name, format!("{:?}", th.source).to_lowercase());
+            }
+        }
+        let says: Vec<String> = got.iter().map(|(n, s)| format!("{n} {s}")).collect();
+        lines.push(format!("browser: thumbnails, {pass} pass: {}", says.join(", ")));
+    }
+    let mut cached: Vec<String> = fs::read_dir("cache")
+        .map_err(|e| format!("cache: {e}"))?
+        .filter_map(|d| d.ok().map(|d| d.file_name().to_string_lossy().into_owned()))
+        .collect();
+    cached.sort();
+    // each file is named by the MD5 of the picture's path as given, a 0 byte and the bucket (64 asked: 128)
+    let mut whose = BTreeMap::new();
+    for &k in &files {
+        let p = list.path_of(k).ok_or("no path")?;
+        let f = cache.file_for(&p, bucket(64));
+        whose.insert(f.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned()), p);
+    }
+    lines.push(format!("browser: cache: {} files", cached.len()));
+    for c in &cached {
+        let p = whose.get(c).map_or("?".into(), |p| p.to_string_lossy().replace('\\', "/"));
+        lines.push(format!("browser:   {c} {p} {}", bucket(64)));
+    }
+    // a save dialog: the name typed over an existing file, the replace question answered Yes (Enter)
+    let here = fs::canonicalize(".").map_err(|e| format!("the browser folder: {e}"))?;
+    let mut ui = Ui::new(1000, 680);
+    ui.set_platform(Platform::Other);
+    let mut o = FileDialogOptions::save("Untitled");
+    o.formats = SaveFormat::all().into_iter().filter(|f| ["PNG", "JPEG"].contains(&f.name())).collect();
+    o.browser.folder = Some(here.join("pictures"));
+    o.browser.watch_interval = Duration::ZERO;
+    o.browser.system_places = Some(Vec::new());
+    let u = |e: brightkiln::ui::UiError| e.to_string();
+    let mut d = FileDialog::new(&mut ui, o).map_err(u)?;
+    d.open(&mut ui).map_err(u)?;
+    let pump = |ui: &mut Ui, d: &mut FileDialog| -> Option<FileDialogResult> {
+        let (mut got, mut quiet) = (None, 0);
+        let end = Instant::now() + Duration::from_secs(20);
+        while quiet < 3 && Instant::now() < end {
+            ui.layout();
+            while let Some(ev) = ui.poll() {
+                got = d.handle(ui, &ev).or(got);
+            }
+            quiet = if d.update(ui) || d.busy() { 0 } else { quiet + 1 };
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        got
+    };
+    pump(&mut ui, &mut d);
+    let name = d.parts().name.ok_or("the save dialog has no name field")?;
+    lines.push(format!("browser: save dialog offers \"{}\"", ui.text(name).unwrap_or("")));
+    ui.type_text("b");
+    ui.key(BK_K_RETURN, true, Mods::NONE);
+    ui.key(BK_K_RETURN, false, Mods::NONE);
+    if pump(&mut ui, &mut d).is_some() || d.confirm_dialog().is_none() {
+        return Err("the save dialog did not ask before replacing b.png".into());
+    }
+    lines.push(format!("browser: \"{}\" exists: asked to replace it", ui.text(name).unwrap_or("")));
+    ui.key(BK_K_RETURN, true, Mods::NONE);
+    ui.key(BK_K_RETURN, false, Mods::NONE);
+    match pump(&mut ui, &mut d) {
+        Some(FileDialogResult::Saved { path, format }) => {
+            let rel = path.strip_prefix(&here).map_err(|_| format!("{} is outside the folder", path.display()))?;
+            let text = format.to_text().map_err(|e| e.to_string())?;
+            lines.push(format!("browser: saved {} as {text}", rel.to_string_lossy().replace('\\', "/")));
+        }
+        other => return Err(format!("the save dialog gave {other:?}")),
+    }
     Ok(())
 }
 

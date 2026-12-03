@@ -63,6 +63,11 @@
  * colour, in OUT_FOLDER/color: the working profile, the document converted to Display P3 (p3.png) and drawn in linear
  * light (linear.png, linear.bkimage of version 3), a view through an sRGB display (display_srgb.png) and a swatch's
  * colour there, an export to sRGB with the profile embedded (export_srgb.png) and a profile of its own (gamma18.icc).
+ * Then (4b) the image browser, in OUT_FOLDER/browser (the current folder for that section, so the paths it prints
+ * are relative to it): four pictures and a folder with fixed dates in pictures/, listed by name, size and dimensions
+ * (the details read on worker threads), thumbnails made twice through a disk cache in cache/ (decoded, then found on
+ * disk; the cache's file names listed), and a save dialog driven headless: a name typed over an existing file, the
+ * replace question answered Yes, the path and the format's text printed (POSIX: chdir, getcwd and utime).
  * examples/editor_lab.rs (Rust) and python/editor_lab.py (Python) do the same work and write the same files, byte for byte
  * (python/tests/test_editor_lab.py checks it). POSIX only (mkdir, opendir). */
 #include <dirent.h>
@@ -73,6 +78,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+#include <utime.h>
 #include "brightkiln.h"
 
 #define W 320
@@ -2244,6 +2252,273 @@ static void editor_color(BkImgDoc *doc, size_t threads) {
     bk_img_profile_free(srgb);
 }
 
+/* The browser's pictures: name, size and a seed for the formula (integer arithmetic, the same bytes everywhere). */
+static const struct {
+    const char *name;
+    int w, h, s;
+} BROWSER_PICTURES[4] = {{"a.png", 96, 64, 3}, {"b.png", 48, 48, 5}, {"c.png", 160, 90, 0}, {"d.png", 80, 100, 11}};
+#define BROWSER_DATE 1767225600L /* 2026-01-01 00:00 UTC; the files a day apart */
+
+static int browser_seed;
+static void browser_pixel(int x, int y, uint8_t *p) {
+    int s = browser_seed;
+    put4(p, (x * x + y * s) % 256, (x * s + y * y) % 256, ((x ^ y) * s) % 256, 255);
+}
+
+static BkImgFolder *bf;
+
+/* An entry's name (NUL-ended, in a buffer of its own). */
+static const char *bname(uint64_t key) {
+    static char buf[2][256];
+    static int which;
+    which ^= 1;
+    size_t n = 0;
+    check(bk_img_folder_name(bf, key, (uint8_t *)buf[which], sizeof buf[which] - 1, &n), "a name");
+    buf[which][n < sizeof buf[which] - 1 ? n : sizeof buf[which] - 1] = 0;
+    return buf[which];
+}
+
+/* The listing's order as one line: folders with a slash; the files' sizes in bytes too when `bytes`. */
+static void bshown(const char *how, int bytes, const uint32_t *dims) {
+    char text[512] = "", extra[256] = "";
+    size_t count = 0;
+    check(bk_img_folder_count(bf, &count), "count");
+    for (size_t i = 0; i < count; i++) {
+        BkImgEntry e;
+        check(bk_img_folder_entry(bf, i, &e), "an entry");
+        size_t tl = strlen(text), el = strlen(extra);
+        snprintf(text + tl, sizeof text - tl, "%s%s%s", i ? ", " : "", bname(e.key),
+                 e.kind == BK_IMG_ENTRY_FOLDER ? "/" : "");
+        if (e.kind == BK_IMG_ENTRY_FOLDER) continue;
+        if (bytes)
+            snprintf(extra + el, sizeof extra - el, "%s%llu", el ? ", " : "", (unsigned long long)e.size);
+        if (dims)
+            for (int k = 0; k < 4; k++)
+                if (strcmp(bname(e.key), BROWSER_PICTURES[k].name) == 0)
+                    snprintf(extra + el, sizeof extra - el, "%s%ux%u", el ? ", " : "", dims[2 * k], dims[2 * k + 1]);
+    }
+    if (bytes)
+        line("browser: by %s: %s (%s bytes)", how, text, extra);
+    else if (dims)
+        line("browser: by %s: %s (%s)", how, text, extra);
+    else
+        line("browser: by %s: %s", how, text);
+}
+
+static int cmp_names(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+
+static void bsleep(void) {
+    struct timespec t = {0, 5000000L};
+    nanosleep(&t, NULL);
+}
+
+/* Gives every event to the dialog and updates it until its workers are done: 1 when it gave a result. */
+static int bpump(BkUi *u, BkImgFileDialog *d) {
+    int got = 0, quiet = 0;
+    for (int frame = 0; quiet < 3 && frame < 4000; frame++) {
+        bk_ui_layout(u);
+        BkUiEvent e;
+        while (bk_ui_poll(u, &e) == 1)
+            if (bk_img_file_dialog_handle(d, u, &e) == 1) got = 1;
+        int changed = bk_img_file_dialog_update(d, u);
+        quiet = changed == 1 || bk_img_file_dialog_busy(d, u) == 1 ? 0 : quiet + 1;
+        bsleep();
+    }
+    return got;
+}
+
+static void bkey(BkUi *u, int32_t k) {
+    bk_ui_key(u, k, 1, 0);
+    bk_ui_key(u, k, 0, 0);
+}
+
+static const char *btext(BkUi *u, uint32_t id) {
+    static char buf[256];
+    size_t n = 0;
+    check(bk_ui_text(u, id, (uint8_t *)buf, sizeof buf - 1, &n), "a field's text");
+    buf[n < sizeof buf - 1 ? n : sizeof buf - 1] = 0;
+    return buf;
+}
+
+/* The image browser (4b), in OUT_FOLDER/browser, which this section works in (as the current folder, given back at
+ * the end) so that every path it uses or prints is relative to it: pictures and a folder with fixed dates, listed
+ * and sorted by name, size and dimensions (from file details on worker threads), thumbnails made twice through a
+ * disk cache (decoded, then found on disk; the cache's file names are the MD5 of the relative path, a 0 byte and the
+ * bucket), and a save dialog driven headless: "b" typed over the offered name, which gives an existing b.png, the
+ * replace question answered Yes, the path and format printed. */
+static void editor_browser(void) {
+    make_dir(at("browser"));
+    make_dir(at("browser/pictures"));
+    make_dir(at("browser/pictures/old"));
+    char old_cwd[4096];
+    if (!getcwd(old_cwd, sizeof old_cwd) || chdir(at("browser")) != 0) check(BK_ERR_IO, "the browser folder");
+    /* the thumbnails' cache, emptied first (a run into the same folder again starts afresh) */
+    BkImgDiskCache *cache = NULL;
+    check(bk_img_disk_cache_new("cache", 5, 1 << 20, &cache), "the disk cache");
+    check(bk_img_disk_cache_remove(cache, NULL, 0), "emptied");
+    char path[512];
+    for (int i = 0; i < 4; i++) {
+        snprintf(path, sizeof path, "pictures/%s", BROWSER_PICTURES[i].name);
+        browser_seed = BROWSER_PICTURES[i].s;
+        BkImgRaster *r = picture(BROWSER_PICTURES[i].w, BROWSER_PICTURES[i].h, browser_pixel);
+        check(bk_img_save(path, strlen(path), r, NULL, NULL, 0, ctl), path);
+        bk_img_raster_free(r);
+        struct utimbuf t = {BROWSER_DATE + 86400L * i, BROWSER_DATE + 86400L * i};
+        if (utime(path, &t) != 0) check(BK_ERR_IO, path);
+    }
+    check(bk_img_folder_open("pictures", 8, NULL, 0, 0, &bf), "pictures");
+    bshown("name", 0, NULL);
+    /* the files, in name order (the folder comes first) */
+    uint64_t keys[4];
+    char paths[4][64];
+    for (int k = 0; k < 4; k++) {
+        BkImgEntry e;
+        check(bk_img_folder_entry(bf, (size_t)k + 1, &e), "an entry");
+        keys[k] = e.key;
+        size_t n = 0;
+        check(bk_img_folder_path_of(bf, e.key, (uint8_t *)paths[k], sizeof paths[k] - 1, &n), "a path");
+        paths[k][n] = 0;
+    }
+    check(bk_img_folder_sort(bf, 1, 0, 1), "by size");
+    bshown("size", 1, NULL);
+    /* the dimensions come from each file's details, read on worker threads */
+    BkImgInfos *infos = NULL;
+    check(bk_img_infos_new(2, &infos), "details");
+    for (int k = 0; k < 4; k++)
+        check(bk_img_infos_request(infos, keys[k], paths[k], strlen(paths[k]), BK_IMG_PRIORITY_VISIBLE), "details");
+    uint32_t dims[8] = {0};
+    for (int got = 0, tries = 0; got < 4 && tries < 600; tries++) {
+        uint64_t key = 0;
+        BkImgFileInfo info;
+        int32_t status = 0;
+        if (bk_img_infos_poll(infos, &key, &info, &status) != 1) {
+            bk_img_infos_wait(infos, 50);
+            continue;
+        }
+        check(status, "a file's details");
+        for (int k = 0; k < 4; k++)
+            if (keys[k] == key) {
+                dims[2 * k] = info.width, dims[2 * k + 1] = info.height;
+                check(bk_img_folder_set_dims(bf, key, info.width, info.height), "dimensions");
+            }
+        got++;
+    }
+    bk_img_infos_free(infos);
+    check(bk_img_folder_sort(bf, 4, 0, 1), "by dimensions");
+    bshown("dimensions", 0, dims);
+    /* thumbnails through a disk cache, twice: each pass with a thumbnailer of its own (an empty memory cache) */
+    const char *topts = "{\"threads\": 2, \"disk\": \"cache\", \"disk_min_file\": 0}";
+    for (int pass = 0; pass < 2; pass++) {
+        BkImgThumbnailer *t = NULL;
+        check(bk_img_thumbnailer_new(topts, strlen(topts), &t), "a thumbnailer");
+        for (int k = 0; k < 4; k++)
+            check(bk_img_thumbnailer_request(t, keys[k], paths[k], strlen(paths[k]), 64, BK_IMG_PRIORITY_VISIBLE, 0),
+                  "a thumbnail");
+        uint32_t source[4] = {9, 9, 9, 9};
+        for (int got = 0, tries = 0; got < 4 && tries < 600; tries++) {
+            uint64_t key = 0;
+            BkImgRaster *r = NULL;
+            BkImgThumbInfo ti;
+            int32_t status = 0;
+            if (bk_img_thumbnailer_poll(t, &key, &r, &ti, &status) != 1) {
+                bk_img_thumbnailer_wait(t, 50);
+                continue;
+            }
+            check(status, "a thumbnail");
+            for (int k = 0; k < 4; k++)
+                if (keys[k] == key) source[k] = ti.source;
+            bk_img_raster_free(r);
+            got++;
+        }
+        check(bk_img_thumbnailer_free(t), "the thumbnailer");
+        static const char *SOURCES[4] = {"memory", "disk", "embedded", "decoded"};
+        char says[256] = "";
+        for (int k = 0; k < 4; k++) {
+            size_t l = strlen(says);
+            snprintf(says + l, sizeof says - l, "%s%s %s", k ? ", " : "", BROWSER_PICTURES[k].name,
+                     source[k] < 4 ? SOURCES[source[k]] : "?");
+        }
+        line("browser: thumbnails, %s pass: %s", pass ? "second" : "first", says);
+    }
+    /* each file is named by the MD5 of the picture's path as given, a 0 byte and the bucket (64 asked: 128) */
+    char whose[4][128];
+    for (int k = 0; k < 4; k++) {
+        char f[600];
+        size_t n = 0;
+        check(bk_img_disk_cache_file_for(cache, paths[k], strlen(paths[k]), 128, (uint8_t *)f, sizeof f - 1, &n),
+              "a cache file's name");
+        f[n] = 0;
+        const char *slash = strrchr(f, '/');
+        snprintf(whose[k], sizeof whose[k], "%.100s", slash ? slash + 1 : f);
+    }
+    check(bk_img_disk_cache_free(cache), "the disk cache");
+    char *cached[64];
+    size_t nc = 0;
+    DIR *dir = opendir("cache");
+    if (!dir) check(BK_ERR_IO, "cache");
+    for (struct dirent *de; (de = readdir(dir)) != NULL && nc < 64;)
+        if (de->d_name[0] != '.') cached[nc++] = strdup(de->d_name);
+    closedir(dir);
+    qsort(cached, nc, sizeof cached[0], cmp_names);
+    line("browser: cache: %zu files", nc);
+    for (size_t i = 0; i < nc; i++) {
+        const char *p = "?";
+        for (int k = 0; k < 4; k++)
+            if (strcmp(cached[i], whose[k]) == 0) p = paths[k];
+        line("browser:   %s %s 128", cached[i], p);
+        free(cached[i]);
+    }
+    check(bk_img_folder_free(bf), "the folder");
+    /* a save dialog: the name typed over an existing file, the replace question answered Yes (Enter) */
+    char here[4096];
+    if (!getcwd(here, sizeof here)) check(BK_ERR_IO, "the browser folder");
+    BkUi *u = NULL;
+    check(bk_ui_new(1000, 680, &u), "a UI");
+    check(bk_ui_set_platform(u, BK_UI_PLATFORM_OTHER), "platform");
+    char dopts[5000];
+    snprintf(dopts, sizeof dopts,
+             "{\"mode\": \"save\", \"name\": \"Untitled\", \"formats\": [{\"image\": {\"format\": {\"png\": {}}}}, "
+             "{\"image\": {\"format\": {\"jpeg\": {}}}}], \"browser\": {\"folder\": \"%s/pictures\", \"watch_ms\": 0, "
+             "\"system_places\": []}}",
+             here);
+    BkImgFileDialog *d = NULL;
+    check(bk_img_file_dialog_new(u, dopts, strlen(dopts), NULL, NULL, &d), "a save dialog");
+    check(bk_img_file_dialog_open(d, u), "open");
+    bpump(u, d);
+    BkImgFileDialogParts parts;
+    check(bk_img_file_dialog_parts(d, &parts), "parts");
+    line("browser: save dialog offers \"%s\"", btext(u, parts.name));
+    bk_ui_type_text(u, "b", 1);
+    bkey(u, BK_K_RETURN);
+    uint32_t confirm = 0;
+    if (bpump(u, d) || bk_img_file_dialog_overlay(d, 1, &confirm) != 1) {
+        fprintf(stderr, "editor_lab: the save dialog did not ask before replacing b.png\n");
+        exit(1);
+    }
+    line("browser: \"%s\" exists: asked to replace it", btext(u, parts.name));
+    bkey(u, BK_K_RETURN);
+    size_t n = 0;
+    if (!bpump(u, d) || bk_img_file_dialog_result(d, &n) != BK_IMG_DIALOG_SAVED || n != 1) {
+        fprintf(stderr, "editor_lab: the save dialog gave no file to save\n");
+        exit(1);
+    }
+    char saved[4096], fmt[512];
+    size_t len = 0;
+    check(bk_img_file_dialog_result_path(d, 0, (uint8_t *)saved, sizeof saved - 1, &len), "the path");
+    saved[len] = 0;
+    check(bk_img_file_dialog_result_format(d, (uint8_t *)fmt, sizeof fmt - 1, &len), "the format");
+    fmt[len] = 0;
+    size_t hl = strlen(here);
+    if (strncmp(saved, here, hl) != 0 || saved[hl] != '/') {
+        fprintf(stderr, "editor_lab: %s is outside the folder\n", saved);
+        exit(1);
+    }
+    line("browser: saved %s as %s", saved + hl + 1, fmt);
+    bk_img_file_dialog_free(d);
+    bk_ui_free(u);
+    if (chdir(old_cwd) != 0) check(BK_ERR_IO, "back to the first folder");
+}
+
 int main(int argc, char **argv) {
     size_t threads = 0;
     for (int i = 1; i < argc; i++) {
@@ -2341,6 +2616,7 @@ int main(int argc, char **argv) {
     fresh = build();
     editor_color(fresh, threads);
     bk_img_doc_free(fresh);
+    editor_browser();
 
     FILE *f = fopen(at("document/summary.txt"), "wb");
     if (!f || fwrite(summary, 1, summary_len, f) != summary_len || fclose(f) != 0) {

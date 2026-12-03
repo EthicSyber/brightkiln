@@ -1191,3 +1191,15 @@ GitHub). None of this applies on the maintainer's Mac.
 - Goldens of the dialog need a folder at a fixed path (`/tmp/brightkiln-golden-dialog`, Unix only), fixed dates
   (`File::set_modified`, UTC) and `BrowserOptions::system_places`, so they draw the same on the Mac.
 
+## The browser's guide and demo (0.34, 4b3b)
+
+- A disk-cache name checked by hand in Python: `b"pictures/a.png\0128"` is an octal escape (`\012`, a line feed,
+  then `8`), not a 0 byte and `128`; write `b"\x00"`. The demo's names looked wrong until that was seen.
+- The disk cache keys by the path as given, so a demo that prints its file names must give the same path on every
+  machine: editor_lab's browser section makes its folder the current one and asks by relative paths.
+- `test_docs.py` imports every module, `audio` included, so it needs the default-features release library (a
+  `--no-default-features` build fails its collection); the C and Python examples run with a temporary folder as the
+  current one, so they can use relative paths (a dialog given `"folder": "."` works).
+- The release build of the whole library took about 17 minutes from scratch here (7 for the default features after
+  the other), the editor guide's doctests about 15 seconds once built (`CARGO_TARGET_DIR` of their own, beside a
+  release build).

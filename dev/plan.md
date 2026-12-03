@@ -342,7 +342,8 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    rubber-band selection, rows dragged among their siblings and the grid's display map in every view (`ui`, with C
    and Python): **Done**; 4b2b the open and save dialogs and the browser panel (`imaging::browse`, Rust): **Done**; 4b2c
    folder thumbnails, new folder, rename, path completion and the dialog's state as text: **Done**; 4b3a C and Python for all
-   of 4b, fuzz `browse_ffi_calls`: **Done**; 4b3b the docs and editor_lab's `browser` section. Choices made for 4b2 and 4b3
+   of 4b, fuzz `browse_ffi_calls`: **Done**; 4b3b the docs and editor_lab's `browser` section: **Done** (4b
+   **Done**). Choices made for 4b2 and 4b3
    (from 99dbd17): a focused view takes plain printable keys (codes 32 to 126 without Ctrl, Cmd or Alt) from
    shortcuts, as a focused text input does; the band is the theme's `selection` colour with a one-pixel outline of
    it opaque (no theme field, so the C `BkUiTheme` is unchanged); a new display map (another key) drops the grid's
@@ -383,7 +384,11 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    of the imaging kind, so Python raises `imaging.InvalidError`; `ffi_ui::rust_event` turns a `BkUiEvent` back into
    a `UiEvent`); every option set the C API takes has text (`ListOptions`, `ThumbnailerOptions`, `BrowserOptions`,
    `FileDialogOptions`, `places_text`); `SaveFormat`'s text always writes the image codec (`ImageRec`); Python's
-   `browse` passes the same texts from keywords.
+   `browse` passes the same texts from keywords. Made in 4b3b (from e8f2fde): editor.md's "The image browser"
+   kept lean (one example per topic; the parts 0.36 replaces, watching and dates, briefly), the tutorial's "File
+   dialogs" moved to 0.36 (written against 5a's app; ROADMAP); editor_lab's `browser` section works in
+   OUT_FOLDER/browser as the current folder (restored after), so the disk cache's names, the MD5 of relative paths,
+   are the same on every machine, and empties its cache first (a run into the same folder starts afresh).
    Choices made for 4b (from af2bdaf): `imaging::browse` (no window; imaging uses `ui`, never the reverse); watching
    by reading the folder again every second (native watchers are 0.36's platform services); dates in UTC unless the
    app gives its offset (Python gives `time.localtime().tm_gmtoff`); thumbnails shrunk (3b3's area average) and
@@ -469,8 +474,9 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    tutorial chapter; 5c 0.34.0.
 
 Chats: piece 1 in the first chat (1a, 1b1, 1b2, 1b3); then 2a to 2c, 2d and 2e, 3, 4 and 5 each in a fresh chat.
-Next: 4b3b (docs: editor.md "The image browser", the tutorial's "File dialogs"; editor_lab's `browser` section in
-Rust, C and Python), which ends 4b.
+Next: piece 5 in a fresh chat, from 4b3b's commit: 5a the editor app (dock, panels, menus, documents in tabs,
+layout saved), then 5b (entry points, the demo windowed and scripted, docs and a tutorial chapter) and 5c
+(0.34.0). Piece 4 is done (4a and 4b; there is no 4c).
 
 Roadmap reordered (after 3c2): Web Kiln is divided into I to V; Web Kiln I (HTML, CSS and URLs as data, HTML a
 data format behind an `html` feature, the rest in `brightkiln::web`) and II (pages and sites from code) are 0.37 and
@@ -883,4 +889,11 @@ Carried as they were at the release; the imaging points are where the editor may
   only (elsewhere they are refused or come back with replacements); the disk cache handle and a thumbnailer may use
   the same folder at once (each writes whole files through a temporary name). `bk_img_browser_event_path` gives the
   last event's paths only.
+- 4b3b: the guide's browser section is kept lean for 0.36's documentation pass, which also writes the tutorial's
+  "File dialogs" and ends with a review by CI tests on GitHub; the guide's dialog examples drive the dialogs by keys
+  headless (no window), and its Rust examples are doctests of `EditorGuide`. editor_lab's `browser` section is
+  POSIX in C (chdir, getcwd, utime, as the demo's mkdir and opendir), and on Windows its paths would be written
+  with `\`, so the disk cache's names (and the lines naming them) would differ there; it changes the process's
+  current folder for the section, so a program running it beside other threads that use relative paths would see
+  them move (the test runs it alone).
 

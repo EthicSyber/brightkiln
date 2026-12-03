@@ -1,6 +1,7 @@
 """The editor_lab demo: python/editor_lab.py, examples/editor_lab.c and examples/editor_lab.rs do the same work and
-write the same files, byte for byte, whatever the thread count. Each runs in its own temporary folder (removed
-after)."""
+write the same files, byte for byte, whatever the thread count (the browser's section, 4b3b, too: its disk cache's
+file names are the MD5 of paths relative to its folder, so they are the same on every machine). Each runs in its
+own temporary folder (removed after)."""
 import io
 import os
 import shutil
@@ -27,12 +28,31 @@ FILES = {"document/flat.png", "document/part.png", "document/plain.png", "docume
          "ui/dialog.png", "ui/message.png", "ui/picker.png", "ui/thumbs.png", "ui/thumbs_end.png",
          "tools/gradient_open.png", "tools/turned.png", "tools/final.png",
          "color/p3.png", "color/linear.png", "color/linear.bkimage", "color/display_srgb.png",
-         "color/export_srgb.png", "color/gamma18.icc"}
+         "color/export_srgb.png", "color/gamma18.icc", "browser/pictures/a.png", "browser/pictures/b.png",
+         "browser/pictures/c.png", "browser/pictures/d.png", "browser/cache/08c554b3a2b77968a57f8458b1df3eed.png",
+         "browser/cache/9adba80e1c57ab3f17cb3c7e8482f550.png", "browser/cache/ec47a27b92511486310a85abdcee6c5a.png",
+         "browser/cache/f2f5d05ae94ee92123fca8efb41c5a2d.png"}
 
 COLOR_LINES = ["color: working profile sRGB", "color: converted to Display P3, pixel 308 164 is [73, 131, 52, 255]",
                "color: in linear light, pixel 308 164 is [104, 133, 54, 255]", "color: linear.bkimage is version 3",
                "color: P3 234 51 35 shows as [255, 0, 0, 255] on an sRGB display",
                'color: export_srgb.png embeds "sRGB"', "color: gamma18.icc, version 4.4, mntr RGB, 552 bytes"]
+
+BROWSER_LINES = [
+    "browser: by name: old/, a.png, b.png, c.png, d.png",
+    "browser: by size: old/, c.png, b.png, a.png, d.png (858, 969, 1624, 4023 bytes)",
+    "browser: by dimensions: old/, b.png, a.png, d.png, c.png (48x48, 96x64, 80x100, 160x90)",
+    "browser: thumbnails, first pass: a.png decoded, b.png decoded, c.png decoded, d.png decoded",
+    "browser: thumbnails, second pass: a.png disk, b.png disk, c.png disk, d.png disk",
+    "browser: cache: 4 files",
+    "browser:   08c554b3a2b77968a57f8458b1df3eed.png pictures/a.png 128",
+    "browser:   9adba80e1c57ab3f17cb3c7e8482f550.png pictures/c.png 128",
+    "browser:   ec47a27b92511486310a85abdcee6c5a.png pictures/d.png 128",
+    "browser:   f2f5d05ae94ee92123fca8efb41c5a2d.png pictures/b.png 128",
+    'browser: save dialog offers "Untitled.png"',
+    'browser: "b.png" exists: asked to replace it',
+    'browser: saved pictures/b.png as {"image": {"format": {"png": {}}}}',
+]
 
 
 VIEW_LINES = ["view: fitted at 0.7500, origin 0 5", "view: zoom 0.3333, origin 33 24",
@@ -203,6 +223,9 @@ def test_the_python_demo_writes_every_file(python_files):
     thumb_lines, tool_lines = thumb_lines[:ol], thumb_lines[ol:]
     kl = next(i for i, l in enumerate(tool_lines) if l.startswith("color: "))  # colour management (4a4)
     tool_lines, color_lines = tool_lines[:kl], tool_lines[kl:]
+    bl = next(i for i, l in enumerate(color_lines) if l.startswith("browser: "))  # the image browser (4b3b)
+    color_lines, browser_lines = color_lines[:bl], color_lines[bl:]
+    assert browser_lines == BROWSER_LINES, browser_lines
     assert color_lines == COLOR_LINES, color_lines
     assert tool_lines == TOOL_LINES, tool_lines
     assert thumb_lines == THUMB_LINES, thumb_lines
