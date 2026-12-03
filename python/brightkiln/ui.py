@@ -55,7 +55,8 @@ KINDS = ("row", "column", "grid", "anchor_box", "label", "button", "image", "che
          "menu_bar", "menu", "menu_item", "menu_separator", "dialog", "color_picker", "thumbnails")
 EVENT_KINDS = ("clicked", "changed", "submitted", "back", "scrolled", "reordered", "docked", "expanded", "collapsed",
                "toggled", "sorted", "column_resized", "edited", "anim_done", "command", "menu_opened", "menu_closed",
-               "dialog_closed", "dialog_response", "thumbnail_wanted", "row_moved", "complete")
+               "dialog_closed", "dialog_response", "thumbnail_wanted", "row_moved", "complete",
+               "close_requested")
 BUTTONS = ("ok", "ok_cancel", "yes_no", "yes_no_cancel")
 PICKER_PARTS = ("square", "hue", "alpha", "old", "new", "red", "green", "blue", "opacity", "hue_field", "saturation",
                 "value", "hex")

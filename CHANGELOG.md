@@ -962,6 +962,33 @@
   `Document.guides`, `View.ruler_marks` (`RulerMark`, `RULER_UNITS`), and the same on `Tools`
   (`TransformNumbers`). `docs/editor.md` gains "Guides, rulers and snapping"; editor_lab gains a `guides` section
   in all three languages.
+- **Image editor**, piece 5a2a: the editor app's shell, `brightkiln::editor` (Rust; every feature set, no window
+  yet). `App` owns a `Ui` and is driven by its own pointer, wheel, key and text calls (`handle_event` takes a
+  window's `InputEvent` with the `window` feature) and `frame`, drawn by `draw` or `screenshot`: a menu bar, the
+  options bar and a dock of the toolbox (`tools`) and the document area (`documents`), itself a dock with a
+  closable panel per document (`doc.N`, so documents are tabs that can be split), each with its `History`, `View`
+  (fitted when first shown, sized to its viewport, drawn on its threads) and `Tools` (the tool, options and colours
+  carried to whichever document is active; the canvas's pointer, wheel and keys go to the active one's tools, none
+  while a dialog is open). File: New (a dialog of size, resolution, 16 bits and a transparent background,
+  remembered), Open (several files; one already open is made active), Open Recent (10, newest first; a file that
+  fails is dropped with an error dialog; Clear Recent), Save (to its file in its format, else Save As), Save As
+  (`.bkimage`, OpenRaster, PSD; the document then belongs to that file), Export (the flattened image in a codec's
+  format, offering the imported file's or the last export's name and folder), Close and Quit; the open, save and
+  export dialogs share one `Thumbnailer` and their bookmarks. A document is unsaved while its history's new
+  `History::state` differs from the state it was opened or saved at (" *" on its tab); Close asks Save, Don't Save
+  or Cancel, Quit asks for each unsaved document in the order they were opened (Cancel stops it, nothing closed)
+  and then closes them all and writes the settings (`is_done`). Imported images have no file: Save goes to Save As,
+  offering `.bkimage`. Shortcuts: the app's bound everywhere (primary+N, O, S, Shift+S, Shift+E, W, Q, Ctrl+Tab and
+  Ctrl+Shift+Tab; undo and redo too), the tools' while the focus is in the document area, primary being Cmd on the
+  Mac (`AppOptions::platform`). The settings folder (`AppOptions::settings`) holds `layout.txt` (the main dock, also
+  written when the user changes it), `settings.txt` (`AppSettings`: recent files, window size, a display profile,
+  rulers and their units, the New dialog's values, the tools' text, tool and colours; snapping on by default),
+  `browser.txt` and `places.txt`; a missing or bad file gives the defaults with a note (`take_notes`), and nothing
+  is written without a folder. Library additions: `History::state` (each change a new number, from one counter for
+  all histories; undo and redo give back the number of the state they return to; a played script's steps keep the
+  target's state below them), `Ui::set_tab_closable` / `tab_closable` / `tab_close_rect` and
+  `UiEventKind::CloseRequested` (a close mark on the tab, or a middle click on the header; `BK_UI_EVENT_CLOSE_REQUESTED`
+  and Python's `"close_requested"`, the setters from C and Python with 5b1), `FileDialog::set_user_places`.
 
 ## 0.33.0 (2026-11-25)
 

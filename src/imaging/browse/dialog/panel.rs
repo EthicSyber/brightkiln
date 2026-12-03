@@ -915,6 +915,14 @@ impl Panel {
         self.rebuild_places(ui);
     }
 
+    /// Replaces the bookmarks and recent folders.
+    pub fn set_user(&mut self, ui: &mut Ui, places: UserPlaces) {
+        if self.user != places {
+            self.user = places;
+            self.rebuild_places(ui);
+        }
+    }
+
     /// A folder used: first among the recent ones.
     pub fn used(&mut self, ui: &mut Ui) {
         let here = self.folder().to_path_buf();

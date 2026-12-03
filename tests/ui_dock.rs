@@ -579,3 +579,41 @@ proptest! {
         }
     }
 }
+
+/// Closable panels (0.34 5a2): a close mark on the tab, clicked or the header middle-clicked, asks to close; the
+/// panel stays until removed, and keeps its mark when it moves to another stack.
+#[test]
+fn closable_panels_ask_to_close() {
+    let (mut ui, dock, p) = dock_ui(500, 300, &["a", "b"]);
+    let wide = ui.tab_rect(p[0]).unwrap().w;
+    ui.set_tab_closable(p[0], true).unwrap();
+    assert!(ui.tab_closable(p[0]) && !ui.tab_closable(p[1]));
+    ui.layout();
+    assert!(ui.tab_rect(p[0]).unwrap().w > wide);
+    assert!(ui.tab_close_rect(p[1]).is_none());
+    let m = ui.tab_close_rect(p[0]).unwrap();
+    let h = ui.tab_rect(p[0]).unwrap();
+    assert!(m.x > h.x && m.x + m.w <= h.x + h.w);
+    ui.pointer_moved(m.x + m.w / 2, m.y + m.h / 2);
+    ui.pointer_button(1, true, m.x + m.w / 2, m.y + m.h / 2);
+    ui.pointer_button(1, false, m.x + m.w / 2, m.y + m.h / 2);
+    let ev = events(&mut ui);
+    assert!(ev.contains(&UiEvent { widget: p[0], kind: UiEventKind::CloseRequested }), "{ev:?}");
+    assert!(ui.contains(p[0]));
+    // a middle click on the header of a closable panel; on another nothing
+    let hb = ui.tab_rect(p[1]).unwrap();
+    ui.pointer_button(2, true, hb.x + 4, hb.y + hb.h / 2);
+    ui.pointer_button(2, false, hb.x + 4, hb.y + hb.h / 2);
+    assert!(!events(&mut ui).iter().any(|e| e.kind == UiEventKind::CloseRequested));
+    ui.pointer_button(2, true, h.x + 4, h.y + h.h / 2);
+    ui.pointer_button(2, false, h.x + 4, h.y + h.h / 2);
+    assert_eq!(events(&mut ui).iter().filter(|e| e.kind == UiEventKind::CloseRequested).count(), 1);
+    // moved to a stack of its own, it keeps the mark
+    ui.dock_move(p[0], DockTarget::Split { node: dock, side: DockSide::Right }).unwrap();
+    ui.layout();
+    assert!(ui.tab_closable(p[0]) && ui.tab_close_rect(p[0]).is_some());
+    ui.set_tab_closable(p[0], false).unwrap();
+    ui.layout();
+    assert!(ui.tab_close_rect(p[0]).is_none());
+    assert_eq!(ui.set_tab_closable(dock, true), Err(UiError::WrongKind));
+}

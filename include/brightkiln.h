@@ -2191,6 +2191,12 @@
 #define BK_UI_EVENT_COMPLETE 21
 
 /**
+ * The user asked to close a tab page made closable (its close mark, or a middle click on its header); the widget
+ * is the page: remove it, or keep it (after asking, say).
+ */
+#define BK_UI_EVENT_CLOSE_REQUESTED 22
+
+/**
  * `BkUiDrawCmd.kind`: fill `rect` with `color`.
  */
 #define BK_UI_DRAW_RECT 0

@@ -352,8 +352,16 @@ fn arrange(ui: &mut Ui, id: WidgetId) {
             let mut parts = vec![Part { kind: PartKind::TabStrip, rect: prect(s, [lo[0], lo[1], hi[0], bar_bottom]) }];
             let mut spans = Vec::with_capacity(headers.len());
             let mut x = lo[0];
+            let mark = close_mark(ui);
             for &(page, w) in &headers {
                 parts.push(Part { kind: PartKind::Tab(page), rect: prect(s, [x, lo[1], x + w, bar_bottom]) });
+                if get(&ui.nodes, page).closable {
+                    let (side, right) = mark;
+                    let x1 = x + w - right;
+                    let y0 = lo[1] + ((bar_bottom - lo[1]) - side) / 2.0;
+                    let r = [x1 - side, y0, x1, y0 + side];
+                    parts.push(Part { kind: PartKind::TabClose(page), rect: prect(s, r) });
+                }
                 spans.push((page, x, x + w));
                 x += w + TAB_GAP;
             }
@@ -506,10 +514,21 @@ fn tab_headers(ui: &mut Ui, id: WidgetId) -> (f32, Vec<(WidgetId, f32)>) {
         .into_iter()
         .map(|p| {
             let (tw, _) = ui.fonts[font].measure(&get(&ui.nodes, p).title, px);
-            (p, tw as f32 / s + style.padding.left + style.padding.right)
+            let extra = if get(&ui.nodes, p).closable { close_mark(ui).0 + CLOSE_GAP } else { 0.0 };
+            (p, tw as f32 / s + style.padding.left + style.padding.right + extra)
         })
         .collect();
     (bar_h, headers)
+}
+
+/// The gap between a closable tab's title and its close mark, in logical pixels.
+const CLOSE_GAP: f32 = 6.0;
+
+/// A close mark's side and its distance from the header's right edge, in logical pixels: a square the height of
+/// the tab's text, inside the header's right padding.
+fn close_mark(ui: &Ui) -> (f32, f32) {
+    let style = ui.theme.tab;
+    (style.text_px.max(1.0), style.padding.right)
 }
 
 /// Panes by weight along axis `a`, with a bar after each but the last.

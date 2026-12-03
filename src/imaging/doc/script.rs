@@ -607,6 +607,13 @@ impl History {
         let cache = self.doc.cache.take();
         self.doc = std::mem::replace(&mut p.doc, Document::new(1, 1, Depth::U8).expect("one pixel"));
         self.doc.cache = cache;
+        // the played history's first state is this one's state before playing
+        let (from, to) = (p.start, self.state);
+        let map = |s: u64| if s == from { to } else { s };
+        for e in p.undo.iter_mut().chain(p.redo.iter_mut()) {
+            (e.before, e.after) = (map(e.before), map(e.after));
+        }
+        self.state = map(p.state);
         if self.tracking {
             if changed {
                 self.redo.clear();

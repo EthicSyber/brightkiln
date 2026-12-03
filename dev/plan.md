@@ -501,10 +501,25 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    `TransformNumbers` (centre, edge lengths, top edge's angle, a negative height for a mirrored box, `rectangle`),
    `set_crop_box`, `CropOptions::ratio`, `sample_once` (a press before any gesture; `ToolEvent::Sampled`); C in
    `src/ffi_imaging_doc_guides.rs` (guides, rulers) and `ffi_imaging_doc_tools.rs`; Python at the end of
-   `_imaging_doc.py`.
+   `_imaging_doc.py`. 5a2 the app core, in two tarballs in one chat (from 94ad7c8): 5a2a the shell (`App`, documents in
+   tabs, the file commands and their questions, recent files, the settings folder): **Done**; 5a2b the canvas
+   (menus and shortcuts filled in, the toolbox, the options bar, rulers and guides, snapping). Choices made for 5a2
+   (from 94ad7c8): documents are closable panels of a dock inside the main dock's `documents` panel (a `ui`
+   addition: `Ui::set_tab_closable`, `UiEventKind::CloseRequested`; C and Python setters with 5b1); unsaved means
+   the history's state differs from the saved one (`History::state`, Rust now, C and Python with 5b1); opened images
+   are imported (no file: Save goes to Save As offering `.bkimage`, Export offers the image's own name and folder);
+   Save and Save As write the layered formats, warnings in a dialog after; Export writes a flattened copy, leaving
+   the document's file and unsaved state alone; `layout.txt` holds the main dock only (documents are not reopened
+   at start); opening a file already open makes it active; the toolbox is a dock panel (`tools`), the options bar a
+   fixed row; a gesture under way ends before Close, Save or a tool change; New remembers its values in
+   `settings.txt`; files are not watched for changes (0.36). Made in 5a2a: the unsaved question has its own
+   buttons (Save, Don't Save, Cancel: 1, 2, 3); quitting closes nothing until every unsaved document is answered
+   for (in the order they were opened); the settings files are one line of JSON each (`settings.txt` is
+   `AppSettings`), and the tools' choices go with the active document; a missing settings file is noted like a bad
+   one.
 
 Chats: piece 1 in the first chat (1a, 1b1, 1b2, 1b3); then 2a to 2c, 2d and 2e, 3, 4 and 5 each in a fresh chat.
-Next: 5a2 (the app core) in this chat, from 5a1's commit; then 5a3 and 5b1 in a fresh chat, 5b2 and 5c in a third.
+Next: 5a2b (the canvas) in this chat, from 5a2a's commit; then 5a3 and 5b1 in a fresh chat, 5b2 and 5c in a third.
 Before piece 5 (done): 5a the editor app (dock, panels, menus, documents in tabs,
 layout saved), then 5b (entry points, the demo windowed and scripted, docs and a tutorial chapter) and 5c
 (0.34.0). Piece 4 is done (4a and 4b; there is no 4c).

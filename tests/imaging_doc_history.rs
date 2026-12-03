@@ -373,3 +373,93 @@ fn pixel_edits_that_change_nothing_make_no_step() {
     script.play(&mut p, &Default::default()).unwrap();
     assert_eq!(p.steps(), h.steps());
 }
+
+/// `History::state` (0.34 5a2): each change a new number, undo and redo back to the numbers they return to.
+#[test]
+fn state_names_the_document_as_it_is() {
+    let dot = || Layer::pixels("dot", Raster::new(1, 1, PixelFormat::RGBA8).unwrap());
+    let mut h = History::new(Document::new(8, 8, Depth::U8).unwrap(), HistoryLimits::default());
+    let s0 = h.state();
+    let id = h.push(dot()).unwrap();
+    let s1 = h.state();
+    assert_ne!(s1, s0);
+    // a change to nothing keeps it; a step that changes nothing too
+    h.edit(id, |l| l.opacity = 1.0).unwrap();
+    h.begin("nothing");
+    h.end().unwrap();
+    assert_eq!(h.state(), s1);
+    // a step of several changes is one state once ended (and new ones while it is open)
+    h.begin("two");
+    h.edit(id, |l| l.opacity = 0.5).unwrap();
+    let mid = h.state();
+    h.edit(id, |l| l.name = "half".into()).unwrap();
+    h.end().unwrap();
+    let s2 = h.state();
+    assert!(mid != s1 && s2 != mid);
+    assert!(h.undo().unwrap());
+    assert_eq!(h.state(), s1);
+    assert!(h.undo().unwrap());
+    assert_eq!(h.state(), s0);
+    assert!(h.redo().unwrap() && h.redo().unwrap());
+    assert_eq!(h.state(), s2);
+    // a cancelled step puts the state back
+    h.begin("gone");
+    h.edit(id, |l| l.opacity = 0.25).unwrap();
+    h.cancel().unwrap();
+    assert_eq!(h.state(), s2);
+    // a merged step continued: a new state, and undone it goes back before the whole step
+    h.begin_merging("slide", "opacity");
+    h.edit(id, |l| l.opacity = 0.3).unwrap();
+    h.end().unwrap();
+    let m1 = h.state();
+    h.begin_merging("slide", "opacity");
+    h.edit(id, |l| l.opacity = 0.4).unwrap();
+    h.end().unwrap();
+    let m2 = h.state();
+    assert_ne!(m1, m2);
+    h.begin_merging("slide", "opacity");
+    h.edit(id, |l| l.opacity = 0.6).unwrap();
+    h.cancel().unwrap();
+    assert_eq!(h.state(), m2);
+    assert!(h.undo().unwrap());
+    assert_eq!(h.state(), s2);
+    // a new change after an undo is a new state, never an old one
+    h.edit(id, |l| l.opacity = 0.4).unwrap();
+    assert!(![s0, s1, s2, m1, m2].contains(&h.state()));
+    // two histories never share a number
+    let other = History::new(Document::new(8, 8, Depth::U8).unwrap(), HistoryLimits::default());
+    assert!(![s0, s1, s2, m1, m2, h.state()].contains(&other.state()));
+}
+
+#[test]
+fn state_holds_when_steps_are_dropped_and_scripts_played() {
+    let dot = || Layer::pixels("dot", Raster::new(1, 1, PixelFormat::RGBA8).unwrap());
+    let limits = HistoryLimits { max_steps: 2, ..HistoryLimits::default() };
+    let mut h = History::new(Document::new(8, 8, Depth::U8).unwrap(), limits);
+    let mut states = vec![h.state()];
+    for _ in 0..4 {
+        h.push(dot()).unwrap();
+        states.push(h.state());
+    }
+    // only two steps are kept: undoing them gives the states they return to, which are not the first
+    assert!(h.undo().unwrap() && h.undo().unwrap() && !h.undo().unwrap());
+    assert_eq!(h.state(), states[2]);
+    h.clear();
+    assert_eq!(h.state(), states[2]);
+
+    // a script played into a history: its steps keep this history's state below them
+    let mut rec = History::new(Document::new(8, 8, Depth::U8).unwrap(), HistoryLimits::default());
+    rec.record();
+    rec.push(dot()).unwrap();
+    rec.push(dot()).unwrap();
+    let script = rec.take_script().unwrap();
+    let mut target = History::new(Document::new(8, 8, Depth::U8).unwrap(), HistoryLimits::default());
+    let before = target.state();
+    script.play(&mut target, &Default::default()).unwrap();
+    let after = target.state();
+    assert_ne!(after, before);
+    assert!(target.undo().unwrap() && target.undo().unwrap());
+    assert_eq!(target.state(), before);
+    assert!(target.redo().unwrap() && target.redo().unwrap());
+    assert_eq!(target.state(), after);
+}

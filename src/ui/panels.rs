@@ -107,6 +107,8 @@ pub(super) enum PartKind {
     Bar(usize),
     /// A page's header.
     Tab(WidgetId),
+    /// The close mark on a closable page's header.
+    TabClose(WidgetId),
     /// The strip behind the tab headers.
     TabStrip,
     /// A scrollbar's track and thumb, by axis (0: the bar along the bottom, 1: the bar along the right).
@@ -403,6 +405,48 @@ impl Ui {
     pub fn tab_title(&self, page: WidgetId) -> Option<&str> {
         self.tabs_of(page).ok()?;
         Some(&self.node(page).ok()?.title)
+    }
+
+    /// Give a page a close mark on its tab header (`on`), or take it away (0.34 5a2). Clicking the mark, or
+    /// middle-clicking the header, queues [`UiEventKind::CloseRequested`] for
+    /// the page, which stays until it is removed. A dock's panels keep it as they move between stacks.
+    /// [`UiError::WrongKind`] if the widget is not a child of tabs.
+    ///
+    /// ```
+    /// use brightkiln::ui::{Size, Ui, UiEventKind};
+    /// let mut ui = Ui::new(400, 300);
+    /// let tabs = ui.add_tabs(ui.root()).unwrap();
+    /// ui.set_size(tabs, Size::Fill(1.0), Size::Fill(1.0)).unwrap();
+    /// let page = ui.add_column(tabs).unwrap();
+    /// ui.set_tab_title(page, "picture.png").unwrap();
+    /// ui.set_tab_closable(page, true).unwrap();
+    /// ui.layout();
+    /// let h = ui.tab_rect(page).unwrap();
+    /// ui.pointer_button(2, true, h.x + 4, h.y + h.h / 2); // a middle click on its header
+    /// ui.pointer_button(2, false, h.x + 4, h.y + h.h / 2);
+    /// assert_eq!(ui.poll().map(|e| (e.widget, e.kind)), Some((page, UiEventKind::CloseRequested)));
+    /// assert!(ui.contains(page));
+    /// ```
+    pub fn set_tab_closable(&mut self, page: WidgetId, on: bool) -> Result<(), UiError> {
+        self.tabs_of(page)?;
+        let n = self.node_mut(page)?;
+        if n.closable != on {
+            n.closable = on;
+            self.layout_dirty = true;
+        }
+        Ok(())
+    }
+
+    /// Whether a page has a close mark ([`Ui::set_tab_closable`]; false if the widget is not a child of tabs).
+    pub fn tab_closable(&self, page: WidgetId) -> bool {
+        self.tabs_of(page).is_ok() && self.node(page).is_ok_and(|n| n.closable)
+    }
+
+    /// The rectangle of a closable page's close mark, as of the last layout (`None` for other widgets).
+    pub fn tab_close_rect(&self, page: WidgetId) -> Option<Rect> {
+        let tabs = self.tabs_of(page).ok()?;
+        let n = self.node(tabs).ok()?;
+        n.parts.iter().find(|p| p.kind == PartKind::TabClose(page)).map(|p| p.rect)
     }
 
     /// The tabs a page belongs to.
@@ -763,6 +807,20 @@ impl Ui {
                 let a = st.dir.axis();
                 let grab = [lx, ly][a] - st.slots[bar].1;
                 Some(Drag::Bar { split: h, bar, grab })
+            }
+            (1, Some(WidgetKind::Tabs), Some(PartKind::TabClose(page))) if self.is_enabled(h) => {
+                if self.is_enabled(page) {
+                    self.push_event(super::UiEvent { widget: page, kind: super::UiEventKind::CloseRequested });
+                }
+                return true;
+            }
+            (2, Some(WidgetKind::Tabs), Some(PartKind::Tab(page) | PartKind::TabClose(page)))
+                if self.is_enabled(h) && self.node(page).is_ok_and(|n| n.closable) =>
+            {
+                if self.is_enabled(page) {
+                    self.push_event(super::UiEvent { widget: page, kind: super::UiEventKind::CloseRequested });
+                }
+                return true;
             }
             (1, Some(WidgetKind::Tabs), Some(PartKind::Tab(page))) if self.is_enabled(h) => {
                 self.user_select(h, page);

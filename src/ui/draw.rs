@@ -476,7 +476,30 @@ fn tab_headers(ui: &mut Ui, cmds: &mut Vec<DrawCmd>, id: WidgetId) {
                     push_text(cmds, overflow.then_some(p.rect), cmd);
                 }
             }
+            PartKind::TabClose(page) => {
+                let (hovered, held) = ui.part_state(id, p.kind);
+                let on = enabled && ui.is_enabled(page);
+                let tab = *style.colors(on, selected == Some(page), false);
+                if hovered || held {
+                    let c = style.colors(on, held, true).background;
+                    cmds.push(DrawCmd::Rect { rect: p.rect, color: c });
+                }
+                cross(cmds, p.rect, tab.text, s);
+            }
             _ => {}
+        }
+    }
+}
+
+/// An x across the middle of `r` (inset by a quarter), drawn as runs of small squares, `scale` pixels thick.
+fn cross(cmds: &mut Vec<DrawCmd>, r: Rect, color: Color, scale: f32) {
+    let inset = r.w.min(r.h) / 4;
+    let n = (r.w.min(r.h) - 2 * inset).max(1);
+    let t = (scale.round() as i32).max(1);
+    let (x0, y0) = (r.x + (r.w - n) / 2, r.y + (r.h - n) / 2);
+    for i in 0..n {
+        for (x, y) in [(x0 + i, y0 + i), (x0 + n - 1 - i, y0 + i)] {
+            cmds.push(DrawCmd::Rect { rect: Rect { x: x - t / 2, y: y - t / 2, w: t, h: t }, color });
         }
     }
 }

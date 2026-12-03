@@ -752,6 +752,11 @@ impl FileDialog {
         &self.panel.user
     }
 
+    /// Replaces the bookmarks and recent folders (another dialog's, say, so an app's dialogs share them; 0.34 5a2).
+    pub fn set_user_places(&mut self, ui: &mut Ui, places: UserPlaces) {
+        self.panel.set_user(ui, places);
+    }
+
     /// The formats offered, with the options chosen so far.
     pub fn formats(&self) -> &[SaveFormat] {
         &self.formats

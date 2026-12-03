@@ -644,6 +644,16 @@ pub(super) struct Entry {
     merge: Option<String>,
     recs: Vec<Rec>,
     bytes: u64,
+    /// The history's [`state`](History::state) before and after the step.
+    pub(super) before: u64,
+    pub(super) after: u64,
+}
+
+/// Every history's states are numbered from one counter, so no two histories share a number.
+static STATES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn new_state() -> u64 {
+    STATES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 /// A document with its history of changes (see the [module documentation](super) and the editor guide).
@@ -702,6 +712,11 @@ pub struct History {
     live: Option<Box<Engine>>,
     /// The cancel flag of the newest preview started by [`History::preview`].
     previewing: Option<Arc<AtomicBool>>,
+    /// The number naming the document's state ([`History::state`]), and the one it had when made.
+    pub(super) state: u64,
+    pub(super) start: u64,
+    /// The state when the open step was opened (put back when it is cancelled).
+    open_state: u64,
     /// A finished preview's pixels, while [`History::apply_preview`] applies its filter.
     ready: Option<Box<super::filter::Ready>>,
 }
@@ -712,7 +727,11 @@ impl History {
     /// A history of `doc`, holding no steps yet.
     pub fn new(mut doc: Document, limits: HistoryLimits) -> History {
         doc.cache = Some(super::RenderCache::default());
+        let state = new_state();
         History {
+            state,
+            start: state,
+            open_state: state,
             doc,
             limits,
             tracking: true,
@@ -740,6 +759,32 @@ impl History {
     /// The tools' thread count ([`History::set_threads`]).
     pub fn threads(&self) -> usize {
         self.threads
+    }
+
+    /// A number naming the document's state: each change gives a new one (no other state of any history has it),
+    /// and undo and redo give back the number the state they return to had, so an app keeps the number of the
+    /// state it saved and compares (an unsaved document is one whose state is not the saved one). Steps dropped by
+    /// the limits and [`clear`](History::clear) change nothing here; a live stroke changes it when it ends, and a
+    /// history without steps (C and Python's with their history off) still gives each change a new number.
+    ///
+    /// ```
+    /// use brightkiln::imaging::doc::{Document, History, Layer};
+    /// use brightkiln::imaging::{Depth, PixelFormat, Raster};
+    ///
+    /// let mut h = History::new(Document::new(4, 4, Depth::U8).unwrap(), Default::default());
+    /// let saved = h.state();
+    /// let id = h.push(Layer::pixels("dot", Raster::new(1, 1, PixelFormat::RGBA8).unwrap())).unwrap();
+    /// let changed = h.state();
+    /// assert_ne!(changed, saved);
+    /// h.undo().unwrap();
+    /// assert_eq!(h.state(), saved);
+    /// h.redo().unwrap();
+    /// assert_eq!(h.state(), changed);
+    /// h.edit(id, |l| l.opacity = 1.0).unwrap(); // changes nothing: no new state
+    /// assert_eq!(h.state(), changed);
+    /// ```
+    pub fn state(&self) -> u64 {
+        self.state
     }
 
     /// A document changed through the history's calls but keeping no steps (the C and Python documents with their
@@ -1240,9 +1285,18 @@ impl History {
         let mut e = if again {
             self.undo.pop_back().expect("checked")
         } else {
-            Entry { name: String::new(), merge: key.map(str::to_string), recs: Vec::new(), bytes: 0 }
+            let st = self.state;
+            Entry {
+                name: String::new(),
+                merge: key.map(str::to_string),
+                recs: Vec::new(),
+                bytes: 0,
+                before: st,
+                after: st,
+            }
         };
         e.name = name.to_string();
+        self.open_state = self.state;
         self.open_from = e.recs.len();
         self.open = Some(e);
         self.log_open(name, key);
@@ -1275,6 +1329,8 @@ impl History {
         let mut e = self.open.take().expect("an open step");
         let new = e.recs.split_off(self.open_from);
         let r = self.revert(new);
+        self.state = self.open_state;
+        e.after = self.open_state;
         if !e.recs.is_empty() {
             self.undo.push_back(e);
         }
@@ -1304,6 +1360,7 @@ impl History {
         }
         inv.reverse();
         e.recs = inv;
+        self.state = e.before;
         self.redo.push(e);
         self.account();
         self.log_entry(Entry2::Undo);
@@ -1324,6 +1381,7 @@ impl History {
             }
         }
         e.recs = inv;
+        self.state = e.after;
         self.undo.push_back(e);
         self.account();
         self.log_entry(Entry2::Redo);
@@ -1404,9 +1462,15 @@ impl History {
 
     /// Keeps the records of a change: into the open step, else as a step of its own.
     fn keep(&mut self, name: &str, recs: Vec<Rec>) {
-        if !self.tracking || recs.is_empty() {
+        if recs.is_empty() {
             return;
         }
+        let before = self.state;
+        self.state = new_state();
+        if !self.tracking {
+            return;
+        }
+        let after = self.state;
         if self.open.is_some() {
             if self.stash.is_none() {
                 self.stash = Some(std::mem::take(&mut self.redo));
@@ -1417,6 +1481,7 @@ impl History {
         let from = self.open_from;
         match &mut self.open {
             Some(e) => {
+                e.after = after;
                 for r in recs {
                     let merged = e.recs.len() > from && e.recs.last_mut().is_some_and(|last| last.absorb(&r));
                     if !merged {
@@ -1425,7 +1490,7 @@ impl History {
                 }
             }
             None => {
-                let mut e = Entry { name: name.to_string(), merge: None, recs: Vec::new(), bytes: 0 };
+                let mut e = Entry { name: name.to_string(), merge: None, recs: Vec::new(), bytes: 0, before, after };
                 for r in recs {
                     if !e.recs.last_mut().is_some_and(|last| last.absorb(&r)) {
                         e.recs.push(r);

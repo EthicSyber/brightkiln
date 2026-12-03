@@ -334,6 +334,39 @@ module others will reuse.
   snapping, numbers, ratio and sampling), `tests/ffi_imaging_doc_guides.rs` (C against Rust),
   `python/tests/test_imaging_doc_guides.py` (psd-tools reads resource 1032); `doc_fix::command` makes `SetGuides`.
 
+## The editor app (`editor/`, 0.34 5a2)
+
+- `App` (`editor/mod.rs`) owns the `Ui`, the documents (`Doc`: dock panel, viewport and its registered image, `History`,
+  `View`, `Tools`, path and save format, the export path and format index, the saved `History::state`, flags
+  `dirty` (update the view), `show` (copy its pixels into the image), `fit`), the three `FileDialog`s, the shared
+  `Thumbnailer` and the settings. Viewport images of closed documents are reused (`free_images`: a `Ui` cannot
+  drop an image).
+- Input: the app's calls mirror the `Ui`'s and give what the `Ui` did not take to the tools: a press on a canvas
+  (`Ui::viewport_point`) starts `held` (document, buttons), whose moves and releases go to that document wherever the
+  pointer is; positions are the viewport rectangle's offset divided by the scale (the view's logical pixels). Keys go
+  to the tools when the `Ui` did not take them and the canvas has the focus; releases always (a held Space ends).
+  Nothing reaches a canvas while `Ui::dialogs` is not empty; opening a dialog sends `ModalOpened` first.
+- `frame`: the file dialogs' `update`, every `Ui` event (the open file dialog sees each first; its result ends it),
+  the tools' events, `layout`, then `update_views` (size each shown view to its viewport, fit once, `View::update`
+  when dirty, show while drawing or once current); `draw` does the same waiting for each view.
+- Commands: `menus.rs` makes the app's (bound globally) beside `Tools::install`'s (bound in the `documents`
+  panel's scope) and the menus; Open Recent is ten hidden items with unnamed commands (`recent_index`). Enabling is
+  done only when what it depends on changed (`Menus::last`).
+- Closing (`files.rs`): `Closing { queue, quit }`, `advance` closes clean documents (quitting: closes nothing until
+  the end), asks about the first unsaved one (its own dialog: Save 1, Don't Save 2, Cancel 3), `answered` moves on;
+  Save on a document without a file opens Save As with `save_then_close`, whose cancel or failure ends the closing.
+- Settings (`settings.rs`): `AppSettings` through the batch text's `Obj` (`text_names!` for `NewBackground` and
+  `RulerUnits`); files written beside their names and renamed.
+- `History::state` (`history.rs`): `STATES`, one atomic counter for every history; `Entry` keeps `before` and
+  `after`; `keep` gives each change a new number (untracked histories too), `open_step` remembers `open_state` for
+  `cancel`; `adopt` maps the played history's first state (`start`) to the target's.
+- Closable tabs (`ui/panels.rs`, `layout.rs`, `draw.rs`): `Node::closable`; a closable header is wider by the mark
+  (`close_mark`: the tab's text size, inside its right padding, after `CLOSE_GAP`), whose part `TabClose(page)` comes
+  after `Tab(page)` so `part_at` finds it first; `press_panel` queues `CloseRequested` for it (left) or for a
+  closable header (middle); the mark is drawn as two diagonals of small squares, filled on hover.
+- Tests: `tests/editor_app.rs`, `tests/ui_dock.rs` `closable_panels_ask_to_close`, `tests/imaging_doc_history.rs`
+  `state_*`.
+
 ## Colour management (`imaging/color/`, 0.34 4a1)
 
 - `mod.rs`: `Curve` (`eval` is the documented rule, shared by every path), `Primaries`, `Profile` (an `Arc` of the

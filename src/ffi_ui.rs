@@ -181,6 +181,9 @@ pub const BK_UI_EVENT_THUMBNAIL_WANTED: u32 = 19;
 pub const BK_UI_EVENT_ROW_MOVED: u32 = 20;
 /// Tab was pressed in a text input that completes (`bk_ui_set_tab_completes`): complete its text.
 pub const BK_UI_EVENT_COMPLETE: u32 = 21;
+/// The user asked to close a tab page made closable (its close mark, or a middle click on its header); the widget
+/// is the page: remove it, or keep it (after asking, say).
+pub const BK_UI_EVENT_CLOSE_REQUESTED: u32 = 22;
 
 /// `BkUiDrawCmd.kind`: fill `rect` with `color`.
 pub const BK_UI_DRAW_RECT: u32 = 0;
@@ -775,6 +778,7 @@ fn c_event_kind(k: UiEventKind) -> u32 {
         UiEventKind::ThumbnailWanted { .. } => BK_UI_EVENT_THUMBNAIL_WANTED,
         UiEventKind::RowMoved { .. } => BK_UI_EVENT_ROW_MOVED,
         UiEventKind::Complete => BK_UI_EVENT_COMPLETE,
+        UiEventKind::CloseRequested => BK_UI_EVENT_CLOSE_REQUESTED,
     }
 }
 
@@ -806,6 +810,7 @@ pub(crate) fn rust_event(e: &BkUiEvent) -> Option<crate::ui::UiEvent> {
         BK_UI_EVENT_THUMBNAIL_WANTED => UiEventKind::ThumbnailWanted { key },
         BK_UI_EVENT_ROW_MOVED => UiEventKind::RowMoved { key, index: e.ascending },
         BK_UI_EVENT_COMPLETE => UiEventKind::Complete,
+        BK_UI_EVENT_CLOSE_REQUESTED => UiEventKind::CloseRequested,
         _ => return None,
     };
     Some(crate::ui::UiEvent { widget: WidgetId(e.widget), kind })

@@ -730,6 +730,9 @@ pub enum UiEventKind {
     },
     /// Tab was pressed in a text input that completes ([`Ui::set_tab_completes`]; 0.34 4b2c): complete its text.
     Complete,
+    /// The user asked to close this tab page, made closable with [`Ui::set_tab_closable`] (0.34 5a2): its close
+    /// mark was clicked, or its header middle-clicked. The page stays: remove it, or keep it (after asking, say).
+    CloseRequested,
 }
 
 /// Why a [`Ui`] call failed.
@@ -884,6 +887,7 @@ struct Node {
     enabled: bool,
     weight: f32,    // share of its split, as a pane
     title: String,  // tab title, as a page
+    closable: bool, // a close mark on its tab header, as a page
     fit_scale: f32, // share of the theme's length a slider or text input asks for (inspector editors)
     // Layout results.
     shown: bool,
@@ -908,6 +912,7 @@ impl Node {
             enabled: true,
             weight: 1.0,
             title: String::new(),
+            closable: false,
             fit_scale: 1.0,
             shown: false,
             fit: [0.0; 2],

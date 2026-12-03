@@ -94,6 +94,7 @@ pub mod compress;
 pub mod cursor;
 pub mod data;
 pub mod ecs;
+pub mod editor;
 pub mod fontgen;
 mod image_io;
 pub mod imaging;

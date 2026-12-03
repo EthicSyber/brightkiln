@@ -1210,3 +1210,16 @@ GitHub). None of this applies on the maintainer's Mac.
   edges and would move otherwise; tests turn it on (`general.snap = true`).
 - The build sandbox can restart mid-task (background jobs end): keep check jobs resumable, one target set each.
 - `bk_img_tools_run_command` needs its `ran` pointer (null is refused).
+
+## The editor app (0.34, 5a2)
+
+- The second toolchain (apt `rustc-1.91` with its clippy and rustfmt) was not in this sandbox's apt sources: only
+  the rustup stable (1.97) ran clippy and rustfmt.
+- `pub const` anywhere in the crate goes into the C header (cbindgen scans every module): the app's `MAX_RECENT`
+  is `pub(crate)`. Regenerate the header and read its diff after any new public item.
+- A test that samples the canvas at a fitted small document meets the pixel grid (on from 800%): sample at a
+  pixel's centre through `View::to_screen`, not the viewport's middle.
+- A file dialog's start folder in a test: write `browser.txt` with `BrowserState { folder }` into the app's
+  settings folder (the dialogs start at home otherwise); pass `system_places: Some(vec![])`.
+- `Ui::dock_layout_text` already ends with a line feed (the settings file holds it as written).
+
