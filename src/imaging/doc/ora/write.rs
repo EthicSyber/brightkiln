@@ -189,6 +189,10 @@ pub(super) fn write(doc: &Document, o: &OraOptions) -> Result<OraFile, ImagingEr
         let w = "linear light: not kept (other apps blend the layers on stored values; mergedimage.png is drawn in it)";
         out.warnings.insert(0, ImagingError::new(ErrorKind::Format, w));
     }
+    if !doc.guides().is_empty() {
+        let w = "guides: not kept (OpenRaster has no place for them)";
+        out.warnings.push(ImagingError::new(ErrorKind::Format, w));
+    }
     let depth = doc.depth();
     let kids = out.stack(&layers, depth);
 

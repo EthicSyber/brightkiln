@@ -940,6 +940,28 @@
   through a disk cache (decoded, then from the disk) and the cache's file names, and a save dialog driven by keys
   over an existing file (the replace question answered Yes). The tutorial's "File dialogs" chapter moves to 0.36,
   whose documentation pass ends with a review by CI tests on GitHub (ROADMAP).
+- **Image editor**, piece 5a1: guides, rulers, snapping and numbers, what the app's canvas and options bar need
+  from the library, from Rust, C and Python. Guides belong to the document now (`Document::guides`, `set_guides`,
+  `History::set_guides` as a `"guides"` step; at most 4096, each within 1e9 of the origin): crops and canvas sizes
+  move them with the canvas, image sizes scale them, quarter turns and mirrors map them, each undone exactly; they
+  mark no tile. Every view draws its document's guides (`View::set_guides` and the view settings text's `guides`
+  are gone). `.bkimage` keeps them in a `GUID` chunk (version 4, only when there are guides), PSD in its grid and
+  guides resource (1032, to 1/32 pixel, a warning when one is rounded; psd-tools reads them), OpenRaster leaves
+  them out with a warning; session scripts record them (`"guides"`). `View::ruler_marks` gives a ruler's marks for
+  the view and the document's density (`RulerUnits`: pixels, inches, centimetres, millimetres; majors at 1, 2 or 5
+  times a power of ten at least 64 logical pixels apart with their numbers, minors at least 6; none for a turned
+  view). The tool controller drags guides as steps held open (`"move guide"`, `"add guide"`, `"remove guide"`) and
+  out of a ruler (`Tools::guide_from_ruler`), snaps (`GeneralOptions::snap`, off by default, `snap_to_guides`,
+  `snap_to_canvas`, `snap_distance`: marquees, crop boxes, a free transform's box, moved layers and selections,
+  guides to the canvas's edges and centre), gives and takes a free transform's box in numbers
+  (`TransformNumbers`), sets a crop box by numbers (`set_crop_box`), keeps a crop ratio (`CropOptions::ratio`,
+  `crop.ratio = 3:2`), and samples a colour once for the app (`sample_once`, `ToolEvent::Sampled`). C:
+  `bk_img_doc_guides`, `bk_img_doc_set_guides`, `bk_img_view_ruler_marks` (`BkImgRulerMark`,
+  `BK_IMG_RULER_*`), `bk_img_tools_guide_from_ruler`, `_transform_numbers`, `_set_transform_numbers`
+  (`BkImgTransformNumbers`), `_set_crop_box`, `_sample_once`, `_sampling`, `BK_IMG_TOOL_EVENT_SAMPLED`. Python:
+  `Document.guides`, `View.ruler_marks` (`RulerMark`, `RULER_UNITS`), and the same on `Tools`
+  (`TransformNumbers`). `docs/editor.md` gains "Guides, rulers and snapping"; editor_lab gains a `guides` section
+  in all three languages.
 
 ## 0.33.0 (2026-11-25)
 

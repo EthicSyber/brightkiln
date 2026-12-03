@@ -15,6 +15,7 @@ layers**: text of one font, size and colour in several lines, drawn from the fon
 and **filters**: the imaging guide's filters and adjustments applied to a layer inside the selection, with
 **previews** computed on a thread of their own while the settings change; and the **canvas view**: a document
 shown zoomed and panned on a screen, drawn in the background and shown headless, in a UI viewport or on the GPU;
+and **guides**: lines kept in the document, with the rulers' marks and snapping, and an options bar's numbers;
 and the **image browser**: folders listed, sorted and watched, thumbnails made on worker threads and cached, and
 the open and save dialogs. It builds on the [imaging guide](imaging.md): a layer's pixels are a `Raster`, layers
 blend by [compositing](imaging.md#operations)'s blend modes, and adjustment layers apply its colour adjustment steps.
@@ -37,7 +38,9 @@ preview) and applies it, playing that session back too; and it shows the documen
 headless at five zooms, on a high-DPI screen, with the selection's ants, grids, bounds and guides, and again after a
 change, which redraws only the chunks over it; and it lists a folder of pictures by name, size and dimensions,
 makes their thumbnails through a disk cache twice (decoded, then from the disk) and saves over a file through a
-save dialog driven by keys. The three write the same files byte for byte. Every example below is run by the test suite.
+save dialog driven by keys; and it keeps guides in a document and its files, lists a view's ruler marks, drags a
+guide out of a ruler, snaps a layer to it, sets a free transform and a crop box by numbers and samples a colour.
+The three write the same files byte for byte. Every example below is run by the test suite.
 
 ## The shape of it
 
@@ -71,7 +74,9 @@ save dialog driven by keys. The three write the same files byte for byte. Every 
 | a shape | `Shape` (`ShapeKind`, `LineStyle`), `Command::Shape` | `bk_img_doc_shape` | `draw_rect`, `draw_ellipse`, `draw_polygon`, `draw_line` |
 | a filter | `Filter`, `Command::Filter`, `History::filter` | `bk_img_doc_filter` | `filter` |
 | a preview | `FilterPreview` (`History::preview`, `apply_preview`) | `BkImgPreview *` (`bk_img_doc_preview`, `bk_img_preview_*`, `bk_img_doc_apply_preview`) | `FilterPreview` (`preview`, `apply_preview`) |
-| a canvas view | `View` (`ViewSettings`, `Grid`, `Guide`, `Outline`, `ViewState`) | `BkImgView *` (`bk_img_view_*`; settings as JSON text) | `View` (`settings` a dict) |
+| a canvas view | `View` (`ViewSettings`, `Grid`, `Outline`, `ViewState`) | `BkImgView *` (`bk_img_view_*`; settings as JSON text) | `View` (`settings` a dict) |
+| guides | `Document::guides`, `set_guides` (`Guide`), `History::set_guides` | `bk_img_doc_guides`, `_set_guides` (JSON text) | `Document.guides` |
+| the rulers | `View::ruler_marks` (`RulerUnits`, `RulerMark`) | `bk_img_view_ruler_marks` (`BkImgRulerMark`) | `View.ruler_marks` (`RulerMark`) |
 | tiles kept for drawing | `RenderCache` (`History::render_cache`, `Renderer::with_cache`) | `BkImgCache *` (`bk_img_doc_cache`, `bk_img_cache_*`) | `RenderCache` (`Document.render_cache`) |
 | the tile pyramid | `Renderer::level_count`, `level_size`, `render_level` | `bk_img_doc_level_count`, `_level_size`, `bk_img_renderer_render_level` | `level_count`, `level_size`, `Renderer.render_level` |
 | the canvas's geometry | `crop`, `canvas_size`, `image_size` (`Resampling`), `orient`, `rotate` | `bk_img_doc_crop`, `_canvas_size`, `_image_size`, `_orient`, `_rotate` | `crop`, `canvas_size`, `image_size`, `orient`, `rotate` |
@@ -1612,7 +1617,7 @@ tools' tiles and the view's are the same tiles.
 `ViewSettings` holds what is drawn besides the canvas: the checkerboard under transparency, the background and an
 edge line around the canvas, the pixel grid (from 800% by default), a user `Grid` of major and minor lines, the
 selection's `Outline` (marching ants by default, moved along with `set_ants_phase`, or one colour), a layer's
-bounds; `set_guides` adds horizontal and vertical `Guide`s. `draw(&mut surface)` puts the pixels in a `Surface`,
+bounds; and the document's guides ([below](#guides-rulers-and-snapping)) are drawn too. `draw(&mut surface)` puts the pixels in a `Surface`,
 `show(&mut ui, image)` into a UI image (a viewport's: see the [UI guide](tutorial.md#a-document-in-a-viewport)),
 and, with the `gpu` feature, `draw_gpu(&mut canvas, x, y)` onto a GPU canvas, each chunk a texture uploaded once:
 the same pixels everywhere.
@@ -1649,7 +1654,7 @@ s.grid = Some(Grid::new(16.0, 4));
 s.bounds = Some(id);
 s.outline = Outline::Static([255, 128, 0]);
 view.set_settings(s).unwrap();
-view.set_guides(vec![Guide::Vertical(300.0)]).unwrap();
+h.set_guides(vec![Guide::Vertical(300.0)]).unwrap(); // guides are the document's
 
 // an editor's loop: update after a change, show what is in while it draws
 h.edit(id, |l| l.opacity = 0.5).unwrap();
@@ -1689,8 +1694,8 @@ with imaging.View(400, 300, scale=2) as view:
     assert view.pixel_at(200, 100) == (300, 75)
     view.set_zoom(4, anchor=(50, 50))
     view.pan_by(-20, 0)
-    view.configure(grid={"spacing": 16, "subdivisions": 4}, bounds=layer, outline={"static": [255, 128, 0]},
-                   guides=[{"vertical": 300}])
+    view.configure(grid={"spacing": 16, "subdivisions": 4}, bounds=layer, outline={"static": [255, 128, 0]})
+    doc.guides = [{"vertical": 300}]     # guides are the document's
     layer.opacity = 0.5
     view.update(doc)                     # returns at once
     while view.wait(timeout=0.005) == "working":
@@ -1702,8 +1707,8 @@ half = imaging.Renderer(doc.render_cache).render_level(doc, 1)
 assert half.size == (300, 150)
 ```
 
-In C a view is a `BkImgView` handle and a cache a `BkImgCache` handle; settings and guides are JSON text, as the
-Python dict writes them, and a wait lets go of the view while it waits, so another thread can cancel it:
+In C a view is a `BkImgView` handle and a cache a `BkImgCache` handle; settings are JSON text, as the Python dict
+writes them, and a wait lets go of the view while it waits, so another thread can cancel it:
 
 ```c
 #include <stdint.h>
@@ -1740,8 +1745,10 @@ int main(void) {
     ok = ok && px[0] == 255 && px[1] == 0 && px[2] == 0 && px[3] == 255; /* the red half */
     const double anchor[2] = {50, 50};
     bk_img_view_set_zoom(view, 4, anchor);
-    const char *s = "{\"grid\": {\"spacing\": 16, \"subdivisions\": 4}, \"guides\": [{\"vertical\": 300}]}";
+    const char *s = "{\"grid\": {\"spacing\": 16, \"subdivisions\": 4}}";
     ok = ok && bk_img_view_set_settings(view, s, strlen(s)) == BK_OK;
+    const char *g = "[{\"vertical\": 300}]"; /* guides are the document's */
+    ok = ok && bk_img_doc_set_guides(doc, g, strlen(g)) == BK_OK;
     ok = ok && bk_img_view_update(view, doc) == BK_OK; /* returns at once */
     uint32_t state = BK_IMG_VIEW_WORKING;
     while (state == BK_IMG_VIEW_WORKING && bk_img_view_wait(view, 5, &state) == BK_OK) {
@@ -1963,6 +1970,201 @@ int main(void) {
     bk_img_tools_free(tools);
     bk_img_view_free(view);
     bk_img_raster_free(paper);
+    bk_img_doc_free(doc);
+    return ok ? 0 : 1;
+}
+```
+
+## Guides, rulers and snapping
+
+**Guides** are lines across the canvas at a position, vertical or horizontal, kept in the document
+(`Document::guides`, `set_guides`; in a history `History::set_guides`, a step named `"guides"`). They change no
+pixel and mark no tile. Crops and canvas sizes move them with the canvas, image sizes scale them, and quarter turns
+and mirrors map them (a vertical guide becomes horizontal when the size swaps); a turn by any other angle leaves
+them where they are. Each of these is undone with the guides put back exactly. A document holds at most 4096 guides,
+each within 1e9 pixels of the canvas's origin. `.bkimage` files keep them (version 4, a `GUID` chunk), PSD files
+too (to 1/32 pixel, image resource 1032, with a warning when that rounds one), OpenRaster files do not (a warning).
+Every view of the document draws them: `View::update` takes them with the rest.
+
+A view's **rulers** run along its top edge (canvas x) and left edge (canvas y). `View::ruler_marks(doc, vertical,
+units)` gives their marks for the view as it is: where each falls on the screen (`at`, logical pixels from the
+view's edge), the length it stands for (`value`), and for major marks their number (`label`). Major marks are
+1, 2 or 5 times a power of ten apart, the smallest such step at least 64 logical pixels long; minor marks divide
+each step into 10, 5, 4 or 2 while they stay 6 apart. `RulerUnits` are pixels (whole pixels only), inches,
+centimetres and millimetres, from the document's density, or 72 pixels per inch without one. A turned view's
+rulers have no marks (its canvas axes do not run along its edges). The view gives the marks; the app draws them,
+with its own text.
+
+The tool controller drags guides: the move tool drags one from where it is, and `Tools::guide_from_ruler` starts a
+new one where a ruler was pressed (the app calls it from its ruler's press, then sends the moves and the release
+as usual). A guide moves on whole pixels, live, in a step held open (`"move guide"`, `"add guide"`); dropped
+outside the view it goes (`"remove guide"`), and a new one released outside is not made. With
+`GeneralOptions::snap` on (off by default; the editor app turns it on), what is dragged snaps when it comes within
+`snap_distance` logical pixels (6 by default) of a guide (`snap_to_guides`) or of the canvas's edges and centre
+(`snap_to_canvas`): a marquee's corners, a crop box's corners, edges and middle, a free transform's box when it
+moves (its bounds) and its handles when it is upright, a moved layer's edges and middle, a guide (to the canvas
+only). A move held to an axis by Shift does not snap.
+
+An options bar's fields go through numbers: `Tools::transform_numbers` gives an open free transform's box as its
+centre, width, height (negative when mirrored) and angle (`TransformNumbers`), and `set_transform_numbers` sets
+it to that rectangle; `set_crop_box` opens or replaces a crop box of a size and turn. `CropOptions::ratio` holds a
+width to height ratio that new crop boxes and their handles keep (`crop.ratio = 3:2` in the options text).
+`Tools::sample_once` makes the next press sample a colour for the app (`ToolEvent::Sampled`) without changing
+the tools' colours: a colour panel's eyedropper button.
+
+```rust
+use brightkiln::actions::Mods;
+use brightkiln::imaging::doc::tools::{Input, Tool, ToolEvent, ToolSettings, Tools, TransformNumbers};
+use brightkiln::imaging::doc::{Document, Guide, History, Layer, Parts, RulerUnits, View};
+use brightkiln::imaging::{Depth, PixelFormat, Raster};
+use brightkiln::Rect;
+
+let mut doc = Document::new(120, 90, Depth::U8).unwrap();
+let card = Raster::from_bytes(40, 30, PixelFormat::RGBA8, &[255, 51, 26, 255].repeat(1200)).unwrap();
+let card = doc.push(Layer::pixels_at("card", card, 20, 20)).unwrap();
+let mut h = History::new(doc, Default::default());
+h.set_guides(vec![Guide::Vertical(30.0), Guide::Horizontal(10.5)]).unwrap();
+h.crop(Rect { x: 10, y: 5, w: 100, h: 80 }, false).unwrap(); // the guides move with the canvas
+assert_eq!(h.document().guides(), &[Guide::Vertical(20.0), Guide::Horizontal(5.5)]);
+h.undo().unwrap();
+
+// the rulers of a view at 200%, the canvas's corner 30 logical pixels in
+let mut view = View::new(480, 360, 1.0).unwrap();
+view.update(h.document());
+view.set_zoom(2.0, None).unwrap();
+view.set_origin(30, 30);
+let top = view.ruler_marks(h.document(), false, RulerUnits::Pixels);
+let numbers: Vec<_> = top.iter().filter(|m| m.major).map(|m| (m.at, m.label.clone().unwrap())).collect();
+assert_eq!(&numbers[..3], [(30.0, "0".to_string()), (130.0, "50".into()), (230.0, "100".into())]);
+
+// a guide out of the left ruler, let go near the canvas's centre: it snaps there
+let mut tools = Tools::new();
+tools.set_settings(ToolSettings::from_text("brightkiln tools 1\ngeneral.snap = true\n").unwrap()).unwrap();
+let n = Mods::NONE;
+tools.guide_from_ruler(&mut h, &mut view, 0, true, (10.0, 100.0)).unwrap();
+let p = view.to_screen(61.5, 35.0);
+tools.event(&mut h, &mut view, &Input::drag(p.0, p.1, 0.1, true, n)).unwrap();
+tools.event(&mut h, &mut view, &Input::release(p.0, p.1, 0.2, n)).unwrap();
+assert_eq!(h.document().guides()[2], Guide::Vertical(60.0));
+assert!(std::iter::from_fn(|| tools.poll()).any(|e| e == ToolEvent::StepMade("add guide".into())));
+
+// a free transform set by numbers: a quarter turn
+tools.set_layer(Some(card));
+tools.run_command(&mut h, &mut view, "edit.free_transform").unwrap();
+let box0 = tools.transform_numbers().unwrap();
+assert_eq!((box0.x, box0.y, box0.width, box0.height), (40.0, 35.0, 40.0, 30.0));
+tools.set_transform_numbers(&mut h, &mut view, TransformNumbers::new(40.0, 35.0, 40.0, 30.0, 90.0)).unwrap();
+tools.finish(&mut h, &mut view);
+let b = h.document().content_bounds(card, Parts::Both).unwrap().unwrap();
+assert_eq!((b.x, b.y, b.w, b.h), (25, 15, 30, 40));
+
+// a colour sampled for the app: the next press
+tools.set_tool(Tool::Brush);
+tools.sample_once(&mut h, &mut view);
+let p = view.to_screen(30.5, 30.5);
+tools.event(&mut h, &mut view, &Input::press(p.0, p.1, 1.0, n)).unwrap();
+let sampled = std::iter::from_fn(|| tools.poll()).find_map(|e| match e {
+    ToolEvent::Sampled(c) => Some(c),
+    _ => None,
+});
+assert_eq!(sampled, Some([255, 51, 26, 255]));
+```
+
+From Python, `Document.guides` is a list of `{"vertical": x}` and `{"horizontal": y}` dicts (set it to such a list,
+or to `("vertical", x)` pairs), `View.ruler_marks(doc, vertical=False, units="pixels")` gives `RulerMark` tuples,
+and `Tools` has `guide_from_ruler`, `transform_numbers` (a `TransformNumbers` tuple), `set_transform_numbers`,
+`set_crop_box`, `sample_once` and `sampling`:
+
+```python
+from brightkiln import imaging
+
+doc = imaging.Document.new(120, 90)
+card = doc.add_pixels(imaging.Raster.from_bytes(40, 30, imaging.RGBA8, bytes((255, 51, 26, 255)) * 1200),
+                      name="card", x=20, y=20)
+doc.history_on()
+doc.guides = [{"vertical": 30}, ("horizontal", 10.5)]
+doc.crop(10, 5, 100, 80)
+assert doc.guides == [{"vertical": 20.0}, {"horizontal": 5.5}]
+doc.undo()
+with imaging.View(480, 360) as view:
+    view.update(doc)
+    view.set_zoom(2)
+    view.origin = (30, 30)
+    numbers = [(m.at, m.label) for m in view.ruler_marks(doc) if m.major]
+    assert numbers[:3] == [(30.0, "0"), (130.0, "50"), (230.0, "100")]
+    with imaging.Tools() as tools:
+        tools.options = "brightkiln tools 1\ngeneral.snap = true\n"
+        tools.guide_from_ruler(doc, view, True, (10, 100))
+        x, y = view.to_screen(61.5, 35)
+        tools.move(doc, view, (x, y, 0.1))
+        tools.release(doc, view, x, y, 0.2)
+        assert doc.guides[2] == {"vertical": 60.0}
+        tools.layer = card
+        tools.run_command(doc, view, "edit.free_transform")
+        assert tools.transform_numbers[:4] == (40.0, 35.0, 40.0, 30.0)
+        tools.set_transform_numbers(doc, view, 40, 35, 40, 30, angle=90)
+        tools.finish(doc, view)
+        tools.sample_once(doc, view)
+        x, y = view.to_screen(30.5, 30.5)
+        tools.press(doc, view, x, y, 1.0)
+        assert [e.color for e in tools.events() if e.kind == "sampled"] == [(255, 51, 26, 255)]
+```
+
+In C the guides are JSON text, as Python's list writes them (`bk_img_doc_guides` gives a buffer to free,
+`bk_img_doc_set_guides` takes one); `bk_img_view_ruler_marks` fills `BkImgRulerMark`s (`BK_IMG_RULER_*` units, the
+label a NUL-terminated string); `bk_img_tools_guide_from_ruler`, `_transform_numbers` and
+`_set_transform_numbers` (`BkImgTransformNumbers`), `_set_crop_box` (five doubles, as `_crop_box` gives them),
+`_sample_once` and `_sampling` (a `BK_IMG_TOOL_EVENT_SAMPLED` event) are the tools' calls:
+
+```c
+#include <stdint.h>
+#include <string.h>
+#include "brightkiln.h"
+
+int main(void) {
+    BkImgDoc *doc = NULL;
+    bk_img_doc_new(120, 90, BK_IMG_DEPTH_U8, &doc);
+    BkImgHistoryLimits limits = {1 << 30, 100};
+    bk_img_doc_history_on(doc, &limits);
+    const char *g = "[{\"vertical\": 30}, {\"horizontal\": 10.5}]";
+    int ok = bk_img_doc_set_guides(doc, g, strlen(g)) == BK_OK;
+    ok = ok && bk_img_doc_crop(doc, 10, 5, 100, 80, 0) == BK_OK; /* the guides move with the canvas */
+    uint8_t *text = NULL;
+    size_t len = 0;
+    ok = ok && bk_img_doc_guides(doc, &text, &len) == BK_OK;
+    const char *want = "[{\"vertical\": 20.0}, {\"horizontal\": 5.5}]";
+    ok = ok && len == strlen(want) && memcmp(text, want, len) == 0;
+    bk_buffer_free(text, len);
+    ok = ok && bk_img_doc_undo(doc) == 1;
+    BkImgView *view = NULL;
+    bk_img_view_new(480, 360, 1.0, &view);
+    bk_img_view_update(view, doc);
+    bk_img_view_set_zoom(view, 2.0, NULL);
+    bk_img_view_set_origin(view, 30, 30);
+    BkImgRulerMark marks[64];
+    size_t n = 0;
+    ok = ok && bk_img_view_ruler_marks(view, doc, 0, BK_IMG_RULER_PIXELS, marks, 64, &n) == BK_OK && n > 0;
+    int majors = 0;
+    for (size_t k = 0; k < n && k < 64; k++) {
+        if (marks[k].major && strcmp(marks[k].label, "50") == 0) {
+            ok = ok && marks[k].at == 130.0;
+            majors++;
+        }
+    }
+    ok = ok && majors == 1;
+    BkImgTools *tools = NULL;
+    bk_img_tools_new(&tools);
+    bk_img_tools_set_tool(tools, doc, view, BK_IMG_TOOL_CROP);
+    const double crop[5] = {50, 40, 60, 40, 0};
+    ok = ok && bk_img_tools_set_crop_box(tools, doc, view, crop) == BK_OK;
+    double got[5] = {0};
+    ok = ok && bk_img_tools_crop_box(tools, got) == 1 && got[2] == 60 && got[3] == 40;
+    bk_img_tools_finish(tools, doc, view);
+    uint32_t w = 0, h = 0;
+    bk_img_doc_info(doc, &w, &h, NULL);
+    ok = ok && w == 60 && h == 40;
+    bk_img_tools_free(tools);
+    bk_img_view_free(view);
     bk_img_doc_free(doc);
     return ok ? 0 : 1;
 }
@@ -2220,7 +2422,8 @@ divide). What it cannot hold is **baked into pixels** with a warning, so the fil
 | a hidden layer caught in one of these | kept, hidden, just above the layer baked |
 | a hidden adjustment layer, a disabled mask, clipping that changes nothing | left out |
 
-There are no private attributes: `.bkimage` is the format that keeps everything. Reading, an `auto` stack's
+There are no private attributes: `.bkimage` is the format that keeps everything (guides are left out, with a
+warning). Reading, an `auto` stack's
 opacity is multiplied into its layers (the group then passes through at opacity 1, which is how OpenRaster draws
 it); `svg:plus` reads as Add with a warning (partly transparent pixels may differ); the Porter-Duff operations
 (`svg:dst-in`, `svg:dst-out`, `svg:src-atop`, `svg:dst-atop`) and unknown ones read as normal with a warning.
@@ -2311,10 +2514,12 @@ on colour images are kept with a warning: Photoshop draws them by its own formul
 points, equal bands, its own luma weights), so the document can differ a little from what Photoshop shows.
 Saved selections (alpha and spot channels) are not kept. The metadata comes from the image resources: the ICC
 profile, the resolution (pixels per inch), EXIF (kept as stored; its orientation is not applied, as Photoshop
-stores pixels as they are shown) and XMP; IPTC data is left out with a warning.
+stores pixels as they are shown) and XMP; IPTC data is left out with a warning. The guides come from the grid and
+guides resource (1032, positions in 1/32 pixel) and go back into it (a guide off that grid is rounded to it, with a
+warning).
 
 Blocks that change nothing drawn and have no place in a document (layer ids, sheet colours, the layer's
-selection and timeline settings, guides, slices, print settings, ...) are skipped without a warning. `strict`
+selection and timeline settings, slices, print settings, ...) are skipped without a warning. `strict`
 makes damage an error (lengths, padding, run-length rows, data after the end), while what is not kept stays a
 warning; `allow_partial` gives a file cut short or a damaged channel with the samples it holds (the rest 0),
 with a warning. `max_layers` counts every record (the ends of groups too) and `max_document_bytes` the pixels and
@@ -2422,18 +2627,19 @@ A `.bkimage` file is an 8-byte signature, `89 42 4B 49 0D 0A 1A 0A`, then chunks
 
 | Chunk | Body |
 |---|---|
-| `HEAD` | first: format version (`u16`: 1, 2 when the document holds a text layer, 3 when it is drawn in linear light), 2 zero bytes, width and height (`u32`), depth (8 or 16), 3 zero bytes |
+| `HEAD` | first: format version (`u16`: 1, 2 when the document holds a text layer, 3 when it is drawn in linear light, 4 when it has guides), 2 zero bytes, width and height (`u32`), depth (8 or 16), 3 zero bytes |
 | `MANI` | the manifest: JSON, laid out one value per line, with `format` (`"brightkiln_image"`), `version`, the size and depth, `next_id`, `linear_light` (`true`, only in version 3), `meta` (every metadata field, its byte strings as blob numbers), `rasters` (each raster's `[width, height]`) and `layers` (the tree: each layer's `id`, `name`, `visible`, `locked`, `opacity`, `blend`, `clip`, optional `mask` and one of `pixels`, `group`, `adjustment` (the step in the pipeline text form) or `text` (its `text`, its `font`: `{"builtin": "bk_sans"}` or `{"blob": n, "face": f}`, and the settings that are not their defaults: `size`, `color`, `line_spacing`, `align`, `placement` as six numbers, `antialias`)) |
 | `PREV` | optional: the flattened document as an 8-bit RGBA PNG, kept right after the manifest so browsers read nothing more |
 | `BLOB` | a byte string (ICC profile, EXIF, kept PNG chunks and JPEG segments, a text layer's font file, each font once): its number (`u32`), then the bytes |
 | `TILE` | one 256-pixel tile of one raster: the raster's number and the tile's (`u32`, row by row), the scheme (1), 3 zero bytes, then the tile's rows, each after a PNG filter byte, compressed with raw DEFLATE; samples are little-endian; tiles all zero are left out |
 | `SELN` | optional, only when the document has a selection (even an empty one): for each of its tiles that is not all zero, the tile's number and its length (`u32`), then the tile as a `TILE` holds it from the scheme byte on; a reader that does not know it skips it with a warning |
+| `GUID` | only when the document has guides (version 4): their count (`u32`), then for each its direction (`u8`: 0 vertical, 1 horizontal) and position (`f64`) |
 | `END ` | last, empty |
 
 Rasters are numbered as the manifest meets them, depth first: a pixel layer's pixels (RGBA at the document's
 depth), then its mask (grey); a text layer's pixels are not stored (they are drawn again on reading). A file is
 version 1, as every brightkiln of 0.34 before text layers reads it, unless it holds a text layer (version 2) or is
-drawn in linear light (version 3). A reader refuses a newer version, a required chunk it does not know, or a manifest
+drawn in linear light (version 3) or has guides (version 4). A reader refuses a newer version, a required chunk it does not know, or a manifest
 with keys it does not know, saying the file was made by a newer brightkiln; it skips optional chunks it does not
 know with a warning. A file whose manifest is wrong gives an error with the line, column and key.
 

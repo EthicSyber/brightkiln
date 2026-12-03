@@ -446,23 +446,23 @@ pub unsafe extern "C" fn bk_img_view_pixel_at(
     })
 }
 
-/// The view's settings and guides as JSON text (keys at their defaults left out; `{}` for the defaults), in a
+/// The view's settings as JSON text (keys at their defaults left out; `{}` for the defaults), in a
 /// buffer to free with `bk_buffer_free`.
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_view_settings(view: *const BkImgView, data: *mut *mut u8, len: *mut usize) -> i32 {
     with_view(view, |v| {
-        let t = ViewText { settings: v.settings().clone(), guides: v.guides().to_vec() };
+        let t = ViewText { settings: v.settings().clone() };
         let s = view_to_text(&t).map_err(terr)?;
         bytes_out(s.into_bytes(), data, len)
     })
 }
 
-/// Sets the view's settings and guides from JSON text (`len` bytes; null or empty: the defaults): `checker_size`
+/// Sets the view's settings from JSON text (`len` bytes; null or empty: the defaults): `checker_size`
 /// (logical pixels, 1 to 256), `checker_light`, `checker_dark`, `background` (`[r, g, b]`), `edge` (`[r, g, b]` or
 /// `null`), `pixel_grid` (the zoom it shows from, or `null`), `pixel_grid_color` (`[r, g, b, a]`), `grid` (`null` or
 /// `{"spacing", "subdivisions", "color"}`), `outline` (`"ants"`, `"none"` or `{"static": [r, g, b]}`), `bounds` (a
-/// layer id or `null`), `bounds_color`, `guide_color` and `guides` (`[{"vertical": x}, {"horizontal": y}]`, canvas
-/// pixels). Keys left out take their defaults. Nothing changes on an error.
+/// layer id or `null`), `bounds_color` and `guide_color`. Keys left out take their defaults. Nothing changes on an
+/// error. The guides a view draws are the document's (`bk_img_doc_set_guides`).
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_view_set_settings(view: *mut BkImgView, text: *const c_char, len: usize) -> i32 {
     irun(|| {
@@ -472,12 +472,7 @@ pub unsafe extern "C" fn bk_img_view_set_settings(view: *mut BkImgView, text: *c
         };
         let s = find(&VIEWS, view as usize, "view")?;
         let mut v = lock(&s);
-        let old = v.settings().clone();
         v.set_settings(t.settings).map_err(ierr)?;
-        if let Err(e) = v.set_guides(t.guides) {
-            let _ = v.set_settings(old);
-            return Err(ierr(e));
-        }
         Ok(BK_OK)
     })
 }

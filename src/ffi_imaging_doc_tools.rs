@@ -14,7 +14,7 @@ use crate::ffi_imaging::{bad, free_keep, ierr, irun, opt_text};
 use crate::ffi_imaging_doc::{BkImgDoc, DOCS};
 use crate::ffi_imaging_doc_view::{BkImgView, VIEWS};
 use crate::imaging::doc::tools::{
-    Button, Device, Input, Sample, Status, Tool, ToolCursor, ToolEvent, ToolSettings, Tools,
+    Button, Device, Input, Sample, Status, Tool, ToolCursor, ToolEvent, ToolSettings, Tools, TransformNumbers,
 };
 use crate::imaging::doc::{History, LayerId, View};
 use crate::ui::Platform;
@@ -98,7 +98,7 @@ pub const BK_IMG_TOOL_EVENT_TOOL_CHANGED: u32 = 3;
 pub const BK_IMG_TOOL_EVENT_CURSOR_CHANGED: u32 = 4;
 /// The current layer changed (`layer`).
 pub const BK_IMG_TOOL_EVENT_LAYER_CHOSEN: u32 = 5;
-/// The view's guides changed.
+/// The document's guides changed (one was dragged, added or removed).
 pub const BK_IMG_TOOL_EVENT_GUIDES_CHANGED: u32 = 6;
 /// The view's zoom, origin, rotation or flip changed.
 pub const BK_IMG_TOOL_EVENT_VIEW_CHANGED: u32 = 7;
@@ -113,6 +113,9 @@ pub const BK_IMG_TOOL_EVENT_COLORS_CHANGED: u32 = 11;
 /// The text tool wants text (`bk_img_tools_set_text`): for text layer `layer` (its text now in `text`), or a new
 /// one at canvas point (`x`, `y`) when `layer` is 0.
 pub const BK_IMG_TOOL_EVENT_TEXT_WANTED: u32 = 12;
+/// The press `bk_img_tools_sample_once` asked for sampled `color` (codes at the document's depth); the colours are
+/// unchanged.
+pub const BK_IMG_TOOL_EVENT_SAMPLED: u32 = 13;
 
 /// `bk_img_tools_cursor`: the usual arrow.
 pub const BK_IMG_TOOL_CURSOR_ARROW: u32 = 0;
@@ -498,6 +501,7 @@ fn event_of(e: ToolEvent, text: &mut Vec<u8>) -> BkImgToolEvent {
             (o.kind, o.color, o.background) = (BK_IMG_TOOL_EVENT_COLOR_PICKED, color, yes(background));
         }
         ToolEvent::ColorsChanged => o.kind = BK_IMG_TOOL_EVENT_COLORS_CHANGED,
+        ToolEvent::Sampled(color) => (o.kind, o.color) = (BK_IMG_TOOL_EVENT_SAMPLED, color),
         ToolEvent::TextWanted { layer, at, text: t } => {
             o.kind = BK_IMG_TOOL_EVENT_TEXT_WANTED;
             o.layer = layer.map_or(0, LayerId::get);
@@ -885,4 +889,131 @@ pub unsafe extern "C" fn bk_img_tools_crop_box(tools: *const BkImgTools, crop: *
         unsafe { std::slice::from_raw_parts_mut(crop, 5) }.copy_from_slice(&[c.0, c.1, w as f64, h as f64, a]);
         Ok(1)
     })
+}
+
+/// A free transform's box in numbers (`bk_img_tools_transform_numbers`; 0.34 5a1).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct BkImgTransformNumbers {
+    /// The box's centre on the canvas (the average of its corners), x.
+    pub x: f64,
+    /// ... y.
+    pub y: f64,
+    /// The length of its top edge, canvas pixels.
+    pub width: f64,
+    /// The length of its left edge; negative when the box is mirrored.
+    pub height: f64,
+    /// The top edge's turn, degrees clockwise, above -180 up to 180.
+    pub angle: f64,
+    /// 1 when the box is a rectangle (scaled, turned, mirrored), 0 once skewed or distorted (ignored when set).
+    pub rectangle: u8,
+}
+
+/// A free transform under way: 1 with its box in numbers in `*numbers`, or 0 when there is none.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_tools_transform_numbers(
+    tools: *const BkImgTools,
+    numbers: *mut BkImgTransformNumbers,
+) -> i32 {
+    with_tools(tools, |t| {
+        let Some(n) = t.tools.transform_numbers() else { return Ok(0) };
+        *out(numbers, "the numbers")? = BkImgTransformNumbers {
+            x: n.x,
+            y: n.y,
+            width: n.width,
+            height: n.height,
+            angle: n.angle,
+            rectangle: n.rectangle as u8,
+        };
+        Ok(1)
+    })
+}
+
+/// Sets an open free transform's box from numbers: a rectangle centred at (`x`, `y`), `width` along its top edge
+/// turned `angle` degrees clockwise, `height` down its side (negative: mirrored). Fails, changing nothing, when no
+/// free transform is open, for numbers that are not finite, a centre past 1e9, or a width or height size under 0.01
+/// or past 1e7.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_tools_set_transform_numbers(
+    tools: *mut BkImgTools,
+    doc: *mut BkImgDoc,
+    view: *mut BkImgView,
+    numbers: *const BkImgTransformNumbers,
+) -> i32 {
+    // SAFETY: the caller promises a non-null pointer is valid for reads.
+    let n = unsafe { numbers.as_ref() }.copied();
+    with_all(tools, doc, view, |t, h, v| {
+        let n = n.ok_or_else(|| fail(BK_ERR_NULL, "the numbers are null"))?;
+        let tn = TransformNumbers::new(n.x, n.y, n.width, n.height, n.angle);
+        t.set_transform_numbers(h, v, tn).map_err(ierr)?;
+        Ok(BK_OK)
+    })
+}
+
+/// Opens or replaces a crop box from five doubles in `crop` (as `bk_img_tools_crop_box` gives them): centre x, y,
+/// width, height (rounded to whole pixels, at least 1) and turn in degrees. The crop tool must be in use or a crop
+/// box open. Fails, changing nothing, otherwise or for numbers out of range (a centre past 1e9, a side past 1e7).
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_tools_set_crop_box(
+    tools: *mut BkImgTools,
+    doc: *mut BkImgDoc,
+    view: *mut BkImgView,
+    crop: *const f64,
+) -> i32 {
+    let c = if crop.is_null() {
+        None
+    } else {
+        // SAFETY: the caller promises five readable doubles at a non-null pointer.
+        let s = unsafe { std::slice::from_raw_parts(crop, 5) };
+        Some([s[0], s[1], s[2], s[3], s[4]])
+    };
+    with_all(tools, doc, view, |t, h, v| {
+        let c = c.ok_or_else(|| fail(BK_ERR_NULL, "the box is null"))?;
+        t.set_crop_box(h, v, (c[0], c[1]), c[2], c[3], c[4]).map_err(ierr)?;
+        Ok(BK_OK)
+    })
+}
+
+/// Starts dragging a new guide out of a ruler: `vertical` 1 for a vertical guide (from the ruler along the left
+/// edge), 0 for a horizontal one (from the top); `pointer` the pointer that pressed it, at (`x`, `y`) logical
+/// (usually just outside the view). The guide follows the pointer's moves (`bk_img_tools_event`) on whole pixels
+/// and is added as one step (`"add guide"`) where it is released over the view; released outside it, it is not
+/// made. A gesture under way is finished first.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_tools_guide_from_ruler(
+    tools: *mut BkImgTools,
+    doc: *mut BkImgDoc,
+    view: *mut BkImgView,
+    pointer: u32,
+    vertical: u8,
+    x: f64,
+    y: f64,
+) -> i32 {
+    with_all(tools, doc, view, |t, h, v| {
+        if vertical > 1 {
+            return Err(bad(format!("vertical is 0 or 1, not {vertical}")));
+        }
+        t.guide_from_ruler(h, v, pointer, vertical == 1, (x, y)).map_err(ierr)?;
+        Ok(BK_OK)
+    })
+}
+
+/// Makes the next press of the primary button sample a colour for the app (`BK_IMG_TOOL_EVENT_SAMPLED`) instead of
+/// doing what the tool does; the colours are unchanged. Escape or `bk_img_tools_cancel` stops it.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_tools_sample_once(
+    tools: *mut BkImgTools,
+    doc: *mut BkImgDoc,
+    view: *mut BkImgView,
+) -> i32 {
+    with_all(tools, doc, view, |t, h, v| {
+        t.sample_once(h, v);
+        Ok(BK_OK)
+    })
+}
+
+/// 1 while the next press samples a colour for the app (`bk_img_tools_sample_once`), else 0.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_tools_sampling(tools: *const BkImgTools) -> i32 {
+    with_tools(tools, |t| Ok(yes(t.tools.sampling())))
 }

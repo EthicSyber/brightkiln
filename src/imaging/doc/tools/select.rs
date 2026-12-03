@@ -51,11 +51,13 @@ impl Tools {
                 dragged: false,
                 before,
                 text: false,
+                span: None,
             });
             return;
         }
         match self.active_tool() {
             Tool::Marquee => {
+                let c = self.snap_point(hist.document(), view, c);
                 self.gesture =
                     Some(Gesture::Marquee { pointer, press: p, a: c, b: c, last: c, combine, dragged: false });
             }
@@ -91,9 +93,11 @@ impl Tools {
         self.change(hist, op.name(), |h| h.select(op, combine));
     }
 
-    pub(super) fn select_drag(&mut self, view: &mut View, p: (f64, f64)) {
+    pub(super) fn select_drag(&mut self, hist: &History, view: &mut View, p: (f64, f64)) {
         let threshold = self.settings.options.general.drag_threshold;
         let c = view.to_canvas(p.0, p.1);
+        // a marquee's corner snaps (not while Space moves it)
+        let corner = if self.space { c } else { self.snap_point(hist.document(), view, c) };
         let space = self.space;
         let min = 0.5 / (view.zoom() * view.scale());
         match self.gesture.as_mut() {
@@ -104,8 +108,10 @@ impl Tools {
                 if space {
                     // Space held: the marquee moves with the pointer
                     *a = (a.0 + c.0 - last.0, a.1 + c.1 - last.1);
+                    *b = c;
+                } else {
+                    *b = corner;
                 }
-                *b = c;
                 *last = c;
             }
             Some(Gesture::Lasso { press, points, dragged, .. }) => {

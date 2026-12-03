@@ -175,6 +175,26 @@
 #define BK_CURSOR_AUTO 255
 
 /**
+ * The most guides a document holds.
+ */
+#define MAX_GUIDES 4096
+
+/**
+ * How far from the canvas's origin a guide may be, in canvas pixels, either way.
+ */
+#define GUIDE_REACH 1e9
+
+/**
+ * Major marks are at least this far apart, in logical pixels.
+ */
+#define RULER_MAJOR_GAP 64.0
+
+/**
+ * Minor marks are at least this far apart, in logical pixels (none when even halves would be closer).
+ */
+#define RULER_MINOR_GAP 6.0
+
+/**
  * The backspace key.
  */
 #define BK_K_BACKSPACE 8
@@ -3718,7 +3738,7 @@
 #define BK_IMG_TOOL_EVENT_LAYER_CHOSEN 5
 
 /**
- * The view's guides changed.
+ * The document's guides changed (one was dragged, added or removed).
  */
 #define BK_IMG_TOOL_EVENT_GUIDES_CHANGED 6
 
@@ -3752,6 +3772,12 @@
  * one at canvas point (`x`, `y`) when `layer` is 0.
  */
 #define BK_IMG_TOOL_EVENT_TEXT_WANTED 12
+
+/**
+ * The press `bk_img_tools_sample_once` asked for sampled `color` (codes at the document's depth); the colours are
+ * unchanged.
+ */
+#define BK_IMG_TOOL_EVENT_SAMPLED 13
 
 /**
  * `bk_img_tools_cursor`: the usual arrow.
@@ -3852,6 +3878,26 @@
  * Placing text.
  */
 #define BK_IMG_TOOL_CURSOR_TEXT 19
+
+/**
+ * `bk_img_view_ruler_marks`: canvas pixels.
+ */
+#define BK_IMG_RULER_PIXELS 0
+
+/**
+ * Inches.
+ */
+#define BK_IMG_RULER_INCHES 1
+
+/**
+ * Centimetres.
+ */
+#define BK_IMG_RULER_CENTIMETERS 2
+
+/**
+ * Millimetres.
+ */
+#define BK_IMG_RULER_MILLIMETERS 3
 
 /**
  * A curve that is `y = x` ([`BkImgCurve`]'s `kind`).
@@ -8754,6 +8800,58 @@ typedef struct {
    */
   uint32_t sel_h;
 } BkImgToolEvent;
+
+/**
+ * A free transform's box in numbers (`bk_img_tools_transform_numbers`; 0.34 5a1).
+ */
+typedef struct {
+  /**
+   * The box's centre on the canvas (the average of its corners), x.
+   */
+  double x;
+  /**
+   * ... y.
+   */
+  double y;
+  /**
+   * The length of its top edge, canvas pixels.
+   */
+  double width;
+  /**
+   * The length of its left edge; negative when the box is mirrored.
+   */
+  double height;
+  /**
+   * The top edge's turn, degrees clockwise, above -180 up to 180.
+   */
+  double angle;
+  /**
+   * 1 when the box is a rectangle (scaled, turned, mirrored), 0 once skewed or distorted (ignored when set).
+   */
+  uint8_t rectangle;
+} BkImgTransformNumbers;
+
+/**
+ * One mark of a ruler (`bk_img_view_ruler_marks`).
+ */
+typedef struct {
+  /**
+   * Where it falls along the ruler, in logical pixels from the view's left (or top) edge.
+   */
+  double at;
+  /**
+   * The length it stands for, in the ruler's units.
+   */
+  double value;
+  /**
+   * 1 for a major mark (with a number), 0 for a minor one.
+   */
+  uint8_t major;
+  /**
+   * The number written at a major mark, NUL-terminated (empty for a minor mark).
+   */
+  char label[24];
+} BkImgRulerMark;
 
 /**
  * CIE x, y chromaticities of a white point and three primaries (`bk_img_profile_rgb`).
@@ -19636,20 +19734,18 @@ int32_t bk_img_view_pixel_at(const BkImgView *view,
                              int64_t *py);
 
 /**
- * The view's settings and guides as JSON text (keys at their defaults left out; `{}` for the defaults), in a
+ * The view's settings as JSON text (keys at their defaults left out; `{}` for the defaults), in a
  * buffer to free with `bk_buffer_free`.
  */
-int32_t bk_img_view_settings(const BkImgView *view,
-                             uint8_t **data,
-                             size_t *len);
+int32_t bk_img_view_settings(const BkImgView *view, uint8_t **data, size_t *len);
 
 /**
- * Sets the view's settings and guides from JSON text (`len` bytes; null or empty: the defaults): `checker_size`
+ * Sets the view's settings from JSON text (`len` bytes; null or empty: the defaults): `checker_size`
  * (logical pixels, 1 to 256), `checker_light`, `checker_dark`, `background` (`[r, g, b]`), `edge` (`[r, g, b]` or
  * `null`), `pixel_grid` (the zoom it shows from, or `null`), `pixel_grid_color` (`[r, g, b, a]`), `grid` (`null` or
  * `{"spacing", "subdivisions", "color"}`), `outline` (`"ants"`, `"none"` or `{"static": [r, g, b]}`), `bounds` (a
- * layer id or `null`), `bounds_color`, `guide_color` and `guides` (`[{"vertical": x}, {"horizontal": y}]`, canvas
- * pixels). Keys left out take their defaults. Nothing changes on an error.
+ * layer id or `null`), `bounds_color` and `guide_color`. Keys left out take their defaults. Nothing changes on an
+ * error. The guides a view draws are the document's (`bk_img_doc_set_guides`).
  */
 int32_t bk_img_view_set_settings(BkImgView *view,
                                  const char *text,
@@ -20084,6 +20180,93 @@ int32_t bk_img_tools_transform_quad(const BkImgTools *tools,
  */
 int32_t bk_img_tools_crop_box(const BkImgTools *tools,
                               double *crop);
+
+/**
+ * A free transform under way: 1 with its box in numbers in `*numbers`, or 0 when there is none.
+ */
+int32_t bk_img_tools_transform_numbers(const BkImgTools *tools, BkImgTransformNumbers *numbers);
+
+/**
+ * Sets an open free transform's box from numbers: a rectangle centred at (`x`, `y`), `width` along its top edge
+ * turned `angle` degrees clockwise, `height` down its side (negative: mirrored). Fails, changing nothing, when no
+ * free transform is open, for numbers that are not finite, a centre past 1e9, or a width or height size under 0.01
+ * or past 1e7.
+ */
+int32_t bk_img_tools_set_transform_numbers(BkImgTools *tools,
+                                           BkImgDoc *doc,
+                                           BkImgView *view,
+                                           const BkImgTransformNumbers *numbers);
+
+/**
+ * Opens or replaces a crop box from five doubles in `crop` (as `bk_img_tools_crop_box` gives them): centre x, y,
+ * width, height (rounded to whole pixels, at least 1) and turn in degrees. The crop tool must be in use or a crop
+ * box open. Fails, changing nothing, otherwise or for numbers out of range (a centre past 1e9, a side past 1e7).
+ */
+int32_t bk_img_tools_set_crop_box(BkImgTools *tools,
+                                  BkImgDoc *doc,
+                                  BkImgView *view,
+                                  const double *crop);
+
+/**
+ * Starts dragging a new guide out of a ruler: `vertical` 1 for a vertical guide (from the ruler along the left
+ * edge), 0 for a horizontal one (from the top); `pointer` the pointer that pressed it, at (`x`, `y`) logical
+ * (usually just outside the view). The guide follows the pointer's moves (`bk_img_tools_event`) on whole pixels
+ * and is added as one step (`"add guide"`) where it is released over the view; released outside it, it is not
+ * made. A gesture under way is finished first.
+ */
+int32_t bk_img_tools_guide_from_ruler(BkImgTools *tools,
+                                      BkImgDoc *doc,
+                                      BkImgView *view,
+                                      uint32_t pointer,
+                                      uint8_t vertical,
+                                      double x,
+                                      double y);
+
+/**
+ * Makes the next press of the primary button sample a colour for the app (`BK_IMG_TOOL_EVENT_SAMPLED`) instead of
+ * doing what the tool does; the colours are unchanged. Escape or `bk_img_tools_cancel` stops it.
+ */
+int32_t bk_img_tools_sample_once(BkImgTools *tools,
+                                 BkImgDoc *doc,
+                                 BkImgView *view);
+
+/**
+ * 1 while the next press samples a colour for the app (`bk_img_tools_sample_once`), else 0.
+ */
+int32_t bk_img_tools_sampling(const BkImgTools *tools);
+
+/**
+ * The document's guides as JSON text, `[{"vertical": x}, {"horizontal": y}, ...]` (canvas pixels, in the order
+ * given; `[]` for none), in a buffer to free with `bk_buffer_free`.
+ */
+int32_t bk_img_doc_guides(const BkImgDoc *doc,
+                          uint8_t **data,
+                          size_t *len);
+
+/**
+ * Replaces the document's guides with those in JSON text (`len` bytes, as `bk_img_doc_guides` gives; null or
+ * empty: none): a step named `"guides"` when the history is on and they change. Fails, changing nothing, for more
+ * than 4096 guides or a position that is not a finite number within 1e9 of the canvas's origin. Crops, canvas and
+ * image sizes and quarter turns move the guides with the canvas.
+ */
+int32_t bk_img_doc_set_guides(BkImgDoc *doc,
+                              const char *text,
+                              size_t len);
+
+/**
+ * The marks of the view's ruler along its top edge (`vertical` 0: canvas x) or left edge (1: canvas y), in `units`
+ * (`BK_IMG_RULER_*`), for the view as it is and the document's density (72 pixels per inch without one): at most
+ * `cap` into `marks`, how many there are in `count` (`cap` 0 to count them). A turned view's rulers have none.
+ * Major marks are at least 64 logical pixels apart (1, 2 or 5 times a power of ten; whole pixels for pixels),
+ * minor marks at least 6.
+ */
+int32_t bk_img_view_ruler_marks(const BkImgView *view,
+                                const BkImgDoc *doc,
+                                uint8_t vertical,
+                                uint32_t units,
+                                BkImgRulerMark *marks,
+                                size_t cap,
+                                size_t *count);
 
 /**
  * Reads an ICC profile of `len` bytes (version 2 or 4, RGB matrix/TRC or grey TRC) into `*profile`. Other kinds

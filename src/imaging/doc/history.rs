@@ -183,6 +183,8 @@ pub enum Command {
     ConvertProfile(Profile),
     /// Draws the document in linear light or on stored values ([`Document::set_linear_light`]; 0.34 4a3).
     SetLinearLight(bool),
+    /// Replaces the guides ([`Document::set_guides`]; 0.34 5a1).
+    SetGuides(Vec<Guide>),
     /// Changes the selection ([`Document::select`]).
     Select {
         /// What to do.
@@ -326,6 +328,7 @@ impl Command {
             Command::AssignProfile(_) => "assign profile",
             Command::ConvertProfile(_) => "convert to profile",
             Command::SetLinearLight(_) => "linear light",
+            Command::SetGuides(_) => "guides",
             Command::Select { op, .. } => op.name(),
             Command::SelectionToMask(_) => "selection to mask",
             Command::SelectionToAlpha(_) => "selection to alpha",
@@ -450,6 +453,8 @@ enum Rec {
         layer: Layer,
     },
     Meta(ImageMeta),
+    /// Guides to put back (0.34 5a1; first in a step's records, so they are put back after the canvas).
+    Guides(Vec<Guide>),
     /// Linear light to set back.
     Linear(bool),
     /// The whole tree and the selection at a canvas size and depth.
@@ -519,7 +524,9 @@ impl Rec {
             (Rec::Settings { id: a, .. }, Rec::Settings { id: b, .. })
             | (Rec::Offset { id: a, .. }, Rec::Offset { id: b, .. })
             | (Rec::Step { id: a, .. }, Rec::Step { id: b, .. }) => *a == *b,
-            (Rec::Meta(_), Rec::Meta(_)) | (Rec::Selection(_), Rec::Selection(_)) => true,
+            (Rec::Meta(_), Rec::Meta(_))
+            | (Rec::Selection(_), Rec::Selection(_))
+            | (Rec::Guides(_), Rec::Guides(_)) => true,
             (Rec::Paint { id: a, mask: m, marks, .. }, Rec::Paint { id: b, mask: n, marks: more, .. })
                 if *a == *b && *m == *n =>
             {
@@ -611,6 +618,7 @@ impl Rec {
                 Rec::All { layers, .. } => layers.iter().map(layer).sum(),
                 Rec::Settings { s, .. } => s.name.len() as u64,
                 Rec::Meta(m) => meta_bytes(m),
+                Rec::Guides(g) => 16 * g.len() as u64,
                 Rec::Paint { marks, .. } => 16 * marks.len() as u64,
                 Rec::Texts { inner, texts } => {
                     inner.overhead() + texts.iter().map(|(_, t)| NODE_BYTES + t.text.len() as u64).sum::<u64>()
@@ -898,6 +906,11 @@ impl History {
     /// [`Document::set_linear_light`] as a command (no step when the setting is already so).
     pub fn set_linear_light(&mut self, on: bool) -> Result<(), ImagingError> {
         self.apply(Command::SetLinearLight(on)).map(|_| ())
+    }
+
+    /// [`Document::set_guides`] as a command (no step when the guides are already so).
+    pub fn set_guides(&mut self, guides: Vec<Guide>) -> Result<(), ImagingError> {
+        self.apply(Command::SetGuides(guides)).map(|_| ())
     }
 
     /// [`Document::set_depth`] as a command.
@@ -1522,6 +1535,16 @@ impl History {
     /// Applies a command to the document: the records that undo it (none when it changed nothing) and the id of a
     /// layer it added.
     fn exec(&mut self, cmd: Command) -> Result<Done, ImagingError> {
+        // guides a command changes (its own, or moved with the canvas) are put back last when undone
+        let before = self.doc.guides.clone();
+        let (mut recs, id) = self.exec_cmd(cmd)?;
+        if self.doc.guides != before {
+            recs.insert(0, Rec::Guides(before));
+        }
+        Ok((recs, id))
+    }
+
+    fn exec_cmd(&mut self, cmd: Command) -> Result<Done, ImagingError> {
         let d = &mut self.doc;
         Ok(match cmd {
             Command::Insert { parent, index, layer } => {
@@ -1668,6 +1691,10 @@ impl History {
                 }
                 d.set_linear_light(on);
                 (vec![Rec::Linear(!on)], None)
+            }
+            Command::SetGuides(g) => {
+                d.set_guides(g)?;
+                (Vec::new(), None)
             }
             Command::SetDepth(depth) => {
                 if depth == d.depth() {
@@ -1906,6 +1933,7 @@ impl History {
             }
             Rec::Replace { id, layer } => Rec::Replace { id, layer: d.replace(id, layer)? },
             Rec::Meta(m) => Rec::Meta(d.put_meta(m)),
+            Rec::Guides(g) => Rec::Guides(std::mem::replace(&mut d.guides, g)),
             Rec::Linear(on) => {
                 d.set_linear_light(on);
                 Rec::Linear(!on)

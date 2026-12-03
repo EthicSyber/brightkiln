@@ -1203,3 +1203,10 @@ GitHub). None of this applies on the maintainer's Mac.
 - The release build of the whole library took about 17 minutes from scratch here (7 for the default features after
   the other), the editor guide's doctests about 15 seconds once built (`CARGO_TARGET_DIR` of their own, beside a
   release build).
+
+## Guides, rulers and snapping (0.34, 5a1)
+
+- Snapping is off by default in the library: 3c's tool tests and the editor_lab sessions draw near the canvas's
+  edges and would move otherwise; tests turn it on (`general.snap = true`).
+- The build sandbox can restart mid-task (background jobs end): keep check jobs resumable, one target set each.
+- `bk_img_tools_run_command` needs its `ran` pointer (null is refused).

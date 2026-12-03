@@ -14,7 +14,8 @@ mod lin_ref;
 mod pyramid_ref;
 
 use brightkiln::imaging::doc::{
-    Combine, Document, History, HistoryLimits, Layer, RenderCache, RenderOptions, Renderer, Sample, SelectOp, Wand,
+    Combine, Command, Document, History, HistoryLimits, Layer, RenderCache, RenderOptions, Renderer, Sample, SelectOp,
+    Wand,
 };
 use brightkiln::imaging::filter::Light;
 use brightkiln::imaging::resample::{resize, Resize, Sampler};
@@ -463,7 +464,21 @@ fn the_tools_read_the_merged_image_through_the_historys_cache() {
             b.select(SelectOp::Wand(wd), Combine::Add).unwrap();
             assert!(a.document() == b.document(), "seed {seed}");
             assert_eq!(a.render_cache().stats().tiles_reused, reused + 4, "seed {seed}"); // 2 x 2 canvas tiles
-            let c = command(&mut rng, a.document());
+            let c = loop {
+                // a change that keeps the canvas (the wand's points and the tile counts above assume it)
+                let c = command(&mut rng, a.document());
+                let canvas = matches!(
+                    c,
+                    Command::Crop { .. }
+                        | Command::CanvasSize { .. }
+                        | Command::ImageSize { .. }
+                        | Command::Orient(_)
+                        | Command::Rotate { .. }
+                );
+                if !canvas {
+                    break c;
+                }
+            };
             let ok = a.apply(c.clone()).is_ok();
             assert_eq!(ok, b.apply(c).is_ok());
             assert!(a.document() == b.document(), "seed {seed}");

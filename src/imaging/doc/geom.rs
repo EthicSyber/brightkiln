@@ -342,8 +342,8 @@ impl Document {
     }
 
     /// Crops the canvas to `r` (in canvas pixels; it may reach outside the canvas, which then grows there): the
-    /// canvas becomes `r.w` x `r.h`, every layer and mask moves by `(-r.x, -r.y)`, and the selection is cut (or
-    /// padded with unselected pixels) to the new canvas. With `delete`, the parts of rasters and masks outside
+    /// canvas becomes `r.w` x `r.h`, every layer, mask and guide moves by `(-r.x, -r.y)`, and the selection is cut
+    /// (or padded with unselected pixels) to the new canvas. With `delete`, the parts of rasters and masks outside
     /// the new canvas are dropped (text layers are kept whole, moved); without, they are kept outside it (a crop
     /// then changes no pixel and can be undone at no cost). Fails for an empty rectangle or a canvas past [`BK_MAX_PIXELS`](crate::BK_MAX_PIXELS).
     pub fn crop(&mut self, r: Rect, delete: bool) -> Result<(), ImagingError> {
@@ -382,6 +382,7 @@ impl Document {
         super::text::sync_texts(&mut layers, self.format())?;
         let sel = self.shifted_selection(w, h, dx, dy)?;
         self.set_canvas(w, h, layers, sel);
+        self.guides_shifted(dx, dy);
         Ok(true)
     }
 
@@ -425,8 +426,8 @@ impl Document {
     }
 
     /// Turns and mirrors the whole document as `o` says (as [`Raster::orient`] turns an image): the canvas
-    /// (whose size swaps for [`Orientation::swaps_size`]), every layer and mask (moved exactly, whole pixels) and
-    /// the selection. Nothing is resampled, so the inverse orientation gives the document back exactly (text layers'
+    /// (whose size swaps for [`Orientation::swaps_size`]), every layer and mask (moved exactly, whole pixels), the
+    /// selection and the guides (a vertical guide becoming horizontal when the size swaps). Nothing is resampled, so the inverse orientation gives the document back exactly (text layers'
     /// placements to within rounding: they are mapped and drawn again; undoing in a [`History`](super::History)
     /// puts them back exactly).
     pub fn orient(&mut self, o: Orientation) -> Result<(), ImagingError> {
@@ -441,13 +442,14 @@ impl Document {
             None => None,
         };
         let (w, h) = if o.swaps_size() { (self.h, self.w) } else { (self.w, self.h) };
+        self.guides_oriented(o, canvas);
         self.set_canvas(w, h, layers, sel);
         Ok(())
     }
 
     /// Resamples the document to a `w` x `h` canvas: every layer and mask is mapped through the scale
     /// `(w / width, h / height)` about the canvas's top-left corner into its fitted bounds (a canvas-sized layer
-    /// stays canvas-sized), the selection onto the new canvas. Adjustments and the metadata (its density too) are
+    /// stays canvas-sized), the selection onto the new canvas, the guides scaled with it. Adjustments and the metadata (its density too) are
     /// left as they are. See [`Resampling`].
     pub fn image_size(&mut self, w: u32, h: u32, how: &Resampling) -> Result<(), ImagingError> {
         self.image_size_with(w, h, how, 0).map(|_| ())
@@ -465,14 +467,17 @@ impl Document {
             return Ok(false);
         }
         let m = Affine::scale(w as f64 / self.w as f64, h as f64 / self.h as f64);
+        let old = (self.w, self.h);
         self.remap(w, h, &m, how, threads)?;
+        self.guides_scaled(old, (w, h));
         Ok(true)
     }
 
     /// Turns the document by `degrees` clockwise about the canvas's centre. The canvas grows to the turned
     /// canvas's fitted bounds ([`Affine::bounds`]), every layer and mask is mapped into its own fitted bounds and
-    /// the selection onto the new canvas; the corners the old canvas leaves are transparent. Multiples of 90° are
-    /// [`Document::orient`] (exact). Fails for a number that is not finite.
+    /// the selection onto the new canvas; the corners the old canvas leaves are transparent. Guides stay where they
+    /// are in canvas pixels (a turned guide would not be a guide). Multiples of 90° are [`Document::orient`]
+    /// (exact). Fails for a number that is not finite.
     pub fn rotate(&mut self, degrees: f64, how: &Resampling) -> Result<(), ImagingError> {
         self.rotate_with(degrees, how, 0).map(|_| ())
     }

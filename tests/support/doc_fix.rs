@@ -11,9 +11,9 @@ use brightkiln::imaging::batch::Anchor;
 use brightkiln::imaging::batch::{Pipeline, Step};
 use brightkiln::imaging::composite::BlendMode;
 use brightkiln::imaging::doc::{
-    Brush, ColorRange, Combine, Command, Content, Document, Fill, Filter, Gradient, GradientKind, Layer, LayerId,
-    LayerMask, LayerSettings, LayerSource, Parts, Resampling, Sample, SelectOp, Shape, ShapeKind, Spread, Stroke,
-    StrokePoint, StrokeTool, TextAlign, TextFont, TextLayer, Tip, Wand,
+    Brush, ColorRange, Combine, Command, Content, Document, Fill, Filter, Gradient, GradientKind, Guide, Layer,
+    LayerId, LayerMask, LayerSettings, LayerSource, Parts, Resampling, Sample, SelectOp, Shape, ShapeKind, Spread,
+    Stroke, StrokePoint, StrokeTool, TextAlign, TextFont, TextLayer, Tip, Wand,
 };
 use brightkiln::imaging::filter::{
     AddNoise, BoxBlur, Convolve, EdgeDetect, FilterOptions, GaussianBlur, Kernel, Light, Median, MorphOp, Morphology,
@@ -490,7 +490,23 @@ pub fn command(rng: &mut Lcg, d: &Document) -> Command {
     let masked: Vec<LayerId> = ids.iter().copied().filter(|&i| d.layer(i).unwrap().mask.is_some()).collect();
     let any = |rng: &mut Lcg| pick(rng, &ids).unwrap_or(LayerId::from_u64(1));
     loop {
-        return match rng.below(33) {
+        return match rng.below(34) {
+            33 => {
+                // guides on whole and half pixels, some off the canvas
+                let n = rng.below(4) as usize;
+                let g = (0..n)
+                    .map(|_| {
+                        let len = if rng.below(2) == 0 { w } else { h } as i64;
+                        let at = (rng.below(2 * len as u32 + 21) as i64 - 10) as f64 / 2.0;
+                        if rng.below(2) == 0 {
+                            Guide::Vertical(at)
+                        } else {
+                            Guide::Horizontal(at)
+                        }
+                    })
+                    .collect();
+                Command::SetGuides(g)
+            }
             31 | 32 => match filter(rng, d) {
                 Some(f) => Command::Filter(f),
                 None => continue,

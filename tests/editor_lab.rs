@@ -124,6 +124,9 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
             "geometry/redone.png",
             "geometry/session.json",
             "geometry/turned.png",
+            "guides/final.png",
+            "guides/guides.bkimage",
+            "guides/guides.psd",
             "history/edited.png",
             "history/played.png",
             "history/redone.png",
@@ -473,6 +476,22 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
             "browser: save dialog offers \"Untitled.png\"",
             "browser: \"b.png\" exists: asked to replace it",
             "browser: saved pictures/b.png as {\"image\": {\"format\": {\"png\": {}}}}",
+            // guides, rulers, snapping and numbers (5a1)
+            "guides: v 160.00, h 100.50, v 40.25",
+            "guides: read back from .bkimage: v 160.00, h 100.50, v 40.25",
+            "guides: read back from PSD: v 160.00, h 100.50, v 40.25 (1 warnings)",
+            "guides: after a crop at 10 20: v 150.00, h 80.50, v 30.25",
+            "rulers: top in pixels, 27 marks: 0@20.0 100@145.0 200@270.0",
+            "rulers: left in millimeters, 13 marks: 0@30.0 20@100.9 40@171.7",
+            "tools: ruler: v 160.00, h 100.50, v 40.25, v 160.00: step add guide",
+            "tools: move snapped: the sun's left edge from 201 to 160: step move",
+            "numbers: centre 207.00 78.00, 94.00 x 94.00, 0.00 degrees",
+            "numbers: now 217.00 78.00, 141.00 x -94.00, 30.00 degrees, a rectangle: true",
+            "tools: free transform: step free transform",
+            "tools: sampled: sampled 149 129 162 255",
+            "crop: drawn 180 x 120 at 110.0 80.0",
+            "tools: crop: 240 x 160, guides v 120.00, h 80.50, v 0.25, v 120.00: step crop",
+            "guides: 5 steps: guides, add guide, move, free transform, crop",
         ]
     );
     let sel = brightkiln::imaging::open(a.0.join("selection/selection.png"), &Default::default()).unwrap().raster;

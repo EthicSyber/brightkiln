@@ -363,7 +363,7 @@ fn the_view_shows_the_documented_pixels_at_every_zoom() {
             .find(|&id| matches!(doc.layer(id).unwrap().content, brightkiln::imaging::doc::Content::Pixels { .. }));
         v.set_settings(s).unwrap();
         let guides = [Guide::Vertical(40.5), Guide::Horizontal(77.0)];
-        v.set_guides(guides.to_vec()).unwrap();
+        doc.set_guides(guides.to_vec()).unwrap();
         v.set_ants_phase(seed as u8 * 3);
         let mut rng = Lcg(seed);
         for &z in &zooms {
@@ -615,7 +615,6 @@ fn bad_values_fail_cleanly() {
     assert!(v.set_zoom(2.0, Some((f64::NAN, 0.0))).is_err());
     assert!(v.pan_by(f64::INFINITY, 0.0).is_err());
     assert!(v.pan_by(1e300, -1e300).is_ok()); // clamped
-    assert!(v.set_guides(vec![Guide::Vertical(f64::NAN)]).is_err());
     let bad: Vec<ViewSettings> = (0..5)
         .map(|k| {
             let mut s = ViewSettings::default();
@@ -702,7 +701,7 @@ fn the_gpu_shows_the_same_pixels() {
         let mut doc = random_doc(seed + 800, 520, 400, if seed == 1 { Depth::U16 } else { Depth::U8 }, 5);
         selected(&mut doc, seed);
         let mut v = View::new(300, 200, [1.0, 2.0, 1.5][seed as usize]).unwrap();
-        v.set_guides(vec![Guide::Vertical(33.0)]).unwrap();
+        doc.set_guides(vec![Guide::Vertical(33.0)]).unwrap();
         let mut s = ViewSettings::default();
         s.bounds = doc.ids().first().copied();
         v.set_settings(s).unwrap();

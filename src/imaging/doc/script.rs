@@ -360,6 +360,7 @@ fn remap(cmd: &Command, map: &HashMap<u64, LayerId>) -> Command {
         | Command::AssignProfile(_)
         | Command::ConvertProfile(_)
         | Command::SetLinearLight(_)
+        | Command::SetGuides(_)
         | Command::Crop { .. }
         | Command::CanvasSize { .. }
         | Command::ImageSize { .. }

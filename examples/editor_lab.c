@@ -67,7 +67,13 @@
  * are relative to it): four pictures and a folder with fixed dates in pictures/, listed by name, size and dimensions
  * (the details read on worker threads), thumbnails made twice through a disk cache in cache/ (decoded, then found on
  * disk; the cache's file names listed), and a save dialog driven headless: a name typed over an existing file, the
- * replace question answered Yes, the path and the format's text printed (POSIX: chdir, getcwd and utime).
+ * replace question answered Yes, the path and the format's text printed (POSIX: chdir, getcwd and utime). Then
+ * (5a1) guides, in OUT_FOLDER/guides: three guides kept in the document, read back from guides.bkimage (version 4)
+ * and guides.psd, moved by a crop (undone); a view's ruler marks (pixels along the top, millimetres down the left);
+ * with snapping on, a guide dragged out of the left ruler onto the canvas's centre, the sun moved until an edge
+ * meets a guide, a free transform set by numbers (turned, mirrored, widened), a colour sampled for the app, and a
+ * crop box drawn with a 3:2 ratio, then set by numbers and committed (the guides moving with it); the result in
+ * final.png and the steps listed.
  * examples/editor_lab.rs (Rust) and python/editor_lab.py (Python) do the same work and write the same files, byte for byte
  * (python/tests/test_editor_lab.py checks it). POSIX only (mkdir, opendir). */
 #include <dirent.h>
@@ -1335,8 +1341,10 @@ static void canvas_view(BkImgDoc *doc, size_t threads) {
         save(rel, r);
     }
     const char *s = "{\"grid\": {\"spacing\": 32, \"subdivisions\": 4}, \"bounds\": 2, "
-                    "\"outline\": {\"static\": [255, 64, 0]}, \"guides\": [{\"vertical\": 160}, {\"horizontal\": 100.5}]}";
+                    "\"outline\": {\"static\": [255, 64, 0]}}";
     check(bk_img_view_set_settings(v, s, strlen(s)), "settings");
+    const char *g = "[{\"vertical\": 160}, {\"horizontal\": 100.5}]";
+    check(bk_img_doc_set_guides(doc, g, strlen(g)), "guides");
     check(bk_img_view_render(v, doc, &r), "render");
     save("view/overlays.png", r);
     uint64_t done = 0, all = 0;
@@ -1910,6 +1918,9 @@ static void tdrain(void) {
                   (int)e.text_len, e.text);
             break;
         case BK_IMG_TOOL_EVENT_LAYER_CHOSEN: tnote("layer %llu", (unsigned long long)e.layer); break;
+        case BK_IMG_TOOL_EVENT_SAMPLED:
+            tnote("sampled %u %u %u %u", e.color[0], e.color[1], e.color[2], e.color[3]);
+            break;
         default: break;
         }
     }
@@ -1950,10 +1961,18 @@ static void tkey(int32_t key) {
     tdrain();
 }
 
+static void tfollow(double ax, double ay, double bx, double by);
+
 /* A mouse drag from canvas point a to b in four moves. */
 static void tdrag(double ax, double ay, double bx, double by) {
     BkImgToolSample s = tsample(ax, ay, ttick(), 1.0f);
     tsend(BK_IMG_INPUT_DOWN, BK_IMG_DEVICE_MOUSE, 1, &s, 1);
+    tfollow(ax, ay, bx, by);
+}
+
+/* The moves of a drag from canvas point a to b (pressed already), four of them, and the release. */
+static void tfollow(double ax, double ay, double bx, double by) {
+    BkImgToolSample s;
     for (int k = 1; k <= 4; k++) {
         double f = k / 4.0;
         s = tsample(ax + (bx - ax) * f, ay + (by - ay) * f, ttick(), 1.0f);
@@ -2147,6 +2166,153 @@ static void editor_tools(BkImgDoc *src, size_t threads) {
     line("tools: played back: %s", bk_img_doc_equal(played, td) == 1 ? "the same document" : "a different document");
     bk_img_script_free(script);
     bk_img_doc_free(played);
+    bk_img_tools_free(tt);
+    bk_img_view_free(tv);
+    bk_img_cache_free(cache);
+    bk_img_doc_free(td);
+}
+
+/* The document's guides as "v 160.00, h 100.50, ..." (read from their JSON text). */
+static const char *guide_list(BkImgDoc *doc) {
+    static char out[1024];
+    uint8_t *text = NULL;
+    size_t len = 0;
+    check(bk_img_doc_guides(doc, &text, &len), "guides");
+    char *t = malloc(len + 1);
+    if (!t) check(BK_ERR_IO, "memory");
+    memcpy(t, text, len);
+    t[len] = 0;
+    bk_buffer_free(text, len);
+    size_t n = 0;
+    out[0] = 0;
+    for (char *p = strchr(t, '{'); p; p = strchr(p + 1, '{')) {
+        int vertical = strncmp(p, "{\"vertical\"", 11) == 0;
+        char *colon = strchr(p, ':');
+        if (!colon) break;
+        double v = strtod(colon + 1, NULL);
+        n += (size_t)snprintf(out + n, sizeof out - n, "%s%s %.2f", n ? ", " : "", vertical ? "v" : "h", v);
+    }
+    free(t);
+    return out;
+}
+
+/* Guides, rulers, snapping and numbers (5a1): guides kept in the document (saved in a version 4 .bkimage and in a
+ * PSD, moved by a crop), the rulers' marks of a view, a guide dragged out of a ruler and snapped to the canvas's
+ * centre, a layer moved until its edge snaps to a guide, a free transform set by numbers, a crop box set by numbers
+ * with a ratio, and a colour sampled for the app. */
+static void editor_guides(BkImgDoc *src, size_t threads) {
+    make_dir(at("guides"));
+    check(bk_img_doc_clone(src, &td), "a copy");
+    check(bk_img_doc_history_on(td, NULL), "history");
+    check(bk_img_doc_set_threads(td, (uint32_t)threads), "threads");
+    const char *g = "[{\"vertical\": 160}, {\"horizontal\": 100.5}, {\"vertical\": 40.25}]";
+    check(bk_img_doc_set_guides(td, g, strlen(g)), "guides");
+    line("guides: %s", guide_list(td));
+    char path[4096];
+    snprintf(path, sizeof path, "%s", at("guides/guides.bkimage"));
+    check(bk_img_doc_save(td, path, strlen(path), NULL, 0, ctl), "save");
+    BkImgLoaded back;
+    check(bk_img_doc_open(path, strlen(path), NULL, 0, ctl, &back), "open");
+    line("guides: read back from .bkimage: %s", guide_list(back.doc));
+    bk_img_doc_free(back.doc);
+    snprintf(path, sizeof path, "%s", at("guides/guides.psd"));
+    check(bk_img_doc_save_psd(td, path, strlen(path), NULL, 0, ctl), "save_psd");
+    size_t nw = bk_img_warning_count();
+    check(bk_img_doc_open(path, strlen(path), NULL, 0, ctl, &back), "open");
+    line("guides: read back from PSD: %s (%zu warnings)", guide_list(back.doc), nw);
+    bk_img_doc_free(back.doc);
+    check(bk_img_doc_crop(td, 10, 20, 300, 180, 0), "crop");
+    line("guides: after a crop at 10 20: %s", guide_list(td));
+    check(bk_img_doc_undo(td) == 1 ? BK_OK : BK_ERR_INVALID, "undo");
+
+    BkImgCache *cache = NULL;
+    check(bk_img_doc_cache(td, &cache), "the document's cache");
+    check(bk_img_view_new(480, 300, 1.5, &tv), "a view");
+    check(bk_img_view_set_cache(tv, cache), "sharing the cache");
+    check(bk_img_view_set_threads(tv, (uint32_t)threads), "threads");
+    check(bk_img_view_set_zoom(tv, 1.25, NULL), "zoom");
+    check(bk_img_view_update(tv, td), "update");
+    check(bk_img_view_set_origin(tv, 30, 45), "origin");
+    for (int k = 0; k < 2; k++) {
+        uint32_t units = k ? BK_IMG_RULER_MILLIMETERS : BK_IMG_RULER_PIXELS;
+        BkImgRulerMark marks[256];
+        size_t n = 0;
+        check(bk_img_view_ruler_marks(tv, td, (uint8_t)k, units, marks, 256, &n), "ruler marks");
+        char labels[2048];
+        size_t ll = 0;
+        labels[0] = 0;
+        for (size_t i = 0; i < n && i < 256; i++) {
+            if (!marks[i].major) continue;
+            ll += (size_t)snprintf(labels + ll, sizeof labels - ll, "%s%s@%.1f", ll ? " " : "", marks[i].label,
+                                   marks[i].at);
+        }
+        line("rulers: %s in %s, %zu marks: %s", k ? "left" : "top", k ? "millimeters" : "pixels", n, labels);
+    }
+
+    check(bk_img_tools_new(&tt), "the tools");
+    check(bk_img_tools_set_platform(tt, BK_UI_PLATFORM_OTHER), "the platform");
+    const char *opts = "brightkiln tools 1\ngeneral.snap = true\nmove.auto_select = false\ncrop.ratio = 3:2\n";
+    check(bk_img_tools_set_options(tt, opts, strlen(opts)), "options");
+    tclock = 0;
+    tnotes_len = 0;
+    /* a vertical guide out of the left ruler, let go near the canvas's centre (x 160) */
+    double px = 0, py = 0;
+    check(bk_img_view_to_screen(tv, -20, 50, &px, &py), "to the screen");
+    check(bk_img_tools_guide_from_ruler(tt, td, tv, 0, 1, px, py), "a guide from the ruler");
+    tfollow(-20, 50, 162, 50);
+    char what[1200];
+    snprintf(what, sizeof what, "ruler: %s", guide_list(td));
+    tline(what);
+    /* the sun moved left until an edge meets a guide */
+    ttool(BK_IMG_TOOL_MOVE, 2);
+    int32_t b0[4], b1[4];
+    check(bk_img_doc_content_bounds(td, 2, NULL, 0, b0), "bounds");
+    tdrag(248, 78, 210, 78);
+    check(bk_img_doc_content_bounds(td, 2, NULL, 0, b1), "bounds");
+    snprintf(what, sizeof what, "move snapped: the sun's left edge from %d to %d", b0[0], b1[0]);
+    tline(what);
+    /* a free transform set by numbers */
+    tcommand("edit.free_transform");
+    BkImgTransformNumbers n;
+    check(bk_img_tools_transform_numbers(tt, &n) == 1 ? BK_OK : BK_ERR_INVALID, "numbers");
+    line("numbers: centre %.2f %.2f, %.2f x %.2f, %.2f degrees", n.x, n.y, n.width, n.height, n.angle);
+    BkImgTransformNumbers set = {n.x + 10, n.y, n.width * 1.5, -n.height, 30, 1};
+    check(bk_img_tools_set_transform_numbers(tt, td, tv, &set), "set numbers");
+    check(bk_img_tools_transform_numbers(tt, &n) == 1 ? BK_OK : BK_ERR_INVALID, "numbers");
+    line("numbers: now %.2f %.2f, %.2f x %.2f, %.2f degrees, a rectangle: %s", n.x, n.y, n.width, n.height, n.angle,
+         n.rectangle ? "true" : "false");
+    tkey(13);
+    tline("free transform");
+    /* a colour sampled for the app (the foreground stays) */
+    check(bk_img_tools_sample_once(tt, td, tv), "sample once");
+    tdrag(150.5, 60.5, 150.5, 60.5);
+    tline("sampled");
+    /* a crop box: drawn with the ratio, then set by numbers */
+    ttool(BK_IMG_TOOL_CROP, 1);
+    tdrag(20, 20, 200, 90);
+    double box[5];
+    check(bk_img_tools_crop_box(tt, box) == 1 ? BK_OK : BK_ERR_INVALID, "crop box");
+    line("crop: drawn %d x %d at %.1f %.1f", (int)box[2], (int)box[3], box[0], box[1]);
+    const double crop[5] = {160, 100, 240, 160, 0};
+    check(bk_img_tools_set_crop_box(tt, td, tv, crop), "a crop box");
+    tkey(13);
+    uint32_t w = 0, h = 0;
+    check(bk_img_doc_info(td, &w, &h, NULL), "info");
+    snprintf(what, sizeof what, "crop: %u x %u, guides %s", w, h, guide_list(td));
+    tline(what);
+    BkImgRaster *r = NULL;
+    check(bk_img_doc_flatten(td, ctl, &r), "flatten");
+    save("guides/final.png", r);
+    BkImgHistoryInfo hi;
+    check(bk_img_doc_history_info(td, &hi), "history");
+    char names[1024];
+    size_t nl = 0;
+    names[0] = 0;
+    for (size_t k = 0; k < hi.undo_steps; k++) {
+        uint64_t bytes = 0;
+        nl += (size_t)snprintf(names + nl, sizeof names - nl, "%s%s", k ? ", " : "", step_name(td, k, &bytes));
+    }
+    line("guides: %zu steps: %s", hi.undo_steps, names);
     bk_img_tools_free(tt);
     bk_img_view_free(tv);
     bk_img_cache_free(cache);
@@ -2617,6 +2783,9 @@ int main(int argc, char **argv) {
     editor_color(fresh, threads);
     bk_img_doc_free(fresh);
     editor_browser();
+    fresh = build();
+    editor_guides(fresh, threads);
+    bk_img_doc_free(fresh);
 
     FILE *f = fopen(at("document/summary.txt"), "wb");
     if (!f || fwrite(summary, 1, summary_len, f) != summary_len || fclose(f) != 0) {

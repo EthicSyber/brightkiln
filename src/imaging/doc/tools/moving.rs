@@ -1,5 +1,6 @@
 //! The move tool: layers, what is selected of them, the selection's outline, guides, arrow nudges.
 
+use super::snap::Axis;
 use super::{state_of, Gesture, Moved, Tool, ToolEvent, Tools};
 use crate::actions::Mods;
 use crate::imaging::doc::{Combine, Content, Document, Guide, History, Layer, LayerId, Parts, SelectOp, View};
@@ -7,9 +8,10 @@ use crate::imaging::ImagingError;
 
 impl Tools {
     pub(super) fn move_down(&mut self, hist: &mut History, view: &mut View, pointer: u32, p: (f64, f64)) {
-        if let Some(index) = self.guide_at(view, p) {
-            let old = view.guides()[index];
-            self.gesture = Some(Gesture::Guide { pointer, index, old });
+        if let Some(index) = self.guide_at(hist.document(), view, p) {
+            let g = hist.document().guides();
+            let (vertical, before) = (g[index].is_vertical(), g.to_vec());
+            self.gesture = Some(Gesture::Guide { pointer, index: Some(index), vertical, before, open: false });
             return;
         }
         let c = view.to_canvas(p.0, p.1);
@@ -41,15 +43,26 @@ impl Tools {
             dragged: false,
             before: state_of(doc),
             text: false,
+            span: None,
         });
     }
 
     pub(super) fn move_drag(&mut self, hist: &mut History, view: &mut View, p: (f64, f64)) {
         let threshold = self.settings.options.general.drag_threshold;
         let shift = self.mods.contains(Mods::SHIFT);
-        let Some(Gesture::Moving { press, start, what, delta, open, dragged, .. }) = self.gesture.as_mut() else {
+        if let Some(Gesture::Moving { span: span @ None, what, .. }) = self.gesture.as_mut() {
+            // what moves, as it is before the move (the step opens only after this)
+            let doc = hist.document();
+            let r = match *what {
+                Moved::Layer(id) => doc.content_bounds(id, Parts::Both).ok().flatten(),
+                Moved::Selected(_) | Moved::Outline => doc.selection_bounds(),
+            };
+            *span = Some(r.map(|r| [r.x as f64, r.y as f64, (r.x + r.w) as f64, (r.y + r.h) as f64]));
+        }
+        let Some(Gesture::Moving { press, start, dragged, span, .. }) = self.gesture.as_mut() else {
             return;
         };
+        let span = span.flatten();
         if !*dragged {
             if (p.0 - press.0).hypot(p.1 - press.1) < threshold {
                 return;
@@ -58,6 +71,15 @@ impl Tools {
         }
         let c = view.to_canvas(p.0, p.1);
         let (mut dx, mut dy) = (c.0 - start.0, c.1 - start.1);
+        if let (Some(s), false) = (span, shift) {
+            // the edges or middle of what moves snap (a move along a constraint does not)
+            let doc = hist.document();
+            dx = self.snap_span(doc, view, Axis::X, (s[0], s[2]), dx);
+            dy = self.snap_span(doc, view, Axis::Y, (s[1], s[3]), dy);
+        }
+        let Some(Gesture::Moving { what, delta, open, .. }) = self.gesture.as_mut() else {
+            return;
+        };
         if shift {
             // along an axis, or a diagonal
             if dx.abs() > 2.0 * dy.abs() {
@@ -145,11 +167,11 @@ impl Tools {
         self.change(hist, name_of(what), |h| apply(h, what, dx, dy));
     }
 
-    /// The guide within reach of logical point `p`, the nearest (the last given when two are as near).
-    pub(super) fn guide_at(&self, view: &View, p: (f64, f64)) -> Option<usize> {
+    /// The document's guide within reach of logical point `p`, the nearest (the last given when two are as near).
+    pub(super) fn guide_at(&self, doc: &Document, view: &View, p: (f64, f64)) -> Option<usize> {
         let reach = self.settings.options.general.guide_hit;
         let mut best: Option<(f64, usize)> = None;
-        for (i, g) in view.guides().iter().enumerate() {
+        for (i, g) in doc.guides().iter().enumerate() {
             // the guide's line on the screen, through two of its points
             let (a, b) = match *g {
                 Guide::Vertical(x) => ((x, 0.0), (x, 1.0)),
@@ -169,39 +191,115 @@ impl Tools {
         best.map(|(_, i)| i)
     }
 
-    pub(super) fn guide_drag(&mut self, view: &mut View, p: (f64, f64)) {
-        let Some(Gesture::Guide { index, old, .. }) = &self.gesture else { return };
-        let c = view.to_canvas(p.0, p.1);
-        let new = match old {
-            Guide::Vertical(_) => Guide::Vertical(c.0.round()),
-            Guide::Horizontal(_) => Guide::Horizontal(c.1.round()),
-        };
-        let mut g = view.guides().to_vec();
-        if let Some(slot) = g.get_mut(*index) {
-            if *slot != new {
-                *slot = new;
-                if view.set_guides(g).is_ok() {
-                    self.events.push_back(ToolEvent::GuidesChanged);
-                }
+    /// The guides a guide gesture gives with the dragged guide at `at` (none: taken away).
+    fn guides_with(before: &[Guide], index: Option<usize>, vertical: bool, at: Option<f64>) -> Vec<Guide> {
+        let mut g = before.to_vec();
+        let new = at.map(|v| if vertical { Guide::Vertical(v) } else { Guide::Horizontal(v) });
+        match (index, new) {
+            (Some(i), Some(n)) if i < g.len() => g[i] = n,
+            (Some(i), None) if i < g.len() => {
+                g.remove(i);
             }
+            (None, Some(n)) => g.push(n),
+            _ => {}
         }
+        g
     }
 
-    pub(super) fn guide_up(&mut self, view: &mut View, g: Gesture) {
-        let Gesture::Guide { index, .. } = g else { return };
+    /// Puts `guides` in the guide gesture's step (held open, done again from the gesture's start each time).
+    fn guide_put(&mut self, hist: &mut History, view: &mut View, guides: Vec<Guide>, name: &str) {
+        let Some(Gesture::Guide { open, .. }) = self.gesture.as_mut() else { return };
+        if hist.document().guides() == guides.as_slice() {
+            return;
+        }
+        if *open {
+            let _ = hist.cancel();
+            *open = false;
+        }
+        hist.begin(name);
+        match hist.set_guides(guides) {
+            Ok(()) => *open = true,
+            Err(e) => {
+                let _ = hist.cancel();
+                self.gesture = None;
+                self.events.push_back(ToolEvent::Refused(e.to_string()));
+            }
+        }
+        view.take_guides(hist.document());
+        self.events.push_back(ToolEvent::GuidesChanged);
+    }
+
+    pub(super) fn guide_drag(&mut self, hist: &mut History, view: &mut View, p: (f64, f64)) {
+        let Some(Gesture::Guide { index, vertical, before, .. }) = &self.gesture else { return };
+        let (index, vertical) = (*index, *vertical);
+        let c = view.to_canvas(p.0, p.1);
+        let doc = hist.document();
+        let axis = if vertical { Axis::X } else { Axis::Y };
+        let v = if vertical { c.0 } else { c.1 }.round().clamp(-1e9, 1e9);
+        // a guide snaps to the canvas, not to the other guides
+        let v = self.snap_value(doc, view, axis, v, false);
+        let g = Tools::guides_with(before, index, vertical, Some(v));
+        let name = if index.is_some() { "move guide" } else { "add guide" };
+        self.guide_put(hist, view, g, name);
+    }
+
+    /// Ends a guide's drag: dropped outside the view it goes away (a new one is not made).
+    pub(super) fn guide_up(&mut self, hist: &mut History, view: &mut View, g: Gesture) {
+        let Gesture::Guide { index, vertical, before, open, pointer } = g else { return };
         let (w, h) = view.size();
         let (w, h) = (w as f64 / view.scale(), h as f64 / view.scale());
         let outside = self.hover.is_none_or(|p| p.0 < 0.0 || p.1 < 0.0 || p.0 >= w || p.1 >= h);
+        // the gesture again for the last change, then its step ended
+        self.gesture = Some(Gesture::Guide { pointer, index, vertical, before: before.clone(), open });
         if outside {
-            // a guide dropped off the view goes away
-            let mut v = view.guides().to_vec();
-            if index < v.len() {
-                v.remove(index);
-                if view.set_guides(v).is_ok() {
+            let gone = Tools::guides_with(&before, index, vertical, None);
+            if gone.as_slice() == before.as_slice() {
+                if let Some(Gesture::Guide { open: true, .. }) = self.gesture.take() {
+                    let _ = hist.cancel();
+                    view.take_guides(hist.document());
                     self.events.push_back(ToolEvent::GuidesChanged);
                 }
+                return;
             }
+            self.guide_put(hist, view, gone, "remove guide");
         }
+        let Some(Gesture::Guide { open, .. }) = self.gesture.take() else { return };
+        if open {
+            let _ = hist.end();
+            let name = if outside {
+                "remove guide"
+            } else if index.is_some() {
+                "move guide"
+            } else {
+                "add guide"
+            };
+            self.events.push_back(ToolEvent::StepMade(name.to_string()));
+        }
+    }
+
+    /// Starts dragging a new guide out of a ruler (0.34 5a1): `vertical` is the guide's direction (a vertical
+    /// guide comes from the ruler along the left edge, a horizontal one from the top), `pointer` the pointer that
+    /// pressed the ruler, `at` where (logical, usually just outside the view). The guide appears once the pointer
+    /// moves, follows it on whole pixels (snapping to the canvas's edges and centre) and is added as one step
+    /// (`"add guide"`) where it is released over the view; released outside the view it is not made. Moves and the
+    /// release come through [`Tools::event`] as for any drag. A gesture under way is finished first.
+    pub fn guide_from_ruler(
+        &mut self,
+        hist: &mut History,
+        view: &mut View,
+        pointer: u32,
+        vertical: bool,
+        at: (f64, f64),
+    ) -> Result<(), ImagingError> {
+        if !(at.0.abs() <= 1e9 && at.1.abs() <= 1e9) {
+            return Err(ImagingError::invalid("a position is a finite number within 1e9"));
+        }
+        self.finish(hist, view);
+        self.hover = Some(at);
+        let before = hist.document().guides().to_vec();
+        self.gesture = Some(Gesture::Guide { pointer, index: None, vertical, before, open: false });
+        self.refresh(hist, view);
+        Ok(())
     }
 }
 

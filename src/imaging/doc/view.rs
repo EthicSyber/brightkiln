@@ -2,7 +2,7 @@
 
 use super::cache::level_count;
 use super::overlay::{self, Overlay, OverlayLine};
-use super::{Document, LayerId, Rect64, RenderCache, RenderOptions, Renderer};
+use super::{Document, Guide, LayerId, Rect64, RenderCache, RenderOptions, Renderer};
 use crate::imaging::color::{Profile, Transform};
 use crate::imaging::resample::Affine;
 use crate::imaging::{Depth, ImagingError, Raster, Runner, TILE};
@@ -94,15 +94,6 @@ pub enum Outline {
     Ants,
     /// One colour.
     Static([u8; 3]),
-}
-
-/// A guide line across the view, at a position on the canvas.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Guide {
-    /// A vertical line at canvas x.
-    Vertical(f64),
-    /// A horizontal line at canvas y.
-    Horizontal(f64),
 }
 
 /// What a view draws besides the document (see [`View`] for where each goes).
@@ -388,7 +379,7 @@ impl Geo {
 ///   odd (`e` that width, `phase` 0 to 7).
 /// - A layer's bounds: the inside border, one logical pixel wide, of the plane pixels from the first whose centre
 ///   is at or past the rectangle's left edge (top edge) to the last before its right (bottom) edge.
-/// - Guides: a line one logical pixel wide from the first plane pixel at or past its position, across the view.
+/// - Guides (the document's, [`Document::guides`]): a line one logical pixel wide from the first plane pixel at or past its position, across the view.
 ///
 /// Everything but the outline, bounds and guides is part of the chunks; those three are drawn over them in that
 /// order, opaque. Last come the tools' shapes ([`View::set_overlay`], [`Overlay`]).
@@ -676,22 +667,17 @@ impl View {
         Ok(())
     }
 
-    /// The guides.
+    /// The guides the view draws: the document's as of the last [`View::update`] (guides belong to the document:
+    /// [`Document::set_guides`]).
     pub fn guides(&self) -> &[Guide] {
         &self.guides
     }
 
-    /// Sets the guides (positions must be finite).
-    pub fn set_guides(&mut self, guides: Vec<Guide>) -> Result<(), ImagingError> {
-        let pos: Vec<f64> = guides
-            .iter()
-            .map(|g| match g {
-                Guide::Vertical(x) | Guide::Horizontal(x) => *x,
-            })
-            .collect();
-        finite(&pos)?;
-        self.guides = guides;
-        Ok(())
+    /// Takes the document's guides without drawing anything (what the tool controller does as a guide moves).
+    pub(crate) fn take_guides(&mut self, doc: &Document) {
+        if self.guides != doc.guides() {
+            self.guides = doc.guides().to_vec();
+        }
     }
 
     /// The ants' phase, 0 to 7.
@@ -1074,6 +1060,7 @@ impl View {
             self.clamp();
         }
         self.bounds = self.settings.bounds.and_then(|id| doc.layer(id)).and_then(|l| l.extent());
+        self.take_guides(doc);
         let g = self.geo();
         let look = self.look();
         let (display, transform) = self.display_for(doc);

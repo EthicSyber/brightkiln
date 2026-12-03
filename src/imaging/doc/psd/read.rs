@@ -10,7 +10,9 @@ use crate::imaging::adjust::{ChannelMixer, Curve, Curves, Level, Levels, Posteri
 use crate::imaging::batch::Step;
 use crate::imaging::composite::BlendMode;
 use crate::imaging::convert::ConvertOptions;
-use crate::imaging::doc::{check_step, Content, DocFormat, Document, Layer, LayerMask, LoadOptions, Loaded, MAX_DEPTH};
+use crate::imaging::doc::{
+    check_step, Content, DocFormat, Document, Guide, Layer, LayerMask, LoadOptions, Loaded, MAX_DEPTH,
+};
 use crate::imaging::psd::parse::{self, Header, ParseOptions, Record, GREY};
 use crate::imaging::psd::{self as codec, damage, pixels, soft};
 use crate::imaging::{Depth, ErrorKind, ImagingError, Mode, PixelFormat, Raster, Runner};
@@ -550,6 +552,7 @@ pub(super) fn read(bytes: &[u8], o: &LoadOptions) -> Result<Loaded, ImagingError
     if codec::layered(&h) && f.layers.is_some() && !f.has_layers() {
         let mut doc = Document::new(h.width, h.height, ctx.depth())?;
         doc.set_meta(meta);
+        put_guides(&f, &mut doc, &mut w);
         return Ok(Loaded { document: doc, format: fmt, warnings: w });
     }
     // files whose layers are not read: the flattened image as one layer
@@ -574,6 +577,7 @@ pub(super) fn read(bytes: &[u8], o: &LoadOptions) -> Result<Loaded, ImagingError
         doc.set_meta(meta);
         let r = r.convert(doc.format(), &ConvertOptions::default())?;
         doc.push(Layer::pixels("Background", r))?;
+        put_guides(&f, &mut doc, &mut w);
         return Ok(Loaded { document: doc, format: fmt, warnings: w });
     }
 
@@ -691,5 +695,38 @@ pub(super) fn read(bytes: &[u8], o: &LoadOptions) -> Result<Loaded, ImagingError
     if f.header.channels > h.colour_channels() + 1 {
         w.push(ImagingError::format("alpha or spot channels (saved selections) are not kept"));
     }
+    put_guides(&f, &mut doc, &mut w);
     Ok(Loaded { document: doc, format: fmt, warnings: w })
+}
+
+/// The guides of the grid and guides resource (1032; positions in 1/32 pixel), put in the document. A resource
+/// that cannot be read is a warning (the guides are left out).
+fn put_guides(f: &parse::File<'_>, doc: &mut Document, w: &mut Vec<ImagingError>) {
+    let Some(r) = f.resource(crate::imaging::psd::RES_GRID_GUIDES) else { return };
+    let d = r.data.data;
+    let be = |k: usize| d.get(k..k + 4).map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]));
+    let read = || -> Option<Vec<Guide>> {
+        let n = be(12)? as usize;
+        if n > crate::imaging::doc::MAX_GUIDES || d.len() < 16 + 5 * n {
+            return None;
+        }
+        (0..n)
+            .map(|k| {
+                let at = be(16 + 5 * k)? as i32 as f64 / 32.0;
+                match d[16 + 5 * k + 4] {
+                    0 => Some(Guide::Vertical(at)),
+                    1 => Some(Guide::Horizontal(at)),
+                    _ => None,
+                }
+            })
+            .collect()
+    };
+    match read() {
+        Some(g) => {
+            if doc.set_guides(g).is_err() {
+                w.push(ImagingError::format("the guides could not be kept"));
+            }
+        }
+        None => w.push(ImagingError::format("the grid and guides resource cannot be read: its guides are not kept")),
+    }
 }

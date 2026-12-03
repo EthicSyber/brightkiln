@@ -8,6 +8,7 @@ mod nav;
 mod options;
 mod select;
 mod smooth;
+mod snap;
 mod xform;
 
 pub use options::{
@@ -15,6 +16,7 @@ pub use options::{
     LassoOptions, MarqueeOptions, MarqueeShape, MoveOptions, PenOptions, Preset, PressureCurve, TextOptions,
     ToolOptions, ToolSettings, WandOptions, ZoomOptions,
 };
+pub use xform::TransformNumbers;
 
 use super::{Combine, Document, History, LayerId, Overlay, View};
 use crate::actions::Mods;
@@ -480,6 +482,9 @@ pub enum ToolEvent {
     },
     /// The foreground or background colour changed otherwise (swapped, reset, set).
     ColorsChanged,
+    /// The press [`Tools::sample_once`] asked for sampled this colour: codes at the document's depth (0 to 255 or
+    /// 65535); the foreground colour is unchanged (0.34 5a1).
+    Sampled([u16; 4]),
     /// The text tool wants text from the app's field: for a new text layer at canvas point `at` (`layer` none), or
     /// for the text layer `layer` (its text now `text`). The app gives it with [`Tools::set_text`].
     TextWanted {
@@ -530,9 +535,12 @@ enum Gesture {
         before: (u64, u64, u32, u32),
         /// A text layer pressed with the text tool: a click without a drag asks for its text.
         text: bool,
+        /// What moves, on the canvas before the move (x0, y0, x1, y1), found at the first drag, for snapping.
+        span: Option<Option<[f64; 4]>>,
     },
-    /// A guide dragged.
-    Guide { pointer: u32, index: usize, old: super::Guide },
+    /// A guide of the document dragged: the one at `index` of the guides as they were (`before`), or a new one
+    /// from a ruler (`index` none); `open` while its step is held open.
+    Guide { pointer: u32, index: Option<usize>, vertical: bool, before: Vec<super::Guide>, open: bool },
     /// A free transform (open until committed or cancelled).
     Xform(Box<xform::Xf>),
     /// A crop box (open until committed or cancelled).
@@ -718,6 +726,8 @@ pub struct Tools {
     text_for: Option<TextFor>,
     /// The pressure of the last sample (after the curve).
     pressure: f32,
+    /// The next press samples a colour for the app ([`Tools::sample_once`]).
+    sampling: bool,
 }
 
 impl Default for Tools {
@@ -795,6 +805,7 @@ impl Tools {
             digit: None,
             fill_group: Tool::Fill,
             text_for: None,
+            sampling: false,
             pressure: 1.0,
         }
     }
@@ -1216,6 +1227,10 @@ impl Tools {
 
     /// Cancels the gesture under way: its step cancelled, the view or guide put back, nothing selected.
     pub fn cancel(&mut self, hist: &mut History, view: &mut View) {
+        if self.sampling {
+            self.sampling = false;
+            self.refresh(hist, view);
+        }
         let Some(g) = self.gesture.take() else { return };
         match g {
             Gesture::Pan { start, .. } | Gesture::Zoom { start, .. } | Gesture::Rotate { start, .. } => {
@@ -1236,16 +1251,10 @@ impl Tools {
                     let _ = hist.cancel();
                 }
             }
-            Gesture::Guide { index, old, .. } => {
-                let mut g = view.guides().to_vec();
-                if let Some(slot) = g.get_mut(index) {
-                    if *slot != old {
-                        *slot = old;
-                        if view.set_guides(g).is_ok() {
-                            self.events.push_back(ToolEvent::GuidesChanged);
-                        }
-                    }
-                }
+            Gesture::Guide { open: true, .. } => {
+                let _ = hist.cancel();
+                view.take_guides(hist.document());
+                self.events.push_back(ToolEvent::GuidesChanged);
             }
             _ => {}
         }
@@ -1339,6 +1348,9 @@ impl Tools {
         if button != Button::Primary {
             return;
         }
+        if self.sampling {
+            return self.sample_press(hist, view, p);
+        }
         match &self.gesture {
             Some(Gesture::Xform(_)) => return self.xf_down(hist, view, pointer, p, clicks),
             Some(Gesture::Crop(_)) => return self.crop_down(hist, view, pointer, p, clicks),
@@ -1417,11 +1429,13 @@ impl Tools {
             }
             Gesture::Zoom { .. } => self.zoom_drag(view, p),
             Gesture::Rotate { .. } => self.rotate_drag(view, p),
-            Gesture::Marquee { .. } | Gesture::Lasso { .. } | Gesture::Polygon { .. } => self.select_drag(view, p),
+            Gesture::Marquee { .. } | Gesture::Lasso { .. } | Gesture::Polygon { .. } => {
+                self.select_drag(hist, view, p)
+            }
             Gesture::Moving { .. } => self.move_drag(hist, view, p),
-            Gesture::Guide { .. } => self.guide_drag(view, p),
+            Gesture::Guide { .. } => self.guide_drag(hist, view, p),
             Gesture::Xform(_) => self.xf_drag(hist, view, p),
-            Gesture::Crop(_) => self.crop_drag(view, p),
+            Gesture::Crop(_) => self.crop_drag(hist, view, p),
             Gesture::Stroke(_) => {
                 let pr = self.pressure;
                 self.stroke_to(hist, view, &[(p, pr)]);
@@ -1439,7 +1453,7 @@ impl Tools {
             Gesture::Zoom { .. } => self.zoom_up(hist, view, g),
             Gesture::Marquee { .. } | Gesture::Lasso { .. } | Gesture::Polygon { .. } => self.select_up(hist, view, g),
             Gesture::Moving { .. } => self.move_up(hist, g),
-            Gesture::Guide { .. } => self.guide_up(view, g),
+            Gesture::Guide { .. } => self.guide_up(hist, view, g),
             Gesture::Xform(xf) => self.xf_commit(hist, *xf),
             Gesture::Crop(cr) => self.crop_commit(hist, *cr),
             Gesture::Stroke(live) => self.stroke_up(hist, view, *live),
@@ -1712,13 +1726,16 @@ impl Tools {
     }
 
     fn want_cursor(&self, hist: &History, view: &View) -> ToolCursor {
+        if self.sampling {
+            return ToolCursor::Eyedropper;
+        }
         if let Some(c) = self.session_cursor(view) {
             return c;
         }
         match &self.gesture {
             Some(Gesture::Pan { .. }) => return ToolCursor::Grabbing,
             Some(Gesture::Moving { .. }) => return ToolCursor::Move,
-            Some(Gesture::Guide { old: super::Guide::Vertical(_), .. }) => return ToolCursor::ResizeEw,
+            Some(Gesture::Guide { vertical: true, .. }) => return ToolCursor::ResizeEw,
             Some(Gesture::Guide { .. }) => return ToolCursor::ResizeNs,
             Some(Gesture::Stroke(_)) => return ToolCursor::Brush,
             Some(Gesture::Pick { .. }) => return ToolCursor::Eyedropper,
@@ -1751,8 +1768,9 @@ impl Tools {
             Tool::Eyedropper => ToolCursor::Eyedropper,
             Tool::Text => ToolCursor::Text,
             Tool::Move => {
-                if let Some(g) = self.hover.and_then(|p| self.guide_at(view, p)) {
-                    return match view.guides()[g] {
+                let doc = hist.document();
+                if let Some(g) = self.hover.and_then(|p| self.guide_at(doc, view, p)) {
+                    return match doc.guides()[g] {
                         super::Guide::Vertical(_) => ToolCursor::ResizeEw,
                         super::Guide::Horizontal(_) => ToolCursor::ResizeNs,
                     };

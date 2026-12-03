@@ -67,9 +67,8 @@ fn settings(k: u8, doc: &Document) -> (String, ViewSettings, Vec<Guide>) {
             s.edge = None;
             s.pixel_grid = Some(1.5);
             s.outline = Outline::None;
-            let g = vec![Guide::Horizontal(12.5), Guide::Vertical(-1.0)];
-            let t = r#"{"edge": null, "pixel_grid": 1.5, "outline": "none", "guides": [{"horizontal": 12.5}, {"vertical": -1}]}"#;
-            (t.into(), s, g)
+            let t = r#"{"edge": null, "pixel_grid": 1.5, "outline": "none"}"#;
+            (t.into(), s, Vec::new())
         }
         _ => {
             s.bounds = doc.ids().first().copied();
@@ -149,7 +148,7 @@ fuzz_target!(|data: &[u8]| {
                     let (t, s, g) = settings(b.get(), &doc);
                     assert_eq!(bk_img_view_set_settings(cv, t.as_ptr() as *const c_char, t.len()), BK_OK);
                     rv.set_settings(s).unwrap();
-                    rv.set_guides(g).unwrap();
+                    assert!(g.is_empty());
                 }
                 7 => {
                     // fuzzed text: refused, or read (then both go back to known settings)
@@ -159,7 +158,7 @@ fuzz_target!(|data: &[u8]| {
                         let (t, s, g) = settings(0, &doc);
                         assert_eq!(bk_img_view_set_settings(cv, t.as_ptr() as *const c_char, t.len()), BK_OK);
                         rv.set_settings(s).unwrap();
-                        rv.set_guides(g).unwrap();
+                        assert!(g.is_empty());
                     }
                 }
                 8 => {

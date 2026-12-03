@@ -310,6 +310,30 @@ module others will reuse.
   editor_lab's `tools` section in three languages (`ToolRun` in Rust and Python, the `t*` helpers in C); fuzz
   `tools_ffi_calls`.
 
+## Guides, rulers and snapping (`imaging/doc/guides.rs`, `ruler.rs`, `tools/snap.rs`, 0.34 5a1)
+
+- `guides.rs`: `Guide` (moved from `view.rs`), `Document::guides` / `set_guides` (`check_guides`: `MAX_GUIDES`,
+  `GUIDE_REACH`), and the maps the geometry calls (`guides_shifted` in `reframe`, `guides_oriented` in `orient`,
+  `guides_scaled` in `image_size_with`; a map taking a guide past the reach drops it). History: `exec` wraps
+  `exec_cmd`, comparing the guides before and after any command and putting a `Rec::Guides` of the old ones first
+  in the step's records, so undo puts them back after the canvas (the undo paths `shift_to`, `swap_all` and the
+  orientation's inverse do not need to know); `Command::SetGuides` sets them and lets the wrapper record.
+  `.bkimage`: `GUID` chunk (`REQUIRED`), version 4 only with guides; `guides_of` reads it. PSD: resource 1032
+  (`RES_GRID_GUIDES`) in `doc/psd/read.rs` (`put_guides`) and `write.rs`. Text: `batch/text/view.rs`'s
+  `guides_from_text` / `guides_to_text` (C and Python), the session's `"guides"` command.
+- `ruler.rs`: `View::ruler_marks`; the step is `m · 10^k` made by `step_of` (a product, or one division by an
+  exact power of ten), majors counted as whole multiples of it, minors as `i · m · 10^k / n`, so labels print
+  exactly and every machine agrees; `at` is `to_screen` of the value, so flips come out right without a case.
+- `tools/snap.rs`: `snap_value` (one coordinate to the nearest line in reach), `snap_point`, `snap_span` (a move of
+  a span: the nearest of its ends and middle), lines from `snap_lines` (guides, canvas edges and centre, as the
+  options allow); reach is `snap_distance / zoom` canvas pixels. Gestures call them where they take the pointer:
+  `select.rs` (marquee corners), `moving.rs` (`span` of what moves, found on the first drag before the step opens;
+  guides), `xform.rs` (crop and free transform). `Gesture::Guide` holds `before` and its step open; `guide_put`
+  cancels and applies again, as moves do.
+- Tests: `tests/imaging_doc_guides.rs` (geometry each undone and redone, files, scripts, rulers, the controller's
+  snapping, numbers, ratio and sampling), `tests/ffi_imaging_doc_guides.rs` (C against Rust),
+  `python/tests/test_imaging_doc_guides.py` (psd-tools reads resource 1032); `doc_fix::command` makes `SetGuides`.
+
 ## Colour management (`imaging/color/`, 0.34 4a1)
 
 - `mod.rs`: `Curve` (`eval` is the documented rule, shared by every path), `Primaries`, `Profile` (an `Arc` of the

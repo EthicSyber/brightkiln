@@ -7539,6 +7539,10 @@ guide and the Rust documentation of `brightkiln::imaging::doc`; every result is 
   assigned), `imaging.Document.linear_light` (True draws the document in linear light: layers composite, and
   painting, gradients and resampling work, in the working profile's linear values; False, the default, on stored
   values); each change is a step when the history is on.
+- Guides (0.34 5a1): `imaging.Document.guides` (a list of `{"vertical": x}` and `{"horizontal": y}` dicts, canvas
+  pixels; set such dicts or `("vertical", x)` pairs, at most 4096 within 1e9 of the origin; a step named
+  `"guides"` when the history is on; crops, canvas and image sizes and quarter turns move them; `.bkimage` and PSD
+  files keep them).
 - `imaging.load_document(data, control=None, **options)` and `imaging.open_document(path, control=None,
   **options)`: a `.bkimage` file read whole, an OpenRaster or PSD file read, or an image file imported, as an
   `imaging.LoadedDocument` (`document`, `format`: `"bkimage"`, `"openraster"`, `"psd"` or the image's `Format`,
@@ -7707,8 +7711,8 @@ the fits take one, copying it as it is then.
 - Settings: `imaging.View.settings` (a dict with the keys of `imaging.VIEW_DEFAULTS`: `checker_size`,
   `checker_light`, `checker_dark`, `background`, `edge` (or None), `pixel_grid` (the zoom it shows from, or None),
   `pixel_grid_color`, `grid` (None or `{"spacing", "subdivisions", "color"}`), `outline` (`"ants"`, `"none"` or
-  `{"static": [r, g, b]}`), `bounds` (a layer or its id, or None), `bounds_color`, `guide_color`, `guides` (a list of
-  `{"vertical": x}` and `{"horizontal": y}`); keys left out of a dict set take their defaults; bad values raise
+  `{"static": [r, g, b]}`), `bounds` (a layer or its id, or None), `bounds_color`, `guide_color`; keys left out of a
+  dict set take their defaults; the guides drawn are the document's, `imaging.Document.guides`; bad values raise
   `brightkiln.data.DataError`), `imaging.View.configure(**changes)` (only the keys given change),
   `imaging.View.ants_phase` (0 to 7: advance it about every 100 ms to march the ants), `imaging.View.cache` (the
   `imaging.RenderCache` it draws through; set a document's `render_cache` to share its tiles).
@@ -7730,6 +7734,11 @@ the fits take one, copying it as it is then.
   converted from the document's working profile; None, the default, shows the stored values as they are),
   `imaging.View.display_color(doc, codes)` (the 8-bit `(r, g, b, a)` a swatch of a document colour, four codes at its
   depth, should show in this view).
+- Rulers (0.34 5a1; the [editor guide](editor.md#guides-rulers-and-snapping)): `imaging.View.ruler_marks(doc,
+  vertical=False, units="pixels")` (the marks of the ruler along the view's top edge, or its left edge with
+  `vertical=True`, for the view as it is and `doc`'s density: `imaging.RulerMark` tuples `(at, value, major,
+  label)`, `at` in logical pixels from the view's edge, `label` a major mark's number as text or None; units from
+  `imaging.RULER_UNITS`: `"pixels"`, `"inches"`, `"centimeters"`, `"millimeters"`; none for a turned view).
 
 ### imaging.Tools
 
@@ -7751,7 +7760,8 @@ changes of the view. It holds no document and no view: each call that needs them
 - What it tells the app: `imaging.Tools.poll()` (the next `imaging.ToolEvent`, or None), `imaging.Tools.events()`
   (all waiting). `imaging.ToolEvent` has a `kind` from `imaging.TOOL_EVENT_KINDS` (`"status"`, `"step_made"`,
   `"tool_changed"`, `"cursor_changed"`, `"layer_chosen"`, `"guides_changed"`, `"view_changed"`,
-  `"options_changed"`, `"refused"`, `"color_picked"`, `"colors_changed"`, `"text_wanted"`) and the data it holds:
+  `"options_changed"`, `"refused"`, `"color_picked"`, `"colors_changed"`, `"text_wanted"`, `"sampled"`) and the
+  data it holds:
   `text`, `tool`, `temporary`, `cursor`, `shape`, `layer`, `color`, `background`, `at`, `position`, `pixel`,
   `selection` (None where they do not apply).
 - Tools and commands: `imaging.TOOLS` (the tools' names), `imaging.Tools.tool`, `imaging.Tools.active_tool`,
@@ -7769,6 +7779,14 @@ changes of the view. It holds no document and no view: each call that needs them
   (draws what the view should show: a free transform's preview while one is open), `imaging.Tools.last_stroke`
   (`(x, y, pressure)` tuples), `imaging.Tools.gradient_ends`, `imaging.Tools.transform_quad`,
   `imaging.Tools.crop_box` (None when there is none).
+- Guides, numbers and sampling (0.34 5a1): `imaging.Tools.guide_from_ruler(doc, view, vertical, at, pointer=0)`
+  (a new guide dragged out of a ruler pressed at logical point `at`; the moves and release follow as events),
+  `imaging.Tools.transform_numbers` (an open free transform's box as an `imaging.TransformNumbers` tuple `(x, y,
+  width, height, angle, rectangle)`, or None), `imaging.Tools.set_transform_numbers(doc, view, x, y, width, height,
+  angle=0.0)`, `imaging.Tools.set_crop_box(doc, view, centre, width, height, angle=0.0)` (the crop tool in use or a
+  box open), `imaging.Tools.sample_once(doc, view)` (the next press gives a `"sampled"` event with its `color`) and
+  `imaging.Tools.sampling`. Snapping and a crop ratio are options: `general.snap` (off by default),
+  `general.snap_to_guides`, `general.snap_to_canvas`, `general.snap_distance`, `crop.ratio` (`"free"` or `"w:h"`).
 
 ### imaging.RenderCache
 

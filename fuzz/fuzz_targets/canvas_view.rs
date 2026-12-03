@@ -13,7 +13,6 @@ fn fresh(v: &View, doc: &brightkiln::imaging::doc::Document) -> Vec<u8> {
     let (w, h) = v.size();
     let mut f = View::new(w, h, v.scale()).unwrap();
     f.set_settings(v.settings().clone()).unwrap();
-    f.set_guides(v.guides().to_vec()).unwrap();
     f.set_ants_phase(v.ants_phase());
     f.set_threads(1);
     f.update(doc);
@@ -65,7 +64,7 @@ fuzz_target!(|data: &[u8]| {
                 }
                 s.bounds = hist.document().ids().first().copied();
                 v.set_settings(s).unwrap();
-                v.set_guides(vec![Guide::Vertical(rng.below(300) as f64 / 3.0)]).unwrap();
+                let _ = hist.set_guides(vec![Guide::Vertical(rng.below(300) as f64 / 3.0)]);
                 v.set_ants_phase(b);
             }
             6 => {

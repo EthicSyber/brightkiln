@@ -590,6 +590,35 @@ fn resources(doc: &Document, w: &mut Vec<ImagingError>) -> Result<Vec<u8>, Imagi
     }
     vi.extend(1u32.to_be_bytes());
     resource(&mut out, RES_VERSION, &vi)?;
+    if !doc.guides().is_empty() {
+        // version 1, Photoshop's grid cycle (a quarter inch at 72 ppi, in 1/32 pixel), then the guides
+        let mut g = 1u32.to_be_bytes().to_vec();
+        g.extend(576u32.to_be_bytes());
+        g.extend(576u32.to_be_bytes());
+        let mut kept = Vec::new();
+        let (mut rounded, mut far) = (false, false);
+        for d in doc.guides() {
+            let v = (d.position() * 32.0).round();
+            if v.abs() > i32::MAX as f64 {
+                far = true;
+                continue;
+            }
+            rounded |= v / 32.0 != d.position();
+            kept.push((v as i32, u8::from(!d.is_vertical())));
+        }
+        g.extend((kept.len() as u32).to_be_bytes());
+        for (v, dir) in kept {
+            g.extend(v.to_be_bytes());
+            g.push(dir);
+        }
+        resource(&mut out, crate::imaging::psd::RES_GRID_GUIDES, &g)?;
+        if rounded {
+            w.push(ImagingError::format("guides are rounded to 1/32 pixel (PSD keeps no finer)"));
+        }
+        if far {
+            w.push(ImagingError::format("guides farther than 67 million pixels from the origin are not kept"));
+        }
+    }
     if let Some(d) = &m.density {
         // pixels per inch as 16.16 fixed point; the unit only says how Photoshop shows it
         let k = match d.unit {

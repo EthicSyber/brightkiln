@@ -735,23 +735,76 @@ fn locked_and_missing_layers_are_refused() {
 #[test]
 fn guides_are_dragged_and_dropped() {
     each_look(|r| {
-        r.view.set_guides(vec![Guide::Vertical(40.0), Guide::Horizontal(60.0)]).unwrap();
+        let g0 = vec![Guide::Vertical(40.0), Guide::Horizontal(60.0)];
+        r.hist.set_guides(g0.clone()).unwrap();
+        r.want.set_guides(g0).unwrap();
+        r.view.update(r.hist.document());
+        r.events();
         r.tools.set_tool(Tool::Move);
         r.drag((40.0, 10.0), (52.3, 30.0), N);
-        assert_eq!(r.view.guides(), &[Guide::Vertical(52.0), Guide::Horizontal(60.0)]);
-        assert!(r.events().contains(&ToolEvent::GuidesChanged));
-        r.check(); // the document did not move
-                   // Escape puts it back
+        let moved = vec![Guide::Vertical(52.0), Guide::Horizontal(60.0)];
+        assert_eq!(r.hist.document().guides(), &moved[..]);
+        assert_eq!(r.view.guides(), &moved[..]);
+        let ev = r.events();
+        assert!(ev.contains(&ToolEvent::GuidesChanged));
+        assert!(ev.contains(&ToolEvent::StepMade("move guide".into())));
+        r.want.set_guides(moved).unwrap();
+        r.check(); // one step, the layers untouched
+                   // Escape puts it back, no step
+        let n = r.hist.undo_count();
         r.press((10.0, 60.0), N);
         r.move_to((10.0, 70.0), N);
-        assert_eq!(r.view.guides()[1], Guide::Horizontal(70.0));
+        assert_eq!(r.hist.document().guides()[1], Guide::Horizontal(70.0));
         r.key(BK_K_ESCAPE, N);
+        assert_eq!(r.hist.document().guides()[1], Guide::Horizontal(60.0));
         assert_eq!(r.view.guides()[1], Guide::Horizontal(60.0));
+        assert_eq!(r.hist.undo_count(), n);
         // dropped off the view, it goes
         r.press((10.0, 60.0), N);
         r.move_to((10.0, 65.0), N);
         r.send(Input::release(-50.0, -50.0, 1e3, N));
-        assert_eq!(r.view.guides(), &[Guide::Vertical(52.0)]);
+        assert_eq!(r.hist.document().guides(), &[Guide::Vertical(52.0)]);
+        assert!(r.steps().contains(&"remove guide".to_string()));
+        r.want.set_guides(vec![Guide::Vertical(52.0)]).unwrap();
+        r.check();
+        // undone, it comes back
+        r.hist.undo().unwrap();
+        assert_eq!(r.hist.document().guides().len(), 2);
+        r.hist.redo().unwrap();
+    });
+}
+
+#[test]
+fn guides_come_out_of_rulers_and_snap() {
+    each_look(|r| {
+        let mut s = r.tools.settings().clone();
+        s.options.general.snap = true;
+        r.tools.set_settings(s).unwrap();
+        r.events();
+        // a vertical guide out of the left ruler: nothing until it moves, then on whole pixels
+        let p = r.at((-30.0, 40.0));
+        r.tools.guide_from_ruler(&mut r.hist, &mut r.view, 0, true, p).unwrap();
+        assert!(r.hist.document().guides().is_empty());
+        r.move_to((33.4, 40.0), N);
+        assert_eq!(r.hist.document().guides(), &[Guide::Vertical(33.0)]);
+        // near the canvas's centre (x 60) it snaps there
+        let reach = 6.0 / r.view.zoom();
+        r.move_to((60.0 + reach * 0.8, 40.0), N);
+        assert_eq!(r.hist.document().guides(), &[Guide::Vertical(60.0)]);
+        r.release((60.0 + reach * 0.8, 40.0), N);
+        assert!(r.steps().contains(&"add guide".to_string()));
+        r.want.set_guides(vec![Guide::Vertical(60.0)]).unwrap();
+        r.check();
+        // released outside the view: no guide, no step
+        let n = r.hist.undo_count();
+        let p = r.at((10.0, -30.0));
+        r.tools.guide_from_ruler(&mut r.hist, &mut r.view, 0, false, p).unwrap();
+        r.move_to((10.0, 20.0), N);
+        assert_eq!(r.hist.document().guides().len(), 2);
+        r.send(Input::release(-50.0, -50.0, 1e3, N));
+        assert_eq!(r.hist.document().guides(), &[Guide::Vertical(60.0)]);
+        assert_eq!(r.hist.undo_count(), n);
+        assert!(r.tools.guide_from_ruler(&mut r.hist, &mut r.view, 0, true, (f64::NAN, 0.0)).is_err());
     });
 }
 

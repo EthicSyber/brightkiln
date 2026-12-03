@@ -2077,7 +2077,6 @@ VIEW_DEFAULTS = {
     "checker_size": 8, "checker_light": [255, 255, 255], "checker_dark": [204, 204, 204],
     "background": [40, 40, 40], "edge": [16, 16, 16], "pixel_grid": 8, "pixel_grid_color": [128, 128, 128, 96],
     "grid": None, "outline": "ants", "bounds": None, "bounds_color": [0, 160, 255], "guide_color": [0, 255, 255],
-    "guides": [],
 }
 
 
@@ -2285,13 +2284,13 @@ class View:
 
     @property
     def settings(self):
-        """The settings and guides as a dict with every key of `VIEW_DEFAULTS`: ``checker_size`` (logical pixels, 1
+        """The settings as a dict with every key of `VIEW_DEFAULTS`: ``checker_size`` (logical pixels, 1
         to 256), ``checker_light``, ``checker_dark``, ``background`` (``[r, g, b]``), ``edge`` (``[r, g, b]`` or
         None), ``pixel_grid`` (the zoom it shows from, or None), ``pixel_grid_color`` (``[r, g, b, a]``), ``grid``
         (None or ``{"spacing", "subdivisions", "color"}``), ``outline`` (``"ants"``, ``"none"`` or
-        ``{"static": [r, g, b]}``), ``bounds`` (a layer id or None), ``bounds_color``, ``guide_color`` and
-        ``guides`` (a list of ``{"vertical": x}`` and ``{"horizontal": y}``, canvas pixels). Setting it takes a
-        dict: keys left out take their defaults (`configure` changes only the keys given)."""
+        ``{"static": [r, g, b]}``), ``bounds`` (a layer id or None), ``bounds_color`` and ``guide_color``. Setting it
+        takes a dict: keys left out take their defaults (`configure` changes only the keys given). The guides a view
+        draws are the document's (`Document.guides`)."""
         t = _bytes_out(_L.bk_img_view_settings, self._live())
         d = dict(VIEW_DEFAULTS)
         d.update(_json.loads(t.decode("utf-8")))
@@ -2479,7 +2478,8 @@ TOOL_CURSORS = ("arrow", "crosshair", "crosshair_add", "crosshair_subtract", "cr
                 "grabbing", "zoom_in", "zoom_out", "rotate", "resize_ew", "resize_ns", "resize_nwse", "resize_nesw",
                 "not_allowed", "brush", "eyedropper", "fill", "text")
 TOOL_EVENT_KINDS = (None, "status", "step_made", "tool_changed", "cursor_changed", "layer_chosen", "guides_changed",
-                    "view_changed", "options_changed", "refused", "color_picked", "colors_changed", "text_wanted")
+                    "view_changed", "options_changed", "refused", "color_picked", "colors_changed", "text_wanted",
+                    "sampled")
 _DEVICES = {"mouse": 0, "pen": 1, "eraser": 2, "touch": 3}
 _BUTTONS = {"primary": 0, "secondary": 1, "middle": 2}
 _INPUTS = {"down": 1, "move": 2, "up": 3, "wheel": 4, "key": 5, "mods": 6, "leave": 7, "focus_lost": 8,
@@ -2533,7 +2533,8 @@ def _sample(s):
 class ToolEvent:
     """Something the tool controller tells the app (`Tools.poll`): `kind` (one of ``"status"``, ``"step_made"``,
     ``"tool_changed"``, ``"cursor_changed"``, ``"layer_chosen"``, ``"guides_changed"``, ``"view_changed"``,
-    ``"options_changed"``, ``"refused"``, ``"color_picked"``, ``"colors_changed"``, ``"text_wanted"``) and its data:
+    ``"options_changed"``, ``"refused"``, ``"color_picked"``, ``"colors_changed"``, ``"text_wanted"``,
+    ``"sampled"``) and its data:
     `text` (a step's name, a refusal's reason, a text layer's text), `tool` and `temporary`, `cursor` (a name of
     `TOOL_CURSORS`) and `shape` (a ``CURSOR_*`` shape), `layer` (an id, or None), `color` (codes at the document's
     depth) and `background`, `at` (a canvas point: where text is wanted), and for ``"status"`` the `position`
@@ -2576,6 +2577,8 @@ def _tool_event(e):
         return ToolEvent(kind, color=tuple(e.color), background=bool(e.background))
     if kind == "text_wanted":
         return ToolEvent(kind, layer=e.layer or None, at=(e.x, e.y), text=text)
+    if kind == "sampled":
+        return ToolEvent(kind, color=tuple(e.color))
     return ToolEvent(kind)
 
 
@@ -2944,3 +2947,153 @@ for _n, _a in {
     _fn = getattr(_L, _n)
     _fn.restype, _fn.argtypes = c_int32, _a
 _L.bk_img_tools_live_handles.restype, _L.bk_img_tools_live_handles.argtypes = c_size_t, []
+
+
+# -------------------------------------------------------------------- guides, rulers, numbers (5a1)
+
+RULER_UNITS = ("pixels", "inches", "centimeters", "millimeters")
+
+RulerMark = _namedtuple("RulerMark", "at value major label")
+RulerMark.__doc__ = """One mark of a ruler (`View.ruler_marks`): `at` (logical pixels from the view's left or top edge),
+`value` (in the ruler's units), `major` (a mark with a number) and `label` (that number as text, None for a minor
+mark)."""
+
+
+class _RulerMark(Structure):
+    _fields_ = [("at", ctypes.c_double), ("value", ctypes.c_double), ("major", c_uint8),
+                ("label", ctypes.c_char * 24)]
+
+
+class _TransformNumbers(Structure):
+    _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double), ("width", ctypes.c_double),
+                ("height", ctypes.c_double), ("angle", ctypes.c_double), ("rectangle", c_uint8)]
+
+
+TransformNumbers = _namedtuple("TransformNumbers", "x y width height angle rectangle")
+TransformNumbers.__doc__ = """A free transform's box in numbers (`Tools.transform_numbers`): its centre `x`, `y`
+(canvas pixels), `width` along its top edge, `height` down its side (negative when mirrored), `angle` (degrees
+clockwise, above -180 up to 180) and `rectangle` (False once skewed or distorted)."""
+
+
+def _guide_list(guides):
+    out = []
+    for g in guides:
+        if isinstance(g, dict) and len(g) == 1 and next(iter(g)) in ("vertical", "horizontal"):
+            k, v = next(iter(g.items()))
+        else:
+            try:
+                k, v = g
+            except (TypeError, ValueError):
+                raise TypeError(f"a guide is {{\"vertical\": x}}, {{\"horizontal\": y}} or (\"vertical\" or "
+                                f"\"horizontal\", position), not {g!r}") from None
+            if k not in ("vertical", "horizontal"):
+                raise ValueError(f"a guide is \"vertical\" or \"horizontal\", not {k!r}")
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            raise TypeError(f"a guide's position is a number, not {v!r}")
+        out.append({k: float(v)})
+    return out
+
+
+def _doc_guides(self):
+    t = _bytes_out(_L.bk_img_doc_guides, self._handle)
+    return _json.loads(t.decode("utf-8"))
+
+
+def _set_doc_guides(self, guides):
+    t = _json.dumps(_guide_list(guides), allow_nan=False).encode("utf-8") if guides else b""
+    _check(_L.bk_img_doc_set_guides(self._handle, t, len(t)))
+
+
+Document.guides = property(_doc_guides, _set_doc_guides, doc="""The guides: a list of ``{"vertical": x}`` and
+``{"horizontal": y}`` dicts (canvas pixels, in the order given). Setting it takes such dicts or ``("vertical", x)``
+pairs; a step named ``"guides"`` when the history is on and they change. At most 4096, each within 1e9 of the canvas's
+origin. Crops, canvas and image sizes and quarter turns move them with the canvas; views draw them.""")
+
+
+def _ruler_marks(self, doc, vertical=False, units="pixels"):
+    """The marks of the ruler along the view's top edge (``vertical=False``: canvas x) or left edge (True: canvas y)
+    in `units` (one of `RULER_UNITS`), for the view as it is and `doc`'s density (72 pixels per inch without one):
+    `RulerMark` tuples in order of value. A turned view's rulers have none."""
+    if units not in RULER_UNITS:
+        raise ValueError(f"units are one of {', '.join(RULER_UNITS)}, not {units!r}")
+    hv, hd = self._live(), doc._handle
+    n = c_size_t()
+    _check(_L.bk_img_view_ruler_marks(hv, hd, 1 if vertical else 0, RULER_UNITS.index(units), None, 0,
+                                      ctypes.byref(n)))
+    arr = (_RulerMark * n.value)()
+    _check(_L.bk_img_view_ruler_marks(hv, hd, 1 if vertical else 0, RULER_UNITS.index(units), arr, n.value,
+                                      ctypes.byref(n)))
+    return [RulerMark(m.at, m.value, bool(m.major), m.label.decode("utf-8") if m.major else None)
+            for m in arr[:n.value]]
+
+
+View.ruler_marks = _ruler_marks
+
+
+def _guide_from_ruler(self, doc, view, vertical, at, pointer=0):
+    """Starts dragging a new guide out of a ruler: `vertical` its direction (True from the ruler along the left
+    edge, False from the top), `at` the press, ``(x, y)`` logical (usually just outside the view). It follows the
+    pointer's moves on whole pixels and is added as one step (``"add guide"``) where it is released over the view;
+    released outside it, none is made."""
+    x, y = at
+    hd, hv = self._dv(doc, view)
+    _check(_L.bk_img_tools_guide_from_ruler(self._live(), hd, hv, _uint(pointer, "pointer"), 1 if vertical else 0,
+                                            float(x), float(y)))
+
+
+def _sample_once(self, doc, view):
+    """Makes the next press sample a colour for the app (a ``"sampled"`` event with codes at the document's depth)
+    instead of doing what the tool does; the colours stay. Escape or `cancel` stops it."""
+    hd, hv = self._dv(doc, view)
+    _check(_L.bk_img_tools_sample_once(self._live(), hd, hv))
+
+
+def _sampling(self):
+    return bool(_check(_L.bk_img_tools_sampling(self._live())))
+
+
+def _transform_numbers(self):
+    n = _TransformNumbers()
+    if _L.bk_img_tools_transform_numbers(self._live(), ctypes.byref(n)) != 1:
+        return None
+    return TransformNumbers(n.x, n.y, n.width, n.height, n.angle, bool(n.rectangle))
+
+
+def _set_transform_numbers(self, doc, view, x, y, width, height, angle=0.0):
+    """Sets an open free transform's box: a rectangle centred at (`x`, `y`), `width` along its top edge turned `angle`
+    degrees clockwise, `height` down its side (negative: mirrored)."""
+    n = _TransformNumbers(float(x), float(y), float(width), float(height), float(angle), 1)
+    hd, hv = self._dv(doc, view)
+    _check(_L.bk_img_tools_set_transform_numbers(self._live(), hd, hv, ctypes.byref(n)))
+
+
+def _set_crop_box(self, doc, view, centre, width, height, angle=0.0):
+    """Opens or replaces a crop box: centred at `centre` (``(x, y)``), `width` x `height` pixels (rounded), turned
+    `angle` degrees. The crop tool must be in use or a crop box open."""
+    cx, cy = centre
+    a = (ctypes.c_double * 5)(float(cx), float(cy), float(width), float(height), float(angle))
+    hd, hv = self._dv(doc, view)
+    _check(_L.bk_img_tools_set_crop_box(self._live(), hd, hv, a))
+
+
+Tools.guide_from_ruler = _guide_from_ruler
+Tools.sample_once = _sample_once
+Tools.sampling = property(_sampling, doc="Whether the next press samples a colour for the app (`sample_once`).")
+Tools.transform_numbers = property(_transform_numbers, doc="""A free transform under way: its box as
+`TransformNumbers`, or None.""")
+Tools.set_transform_numbers = _set_transform_numbers
+Tools.set_crop_box = _set_crop_box
+
+for _n, _a in {
+    "bk_img_doc_guides": [_P, POINTER(POINTER(c_uint8)), _PS],
+    "bk_img_doc_set_guides": [_P, _B, _S],
+    "bk_img_view_ruler_marks": [_P, _P, c_uint8, _U, POINTER(_RulerMark), _S, _PS],
+    "bk_img_tools_guide_from_ruler": [_P, _P, _P, _U, c_uint8, ctypes.c_double, ctypes.c_double],
+    "bk_img_tools_sample_once": [_P, _P, _P],
+    "bk_img_tools_sampling": [_P],
+    "bk_img_tools_transform_numbers": [_P, POINTER(_TransformNumbers)],
+    "bk_img_tools_set_transform_numbers": [_P, _P, _P, POINTER(_TransformNumbers)],
+    "bk_img_tools_set_crop_box": [_P, _P, _P, _PD4],
+}.items():
+    _fn = getattr(_L, _n)
+    _fn.restype, _fn.argtypes = c_int32, _a

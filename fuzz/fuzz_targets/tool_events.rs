@@ -67,6 +67,7 @@ fuzz_target!(|data: &[u8]| {
     let (w, h) = (1 + data[9] as u32 % 60, 1 + data[10] as u32 % 50);
     let mut doc = doc_fix::random_doc(seed, w, h, depth, 1 + (data[11] % 4) as u32);
     doc.set_linear_light(data[11] & 0x80 != 0); // painting in linear light (0.34 4a3)
+    doc.set_guides(vec![Guide::Vertical(w as f64 / 2.0), Guide::Horizontal(h as f64 / 3.0)]).unwrap();
     let first = doc.clone();
     let mut hist = History::new(doc, Default::default());
     hist.set_threads(1);
@@ -78,7 +79,6 @@ fuzz_target!(|data: &[u8]| {
     view.fit(hist.document());
     view.set_rotation([0.0, 90.0, 33.0, 180.0, 271.5, 0.0, 45.0, 10.0][(data[8] >> 3) as usize % 8]).unwrap();
     view.set_flip(data[8] & 0x40 != 0);
-    view.set_guides(vec![Guide::Vertical(w as f64 / 2.0), Guide::Horizontal(h as f64 / 3.0)]).unwrap();
     let mut tools = Tools::new();
     tools.set_platform(if data[8] & 0x80 != 0 { Platform::Mac } else { Platform::Other });
     let ids = hist.document().ids();

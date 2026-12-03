@@ -1,5 +1,5 @@
-//! The text of a canvas view's settings (0.34 3a3): what [`ViewSettings`] holds and the view's guides, as one JSON
-//! object for the C and Python views. Keys left out take their defaults; `null` turns off what can be off (the
+//! The text of a canvas view's settings (0.34 3a3): what [`ViewSettings`] holds, as one JSON object for the C and
+//! Python views (guides belong to the document since 5a1; their text is here too). Keys left out take their defaults; `null` turns off what can be off (the
 //! edge, the pixel grid, the user grid, the bounds). And a view's overlay (3c4) as a JSON array of shapes.
 
 use super::doc::{read_obj, read_root, write_obj, write_root};
@@ -87,11 +87,10 @@ impl Text for Guide {
     }
 }
 
-/// A view's settings and guides together.
+/// A view's settings.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct ViewText {
     pub(crate) settings: ViewSettings,
-    pub(crate) guides: Vec<Guide>,
 }
 
 fn view_fields(o: &mut Obj<'_, '_, '_>, v: &mut ViewText) {
@@ -117,7 +116,6 @@ fn view_fields(o: &mut Obj<'_, '_, '_>, v: &mut ViewText) {
     s.bounds = bounds.0.map(LayerId::from_u64);
     o.opt("bounds_color", &mut s.bounds_color, &d.bounds_color);
     o.opt("guide_color", &mut s.guide_color, &d.guide_color);
-    o.opt("guides", &mut v.guides, &Vec::new());
     let s = &v.settings;
     let c = s.checker_size;
     o.check(
@@ -131,18 +129,33 @@ fn view_fields(o: &mut Obj<'_, '_, '_>, v: &mut ViewText) {
         "the pixel grid's zoom must be finite and above 0 (null: never)",
     );
     o.check("bounds", s.bounds.is_none_or(|b| b.get() != 0), "a layer id is above 0 (null: none)");
-    let finite = v.guides.iter().all(|g| match g {
-        Guide::Vertical(x) | Guide::Horizontal(x) => x.is_finite(),
-    });
-    o.check("guides", finite, "a guide's position must be finite");
 }
 
-/// A view's settings and guides from text (keys left out take their defaults).
+/// Guides from text: a JSON array of `{"vertical": x}` and `{"horizontal": y}` (canvas pixels), checked as
+/// [`Document::set_guides`](crate::imaging::doc::Document::set_guides) does.
+pub(crate) fn guides_from_text(text: &str) -> Result<Vec<Guide>, DataError> {
+    read_root(text.as_bytes(), |c, n| {
+        let g = Vec::<Guide>::get(c, n)?;
+        if !crate::imaging::doc::guides_ok(&g) {
+            c.fail(n, "at most 4096 guides, each a finite number within 1e9 of the origin");
+            return None;
+        }
+        Some(g)
+    })
+}
+
+/// Guides as text (one line).
+pub(crate) fn guides_to_text(g: &[Guide]) -> Result<String, DataError> {
+    let val = write_root(|c| g.to_vec().put(c))?;
+    Ok(super::inline(&val))
+}
+
+/// A view's settings from text (keys left out take their defaults).
 pub(crate) fn view_from_text(text: &str) -> Result<ViewText, DataError> {
     read_obj(text, ViewText::default(), view_fields)
 }
 
-/// A view's settings and guides as text (those at their defaults left out).
+/// A view's settings as text (those at their defaults left out).
 pub(crate) fn view_to_text(v: &ViewText) -> Result<String, DataError> {
     write_obj(v, view_fields)
 }
@@ -312,12 +325,11 @@ mod tests {
     #[test]
     fn settings_round_trip_and_refusals() {
         assert_eq!(view_to_text(&ViewText::default()).unwrap(), "{}");
-        let t = r#"{"checker_size": 4, "edge": null, "pixel_grid": null, "grid": {"spacing": 16, "subdivisions": 2}, "outline": {"static": [1, 2, 3]}, "bounds": 7, "guides": [{"vertical": 1.5}, {"horizontal": -2}]}"#;
+        let t = r#"{"checker_size": 4, "edge": null, "pixel_grid": null, "grid": {"spacing": 16, "subdivisions": 2}, "outline": {"static": [1, 2, 3]}, "bounds": 7}"#;
         let v = view_from_text(t).unwrap();
         assert_eq!(v.settings.edge, None);
         assert_eq!(v.settings.grid, Some(Grid::new(16.0, 2)));
         assert_eq!(v.settings.outline, Outline::Static([1, 2, 3]));
-        assert_eq!(v.guides, vec![Guide::Vertical(1.5), Guide::Horizontal(-2.0)]);
         assert_eq!(view_from_text(&view_to_text(&v).unwrap()).unwrap(), v);
         assert_eq!(view_from_text(r#"{"outline": "none"}"#).unwrap().settings.outline, Outline::None);
         for bad in [
@@ -326,7 +338,7 @@ mod tests {
             r#"{"grid": {"subdivisions": 0}}"#,
             r#"{"bounds": 0}"#,
             r#"{"outline": "dots"}"#,
-            r#"{"guides": [{"diagonal": 1}]}"#,
+            r#"{"guides": [{"vertical": 1}]}"#,
             r#"{"background": [1, 2]}"#,
             r#"{"colour": [1, 2, 3]}"#,
             "[]",

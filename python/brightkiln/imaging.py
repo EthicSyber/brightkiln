@@ -2724,12 +2724,12 @@ from ._imaging_doc import (BLEND_MODES, Document, FilterPreview, HistoryInfo, Hi
                            LayerFile, LayerMask, LiveStroke, LoadedDocument, OraFile, PsdFile, Renderer, Script,
                            load_document, open_document, read_preview, View, RenderCache, CacheStats,
                            VIEW_DEFAULTS, CACHE_DEFAULT_BUDGET, Tools, ToolEvent, TOOLS, TOOL_CURSORS,
-                           TOOL_EVENT_KINDS)
+                           TOOL_EVENT_KINDS, RULER_UNITS, RulerMark, TransformNumbers)
 
 __all__ += ["Document", "Layer", "LayerMask", "Renderer", "BLEND_MODES", "LayerFile", "LoadedDocument",
             "OraFile", "PsdFile", "load_document", "open_document", "read_preview", "HistoryInfo", "HistoryStep", "Script",
             "LiveStroke", "FilterPreview", "View", "RenderCache", "CacheStats", "VIEW_DEFAULTS", "Tools", "ToolEvent",
-            "TOOLS", "TOOL_CURSORS", "TOOL_EVENT_KINDS",
+            "TOOLS", "TOOL_CURSORS", "TOOL_EVENT_KINDS", "RULER_UNITS", "RulerMark", "TransformNumbers",
             "CACHE_DEFAULT_BUDGET"]
 
 # Colour management (0.34 4a): in its own file, imported here.

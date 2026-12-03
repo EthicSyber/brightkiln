@@ -1,10 +1,38 @@
 //! Sessions that stay open across clicks: free transform (handles, perspective, a live preview) and crop (with
 //! straightening), each committed as one step or cancelled.
 
+use super::snap::Axis;
 use super::{Gesture, ToolCursor, ToolEvent, Tools};
 use crate::actions::Mods;
 use crate::imaging::doc::{Document, HandleKind, History, LayerId, Overlay, OverlayLine, Parts, Resampling, View};
 use crate::imaging::resample::{Affine, Projective, Sampler};
+use crate::imaging::ImagingError;
+
+/// A free transform's box in numbers ([`Tools::transform_numbers`], [`Tools::set_transform_numbers`]; 0.34 5a1).
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct TransformNumbers {
+    /// The box's centre on the canvas (the average of its corners), x.
+    pub x: f64,
+    /// ... y.
+    pub y: f64,
+    /// The length of its top edge (from its first corner to its second), in canvas pixels.
+    pub width: f64,
+    /// The length of its left edge (from its first corner to its fourth); negative when the box is mirrored.
+    pub height: f64,
+    /// The top edge's turn, in degrees clockwise from level, above -180 up to 180.
+    pub angle: f64,
+    /// Whether the box is a rectangle (scaled, turned, mirrored; false once skewed or distorted). Ignored by
+    /// [`Tools::set_transform_numbers`], which always makes one.
+    pub rectangle: bool,
+}
+
+impl TransformNumbers {
+    /// A rectangle centred at `(x, y)`, `width` x `height`, turned `angle` degrees.
+    pub fn new(x: f64, y: f64, width: f64, height: f64, angle: f64) -> TransformNumbers {
+        TransformNumbers { x, y, width, height, angle, rectangle: true }
+    }
+}
 
 /// The outline's colour (the bounds' default).
 const LINE: OverlayLine = OverlayLine::Solid([0, 160, 255, 255]);
@@ -262,14 +290,34 @@ impl Tools {
         let (shift, alt, prim) =
             (self.mods.contains(Mods::SHIFT), self.mods.contains(Mods::ALT), self.mods.contains(self.primary()));
         let snap = self.settings.options.general.snap_angle;
-        let Some(Gesture::Xform(xf)) = self.gesture.as_mut() else { return };
+        let Some(Gesture::Xform(xf)) = self.gesture.as_ref() else { return };
         let Some(d) = xf.drag.clone() else { return };
-        let c = view.to_canvas(p.0, p.1);
+        let doc = hist.document();
+        let mut c = view.to_canvas(p.0, p.1);
         let q0 = d.quad0;
+        // what snaps: a moved box's bounds, a pivot or corner dragged alone, the handles of an upright box
+        let upright = q0[0].1 == q0[1].1 && q0[3].1 == q0[2].1 && q0[0].0 == q0[3].0 && q0[1].0 == q0[2].0;
+        let mut m_in = sub(c, d.start);
+        match d.hit {
+            Hit::Inside if !shift => {
+                let xs = q0.map(|v| v.0);
+                let ys = q0.map(|v| v.1);
+                let lo_hi = |a: [f64; 4]| {
+                    (a.iter().copied().fold(f64::MAX, f64::min), a.iter().copied().fold(f64::MIN, f64::max))
+                };
+                m_in.0 = self.snap_span(doc, view, Axis::X, lo_hi(xs), m_in.0);
+                m_in.1 = self.snap_span(doc, view, Axis::Y, lo_hi(ys), m_in.1);
+            }
+            Hit::Pivot => c = self.snap_point(doc, view, c),
+            Hit::Corner(_) if prim => c = self.snap_point(doc, view, c),
+            Hit::Corner(_) | Hit::Edge(_) if upright => c = self.snap_point(doc, view, c),
+            _ => {}
+        }
+        let Some(Gesture::Xform(xf)) = self.gesture.as_mut() else { return };
         let mut q = q0;
         match d.hit {
             Hit::Inside => {
-                let mut m = sub(c, d.start);
+                let mut m = m_in;
                 if shift {
                     if m.0.abs() > m.1.abs() {
                         m.1 = 0.0;
@@ -347,7 +395,6 @@ impl Tools {
                 xf.pivot = carry(d.pivot0, &q0, &q);
             }
             xf.quad = q;
-            let doc = hist.document();
             xf.preview = xf_preview(doc, xf);
         }
     }
@@ -409,8 +456,8 @@ impl Tools {
     pub(super) fn crop_down(&mut self, hist: &mut History, view: &mut View, pointer: u32, p: (f64, f64), clicks: u32) {
         let reach = self.settings.options.general.handle_hit;
         let prim = self.mods.contains(self.primary());
-        let c = view.to_canvas(p.0, p.1);
         let doc = hist.document();
+        let c = self.snap_point(doc, view, view.to_canvas(p.0, p.1));
         let (dw, dh) = (doc.width() as f64, doc.height() as f64);
         let g = self.gesture.get_or_insert_with(|| {
             Gesture::Crop(Box::new(Cropping { centre: (dw / 2.0, dh / 2.0), w: 0.0, h: 0.0, theta: 0.0, drag: None }))
@@ -433,23 +480,48 @@ impl Tools {
             Some(CropDrag { pointer, hit, straighten, start: c, now: c, box0: (cr.centre, cr.w, cr.h, cr.theta), a0 });
     }
 
-    pub(super) fn crop_drag(&mut self, view: &View, p: (f64, f64)) {
+    pub(super) fn crop_drag(&mut self, hist: &History, view: &View, p: (f64, f64)) {
         let (shift, alt) = (self.mods.contains(Mods::SHIFT), self.mods.contains(Mods::ALT));
         let snap = self.settings.options.general.snap_angle;
+        let ratio = self.settings.options.crop.ratio;
+        let doc = hist.document();
+        let Some(Gesture::Crop(cr)) = self.gesture.as_ref() else { return };
+        let Some(d) = cr.drag.as_ref() else { return };
+        let raw = view.to_canvas(p.0, p.1);
+        let (centre0, w0, h0, th0) = d.box0;
+        // an upright box's handles and a new box's corner snap; a moved upright box's edges or middle
+        let c = if d.straighten || th0 != 0.0 { raw } else { self.snap_point(doc, view, raw) };
+        let m_in = {
+            let m = sub(raw, d.start);
+            if th0 == 0.0 && d.hit == Some(Hit::Inside) {
+                let (x0, y0) = (centre0.0 - w0 / 2.0, centre0.1 - h0 / 2.0);
+                (
+                    self.snap_span(doc, view, Axis::X, (x0, x0 + w0), m.0),
+                    self.snap_span(doc, view, Axis::Y, (y0, y0 + h0), m.1),
+                )
+            } else {
+                m
+            }
+        };
         let Some(Gesture::Crop(cr)) = self.gesture.as_mut() else { return };
         let Some(d) = cr.drag.as_mut() else { return };
-        let c = view.to_canvas(p.0, p.1);
-        d.now = c;
+        d.now = if d.straighten { raw } else { c };
         if d.straighten {
             return;
         }
-        let (centre0, w0, h0, th0) = d.box0;
         let local = |q: (f64, f64)| turn(q, centre0, -th0);
         match d.hit {
             None => {
                 // a new box from the press: whole pixels, Shift square, Alt from the centre
                 let (mut dx, mut dy) = (c.0 - d.start.0, c.1 - d.start.1);
-                if shift {
+                if let Some((rw, rh)) = ratio {
+                    // the ratio: the longer side the pointer gives decides
+                    if dx.abs() * rh >= dy.abs() * rw {
+                        dy = (dx.abs() * rh / rw).copysign(dy);
+                    } else {
+                        dx = (dy.abs() * rw / rh).copysign(dx);
+                    }
+                } else if shift {
                     let m = dx.abs().max(dy.abs());
                     (dx, dy) = (m.copysign(dx), m.copysign(dy));
                 }
@@ -466,7 +538,7 @@ impl Tools {
                 cr.theta = 0.0;
             }
             Some(Hit::Inside) => {
-                let m = sub(c, d.start);
+                let m = m_in;
                 cr.centre = add(centre0, (m.0.round(), m.1.round()));
             }
             Some(Hit::Outside) => {
@@ -499,7 +571,22 @@ impl Tools {
                     let v = lp.1 - fy;
                     (h, dy) = (v.abs().round().max(1.0), if v < 0.0 { -1.0 } else { 1.0 });
                 }
-                if shift && corner && w0 > 0.0 && h0 > 0.0 {
+                if let Some((rw, rh)) = ratio {
+                    // the ratio: a corner grows the shorter side to fit, an edge sets the other side
+                    let fit_h = |w: f64| (w * rh / rw).round().max(1.0);
+                    let fit_w = |h: f64| (h * rw / rh).round().max(1.0);
+                    if corner {
+                        if w * rh >= h * rw {
+                            h = fit_h(w);
+                        } else {
+                            w = fit_w(h);
+                        }
+                    } else if sx != 0.0 {
+                        h = fit_h(w);
+                    } else {
+                        w = fit_w(h);
+                    }
+                } else if shift && corner && w0 > 0.0 && h0 > 0.0 {
                     // keep the box's proportions
                     let k = (w / w0).max(h / h0);
                     (w, h) = ((w0 * k).round().max(1.0), (h0 * k).round().max(1.0));
@@ -655,6 +742,95 @@ impl Tools {
             Some(Gesture::Xform(xf)) => Some(xf.quad),
             _ => None,
         }
+    }
+
+    /// A free transform's box in numbers ([`TransformNumbers`]), while one is open (0.34 5a1).
+    pub fn transform_numbers(&self) -> Option<TransformNumbers> {
+        let Some(Gesture::Xform(xf)) = &self.gesture else { return None };
+        let q = xf.quad;
+        let e1 = sub(q[1], q[0]);
+        let e3 = sub(q[3], q[0]);
+        let c = mul(q.iter().fold((0.0, 0.0), |s, &p| add(s, p)), 0.25);
+        let cross = e1.0 * e3.1 - e1.1 * e3.0;
+        let width = e1.0.hypot(e1.1);
+        let height = e3.0.hypot(e3.1) * if cross < 0.0 { -1.0 } else { 1.0 };
+        let mut angle = e1.1.atan2(e1.0).to_degrees();
+        if angle <= -180.0 {
+            angle += 360.0;
+        }
+        let parallelogram = sub(q[1], q[0]) == sub(q[2], q[3]);
+        let dot = e1.0 * e3.0 + e1.1 * e3.1;
+        let rectangle = parallelogram && dot.abs() <= 1e-9 * width * height.abs();
+        Some(TransformNumbers { x: c.0, y: c.1, width, height, angle, rectangle })
+    }
+
+    /// Sets an open free transform's box from numbers (0.34 5a1; an options bar's fields): a rectangle centred at
+    /// `(x, y)`, `width` along its top edge turned `angle` degrees clockwise, `height` down its side (negative:
+    /// mirrored), replacing any skew or perspective. The pivot keeps its place in the box; the preview follows.
+    /// Fails, changing nothing, when no free transform is open, for numbers that are not finite, a centre past 1e9,
+    /// a width under 0.01 or past 1e7, or a height whose size is. A drag under way is ended first.
+    pub fn set_transform_numbers(
+        &mut self,
+        hist: &mut History,
+        view: &mut View,
+        n: TransformNumbers,
+    ) -> Result<(), ImagingError> {
+        if !matches!(self.gesture, Some(Gesture::Xform(_))) {
+            return Err(ImagingError::invalid("no free transform is open"));
+        }
+        let size = |v: f64| v.is_finite() && (0.01..=1e7).contains(&v);
+        if !(n.x.abs() <= 1e9 && n.y.abs() <= 1e9 && size(n.width) && size(n.height.abs()) && n.angle.is_finite()) {
+            return Err(ImagingError::invalid(
+                "a centre within 1e9, a width and height of 0.01 to 1e7 (the height may be negative) and a finite angle",
+            ));
+        }
+        let Some(Gesture::Xform(xf)) = self.gesture.as_mut() else { unreachable!() };
+        xf.drag = None;
+        let r = Affine::rotate(n.angle);
+        let e1 = (r.a * n.width, r.d * n.width);
+        let e2 = (r.b * n.height, r.e * n.height);
+        let q0 = sub(sub((n.x, n.y), mul(e1, 0.5)), mul(e2, 0.5));
+        let q = [q0, add(q0, e1), add(add(q0, e1), e2), add(q0, e2)];
+        xf.pivot = carry(xf.pivot, &xf.quad, &q);
+        xf.quad = q;
+        xf.angle = n.angle;
+        xf.preview = xf_preview(hist.document(), xf);
+        self.refresh(hist, view);
+        Ok(())
+    }
+
+    /// Opens or replaces a crop box from numbers (0.34 5a1; an options bar's fields): centred at `centre`, `width` x
+    /// `height` pixels (rounded to whole pixels, at least 1), turned `angle` degrees clockwise (an upright box's
+    /// corners on whole pixels). The crop tool must be in use or a crop box open; committed as any crop box is.
+    /// Fails, changing nothing, otherwise, or for numbers that are not finite, a centre past 1e9 or a side past
+    /// 1e7. A drag under way is ended first.
+    pub fn set_crop_box(
+        &mut self,
+        hist: &mut History,
+        view: &mut View,
+        centre: (f64, f64),
+        width: f64,
+        height: f64,
+        angle: f64,
+    ) -> Result<(), ImagingError> {
+        let open = matches!(self.gesture, Some(Gesture::Crop(_)));
+        if !open && self.active_tool() != super::Tool::Crop {
+            return Err(ImagingError::invalid("the crop tool is not in use"));
+        }
+        let side = |v: f64| v.is_finite() && (0.0..=1e7).contains(&v);
+        if !(centre.0.abs() <= 1e9 && centre.1.abs() <= 1e9 && side(width) && side(height) && angle.is_finite()) {
+            return Err(ImagingError::invalid("a centre within 1e9, sides of 0 to 1e7 and a finite angle"));
+        }
+        if !open {
+            self.finish(hist, view);
+        }
+        let q = angle.rem_euclid(360.0);
+        let theta = if q > 180.0 { q - 360.0 } else { q };
+        let mut cr = Cropping { centre, w: width.round().max(1.0), h: height.round().max(1.0), theta, drag: None };
+        cr.snap();
+        self.gesture = Some(Gesture::Crop(Box::new(cr)));
+        self.refresh(hist, view);
+        Ok(())
     }
 
     /// A crop box as it is: centre, width, height (whole pixels) and turn in degrees (clockwise).

@@ -278,13 +278,14 @@ fn newer_and_unknown_parts() {
     extra[2].1 = 1;
     let e = load(&join(&extra)).unwrap_err();
     assert!(e.message.contains("newer brightkiln (chunk XTRA)"), "{e}");
-    // a newer header or manifest version (2 is a document holding text layers, 2d3; 3 one in linear light, 4a3)
-    let mut v4 = cs.clone();
-    v4[0].2[0] = 4;
-    assert!(load(&join(&v4)).unwrap_err().message.contains("newer brightkiln (version 4)"));
+    // a newer header or manifest version (2 is a document holding text layers, 2d3; 3 one in linear light, 4a3;
+    // 4 one with guides, 5a1)
+    let mut v5 = cs.clone();
+    v5[0].2[0] = 5;
+    assert!(load(&join(&v5)).unwrap_err().message.contains("newer brightkiln (version 5)"));
     let m =
-        manifest(&cs).replace("\"version\": 1", "\"version\": 4").replace("\"next_id\"", "\"new_key\": 1, \"next_id\"");
-    assert!(load(&with_manifest(&cs, &m)).unwrap_err().message.contains("newer brightkiln (manifest version 4)"));
+        manifest(&cs).replace("\"version\": 1", "\"version\": 5").replace("\"next_id\"", "\"new_key\": 1, \"next_id\"");
+    assert!(load(&with_manifest(&cs, &m)).unwrap_err().message.contains("newer brightkiln (manifest version 5)"));
     // an unknown key in a version 1 manifest is an error with its place
     let m = manifest(&cs).replace("\"next_id\"", "\"new_key\": 1, \"next_id\"");
     let e = load(&with_manifest(&cs, &m)).unwrap_err();

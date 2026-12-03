@@ -7,7 +7,8 @@
 //! sizes), `PREV` (optional: a flattened PNG), `BLOB` (byte strings of the metadata, by index), `TILE` (one
 //! 256-pixel tile of one raster: PNG row filters, then raw DEFLATE; tiles all zero are left out), `SELN` (optional,
 //! only when the document has a selection: its tiles that are not all zero, each `tile[u32] length[u32]` and the
-//! tile as a `TILE` holds it, scheme byte first) and `END ` (last).
+//! tile as a `TILE` holds it, scheme byte first), `GUID` (only when the document has guides, from version 4:
+//! `count[u32]`, then per guide `kind[u8]` (0 vertical, 1 horizontal) and `position[f64]`) and `END ` (last).
 
 use super::{Content, Document, Layer, LayerId, LayerMask, LoadOptions, Preview, SaveOptions, TextFont};
 use crate::compress::{self, crc32_update, InflateOptions};
@@ -27,8 +28,11 @@ use std::sync::Arc;
 /// The file's first bytes.
 pub(crate) const SIGNATURE: [u8; 8] = [0x89, b'B', b'K', b'I', 0x0D, 0x0A, 0x1A, 0x0A];
 
-/// The newest format version this brightkiln reads, and the one it writes for documents drawn in linear light.
-const VERSION: u16 = 3;
+/// The newest format version this brightkiln reads, and the one it writes for documents with guides (0.34 5a1).
+const VERSION: u16 = 4;
+
+/// The version of documents drawn in linear light, without guides (what every brightkiln from 4a3 reads).
+const VERSION_3: u16 = 3;
 
 /// The version of documents holding text layers, not in linear light (what every brightkiln from 2d3 reads).
 const VERSION_2: u16 = 2;
@@ -266,8 +270,10 @@ pub(crate) fn write(doc: &Document, o: &SaveOptions) -> Result<Vec<u8>, ImagingE
     let layers: Vec<LayerRec> = doc.layers.iter().map(|l| layer_rec(l, &mut held, &mut blobs, &mut fonts)).collect();
     let mut texts = Vec::new();
     super::text::texts_in(&doc.layers, &mut texts);
-    let version = if doc.linear {
+    let version = if !doc.guides.is_empty() {
         VERSION
+    } else if doc.linear {
+        VERSION_3
     } else if texts.is_empty() {
         VERSION_1
     } else {
@@ -355,6 +361,14 @@ pub(crate) fn write(doc: &Document, o: &SaveOptions) -> Result<Vec<u8>, ImagingE
             body.extend_from_slice(b);
         }
         put_chunk(&mut out, b"SELN", 0, &body)?;
+    }
+    if !doc.guides.is_empty() {
+        let mut body = (doc.guides.len() as u32).to_le_bytes().to_vec();
+        for g in &doc.guides {
+            body.push(if g.is_vertical() { 0 } else { 1 });
+            body.extend_from_slice(&g.position().to_le_bytes());
+        }
+        put_chunk(&mut out, b"GUID", REQUIRED, &body)?;
     }
     put_chunk(&mut out, b"END ", REQUIRED, &[])?;
     Ok(out)
@@ -661,6 +675,7 @@ pub(crate) fn read(bytes: &[u8], lo: &LoadOptions) -> Result<(Document, Vec<Imag
     let mut blob_bytes = 0u64;
     let mut tiles: Vec<&Chunk<'_>> = Vec::new();
     let mut sel: Option<&Chunk<'_>> = None;
+    let mut guides: Option<&Chunk<'_>> = None;
     for c in &all[1..] {
         match &c.kind {
             b"HEAD" => return Err(ImagingError::format("a second HEAD chunk").at(c.at)),
@@ -711,6 +726,13 @@ pub(crate) fn read(bytes: &[u8], lo: &LoadOptions) -> Result<(Document, Vec<Imag
                 if crc_check(c, o, &mut warnings)? {
                     sel = Some(c);
                 }
+            }
+            b"GUID" => {
+                if guides.is_some() {
+                    return Err(ImagingError::format("a second GUID chunk").at(c.at));
+                }
+                crc_check(c, o, &mut warnings)?;
+                guides = Some(c);
             }
             k => {
                 if c.flags & REQUIRED != 0 {
@@ -848,7 +870,42 @@ pub(crate) fn read(bytes: &[u8], lo: &LoadOptions) -> Result<(Document, Vec<Imag
     if let Some(c) = sel {
         doc.set_selection(Some(selection_of(c, w, h, depth, o.threads)?));
     }
+    if let Some(c) = guides {
+        if m.version < 4 {
+            return Err(ImagingError::format("guides in a file of version 1 to 3").at(c.at));
+        }
+        doc.set_guides(guides_of(c)?).map_err(|e| ImagingError::format(e.message).at(c.at))?;
+    }
     Ok((doc, warnings))
+}
+
+/// The guides a `GUID` chunk holds.
+fn guides_of(c: &Chunk<'_>) -> Result<Vec<super::Guide>, ImagingError> {
+    let b = c.body;
+    let bad = |what: &str| ImagingError::format(format!("the GUID chunk {what}")).at(c.at);
+    if b.len() < 4 {
+        return Err(bad("is cut short"));
+    }
+    let n = u32_at(b, 0) as usize;
+    if n > super::MAX_GUIDES {
+        return Err(bad(&format!("holds more than {} guides", super::MAX_GUIDES)));
+    }
+    if b.len() != 4 + 9 * n {
+        return Err(bad("is not as long as its count says"));
+    }
+    let mut v = Vec::with_capacity(n);
+    for k in 0..n {
+        let p = &b[4 + 9 * k..4 + 9 * (k + 1)];
+        let mut f = [0u8; 8];
+        f.copy_from_slice(&p[1..]);
+        let at = f64::from_le_bytes(f);
+        v.push(match p[0] {
+            0 => super::Guide::Vertical(at),
+            1 => super::Guide::Horizontal(at),
+            k => return Err(bad(&format!("names a guide of kind {k}"))),
+        });
+    }
+    Ok(v)
 }
 
 fn doc_format(depth: Depth) -> PixelFormat {

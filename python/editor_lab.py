@@ -62,7 +62,12 @@ swatch's colour there, an export to sRGB with the profile embedded (export_srgb.
 it prints are relative to it): four pictures and a folder with fixed dates in pictures/, listed by name, size and
 dimensions (the details read on worker threads), thumbnails made twice through a disk cache in cache/ (decoded, then
 found on disk; the cache's file names listed), and a save dialog driven headless: a name typed over an existing file,
-the replace question answered Yes, the path and the format's text printed.
+the replace question answered Yes, the path and the format's text printed. Then (5a1) guides, in OUT_FOLDER/guides:
+three guides kept in the document, read back from guides.bkimage (version 4) and guides.psd, moved by a crop
+(undone); a view's ruler marks (pixels along the top, millimetres down the left); with snapping on, a guide dragged
+out of the left ruler onto the canvas's centre, the sun moved until an edge meets a guide, a free transform set by
+numbers (turned, mirrored, widened), a colour sampled for the app, and a crop box drawn with a 3:2 ratio, then set by
+numbers and committed (the guides moving with it); the result in final.png and the steps listed.
 examples/editor_lab.rs (Rust) and examples/editor_lab.c (C) do the same work and write the same files, byte for byte
 (python/tests/test_editor_lab.py checks it).
 """
@@ -183,6 +188,7 @@ def run(out, threads=0):
     editor_tools(build(), out, control, threads, lines)
     editor_color(build(), out, control, threads, lines)
     editor_browser(out, lines)
+    editor_guides(build(), out, control, threads, lines)
 
     with open(os.path.join(folder, "summary.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write("".join(l + "\n" for l in lines))
@@ -613,8 +619,8 @@ def canvas_view(doc, out, control, threads, lines):
     for phase in (0, 3):
         v.ants_phase = phase
         imaging.save(os.path.join(folder, "ants_%d.png" % phase), v.render(doc))
-    v.settings = {"grid": {"spacing": 32, "subdivisions": 4}, "bounds": 2, "outline": {"static": [255, 64, 0]},
-                  "guides": [{"vertical": 160}, {"horizontal": 100.5}]}
+    v.settings = {"grid": {"spacing": 32, "subdivisions": 4}, "bounds": 2, "outline": {"static": [255, 64, 0]}}
+    doc.guides = [{"vertical": 160}, {"horizontal": 100.5}]
     imaging.save(os.path.join(folder, "overlays.png"), v.render(doc))
     _done, total = v.progress
     doc.layer(3).visible = False
@@ -1105,6 +1111,8 @@ class ToolRun:
                 self.notes.append('text wanted for %d at %.2f %.2f ("%s")' % (e.layer or 0, e.at[0], e.at[1], e.text))
             elif e.kind == "layer_chosen":
                 self.notes.append("layer %d" % e.layer)
+            elif e.kind == "sampled":
+                self.notes.append("sampled %d %d %d %d" % e.color)
 
     def tick(self):
         self.clock += 1.0
@@ -1115,6 +1123,10 @@ class ToolRun:
         p = self.v.to_screen(*a)
         self.t.press(self.d, self.v, p[0], p[1], self.tick())
         self.drain()
+        self.follow(a, b)
+
+    def follow(self, a, b):
+        """The moves of a drag from canvas point `a` to `b` (pressed already), four of them, and the release."""
         for k in range(1, 5):
             f = k / 4.0
             q = self.v.to_screen(a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f)
@@ -1426,6 +1438,90 @@ def _browser(lines):
     lines.append("browser: saved %s as %s" % (rel, json.dumps(r.format)))
     d.close()
 
+
+
+def _guide_list(doc):
+    return ", ".join("%s %.2f" % (("v", g["vertical"]) if "vertical" in g else ("h", g["horizontal"]))
+                     for g in doc.guides)
+
+
+def editor_guides(src, out, control, threads, lines):
+    """Guides, rulers, snapping and numbers (5a1): guides kept in the document (saved in a version 4 .bkimage and in
+    a PSD, moved by a crop), the rulers' marks of a view, a guide dragged out of a ruler and snapped to the canvas's
+    centre, a layer moved until its edge snaps to a guide, a free transform set by numbers, a crop box set by
+    numbers with a ratio, and a colour sampled for the app."""
+    folder = os.path.join(out, "guides")
+    os.makedirs(folder, exist_ok=True)
+    doc = src.copy()
+    doc.history_on()
+    doc.set_threads(threads)
+    doc.guides = [{"vertical": 160}, {"horizontal": 100.5}, {"vertical": 40.25}]
+    lines.append("guides: %s" % _guide_list(doc))
+    path = os.path.join(folder, "guides.bkimage")
+    doc.save(path, control=control)
+    back = imaging.open_document(path, control=control).document
+    lines.append("guides: read back from .bkimage: %s" % _guide_list(back))
+    psd = os.path.join(folder, "guides.psd")
+    warnings = doc.save_psd(psd, control=control)
+    back = imaging.open_document(psd, control=control).document
+    lines.append("guides: read back from PSD: %s (%d warnings)" % (_guide_list(back), len(warnings)))
+    doc.crop(10, 20, 300, 180)
+    lines.append("guides: after a crop at 10 20: %s" % _guide_list(doc))
+    doc.undo()
+
+    v = imaging.View(480, 300, scale=1.5)
+    v.cache = doc.render_cache
+    v.threads = threads
+    v.set_zoom(1.25)
+    v.update(doc)
+    v.origin = (30, 45)
+    for vertical, units in ((False, "pixels"), (True, "millimeters")):
+        m = v.ruler_marks(doc, vertical=vertical, units=units)
+        labels = " ".join("%s@%.1f" % (k.label, k.at) for k in m if k.major)
+        lines.append("rulers: %s in %s, %d marks: %s" % ("left" if vertical else "top", units, len(m), labels))
+
+    t = imaging.Tools(platform="other")
+    t.options = "brightkiln tools 1\ngeneral.snap = true\nmove.auto_select = false\ncrop.ratio = 3:2\n"
+    r = ToolRun(t, doc, v)
+    # a vertical guide out of the left ruler, let go near the canvas's centre (x 160)
+    t.guide_from_ruler(doc, v, True, v.to_screen(-20, 50))
+    r.follow((-20, 50), (162, 50))
+    r.line("ruler: %s" % _guide_list(doc), lines)
+    # the sun moved left until an edge meets a guide
+    r.tool("move", 2)
+    b0 = doc.content_bounds(2)
+    r.drag((248, 78), (210, 78))
+    b1 = doc.content_bounds(2)
+    r.line("move snapped: the sun's left edge from %d to %d" % (b0[0], b1[0]), lines)
+    # a free transform set by numbers
+    r.command("edit.free_transform")
+    n = t.transform_numbers
+    lines.append("numbers: centre %.2f %.2f, %.2f x %.2f, %.2f degrees" % (n.x, n.y, n.width, n.height, n.angle))
+    t.set_transform_numbers(doc, v, n.x + 10, n.y, n.width * 1.5, -n.height, angle=30)
+    n = t.transform_numbers
+    lines.append("numbers: now %.2f %.2f, %.2f x %.2f, %.2f degrees, a rectangle: %s"
+                 % (n.x, n.y, n.width, n.height, n.angle, "true" if n.rectangle else "false"))
+    r.key(13)
+    r.line("free transform", lines)
+    # a colour sampled for the app (the foreground stays)
+    t.sample_once(doc, v)
+    r.click((150.5, 60.5))
+    r.line("sampled", lines)
+    # a crop box: drawn with the ratio, then set by numbers
+    r.tool("crop", 1)
+    r.drag((20, 20), (200, 90))
+    (cx, cy), bw, bh, _a = t.crop_box
+    lines.append("crop: drawn %d x %d at %.1f %.1f" % (bw, bh, cx, cy))
+    t.set_crop_box(doc, v, (160, 100), 240, 160)
+    r.key(13)
+    w, h = doc.size
+    r.line("crop: %d x %d, guides %s" % (w, h, _guide_list(doc)), lines)
+    imaging.save(os.path.join(folder, "final.png"), doc.flatten(control=control))
+    h = doc.history
+    names = [s.name for s in h.steps[:h.undo_steps]]
+    lines.append("guides: %d steps: %s" % (len(names), ", ".join(names)))
+    v.close()
+    t.close()
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])

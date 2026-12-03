@@ -80,12 +80,14 @@ mod files;
 mod fill;
 mod filter;
 mod geom;
+mod guides;
 mod history;
 mod ora;
 mod overlay;
 mod paint;
 mod psd;
 mod render;
+mod ruler;
 mod save_format;
 mod script;
 mod select;
@@ -106,6 +108,8 @@ pub use files::{
 pub use fill::{Fill, Gradient, GradientKind, Shape, ShapeKind, Spread};
 pub use filter::{Filter, FilterPreview, PreviewState};
 pub use geom::Resampling;
+pub(crate) use guides::guides_ok;
+pub use guides::{Guide, GUIDE_REACH, MAX_GUIDES};
 pub use history::{Command, History, HistoryLimits, LayerSettings, StepInfo};
 pub(crate) use ora::MIMETYPE as ORA_MIMETYPE;
 pub use ora::{OraFile, OraOptions};
@@ -115,13 +119,14 @@ pub use paint::{Brush, Stroke, StrokePoint, StrokeTool, Tip};
 pub(crate) use psd::flatten as psd_flatten;
 pub use psd::{PsdCompression, PsdFile, PsdGrey, PsdOptions};
 pub use render::{RenderOptions, Renderer};
+pub use ruler::{RulerMark, RulerUnits, RULER_MAJOR_GAP, RULER_MINOR_GAP};
 pub use save_format::SaveFormat;
 pub(crate) use script::{give_ids, Entry as ScriptEntry, Recorded};
 pub use script::{PlayOptions, Script, ScriptSaveOptions};
 pub use select::{ColorRange, Combine, LayerSource, Sample, SelectOp, Wand};
 pub use text::{TextAlign, TextFont, TextLayer, TextLayout, TextLine};
 pub(crate) use view::{live_threads as view_threads, Waiter as ViewWaiter};
-pub use view::{Grid, Guide, Outline, View, ViewSettings, ViewState};
+pub use view::{Grid, Outline, View, ViewSettings, ViewState};
 pub use xform::Parts;
 
 use super::batch::{Anchor, Step};
@@ -394,10 +399,12 @@ pub struct Document {
     linear: bool,
     /// The working profile's curves while `linear` is on (made again whenever the metadata changes).
     lin: Option<std::sync::Arc<crate::imaging::color::lin::Lin>>,
+    /// The guides (0.34 5a1).
+    guides: Vec<Guide>,
 }
 
-/// Equal when the size, depth, metadata, linear light, layers (ids included) and selection are; change records are
-/// left out.
+/// Equal when the size, depth, metadata, linear light, layers (ids included), selection and guides are; change
+/// records are left out.
 impl PartialEq for Document {
     fn eq(&self, o: &Document) -> bool {
         self.w == o.w
@@ -407,6 +414,7 @@ impl PartialEq for Document {
             && self.linear == o.linear
             && self.layers == o.layers
             && self.sel == o.sel
+            && self.guides == o.guides
     }
 }
 
@@ -442,6 +450,7 @@ impl Document {
             cache: None,
             linear: false,
             lin: None,
+            guides: Vec::new(),
         })
     }
 

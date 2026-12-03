@@ -97,13 +97,13 @@ def test_settings_round_trip_as_a_dict():
     assert v.settings == imaging.VIEW_DEFAULTS
     s = dict(imaging.VIEW_DEFAULTS)
     s.update(checker_size=4, edge=None, pixel_grid=None, grid={"spacing": 10, "subdivisions": 2},
-             outline={"static": [1, 2, 3]}, bounds=photo, guides=[{"vertical": 1.5}, {"horizontal": 2}])
+             outline={"static": [1, 2, 3]}, bounds=photo, guide_color=[1, 1, 1])
     v.settings = s
     got = v.settings
     assert got["bounds"] == photo.id
     assert got["grid"] == {"spacing": 10, "subdivisions": 2}
     assert got["outline"] == {"static": [1, 2, 3]}
-    assert got["guides"] == [{"vertical": 1.5}, {"horizontal": 2}]
+    assert got["guide_color"] == [1, 1, 1]
     assert got["edge"] is None and got["pixel_grid"] is None
     v.settings = got
     assert v.settings == got
@@ -120,9 +120,7 @@ def test_settings_round_trip_as_a_dict():
     with pytest.raises(DataError):
         v.settings = {"outline": "dots"}
     with pytest.raises(DataError):
-        v.settings = {"guides": [{"diagonal": 2}]}
-    with pytest.raises(ValueError):
-        v.settings = {"guides": [{"vertical": float("nan")}]}
+        v.settings = {"guides": [{"vertical": 2}]}  # guides are the document's (0.34 5a1)
     with pytest.raises(TypeError):
         v.settings = [1]
     assert v.settings["background"] == [1, 2, 3]  # nothing changed

@@ -73,24 +73,8 @@ impl Tools {
     /// Picks at logical point `p`: a [`ToolEvent::ColorPicked`] when the colour changes.
     pub(super) fn pick_at(&mut self, hist: &History, view: &View, p: (f64, f64)) {
         let Some(Gesture::Pick { background, .. }) = self.gesture else { return };
-        let doc = hist.document();
-        let c = view.to_canvas(p.0, p.1);
-        let (x, y) = (c.0.floor(), c.1.floor());
-        if !(x >= 0.0 && y >= 0.0 && x < doc.width() as f64 && y < doc.height() as f64) {
-            return;
-        }
-        let o = &self.settings.options.eyedropper;
-        let sample = if o.merged {
-            Sample::Merged
-        } else {
-            match self.layer {
-                Some(id) => Sample::Layer(id),
-                None => return,
-            }
-        };
-        let Ok(col) = doc.pick(x as i32, y as i32, (o.size.max(1) - 1) / 2, sample) else { return };
-        let depth = doc.depth();
-        let k = codes(col, depth);
+        let Some(k) = self.picked(hist, view, p) else { return };
+        let depth = hist.document().depth();
         let top = if depth == Depth::U16 { 65535.0 } else { 255.0 };
         let exact = k.map(|v| v as f32 / top);
         let slot = usize::from(background);
@@ -98,6 +82,46 @@ impl Tools {
             self.colors[slot] = exact;
             self.events.push_back(ToolEvent::ColorPicked { color: k, background });
         }
+    }
+
+    /// The colour the eyedropper's options pick at logical point `p`, as codes at the document's depth (none off
+    /// the canvas, or without a layer to pick from).
+    fn picked(&self, hist: &History, view: &View, p: (f64, f64)) -> Option<[u16; 4]> {
+        let doc = hist.document();
+        let c = view.to_canvas(p.0, p.1);
+        let (x, y) = (c.0.floor(), c.1.floor());
+        if !(x >= 0.0 && y >= 0.0 && x < doc.width() as f64 && y < doc.height() as f64) {
+            return None;
+        }
+        let o = &self.settings.options.eyedropper;
+        let sample = if o.merged { Sample::Merged } else { Sample::Layer(self.layer?) };
+        let col = doc.pick(x as i32, y as i32, (o.size.max(1) - 1) / 2, sample).ok()?;
+        Some(codes(col, doc.depth()))
+    }
+
+    /// The press of [`Tools::sample_once`]: the colour under it for the app.
+    pub(super) fn sample_press(&mut self, hist: &History, view: &View, p: (f64, f64)) {
+        self.sampling = false;
+        match self.picked(hist, view, p) {
+            Some(k) => self.events.push_back(ToolEvent::Sampled(k)),
+            None => self.events.push_back(ToolEvent::Refused("no colour to sample there".into())),
+        }
+    }
+
+    /// Makes the next press of the primary button on the view sample a colour for the app instead of doing what
+    /// the tool does (0.34 5a1: a colour panel's eyedropper button): [`ToolEvent::Sampled`] gives it as codes at the
+    /// document's depth, picked as [`EyedropperOptions`](super::EyedropperOptions) say, and the foreground colour
+    /// stays as it is (a press off the canvas gives [`ToolEvent::Refused`]). The cursor is the eyedropper's until
+    /// then; Escape or [`Tools::cancel`] stops it. A gesture under way is finished first.
+    pub fn sample_once(&mut self, hist: &mut History, view: &mut View) {
+        self.finish(hist, view);
+        self.sampling = true;
+        self.refresh(hist, view);
+    }
+
+    /// Whether the next press samples a colour for the app ([`Tools::sample_once`]).
+    pub fn sampling(&self) -> bool {
+        self.sampling
     }
 
     // ------------------------------------------------------------------ paint bucket
@@ -371,6 +395,7 @@ impl Tools {
             dragged: false,
             before: state_of(doc),
             text: true,
+            span: None,
         });
     }
 

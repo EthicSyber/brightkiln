@@ -3842,7 +3842,7 @@ The reference list (every `bk_img_` function, grouped):
   changed document), `bk_img_preview_free` (cancels and waits for its thread) and `bk_img_preview_live_handles`.
 - Canvas views (0.34 3a3; a `BkImgView *` showing a document zoomed and panned on a screen of physical pixels at a
   device scale; it holds no document: the calls that take one copy it as it is, so the handle may change or be
-  freed while the view draws; settings and guides as JSON text, bytes out freed with `bk_buffer_free`; an anchor is
+  freed while the view draws; settings as JSON text, bytes out freed with `bk_buffer_free`; an anchor is
   two doubles in logical pixels, null for the view's centre): `bk_img_view_new`, `_free` (stops the drawing and
   waits for its thread), `_live_handles`, `_live_threads` (views' drawing threads running, for leak checks),
   `_size`, `_set_size`, `_set_threads`, `_zoom`, `_set_zoom`, `_zoom_step`, `_actual_size`, `_actual_pixels`,
@@ -3859,6 +3859,11 @@ The reference list (every `bk_img_` function, grouped):
   `_overlay` and `_set_overlay` (the shapes drawn over the canvas as a JSON array: `{"path": {"points", "closed",
   "line"}}`, `{"ellipse": {"rect", "line"}}`, `{"handle": {"at", "kind", "hot"}}`, `{"shade": {"points"}}` in canvas
   coordinates, a line `"ants"`, `"contrast"` or `{"solid": [r, g, b, a]}`).
+- Guides and rulers (0.34 5a1): `bk_img_doc_guides` and `bk_img_doc_set_guides` (the document's guides as JSON
+  text, `[{"vertical": x}, {"horizontal": y}]`; a step named `"guides"` when the history is on; crops, canvas and
+  image sizes and quarter turns move them; the views draw them), `bk_img_view_ruler_marks` (a ruler's marks for the
+  view and a document's density into `BkImgRulerMark`s: `at`, `value`, `major`, a NUL-terminated `label`; units
+  `BK_IMG_RULER_PIXELS`, `BK_IMG_RULER_INCHES`, `BK_IMG_RULER_CENTIMETERS`, `BK_IMG_RULER_MILLIMETERS`).
 - The tool controller (0.34 3c4; a `BkImgTools *` turning pointer, pen, wheel and key events in a view's logical
   pixels into commands on a document's history, which must be on, and changes of the view; it holds neither, so the
   calls that need them take the document and view handles; `BK_IMG_TOOL_*` names the tools in Rust's `Tool::ALL`
@@ -3868,14 +3873,21 @@ The reference list (every `bk_img_` function, grouped):
   `BK_IMG_BUTTON_PRIMARY`, `_SECONDARY` or `_MIDDLE`, `mods` as `BK_UI_MOD_*` bits, `BkImgToolSample`s for downs,
   moves and ups, a key's time), `_poll` (a `BkImgToolEvent`: `kind` `BK_IMG_TOOL_EVENT_STATUS`, `_STEP_MADE`,
   `_TOOL_CHANGED`, `_CURSOR_CHANGED`, `_LAYER_CHOSEN`, `_GUIDES_CHANGED`, `_VIEW_CHANGED`, `_OPTIONS_CHANGED`,
-  `_REFUSED`, `_COLOR_PICKED`, `_COLORS_CHANGED` or `_TEXT_WANTED`; its text lives until the next poll), `_tool`
+  `_REFUSED`, `_COLOR_PICKED`, `_COLORS_CHANGED`, `_TEXT_WANTED` or `_SAMPLED`; its text lives until the next
+  poll), `_tool`
   (chosen and in use), `_set_tool` (finishing a gesture first), `_finish`, `_cancel`, `_busy`, `_run_command` (by
   name; 1 or 0 in `ran`), `_install` (the commands and default shortcuts on a `BkUi`, in a widget's scope or
   global), `_options` and `_set_options` (the `brightkiln tools 1` text), `_apply_preset`, `_layer`, `_set_layer`,
   `_mask`, `_set_mask`, `_colors`, `_set_colors` (straight RGBA floats), `_set_text` (answers a text wanted),
   `_cursor` (`BK_IMG_TOOL_CURSOR_*` and the nearest `BK_CURSOR_*`), `_update_view` (draws what the view should show:
   a free transform's preview while one is open), `_last_stroke` (`x, y, pressure` floats), `_gradient_ends`,
-  `_transform_quad` and `_crop_box` (1 when there is one).
+  `_transform_quad` and `_crop_box` (1 when there is one). For an app's rulers and options bar (0.34 5a1):
+  `bk_img_tools_guide_from_ruler` (a new guide dragged out of a ruler; its moves and release come as events),
+  `_transform_numbers` and `_set_transform_numbers` (a `BkImgTransformNumbers`: an open free transform's box as its
+  centre, width, height, angle and whether it is a rectangle), `_set_crop_box` (five doubles, as `_crop_box`
+  gives them; the crop tool in use or a box open), `_sample_once` (the next press samples a colour for the app, a
+  `BK_IMG_TOOL_EVENT_SAMPLED`) and `_sampling`. Snapping and a crop box's ratio are options (`general.snap`,
+  `general.snap_to_guides`, `general.snap_to_canvas`, `general.snap_distance`, `crop.ratio`).
 - Render caches (0.34 3a3; a `BkImgCache *` naming a cache of drawn tiles that documents, renderers and views
   share; `BkImgCacheStats`; `BK_IMG_CACHE_DEFAULT_BUDGET`, 512 MiB): `bk_img_cache_new`, `_free` (the cache lives
   on while anything draws through it), `_live_handles`, `_stats`, `_budget`, `_set_budget`, `_clear`, `_same`;

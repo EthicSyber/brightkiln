@@ -71,7 +71,13 @@
 //! four pictures and a folder with fixed dates in `pictures/`, listed by name, size and dimensions (the details read
 //! on worker threads), thumbnails made twice through a disk cache in `cache/` (decoded, then found on disk; the
 //! cache's file names listed), and a save dialog driven headless: a name typed over an existing file, the replace
-//! question answered Yes, the path and the format's text printed.
+//! question answered Yes, the path and the format's text printed. Then (5a1) guides, in OUT_FOLDER/guides: three
+//! guides kept in the document, read back from `guides.bkimage` (version 4) and `guides.psd`, moved by a crop
+//! (undone); a view's ruler marks (pixels along the top, millimetres down the left); with snapping on, a guide
+//! dragged out of the left ruler onto the canvas's centre, the sun moved until an edge meets a guide, a free
+//! transform set by numbers (turned, mirrored, widened), a colour sampled for the app, and a crop box drawn with a
+//! 3:2 ratio, then set by numbers and committed (the guides moving with it); the result in `final.png` and the
+//! steps listed.
 //! `python/editor_lab.py` (Python) and `examples/editor_lab.c` (C) do the same work and
 //! write the same files, byte for byte (`python/tests/test_editor_lab.py` checks it; `tests/editor_lab.rs` runs
 //! this one).
@@ -283,6 +289,7 @@ pub fn run(out: &Path, threads: usize) -> Result<Vec<String>, String> {
     editor_tools(&build().map_err(e)?, out, threads, &mut lines)?;
     editor_color(&build().map_err(e)?, out, threads, &mut lines)?;
     editor_browser(out, &mut lines)?;
+    editor_guides(&build().map_err(e)?, out, threads, &mut lines)?;
 
     let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
     fs::write(dir.join("summary.txt"), text).map_err(|e| format!("summary.txt: {e}"))?;
@@ -1040,7 +1047,7 @@ fn canvas_view(doc: &Document, out: &Path, threads: usize, lines: &mut Vec<Strin
     s.bounds = Some(LayerId::from_u64(2));
     s.outline = Outline::Static([255, 64, 0]);
     v.set_settings(s).map_err(e)?;
-    v.set_guides(vec![Guide::Vertical(160.0), Guide::Horizontal(100.5)]).map_err(e)?;
+    h.set_guides(vec![Guide::Vertical(160.0), Guide::Horizontal(100.5)]).map_err(e)?;
     save(&dir.join("overlays.png"), &v.render(h.document()).map_err(e)?)?;
     let (_, all) = v.progress();
     h.edit(LayerId::from_u64(3), |l| l.visible = false).map_err(e)?;
@@ -1735,6 +1742,7 @@ fn tool_note(ev: &brightkiln::imaging::doc::tools::ToolEvent) -> Option<String> 
             Some(format!("text wanted for {} at {:.2} {:.2} (\"{text}\")", layer.map_or(0, |l| l.get()), at.0, at.1))
         }
         ToolEvent::LayerChosen(id) => Some(format!("layer {}", id.get())),
+        ToolEvent::Sampled(c) => Some(format!("sampled {} {} {} {}", c[0], c[1], c[2], c[3])),
         _ => None,
     }
 }
@@ -1773,6 +1781,13 @@ impl ToolRun {
         let p = self.v.to_screen(a.0, a.1);
         let t = self.tick();
         self.send(&Input::press(p.0, p.1, t, n))?;
+        self.follow(a, b)
+    }
+
+    /// The moves of a drag from canvas point `a` to `b` (pressed already), four of them, and the release.
+    fn follow(&mut self, a: (f64, f64), b: (f64, f64)) -> Result<(), String> {
+        use brightkiln::imaging::doc::tools::Input;
+        let n = brightkiln::actions::Mods::NONE;
         for k in 1..=4 {
             let f = k as f64 / 4.0;
             let q = self.v.to_screen(a.0 + (b.0 - a.0) * f, a.1 + (b.1 - a.1) * f);
@@ -1941,6 +1956,115 @@ fn editor_tools(doc: &Document, out: &Path, threads: usize, lines: &mut Vec<Stri
     script.play(&mut again, &Default::default()).map_err(|e| e.to_string())?;
     let same = if again.document() == r.h.document() { "the same document" } else { "a different document" };
     lines.push(format!("tools: played back: {same}"));
+    Ok(())
+}
+
+/// Guides, rulers, snapping and numbers (5a1): guides kept in the document (saved in a version 4 `.bkimage` and in
+/// a PSD, moved by a crop), the rulers' marks of a view, a guide dragged out of a ruler and snapped to the canvas's
+/// centre, a layer moved until its edge snaps to a guide, a free transform set by numbers, a crop box set by
+/// numbers with a ratio, and a colour sampled for the app.
+fn editor_guides(doc: &Document, out: &Path, threads: usize, lines: &mut Vec<String>) -> Result<(), String> {
+    use brightkiln::imaging::doc::tools::{Tool, ToolSettings, Tools, TransformNumbers};
+    use brightkiln::imaging::doc::{Guide, RulerUnits};
+    use brightkiln::ui::Platform;
+    let e = |e: imaging::ImagingError| e.to_string();
+    let dir = out.join("guides");
+    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut h = History::new(doc.clone(), Default::default());
+    h.set_threads(threads);
+    h.set_guides(vec![Guide::Vertical(160.0), Guide::Horizontal(100.5), Guide::Vertical(40.25)]).map_err(e)?;
+    let gl = |d: &Document| -> String {
+        let v: Vec<String> = d
+            .guides()
+            .iter()
+            .map(|g| format!("{} {:.2}", if g.is_vertical() { "v" } else { "h" }, g.position()))
+            .collect();
+        v.join(", ")
+    };
+    lines.push(format!("guides: {}", gl(h.document())));
+    let path = dir.join("guides.bkimage");
+    h.document().save(&path, &SaveOptions { threads, ..Default::default() }).map_err(e)?;
+    let lo = doc::LoadOptions { open: imaging::OpenOptions { threads, ..Default::default() }, ..Default::default() };
+    let back = doc::open(&path, &lo).map_err(e)?;
+    lines.push(format!("guides: read back from .bkimage: {}", gl(&back.document)));
+    let psd = dir.join("guides.psd");
+    let w = h.document().save_psd(&psd, &Default::default()).map_err(e)?;
+    let back = doc::open(&psd, &lo).map_err(e)?;
+    lines.push(format!("guides: read back from PSD: {} ({} warnings)", gl(&back.document), w.len()));
+    h.crop(Rect { x: 10, y: 20, w: 300, h: 180 }, false).map_err(e)?;
+    lines.push(format!("guides: after a crop at 10 20: {}", gl(h.document())));
+    h.undo().map_err(e)?;
+
+    let mut v = View::new(480, 300, 1.5).map_err(e)?;
+    v.set_cache(h.render_cache().clone());
+    v.set_threads(threads);
+    v.set_zoom(1.25, None).map_err(e)?;
+    v.update(h.document());
+    v.set_origin(30, 45);
+    for (vertical, units) in [(false, RulerUnits::Pixels), (true, RulerUnits::Millimeters)] {
+        let m = v.ruler_marks(h.document(), vertical, units);
+        let labels: Vec<String> =
+            m.iter().filter(|k| k.major).map(|k| format!("{}@{:.1}", k.label.as_deref().unwrap_or(""), k.at)).collect();
+        lines.push(format!(
+            "rulers: {} in {}, {} marks: {}",
+            if vertical { "left" } else { "top" },
+            units.name(),
+            m.len(),
+            labels.join(" ")
+        ));
+    }
+
+    let mut t = Tools::new();
+    t.set_platform(Platform::Other);
+    let opts = "brightkiln tools 1\ngeneral.snap = true\nmove.auto_select = false\ncrop.ratio = 3:2\n";
+    t.set_settings(ToolSettings::from_text(opts).map_err(e)?).map_err(e)?;
+    let mut r = ToolRun { t, h, v, clock: 0.0, notes: Vec::new() };
+    // a vertical guide out of the left ruler, let go near the canvas's centre (x 160)
+    let p = r.v.to_screen(-20.0, 50.0);
+    r.t.guide_from_ruler(&mut r.h, &mut r.v, 0, true, p).map_err(e)?;
+    r.follow((-20.0, 50.0), (162.0, 50.0))?;
+    r.line(&format!("ruler: {}", gl(r.h.document())), lines);
+    // the sun moved left until an edge meets a guide
+    r.tool(Tool::Move, 2);
+    let b0 = r.h.document().content_bounds(LayerId::from_u64(2), doc::Parts::Both).map_err(e)?.ok_or("no sun")?;
+    r.drag((248.0, 78.0), (210.0, 78.0))?;
+    let b1 = r.h.document().content_bounds(LayerId::from_u64(2), doc::Parts::Both).map_err(e)?.ok_or("no sun")?;
+    r.line(&format!("move snapped: the sun's left edge from {} to {}", b0.x, b1.x), lines);
+    // a free transform set by numbers
+    r.command("edit.free_transform")?;
+    let n = r.t.transform_numbers().ok_or("no free transform")?;
+    lines.push(format!(
+        "numbers: centre {:.2} {:.2}, {:.2} x {:.2}, {:.2} degrees",
+        n.x, n.y, n.width, n.height, n.angle
+    ));
+    let set = TransformNumbers::new(n.x + 10.0, n.y, n.width * 1.5, -n.height, 30.0);
+    r.t.set_transform_numbers(&mut r.h, &mut r.v, set).map_err(e)?;
+    let n = r.t.transform_numbers().ok_or("no free transform")?;
+    lines.push(format!(
+        "numbers: now {:.2} {:.2}, {:.2} x {:.2}, {:.2} degrees, a rectangle: {}",
+        n.x, n.y, n.width, n.height, n.angle, n.rectangle
+    ));
+    r.send(&doc::tools::Input::key(brightkiln::keys::BK_K_RETURN, true, brightkiln::actions::Mods::NONE))?;
+    r.line("free transform", lines);
+    // a colour sampled for the app (the foreground stays)
+    r.t.sample_once(&mut r.h, &mut r.v);
+    r.click((150.5, 60.5))?;
+    r.line("sampled", lines);
+    // a crop box: drawn with the ratio, then set by numbers
+    r.tool(Tool::Crop, 1);
+    r.drag((20.0, 20.0), (200.0, 90.0))?;
+    let (c, bw, bh, _) = r.t.crop_box().ok_or("no crop box")?;
+    lines.push(format!("crop: drawn {bw} x {bh} at {:.1} {:.1}", c.0, c.1));
+    r.t.set_crop_box(&mut r.h, &mut r.v, (160.0, 100.0), 240.0, 160.0, 0.0).map_err(e)?;
+    r.send(&doc::tools::Input::key(brightkiln::keys::BK_K_RETURN, true, brightkiln::actions::Mods::NONE))?;
+    let d = r.h.document();
+    r.line(&format!("crop: {} x {}, guides {}", d.width(), d.height(), gl(d)), lines);
+    save(
+        &dir.join("final.png"),
+        &r.h.document().flatten(&RenderOptions { threads, ..Default::default() }).map_err(e)?,
+    )?;
+    let names: Vec<String> = r.h.steps().iter().take(r.h.undo_count()).map(|s| s.name.clone()).collect();
+    lines.push(format!("guides: {} steps: {}", names.len(), names.join(", ")));
     Ok(())
 }
 

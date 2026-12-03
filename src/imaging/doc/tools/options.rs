@@ -104,11 +104,15 @@ impl Default for ZoomOptions {
 pub struct CropOptions {
     /// Drop what falls outside the crop (default true); else layers keep it, outside the canvas.
     pub delete: bool,
+    /// A width to height ratio new boxes and their handles keep (default none: free; each side from 0.001 to
+    /// 1000; text `"free"` or `"w:h"`, as `"16:9"`). Boxes stay on whole pixels, so the ratio is kept to within a
+    /// pixel (0.34 5a1).
+    pub ratio: Option<(f64, f64)>,
 }
 
 impl Default for CropOptions {
     fn default() -> CropOptions {
-        CropOptions { delete: true }
+        CropOptions { delete: true, ratio: None }
     }
 }
 
@@ -338,6 +342,15 @@ pub struct GeneralOptions {
     pub snap_angle: f64,
     /// Two number keys this close in time set an exact opacity (default 0.6; 0 to 10).
     pub digit_time: f64,
+    /// Points, edges and guides dragged snap to the lines below (default false: an app turns it on, as the editor
+    /// app does; 0.34 5a1).
+    pub snap: bool,
+    /// ... to the document's guides (default true).
+    pub snap_to_guides: bool,
+    /// ... to the canvas's edges and centre (default true).
+    pub snap_to_canvas: bool,
+    /// ... when within this distance (default 6; 1 to 100).
+    pub snap_distance: f64,
 }
 
 impl Default for GeneralOptions {
@@ -353,6 +366,10 @@ impl Default for GeneralOptions {
             wheel_line: 40.0,
             snap_angle: 15.0,
             digit_time: 0.6,
+            snap: false,
+            snap_to_guides: true,
+            snap_to_canvas: true,
+            snap_distance: 6.0,
         }
     }
 }
@@ -557,6 +574,28 @@ fn num(v: f64) -> String {
     format!("{v}")
 }
 
+fn ratio_text(r: Option<(f64, f64)>) -> String {
+    match r {
+        None => "free".into(),
+        Some((w, h)) => format!("{w}:{h}"),
+    }
+}
+
+fn ratio(v: &str) -> Result<Option<(f64, f64)>, String> {
+    if v == "free" {
+        return Ok(None);
+    }
+    let bad = || format!("'{v}' is not a ratio 'w:h' or 'free'");
+    let (a, b) = v.split_once(':').ok_or_else(bad)?;
+    let n = |s: &str| s.trim().parse::<f64>().map_err(|_| bad());
+    let (w, h) = (n(a)?, n(b)?);
+    let ok = |x: f64| (0.001..=1000.0).contains(&x);
+    if !(ok(w) && ok(h)) {
+        return Err(format!("a ratio's sides are from 0.001 to 1000, not '{v}'"));
+    }
+    Ok(Some((w, h)))
+}
+
 /// Each key of a group, written in order.
 fn keys(o: &ToolOptions, g: &str) -> Vec<(&'static str, String)> {
     let b = |v: bool| if v { "true".to_string() } else { "false".to_string() };
@@ -574,7 +613,7 @@ fn keys(o: &ToolOptions, g: &str) -> Vec<(&'static str, String)> {
         ],
         "move" => vec![("auto_select", b(o.moving.auto_select)), ("groups", b(o.moving.groups))],
         "zoom" => vec![("scrubby", b(o.zoom.scrubby))],
-        "crop" => vec![("delete", b(o.crop.delete))],
+        "crop" => vec![("delete", b(o.crop.delete)), ("ratio", ratio_text(o.crop.ratio))],
         "brush" => brush_keys(&o.brush, false),
         "eraser" => brush_keys(&o.eraser, true),
         "eyedropper" => vec![("size", o.eyedropper.size.to_string()), ("merged", b(o.eyedropper.merged))],
@@ -614,6 +653,10 @@ fn keys(o: &ToolOptions, g: &str) -> Vec<(&'static str, String)> {
                 ("wheel_line", num(g.wheel_line)),
                 ("snap_angle", num(g.snap_angle)),
                 ("digit_time", num(g.digit_time)),
+                ("snap", b(g.snap)),
+                ("snap_to_guides", b(g.snap_to_guides)),
+                ("snap_to_canvas", b(g.snap_to_canvas)),
+                ("snap_distance", num(g.snap_distance)),
             ]
         }
         _ => Vec::new(),
@@ -692,6 +735,7 @@ fn set(o: &mut ToolOptions, g: &str, key: &str, v: &str) -> Result<(), String> {
         ("move", "groups") => o.moving.groups = boolean(v)?,
         ("zoom", "scrubby") => o.zoom.scrubby = boolean(v)?,
         ("crop", "delete") => o.crop.delete = boolean(v)?,
+        ("crop", "ratio") => o.crop.ratio = ratio(v)?,
         ("brush", k) => set_brush(&mut o.brush, false, k, v)?,
         ("eraser", k) => set_brush(&mut o.eraser, true, k, v)?,
         ("eyedropper", "size") => {
@@ -730,6 +774,10 @@ fn set(o: &mut ToolOptions, g: &str, key: &str, v: &str) -> Result<(), String> {
         ("general", "wheel_line") => o.general.wheel_line = number(v, 1.0, 1000.0)?,
         ("general", "snap_angle") => o.general.snap_angle = number(v, 1.0, 90.0)?,
         ("general", "digit_time") => o.general.digit_time = number(v, 0.0, 10.0)?,
+        ("general", "snap") => o.general.snap = boolean(v)?,
+        ("general", "snap_to_guides") => o.general.snap_to_guides = boolean(v)?,
+        ("general", "snap_to_canvas") => o.general.snap_to_canvas = boolean(v)?,
+        ("general", "snap_distance") => o.general.snap_distance = number(v, 1.0, 100.0)?,
         _ => return Err(format!("unknown setting '{g}.{key}'")),
     }
     Ok(())

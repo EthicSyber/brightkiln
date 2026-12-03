@@ -28,6 +28,8 @@ pub(crate) const XMP_KEY: &str = "XML:com.adobe.xmp";
 /// Image resources brightkiln reads.
 pub(crate) const RES_RESOLUTION: u16 = 1005;
 pub(crate) const RES_IPTC: u16 = 1028;
+/// Grid and guides (0.34 5a1: documents read and write their guides here).
+pub(crate) const RES_GRID_GUIDES: u16 = 1032;
 pub(crate) const RES_ICC: u16 = 1039;
 pub(crate) const RES_TRANSPARENT_INDEX: u16 = 1047;
 pub(crate) const RES_ALPHA_IDS: u16 = 1053;

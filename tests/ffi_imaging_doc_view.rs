@@ -115,7 +115,7 @@ fn first_pixels(doc: &Document) -> Option<LayerId> {
     doc.ids().into_iter().find(|&id| matches!(doc.layer(id).unwrap().content, Content::Pixels { .. }))
 }
 
-/// The settings of case `k`: text for C, and the same settings and guides for Rust.
+/// The settings of case `k`: text for C, and the same settings for Rust; and the document's guides.
 fn case(k: u64, doc: &Document) -> (String, ViewSettings, Vec<Guide>) {
     let mut s = ViewSettings::default();
     let mut guides = Vec::new();
@@ -148,10 +148,7 @@ fn case(k: u64, doc: &Document) -> (String, ViewSettings, Vec<Guide>) {
     }
     if k % 2 == 1 {
         guides = vec![Guide::Vertical(40.5), Guide::Horizontal(77.0), Guide::Vertical(-3.25)];
-        t.push(
-            r#""guides": [{"vertical": 40.5}, {"horizontal": 77}, {"vertical": -3.25}], "guide_color": [200, 0, 200]"#
-                .into(),
-        );
+        t.push(r#""guide_color": [200, 0, 200]"#.into());
         s.guide_color = [200, 0, 200];
     }
     (format!("{{{}}}", t.join(", ")), s, guides)
@@ -169,15 +166,15 @@ fn c_views_give_rusts_pixels() {
         }
         let scale = [1.0, 2.0, 1.5][seed as usize % 3];
         let (vw, vh) = (170 + seed as u32 * 11, 110);
+        let (text, s, guides) = case(seed, &doc);
+        doc.set_guides(guides).unwrap();
         unsafe {
             let cd = c_doc(&doc);
             let cv = c_new(vw, vh, scale);
             let mut rv = View::new(vw, vh, scale).unwrap();
             ok(bk_img_view_set_threads(cv, 1 + seed as u32 % 3));
-            let (text, s, guides) = case(seed, &doc);
             ok(set_text(cv, &text));
             rv.set_settings(s).unwrap();
-            rv.set_guides(guides).unwrap();
             ok(bk_img_view_set_ants_phase(cv, seed as u8 * 3 + 8));
             rv.set_ants_phase(seed as u8 * 3 + 8);
             let mut rng = Lcg(seed);
@@ -303,12 +300,14 @@ fn settings_text_round_trips_and_bad_text_is_refused() {
     unsafe {
         let cv = c_new(10, 10, 1.0);
         assert_eq!(c_settings(cv), "{}");
-        let t = r#"{"checker_size": 4, "checker_dark": [1, 2, 3], "background": [4, 5, 6], "edge": null, "pixel_grid": 2.5, "pixel_grid_color": [1, 2, 3, 4], "grid": {"spacing": 10, "subdivisions": 2, "color": [9, 9, 9, 9]}, "outline": {"static": [7, 8, 9]}, "bounds": 12, "bounds_color": [3, 3, 3], "guide_color": [4, 4, 4], "guides": [{"vertical": 1.5}, {"horizontal": 2}]}"#;
+        let t = r#"{"checker_size": 4, "checker_dark": [1, 2, 3], "background": [4, 5, 6], "edge": null, "pixel_grid": 2.5, "pixel_grid_color": [1, 2, 3, 4], "grid": {"spacing": 10, "subdivisions": 2, "color": [9, 9, 9, 9]}, "outline": {"static": [7, 8, 9]}, "bounds": 12, "bounds_color": [3, 3, 3], "guide_color": [4, 4, 4]}"#;
         ok(set_text(cv, t));
         let back = c_settings(cv);
         ok(set_text(cv, &back));
         assert_eq!(c_settings(cv), back);
-        for k in ["\"edge\": null", "\"outline\": {\"static\": [7, 8, 9]}", "\"bounds\": 12", "{\"horizontal\": 2.0}"] {
+        for k in
+            ["\"edge\": null", "\"outline\": {\"static\": [7, 8, 9]}", "\"bounds\": 12", "\"guide_color\": [4, 4, 4]"]
+        {
             assert!(back.contains(k), "{k} in {back}");
         }
         // a key left out takes its default
@@ -327,7 +326,7 @@ fn settings_text_round_trips_and_bad_text_is_refused() {
             (r#"{"grid": {"subdivisions": 0}}"#, 27),
             (r#"{"bounds": 0}"#, 12),
             (r#"{"outline": "dots"}"#, 13),
-            (r#"{"guides": [{"diagonal": 1}]}"#, 13),
+            (r#"{"guides": [{"vertical": 1}]}"#, 12),
             (r#"{"background": [1, 2]}"#, 16),
             (r#"{"colour": [1, 2, 3]}"#, 12),
             (r#"{"checker_size": 4"#, 0),
@@ -343,8 +342,6 @@ fn settings_text_round_trips_and_bad_text_is_refused() {
             }
             assert_eq!(c_settings(cv), five, "{bad}");
         }
-        // a NaN guide cannot be written as JSON; positions past f64 are refused
-        assert_eq!(set_text(cv, r#"{"guides": [{"vertical": 1e999}]}"#), BK_ERR_INVALID);
         let mut p = 0;
         ok(bk_img_view_set_ants_phase(cv, 13));
         ok(bk_img_view_ants_phase(cv, &mut p));
@@ -721,10 +718,10 @@ fn the_gpu_shows_the_same_pixels_from_c() {
     };
     let mut doc = random_doc(812, 520, 400, Depth::U8, 5);
     selected(&mut doc, 2);
+    doc.set_guides(vec![Guide::Vertical(33.0)]).unwrap();
     unsafe {
         let cd = c_doc(&doc);
         let cv = c_new(300, 200, 2.0);
-        ok(set_text(cv, r#"{"guides": [{"vertical": 33}]}"#));
         ok(bk_img_view_set_zoom(cv, 0.6, null()));
         let want = c_render(cv, cd);
         let mut canvas = Canvas::new(&ctx, 320, 230).unwrap();

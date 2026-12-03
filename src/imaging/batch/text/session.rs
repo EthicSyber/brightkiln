@@ -17,7 +17,7 @@ use crate::imaging::doc::{
     LayerSettings, LayerSource, Recorded, Script, ScriptEntry as Entry, ScriptSaveOptions, SelectOp, Stroke,
     StrokePoint, TextFont, TextLayer, Tip, Wand,
 };
-use crate::imaging::doc::{Fill, Filter, Gradient, GradientKind, Parts, Resampling, Shape, ShapeKind};
+use crate::imaging::doc::{Fill, Filter, Gradient, GradientKind, Guide, Parts, Resampling, Shape, ShapeKind};
 use crate::imaging::resample::{Projective, Sampler};
 use crate::imaging::{Depth, EncodeOptions, ImageMeta, Orientation, Raster};
 use crate::surface::Rect;
@@ -385,7 +385,7 @@ fn meta_from(fields: &super::doc::MetaRec, blobs: &[B64]) -> Result<ImageMeta, S
 
 // ------------------------------------------------------------------ commands
 
-const CMDS: [&str; 37] = [
+const CMDS: [&str; 38] = [
     "insert",
     "remove",
     "move",
@@ -423,6 +423,7 @@ const CMDS: [&str; 37] = [
     "assign_profile",
     "convert_profile",
     "linear_light",
+    "guides",
 ];
 
 /// Every field a command may have; each command visits its own.
@@ -474,6 +475,7 @@ struct F {
     on_mask: bool,
     text: Option<TextT>,
     steps: Vec<Step>,
+    guides: Vec<Guide>,
 }
 
 fn visit(o: &mut Obj<'_, '_, '_>, k: &str, f: &mut F) {
@@ -650,12 +652,19 @@ fn visit(o: &mut Obj<'_, '_, '_>, k: &str, f: &mut F) {
         "assign_profile" => o.some("profile", &mut f.profile),
         "convert_profile" => req_some(o, "to", &mut f.profile),
         "linear_light" => o.req("on", &mut f.on),
+        "guides" => {
+            o.opt("guides", &mut f.guides, &Vec::new());
+            let ok = crate::imaging::doc::guides_ok(&f.guides);
+            o.check("guides", ok, "at most 4096 guides, each a finite number within 1e9 of the origin");
+        }
         _ => o.req("bits", &mut f.bits),
     }
     o.opt("skip_ids", &mut f.skip, &0);
     let canvas = matches!(k, "crop" | "canvas_size" | "image_size" | "orient" | "rotate");
-    let whole =
-        matches!(k, "insert" | "meta" | "depth" | "select" | "assign_profile" | "convert_profile" | "linear_light");
+    let whole = matches!(
+        k,
+        "insert" | "meta" | "depth" | "select" | "assign_profile" | "convert_profile" | "linear_light" | "guides"
+    );
     if !canvas && !whole {
         o.check("id", id_ok(f.id), "a layer id is at least 1");
     }
@@ -712,6 +721,7 @@ fn build(k: &str, f: F) -> Command {
         "assign_profile" => Command::AssignProfile(f.profile.clone()),
         "convert_profile" => Command::ConvertProfile(f.profile.clone().unwrap_or_else(Profile::srgb)),
         "linear_light" => Command::SetLinearLight(f.on),
+        "guides" => Command::SetGuides(f.guides.clone()),
         "adjustment" => Command::SetStep { id, step: f.step.clone().unwrap_or(Step::Invert(Default::default())) },
         "select" => Command::Select { op: f.op.clone().unwrap_or(SelectOp::None), combine: f.combine },
         "selection_to_mask" => Command::SelectionToMask(id),
@@ -856,6 +866,10 @@ fn split(r: &Recorded) -> (&'static str, F) {
         Command::SetLinearLight(on) => {
             f.on = *on;
             "linear_light"
+        }
+        Command::SetGuides(g) => {
+            f.guides = g.clone();
+            "guides"
         }
         Command::Select { op, combine } => {
             (f.op, f.combine) = (Some(op.clone()), *combine);

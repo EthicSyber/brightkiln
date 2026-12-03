@@ -768,11 +768,14 @@ fn views(out: &Path, j: &mut String) {
             let op = SelectOp::Ellipse { x: 30.0, y: 20.0, w: 150.0, h: 110.0, antialias: true };
             doc.select(op, Combine::Replace).unwrap();
         }
+        if seed == 1 {
+            // guides belong to the document (0.34 5a1): the file holds them
+            doc.set_guides(vec![Guide::Vertical(50.5), Guide::Horizontal(-4.0)]).unwrap();
+        }
         let file = format!("view_doc_{seed}.bkimage");
         std::fs::write(out.join(&file), doc.to_bkimage(&Default::default()).unwrap()).unwrap();
         let scale = [1.0, 2.0, 1.5, 1.0][seed as usize];
         let mut s = ViewSettings::default();
-        let mut guides = Vec::new();
         let text = match seed {
             0 => {
                 s.grid = Some(Grid::new(40.0, 4));
@@ -781,9 +784,7 @@ fn views(out: &Path, j: &mut String) {
             1 => {
                 s.outline = Outline::Static([250, 20, 20]);
                 s.edge = None;
-                guides = vec![Guide::Vertical(50.5), Guide::Horizontal(-4.0)];
-                r#"{"outline": {"static": [250, 20, 20]}, "edge": null, "guides": [{"vertical": 50.5}, {"horizontal": -4}]}"#
-                    .to_string()
+                r#"{"outline": {"static": [250, 20, 20]}, "edge": null}"#.to_string()
             }
             2 => {
                 s.bounds = doc.ids().first().copied();
@@ -800,7 +801,6 @@ fn views(out: &Path, j: &mut String) {
         {
             let mut v = View::new(150, 100, scale).unwrap();
             v.set_settings(s.clone()).unwrap();
-            v.set_guides(guides.clone()).unwrap();
             let phase = (seed as u8 + k as u8) * 3;
             v.set_ants_phase(phase);
             let anchor = (20.0 + k as f64 * 9.0, 30.0);

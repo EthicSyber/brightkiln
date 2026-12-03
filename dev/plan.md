@@ -471,10 +471,41 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    windows), c-api.md, reference.md; editor_lab's `color` section in three languages; fuzz `profile_ffi_calls`.
 5. **The app and the release**: 5a the editor app (dock, panels, menus, documents in tabs, layout saved); 5b entry
    points (`editor::run`, `bk_editor_run`, `brightkiln.editor.run`), the demo windowed and scripted, docs and a
-   tutorial chapter; 5c 0.34.0.
+   tutorial chapter; 5c 0.34.0. Agreed in piece 5's first chat (from 8fe1c14), with every recommended choice: six
+   tarballs, 5a1 (the library's additions: guides in the document, rulers, snapping, numbers, a crop ratio, a
+   colour sampled for the app; Rust, C, Python), 5a2 (the app core, `brightkiln::editor`, Rust), 5a3 (its panels),
+   5b1 (entry points, C and Python, the demo windowed and scripted), 5b2 (guide and tutorial chapter), 5c (0.34.0);
+   5a1 and 5a2 in that chat, 5a3 and 5b1 in a fresh one, 5b2 and 5c in a third. Choices: `brightkiln::editor` (`App`
+   builds in every feature set, `run` needs `window`); guides in `.bkimage` as a `GUID` chunk (version 4 only when
+   there are guides), in PSD both ways (resource 1032), left out of OpenRaster with a warning; a settings folder of
+   four text files (`layout.txt` in the dock's own form, `settings.txt` one object of recent files, window size,
+   colour settings and ruler units, `browser.txt` the dialogs' `BrowserState`, `places.txt` their `UserPlaces`), a
+   missing or unreadable one giving the defaults with a warning, nothing saved without a folder (a system default
+   waits for 0.36's platform services); a scripted mode of its own (lines naming commands, keys, pointer events on
+   named widgets or canvas points, typed text, dialog answers and `screenshot`; outputs the saved files, PNG
+   screenshots from the software renderer and the settings folder; document edits still 2a2's scripts); document
+   tabs only in the document area, which can be split; rulers in pixels, inches, cm and mm from the density; up to
+   10 recent files, a file that fails to open dropped with an error dialog; the library's additions first (5a1).
+   5a1: **Done**. Made in 5a1: `Guide` moved to `imaging/doc/guides.rs` (`Document::guides`, `set_guides`,
+   `MAX_GUIDES` 4096, `GUIDE_REACH` 1e9; `History::set_guides`, `Command::SetGuides`, `Rec::Guides`, put first in
+   a step's records by `exec`, which compares the guides before and after every command, so a geometry command
+   that moves them is undone with them; the geometry moves them in `reframe`, `orient` and `image_size_with`, not in
+   the undo paths (`shift_to`, `swap_all`), and any other turn leaves them); a view takes the document's guides in
+   `update` (`View::set_guides` and the settings text's `guides` removed; the controller calls the crate-private
+   `View::take_guides` as a guide moves); `View::ruler_marks` (`imaging/doc/ruler.rs`: steps as `m · 10^k` made
+   exactly, by a product or one division, so every machine gives the same marks; pixels never below 1 and minors
+   only on whole pixels; 72 pixels per inch without a density); the tool controller's `snap.rs` (`snap_value`,
+   `snap_point`, `snap_span`: the nearest of a span's ends and middle; snapping off by default, as a library change
+   asked for by no one; the app turns it on), `Gesture::Guide` held open as a step (`guide_put` cancels and applies
+   again), `guide_from_ruler`, `Gesture::Moving`'s `span` (what moves, found at the first drag),
+   `TransformNumbers` (centre, edge lengths, top edge's angle, a negative height for a mirrored box, `rectangle`),
+   `set_crop_box`, `CropOptions::ratio`, `sample_once` (a press before any gesture; `ToolEvent::Sampled`); C in
+   `src/ffi_imaging_doc_guides.rs` (guides, rulers) and `ffi_imaging_doc_tools.rs`; Python at the end of
+   `_imaging_doc.py`.
 
 Chats: piece 1 in the first chat (1a, 1b1, 1b2, 1b3); then 2a to 2c, 2d and 2e, 3, 4 and 5 each in a fresh chat.
-Next: piece 5 in a fresh chat, from 4b3b's commit: 5a the editor app (dock, panels, menus, documents in tabs,
+Next: 5a2 (the app core) in this chat, from 5a1's commit; then 5a3 and 5b1 in a fresh chat, 5b2 and 5c in a third.
+Before piece 5 (done): 5a the editor app (dock, panels, menus, documents in tabs,
 layout saved), then 5b (entry points, the demo windowed and scripted, docs and a tutorial chapter) and 5c
 (0.34.0). Piece 4 is done (4a and 4b; there is no 4c).
 
@@ -736,7 +767,7 @@ Carried as they were at the release; the imaging points are where the editor may
   (`Renderer::tiles_drawn` is the renderer's own). The `.bkimage` preview at save still flattens the document (no
   cache: 1b1). Levels are halved on the stored values (linear light with 4a), one thread per level tile; a level
   tile over many changed canvas tiles is made again whole.
-- 3a2: no rotation; guides belong to the view, not the document (5a); the bounds outline a layer's rectangle as
+- 3a2: no rotation (3c1 added it); guides belonged to the view (5a1 moved them to the document); the bounds outline a layer's rectangle as
   `extent` gives it (none for an adjustment, or a group holding one). The outline is found on the selection's value
   under each pixel's centre, so below 100% parts thinner than a screen pixel can vanish from it; ants march only as
   the caller moves the phase. Every `update` with something to draw starts a thread (no pool); chunks off the view
@@ -769,7 +800,7 @@ Carried as they were at the release; the imaging points are where the editor may
   drawn under the top dialog only. Opening a dialog closes open menus and drops a press held on a widget (its release
   clicks nothing).
 - 3b2b: the picker's square is 160 logical pixels and its strips 16 (no option to size them); there is no wheel and no
-  eyedropper (5a may pick from the canvas). The picker shows sRGB codes as they are (no display transform until 4a).
+  eyedropper (5a1: `Tools::sample_once` samples the canvas for an app's eyedropper button). The picker shows sRGB codes as they are (no display transform until 4a).
   Swatches take the pointer but not the focus; presets are 8-bit colours. Fields take text on Enter or when the focus
   leaves (not as typed). A colour dialog adds to the recent colours only on its OK (not `close_dialog(d, 1)` from
   code). The C and Python APIs have no call for the swatch widgets (`Ui::color_picker_swatch_widgets` is Rust's;
@@ -785,13 +816,14 @@ Carried as they were at the release; the imaging points are where the editor may
   turned view keeps the canvas point at its centre; a new device scale while turned may move it a little. Overlays
   are drawn after the view is put together on every call (no cache). Moving what is selected twice composites twice
   (no floating selection, as 2d2), each arrow press a step of its own. Guides are dragged but not made (rulers, 5a),
-  and nothing snaps to them or to the canvas. Gestures of two pointers (pinch to zoom or turn) cancel what is under
+  and nothing snaps to them or to the canvas (both done in 5a1). Gestures of two pointers (pinch to zoom or turn) cancel what is under
   way rather than doing anything. 3c2: a free transform's preview maps the whole layer again on every pointer move
   (no low-resolution or partial preview, no thread); there are no numeric fields (width, height, angle by number:
-  5a's options bar), no warp, skew by edges or flip handles; a crop box has no fixed ratio or size option and a
+  5a's options bar; 5a1 added `TransformNumbers`), no warp, skew by edges or flip handles; a crop box has no fixed
+  ratio or size option (5a1 added both) and a
   straightened canvas box keeps the transparent corners (no largest inner box); the crop is not previewed turned (the
   box turns on the screen). Left open for 3c and later (not built): clone and heal, smudge, warp and liquify,
-  quick mask, editing text in place with an IME, rulers and snapping to guides (5a), pinch and two-finger gestures
+  quick mask, editing text in place with an IME, rulers and snapping to guides (5a1), pinch and two-finger gestures
   (zoom and turn), image brush tips in the controller.
 - 3c3: the controller paints round tips only (image tips need a brush library: 5a); pressure changes size and
   opacity only, tilt and speed are not read. The stabiliser has no catch-up over time (nothing reads the clock), so a
@@ -896,4 +928,13 @@ Carried as they were at the release; the imaging points are where the editor may
   with `\`, so the disk cache's names (and the lines naming them) would differ there; it changes the process's
   current folder for the section, so a program running it beside other threads that use relative paths would see
   them move (the test runs it alone).
-
+- 5a1: guides are positions only (no colour, lock or name of their own; the view's `guide_color` for all); a turn by
+  an angle that is not a quarter leaves them where they are; PSD keeps them to 1/32 pixel and writes Photoshop's
+  default grid (`576`), OpenRaster drops them. Rulers are marks for the app to draw (the view draws none) and have
+  none on a turned view; their units come from the density alone (no percent, points or picas). Snapping reaches
+  guides and the canvas only (not layers' edges, the grid or the selection), stays off while Shift holds a move to
+  an axis, snaps a turned crop box or a turned or distorted free transform's handles not at all (a moved box's
+  bounds still snap), and a gradient's ends, lassos and a text layer's place never; nothing shows which line it
+  snapped to. `set_transform_numbers` always makes a rectangle (no skew fields), a crop's ratio keeps whole pixels
+  (so it holds to within a pixel), and a crop box has no fixed-size option beyond `set_crop_box`. `sample_once`
+  samples on the canvas only (not from the app's other windows or the screen).

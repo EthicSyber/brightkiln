@@ -31,7 +31,8 @@ FILES = {"document/flat.png", "document/part.png", "document/plain.png", "docume
          "color/export_srgb.png", "color/gamma18.icc", "browser/pictures/a.png", "browser/pictures/b.png",
          "browser/pictures/c.png", "browser/pictures/d.png", "browser/cache/08c554b3a2b77968a57f8458b1df3eed.png",
          "browser/cache/9adba80e1c57ab3f17cb3c7e8482f550.png", "browser/cache/ec47a27b92511486310a85abdcee6c5a.png",
-         "browser/cache/f2f5d05ae94ee92123fca8efb41c5a2d.png"}
+         "browser/cache/f2f5d05ae94ee92123fca8efb41c5a2d.png", "guides/guides.bkimage", "guides/guides.psd",
+         "guides/final.png"}
 
 COLOR_LINES = ["color: working profile sRGB", "color: converted to Display P3, pixel 308 164 is [73, 131, 52, 255]",
                "color: in linear light, pixel 308 164 is [104, 133, 54, 255]", "color: linear.bkimage is version 3",
@@ -52,6 +53,24 @@ BROWSER_LINES = [
     'browser: save dialog offers "Untitled.png"',
     'browser: "b.png" exists: asked to replace it',
     'browser: saved pictures/b.png as {"image": {"format": {"png": {}}}}',
+]
+
+GUIDE_LINES = [
+    "guides: v 160.00, h 100.50, v 40.25",
+    "guides: read back from .bkimage: v 160.00, h 100.50, v 40.25",
+    "guides: read back from PSD: v 160.00, h 100.50, v 40.25 (1 warnings)",
+    "guides: after a crop at 10 20: v 150.00, h 80.50, v 30.25",
+    "rulers: top in pixels, 27 marks: 0@20.0 100@145.0 200@270.0",
+    "rulers: left in millimeters, 13 marks: 0@30.0 20@100.9 40@171.7",
+    "tools: ruler: v 160.00, h 100.50, v 40.25, v 160.00: step add guide",
+    "tools: move snapped: the sun's left edge from 201 to 160: step move",
+    "numbers: centre 207.00 78.00, 94.00 x 94.00, 0.00 degrees",
+    "numbers: now 217.00 78.00, 141.00 x -94.00, 30.00 degrees, a rectangle: true",
+    "tools: free transform: step free transform",
+    "tools: sampled: sampled 149 129 162 255",
+    "crop: drawn 180 x 120 at 110.0 80.0",
+    "tools: crop: 240 x 160, guides v 120.00, h 80.50, v 0.25, v 120.00: step crop",
+    "guides: 5 steps: guides, add guide, move, free transform, crop",
 ]
 
 
@@ -225,6 +244,9 @@ def test_the_python_demo_writes_every_file(python_files):
     tool_lines, color_lines = tool_lines[:kl], tool_lines[kl:]
     bl = next(i for i, l in enumerate(color_lines) if l.startswith("browser: "))  # the image browser (4b3b)
     color_lines, browser_lines = color_lines[:bl], color_lines[bl:]
+    gl = next(i for i, l in enumerate(browser_lines) if l.startswith("guides: "))  # guides, rulers, snapping (5a1)
+    browser_lines, guide_lines = browser_lines[:gl], browser_lines[gl:]
+    assert guide_lines == GUIDE_LINES, guide_lines
     assert browser_lines == BROWSER_LINES, browser_lines
     assert color_lines == COLOR_LINES, color_lines
     assert tool_lines == TOOL_LINES, tool_lines
