@@ -3572,6 +3572,21 @@
 #define BK_IMG_CACHE_DEFAULT_BUDGET 536870912
 
 /**
+ * `BkEditorOptions.platform`: the platform the library was built for (Cmd shortcuts on the Mac, Ctrl elsewhere).
+ */
+#define BK_EDITOR_PLATFORM_NATIVE 0
+
+/**
+ * `BkEditorOptions.platform`: the Mac's conventions.
+ */
+#define BK_EDITOR_PLATFORM_MAC 1
+
+/**
+ * `BkEditorOptions.platform`: the conventions of the other systems.
+ */
+#define BK_EDITOR_PLATFORM_OTHER 2
+
+/**
  * `bk_img_tools_set_tool`: the move tool (moves the current layer, what is selected of it, or guides).
  */
 #define BK_IMG_TOOL_MOVE 0
@@ -8630,6 +8645,76 @@ typedef struct {
 } BkImgCacheStats;
 
 /**
+ * How the editor app starts (`bk_editor_options_defaults` fills it).
+ */
+typedef struct {
+  /**
+   * The settings folder (UTF-8, `settings_len` bytes; null with 0: none, nothing is written; for scripts, a
+   * `settings` folder inside the output folder).
+   */
+  const char *settings;
+  /**
+   * See `settings`.
+   */
+  size_t settings_len;
+  /**
+   * Threads for the tools, views and files (0: one per core).
+   */
+  uint32_t threads;
+  /**
+   * `BK_EDITOR_PLATFORM_*`.
+   */
+  uint32_t platform;
+  /**
+   * Scripts: the window's size in physical pixels (default 1280 x 800) and its scale (default 1).
+   */
+  uint32_t width;
+  /**
+   * See `width`.
+   */
+  uint32_t height;
+  /**
+   * See `width`.
+   */
+  float scale;
+  /**
+   * Scripts: the output folder (UTF-8, `out_len` bytes; made if missing): screenshots, files answered to file
+   * dialogs and the settings folder go there.
+   */
+  const char *out;
+  /**
+   * See `out`.
+   */
+  size_t out_len;
+  /**
+   * Scripts: the folder `open` paths are relative to (null with 0: the current folder).
+   */
+  const char *base;
+  /**
+   * See `base`.
+   */
+  size_t base_len;
+} BkEditorOptions;
+
+/**
+ * What `bk_editor_run_script` did.
+ */
+typedef struct {
+  /**
+   * The script's lines run (comments and blank lines not counted).
+   */
+  size_t lines;
+  /**
+   * The screenshots written.
+   */
+  size_t screenshots;
+  /**
+   * 1 when the app finished quitting, else 0.
+   */
+  int32_t quit;
+} BkEditorReport;
+
+/**
  * Where a pointer was, and when.
  */
 typedef struct {
@@ -13632,6 +13717,20 @@ int32_t bk_ui_add_tabs(BkUi *ui,
  * Sets the header title of a page of tabs (`len` bytes of UTF-8).
  */
 int32_t bk_ui_set_tab_title(BkUi *ui, uint32_t page, const char *s, size_t len);
+
+/**
+ * Makes a page of tabs closable (`on` 1) or not (0.34 5a2): its header shows a close mark, and a click on it (or a
+ * middle click on the header) queues `BK_UI_EVENT_CLOSE_REQUESTED` on the page (the page stays until you remove
+ * it).
+ */
+int32_t bk_ui_set_tab_closable(BkUi *ui,
+                               uint32_t page,
+                               int32_t on);
+
+/**
+ * 1 if a page of tabs is closable, else 0.
+ */
+int32_t bk_ui_tab_closable(const BkUi *ui, uint32_t page);
 
 /**
  * The header title of a page of tabs, as `bk_ui_text` gives text.
@@ -20029,6 +20128,86 @@ int32_t bk_img_renderer_render_level(BkImgRenderer *renderer,
                                      const BkImgRect *rect,
                                      const BkImgControl *control,
                                      BkImgRaster **raster);
+
+/**
+ * Fills `o` with the defaults: no settings folder, threads 0, the native platform, 1280 x 800 at scale 1.
+ */
+int32_t bk_editor_options_defaults(BkEditorOptions *o);
+
+/**
+ * Runs an app script (`len` bytes of UTF-8; see the editor guide: `brightkiln editor script 1`, then lines naming
+ * commands, keys, pointer events on named widgets or canvas points, typed text, dialog answers and screenshots)
+ * with no window, as `opts` says (its `out` folder must be given). `report` may be null. An error names the line.
+ */
+int32_t bk_editor_run_script(const char *script,
+                             size_t len,
+                             const BkEditorOptions *opts,
+                             BkEditorReport *report);
+
+/**
+ * Opens the editor in a window (the `window` feature; `BK_ERR_UNSUPPORTED` without it) and runs it until it quits,
+ * then writes its settings into the options' settings folder; `paths` (`n` UTF-8 paths, each `lens[i]` bytes) are
+ * opened at start. The window opens at the size the settings remember. Must be called on the main thread.
+ */
+int32_t bk_editor_run(const BkEditorOptions *opts,
+                      const char *const *paths,
+                      const size_t *lens,
+                      size_t n);
+
+/**
+ * The history's state to `*state` (0.34 5a2): a number that changes with every change to the document (and with
+ * undo and redo), equal again when the document is back where it was; an app compares it with the one it saved
+ * at to know whether the document is unsaved.
+ */
+int32_t bk_img_doc_state(BkImgDoc *doc,
+                         uint64_t *state);
+
+/**
+ * Merges the `n` layers `ids` into one pixel layer named `name` (UTF-8, `len` bytes) at the topmost's place:
+ * what they draw by themselves over transparency, trimmed (see the editor guide). A step `"merge layers"`; the
+ * new layer's id to `*made` (may be null).
+ */
+int32_t bk_img_doc_merge(BkImgDoc *doc,
+                         const uint64_t *ids,
+                         size_t n,
+                         const char *name,
+                         size_t len,
+                         uint64_t *made);
+
+/**
+ * Merges a layer with the one below it in its stack, named after the lower one (a step `"merge layers"`).
+ */
+int32_t bk_img_doc_merge_down(BkImgDoc *doc,
+                              uint64_t id,
+                              uint64_t *made);
+
+/**
+ * Merges the visible layers of the document's own stack (a step `"merge layers"`).
+ */
+int32_t bk_img_doc_merge_visible(BkImgDoc *doc, uint64_t *made);
+
+/**
+ * Removes the hidden layers of the document's own stack and merges the rest into one named "Background" (a step
+ * `"flatten"`).
+ */
+int32_t bk_img_doc_flatten_layers(BkImgDoc *doc,
+                                  uint64_t *made);
+
+/**
+ * Puts the `n` layers `ids` into a new group named `name`, passing through, at the topmost's place (a step
+ * `"group layers"`); the group's id to `*made` (may be null).
+ */
+int32_t bk_img_doc_group_layers(BkImgDoc *doc,
+                                const uint64_t *ids,
+                                size_t n,
+                                const char *name,
+                                size_t len,
+                                uint64_t *made);
+
+/**
+ * Takes a group's layers out into its place and removes it (a step `"ungroup"`).
+ */
+int32_t bk_img_doc_ungroup(BkImgDoc *doc, uint64_t id);
 
 /**
  * Makes a controller: the move tool, default options, no current layer, black on white, the native platform. Free

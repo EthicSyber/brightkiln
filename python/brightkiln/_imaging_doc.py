@@ -3097,3 +3097,91 @@ for _n, _a in {
 }.items():
     _fn = getattr(_L, _n)
     _fn.restype, _fn.argtypes = c_int32, _a
+
+
+# ---------------------------------------------------------------- merges, groups and the history's state (0.34 5a3, 5b1)
+
+def _ids_array(layers):
+    ids = [_layer_id(x) for x in layers]
+    return (c_uint64 * max(len(ids), 1))(*ids), len(ids)
+
+
+def _merge(self, layers, name="Merged"):
+    """Merges `layers` (Layers or ids, in any order) into one pixel layer named `name` at the topmost's place: what
+    they draw by themselves over transparency (masks, clipping among them, adjustments and groups applied; hidden
+    layers draw nothing), trimmed to its pixels; the others are removed. One step "merge layers". Returns the new
+    layer's id."""
+    a, n = _ids_array(layers)
+    b = _name(name)
+    made = c_uint64()
+    _check(_L.bk_img_doc_merge(self._handle, a, n, b, len(b), ctypes.byref(made)))
+    return made.value
+
+
+def _merge_down(self, layer):
+    """Merges `layer` with the one right below it in its stack, the result named after the lower one (a step
+    "merge layers"). Returns the new layer's id."""
+    made = c_uint64()
+    _check(_L.bk_img_doc_merge_down(self._handle, _layer_id(layer), ctypes.byref(made)))
+    return made.value
+
+
+def _merge_visible(self):
+    """Merges the visible layers of the document's own stack into one, named after the lowest (a step "merge
+    layers"). Returns its id."""
+    made = c_uint64()
+    _check(_L.bk_img_doc_merge_visible(self._handle, ctypes.byref(made)))
+    return made.value
+
+
+def _flatten_layers(self):
+    """Removes the hidden layers of the document's own stack and merges the rest into one named "Background" (a step
+    "flatten"). Returns its id."""
+    made = c_uint64()
+    _check(_L.bk_img_doc_flatten_layers(self._handle, ctypes.byref(made)))
+    return made.value
+
+
+def _group_layers(self, layers, name="Group"):
+    """Puts `layers` into a new group named `name`, passing through (so they draw as before), at the topmost's place
+    (a step "group layers"). Returns the group's id."""
+    a, n = _ids_array(layers)
+    b = _name(name)
+    made = c_uint64()
+    _check(_L.bk_img_doc_group_layers(self._handle, a, n, b, len(b), ctypes.byref(made)))
+    return made.value
+
+
+def _ungroup(self, group):
+    """Takes a group's layers out into its place and removes it (its opacity, blend mode and mask go with it); a
+    step "ungroup"."""
+    _check(_L.bk_img_doc_ungroup(self._handle, _layer_id(group)))
+
+
+def _state(self):
+    """A number that changes with every change to the document (undo and redo too) and comes back when the
+    document does: an app keeps the one it saved at and compares (unsaved changes)."""
+    v = c_uint64()
+    _check(_L.bk_img_doc_state(self._handle, ctypes.byref(v)))
+    return v.value
+
+
+Document.merge = _merge
+Document.merge_down = _merge_down
+Document.merge_visible = _merge_visible
+Document.flatten_layers = _flatten_layers
+Document.group_layers = _group_layers
+Document.ungroup = _ungroup
+Document.state = property(_state, doc=_state.__doc__)
+
+for _n, _a in {
+    "bk_img_doc_merge": [_P, POINTER(c_uint64), _S, _B, _S, _PQ],
+    "bk_img_doc_merge_down": [_P, c_uint64, _PQ],
+    "bk_img_doc_merge_visible": [_P, _PQ],
+    "bk_img_doc_flatten_layers": [_P, _PQ],
+    "bk_img_doc_group_layers": [_P, POINTER(c_uint64), _S, _B, _S, _PQ],
+    "bk_img_doc_ungroup": [_P, c_uint64],
+    "bk_img_doc_state": [_P, _PQ],
+}.items():
+    _fn = getattr(_L, _n)
+    _fn.restype, _fn.argtypes = c_int32, _a

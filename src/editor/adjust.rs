@@ -1124,6 +1124,14 @@ impl App {
         self.step_changed();
     }
 
+    /// Whether the step dialog's preview is still computing.
+    pub(super) fn step_previewing(&self) -> bool {
+        self.step_dialog
+            .as_ref()
+            .and_then(|s| s.preview.as_ref().filter(|_| !s.shown_done))
+            .is_some_and(|p| p.state() == PreviewState::Running || p.state() == PreviewState::Done)
+    }
+
     /// Whether the curve's point is being dragged.
     pub(super) fn step_graph_dragging(&self) -> bool {
         self.step_dialog.as_ref().and_then(|s| s.graph.as_ref()).is_some_and(|g| g.drag.is_some())

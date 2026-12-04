@@ -249,6 +249,11 @@ impl LayersPanel {
         })
     }
 
+    /// Lets the next refresh draw the thumbnails whenever the document changed.
+    pub(super) fn unthrottle(&mut self) {
+        self.thumbs_time = f64::NEG_INFINITY;
+    }
+
     /// The blend mode of one of the blend menu's commands.
     pub(super) fn blend_of(&self, c: CommandId) -> Option<BlendMode> {
         self.blend_cmds.iter().find(|(k, _)| *k == c).map(|(_, m)| *m)

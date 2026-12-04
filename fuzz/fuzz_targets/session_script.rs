@@ -1,12 +1,13 @@
 #![no_main]
 //! Session scripts: any input read as a script fails cleanly or plays without panicking (and is written back the
 //! same way); with the first byte odd, a random session made from the input is recorded (with per-step hashes when
-//! its ninth byte says so; strokes whole and live, 2c1; filters applied and previewed, 2e), and its script read back plays to the same document.
+//! its ninth byte says so; strokes whole and live, 2c1; filters applied and previewed, 2e; merges, groups and
+//! ungroups, 5a3), and its script read back plays to the same document.
 #[path = "../../tests/support/doc_fix.rs"]
 mod doc_fix;
 
 use brightkiln::imaging::batch::LoadOptions;
-use brightkiln::imaging::doc::{History, HistoryLimits, Script};
+use brightkiln::imaging::doc::{Command, History, HistoryLimits, Script};
 use brightkiln::imaging::{Depth, Limits, OpenOptions};
 use libfuzzer_sys::fuzz_target;
 
@@ -71,6 +72,21 @@ fuzz_target!(|data: &[u8]| {
                         let _ = h.apply_preview(&p);
                     }
                 }
+            }
+            5 if b & 0x30 == 0x30 => {
+                // merges and groups (5a3): of two or three layers, or a group taken apart
+                let ids = h.document().ids();
+                if ids.is_empty() {
+                    continue;
+                }
+                let pick = |rng: &mut doc_fix::Lcg| ids[rng.below(ids.len() as u32) as usize];
+                let layers: Vec<_> = (0..2 + rng.below(2)).map(|_| pick(&mut rng)).collect();
+                let c = match b >> 6 {
+                    0 => Command::Merge { layers, name: "merged".into() },
+                    1 => Command::Group { layers, name: "group".into() },
+                    _ => Command::Ungroup(pick(&mut rng)),
+                };
+                let _ = h.apply(c);
             }
             _ => {
                 let c = doc_fix::command(&mut rng, h.document());

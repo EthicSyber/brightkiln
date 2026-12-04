@@ -248,7 +248,7 @@ impl App {
     /// check box or choice button, and `.text` after the key for the number field), `dialog.preview`,
     /// `dialog.status`, `dialog.graph` and `dialog.channel`; Image Size's and Canvas Size's `dialog.width`,
     /// `dialog.height`, `dialog.keep` and `dialog.choice`, Rotate's `dialog.angle` and `dialog.choice`; the layer
-    /// name's `dialog.name`; New's `dialog.width`, `dialog.height`, `dialog.resolution`, `dialog.16_bits` and
+    /// name's `dialog.name`; a colour dialog's `dialog.picker`; New's `dialog.width`, `dialog.height`, `dialog.resolution`, `dialog.16_bits` and
     /// `dialog.transparent`. Scripts name widgets this way.
     pub fn widget_named(&self, name: &str) -> Option<WidgetId> {
         if let Some(&w) = self.panels.names.get(name) {
@@ -285,6 +285,16 @@ impl App {
         self.refresh_colors();
         self.refresh_navigator();
         self.refresh_info();
+    }
+
+    /// Every panel up to date now, the throttled pictures (thumbnails, the navigator) drawn again if their
+    /// document changed.
+    pub(super) fn refresh_panels_now(&mut self) {
+        self.panels.layers.unthrottle();
+        self.panels.nav_time = f64::NEG_INFINITY;
+        self.ui.layout();
+        self.refresh_panels();
+        self.ui.layout();
     }
 
     // ------------------------------------------------------------------ history

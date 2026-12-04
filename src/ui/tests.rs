@@ -795,3 +795,29 @@ fn a_fill_viewport_follows_its_rectangle_when_its_target_does() {
     ui.layout();
     assert_eq!(ui.rect(view).unwrap().w, 40);
 }
+
+#[test]
+fn a_fill_image_drawn_at_its_rectangle_does_not_grow_the_layout() {
+    // Found by fuzzing the editor app: a ruler image redrawn at its rectangle's size, in a column that fits its
+    // children, grew by the scale on every layout (until a surface was too large). Along a Fill axis an image asks
+    // for nothing, as a viewport does; along a Fit axis it is its image's size.
+    let mut ui = Ui::new(400, 200);
+    ui.set_scale(2.0).unwrap();
+    let col = ui.add_column(ROOT).unwrap();
+    ui.set_size(col, Size::Fit, Size::Fit).unwrap();
+    let image = ui.register_image(&Surface::new(1, 1)).unwrap();
+    let w = ui.add_image(col, image).unwrap();
+    ui.set_size(w, Size::Fill(1.0), Size::Fixed(10.0)).unwrap();
+    let fixed = ui.add_label(col, "ruler").unwrap();
+    for _ in 0..8 {
+        ui.layout();
+        let r = ui.rect(w).unwrap();
+        ui.update_image(image, &Surface::new(r.w.max(1) as u32, r.h.max(1) as u32)).unwrap();
+    }
+    ui.layout();
+    assert_eq!(ui.rect(w).unwrap().w, ui.rect(fixed).unwrap().w);
+    ui.set_size(w, Size::Fit, Size::Fixed(10.0)).unwrap();
+    ui.update_image(image, &Surface::new(300, 20)).unwrap();
+    ui.layout();
+    assert_eq!(ui.rect(w).unwrap().w, 600);
+}

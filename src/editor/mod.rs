@@ -38,8 +38,14 @@ mod image;
 mod layers;
 mod menus;
 mod panels;
+#[cfg(feature = "window")]
+mod run;
+mod script;
 mod settings;
 
+#[cfg(feature = "window")]
+pub use run::run;
+pub use script::{run_script, ScriptOptions, ScriptReport, SCRIPT_HEADER};
 use settings::MAX_RECENT;
 pub use settings::{AppSettings, NewBackground};
 
@@ -1086,8 +1092,53 @@ impl App {
         self.ui.draw(dst);
     }
 
+    /// Lays the `Ui` out now (widget rectangles up to date without a frame).
+    pub fn frame_layout(&mut self) {
+        self.ui.layout();
+    }
+
+    /// Where canvas point `(x, y)` of a document falls in the window (physical pixels), if its canvas shows.
+    pub fn canvas_to_window(&self, id: DocId, x: f64, y: f64) -> Option<(i32, i32)> {
+        let d = self.doc(id)?;
+        let r = self.ui.rect(d.viewport)?;
+        let (sx, sy) = d.view.to_screen(x, y);
+        let s = self.ui.scale() as f64;
+        Some((r.x + (sx * s).round() as i32, r.y + (sy * s).round() as i32))
+    }
+
+    /// Whether something is still working: a view drawing, a filter preview computing, a file dialog reading a
+    /// folder.
+    pub fn busy(&mut self) -> bool {
+        let views = self.docs.iter_mut().any(|d| d.view.state() == ViewState::Working);
+        let dialogs =
+            [&self.open_dialog, &self.save_dialog, &self.export_dialog].iter().any(|d| d.is_open(&self.ui) && d.busy());
+        views || dialogs || self.step_previewing()
+    }
+
+    /// The pointer's shape (`BK_CURSOR_*`): the tool's over a canvas (with no dialog open), else the `Ui`'s.
+    pub fn cursor(&self) -> u32 {
+        if !self.blocked() {
+            let over = self.held.map(|h| h.0).or(self.hover);
+            if let Some(d) = over.and_then(|id| self.doc(id)) {
+                return d.tools.cursor().shape();
+            }
+        }
+        self.ui.cursor()
+    }
+
+    /// Draws a frame into a window's surface: the theme's background, then the app as it stands (views still
+    /// drawing show what they have).
+    pub fn draw_frame(&mut self, dst: &mut Surface) {
+        dst.fill(crate::Color::new(16, 18, 26, 255));
+        self.ui.layout();
+        self.ui.draw(dst);
+    }
+
     /// A screenshot: the app drawn on its theme's background at the window's size.
     pub fn screenshot(&mut self) -> Surface {
+        // the panels' throttled pictures (thumbnails, the navigator) brought up to date, so a screenshot shows the
+        // document as it is, whatever the frames before it
+        self.refresh_panels_now();
         let (w, h) = self.ui.viewport();
         let mut s = Surface::new(w, h);
         s.fill(crate::Color::new(16, 18, 26, 255));

@@ -3800,7 +3800,9 @@ Add a button showing `text`; returns its id.
 
 ### Ui.add_image(parent, image)
 
-Add an image widget showing registered image `image` (from `register_image`); returns its id.
+Add an image widget showing registered image `image` (from `register_image`); returns its id. Along a `Fill` axis
+the image asks for no room and stretches to what it is given (an image redrawn at its own `rect` is safe); along
+other axes it asks for its image's size.
 
 ### Ui.add_checkbox(parent, text, checked=False)
 
@@ -4231,6 +4233,15 @@ Set the header title of a page of tabs (its own text by default: none).
 ### Ui.tab_title(page)
 
 The header title of a page of tabs.
+
+### Ui.set_tab_closable(page, on=True)
+
+Make a page of tabs closable (0.34 5a2): its header shows a close mark, and a click on it (or a middle click on the
+header) queues ``"close_requested"`` on the page; the page stays until you remove it.
+
+### Ui.tab_closable(page)
+
+Whether a page of tabs is closable.
 
 ### Ui.select_tab(page)
 
@@ -7643,6 +7654,14 @@ guide and the Rust documentation of `brightkiln::imaging::doc`; every result is 
   face, built_in)`), `imaging.Document.text_layout(layer)` (a dict of `ascent`, `descent`, `line_height` and `lines`
   with their `start`, `end`, `x`, `width`, `baseline` and `carets`) and `imaging.Document.rasterize(layer)` (a pixel
   layer of the same pixels).
+- Merges and groups (0.34 5a3): `imaging.Document.merge(layers, name="Merged")` (what the layers draw by themselves
+  over transparency, trimmed, as one pixel layer at the topmost's place; a step "merge layers"; returns its id),
+  `imaging.Document.merge_down(layer)` (with the layer below, named after it), `imaging.Document.merge_visible()`
+  (the visible layers of the document's own stack), `imaging.Document.flatten_layers()` (hidden layers removed, the
+  rest merged into "Background"; a step "flatten"), `imaging.Document.group_layers(layers, name="Group")` (a new
+  group passing through at the topmost's place; returns its id) and `imaging.Document.ungroup(group)`.
+  `imaging.Document.state` (0.34 5b1) is a number that changes with every change (undo and redo too) and comes back
+  with the document: keep the one saved at to know whether there are unsaved changes.
 - Filters and previews (0.34 2e): `imaging.Document.filter(layer, steps, mask=False)` (0.33's steps, a `Pipeline`,
   a list of step dicts or one, on the layer's pixels or mask inside the selection; one step named after the step,
   `"filter"` for several), `imaging.Document.preview(layer, steps, mask=False, region=None)` (an
@@ -7816,6 +7835,23 @@ pixels (512 MiB by default): `imaging.RenderCache.stats` (an `imaging.CacheStats
 `message` and `offset` (the byte in a file, or None). Its subclasses: `imaging.LimitError`, `imaging.FormatError`,
 `imaging.ImagingIOError` (also an `OSError`), `imaging.InvalidError` (also a `ValueError`) and `imaging.Cancelled`.
 Option and document text errors are `brightkiln.data.DataError`.
+
+## editor
+
+`from brightkiln import editor` (0.34 5b1): the image editor app.
+
+- `editor.run(settings=None, open=(), threads=0, platform="native")` opens the editor in a window and runs it until
+  it quits (the close button is Quit; unsaved documents are asked about first), keeping its settings (the layout,
+  recent files, the window's size, the tools' choices, the file dialogs' state) in the `settings` folder (None:
+  nothing is kept); `open` lists files to open at start. Call it on the main thread. Raises `imaging.ImagingError`
+  in a build without window support.
+- `editor.run_script(script, out, settings=None, base=None, width=1280, height=800, scale=1.0, threads=0,
+  platform="other")` runs an app script (a str starting with `editor.SCRIPT_HEADER`, ``"brightkiln editor script
+  1"``; see the editor guide) with no window: screenshots (PNG from the software renderer), files answered to file
+  dialogs and the settings folder (``settings`` inside `out` unless given) go into `out`; ``open`` paths are relative
+  to `base`. Returns an `editor.ScriptReport` (`lines` run, `screenshots` written, whether it `quit`); an error
+  (`imaging.ImagingError`) names the line.
+- `editor.PLATFORMS`: ``("native", "mac", "other")``, whose shortcuts the app follows.
 
 ## browse
 

@@ -414,6 +414,20 @@ pub unsafe extern "C" fn bk_ui_set_tab_title(ui: *mut BkUi, page: u32, s: *const
     })
 }
 
+/// Makes a page of tabs closable (`on` 1) or not (0.34 5a2): its header shows a close mark, and a click on it (or a
+/// middle click on the header) queues `BK_UI_EVENT_CLOSE_REQUESTED` on the page (the page stays until you remove
+/// it).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_set_tab_closable(ui: *mut BkUi, page: u32, on: i32) -> i32 {
+    with(ui, |u| ok(u.set_tab_closable(WidgetId(page), on != 0)))
+}
+
+/// 1 if a page of tabs is closable, else 0.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_tab_closable(ui: *const BkUi, page: u32) -> i32 {
+    with(ui, |u| Ok(i32::from(u.tab_closable(WidgetId(page)))))
+}
+
 /// The header title of a page of tabs, as `bk_ui_text` gives text.
 #[no_mangle]
 pub unsafe extern "C" fn bk_ui_tab_title(ui: *const BkUi, page: u32, buf: *mut u8, cap: usize, len: *mut usize) -> i32 {

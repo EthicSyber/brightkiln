@@ -354,3 +354,9 @@ name = "browse_ffi_calls"
 path = "fuzz_targets/browse_ffi_calls.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "editor_app"
+path = "fuzz_targets/editor_app.rs"
+test = false
+doc = false

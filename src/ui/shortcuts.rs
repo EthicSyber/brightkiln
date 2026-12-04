@@ -96,7 +96,7 @@ impl Chord {
     }
 
     /// The key and the modifiers it needs on `platform`.
-    pub(super) fn resolve(&self, platform: Platform) -> (i32, Mods) {
+    pub(crate) fn resolve(&self, platform: Platform) -> (i32, Mods) {
         let p = match (self.primary, platform) {
             (false, _) => Mods::NONE,
             (true, Platform::Mac) => Mods::SUPER,

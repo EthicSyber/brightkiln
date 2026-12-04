@@ -1,0 +1,103 @@
+brightkiln editor script 1
+# The image editor's demo, run with no window by examples/image_editor.rs, examples/image_editor.c and
+# python/image_editor.py (each with --script OUT): a small landscape made the way a user would make it.
+size 1280 800 1
+
+# a new picture, 480 x 320, white
+command file.new
+set dialog.width "480"
+set dialog.height "320"
+answer 1
+wait
+screenshot "01-new.png"
+
+# the sky: a gradient from deep blue to warm orange on a layer of its own
+command layer.new
+command layer.rename
+type "Sky"
+answer 1
+show colors
+click colors.foreground
+set dialog.picker "#1d4e89"
+answer 1
+click colors.background
+set dialog.picker "#f6c177"
+answer 1
+command tool.gradient
+press left canvas 240 0
+move canvas 240 160
+release left canvas 240 320
+wait
+screenshot "02-sky.png"
+
+# the sun: an ellipse selected and filled
+command layer.new
+command layer.rename
+type "Sun"
+answer 1
+click colors.foreground
+set dialog.picker "#ffd35c"
+answer 1
+command tool.marquee
+command tool.marquee_shape
+press left canvas 300 50
+move canvas 340 90
+release left canvas 380 130
+command tool.fill
+click canvas 340 90
+command select.none
+# a soft glow: the sun blurred, previewed first
+command filter.gaussian_blur
+set dialog.sigma_x.text "3"
+set dialog.sigma_y.text "3"
+wait
+screenshot "03-blur-preview.png"
+answer 1
+wait
+
+# the hills: a brush stroke along the bottom, then the layer grouped with the sun
+command layer.new
+command layer.rename
+type "Hills"
+answer 1
+click colors.foreground
+set dialog.picker "#2e6b3a"
+answer 1
+command tool.brush
+command brush.larger
+command brush.larger
+command brush.larger
+command brush.larger
+press left canvas 0 280
+move canvas 120 230
+move canvas 240 260
+move canvas 360 220
+move canvas 480 270
+release left canvas 480 270
+command layer.group
+wait
+screenshot "04-hills.png"
+
+# warmer colours: a hue/saturation adjustment layer over everything
+command layer.adjustment.hsl
+set dialog.saturation.text "1.4"
+set dialog.hue.text "-6"
+answer 1
+show history
+wait
+screenshot "05-adjusted.png"
+
+# a turn and back, through the history
+command image.flip_horizontal
+key primary+z
+show info
+move canvas 340 90
+wait
+screenshot "06-info.png"
+
+# saved as a layered document and exported flat, then the app quits
+command file.save
+answer file "landscape.bkimage"
+command file.export
+answer file "landscape.png"
+quit

@@ -1036,6 +1036,32 @@
   `App::widget_named` and `widget_names` name the app's widgets and the open dialog's parts. Tests:
   `tests/editor_panels.rs`, `tests/editor_dialogs.rs`, `tests/imaging_doc_merge.rs`, and in
   `tests/ui_view_gestures.rs`, `tests/ffi_ui_gestures.rs`, `python/tests/test_ui_gestures.py`.
+- **Image editor**, piece 5b1 (5b1a and 5b1b in one tarball): the editor app's entry points and its demo.
+  `editor::run(AppOptions, &[PathBuf])` (the `window` feature) opens the app in a window at the size its settings
+  remember, drawn by the software renderer at the screen's pixels, the title naming the active document, the pointer
+  the tool's shape over a canvas, the close button as Quit, and the settings written when it ends.
+  `editor::run_script` drives the app with no window from an app script (`brightkiln editor script 1`, then
+  `size`, `open`, `command`, `set` (a field, check box, slider or colour picker), `answer` (a result, or `file` for a
+  file dialog: `App::answer_file_dialog`), `key` (a chord, or `down`/`up`), `type`, `click`, `double`, `press`,
+  `move`, `release` and `wheel` on a named widget (with an offset), `canvas X Y` or `at X Y`, `show` (a panel's tab),
+  `frames`, `wait` (until views, previews and dialogs have finished: `App::busy`), `screenshot` and `quit`); errors
+  name the line; `ScriptReport` gives the lines run, the screenshots, the notes and dialogs' messages, and whether
+  it quit; screenshots, files and the settings folder go into the output folder. `App::canvas_to_window`,
+  `cursor`, `draw_frame`, `frame_layout`. C: `bk_editor_run`, `bk_editor_run_script`, `bk_editor_options_defaults`
+  (`BkEditorOptions`, `BkEditorReport`, `BK_EDITOR_PLATFORM_*`), the setters left from 5a2
+  (`bk_ui_set_tab_closable`, `bk_ui_tab_closable`, `bk_img_doc_state`) and 5a3's merges and groups
+  (`bk_img_doc_merge`, `_merge_down`, `_merge_visible`, `_flatten_layers`, `_group_layers`, `_ungroup`). Python:
+  `brightkiln.editor` (`run`, `run_script`, `ScriptReport`, `PLATFORMS`, `SCRIPT_HEADER`), `Ui.set_tab_closable`,
+  `Ui.tab_closable`, `Document.merge`, `merge_down`, `merge_visible`, `flatten_layers`, `group_layers`, `ungroup`
+  and `state`. The demo `image_editor` in Rust, C and Python (`examples/image_editor.rs`, `examples/image_editor.c`,
+  `python/image_editor.py`): a window (`--settings`, files to open), or `--script OUT` running
+  `examples/image_editor.txt` (a landscape made as a user would: gradient sky, a sun selected, filled and blurred
+  through its preview, hills painted and grouped, a hue/saturation adjustment layer, a flip undone, the info panel),
+  six screenshots and the document saved and exported, the same files from the three languages and on any thread
+  count. Fuzz target `editor_app` (user actions, or an app script), and `session_script` with merges and groups;
+  fuzzing found a layout growing by the scale every frame, so an image along a `Fill` axis now asks for no room.
+  Tests: `tests/editor_script.rs`, `tests/ffi_editor.rs`, `tests/image_editor.rs`, `python/tests/test_editor.py`,
+  `python/tests/test_image_editor.py`.
 
 ## 0.33.0 (2026-11-25)
 

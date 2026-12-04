@@ -532,10 +532,22 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    Cancel removing it; new pixel layers start as one transparent pixel (rasters grow as painted); a new mask
    reveals or hides all from one pixel with `reveal_outside`; Mask adds from the selection when there is one;
    panel and dialog widgets are named for scripts (`App::widget_named`).
+   5b1 entry points and the demo (from 5a3's commit): **Done**, in one tarball (5b1a and 5b1b). Made in 5b1:
+   `editor::run(AppOptions, open)` (window feature; the settings' window size, a following surface at the screen's
+   pixels, the tool's cursor, the active document in the title); `editor::run_script` (no window; script words
+   `size`, `open`, `command`, `set`, `answer` (a number or `file`), `key` (`down`, `up`), `type`, `click`, `double`,
+   `press`, `move`, `release`, `wheel`, `show`, `frames`, `wait`, `screenshot`, `quit`; targets a widget name with
+   an optional logical offset, `canvas X Y` or `at X Y`; the settings folder `settings` inside the output folder
+   unless given; Ctrl shortcuts (`Platform::Other`) by default so scripts run alike everywhere); a file dialog is
+   answered by `App::answer_file_dialog` (the format from the extension among the dialog's formats); C's
+   `BkEditorOptions` carries the script's output and base folders; Python's `brightkiln.editor`. The demo is one
+   script, `examples/image_editor.txt`, run by the three languages' `image_editor --script OUT`. Fuzzing found a
+   layout that grew by the scale every frame (a ruler image redrawn at its rectangle): an image along a `Fill` axis
+   now asks for no room, as a viewport does.
 
 Chats: piece 1 in the first chat (1a, 1b1, 1b2, 1b3); then 2a to 2c, 2d and 2e, 3, 4 and 5 each in a fresh chat.
-Next: 5b1 (entry points, the demo windowed and scripted) in this chat, from 5a3's commit; then 5b2 and 5c in a
-third.
+Next: 5b2 (the guide's app chapter, the tutorial chapter, the app script described) and 5c (0.34.0) in a fresh chat,
+from 5b1's commit.
 Before piece 5 (done): 5a the editor app (dock, panels, menus, documents in tabs,
 layout saved), then 5b (entry points, the demo windowed and scripted, docs and a tutorial chapter) and 5c
 (0.34.0). Piece 4 is done (4a and 4b; there is no 4c).
@@ -980,3 +992,8 @@ Carried as they were at the release; the imaging points are where the editor may
   presets); Levels edits the master channel only; a dialog's OK waits for the filter to finish (no progress
   then). The info panel's colour is the merged image's stored codes (no display transform), and samples one pixel.
   The toolbox is text buttons (icons with 0.36).
+- 5b1: the window runs the software renderer only (no GPU path for the app yet) and redraws every frame at 60 a
+  second; the window's position is not kept. App scripts set fields without the events a user's typing makes (use
+  `type` for that), answer file dialogs by path (the dialog's own browsing is not driven), and cannot drive
+  native windows; `wait` gives up after `max_frames`. A script's `open` paths are relative to its base folder and
+  `answer file` paths to the output folder. `bk_editor_run` and `editor.run` block until the app quits.

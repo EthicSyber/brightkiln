@@ -1249,7 +1249,8 @@ impl Ui {
     }
 
     /// Add an image widget showing a registered image, stretched to fill its content box. Its natural size is the
-    /// image's size in pixels, taken as logical pixels.
+    /// image's size in pixels, taken as logical pixels; along a [`Size::Fill`] axis it asks for no room (so an image
+    /// redrawn at its own [`Ui::rect`] cannot hold or grow the layout).
     pub fn add_image(&mut self, parent: WidgetId, image: ImageId) -> Result<WidgetId, UiError> {
         self.image(image)?;
         self.add(parent, Content::Image(image, crate::sprite::WHITE))

@@ -353,6 +353,15 @@ impl App {
             let (main, field) = widgets.get(i).copied()?;
             return if text { field } else { Some(main) };
         }
+        if let Some((d, _)) = self.panels.picking {
+            if self.ui.dialogs().contains(&d) {
+                return match name {
+                    "dialog" => Some(d),
+                    "picker" => self.ui.dialog_color_picker(d),
+                    _ => None,
+                };
+            }
+        }
         if let Some((d, field, _, _)) = self.panels.rename {
             if self.ui.dialogs().contains(&d) {
                 return match name {

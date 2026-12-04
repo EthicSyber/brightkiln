@@ -304,6 +304,8 @@ _sig = {
     "bk_ui_pane_weight": [_P, _W, POINTER(c_float)],
     "bk_ui_add_tabs": [_P, _W, POINTER(_W)],
     "bk_ui_set_tab_title": [_P, _W] + _TEXT,
+    "bk_ui_set_tab_closable": [_P, _W, c_int32],
+    "bk_ui_tab_closable": [_P, _W],
     "bk_ui_tab_title": [_P, _W, c_void_p, c_size_t, POINTER(c_size_t)],
     "bk_ui_select_tab": [_P, _W],
     "bk_ui_selected_tab": [_P, _W, POINTER(_W)],
@@ -2159,6 +2161,15 @@ class Ui:
         """Set the header title of a page of tabs (its own text by default: none)."""
         t = _text(title, "title")
         _check(_L.bk_ui_set_tab_title(self._handle, _id(page), t, len(t)))
+
+    def set_tab_closable(self, page, on=True):
+        """Make a page of tabs closable (or not): its header shows a close mark, and a click on it (or a middle
+        click on the header) queues ``"close_requested"`` on the page; the page stays until you remove it."""
+        _check(_L.bk_ui_set_tab_closable(self._handle, _id(page), _bool(on, "on")))
+
+    def tab_closable(self, page):
+        """Whether a page of tabs is closable."""
+        return _check(_L.bk_ui_tab_closable(self._handle, _id(page))) == 1
 
     def tab_title(self, page):
         """The header title of a page of tabs."""

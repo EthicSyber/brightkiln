@@ -357,6 +357,37 @@ impl App {
     }
 
     /// A file dialog gave its answer.
+    /// Answers the open file dialog as if the user had chosen `path` (scripts and tests): Open opens it; Save As
+    /// and Export write the document in the dialog's format whose extension `path` has. False when no file dialog
+    /// is open; an error (the dialog left open) when no format of the dialog has that extension.
+    pub fn answer_file_dialog(&mut self, path: &Path) -> Result<bool, ImagingError> {
+        let Some(u) = self.dialog else { return Ok(false) };
+        let dlg = match u {
+            DialogUse::Open => &mut self.open_dialog,
+            DialogUse::SaveAs(_) => &mut self.save_dialog,
+            DialogUse::Export(_) => &mut self.export_dialog,
+        };
+        if !dlg.is_open(&self.ui) {
+            return Ok(false);
+        }
+        let r = match u {
+            DialogUse::Open => FileDialogResult::Opened(vec![path.to_path_buf()]),
+            _ => {
+                let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+                let f = SaveFormat::for_extension(dlg.formats(), &ext)
+                    .cloned()
+                    .ok_or_else(|| ImagingError::invalid(format!("the dialog writes no \".{ext}\" files")))?;
+                FileDialogResult::Saved { path: path.to_path_buf(), format: f }
+            }
+        };
+        dlg.close(&mut self.ui);
+        let places = dlg.user_places().clone();
+        self.share_places(places);
+        self.dialog = None;
+        self.file_dialog_done(u, r);
+        Ok(true)
+    }
+
     pub(super) fn file_dialog_done(&mut self, u: DialogUse, r: FileDialogResult) {
         match (u, r) {
             (DialogUse::Open, FileDialogResult::Opened(paths)) => self.open_files(&paths),

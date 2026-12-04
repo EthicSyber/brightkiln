@@ -3834,6 +3834,14 @@ The reference list (every `bk_img_` function, grouped):
   `bk_img_doc_text_layout` (lines, baselines and carets in text space) and `bk_img_doc_rasterize` (a pixel layer
   of the pixels it draws). A text layer's `BkImgLayerInfo.kind` is `BK_IMG_LAYER_TEXT`, with the place and size of
   the pixels it draws, and `bk_img_doc_layer_pixels` gives a copy of them.
+- Merges and groups (0.34 5a3; a step of the history each; ids as `n` `uint64_t`s, names as UTF-8 with their
+  length, the new layer's id to `*made` when it is not null): `bk_img_doc_merge` (what the layers draw by themselves
+  over transparency, trimmed, as one pixel layer at the topmost's place: "merge layers"), `bk_img_doc_merge_down`
+  (with the layer below, named after it), `bk_img_doc_merge_visible` (the visible layers of the document's own
+  stack), `bk_img_doc_flatten_layers` (hidden layers removed, the rest merged into "Background": "flatten"),
+  `bk_img_doc_group_layers` (a new group passing through at the topmost's place) and `bk_img_doc_ungroup`.
+  `bk_img_doc_state` (0.34 5b1) gives a number that changes with every change (undo and redo too) and comes back with
+  the document: keep the one saved at to know whether there are unsaved changes.
 - Filters and previews (0.34 2e; a filter is a step of the history; steps as a `BkImgPipeline`): `bk_img_doc_filter`
   (0.33's steps on a layer's pixels, or its mask with `mask` not 0, inside the selection; the steps run on the
   layer's whole image and the result is mixed by the selection; steps that change the size or format or read
@@ -4020,3 +4028,47 @@ components are reached by id and field, and systems are `BkEcsSystem` callbacks.
 The data mapping traits (`ToData` / `FromData`, `bk_data_struct!`, `bk_data_enum!`) and the owned `Value` tree are
 Rust-only: from C, data is read and built through node ids. So is `Events` over a Rust reader: C feeds bytes to a
 `BkDataReader`.
+
+## The image editor app (0.34 5b1)
+
+The editor app itself runs from C. `BkEditorOptions` (filled by `bk_editor_options_defaults`) holds the settings
+folder (`settings`, `settings_len`; none: nothing is kept), `threads`, the platform whose shortcuts it follows
+(`BK_EDITOR_PLATFORM_NATIVE`, `_MAC`, `_OTHER`), and for scripts the window's `width`, `height` and `scale`, the
+output folder (`out`, `out_len`) and the folder `open` paths are relative to (`base`, `base_len`).
+
+- `bk_editor_run(opts, paths, lens, n)` opens the editor in a window (the `window` feature; `BK_ERR_UNSUPPORTED`
+  without it) and runs it until it quits, then writes its settings; the `n` paths are opened at start. Call it on the
+  main thread.
+- `bk_editor_run_script(script, len, opts, report)` runs an app script (`brightkiln editor script 1`, then lines
+  naming commands, keys, pointer events on named widgets or canvas points, typed text, dialog answers and
+  screenshots; see the editor guide) with no window. Screenshots, files answered to file dialogs and the settings
+  folder go into `opts->out`. `BkEditorReport` gives the `lines` run, the `screenshots` written and whether it
+  `quit`; an error names the line (`bk_last_error_message`).
+
+```c
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+int main(void) {
+    BkEditorOptions o;
+    bk_editor_options_defaults(&o);
+    o.platform = BK_EDITOR_PLATFORM_OTHER;
+    o.width = 640;
+    o.height = 400;
+    o.out = "out";
+    o.out_len = 3;
+    const char *s = "brightkiln editor script 1\n"
+                    "command file.new\n"
+                    "answer 1\n"
+                    "command layer.new\n"
+                    "screenshot \"new.png\"\n";
+    BkEditorReport r;
+    if (bk_editor_run_script(s, strlen(s), &o, &r) != BK_OK) return 1;
+    printf("%zu lines, %zu screenshots\n", r.lines, r.screenshots);
+    return r.screenshots == 1 ? 0 : 1;
+}
+```
+
+Closable tabs (0.34 5a2): `bk_ui_set_tab_closable(ui, page, 1)` shows a close mark on a page's header, a click on it
+(or a middle click on the header) queuing `BK_UI_EVENT_CLOSE_REQUESTED`; `bk_ui_tab_closable` reads it.

@@ -412,6 +412,16 @@ module others will reuse.
   target under the dragged row (by `RowSource::parent`) is none. The same parent ends as `RowMoved`.
 - Tests: `tests/editor_panels.rs`, `tests/editor_dialogs.rs` (rows found by `view_row_at_point`, which needs the
   rows cached by a layout: frame first), `tests/imaging_doc_merge.rs`.
+- Scripts (`script.rs`, 5b1): `words` splits a line (strings read by `data`'s JSON reader, so escapes are JSON's);
+  `step` does one line, then `run_script` runs a frame (a sixtieth of a second) and gathers the notes and any new
+  dialog's labels. Targets: a widget's middle (or its corner plus a logical offset), `canvas X Y` through
+  `App::canvas_to_window` (the view's `to_screen` times the scale, plus the viewport's corner), or window pixels.
+  Keys resolve their chord on the app's platform (`Chord::resolve`, now `pub(crate)`). `wait` frames while
+  `App::busy` (a view `Working`, a filter preview running or done but not yet shown, an open file dialog busy).
+  The window (`run.rs`) uses `Display::run` at 60 frames a second with `BK_SURFACE_FOLLOW`, resizing the app on
+  `BK_EV_RESIZED`; `draw_frame` draws without waiting for views (the screenshot path waits).
+- C (`src/ffi_editor.rs`): `bk_editor_run` exists in every build (cbindgen sees it); without the window feature it
+  fails `BK_ERR_UNSUPPORTED`.
 
 ## Colour management (`imaging/color/`, 0.34 4a1)
 

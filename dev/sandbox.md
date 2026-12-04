@@ -1245,3 +1245,17 @@ GitHub). None of this applies on the maintainer's Mac.
 - The 8 GB swap file could be made here (`fallocate`, `mkswap`, `swapon` all allowed).
 - The app's tests run in about 2 s in debug once nothing waits on a dialog left open by mistake (a test that took
   300 s was clicking into a dialog it had opened).
+
+## Entry points and the demo (0.34, 5b1)
+
+- The sandbox's disk is about 73 GB however large `df` shows the volume: `cargo test --no-default-features` of every
+  target in debug with debug info filled it (41 GB of test binaries) and the linker died with a bus error. Run the
+  full test job with `CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=0` and its own target
+  folder, and watch `df` while it runs.
+- An app script's `answer file` writes through `App::answer_file_dialog`, which picks the format from the
+  extension among the dialog's own formats: Save As refuses an image extension (`.webp`), Export a layered one.
+- `cargo fuzz build -O` of every target builds with an 8 GB swap file (about 10 minutes); `editor_app` runs about
+  1 to 20 inputs a second (each builds an app), so it needs its seed corpus and minutes, not seconds. Run it with
+  `-detect_leaks=0`, as `browse_ffi_calls`: a script's file dialog leaves browse workers finishing after the input.
+- The window entry point cannot run here without a display: `xvfb-run` starts it (a smoke test: it keeps running
+  until killed by `timeout`).
