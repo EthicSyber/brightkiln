@@ -304,6 +304,22 @@ pub enum Command {
     },
     /// Turns a text layer into a pixel layer of what it draws ([`Document::rasterize`]).
     Rasterize(LayerId),
+    /// Merges layers into one pixel layer ([`Document::merge`]; 0.34 5a3).
+    Merge {
+        /// The layers (in any order).
+        layers: Vec<LayerId>,
+        /// The merged layer's name.
+        name: String,
+    },
+    /// Puts layers into a new group passing through ([`Document::group_layers`]; 0.34 5a3).
+    Group {
+        /// The layers (in any order).
+        layers: Vec<LayerId>,
+        /// The group's name.
+        name: String,
+    },
+    /// Takes a group's layers out into its place and removes it ([`Document::ungroup`]; 0.34 5a3).
+    Ungroup(LayerId),
 }
 
 impl Command {
@@ -349,6 +365,9 @@ impl Command {
             Command::TransformSelected { .. } => "transform selection contents",
             Command::SetText { .. } => "edit text",
             Command::Rasterize(_) => "rasterize",
+            Command::Merge { .. } => "merge layers",
+            Command::Group { .. } => "group layers",
+            Command::Ungroup(_) => "ungroup",
         }
     }
 }
@@ -1059,6 +1078,64 @@ impl History {
     /// [`Document::rasterize`] as a step (`"rasterize"`).
     pub fn rasterize(&mut self, id: LayerId) -> Result<(), ImagingError> {
         self.apply(Command::Rasterize(id)).map(|_| ())
+    }
+
+    /// [`Document::merge`] as a step (`"merge layers"`), drawn on the history's threads; the step keeps the
+    /// layers merged. Returns the merged layer's id.
+    pub fn merge(&mut self, layers: &[LayerId], name: &str) -> Result<LayerId, ImagingError> {
+        let id = self.apply(Command::Merge { layers: layers.to_vec(), name: name.to_string() })?;
+        id.ok_or_else(|| ImagingError::invalid("the merge made no layer"))
+    }
+
+    /// Merges a layer with the one right below it in its stack, the result named after the lower one (a step
+    /// `"merge layers"`). Fails when nothing is below it.
+    pub fn merge_down(&mut self, id: LayerId) -> Result<LayerId, ImagingError> {
+        let (parent, i) = self.doc.location(id).ok_or_else(|| no_layer(id))?;
+        let below = match (i, parent) {
+            (0, _) => None,
+            (_, None) => self.doc.layers().get(i - 1),
+            (_, Some(g)) => self.doc.layer(g).and_then(|g| g.children().get(i - 1)),
+        };
+        let Some(below) = below else {
+            return Err(ImagingError::invalid(format!("layer {} has no layer below it", id.get())));
+        };
+        let (b, name) = (below.id(), below.name.clone());
+        self.merge(&[b, id], &name)
+    }
+
+    /// Merges the visible layers of the document's own stack into one (a step `"merge layers"`), the hidden ones
+    /// left as they are; the result is named after the lowest. Fails when none is visible.
+    pub fn merge_visible(&mut self) -> Result<LayerId, ImagingError> {
+        let shown: Vec<&Layer> = self.doc.layers().iter().filter(|l| l.visible).collect();
+        let Some(first) = shown.first() else { return Err(ImagingError::invalid("no layer is visible")) };
+        let name = first.name.clone();
+        let ids: Vec<LayerId> = shown.iter().map(|l| l.id()).collect();
+        self.merge(&ids, &name)
+    }
+
+    /// Flattens the document into one layer named `"Background"`: hidden layers of its own stack are removed and
+    /// the rest merged (one step `"flatten"`). Fails when no layer is visible.
+    pub fn flatten(&mut self) -> Result<LayerId, ImagingError> {
+        let mut cmds: Vec<Command> =
+            self.doc.layers().iter().filter(|l| !l.visible).map(|l| Command::Remove(l.id())).collect();
+        let shown: Vec<LayerId> = self.doc.layers().iter().filter(|l| l.visible).map(Layer::id).collect();
+        if shown.is_empty() {
+            return Err(ImagingError::invalid("no layer is visible"));
+        }
+        cmds.push(Command::Merge { layers: shown, name: "Background".into() });
+        let ids = self.apply_all("flatten", cmds)?;
+        ids.last().copied().flatten().ok_or_else(|| ImagingError::invalid("the merge made no layer"))
+    }
+
+    /// [`Document::group_layers`] as a step (`"group layers"`). Returns the group's id.
+    pub fn group_layers(&mut self, layers: &[LayerId], name: &str) -> Result<LayerId, ImagingError> {
+        let id = self.apply(Command::Group { layers: layers.to_vec(), name: name.to_string() })?;
+        id.ok_or_else(|| ImagingError::invalid("the group was not made"))
+    }
+
+    /// [`Document::ungroup`] as a step (`"ungroup"`).
+    pub fn ungroup(&mut self, id: LayerId) -> Result<(), ImagingError> {
+        self.apply(Command::Ungroup(id)).map(|_| ())
     }
 
     /// [`Document::edit`] through commands: what `f` changed becomes [`Command::SetSettings`],
@@ -1894,6 +1971,25 @@ impl History {
                 let before = l.clone();
                 d.edit(id, |l| l.content = Content::Pixels { raster, x, y })?;
                 (vec![Rec::Replace { id, layer: before }], None)
+            }
+            Command::Merge { layers, name } => {
+                let (id, taken) = d.merge_with(&layers, &name, self.threads)?;
+                let mut recs = vec![Rec::Take(id)];
+                recs.extend(taken.into_iter().map(|(parent, index, layer)| Rec::Put { parent, index, layer }));
+                (recs, Some(id))
+            }
+            Command::Group { layers, name } => {
+                let (id, moved) = d.group_with(&layers, &name)?;
+                let mut recs = vec![Rec::Take(id)];
+                recs.extend(moved.into_iter().map(|(id, parent, index)| Rec::Move { id, parent, index }));
+                (recs, Some(id))
+            }
+            Command::Ungroup(id) => {
+                let (moved, (parent, index, layer)) = d.ungroup_with(id)?;
+                let mut recs: Vec<Rec> =
+                    moved.into_iter().map(|(id, parent, index)| Rec::Move { id, parent, index }).collect();
+                recs.push(Rec::Put { parent, index, layer });
+                (recs, None)
             }
             Command::MoveSelected { id, mask, dx, dy } => {
                 let m = Projective::from(crate::imaging::resample::Affine::translate(dx as f64, dy as f64));

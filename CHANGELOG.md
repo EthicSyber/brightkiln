@@ -1002,6 +1002,40 @@
   redo, free transform, paint on mask), Select (all, none, invert), View (zoom, fit, actual size, reset rotation,
   flip, rulers, units, snap, clear guides), Tools (each tool, marquee shape, lasso mode, brush size and hardness,
   swap and default colours) and Window. The default layout gives the toolbox a tenth of the width.
+- **Image editor**, piece 5a3 (5a3a and 5a3b in one tarball): the editor app's panels and the Image, Layer and
+  Filter menus. The main dock gains five panels, placed on the right by the default layout (a `layout.txt` saved
+  without them gives the default, with a note): **Layers** (the active document's tree, top first: a visibility
+  check box, a thumbnail and the name with markers for text, adjustments, pass-through, clipping, masks, lock,
+  blend mode and opacity; rows dragged among their siblings, between other rows or into a group; several rows
+  selected with Ctrl and Shift, the cursor row the tools' target; a double click opens the layer's properties;
+  controls for the target's blend mode (a menu of radios), opacity (a slider and a field; drags merge into one
+  step), lock, clipping and pass-through; New, Group, Mask, Adjust (a menu) and Delete), **History** (Start and
+  the steps, those undone dimmed; a click goes back or forward to it), **Colours** (foreground and background
+  swatches opening 3b2's picker at the document's depth, Swap, Default, Pick from the canvas through
+  `Tools::sample_once`), **Navigator** (the document drawn small from the render cache's pyramid with the view's
+  box, a press or drag centres the view there, a zoom slider in powers of two) and **Info** (the pointer's position
+  in the ruler units, the merged colour under it as codes, the selection's or canvas's size). Image menu: Mode (8
+  or 16 bits, linear light, assigning or converting to sRGB, Display P3 or linear sRGB), Adjustments (fourteen),
+  Image Size (keeping proportions, six resamplers), Canvas Size (nine anchors), Rotate Canvas (quarter turns, 180,
+  any angle), flips, Crop to Selection. Layer menu: new layer, group and adjustment layer (fourteen), duplicate,
+  delete, rename, properties, group, ungroup, layer mask (add, reveal, hide, from the selection, enable, apply,
+  delete), clipping, lock, rasterize, merge down, merge layers, merge visible, flatten. Filter menu: Gaussian and
+  box blur, sharpen, unsharp mask, median, minimum/maximum, add noise, find edges. Adjustments and filters open a
+  dialog built from a table of their options (sliders with number fields that update as they are typed, check
+  boxes, choice buttons; Enter is OK), Curves with its curve dragged on a graph (points added, moved, dragged off
+  to remove; master, red, green and blue), Levels over the image's histogram; on a layer they show 2e's threaded
+  preview of the view's part with its progress, Cancel stopping it, OK applying the preview's step
+  (`apply_preview`, or the filter computed then); on an adjustment layer they change its step live inside an open
+  step, a new adjustment layer and its settings making one step (Cancel removes it). Library additions:
+  `Document::merge`, `group_layers`, `ungroup` and `History::merge`, `merge_down`, `merge_visible`, `flatten`,
+  `group_layers`, `ungroup` (`Command::Merge`, `Group`, `Ungroup`, recorded in session scripts as `merge`,
+  `group` and `ungroup`); the UI's `Ui::set_rows_move_anywhere` with `ViewRow::holds_rows` and
+  `UiEventKind::RowMovedTo`, and `ViewRow::dim` (C: `bk_ui_set_rows_move_anywhere`, `bk_ui_row_set_holds_rows`,
+  `bk_ui_row_set_dim`, `BK_UI_EVENT_ROW_MOVED_TO` with `BkUiEvent`'s new `parent` and `has_parent`; Python:
+  `Ui.set_rows_move_anywhere`, `ViewRow.holds_rows` and `.dim`, `"row_moved_to"` events with `parent`).
+  `App::widget_named` and `widget_names` name the app's widgets and the open dialog's parts. Tests:
+  `tests/editor_panels.rs`, `tests/editor_dialogs.rs`, `tests/imaging_doc_merge.rs`, and in
+  `tests/ui_view_gestures.rs`, `tests/ffi_ui_gestures.rs`, `python/tests/test_ui_gestures.py`.
 
 ## 0.33.0 (2026-11-25)
 

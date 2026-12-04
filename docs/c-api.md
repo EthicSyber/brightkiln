@@ -2207,7 +2207,12 @@ focus). In views that select several, a drag from empty space, or from a row pas
 selecting what it meets (Shift adds, Ctrl toggles, Escape puts the selection back; `bk_ui_step` scrolls while the
 pointer is past the top or bottom). A row marked with `bk_ui_row_set_movable(row, 1)` can be dragged among its
 siblings: `BK_UI_EVENT_ROW_MOVED` gives its key in `data` and its new index among them (counted with it taken out)
-in `ascending`; move it in your data and call `bk_ui_view_invalidate`.
+in `ascending`; move it in your data and call `bk_ui_view_invalidate`. In a tree or table given
+`bk_ui_set_rows_move_anywhere(ui, view, 1)` (0.34 5a3), movable rows also go between any two rows or into a row
+marked `bk_ui_row_set_holds_rows(row, 1)` (its middle third), never into themselves: a move under another parent is
+`BK_UI_EVENT_ROW_MOVED_TO`, with the key in `data`, its index among the new parent's rows in `ascending` and the
+parent in `parent` when `has_parent` is 1 (0: the top level). `bk_ui_row_set_dim(row, 1)` draws a row's text dimmed
+(undone steps in a history list).
 
 The callbacks run inside Ui calls (layout, drawing, input and the row queries), on the calling thread, while the Ui
 is locked: a callback that calls into the same Ui gets `BK_ERR_INVALID` ("inside a row callback"). Other Uis are fine.

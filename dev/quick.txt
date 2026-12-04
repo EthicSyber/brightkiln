@@ -1,4 +1,5 @@
-# piece 5a2b (0.34): the editor app's canvas: rulers, guides, toolbox, options bar, menus (with 5a2a's shell).
+# piece 5a3 (0.34): the editor app's panels (layers, history, colours, navigator, info), the Image, Layer and Filter
+# menus and their dialogs; merging and grouping in the library; tree rows moved anywhere in the UI.
 # What scripts/test_quick.sh runs for this sub-piece; each tarball rewrites it for its own changes.
 #   lib <filter>                 lib tests (release)
 #   doc <filter>                 doc tests whose name holds the filter (release)
@@ -11,17 +12,26 @@
 lib imaging::doc
 lib ui::
 doc editor
+doc merge
+doc group_layers
 doc History
-doc set_tab_closable
 test editor_app
-test ui_dock
-test ui_panels
-test ui_menus
-test ui_dialogs
+test editor_panels
+test editor_dialogs
+test imaging_doc_merge
 test imaging_doc_history
 test imaging_doc_script
-test imaging_browse_dialog
+test ui_view_gestures
+test ui_dock
+test ui_menus
+test ui_dialogs
 test ffi_ui
+test ffi_ui_gestures
+test ffi_ui_thumbs
+test ffi_ui_dialogs
+test ffi_ui_menus
+test ffi_ui_picker
+test imaging_browse_dialog
 test editor_lab
 pytest test_ui.py
 pytest test_ui_gestures.py

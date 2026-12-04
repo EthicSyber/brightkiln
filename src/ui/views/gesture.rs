@@ -35,6 +35,55 @@ enum Kind {
     /// A movable row: its key, parent, index among its siblings and their count, and the gap it would go into
     /// (0 before the first sibling to `count` after the last).
     Move { key: u64, parent: Option<u64>, index: usize, count: usize, gap: Option<usize> },
+    /// A movable row in a tree whose rows move anywhere (0.34 5a3): its key, parent and index, and where it would
+    /// go.
+    MoveTo { key: u64, parent: Option<u64>, index: usize, to: Option<Target> },
+}
+
+/// Where a row dragged anywhere would go: a parent and an index among its rows (counted with the row still in its
+/// place), and what shows it: a line (content y) or the shown row it would go into.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Target {
+    parent: Option<u64>,
+    index: usize,
+    line: Option<f64>,
+    into: Option<usize>,
+}
+
+/// Where a row dragged anywhere would go with the pointer at a content point: into a row that holds rows (the
+/// middle third of it), else above or below the row under the pointer, at its level (below an expanded row:
+/// its first child). `None` over nothing, or where it would land inside itself.
+fn target_at(v: &ViewState, src: &mut dyn RowSource, key: u64, p: [f64; 2]) -> Option<Target> {
+    let total = v.total;
+    if total == 0 || v.row_h <= 0.0 {
+        return None;
+    }
+    let row_h = v.row_h as f64;
+    let y = p[1].max(0.0) / row_h;
+    let (f, frac) = if y >= total as f64 { (total - 1, 1.0) } else { (y.floor() as usize, y.fract()) };
+    let (parent, i, depth) = v.pos_of(f)?;
+    let here = v.row_at(src, f)?;
+    let fkey = here.row.key;
+    let t = if here.row.holds_rows && (1.0 / 3.0..2.0 / 3.0).contains(&frac) {
+        Target { parent: Some(fkey), index: 0, line: None, into: Some(f) }
+    } else if frac < 0.5 {
+        Target { parent, index: i, line: Some(f as f64 * row_h), into: None }
+    } else if v.pos_of(f + 1).is_some_and(|q| q.2 > depth) {
+        Target { parent: Some(fkey), index: 0, line: Some((f + 1) as f64 * row_h), into: None }
+    } else {
+        Target { parent, index: i + 1, line: Some((f + 1) as f64 * row_h), into: None }
+    };
+    // never into itself or a row under it
+    let mut q = t.parent;
+    let mut guard = 0;
+    while let Some(k) = q {
+        if k == key || guard > 4096 {
+            return None;
+        }
+        q = v.parent_of(src, k);
+        guard += 1;
+    }
+    Some(t)
 }
 
 /// A press on a view that may become a drag.
@@ -195,7 +244,11 @@ impl Ui {
             let key = v.key_at(src, flat)?;
             let count = src.count(parent);
             let start = content_at(v, p);
-            let kind = Kind::Move { key, parent, index, count, gap: None };
+            let kind = if v.anywhere && v.tree() {
+                Kind::MoveTo { key, parent, index, to: None }
+            } else {
+                Kind::Move { key, parent, index, count, gap: None }
+            };
             let before = v.selection.clone();
             v.gesture = Some(Box::new(Gesture { kind, press: p, start, at: start, started: false, before }));
             Some(Drag::View { view: id })
@@ -238,6 +291,13 @@ impl Ui {
                     }
                     Some(false)
                 }
+                Kind::MoveTo { key, parent, index, .. } => {
+                    let to = target_at(v, src, key, at);
+                    if let Some(g) = v.gesture.as_deref_mut() {
+                        g.kind = Kind::MoveTo { key, parent, index, to };
+                    }
+                    Some(false)
+                }
             }
         });
         if let Ok(Some(changed)) = band {
@@ -270,6 +330,19 @@ impl Ui {
                 if to != index {
                     let index = to.min(u32::MAX as usize) as u32;
                     self.push_event(UiEvent { widget: id, kind: UiEventKind::RowMoved { key, index } });
+                }
+            }
+            Kind::MoveTo { key, parent, index, to: Some(t) } if g.started => {
+                if t.parent == parent {
+                    let to = if t.index > index { t.index - 1 } else { t.index };
+                    if to != index {
+                        let index = to.min(u32::MAX as usize) as u32;
+                        self.push_event(UiEvent { widget: id, kind: UiEventKind::RowMoved { key, index } });
+                    }
+                } else {
+                    let index = t.index.min(u32::MAX as usize) as u32;
+                    let kind = UiEventKind::RowMovedTo { key, parent: t.parent, index };
+                    self.push_event(UiEvent { widget: id, kind });
                 }
             }
             _ => {}
@@ -408,6 +481,18 @@ pub(super) fn overlay(ui: &Ui, cmds: &mut Vec<DrawCmd>, id: WidgetId) {
             };
             cmds.push(DrawCmd::Rect { rect: super::px_rect(s, r), color: solid });
         }
-        Kind::Move { .. } => {}
+        Kind::MoveTo { to: Some(t), .. } => {
+            let half = LINE as f64 / 2.0;
+            if let Some(y) = t.line {
+                let r = [st.view[0], sy(y - half), st.view[2], sy(y + half)];
+                cmds.push(DrawCmd::Rect { rect: super::px_rect(s, r), color: solid });
+            } else if let Some(f) = t.into {
+                let y = f as f64 * v.row_h as f64;
+                let r = super::px_rect(s, [st.view[0], sy(y), st.view[2], sy(y + v.row_h as f64)]);
+                let thickness = ((LINE * s).round() as i32).max(1);
+                cmds.push(DrawCmd::RectOutline { rect: r, thickness, color: solid });
+            }
+        }
+        Kind::Move { .. } | Kind::MoveTo { .. } => {}
     }
 }

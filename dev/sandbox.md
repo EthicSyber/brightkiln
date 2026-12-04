@@ -1230,3 +1230,18 @@ GitHub). None of this applies on the maintainer's Mac.
   sanitizer): 5a2 was not fuzzed here. A later chat could build one target with a smaller library (a feature set
   without `audio`) or ask the Mac to run `cargo fuzz` for the UI and browser targets.
 
+
+## The editor app's panels (0.34, 5a3)
+
+- Two clicks on one row with no `Ui::step` between them are a double click (`Submitted`): a test clicking along a
+  row to find its check box opened the layer's properties dialog, which then took every click. Click once at a
+  known place, with frames (which step the clock) between clicks.
+- `Ui::view_row_at_point` reads the rows cached by the last layout: after the app sets a new source, frame once
+  before looking for a row.
+- Enter in a dialog's text field submits it and then presses the dialog's default button: tests type with
+  `App::type_text` (which queues `Changed`) to change a value without closing the dialog.
+- An empty group changes no canvas tile, so `Document::stamp` stays: key what shows the layer tree on
+  `History::state` too.
+- The 8 GB swap file could be made here (`fallocate`, `mkswap`, `swapon` all allowed).
+- The app's tests run in about 2 s in debug once nothing waits on a dialog left open by mistake (a test that took
+  300 s was clicking into a dialog it had opened).

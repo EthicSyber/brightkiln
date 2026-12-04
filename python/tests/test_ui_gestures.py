@@ -200,3 +200,52 @@ def test_the_band_matches_the_rust_golden_image(scale, tag):
     want = bk.image.load(os.path.join(ROOT_DIR, "tests", "golden", f"ui_gestures_band_{tag}.png"))
     assert s.get_size() == want.get_size()
     assert max(abs(a - b) for a, b in zip(s.to_bytes(), want.to_bytes())) <= 4
+
+
+class Folders(ui.RowSource):
+    """Two folders (keys 1, 2) holding fruit (10, 11) and veg (20): every row movable, folders holding rows,
+    the fruit's undone step dimmed (0.34 5a3)."""
+
+    KIDS = {None: [1, 2], 1: [10, 11], 2: [20]}
+
+    def count(self, parent):
+        return len(self.KIDS.get(parent, []))
+
+    def row(self, parent, index, row):
+        k = self.KIDS[parent][index]
+        row.key = k
+        row.cell({1: "Fruit", 2: "Veg", 10: "Kiwi", 11: "Lime", 20: "Leek"}[k])
+        row.has_children = k in self.KIDS
+        row.holds_rows = k < 10
+        row.movable = True
+        row.dim = k == 11
+
+    def parent(self, key):
+        return None if key < 10 else key // 10
+
+    def find(self, parent, key):
+        kids = self.KIDS.get(parent, [])
+        return kids.index(key) if key in kids else None
+
+
+def test_rows_move_anywhere_into_other_parents():
+    u = ui.Ui(320, 240)
+    u.platform = "other"
+    tree = u.add_tree(u.root)
+    u.set_size(tree, ui.Size.fill(1), ui.Size.fill(1))
+    u.set_view_source(tree, Folders())
+    u.set_expanded(tree, 1, True)
+    u.set_rows_move_anywhere(tree)
+    u.layout()
+    events(u)
+    # shown: Fruit, Kiwi, Lime, Veg
+    y0, h = rows(u, tree, 1)
+    x = u.rect(tree)[0] + 60
+    drag(u, (x, y0 + h + h // 2), (x, y0 + 3 * h + h // 2))
+    moved = [e for e in events(u) if e.kind in ("row_moved", "row_moved_to")]
+    assert moved == [ui.UiEvent(tree, "row_moved_to", key=10, index=0, parent=2)]
+    drag(u, (x, y0 + h + h // 2), (x, y0 + 3 * h + 1))
+    moved = [e for e in events(u) if e.kind in ("row_moved", "row_moved_to")]
+    assert moved == [ui.UiEvent(tree, "row_moved_to", key=10, index=1, parent=None)]
+    with pytest.raises(ValueError):
+        u.set_rows_move_anywhere(u.add_list(u.root))

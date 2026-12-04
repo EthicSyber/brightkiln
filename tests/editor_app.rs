@@ -362,7 +362,7 @@ fn settings_come_back_and_bad_ones_give_defaults() {
     assert_eq!(notes.len(), 2, "{notes:?}");
     assert!(a.recent_files().is_empty());
     assert_eq!(a.settings().ruler_units, RulerUnits::Pixels);
-    assert!(a.ui().dock_layout_text(a.parts().dock).unwrap().contains("10 tabs *documents"));
+    assert!(a.ui().dock_layout_text(a.parts().dock).unwrap().contains("9 tabs *documents"));
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

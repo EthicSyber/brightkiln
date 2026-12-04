@@ -685,3 +685,67 @@ fn golden_gestures() {
         compare_golden(&format!("ui_gestures_move_{tag}"), &shot(&mut ui));
     }
 }
+
+/// The fruit tree with every row movable and the top rows holding rows (0.34 5a3).
+struct Folders;
+
+impl RowSource for Folders {
+    fn count(&mut self, parent: Option<u64>) -> usize {
+        Tree.count(parent)
+    }
+    fn row(&mut self, parent: Option<u64>, index: usize, row: &mut ViewRow) {
+        Tree.row(parent, index, row);
+        row.movable = true;
+        row.holds_rows = parent.is_none();
+    }
+    fn parent(&mut self, key: u64) -> Option<u64> {
+        Tree.parent(key)
+    }
+    fn find(&mut self, parent: Option<u64>, key: u64) -> Option<usize> {
+        Tree.find(parent, key)
+    }
+}
+
+fn moved_to(ui: &mut Ui) -> Vec<UiEventKind> {
+    events(ui)
+        .into_iter()
+        .filter(|e| matches!(e.kind, UiEventKind::RowMoved { .. } | UiEventKind::RowMovedTo { .. }))
+        .map(|e| e.kind)
+        .collect()
+}
+
+#[test]
+fn tree_rows_move_anywhere_when_asked() {
+    let (mut ui, tree) = tree_scene();
+    assert!(!ui.rows_move_anywhere(tree));
+    ui.set_view_source(tree, Box::new(Folders)).unwrap();
+    ui.set_rows_move_anywhere(tree, true).unwrap();
+    assert!(ui.rows_move_anywhere(tree));
+    ui.layout();
+    // Shown: Fruit, Kiwi, Lime, Mango, Veg.
+    let r = ui.rect(tree).unwrap();
+    let (y0, h) = first_row(&ui, tree, 1);
+    let row = |i: i32| (r.x + 60, y0 + h * i + h / 2);
+    let at = |i: i32, part: f32| (r.x + 60, y0 + h * i + (h as f32 * part) as i32);
+    // Kiwi into the middle of Veg: into it, first.
+    drag(&mut ui, row(1), row(4), Mods::NONE);
+    assert_eq!(moved_to(&mut ui), [UiEventKind::RowMovedTo { key: 10, parent: Some(2), index: 0 }]);
+    // Kiwi above Veg: the top level, where Veg is.
+    drag(&mut ui, row(1), at(4, 0.1), Mods::NONE);
+    assert_eq!(moved_to(&mut ui), [UiEventKind::RowMovedTo { key: 10, parent: None, index: 1 }]);
+    // Among its own siblings it is still RowMoved.
+    drag(&mut ui, row(1), at(3, 0.05), Mods::NONE);
+    assert_eq!(moved_to(&mut ui), [UiEventKind::RowMoved { key: 10, index: 1 }]);
+    // Below an expanded row is its first child: Kiwi there stays where it is.
+    drag(&mut ui, row(1), at(0, 0.9), Mods::NONE);
+    assert!(moved_to(&mut ui).is_empty());
+    // Fruit never goes into itself or a row under it.
+    drag(&mut ui, row(0), at(2, 0.9), Mods::NONE);
+    assert!(moved_to(&mut ui).is_empty());
+    // Fruit into Veg.
+    drag(&mut ui, row(0), row(4), Mods::NONE);
+    assert_eq!(moved_to(&mut ui), [UiEventKind::RowMovedTo { key: 1, parent: Some(2), index: 0 }]);
+    // Only trees and tables take it.
+    let list = ui.add_list(ui.root()).unwrap();
+    assert!(ui.set_rows_move_anywhere(list, true).is_err());
+}

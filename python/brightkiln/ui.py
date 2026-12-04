@@ -56,7 +56,7 @@ KINDS = ("row", "column", "grid", "anchor_box", "label", "button", "image", "che
 EVENT_KINDS = ("clicked", "changed", "submitted", "back", "scrolled", "reordered", "docked", "expanded", "collapsed",
                "toggled", "sorted", "column_resized", "edited", "anim_done", "command", "menu_opened", "menu_closed",
                "dialog_closed", "dialog_response", "thumbnail_wanted", "row_moved", "complete",
-               "close_requested")
+               "close_requested", "row_moved_to")
 BUTTONS = ("ok", "ok_cancel", "yes_no", "yes_no_cancel")
 PICKER_PARTS = ("square", "hue", "alpha", "old", "new", "red", "green", "blue", "opacity", "hue_field", "saturation",
                 "value", "hex")
@@ -147,7 +147,8 @@ class _CNav(Structure):
 
 
 class _CUiEvent(Structure):
-    _fields_ = [("widget", c_uint32), ("kind", c_uint32), ("data", c_uint64), ("ascending", c_uint32)]
+    _fields_ = [("widget", c_uint32), ("kind", c_uint32), ("data", c_uint64), ("ascending", c_uint32),
+                ("parent", c_uint64), ("has_parent", c_uint32)]
 
 
 class _CDockTarget(Structure):
@@ -343,6 +344,9 @@ _sig = {
     "bk_ui_set_tab_completes": [_P, _W, c_int32],
     "bk_ui_tab_completes": [_P, _W],
     "bk_ui_row_set_movable": [_P, c_int32],
+    "bk_ui_row_set_holds_rows": [_P, c_int32],
+    "bk_ui_row_set_dim": [_P, c_int32],
+    "bk_ui_set_rows_move_anywhere": [_P, _W, c_int32],
     "bk_ui_view_invalidate": [_P, _W],
     "bk_ui_view_row_count": [_P, _W, POINTER(c_size_t)],
     "bk_ui_view_row_at": [_P, _W, c_size_t, POINTER(c_uint64)],
@@ -694,14 +698,15 @@ class ViewRow:
     """One row of a view, as `RowSource.row` fills it: `key` (an int naming the row, unique in the view and stable
     while the data does not change; it comes set to the row's index), `cells` (a list of str, one per column; a list
     or tree shows the first), `icon` (a registered image id, or None), `check` (None for no check box, else whether
-    it is checked), `has_children` (whether a tree's or table's row can be expanded) and `movable` (whether the
-    user may drag it among its siblings: ``"row_moved"``)."""
+    it is checked), `has_children` (whether a tree's or table's row can be expanded), `movable` (whether the
+    user may drag it among its siblings: ``"row_moved"``), `holds_rows` (whether rows may be dropped into it, in
+    a tree whose rows move anywhere: `Ui.set_rows_move_anywhere`) and `dim` (its text drawn dimmed)."""
 
-    __slots__ = ("key", "cells", "icon", "check", "has_children", "movable")
+    __slots__ = ("key", "cells", "icon", "check", "has_children", "movable", "holds_rows", "dim")
 
     def __init__(self, key=0):
         self.key, self.cells, self.icon, self.check, self.has_children = key, [], None, None, False
-        self.movable = False
+        self.movable, self.holds_rows, self.dim = False, False, False
 
     def cell(self, text):
         """Add a cell's text (the next column); returns the row."""
@@ -710,7 +715,7 @@ class ViewRow:
 
     def __repr__(self):
         return (f"ui.ViewRow(key={self.key}, cells={self.cells!r}, icon={self.icon!r}, check={self.check!r}, "
-                f"has_children={self.has_children!r}, movable={self.movable!r})")
+                f"has_children={self.has_children!r}, movable={self.movable!r}, holds_rows={self.holds_rows!r}, dim={self.dim!r})")
 
 
 class RowSource:
@@ -789,6 +794,10 @@ def _row_cb(user, has, parent, index, row):
         _check(_L.bk_ui_row_set_has_children(row, _bool(r.has_children, "ViewRow.has_children")))
         if r.movable:
             _check(_L.bk_ui_row_set_movable(row, _bool(r.movable, "ViewRow.movable")))
+        if r.holds_rows:
+            _check(_L.bk_ui_row_set_holds_rows(row, _bool(r.holds_rows, "ViewRow.holds_rows")))
+        if r.dim:
+            _check(_L.bk_ui_row_set_dim(row, _bool(r.dim, "ViewRow.dim")))
     except BaseException as e:  # noqa: BLE001
         _fail(e)
 
@@ -1479,15 +1488,16 @@ class UiEvent:
     for ``"command"``: a menu item chosen, the widget being the item, or a shortcut pressed, the widget being the
     focused one or the root), `result` (a dialog's, for ``"dialog_closed"`` and ``"dialog_response"``) and `index`
     (for ``"row_moved"``: the row `key` dragged to this index among its siblings, counted with it taken out; move it
-    in the source's data and call `Ui.view_invalidate`); None where they do not apply. ``"menu_opened"`` and
-    ``"menu_closed"`` name a menu."""
+    in the source's data and call `Ui.view_invalidate`; for ``"row_moved_to"``, its index among the rows of its new
+    parent) and `parent` (for ``"row_moved_to"``: the new parent's key, None for the top level); None where they do
+    not apply. ``"menu_opened"`` and ``"menu_closed"`` name a menu."""
 
-    __slots__ = ("widget", "kind", "key", "column", "ascending", "anim", "command", "result", "index")
+    __slots__ = ("widget", "kind", "key", "column", "ascending", "anim", "command", "result", "index", "parent")
 
     def __init__(self, widget, kind, key=None, column=None, ascending=None, anim=None, command=None, result=None,
-                 index=None):
+                 index=None, parent=None):
         self.widget, self.kind, self.key, self.column, self.ascending = widget, kind, key, column, ascending
-        self.anim, self.command, self.result, self.index = anim, command, result, index
+        self.anim, self.command, self.result, self.index, self.parent = anim, command, result, index, parent
 
     def __eq__(self, other):
         return isinstance(other, UiEvent) and all(getattr(self, n) == getattr(other, n) for n in self.__slots__)
@@ -2102,6 +2112,8 @@ class Ui:
             return UiEvent(e.widget, kind, result=e.data)
         if kind == "row_moved":
             return UiEvent(e.widget, kind, key=e.data, index=e.ascending)
+        if kind == "row_moved_to":
+            return UiEvent(e.widget, kind, key=e.data, index=e.ascending, parent=e.parent if e.has_parent else None)
         return UiEvent(e.widget, kind)
 
     def clicked(self, widget):
@@ -2557,6 +2569,13 @@ class Ui:
         """How a view's rows are selected: ``"none"``, ``"single"`` (the default) or ``"multi"`` (Ctrl+click,
         Shift+click, Space, Ctrl+A). A narrower mode trims the selection."""
         _check(_L.bk_ui_set_selection_mode(self._handle, _id(view), _choice(mode, SELECTION_MODES, "mode")))
+
+    def set_rows_move_anywhere(self, view, on=True):
+        """Lets a tree's (or table's) movable rows be dragged anywhere: between any two rows or into a row that
+        holds rows (`ViewRow.holds_rows`), never into themselves. A move under another parent queues
+        ``"row_moved_to"`` (with `parent`, None for the top level, and `index`); one among its siblings still
+        ``"row_moved"``."""
+        _check(_L.bk_ui_set_rows_move_anywhere(self._handle, _id(view), _bool(on, "on")))
 
     def selection_mode(self, view):
         """A view's selection mode."""

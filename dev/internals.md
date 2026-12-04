@@ -334,7 +334,7 @@ module others will reuse.
   snapping, numbers, ratio and sampling), `tests/ffi_imaging_doc_guides.rs` (C against Rust),
   `python/tests/test_imaging_doc_guides.py` (psd-tools reads resource 1032); `doc_fix::command` makes `SetGuides`.
 
-## The editor app (`editor/`, 0.34 5a2)
+## The editor app (`editor/`, 0.34 5a2, 5a3)
 
 - `App` (`editor/mod.rs`) owns the `Ui`, the documents (`Doc`: dock panel, viewport and its registered image, `History`,
   `View`, `Tools`, path and save format, the export path and format index, the saved `History::state`, flags
@@ -374,6 +374,44 @@ module others will reuse.
   the focused field; tool options go through `ToolSettings` text (the line replaced, read back whole).
 - Tests: `tests/editor_app.rs`, `tests/ui_dock.rs` `closable_panels_ask_to_close`, `tests/imaging_doc_history.rs`
   `state_*`.
+- Panels (`panels.rs`, `layers.rs`, 5a3): `Panels` holds every panel's widgets, what each last showed (a key per
+  panel: the history's state, the document's stamp, the colours, the navigator's box and zoom) and `names` for
+  `App::widget_named`. `refresh_panels` runs each frame after `update_views`; each panel rebuilds only when its key
+  changed. The layers tree's source (`LayerRows`) is a snapshot of the document set again (`set_view_source`, which
+  keeps the selection, cursor and expanded rows by key) when `(DocId, History::state, Document::stamp)` changes (an
+  empty group draws nothing, so the stamp alone misses it); keys are layer ids; display index `d` among `n`
+  siblings is the document's `n - 1 - d` (`n - d` for a `RowMovedTo`, the row not counted). Thumbnails are
+  redrawn at most every 0.3 s while the document keeps changing (images kept per layer, spares reused). Layer
+  settings change through `Command::SetSettings` in `apply_all` with a name of their own ("layer visibility",
+  "blend mode", ...; `History::edit` would name them "edit layer"); opacity drags use `begin_merging` keyed by the
+  layer. The navigator renders the smallest pyramid level still as large as its box through a `Renderer` on the
+  history's render cache (cheap once the view has drawn), composites over a checkerboard and draws the view's four
+  corners (`View::to_canvas`) as lines; a press on it is taken before the `Ui` (image widgets take presses), as the
+  rulers' are.
+- Dialogs (`adjust.rs`, `image.rs`, 5a3b): `adjust::Spec` tables (`ADJUST_SPECS`, `FILTER_SPECS`) give each step's
+  fields as paths in its text (`master.gamma`, `shadows.0`, `kind.gaussian.sigma`); `StepDialog::text` builds the
+  JSON from the values (`Tree`: names make objects, numbers arrays) and `Step::from_text` checks it, so the
+  library's own rules refuse values (shown in the status line). Values of an existing step come from its
+  `to_text` read back with `data` (`lookup`). A filter dialog (`Target::Filter`) restarts `History::preview` for
+  the view's canvas rectangle on each change; `Doc::preview` holds the preview's document, shown by `update_views`
+  instead of the tools' while set; OK uses `apply_preview` when the preview is of the same filter and current,
+  else `History::filter`. An adjustment layer's dialog (`Target::Layer`) runs inside an open step (`begin` when it
+  opens, `SetStep` on each change, `end` or `cancel` when it closes); a new adjustment layer's step opens before
+  the layer is inserted, so Cancel removes it. Curves' graph is an image widget whose presses are taken before the
+  `Ui` while the dialog is the top one (`step_graph_pointer`: 0 press, 1 move, 2 release). The geometry dialogs
+  (`GeomDialog`) read their fields when closed. `App::dialog_widget` names the open dialog's parts.
+- Merging (`imaging/doc/merge.rs`): `Document::roots` gives the layers given in drawing order without those inside
+  a group given; `merged_pixels` draws them into a fresh document of the same size, depth, metadata and linear
+  light (a clipped layer whose base is not given unclipped), over the union of their extents, then
+  `ora::bake::trim` (now `pub(crate)`); `merge_with`, `group_with` and `ungroup_with` give what they took out and
+  moved, so `History::exec_cmd` makes the records (`Take` of the new layer, `Put` of each removed one; `Move`s);
+  undo plays them backwards. `script.rs` maps the ids of `Merge`'s and `Group`'s new layer like `Duplicate`'s.
+- Rows moved anywhere (`ui/views/gesture.rs`, 5a3): `Kind::MoveTo` with a `Target` (parent, index, the line's y or
+  the row it goes into); `target_at` takes the row under the pointer: the middle third of a row that holds rows is
+  "into" (index 0), the upper half above it, the lower half below it (below an expanded row: its first child); a
+  target under the dragged row (by `RowSource::parent`) is none. The same parent ends as `RowMoved`.
+- Tests: `tests/editor_panels.rs`, `tests/editor_dialogs.rs` (rows found by `view_row_at_point`, which needs the
+  rows cached by a layout: frame first), `tests/imaging_doc_merge.rs`.
 
 ## Colour management (`imaging/color/`, 0.34 4a1)
 

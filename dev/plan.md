@@ -519,10 +519,23 @@ in two tarballs (1b2a zip, 1b2b OpenRaster).
    one. Made in 5a2b: the toolbox is a column of text buttons (icons wait for 5a3's panels or later), the options
    bar is built from the tools' option text (every key of the chosen tool's group, check boxes for booleans) and
    shows a free transform's or crop box's numbers while one is open; snapping is one switch for every document.
+   5a3 the panels and the Image, Layer and Filter menus (from 6565a96): **Done**, in one tarball (5a3a and 5a3b,
+   proposed as two, share their commands and dialogs). Choices made (from 6565a96, every recommended one): merging
+   draws the layers alone over transparency into one normal pixel layer at full opacity, trimmed, at the topmost's
+   place and named after the bottom one (Merge Down too); rows move into and out of groups by dragging (a `ui`
+   addition: `Ui::set_rows_move_anywhere`, `ViewRow::holds_rows`, `UiEventKind::RowMovedTo`); several layers
+   selected, the cursor row the target; generic dialogs for every adjustment and filter, with Curves' curve and
+   Levels' histogram; Image > Mode in; the toolbox keeps its text buttons (icons with 0.36's pass). Made in 5a3: new
+   groups pass through (`group_layers` and New Group), so grouping changes nothing drawn; flatten removes hidden
+   layers and names the result "Background"; History rows dimmed (`ViewRow::dim`); number fields update the step
+   as they are typed and Enter is OK (a dialog's default); a new adjustment layer and its settings are one step,
+   Cancel removing it; new pixel layers start as one transparent pixel (rasters grow as painted); a new mask
+   reveals or hides all from one pixel with `reveal_outside`; Mask adds from the selection when there is one;
+   panel and dialog widgets are named for scripts (`App::widget_named`).
 
 Chats: piece 1 in the first chat (1a, 1b1, 1b2, 1b3); then 2a to 2c, 2d and 2e, 3, 4 and 5 each in a fresh chat.
-Next: 5a3 (the panels) and 5b1 (entry points, the demo windowed and scripted) in a fresh chat, from 5a2b's commit;
-then 5b2 and 5c in a third.
+Next: 5b1 (entry points, the demo windowed and scripted) in this chat, from 5a3's commit; then 5b2 and 5c in a
+third.
 Before piece 5 (done): 5a the editor app (dock, panels, menus, documents in tabs,
 layout saved), then 5b (entry points, the demo windowed and scripted, docs and a tutorial chapter) and 5c
 (0.34.0). Piece 4 is done (4a and 4b; there is no 4c).
@@ -956,3 +969,14 @@ Carried as they were at the release; the imaging points are where the editor may
   snapped to. `set_transform_numbers` always makes a rectangle (no skew fields), a crop's ratio keeps whole pixels
   (so it holds to within a pixel), and a crop box has no fixed-size option beyond `set_crop_box`. `sample_once`
   samples on the canvas only (not from the app's other windows or the screen).
+- 5a3: merging draws the layers given over transparency, so a layer that blended in another mode with layers not
+  merged may look different afterwards, and merged pixels are stored at the document's depth (drawn again, they
+  may differ from before by one level); pixels outside the canvas are dropped; groups holding a layer merged (but
+  not merged themselves) do not apply their opacity, blend mode or mask to it. Ungrouping drops the group's
+  opacity, blend mode and mask. The layers panel's thumbnails are square, drawn at the row's text size (no mask
+  thumbnail: the row's text says "mask"); they show the layer's own pixels, not its opacity, mask or blend mode.
+  The navigator ignores the display profile. The history panel cannot go past the oldest step kept ("Start" is
+  then that step's state). Filter dialogs offer no convolution kernel; Curves edits points only (no pencil, no
+  presets); Levels edits the master channel only; a dialog's OK waits for the filter to finish (no progress
+  then). The info panel's colour is the merged image's stored codes (no display transform), and samples one pixel.
+  The toolbox is text buttons (icons with 0.36).

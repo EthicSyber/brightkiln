@@ -69,7 +69,7 @@ fn c_event(e: UiEvent) -> BkUiEvent {
         UiEventKind::DialogResponse { result } => (BK_UI_EVENT_DIALOG_RESPONSE, result as u64),
         other => panic!("unexpected {other:?}"),
     };
-    BkUiEvent { widget: e.widget.0, kind, data, ascending: 0 }
+    BkUiEvent { widget: e.widget.0, kind, data, ascending: 0, ..Default::default() }
 }
 
 #[derive(Clone, Debug)]

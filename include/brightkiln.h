@@ -2197,6 +2197,14 @@
 #define BK_UI_EVENT_CLOSE_REQUESTED 22
 
 /**
+ * The user dragged a movable row under another parent, in a tree whose rows move anywhere
+ * (`bk_ui_set_rows_move_anywhere`); `data` is its key, `ascending` its index among the new parent's rows, and
+ * `parent` the new parent's key when `has_parent` is 1 (0: the top level): move it in the source's data, then
+ * `bk_ui_view_invalidate`.
+ */
+#define BK_UI_EVENT_ROW_MOVED_TO 23
+
+/**
  * `BkUiDrawCmd.kind`: fill `rect` with `color`.
  */
 #define BK_UI_DRAW_RECT 0
@@ -6519,9 +6527,18 @@ typedef struct {
    */
   uint64_t data;
   /**
-   * 1 if a `BK_UI_EVENT_SORTED` column sorts ascending, else 0; a `BK_UI_EVENT_ROW_MOVED` row's new index.
+   * 1 if a `BK_UI_EVENT_SORTED` column sorts ascending, else 0; a `BK_UI_EVENT_ROW_MOVED` or
+   * `_ROW_MOVED_TO` row's new index.
    */
   uint32_t ascending;
+  /**
+   * A `BK_UI_EVENT_ROW_MOVED_TO` row's new parent (when `has_parent` is 1); 0 for the other kinds (0.34 5a3).
+   */
+  uint64_t parent;
+  /**
+   * 1 when `parent` holds a key, else 0 (the top level, or another kind).
+   */
+  uint32_t has_parent;
 } BkUiEvent;
 
 /**
@@ -13874,6 +13891,28 @@ int32_t bk_ui_row_set_has_children(BkUiRow *row, int32_t has);
  */
 int32_t bk_ui_row_set_movable(BkUiRow *row,
                               int32_t movable);
+
+/**
+ * Says whether other rows may be dropped into this one (a folder or a group), in a tree whose rows move anywhere
+ * (`bk_ui_set_rows_move_anywhere`; 0.34 5a3).
+ */
+int32_t bk_ui_row_set_holds_rows(BkUiRow *row,
+                                 int32_t holds);
+
+/**
+ * Says whether a row's text is drawn dimmed, as a disabled row's (0.34 5a3); it still selects and clicks.
+ */
+int32_t bk_ui_row_set_dim(BkUiRow *row,
+                          int32_t dim);
+
+/**
+ * Lets a tree's (or table's) movable rows be dragged anywhere (`on` 1): between any two rows or into a row that
+ * holds rows, never into themselves; a move under another parent queues `BK_UI_EVENT_ROW_MOVED_TO` (0.34 5a3).
+ * `BK_ERR_WRONG_KIND` for other widgets.
+ */
+int32_t bk_ui_set_rows_move_anywhere(BkUi *ui,
+                                     uint32_t id,
+                                     int32_t on);
 
 /**
  * Tells a view its data changed: it asks its source again at the next layout.

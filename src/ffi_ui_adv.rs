@@ -821,6 +821,33 @@ pub unsafe extern "C" fn bk_ui_row_set_movable(row: *mut BkUiRow, movable: i32) 
     })
 }
 
+/// Says whether other rows may be dropped into this one (a folder or a group), in a tree whose rows move anywhere
+/// (`bk_ui_set_rows_move_anywhere`; 0.34 5a3).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_row_set_holds_rows(row: *mut BkUiRow, holds: i32) -> i32 {
+    run(|| {
+        row_arg(row)?.holds_rows = holds != 0;
+        Ok(BK_OK)
+    })
+}
+
+/// Says whether a row's text is drawn dimmed, as a disabled row's (0.34 5a3); it still selects and clicks.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_row_set_dim(row: *mut BkUiRow, dim: i32) -> i32 {
+    run(|| {
+        row_arg(row)?.dim = dim != 0;
+        Ok(BK_OK)
+    })
+}
+
+/// Lets a tree's (or table's) movable rows be dragged anywhere (`on` 1): between any two rows or into a row that
+/// holds rows, never into themselves; a move under another parent queues `BK_UI_EVENT_ROW_MOVED_TO` (0.34 5a3).
+/// `BK_ERR_WRONG_KIND` for other widgets.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_set_rows_move_anywhere(ui: *mut BkUi, id: u32, on: i32) -> i32 {
+    with(ui, |u| ok(u.set_rows_move_anywhere(WidgetId(id), on != 0)))
+}
+
 /// Tells a view its data changed: it asks its source again at the next layout.
 #[no_mangle]
 pub unsafe extern "C" fn bk_ui_view_invalidate(ui: *mut BkUi, id: u32) -> i32 {

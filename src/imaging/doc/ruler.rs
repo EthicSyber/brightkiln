@@ -44,7 +44,7 @@ impl RulerUnits {
     }
 
     /// Canvas pixels per unit at `ppi` pixels per inch.
-    fn pixels_per(self, ppi: f64) -> f64 {
+    pub(crate) fn pixels_per(self, ppi: f64) -> f64 {
         match self {
             RulerUnits::Pixels => 1.0,
             RulerUnits::Inches => ppi,

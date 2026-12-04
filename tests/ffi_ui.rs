@@ -105,7 +105,7 @@ fn cev(e: UiEvent) -> BkUiEvent {
         UiEventKind::ColumnResized { column } => (u64::from(column), 0),
         _ => (0, 0),
     };
-    BkUiEvent { widget: e.widget.0, kind: cevent(e.kind), data, ascending }
+    BkUiEvent { widget: e.widget.0, kind: cevent(e.kind), data, ascending, ..Default::default() }
 }
 
 /// A Rust draw command as the C struct the API should give, plus its text.

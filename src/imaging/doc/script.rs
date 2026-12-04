@@ -329,7 +329,13 @@ fn remap(cmd: &Command, map: &HashMap<u64, LayerId>) -> Command {
         | Command::MoveSelected { id, .. }
         | Command::TransformSelected { id, .. }
         | Command::SetText { id, .. }
-        | Command::Rasterize(id) => *id = f(id),
+        | Command::Rasterize(id)
+        | Command::Ungroup(id) => *id = f(id),
+        Command::Merge { layers, .. } | Command::Group { layers, .. } => {
+            for id in layers {
+                *id = f(id);
+            }
+        }
         Command::Replace { id, layer } => {
             *id = f(id);
             remap_layer(layer, map);
@@ -513,9 +519,9 @@ impl History {
                     Some((id, l)) => (Command::Insert { parent, index, layer: l.clone() }, ids(id)),
                     None => (Command::Insert { parent, index, layer }, Vec::new()),
                 },
-                Command::Duplicate(src) => {
+                c @ (Command::Duplicate(_) | Command::Merge { .. } | Command::Group { .. }) => {
                     let v = made.map(ids).unwrap_or_default();
-                    (Command::Duplicate(src), v)
+                    (c, v)
                 }
                 Command::Replace { id, layer } => match d.layer(id) {
                     Some(l) => (Command::Replace { id, layer: l.clone() }, ids(id)),

@@ -184,6 +184,11 @@ pub const BK_UI_EVENT_COMPLETE: u32 = 21;
 /// The user asked to close a tab page made closable (its close mark, or a middle click on its header); the widget
 /// is the page: remove it, or keep it (after asking, say).
 pub const BK_UI_EVENT_CLOSE_REQUESTED: u32 = 22;
+/// The user dragged a movable row under another parent, in a tree whose rows move anywhere
+/// (`bk_ui_set_rows_move_anywhere`); `data` is its key, `ascending` its index among the new parent's rows, and
+/// `parent` the new parent's key when `has_parent` is 1 (0: the top level): move it in the source's data, then
+/// `bk_ui_view_invalidate`.
+pub const BK_UI_EVENT_ROW_MOVED_TO: u32 = 23;
 
 /// `BkUiDrawCmd.kind`: fill `rect` with `color`.
 pub const BK_UI_DRAW_RECT: u32 = 0;
@@ -399,8 +404,13 @@ pub struct BkUiEvent {
     /// The row's key (`BK_UI_EVENT_EXPANDED`, `_COLLAPSED`, `_TOGGLED`, `_ROW_MOVED`; the item's for `_THUMBNAIL_WANTED`) or the
     /// column (`BK_UI_EVENT_SORTED`, `_COLUMN_RESIZED`); 0 for the other kinds.
     pub data: u64,
-    /// 1 if a `BK_UI_EVENT_SORTED` column sorts ascending, else 0; a `BK_UI_EVENT_ROW_MOVED` row's new index.
+    /// 1 if a `BK_UI_EVENT_SORTED` column sorts ascending, else 0; a `BK_UI_EVENT_ROW_MOVED` or
+    /// `_ROW_MOVED_TO` row's new index.
     pub ascending: u32,
+    /// A `BK_UI_EVENT_ROW_MOVED_TO` row's new parent (when `has_parent` is 1); 0 for the other kinds (0.34 5a3).
+    pub parent: u64,
+    /// 1 when `parent` holds a key, else 0 (the top level, or another kind).
+    pub has_parent: u32,
 }
 
 /// One drawing step, in physical pixels; `kind` (`BK_UI_DRAW_*`) says which fields are used, the rest are 0.
@@ -777,6 +787,7 @@ fn c_event_kind(k: UiEventKind) -> u32 {
         UiEventKind::DialogResponse { .. } => BK_UI_EVENT_DIALOG_RESPONSE,
         UiEventKind::ThumbnailWanted { .. } => BK_UI_EVENT_THUMBNAIL_WANTED,
         UiEventKind::RowMoved { .. } => BK_UI_EVENT_ROW_MOVED,
+        UiEventKind::RowMovedTo { .. } => BK_UI_EVENT_ROW_MOVED_TO,
         UiEventKind::Complete => BK_UI_EVENT_COMPLETE,
         UiEventKind::CloseRequested => BK_UI_EVENT_CLOSE_REQUESTED,
     }
@@ -809,6 +820,9 @@ pub(crate) fn rust_event(e: &BkUiEvent) -> Option<crate::ui::UiEvent> {
         BK_UI_EVENT_DIALOG_RESPONSE => UiEventKind::DialogResponse { result: key as u32 },
         BK_UI_EVENT_THUMBNAIL_WANTED => UiEventKind::ThumbnailWanted { key },
         BK_UI_EVENT_ROW_MOVED => UiEventKind::RowMoved { key, index: e.ascending },
+        BK_UI_EVENT_ROW_MOVED_TO => {
+            UiEventKind::RowMovedTo { key, parent: (e.has_parent != 0).then_some(e.parent), index: e.ascending }
+        }
         BK_UI_EVENT_COMPLETE => UiEventKind::Complete,
         BK_UI_EVENT_CLOSE_REQUESTED => UiEventKind::CloseRequested,
         _ => return None,
@@ -825,14 +839,18 @@ pub(crate) fn c_event(e: crate::ui::UiEvent) -> BkUiEvent {
         | UiEventKind::Edited { key }
         | UiEventKind::ThumbnailWanted { key } => (key, 0),
         UiEventKind::Sorted { column, ascending } => (column as u64, ascending as u32),
-        UiEventKind::RowMoved { key, index } => (key, index),
+        UiEventKind::RowMoved { key, index } | UiEventKind::RowMovedTo { key, index, .. } => (key, index),
         UiEventKind::AnimDone { anim } => (anim.0 as u64, 0),
         UiEventKind::ColumnResized { column } => (column as u64, 0),
         UiEventKind::Command { command } => (command.0 as u64, 0),
         UiEventKind::DialogClosed { result } | UiEventKind::DialogResponse { result } => (result as u64, 0),
         _ => (0, 0),
     };
-    BkUiEvent { widget: e.widget.0, kind: c_event_kind(e.kind), data, ascending }
+    let (parent, has_parent) = match e.kind {
+        UiEventKind::RowMovedTo { parent: Some(p), .. } => (p, 1),
+        _ => (0, 0),
+    };
+    BkUiEvent { widget: e.widget.0, kind: c_event_kind(e.kind), data, ascending, parent, has_parent }
 }
 
 /// A draw command as a C struct (text fetched separately).

@@ -170,7 +170,7 @@ fn opaque(r: &Raster, x: i64, y: i64, within: Rect) -> Result<bool, ImagingError
 
 /// The bounding box of the pixels of a canvas-sized raster with alpha above 0, cut out (one transparent pixel
 /// at the corner when there are none).
-fn trim(r: &Raster) -> Result<(Raster, i32, i32), ImagingError> {
+pub(crate) fn trim(r: &Raster) -> Result<(Raster, i32, i32), ImagingError> {
     let fmt = r.format();
     let (w, h) = (r.width() as usize, r.height() as usize);
     let bytes = r.to_bytes();
@@ -207,7 +207,7 @@ fn trim(r: &Raster) -> Result<(Raster, i32, i32), ImagingError> {
 }
 
 /// Multiplies a mask into the alpha of `r` (its top-left pixel at `(x, y)` on the canvas), rounding to nearest.
-fn multiply(r: &Raster, x: i32, y: i32, m: &LayerMask) -> Result<Raster, ImagingError> {
+pub(crate) fn multiply(r: &Raster, x: i32, y: i32, m: &LayerMask) -> Result<Raster, ImagingError> {
     let fmt = r.format();
     let (w, h) = (r.width() as usize, r.height() as usize);
     let mut px = r.to_bytes();

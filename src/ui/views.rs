@@ -63,6 +63,12 @@ pub struct ViewRow {
     /// Whether the user may drag the row to another place among its siblings (0.34 4b2a): the view queues
     /// [`UiEventKind::RowMoved`] and the app moves it in its data.
     pub movable: bool,
+    /// Whether other rows may be dropped into this one (a folder or a group; 0.34 5a3), in a tree whose rows may
+    /// move anywhere ([`Ui::set_rows_move_anywhere`]).
+    pub holds_rows: bool,
+    /// Whether the row's text is drawn dimmed, as a disabled row's (steps undone in a history list, say; 0.34
+    /// 5a3). It is still selected and clicked as any row.
+    pub dim: bool,
 }
 
 impl ViewRow {
@@ -79,6 +85,8 @@ impl ViewRow {
         self.check = None;
         self.has_children = false;
         self.movable = false;
+        self.holds_rows = false;
+        self.dim = false;
     }
 }
 
@@ -239,6 +247,8 @@ pub(super) struct ViewState {
     typed_at: f64,
     /// A press that may become a drag (a rubber band, a row moved), or the drag under way.
     gesture: Option<Box<gesture::Gesture>>,
+    /// Whether movable rows may be dropped under another parent (0.34 5a3).
+    anywhere: bool,
 }
 
 impl ViewState {
@@ -271,6 +281,7 @@ impl ViewState {
             typed: String::new(),
             typed_at: 0.0,
             gesture: None,
+            anywhere: false,
         }
     }
 
@@ -751,6 +762,22 @@ impl Ui {
         })?;
         self.draw_dirty = true;
         Ok(())
+    }
+
+    /// Whether a tree's movable rows may be dragged anywhere (0.34 5a3): between any two rows, or into a row that
+    /// holds rows ([`ViewRow::holds_rows`]), but never into themselves or a row under them. A move under another
+    /// parent queues [`UiEventKind::RowMovedTo`]; one among its siblings still queues [`UiEventKind::RowMoved`].
+    /// Off at first (rows move among their siblings only). Only trees and tables take it.
+    pub fn set_rows_move_anywhere(&mut self, id: WidgetId, on: bool) -> Result<(), UiError> {
+        if !matches!(self.kind(id), Some(WidgetKind::Tree | WidgetKind::Table)) {
+            return Err(UiError::WrongKind);
+        }
+        self.with_view(id, |v, _| v.anywhere = on)
+    }
+
+    /// Whether a tree's rows may move anywhere ([`Ui::set_rows_move_anywhere`]).
+    pub fn rows_move_anywhere(&self, id: WidgetId) -> bool {
+        self.view(id).is_ok_and(|v| v.anywhere)
     }
 
     /// A view's selection mode.
@@ -1514,7 +1541,7 @@ pub(super) fn draw(ui: &mut Ui, cmds: &mut Vec<DrawCmd>, id: WidgetId) {
         }
         let ty = y + row_style.padding.top;
         let mut x = x0 + row_style.padding.left + if kind == WidgetKind::List { 0.0 } else { sh.depth as f32 * indent };
-        let tc = colors.text;
+        let tc = if sh.row.dim && !selected { row_style.disabled.text } else { colors.text };
         if slot {
             if sh.row.has_children && tc.a > 0 {
                 let open = v_expanded(ui, id, sh.row.key);

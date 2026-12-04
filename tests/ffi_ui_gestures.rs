@@ -188,3 +188,89 @@ fn a_grid_draws_its_copies_through_a_transform() {
         ok(bk_ui_free(ui));
     }
 }
+
+/// A C tree: folders 1 and 2 holding 10, 11 and 20; every row movable, the folders holding rows (0.34 5a3).
+unsafe extern "C" fn t_count(_user: *mut c_void, has: i32, p: u64) -> usize {
+    match (has, p) {
+        (0, _) => 2,
+        (_, 1) => 2,
+        (_, 2) => 1,
+        _ => 0,
+    }
+}
+
+unsafe extern "C" fn t_row(_user: *mut c_void, has: i32, p: u64, index: usize, row: *mut BkUiRow) {
+    let key = if has == 0 { 1 + index as u64 } else { p * 10 + index as u64 };
+    bk_ui_row_set_key(row, key);
+    let l = "row";
+    bk_ui_row_add_cell(row, l.as_ptr() as *const c_char, l.len());
+    bk_ui_row_set_movable(row, 1);
+    bk_ui_row_set_has_children(row, i32::from(key < 10));
+    ok(bk_ui_row_set_holds_rows(row, i32::from(key < 10)));
+    ok(bk_ui_row_set_dim(row, i32::from(key == 11)));
+}
+
+unsafe extern "C" fn t_parent(_user: *mut c_void, key: u64, parent: *mut u64) -> i32 {
+    *parent = key / 10;
+    i32::from(key >= 10)
+}
+
+#[test]
+fn rows_move_anywhere_through_c() {
+    unsafe {
+        let mut ui = null_mut();
+        ok(bk_ui_new(320, 240, &mut ui));
+        ok(bk_ui_set_platform(ui, BK_UI_PLATFORM_OTHER));
+        let mut tree = 0;
+        ok(bk_ui_add_tree(ui, BK_UI_ROOT, &mut tree));
+        let fill = BkUiSize { kind: BK_UI_SIZE_FILL, value: 1.0 };
+        ok(bk_ui_set_size(ui, tree, fill, fill));
+        let src = BkUiRowSource {
+            user: null_mut(),
+            count: Some(t_count),
+            row: Some(t_row),
+            key: None,
+            parent: Some(t_parent),
+            find: None,
+            release: None,
+        };
+        ok(bk_ui_set_view_source(ui, tree, &src));
+        assert!(bk_ui_set_expanded(ui, tree, 1, 1) >= 0);
+        ok(bk_ui_set_rows_move_anywhere(ui, tree, 1));
+        ok(bk_ui_layout(ui));
+        let mut e = BkUiEvent::default();
+        while bk_ui_poll(ui, &mut e) == 1 {}
+        // shown: 1, 10, 11, 2; find the rows' height from the points
+        let mut r = BkUiRect::default();
+        assert_eq!(bk_ui_rect(ui, tree, &mut r), 1);
+        let key_at = |y: i32| {
+            let mut k = 0u64;
+            (bk_ui_view_row_at_point(ui, tree, r.x + 60, y, &mut k) == 1).then_some(k)
+        };
+        let y0 = (r.y..r.y + r.h).find(|&y| key_at(y) == Some(1)).unwrap();
+        let h = (y0..r.y + r.h).find(|&y| key_at(y) != Some(1)).unwrap() - y0;
+        let x = r.x + 60;
+        let (from, to) = (y0 + h + h / 2, y0 + 3 * h + h / 2);
+        bk_ui_pointer_button(ui, 1, 1, x, from);
+        bk_ui_pointer_moved(ui, x, from + h);
+        bk_ui_pointer_moved(ui, x, to);
+        bk_ui_pointer_button(ui, 1, 0, x, to);
+        let mut got = Vec::new();
+        while bk_ui_poll(ui, &mut e) == 1 {
+            got.push(e);
+        }
+        let moved: Vec<(u64, u32, u64, u32)> = got
+            .iter()
+            .filter(|e| e.kind == BK_UI_EVENT_ROW_MOVED_TO)
+            .map(|e| (e.data, e.ascending, e.parent, e.has_parent))
+            .collect();
+        assert_eq!(moved, [(10, 0, 2, 1)]);
+        // only trees and tables, and no null rows
+        let mut list = 0;
+        ok(bk_ui_add_list(ui, BK_UI_ROOT, &mut list));
+        assert!(bk_ui_set_rows_move_anywhere(ui, list, 1) < 0);
+        assert!(bk_ui_row_set_holds_rows(null_mut(), 1) < 0);
+        assert!(bk_ui_row_set_dim(null_mut(), 1) < 0);
+        ok(bk_ui_free(ui));
+    }
+}

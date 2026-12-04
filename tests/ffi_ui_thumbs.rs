@@ -203,7 +203,7 @@ fn c_event(e: UiEvent) -> BkUiEvent {
         UiEventKind::Back => (BK_UI_EVENT_BACK, 0),
         other => panic!("unexpected {other:?}"),
     };
-    BkUiEvent { widget: e.widget.0, kind, data, ascending: 0 }
+    BkUiEvent { widget: e.widget.0, kind, data, ascending: 0, ..Default::default() }
 }
 
 proptest! {

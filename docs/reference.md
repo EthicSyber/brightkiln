@@ -3649,7 +3649,8 @@ The widget kind names `Ui.kind` returns: ``"row"``, ``"column"``, ``"grid"``, ``
 
 The `UiEvent.kind` names: ``("clicked", "changed", "submitted", "back", "scrolled", "reordered", "docked",
 "expanded", "collapsed", "toggled", "sorted", "column_resized", "edited", "anim_done", "command", "menu_opened",
-"menu_closed", "dialog_closed", "dialog_response", "thumbnail_wanted", "row_moved", "complete")``. ``"changed"`` comes only from the user (a checkbox
+"menu_closed", "dialog_closed", "dialog_response", "thumbnail_wanted", "row_moved", "complete",
+"close_requested", "row_moved_to")``. ``"changed"`` comes only from the user (a checkbox
 toggled, a slider moved, text typed, a split's bar moved, a tab picked, a view's selection changed), never from your
 own `set_*` calls; ``"submitted"`` is Enter in a text input (Ctrl+Enter in a text area) or Enter or a double click on
 a view's row (read `Ui.view_cursor`); ``"back"`` is Escape or the back action (on the focused widget, or the root
@@ -3665,7 +3666,9 @@ name a menu the user opened or that closed. ``"dialog_closed"`` (a dialog closed
 ``"thumbnail_wanted"`` (an item shows in a thumbnail grid without a thumbnail: answer with `Ui.set_thumbnail`)
 carries the item's `UiEvent.key`. ``"row_moved"`` (a `ViewRow.movable` row dragged among its siblings) carries the
 row's `UiEvent.key` and its new `UiEvent.index` among them, counted with it taken out: move it in the source's data
-and call `Ui.view_invalidate`. ``"complete"`` is Tab in a text input that completes (`Ui.set_tab_completes`).
+and call `Ui.view_invalidate`. ``"row_moved_to"`` (in a tree whose rows move anywhere: `Ui.set_rows_move_anywhere`)
+carries the row's `UiEvent.key`, its new parent's key in `UiEvent.parent` (None for the top level) and its
+`UiEvent.index` among that parent's rows. ``"complete"`` is Tab in a text input that completes (`Ui.set_tab_completes`).
 
 ### ui.BUTTONS
 
@@ -4449,6 +4452,12 @@ Where the row with `key` shows (its index among shown rows), or None if it does 
 
 The key of the row at physical pixel `pos` (as of the last layout), or None.
 
+### Ui.set_rows_move_anywhere(view, on=True)
+Lets a tree's (or table's) movable rows be dragged anywhere (0.34 5a3): between any two rows, or into a row that
+holds rows (`ViewRow.holds_rows`, its middle third), never into themselves or a row under them. A move under another
+parent queues ``"row_moved_to"`` with `UiEvent.parent` (None for the top level) and `UiEvent.index`; one among its
+siblings still ``"row_moved"``. Other views raise `BrightkilnError`.
+
 ### Ui.set_selection_mode(view, mode)
 
 How a view's rows are selected: ``"none"``, ``"single"`` (the default) or ``"multi"`` (Ctrl+click,
@@ -4976,8 +4985,10 @@ The index of the row with `key` among `parent`'s rows, or None (by default: inde
 One row of a view, as `RowSource.row` fills it: `key` (an int naming the row, unique in the view and stable
 while the data does not change; it comes set to the row's index), `cells` (a list of str, one per column; a list
 or tree shows the first), `icon` (a registered image id, or None), `check` (None for no check box, else whether
-it is checked), `has_children` (whether a tree's or table's row can be expanded) and `movable` (whether the
-user may drag it to another place among its siblings, which queues ``"row_moved"``).
+it is checked), `has_children` (whether a tree's or table's row can be expanded), `movable` (whether the
+user may drag it to another place among its siblings, which queues ``"row_moved"``), `holds_rows` (whether rows may
+be dropped into it, in a tree whose rows move anywhere: `Ui.set_rows_move_anywhere`) and `dim` (its text drawn
+dimmed, as undone steps in a history list).
 
 ### ViewRow.cell(text)
 

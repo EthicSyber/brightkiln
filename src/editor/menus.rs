@@ -31,6 +31,9 @@ pub(super) const APP_COMMANDS: &[(&str, &str)] = &[
 /// Tools' commands that also get a shortcut everywhere (undo and redo with the focus in a panel, say).
 const GLOBAL_TOOL_SHORTCUTS: &[(&str, &str)] = &[("edit.undo", "primary+z"), ("edit.redo", "primary+shift+z")];
 
+/// Adds menu items (text, command name; an empty name is a separator).
+type Items<'a> = dyn Fn(&mut Ui, WidgetId, &[(&str, &str)]) -> Result<(), UiError> + 'a;
+
 /// What the menus need to keep.
 pub(super) struct Menus {
     /// Commands that need an active document.
@@ -63,7 +66,13 @@ pub(super) fn item_text(path: &std::path::Path) -> String {
 impl Menus {
     /// Makes the app's commands (bound globally) and the menus: File, Edit, View and Window.
     pub(super) fn new(ui: &mut Ui, bar: WidgetId) -> Result<Menus, UiError> {
-        for &(name, keys) in APP_COMMANDS.iter().chain(GLOBAL_TOOL_SHORTCUTS) {
+        let all = APP_COMMANDS
+            .iter()
+            .chain(GLOBAL_TOOL_SHORTCUTS)
+            .chain(super::layers::LAYER_COMMANDS)
+            .chain(super::image::IMAGE_COMMANDS)
+            .chain(super::image::ADJUST_SHORTCUTS);
+        for &(name, keys) in all {
             let c = command(ui, name)?;
             if !keys.is_empty() {
                 let chord = Chord::parse(keys).map_err(UiError::Shortcut)?;
@@ -123,8 +132,14 @@ impl Menus {
                 ("Paint on &Mask", "edit.paint_mask"),
             ],
         )?;
+        Menus::image_and_layer(ui, bar, &items)?;
         let select = ui.add_menu(bar, "&Select")?;
         items(ui, select, &[("&All", "select.all"), ("&None", "select.none"), ("&Invert", "select.invert")])?;
+        let filter = ui.add_menu(bar, "F&ilter")?;
+        for spec in super::adjust::FILTER_SPECS {
+            let cmd = command(ui, &format!("filter.{}", spec.name))?;
+            ui.add_menu_item(filter, &format!("{}...", spec.title), Some(cmd))?;
+        }
 
         let view = ui.add_menu(bar, "&View")?;
         items(
@@ -195,6 +210,18 @@ impl Menus {
         for n in ["file.save", "file.save_as", "file.export", "file.close", "view.clear_guides"] {
             with_doc.push(c(ui, n)?);
         }
+        for &(n, _) in super::layers::LAYER_COMMANDS.iter().chain(super::image::IMAGE_COMMANDS) {
+            with_doc.push(c(ui, n)?);
+        }
+        for spec in super::adjust::ADJUST_SPECS {
+            with_doc.push(c(ui, &format!("adjust.{}", spec.name))?);
+        }
+        for spec in super::adjust::FILTER_SPECS {
+            with_doc.push(c(ui, &format!("filter.{}", spec.name))?);
+        }
+        for (n, _) in super::layers::ADJUSTMENTS {
+            with_doc.push(c(ui, &format!("layer.adjustment.{n}"))?);
+        }
         for (n, _) in Tools::commands() {
             if n != "edit.undo" && n != "edit.redo" {
                 with_doc.push(c(ui, n)?);
@@ -211,6 +238,130 @@ impl Menus {
             recent_clear,
             last: None,
         })
+    }
+
+    /// The Image and Layer menus (0.34 5a3b).
+    fn image_and_layer(ui: &mut Ui, bar: WidgetId, items: &Items<'_>) -> Result<(), UiError> {
+        let image = ui.add_menu(bar, "&Image")?;
+        let mode = ui.add_menu(image, "&Mode")?;
+        items(
+            ui,
+            mode,
+            &[
+                ("&8 Bits/Channel", "image.depth_8"),
+                ("&16 Bits/Channel", "image.depth_16"),
+                ("", ""),
+                ("&Linear Light", "image.linear_light"),
+            ],
+        )?;
+        let assign = ui.add_menu(mode, "&Assign Profile")?;
+        items(
+            ui,
+            assign,
+            &[
+                ("&None", "image.assign_none"),
+                ("&sRGB", "image.assign_srgb"),
+                ("&Display P3", "image.assign_display_p3"),
+                ("&Linear sRGB", "image.assign_linear_srgb"),
+            ],
+        )?;
+        let convert = ui.add_menu(mode, "&Convert to Profile")?;
+        items(
+            ui,
+            convert,
+            &[
+                ("&sRGB", "image.convert_srgb"),
+                ("&Display P3", "image.convert_display_p3"),
+                ("&Linear sRGB", "image.convert_linear_srgb"),
+            ],
+        )?;
+        for n in ["image.depth_8", "image.depth_16"] {
+            let cmd = ui.command(n).ok_or(UiError::InvalidValue("a command the app made is gone"))?;
+            ui.set_command_check(cmd, CommandCheck::Radio(4))?;
+        }
+        let lin = ui.command("image.linear_light").ok_or(UiError::InvalidValue("a command the app made is gone"))?;
+        ui.set_command_check(lin, CommandCheck::Check)?;
+        let adjust = ui.add_menu(image, "&Adjustments")?;
+        for spec in super::adjust::ADJUST_SPECS {
+            let name = format!("adjust.{}", spec.name);
+            let cmd = match ui.command(&name) {
+                Some(c) => c,
+                None => ui.add_command(Some(&name))?,
+            };
+            ui.add_menu_item(adjust, &format!("{}...", spec.title), Some(cmd))?;
+        }
+        items(ui, image, &[("", ""), ("Image &Size...", "image.size"), ("&Canvas Size...", "image.canvas_size")])?;
+        let rotate = ui.add_menu(image, "&Rotate Canvas")?;
+        items(
+            ui,
+            rotate,
+            &[
+                ("90 Degrees &Clockwise", "image.rotate_cw"),
+                ("90 Degrees C&ounterclockwise", "image.rotate_ccw"),
+                ("&180 Degrees", "image.rotate_180"),
+                ("&Arbitrary...", "image.rotate"),
+                ("", ""),
+                ("Flip &Horizontal", "image.flip_horizontal"),
+                ("Flip &Vertical", "image.flip_vertical"),
+            ],
+        )?;
+        items(ui, image, &[("C&rop to Selection", "image.crop_to_selection")])?;
+
+        let layer = ui.add_menu(bar, "&Layer")?;
+        items(ui, layer, &[("&New Layer", "layer.new"), ("New &Group", "layer.new_group")])?;
+        let adjustment = ui.add_menu(layer, "New &Adjustment Layer")?;
+        for (name, label) in super::layers::ADJUSTMENTS {
+            let n = format!("layer.adjustment.{name}");
+            let cmd = match ui.command(&n) {
+                Some(c) => c,
+                None => ui.add_command(Some(&n))?,
+            };
+            ui.add_menu_item(adjustment, &format!("{label}..."), Some(cmd))?;
+        }
+        items(
+            ui,
+            layer,
+            &[
+                ("&Duplicate", "layer.duplicate"),
+                ("De&lete", "layer.delete"),
+                ("", ""),
+                ("&Rename...", "layer.rename"),
+                ("Layer &Properties...", "layer.properties"),
+                ("", ""),
+                ("&Group Layers", "layer.group"),
+                ("&Ungroup", "layer.ungroup"),
+            ],
+        )?;
+        let mask = ui.add_menu(layer, "Layer &Mask")?;
+        items(
+            ui,
+            mask,
+            &[
+                ("&Add", "layer.mask_add"),
+                ("&Reveal All", "layer.mask_reveal"),
+                ("&Hide All", "layer.mask_hide"),
+                ("From &Selection", "layer.mask_selection"),
+                ("", ""),
+                ("&Enable or Disable", "layer.mask_toggle"),
+                ("A&pply", "layer.mask_apply"),
+                ("&Delete", "layer.mask_delete"),
+            ],
+        )?;
+        items(
+            ui,
+            layer,
+            &[
+                ("&Clipping Mask", "layer.clip"),
+                ("Loc&k", "layer.lock"),
+                ("Rasteri&ze", "layer.rasterize"),
+                ("", ""),
+                ("Merge Do&wn", "layer.merge_down"),
+                ("Merge &Layers", "layer.merge"),
+                ("Merge &Visible", "layer.merge_visible"),
+                ("&Flatten Image", "layer.flatten"),
+            ],
+        )?;
+        Ok(())
     }
 
     /// Enables the commands by what is open: an active document, its undo and redo, several documents.

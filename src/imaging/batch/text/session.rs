@@ -385,7 +385,7 @@ fn meta_from(fields: &super::doc::MetaRec, blobs: &[B64]) -> Result<ImageMeta, S
 
 // ------------------------------------------------------------------ commands
 
-const CMDS: [&str; 38] = [
+const CMDS: [&str; 41] = [
     "insert",
     "remove",
     "move",
@@ -420,6 +420,9 @@ const CMDS: [&str; 38] = [
     "set_text",
     "rasterize",
     "filter",
+    "merge",
+    "group",
+    "ungroup",
     "assign_profile",
     "convert_profile",
     "linear_light",
@@ -476,6 +479,7 @@ struct F {
     text: Option<TextT>,
     steps: Vec<Step>,
     guides: Vec<Guide>,
+    layers: Vec<u64>,
 }
 
 fn visit(o: &mut Obj<'_, '_, '_>, k: &str, f: &mut F) {
@@ -540,7 +544,14 @@ fn visit(o: &mut Obj<'_, '_, '_>, k: &str, f: &mut F) {
             o.req("id", &mut f.id);
             req_some(o, "step", &mut f.step);
         }
-        "remove" | "selection_to_mask" | "selection_to_alpha" | "rasterize" => o.req("id", &mut f.id),
+        "remove" | "selection_to_mask" | "selection_to_alpha" | "rasterize" | "ungroup" => o.req("id", &mut f.id),
+        "merge" | "group" => {
+            o.req("layers", &mut f.layers);
+            o.req("name", &mut f.name);
+            o.req("ids", &mut f.ids);
+            let ok = !f.layers.is_empty() && f.layers.iter().all(|&i| i != 0);
+            o.check("layers", ok, "at least one layer, each id at least 1");
+        }
         "set_text" => {
             o.req("id", &mut f.id);
             req_some(o, "text", &mut f.text);
@@ -663,14 +674,23 @@ fn visit(o: &mut Obj<'_, '_, '_>, k: &str, f: &mut F) {
     let canvas = matches!(k, "crop" | "canvas_size" | "image_size" | "orient" | "rotate");
     let whole = matches!(
         k,
-        "insert" | "meta" | "depth" | "select" | "assign_profile" | "convert_profile" | "linear_light" | "guides"
+        "insert"
+            | "meta"
+            | "depth"
+            | "select"
+            | "assign_profile"
+            | "convert_profile"
+            | "linear_light"
+            | "guides"
+            | "merge"
+            | "group"
     );
     if !canvas && !whole {
         o.check("id", id_ok(f.id), "a layer id is at least 1");
     }
     let ids_ok = f.ids.iter().all(|&i| i != 0);
     o.check("ids", ids_ok, "a layer id is at least 1");
-    if matches!(k, "insert" | "duplicate" | "replace") {
+    if matches!(k, "insert" | "duplicate" | "replace" | "merge" | "group") {
         let n = f.ids.len();
         o.check("ids", n > 0, "the ids of the layers made: at least one");
     }
@@ -769,6 +789,9 @@ fn build(k: &str, f: F) -> Command {
         "orient_layer" => Command::OrientLayer { id, orientation: f.orientation, parts: f.parts },
         "set_text" => Command::SetText { id, text: f.text.clone().unwrap_or_default().0 },
         "rasterize" => Command::Rasterize(id),
+        "ungroup" => Command::Ungroup(id),
+        "merge" => Command::Merge { layers: f.layers.iter().map(|&v| lid(v)).collect(), name: f.name.clone() },
+        "group" => Command::Group { layers: f.layers.iter().map(|&v| lid(v)).collect(), name: f.name.clone() },
         "filter" => {
             let mut v = Filter::new(id, Pipeline { steps: f.steps.clone(), ..Pipeline::default() });
             v.mask = f.on_mask;
@@ -956,6 +979,18 @@ fn split(r: &Recorded) -> (&'static str, F) {
         Command::Rasterize(id) => {
             f.id = id.get();
             "rasterize"
+        }
+        Command::Ungroup(id) => {
+            f.id = id.get();
+            "ungroup"
+        }
+        Command::Merge { layers, name } => {
+            (f.layers, f.name) = (layers.iter().map(|l| l.get()).collect(), name.clone());
+            "merge"
+        }
+        Command::Group { layers, name } => {
+            (f.layers, f.name) = (layers.iter().map(|l| l.get()).collect(), name.clone());
+            "group"
         }
         Command::Filter(v) => {
             (f.id, f.on_mask, f.steps) = (v.id.get(), v.mask, v.steps.steps.clone());

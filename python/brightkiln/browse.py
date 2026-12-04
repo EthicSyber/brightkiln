@@ -286,6 +286,8 @@ def _c_event(e):
     data = next((v for v in (e.key, e.anim, e.command, e.result, e.column) if v is not None), 0)
     c.data = int(data)
     c.ascending = int(e.index) if e.index is not None else int(bool(e.ascending))
+    if e.parent is not None:
+        c.parent, c.has_parent = int(e.parent), 1
     return c
 
 

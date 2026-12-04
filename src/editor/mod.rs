@@ -31,9 +31,13 @@
 //! assert!(app.documents().is_empty());
 //! ```
 
+mod adjust;
 mod canvas;
 mod files;
+mod image;
+mod layers;
 mod menus;
+mod panels;
 mod settings;
 
 use settings::MAX_RECENT;
@@ -144,6 +148,8 @@ struct Doc {
     shown_title: String,
     /// Its rulers.
     rulers: canvas::Rulers,
+    /// A filter's preview shown instead of the document while its dialog is open (0.34 5a3b).
+    preview: Option<Document>,
     /// The view needs `update`, its picture needs showing, it has not been fitted yet.
     dirty: bool,
     show: bool,
@@ -222,6 +228,14 @@ pub struct App {
     shown_tool: Option<Tool>,
     /// The options bar.
     bar: canvas::Bar,
+    /// The dock panels (0.34 5a3).
+    panels: panels::Panels,
+    /// The canvas point under the pointer (logical canvas pixels) and its document.
+    pointer_canvas: Option<(DocId, (f64, f64))>,
+    /// The adjustment or filter dialog open (0.34 5a3b).
+    step_dialog: Option<adjust::StepDialog>,
+    /// The image size, canvas size or rotate dialog open.
+    geom_dialog: Option<image::GeomDialog>,
 }
 
 fn ui_err(e: UiError) -> ImagingError {
@@ -237,8 +251,15 @@ fn button_of(b: i32) -> Option<Button> {
     }
 }
 
-/// The default arrangement: the toolbox along the left, the documents filling the rest.
-const DEFAULT_LAYOUT: &str = "brightkiln dock 1\nsplit horizontal\n  1 tabs *tools\n  10 tabs *documents\n";
+/// The default arrangement: the toolbox along the left, the documents in the middle, the panels on the right.
+const DEFAULT_LAYOUT: &str = "brightkiln dock 1
+split horizontal
+  1 tabs *tools
+  9 tabs *documents
+  4 split vertical
+    1 tabs *navigator colors info
+    2 tabs *layers history
+";
 
 impl App {
     /// Makes the app: its widgets, menus and shortcuts, the file dialogs (one thumbnailer shared by all), and the
@@ -270,9 +291,28 @@ impl App {
         let documents = ui.add_dock_panel(dock, "documents", "Documents").map_err(ui_err)?;
         let document_dock = ui.add_dock(documents).map_err(ui_err)?;
         ui.set_size(document_dock, Size::Fill(1.0), Size::Fill(1.0)).map_err(ui_err)?;
+        // the panels' commands first: their buttons and menus use them
+        for &(name, _) in layers::LAYER_COMMANDS {
+            if ui.command(name).is_none() {
+                ui.add_command(Some(name)).map_err(ui_err)?;
+            }
+        }
+        let panels = panels::Panels::build(&mut ui, dock).map_err(ui_err)?;
         ui.set_dock_layout_text(dock, DEFAULT_LAYOUT).map_err(|e| ImagingError::invalid(e.to_string()))?;
         if let Some(text) = &loaded.layout {
-            if let Err(e) = ui.set_dock_layout_text(dock, text) {
+            let missing: Vec<&str> = panels::PANELS
+                .iter()
+                .map(|p| p.0)
+                .chain(["tools", "documents"])
+                .filter(|n| !text.split_whitespace().any(|w| w.trim_start_matches('*') == *n))
+                .collect();
+            if !missing.is_empty() {
+                notes.push(format!(
+                    "{}: no place for {}; the default layout is used",
+                    settings::LAYOUT,
+                    missing.join(", ")
+                ));
+            } else if let Err(e) = ui.set_dock_layout_text(dock, text) {
                 notes.push(format!("{}: {e}; the default layout is used", settings::LAYOUT));
                 let _ = ui.set_dock_layout_text(dock, DEFAULT_LAYOUT);
             }
@@ -367,6 +407,10 @@ impl App {
             toolbox: Vec::new(),
             shown_tool: None,
             bar: canvas::Bar { kind: canvas::BarKind::Empty, fields: Vec::new(), snap: None },
+            panels,
+            pointer_canvas: None,
+            step_dialog: None,
+            geom_dialog: None,
         };
         app.build_toolbox().map_err(ui_err)?;
         let (rulers, units, snap) =
@@ -592,6 +636,7 @@ impl App {
             saved,
             shown_title: name.to_string(),
             rulers,
+            preview: None,
             dirty: true,
             show: true,
             fit: true,
@@ -722,8 +767,19 @@ impl App {
 
     /// The pointer moved to (x, y), physical pixels of the window. Returns whether the UI took it.
     pub fn pointer_moved(&mut self, x: i32, y: i32) -> bool {
+        if self.step_graph_dragging() {
+            self.ui.pointer_moved(x, y);
+            self.step_graph_pointer(1, x, y);
+            return true;
+        }
+        if self.panels.nav_drag {
+            self.ui.pointer_moved(x, y);
+            self.navigate_to(x, y);
+            return true;
+        }
         let taken = self.ui.pointer_moved(x, y);
         if let Some((id, held)) = self.held {
+            self.track_pointer(Some(id), x, y);
             let at = self.canvas_point(id, x, y);
             self.send(
                 id,
@@ -745,17 +801,51 @@ impl App {
                 Input::Move { pointer: 0, device: Device::Mouse, buttons: 0, samples: vec![at], mods: self.mods },
             );
         }
+        self.track_pointer(over, x, y);
         taken
+    }
+
+    /// Keeps the canvas point under the pointer for the info panel.
+    fn track_pointer(&mut self, over: Option<DocId>, x: i32, y: i32) {
+        self.pointer_canvas = over.and_then(|id| {
+            let (lx, ly) = self.canvas_xy(id, x, y);
+            self.doc(id).map(|d| (id, d.view.to_canvas(lx, ly)))
+        });
     }
 
     /// A pointer button (1 left, 2 middle, 3 right) went down or up at (x, y). Returns whether the UI or the canvas
     /// took it.
     pub fn pointer_button(&mut self, button: i32, down: bool, x: i32, y: i32) -> bool {
         let blocked = self.blocked();
+        if button == 1 && !down && self.step_graph_dragging() {
+            self.step_graph_pointer(2, x, y);
+            self.ui.pointer_moved(x, y);
+            return true;
+        }
+        if button == 1
+            && down
+            && self.on_step_graph(x, y)
+            && self.ui.dialogs().last() == self.step_dialog_parts().map(|p| p.0).as_ref()
+        {
+            self.ui.pointer_moved(x, y);
+            self.step_graph_pointer(0, x, y);
+            return true;
+        }
+        if self.panels.nav_drag && button == 1 && !down {
+            self.panels.nav_drag = false;
+            self.ui.pointer_moved(x, y);
+            return true;
+        }
         if down && button == 1 && !blocked && self.held.is_none() && !self.ui.menus_active() {
             if let Some((id, vertical)) = self.ruler_at(x, y) {
                 self.ui.pointer_moved(x, y);
                 self.ruler_pressed(id, vertical, x, y);
+                return true;
+            }
+            if self.active.is_some() && self.on_navigator(x, y) {
+                self.ui.pointer_moved(x, y);
+                self.panels.nav_drag = true;
+                self.navigate_to(x, y);
                 return true;
             }
         }
@@ -806,6 +896,7 @@ impl App {
     /// The pointer left the window.
     pub fn pointer_left(&mut self) {
         self.ui.pointer_left();
+        self.pointer_canvas = None;
         if let Some(id) = self.hover.take() {
             self.send(id, Input::Leave);
         }
@@ -841,6 +932,7 @@ impl App {
     pub fn focus_lost(&mut self) {
         self.ui.pointer_left();
         self.held = None;
+        self.panels.nav_drag = false;
         if let Some(id) = self.active {
             self.send(id, Input::FocusLost);
         }
@@ -980,6 +1072,9 @@ impl App {
         self.refresh_bar();
         self.ui.layout();
         self.update_views(false);
+        self.refresh_panels();
+        self.refresh_step_dialog();
+        self.refresh_image_marks();
         self.refresh_commands();
     }
 
@@ -1037,7 +1132,10 @@ impl App {
                 d.dirty = true;
             }
             if d.dirty {
-                let shown_doc = d.tools.shown(&d.hist).clone();
+                let shown_doc = match &d.preview {
+                    Some(p) => p.clone(),
+                    None => d.tools.shown(&d.hist).clone(),
+                };
                 d.view.update(&shown_doc);
                 d.dirty = false;
                 d.show = true;
@@ -1088,6 +1186,9 @@ impl App {
                 return;
             }
         }
+        if self.step_dialog_event(&e) || self.geometry_event(&e) || self.panel_event(&e) {
+            return;
+        }
         match e.kind {
             UiEventKind::Command { command } => self.command_event(command),
             UiEventKind::CloseRequested => {
@@ -1124,6 +1225,12 @@ impl App {
         if let Some(i) = self.menus.recent_index(command) {
             if let Some(p) = self.settings.recent.get(i).cloned() {
                 self.open_files(&[p]);
+            }
+            return;
+        }
+        if let Some(b) = self.panels.layers.blend_of(command) {
+            if let Err(e) = self.set_target_blend(b) {
+                self.error("Layers", &e.message);
             }
             return;
         }
@@ -1176,6 +1283,16 @@ impl App {
                 None => return Ok(false),
             },
             "window.next" | "window.previous" => self.cycle(name == "window.next"),
+            n if n.starts_with("layer.") => {
+                let ran = self.layer_command(n)?;
+                self.refresh_commands();
+                return Ok(ran);
+            }
+            n if n.starts_with("image.") || n.starts_with("adjust.") || n.starts_with("filter.") => {
+                let ran = self.image_command(n)?;
+                self.refresh_commands();
+                return Ok(ran);
+            }
             _ => {
                 let Some(id) = self.active else { return Ok(Tools::commands().iter().any(|c| c.0 == name)) };
                 let Some(d) = self.doc_mut(id) else { return Ok(false) };

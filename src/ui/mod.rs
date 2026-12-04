@@ -728,6 +728,18 @@ pub enum UiEventKind {
         /// Its new index among its siblings.
         index: u32,
     },
+    /// The user dragged a movable row into another parent (0.34 5a3), in a tree whose rows may move anywhere
+    /// ([`Ui::set_rows_move_anywhere`]): move it in the source's data so that it is row `index` of `parent`
+    /// (`None`: the top level), then call [`Ui::view_invalidate`]. A move among its own siblings still queues
+    /// [`UiEventKind::RowMoved`].
+    RowMovedTo {
+        /// The row's key.
+        key: u64,
+        /// The key of its new parent (`None`: the top level).
+        parent: Option<u64>,
+        /// Its index among the new parent's rows.
+        index: u32,
+    },
     /// Tab was pressed in a text input that completes ([`Ui::set_tab_completes`]; 0.34 4b2c): complete its text.
     Complete,
     /// The user asked to close this tab page, made closable with [`Ui::set_tab_closable`] (0.34 5a2): its close
