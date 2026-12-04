@@ -1,4 +1,4 @@
-//! The other painting tools (0.34 2c2): bucket fills, gradients and shapes against a whole-canvas reference of
+//! The other painting tools (0.34): bucket fills, gradients and shapes against a whole-canvas reference of
 //! their documented rules on `doc_fix` documents (both depths, with and without a selection, pixel layers and
 //! masks); marks, undo and redo, scripts with hashes, and hostile values.
 

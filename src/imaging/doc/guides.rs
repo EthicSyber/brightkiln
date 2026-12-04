@@ -1,4 +1,4 @@
-//! Guides kept in the document (0.34 5a1): lines across the canvas at a position, saved with it, changed as history
+//! Guides kept in the document (0.34): lines across the canvas at a position, saved with it, changed as history
 //! steps, moved with the canvas by crops, canvas sizes, image sizes and quarter turns, and drawn by every
 //! [`View`](super::View) of the document.
 

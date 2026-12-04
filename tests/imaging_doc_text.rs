@@ -1,4 +1,4 @@
-//! Text layers (0.34 2d3): the drawing rule against a slow reference (outlines read with swash, placed as the rule
+//! Text layers (0.34): the drawing rule against a slow reference (outlines read with swash, placed as the rule
 //! says, flattened as `Path` does, and filled pixel by pixel by clipping each contour to the pixel), and what every
 //! other part of the editor does with a text layer.
 

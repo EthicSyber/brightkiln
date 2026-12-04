@@ -76,7 +76,7 @@ pub struct LoadOptions {
     /// [`ErrorKind::Cancelled`](crate::imaging::ErrorKind).
     pub cancel: Option<Arc<AtomicBool>>,
     /// Converts the document to this colour profile once read ([`Document::convert_profile`]; each page of a
-    /// TIFF file from its own profile), default none: the document keeps the file's profile (0.34 4a2). Either
+    /// TIFF file from its own profile), default none: the document keeps the file's profile (0.34). Either
     /// way a grey profile becomes an RGB profile of its curve, and a profile brightkiln does not apply is kept as
     /// it is, with a warning when an image is imported or a conversion was asked for.
     pub profile: Option<Profile>,
@@ -218,7 +218,7 @@ pub struct ExportOptions {
     /// [`ErrorKind::Cancelled`](crate::imaging::ErrorKind).
     pub cancel: Option<Arc<AtomicBool>>,
     /// Converts the flattened image (after the background) from the working profile to this one, and embeds it
-    /// in place of the document's own (0.34 4a2; default none: the document's colours and profile as they are).
+    /// in place of the document's own (0.34; default none: the document's colours and profile as they are).
     /// Errors when the working profile cannot be applied.
     pub profile: Option<Profile>,
 }

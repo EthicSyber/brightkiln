@@ -1,4 +1,4 @@
-"""Text layers from Python (0.34 2d3): `Document.add_text`, `set_text`, `set_text_font`, `text`, `text_settings`,
+"""Text layers from Python (0.34): `Document.add_text`, `set_text`, `set_text_font`, `text`, `text_settings`,
 `text_font`, `text_layout` and `rasterize`, with the history, layer transforms, files, scripts and bad values."""
 import os
 

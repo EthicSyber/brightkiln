@@ -1,4 +1,4 @@
-//! Snapping (0.34 5a1): points, edges and guides drawn or dragged near a guide or the canvas's edges and centre
+//! Snapping (0.34): points, edges and guides drawn or dragged near a guide or the canvas's edges and centre
 //! land on it, within [`GeneralOptions::snap_distance`](super::GeneralOptions::snap_distance) logical pixels.
 
 use super::Tools;

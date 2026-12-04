@@ -92,7 +92,7 @@ pub(super) struct PickerState {
     pub fields: [WidgetId; 8],
     /// What each image was last drawn for (image widget, key), so it is redrawn only when that changes.
     pub painted: Vec<(WidgetId, [u64; 3])>,
-    /// The map its images are shown through (0.34 4a2).
+    /// The map its images are shown through (0.34).
     pub display: Option<Shown>,
 }
 

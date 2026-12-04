@@ -1,4 +1,4 @@
-//! The text of the editing tools' options (0.34 2b, 2c): the magic wand and colour range settings, selection ops
+//! The text of the editing tools' options (0.34): the magic wand and colour range settings, selection ops
 //! and combines, read by session scripts and, on their own, by the C and Python calls (one JSON object each).
 
 use super::io::{text_names, Obj};

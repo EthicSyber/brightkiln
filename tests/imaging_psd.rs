@@ -1,4 +1,4 @@
-//! Reading PSD and PSB files (`imaging::doc` and `Format::Psd`, 0.34 1b3a): hand-made files of every part the
+//! Reading PSD and PSB files (`imaging::doc` and `Format::Psd`, 0.34): hand-made files of every part the
 //! reader maps, the flattened image of every colour mode, metadata, and damaged and hostile files failing
 //! cleanly.
 

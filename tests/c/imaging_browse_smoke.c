@@ -1,4 +1,4 @@
-/* The image browser from C (0.34 4b3a): a folder of made pictures listed and sorted, file details, thumbnails on a
+/* The image browser from C (0.34): a folder of made pictures listed and sorted, file details, thumbnails on a
  * worker thread with a disk cache in a temporary folder (the second pass found on disk), a save dialog on a BkUi
  * answered by a typed name and Enter, and misuse.
  * Build: cc -Wall -Wextra -Werror -Iinclude tests/c/imaging_browse_smoke.c -Ltarget/release -lbrightkiln -lm */

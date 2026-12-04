@@ -1,4 +1,4 @@
-//! The text form of session scripts (`brightkiln_session`, 0.34 2a2): a script's canvas, limits and entries (steps
+//! The text form of session scripts (`brightkiln_session`, 0.34): a script's canvas, limits and entries (steps
 //! of commands, undos, redos), read and written with the field visitors of the other text forms, so every error
 //! carries a line, a column and a key path. Pixels are PNG files, inline as base64 or beside the script.
 

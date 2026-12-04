@@ -1,4 +1,4 @@
-//! Stroke outlines (0.34 2c2, `Path::stroked`): against exact areas where the outline does not overlap itself
+//! Stroke outlines (0.34, `Path::stroked`): against exact areas where the outline does not overlap itself
 //! (rectangles with mitered corners, straight lines with every cap, rotated), and against a supersampled
 //! reference of the stroke's definition (every point within half the width of the line, for round joins and
 //! caps) elsewhere; degenerate and hostile paths.

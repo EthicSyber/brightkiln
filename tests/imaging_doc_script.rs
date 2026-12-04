@@ -1,4 +1,4 @@
-//! Session scripts (`imaging::doc::Script`, 0.34 2a2): random sessions on random documents recorded and played back
+//! Session scripts (`imaging::doc::Script`, 0.34): random sessions on random documents recorded and played back
 //! give the same document (and the same steps), through the text, the binary form and pixel files, whatever the
 //! thread count; strokes are joined; hostile and damaged scripts fail cleanly, with where they are.
 
@@ -396,7 +396,7 @@ fn a_script_played_while_recording_is_recorded() {
 
 #[test]
 fn scripts_hold_layers_without_pixels() {
-    // 0.34 2c1 fix: a raster of no pixels could not be written (PNG needs one); it is now {"empty": [w, h]}
+    // 0.34 fix: a raster of no pixels could not be written (PNG needs one); it is now {"empty": [w, h]}
     let start = Document::new(8, 8, Depth::U8).unwrap();
     let mut h = History::new(start.clone(), Default::default());
     h.record();

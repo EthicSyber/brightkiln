@@ -1,4 +1,4 @@
-"""A document's files from Python (0.34 1b1): `.bkimage` files read back equal, previews, image files imported as
+"""A document's files from Python (0.34): `.bkimage` files read back equal, previews, image files imported as
 documents, exports flattened and layer by layer, and wrong values raise. tests/imaging_doc_file.rs checks the
 format in depth; tests/ffi_imaging_doc_file.rs that C gives the Rust bytes."""
 import pytest

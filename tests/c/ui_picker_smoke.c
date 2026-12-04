@@ -1,4 +1,4 @@
-/* The colour picker from C (0.34 3b2b): a picker at 16 bits, its fields typed into, the square clicked, presets and
+/* The colour picker from C (0.34): a picker at 16 bits, its fields typed into, the square clicked, presets and
  * recent colours, a colour dialog answered, the images the UI owns read back, and misuse.
  * Build: cc -Wall -Wextra -Werror -Iinclude tests/c/ui_picker_smoke.c -Ltarget/release -lbrightkiln -lm */
 #include <stdint.h>

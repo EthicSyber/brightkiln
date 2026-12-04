@@ -1,4 +1,4 @@
-//! Text layers (0.34 2d3): text of one font, size and colour in several lines, drawn from the font's outlines
+//! Text layers (0.34): text of one font, size and colour in several lines, drawn from the font's outlines
 //! through brightkiln's own rasterizer, and the fonts they use.
 //!
 //! A text layer ([`Content::Text`]) holds a [`TextLayer`]: its settings, and the pixels they draw. A document

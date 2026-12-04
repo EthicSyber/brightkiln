@@ -1,4 +1,4 @@
-//! The editor app from C (0.34 5b1): `bk_editor_run` (a window; the `window` feature) and `bk_editor_run_script`
+//! The editor app from C (0.34): `bk_editor_run` (a window; the `window` feature) and `bk_editor_run_script`
 //! (no window); the history's state and the layer merges and groups of 5a3 on a document handle.
 
 use crate::editor::{AppOptions, ScriptOptions};
@@ -172,7 +172,7 @@ fn run_window(_app: AppOptions, _open: &[PathBuf]) -> Result<i32, i32> {
 
 // ------------------------------------------------------------------ the history's state, merges and groups (5a3)
 
-/// The history's state to `*state` (0.34 5a2): a number that changes with every change to the document (and with
+/// The history's state to `*state` (0.34): a number that changes with every change to the document (and with
 /// undo and redo), equal again when the document is back where it was; an app compares it with the one it saved
 /// at to know whether the document is unsaved.
 #[no_mangle]

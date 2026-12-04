@@ -109,7 +109,7 @@ impl Tools {
     }
 
     /// Makes the next press of the primary button on the view sample a colour for the app instead of doing what
-    /// the tool does (0.34 5a1: a colour panel's eyedropper button): [`ToolEvent::Sampled`] gives it as codes at the
+    /// the tool does (0.34: a colour panel's eyedropper button): [`ToolEvent::Sampled`] gives it as codes at the
     /// document's depth, picked as [`EyedropperOptions`](super::EyedropperOptions) say, and the foreground colour
     /// stays as it is (a press off the canvas gives [`ToolEvent::Refused`]). The cursor is the eyedropper's until
     /// then; Escape or [`Tools::cancel`] stops it. A gesture under way is finished first.

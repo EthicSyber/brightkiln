@@ -1,4 +1,4 @@
-//! The C API for the tool controller (`bk_img_tools_*`), 0.34 3c4: pointer, pen, wheel and key events in a view's
+//! The C API for the tool controller (`bk_img_tools_*`), 0.34: pointer, pen, wheel and key events in a view's
 //! logical pixels turned into document commands on a document's history and changes of a view, headless.
 //!
 //! A `BkImgTools` holds no document and no view: each call that needs them takes both handles (the document's
@@ -891,7 +891,7 @@ pub unsafe extern "C" fn bk_img_tools_crop_box(tools: *const BkImgTools, crop: *
     })
 }
 
-/// A free transform's box in numbers (`bk_img_tools_transform_numbers`; 0.34 5a1).
+/// A free transform's box in numbers (`bk_img_tools_transform_numbers`; 0.34).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BkImgTransformNumbers {

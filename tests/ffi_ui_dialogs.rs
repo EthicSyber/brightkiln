@@ -1,4 +1,4 @@
-//! The C API of modal dialogs (0.34 3b2a) against the Rust one: the dialog scene built through C draws the same
+//! The C API of modal dialogs (0.34) against the Rust one: the dialog scene built through C draws the same
 //! pixels and gives the same events for random input (dialogs opened, stacked and closed among the events), and every
 //! call checks its handle, ids, pointers and text.
 #[path = "support/ui_dialog_scene.rs"]

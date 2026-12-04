@@ -1,4 +1,4 @@
-//! The editor app's core (0.34 5a2): documents in tabs, the file commands and their questions, recent files, the
+//! The editor app's core (0.34): documents in tabs, the file commands and their questions, recent files, the
 //! settings folder, and the canvas's input reaching the tools.
 
 use brightkiln::actions::Mods;

@@ -1,4 +1,4 @@
-//! Canvas views and render caches through C against Rust (0.34 3a3): `bk_img_view_*` views give Rust's `View`
+//! Canvas views and render caches through C against Rust (0.34): `bk_img_view_*` views give Rust's `View`
 //! pixels byte for byte at many zooms, pans, scales and settings on `doc_fix` documents of every kind of layer, with
 //! and without a selection; the mapping, zoom steps and fits agree; settings text round trips and bad text is
 //! refused at its place; drawing is polled, waited with timeouts, cancelled and replaced, from other threads too,

@@ -1,4 +1,4 @@
-//! The open and save dialogs and the browser panel (0.34 4b2b), built on the `ui` toolkit's dialogs, views and
+//! The open and save dialogs and the browser panel (0.34), built on the `ui` toolkit's dialogs, views and
 //! menus and on this module's folders, details and thumbnails. Headless like the rest of `ui`: the app gives events
 //! and draws; nothing here opens a window or blocks.
 
@@ -752,7 +752,7 @@ impl FileDialog {
         &self.panel.user
     }
 
-    /// Replaces the bookmarks and recent folders (another dialog's, say, so an app's dialogs share them; 0.34 5a2).
+    /// Replaces the bookmarks and recent folders (another dialog's, say, so an app's dialogs share them; 0.34).
     pub fn set_user_places(&mut self, ui: &mut Ui, places: UserPlaces) {
         self.panel.set_user(ui, places);
     }

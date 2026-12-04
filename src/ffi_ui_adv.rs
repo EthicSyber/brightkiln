@@ -414,7 +414,7 @@ pub unsafe extern "C" fn bk_ui_set_tab_title(ui: *mut BkUi, page: u32, s: *const
     })
 }
 
-/// Makes a page of tabs closable (`on` 1) or not (0.34 5a2): its header shows a close mark, and a click on it (or a
+/// Makes a page of tabs closable (`on` 1) or not (0.34): its header shows a close mark, and a click on it (or a
 /// middle click on the header) queues `BK_UI_EVENT_CLOSE_REQUESTED` on the page (the page stays until you remove
 /// it).
 #[no_mangle]
@@ -836,7 +836,7 @@ pub unsafe extern "C" fn bk_ui_row_set_movable(row: *mut BkUiRow, movable: i32) 
 }
 
 /// Says whether other rows may be dropped into this one (a folder or a group), in a tree whose rows move anywhere
-/// (`bk_ui_set_rows_move_anywhere`; 0.34 5a3).
+/// (`bk_ui_set_rows_move_anywhere`; 0.34).
 #[no_mangle]
 pub unsafe extern "C" fn bk_ui_row_set_holds_rows(row: *mut BkUiRow, holds: i32) -> i32 {
     run(|| {
@@ -845,7 +845,7 @@ pub unsafe extern "C" fn bk_ui_row_set_holds_rows(row: *mut BkUiRow, holds: i32)
     })
 }
 
-/// Says whether a row's text is drawn dimmed, as a disabled row's (0.34 5a3); it still selects and clicks.
+/// Says whether a row's text is drawn dimmed, as a disabled row's (0.34); it still selects and clicks.
 #[no_mangle]
 pub unsafe extern "C" fn bk_ui_row_set_dim(row: *mut BkUiRow, dim: i32) -> i32 {
     run(|| {
@@ -855,7 +855,7 @@ pub unsafe extern "C" fn bk_ui_row_set_dim(row: *mut BkUiRow, dim: i32) -> i32 {
 }
 
 /// Lets a tree's (or table's) movable rows be dragged anywhere (`on` 1): between any two rows or into a row that
-/// holds rows, never into themselves; a move under another parent queues `BK_UI_EVENT_ROW_MOVED_TO` (0.34 5a3).
+/// holds rows, never into themselves; a move under another parent queues `BK_UI_EVENT_ROW_MOVED_TO` (0.34).
 /// `BK_ERR_WRONG_KIND` for other widgets.
 #[no_mangle]
 pub unsafe extern "C" fn bk_ui_set_rows_move_anywhere(ui: *mut BkUi, id: u32, on: i32) -> i32 {

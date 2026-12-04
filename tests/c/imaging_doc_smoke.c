@@ -1,4 +1,4 @@
-/* Layered documents C API smoke test (0.34, 1a and 1b1): a document of a pixel layer, a group with a clipped layer
+/* Layered documents C API smoke test (0.34): a document of a pixel layer, a group with a clipped layer
  * and an adjustment, drawn whole and in part (the part is that rectangle of the whole), a renderer keeping its
  * tiles, change records, layer settings in and out, its .bkimage file read back equal, its preview, an export and
  * its layers' files, an image imported, an error with its message, and no handle left behind. */

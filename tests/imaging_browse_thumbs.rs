@@ -1,4 +1,4 @@
-//! The browser's thumbnails (0.34 4b1b): made from embedded previews or decoded images, shrunk, made sRGB, kept in
+//! The browser's thumbnails (0.34): made from embedded previews or decoded images, shrunk, made sRGB, kept in
 //! memory and on disk, on worker threads. Every thumbnail is compared byte for byte with one built from public calls.
 
 use brightkiln::imaging::browse::{

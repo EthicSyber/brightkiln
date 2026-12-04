@@ -3099,7 +3099,7 @@ for _n, _a in {
     _fn.restype, _fn.argtypes = c_int32, _a
 
 
-# ---------------------------------------------------------------- merges, groups and the history's state (0.34 5a3, 5b1)
+# ---------------------------------------------------------------- merges, groups and the history's state (0.34)
 
 def _ids_array(layers):
     ids = [_layer_id(x) for x in layers]

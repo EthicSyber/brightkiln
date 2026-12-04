@@ -53,7 +53,7 @@ fn edit_keeps_child_ids_and_renumbers_copies() {
 #[test]
 fn clipping_a_layer_marks_its_base() {
     // a pass-through group draws isolated while a layer is clipped to it: (un)clipping the layer changes the whole
-    // group, far from the clipped layer (found by the history tests in 0.34 2a1)
+    // group, far from the clipped layer (found by the history tests in 0.34)
     let mut d = Document::new(600, 300, Depth::U8).unwrap();
     let fill = |w, h, c: [f32; 4]| {
         let mut r = Raster::new(w, h, PixelFormat::RGBA8).unwrap();

@@ -1,4 +1,4 @@
-//! Modal dialogs (0.34 3b2a): layout and the golden images at scales 1, 1.5 and 2 in the default theme and a custom
+//! Modal dialogs (0.34): layout and the golden images at scales 1, 1.5 and 2 in the default theme and a custom
 //! one, keyboard and mouse sequences (focus kept inside and given back, Enter and Escape, the pointer outside taken,
 //! stacked dialogs, shortcuts and menus inside), the built-in dialogs, holding dialogs and hostile values.
 //! Regenerate the images with `BRIGHTKILN_UPDATE_GOLDEN=1`.

@@ -1,31 +1,12 @@
-# piece 5b1 (0.34): the editor app's entry points (editor::run in a window, editor::run_script with no window; C and
-# Python), the setters left from 5a2, 5a3's merges and groups from C and Python, and the image_editor demo.
-# What scripts/test_quick.sh runs for this sub-piece; each tarball rewrites it for its own changes.
-#   lib <filter>                 lib tests (release)
-#   doc <filter>                 doc tests whose name holds the filter (release)
-#   test <file>                  integration tests (release, together)
-#   bench <file> <filter>        an ignored bench, output into the report
-#   fnv <row>|<hash>             a bench row must show this FNV-1a (the same bytes as before)
-#   profile <workload>           tests/imaging_profile.rs workload sampled with macOS's `sample`
-#   pytest <file>                python/tests/<file> (after a release build of the library)
-#   c <file> [-D...]             tests/c/<file> built against the release library and run
-lib imaging::doc
-lib ui::
+lib editor::
+doc EditorGuide
 doc editor
-doc run_script
-test editor_script
-test ffi_editor
-test image_editor
-test editor_app
+test editor_guide
 test editor_panels
-test editor_dialogs
-test imaging_doc_merge
-test ffi_ui
-test ffi_ui_gestures
-test editor_lab
+test editor_script
+test image_editor
+test ffi
+pytest test_core.py
+pytest test_docs.py
 pytest test_editor.py
 pytest test_image_editor.py
-pytest test_ui.py
-pytest test_ui_gestures.py
-pytest test_docs.py
-pytest test_editor_lab.py

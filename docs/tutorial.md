@@ -4319,7 +4319,215 @@ written. `on_item` may return True to stop it too.
 - A `Surface` and a `Raster` are different things: `imaging.Raster.from_surface(s)` and `raster.to_surface()` move
   pictures between the game side and imaging.
 
-## 21. When something goes wrong
+## 21. An image editor
+
+brightkiln's image editor is an app in its own window: documents in tabs, a toolbox, menus, panels for the layers
+and the history, filter dialogs with previews. Open it with the demo, a few lines of Python:
+
+```python no-run
+from brightkiln import editor
+
+editor.run(settings="editor-settings")   # the window; returns when the app quits
+```
+
+`settings` is a folder where the app keeps its layout, recent files and choices between runs (leave it out to keep
+nothing). `python python/image_editor.py photo.png` opens the demo's window with a file. `docs/editor.md` covers the
+app in full, and every library call under it.
+
+This chapter paints a small landscape in the app: a sky, a sun, hills and warmer colours. Each step says what to do
+with the mouse and keyboard, then gives the same actions as lines of an **app script**, which drives the app with no
+window and draws screenshots. The pictures below are those screenshots. Put the steps' lines one after another in a
+file and run it:
+
+```python
+from brightkiln import editor
+
+script = editor.SCRIPT_HEADER + """
+size 960 600
+command file.new
+answer 1
+screenshot "first.png"
+quit
+"""
+report = editor.run_script(script, "out")   # screenshots and saved files go into the folder "out"
+print(report.lines, report.screenshots, report.quit)   # 5 1 True
+```
+
+A script's lines name what a user does: `command` runs a menu item by name, `click` and `press`, `move` and
+`release` use the mouse on a named widget or a point of the canvas, `set` fills in a field, `answer` closes a
+dialog, `wait` lets the canvas and previews finish, and `screenshot` saves the window as a picture.
+
+### A new picture
+
+**File > New** (Ctrl+N; Cmd+N on the Mac) asks for the size: type 480 and 320 and press **Create**. The picture
+opens in a tab, fitted to the window, on a white background layer.
+
+```app-script
+brightkiln editor script 1
+size 1280 800 1
+command file.new
+set dialog.width "480"
+set dialog.height "320"
+answer 1
+wait
+screenshot "01-new.png"
+```
+
+![The editor with a new white picture](images/editor/01-new.png)
+
+### The sky
+
+Every part of the picture goes on a **layer** of its own, so each can be changed later without touching the others.
+**Layer > New Layer** adds one above the background; **Layer > Rename** names it "Sky". In the **Colours** panel, a
+click on the front swatch opens the colour picker for the foreground colour (deep blue, `#1d4e89`) and the back
+swatch the background colour (warm orange, `#f6c177`). The **gradient** tool (in the Tools menu) then fills the
+layer: drag from the top of the picture to the bottom.
+
+```app-script
+command layer.new
+command layer.rename
+type "Sky"
+answer 1
+show colors
+click colors.foreground
+set dialog.picker "#1d4e89"
+answer 1
+click colors.background
+set dialog.picker "#f6c177"
+answer 1
+command tool.gradient
+press left canvas 240 0
+move canvas 240 160
+release left canvas 240 320
+wait
+screenshot "02-sky.png"
+```
+
+![A gradient from blue to orange on the Sky layer](images/editor/02-sky.png)
+
+`canvas 240 0` is a point of the picture in its own pixels (x across, y down), wherever it shows in the window.
+
+### The sun
+
+A new layer, "Sun", and a pale yellow. The **marquee** tool (M) selects a rectangle; Shift+M switches it to an
+ellipse. Drag a circle, fill it with the **paint bucket** (a click inside the selection) and drop the selection
+(**Select > None**, Ctrl+D). Then **Filter > Gaussian Blur** softens its edge: the dialog shows a preview on the
+canvas while you change the radius, and **OK** keeps it.
+
+```app-script
+command layer.new
+command layer.rename
+type "Sun"
+answer 1
+click colors.foreground
+set dialog.picker "#ffd35c"
+answer 1
+command tool.marquee
+command tool.marquee_shape
+press left canvas 300 50
+move canvas 340 90
+release left canvas 380 130
+command tool.fill
+click canvas 340 90
+command select.none
+command filter.gaussian_blur
+set dialog.sigma_x.text "3"
+set dialog.sigma_y.text "3"
+wait
+screenshot "03-blur-preview.png"
+answer 1
+wait
+```
+
+![The blur dialog over its preview](images/editor/03-blur-preview.png)
+
+### The hills
+
+The **brush** (B) paints: `]` makes it larger, `[` smaller. On a new layer, "Hills", in a dark green, paint one
+wavy stroke along the bottom. **Layer > Group Layers** (Ctrl+G) then puts the hills in a group, which the layers
+panel shows as a folder to open and close.
+
+```app-script
+command layer.new
+command layer.rename
+type "Hills"
+answer 1
+click colors.foreground
+set dialog.picker "#2e6b3a"
+answer 1
+command tool.brush
+command brush.larger
+command brush.larger
+command brush.larger
+command brush.larger
+press left canvas 0 280
+move canvas 120 230
+move canvas 240 260
+move canvas 360 220
+move canvas 480 270
+release left canvas 480 270
+command layer.group
+wait
+screenshot "04-hills.png"
+```
+
+![The hills painted with the brush](images/editor/04-hills.png)
+
+### Warmer colours
+
+An **adjustment layer** changes the colours of everything below it without changing their pixels: hide it, or open
+it again to change its settings, at any time. **Layer > New Adjustment Layer > Hue/Saturation** adds one at the top;
+raise the saturation to 1.4 and turn the hue a little (-6), then **OK**. The **History** panel lists every step so
+far: a click on a row goes back to it.
+
+```app-script
+command layer.adjustment.hsl
+set dialog.saturation.text "1.4"
+set dialog.hue.text "-6"
+answer 1
+show history
+wait
+screenshot "05-adjusted.png"
+```
+
+![The finished picture, with the history panel](images/editor/05-adjusted.png)
+
+### Undo, and a look at a colour
+
+**Image > Rotate Canvas > Flip Horizontal** mirrors the whole picture, and **Edit > Undo** (Ctrl+Z) puts it back.
+The **Info** panel shows the point under the pointer and the colour there.
+
+```app-script
+command image.flip_horizontal
+key primary+z
+show info
+move canvas 340 90
+wait
+screenshot "06-info.png"
+```
+
+![The info panel reading the sun's colour](images/editor/06-info.png)
+
+`primary` is Ctrl (Cmd on the Mac); scripts follow Ctrl, so they run alike everywhere.
+
+### Saving
+
+**File > Save** asks where, the first time: a `.bkimage` file keeps every layer, the group and the adjustment layer,
+to edit again later. **File > Export** writes a flattened copy for sharing (a PNG here), and **File > Quit** ends the
+app (it would ask about any unsaved picture first).
+
+```app-script
+command file.save
+answer file "landscape.bkimage"
+command file.export
+answer file "landscape.png"
+quit
+```
+
+Put together, these steps are the demo's own script, `examples/image_editor.txt`; `python python/image_editor.py
+--script out` runs it (and so do the Rust and C demos, with the same results).
+
+## 22. When something goes wrong
 
 | You see | Why, and what to do |
 |---|---|
@@ -4345,6 +4553,7 @@ written. `on_item` may return True to stop it too.
 | A sound plays forever, or only once | `loops=0` means until stopped; the default, `loops=1`, plays it once (section 19). |
 | `DataError: line 1, column 26: resize.long_edge: ...` | An imaging setting is wrong at that place; the keyword arguments are the step's or format's keys (section 20). |
 | `imaging.FormatError: ... at byte N` | The image file is damaged or of a kind brightkiln does not read; `e.offset` is the byte (section 20). |
+| `imaging.InvalidError: line N: ...` from `editor.run_script` | That line of the app script is wrong: a word, a widget name or a command the app does not have, or a dialog that is not open (section 21). |
 
 ## Where next
 
@@ -4353,6 +4562,8 @@ written. `on_item` may return True to stop it too.
 - `docs/imaging.md` is the full guide to images: rasters, every format, operations, pipelines and batch runs,
   from Rust, C and Python. `python/image_lab.py OUT_FOLDER` runs all of it end to end with no window (the same
   program is `examples/image_lab.rs` in Rust and `examples/image_lab.c` in C).
+- `docs/editor.md` is the full guide to the image editor: layered documents, their history, selections, painting,
+  filters, the canvas view, the tools and the app itself, from Rust, C and Python.
 - `docs/audio.md` is the full guide to sound: the formats, everything an `AudioBuffer` can do, the mixer, its
   effects, the soundboard, output and streaming, from Rust, C and Python.
 - `python/bounce.py` and `python/bounce_gpu.py` are larger, runnable examples (with `--poll`, `--fps` and

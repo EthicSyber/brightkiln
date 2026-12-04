@@ -1,4 +1,4 @@
-//! The C API of the image browser (0.34 4b3a): folders listed, sorted and watched (`bk_img_folder_*`), what files
+//! The C API of the image browser (0.34): folders listed, sorted and watched (`bk_img_folder_*`), what files
 //! are (`bk_img_file_info`, `bk_img_infos_*` on worker threads), thumbnails (`bk_img_thumbnail`,
 //! `bk_img_folder_thumbnail`, `bk_img_thumbnailer_*` on worker threads with caches, `bk_img_disk_cache_*`), the
 //! places (`bk_img_places`), dates (`bk_img_format_time`), and the open and save dialogs and the browser panel on a

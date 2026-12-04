@@ -175,7 +175,7 @@ impl BrowserState {
     }
 }
 
-// ------------------------------------------------------------------ 0.34 4b3a: the options of C and Python
+// ------------------------------------------------------------------ 0.34: the options of C and Python
 
 text_names!(PlaceKind, "a place kind", {
     PlaceKind::Home => "home",

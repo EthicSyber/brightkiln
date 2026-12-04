@@ -1,4 +1,4 @@
-"""brightkiln.ui colour picker and the images the UI owns (0.34 3b2b) through Python: the picker scene drawn from
+"""brightkiln.ui colour picker and the images the UI owns (0.34) through Python: the picker scene drawn from
 Python matching the Rust golden images (scales 1, 1.5, 2; default and custom themes), fields, pointer and keys giving
 the Rust colours and events, 8- and 16-bit codes exact through the fields, the colour dialog and recent colours, owned
 images read back, and misuse."""

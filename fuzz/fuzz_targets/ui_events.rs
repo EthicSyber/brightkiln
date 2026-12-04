@@ -1,5 +1,5 @@
 #![no_main]
-//! Event sequences on all of the UI's 0.34 piece 3b: menus (3b1), modal dialogs (3b2a), colour pickers (3b2b) and
+//! Event sequences on all of the UI's 0.34 additions: menus (3b1), modal dialogs (3b2a), colour pickers (3b2b) and
 //! thumbnail grids (3b3): a menu bar with submenus, a context menu, commands and shortcuts, a dialog with a text
 //! input, a checkbox, a context menu and a colour picker of its own, built-in questions and colour dialogs stacked
 //! over it, a picker in the main tree, and a thumbnail grid of up to 10 000 items with the context menu too, driven
@@ -10,7 +10,7 @@
 //! highlight is a row of the innermost one, the open dialogs are live dialogs inside the viewport, the focus is a
 //! live widget inside the top dialog (when one is open), the grid's cursor is one of its items, its copies fit its
 //! box and are owned by it, and they pass the budget only by copies that show; the UI is drawn every few steps.
-//! 0.34 4b2a adds type-ahead text and steps of the clock (rubber bands scroll on them), movable items (a moved
+//! 0.34 adds type-ahead text and steps of the clock (rubber bands scroll on them), movable items (a moved
 //! item's new index is within the grid) and the grid's display map.
 use brightkiln::actions::Mods;
 use brightkiln::keys::*;

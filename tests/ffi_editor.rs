@@ -1,4 +1,4 @@
-//! The editor from C (0.34 5b1): `bk_editor_run_script` against the Rust `run_script`, the options' checks,
+//! The editor from C (0.34): `bk_editor_run_script` against the Rust `run_script`, the options' checks,
 //! `bk_editor_run` without a window, the merges and groups and the history's state on a document handle, and
 //! closable tabs.
 

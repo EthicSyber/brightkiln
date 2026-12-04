@@ -1,4 +1,4 @@
-//! The app's commands, menus and shortcuts (0.34 5a2): the app's own commands, bound everywhere, beside the
+//! The app's commands, menus and shortcuts (0.34): the app's own commands, bound everywhere, beside the
 //! tools' ([`Tools::install`](crate::imaging::doc::tools::Tools::install), bound in the document area).
 
 use super::canvas::TOOLBOX;
@@ -138,7 +138,7 @@ impl Menus {
         let filter = ui.add_menu(bar, "F&ilter")?;
         for spec in super::adjust::FILTER_SPECS {
             let cmd = command(ui, &format!("filter.{}", spec.name))?;
-            ui.add_menu_item(filter, &format!("{}...", spec.title), Some(cmd))?;
+            ui.add_menu_item(filter, &format!("{}...", spec.title.replace('&', "&&")), Some(cmd))?;
         }
 
         let view = ui.add_menu(bar, "&View")?;
@@ -240,7 +240,7 @@ impl Menus {
         })
     }
 
-    /// The Image and Layer menus (0.34 5a3b).
+    /// The Image and Layer menus (0.34).
     fn image_and_layer(ui: &mut Ui, bar: WidgetId, items: &Items<'_>) -> Result<(), UiError> {
         let image = ui.add_menu(bar, "&Image")?;
         let mode = ui.add_menu(image, "&Mode")?;
@@ -288,7 +288,7 @@ impl Menus {
                 Some(c) => c,
                 None => ui.add_command(Some(&name))?,
             };
-            ui.add_menu_item(adjust, &format!("{}...", spec.title), Some(cmd))?;
+            ui.add_menu_item(adjust, &format!("{}...", spec.title.replace('&', "&&")), Some(cmd))?;
         }
         items(ui, image, &[("", ""), ("Image &Size...", "image.size"), ("&Canvas Size...", "image.canvas_size")])?;
         let rotate = ui.add_menu(image, "&Rotate Canvas")?;
@@ -316,7 +316,7 @@ impl Menus {
                 Some(c) => c,
                 None => ui.add_command(Some(&n))?,
             };
-            ui.add_menu_item(adjustment, &format!("{label}..."), Some(cmd))?;
+            ui.add_menu_item(adjustment, &format!("{}...", label.replace('&', "&&")), Some(cmd))?;
         }
         items(
             ui,

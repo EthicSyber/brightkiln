@@ -1,5 +1,5 @@
 #![no_main]
-//! The canvas view (0.34 3a2): a view driven by fuzzed zooms, pans, sizes, device scales, settings and document
+//! The canvas view (0.34): a view driven by fuzzed zooms, pans, sizes, device scales, settings and document
 //! changes (random commands, undo and redo), at fuzzed thread counts and with updates cancelled or replaced
 //! midway: once it is current, its pixels are those of a fresh view of the same document, zoom and origin.
 #[path = "../../tests/support/doc_fix.rs"]

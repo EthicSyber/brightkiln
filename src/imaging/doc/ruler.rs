@@ -1,4 +1,4 @@
-//! Rulers (0.34 5a1): where a view's rulers put their marks and numbers. The view gives the marks; the app draws
+//! Rulers (0.34): where a view's rulers put their marks and numbers. The view gives the marks; the app draws
 //! them beside the view (it has the text), and drags new guides out of them with
 //! [`Tools::guide_from_ruler`](super::tools::Tools::guide_from_ruler).
 

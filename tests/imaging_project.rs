@@ -1,4 +1,4 @@
-//! Perspectives (`resample::project`, `Projective`, 0.34 2d2): equal to `transform` wherever the map is affine,
+//! Perspectives (`resample::project`, `Projective`, 0.34): equal to `transform` wherever the map is affine,
 //! the same for every thread count, the edge behind the horizon, quads, and hostile values. The per-pixel
 //! reference of the definition is in python/tests/test_resample_reference.py (project.json).
 

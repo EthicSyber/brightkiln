@@ -219,7 +219,7 @@ pub(super) fn header_up_to(o: &mut Obj<'_, '_, '_>, kind: &'static str, max: u32
     }
 }
 
-/// The newest pipeline version: 2 holds the `project` step (0.34 2d2), 3 the `convert_profile` step (0.34 4a1).
+/// The newest pipeline version: 2 holds the `project` step (0.34), 3 the `convert_profile` step (0.34).
 pub(super) const PIPELINE_VERSION: u32 = 3;
 
 /// The version a list of steps is written as: 1 unless a step needs a newer one, so older readers read every

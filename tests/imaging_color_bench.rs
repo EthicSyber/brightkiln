@@ -1,4 +1,4 @@
-//! Colour transform timings (0.34 4a1): `cargo test --release --no-default-features --test imaging_color_bench --
+//! Colour transform timings (0.34): `cargo test --release --no-default-features --test imaging_color_bench --
 //! --ignored --nocapture`. A 6 MP RGBA picture from sRGB to Display P3 at 8 and 16 bits, on one thread and on all
 //! (best of 3, ms, with the output's FNV-1a so machines and versions can be compared), the tables built once first;
 //! `doc_linear_light` (4a3) flattens a document on stored values and in linear light.
@@ -64,7 +64,7 @@ fn color_transform() {
 }
 
 /// A 6 MP document of four layers (one at 60 %, one multiplied, two in a group) flattened on stored values and in
-/// linear light (0.34 4a3), at 8 and 16 bits on all threads: best of 3, ms, with the output's FNV-1a.
+/// linear light (0.34), at 8 and 16 bits on all threads: best of 3, ms, with the output's FNV-1a.
 #[test]
 #[ignore]
 fn doc_linear_light() {

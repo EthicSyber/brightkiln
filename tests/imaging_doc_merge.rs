@@ -1,4 +1,4 @@
-//! Merging and grouping layers (0.34 5a3): `Document::merge`, `group_layers`, `ungroup`, their history steps and
+//! Merging and grouping layers (0.34): `Document::merge`, `group_layers`, `ungroup`, their history steps and
 //! session scripts.
 
 use brightkiln::imaging::composite::BlendMode;

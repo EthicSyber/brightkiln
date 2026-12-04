@@ -1,4 +1,4 @@
-//! The editor app's scripted mode (0.34 5b1): `run_script` driving the app from lines of text, with screenshots,
+//! The editor app's scripted mode (0.34): `run_script` driving the app from lines of text, with screenshots,
 //! file answers and the settings folder in the output folder.
 
 use brightkiln::editor::{run_script, ScriptOptions, SCRIPT_HEADER};

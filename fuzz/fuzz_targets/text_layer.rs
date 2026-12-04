@@ -1,5 +1,5 @@
 #![no_main]
-//! Text layers (0.34 2d3) from fuzzed text, settings and fonts (the built-in font, its bytes damaged, or a font
+//! Text layers (0.34) from fuzzed text, settings and fonts (the built-in font, its bytes damaged, or a font
 //! built in-house from fuzzed glyph text): adding one fails cleanly or draws pixels of its colour with alpha at
 //! most the colour's, and moving, turning and undoing give the document back exactly.
 use brightkiln::fontgen::FontSource;

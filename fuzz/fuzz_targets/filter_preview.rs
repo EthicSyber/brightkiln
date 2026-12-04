@@ -1,5 +1,5 @@
 #![no_main]
-//! Filter previews (0.34 2e): previews of random filters on random documents, started, polled, cancelled, replaced
+//! Filter previews (0.34): previews of random filters on random documents, started, polled, cancelled, replaced
 //! by newer ones and applied at fuzzed points. A preview ends cancelled, failed or done; a cancelled one changes
 //! nothing; a finished one applied gives the document the filter alone gives.
 #[path = "../../tests/support/doc_fix.rs"]

@@ -1,4 +1,4 @@
-//! A reference of linear light in documents (0.34 4a3), written from `Document::set_linear_light`'s documentation
+//! A reference of linear light in documents (0.34), written from `Document::set_linear_light`'s documentation
 //! with the curves read again by `icc_ref` (its own tag reading and curve arithmetic): decoding a code `k` of `max`
 //! gives `curve(k / max)` as `f32` (alpha `k / max`), encoding counts the thresholds at or below a value (alpha
 //! rounded), and the pyramid halves in linear values. Needs `icc_ref` as a sibling module.

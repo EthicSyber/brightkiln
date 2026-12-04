@@ -1,4 +1,4 @@
-"""A document's geometry from Python (`Document.crop`, `canvas_size`, `image_size`, `orient`, `rotate`, 0.34 2d1):
+"""A document's geometry from Python (`Document.crop`, `canvas_size`, `image_size`, `orient`, `rotate`, 0.34):
 crops and canvas sizes, quarter turns and mirrors checked against plain rules computed here, resampling, the
 history, scripts and bad values."""
 import math

@@ -177,13 +177,13 @@ pub enum Command {
     SetMeta(ImageMeta),
     /// Changes the depth, converting every layer ([`Document::set_depth`]).
     SetDepth(Depth),
-    /// Assigns a colour profile, or none ([`Document::assign_profile`]; 0.34 4a2).
+    /// Assigns a colour profile, or none ([`Document::assign_profile`]; 0.34).
     AssignProfile(Option<Profile>),
-    /// Converts the document to a colour profile ([`Document::convert_profile`]; 0.34 4a2).
+    /// Converts the document to a colour profile ([`Document::convert_profile`]; 0.34).
     ConvertProfile(Profile),
-    /// Draws the document in linear light or on stored values ([`Document::set_linear_light`]; 0.34 4a3).
+    /// Draws the document in linear light or on stored values ([`Document::set_linear_light`]; 0.34).
     SetLinearLight(bool),
-    /// Replaces the guides ([`Document::set_guides`]; 0.34 5a1).
+    /// Replaces the guides ([`Document::set_guides`]; 0.34).
     SetGuides(Vec<Guide>),
     /// Changes the selection ([`Document::select`]).
     Select {
@@ -304,21 +304,21 @@ pub enum Command {
     },
     /// Turns a text layer into a pixel layer of what it draws ([`Document::rasterize`]).
     Rasterize(LayerId),
-    /// Merges layers into one pixel layer ([`Document::merge`]; 0.34 5a3).
+    /// Merges layers into one pixel layer ([`Document::merge`]; 0.34).
     Merge {
         /// The layers (in any order).
         layers: Vec<LayerId>,
         /// The merged layer's name.
         name: String,
     },
-    /// Puts layers into a new group passing through ([`Document::group_layers`]; 0.34 5a3).
+    /// Puts layers into a new group passing through ([`Document::group_layers`]; 0.34).
     Group {
         /// The layers (in any order).
         layers: Vec<LayerId>,
         /// The group's name.
         name: String,
     },
-    /// Takes a group's layers out into its place and removes it ([`Document::ungroup`]; 0.34 5a3).
+    /// Takes a group's layers out into its place and removes it ([`Document::ungroup`]; 0.34).
     Ungroup(LayerId),
 }
 
@@ -472,7 +472,7 @@ enum Rec {
         layer: Layer,
     },
     Meta(ImageMeta),
-    /// Guides to put back (0.34 5a1; first in a step's records, so they are put back after the canvas).
+    /// Guides to put back (0.34; first in a step's records, so they are put back after the canvas).
     Guides(Vec<Guide>),
     /// Linear light to set back.
     Linear(bool),

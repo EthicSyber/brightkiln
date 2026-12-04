@@ -1,4 +1,4 @@
-//! Layer transforms (0.34 2d2): moving, turning, mirroring and freely transforming (scale, rotation, skew,
+//! Layer transforms (0.34): moving, turning, mirroring and freely transforming (scale, rotation, skew,
 //! perspective) a layer or the selection's contents, and the bounds of a layer's content.
 
 use super::geom::{in_light, mapped_by, moved, orientation_map, turned_rect, Resampling};

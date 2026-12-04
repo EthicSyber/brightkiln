@@ -407,7 +407,7 @@ impl Ui {
         Some(&self.node(page).ok()?.title)
     }
 
-    /// Give a page a close mark on its tab header (`on`), or take it away (0.34 5a2). Clicking the mark, or
+    /// Give a page a close mark on its tab header (`on`), or take it away (0.34). Clicking the mark, or
     /// middle-clicking the header, queues [`UiEventKind::CloseRequested`] for
     /// the page, which stays until it is removed. A dock's panels keep it as they move between stacks.
     /// [`UiError::WrongKind`] if the widget is not a child of tabs.

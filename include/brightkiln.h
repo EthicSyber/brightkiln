@@ -6547,7 +6547,7 @@ typedef struct {
    */
   uint32_t ascending;
   /**
-   * A `BK_UI_EVENT_ROW_MOVED_TO` row's new parent (when `has_parent` is 1); 0 for the other kinds (0.34 5a3).
+   * A `BK_UI_EVENT_ROW_MOVED_TO` row's new parent (when `has_parent` is 1); 0 for the other kinds (0.34).
    */
   uint64_t parent;
   /**
@@ -8910,7 +8910,7 @@ typedef struct {
 } BkImgToolEvent;
 
 /**
- * A free transform's box in numbers (`bk_img_tools_transform_numbers`; 0.34 5a1).
+ * A free transform's box in numbers (`bk_img_tools_transform_numbers`; 0.34).
  */
 typedef struct {
   /**
@@ -13719,7 +13719,7 @@ int32_t bk_ui_add_tabs(BkUi *ui,
 int32_t bk_ui_set_tab_title(BkUi *ui, uint32_t page, const char *s, size_t len);
 
 /**
- * Makes a page of tabs closable (`on` 1) or not (0.34 5a2): its header shows a close mark, and a click on it (or a
+ * Makes a page of tabs closable (`on` 1) or not (0.34): its header shows a close mark, and a click on it (or a
  * middle click on the header) queues `BK_UI_EVENT_CLOSE_REQUESTED` on the page (the page stays until you remove
  * it).
  */
@@ -13993,20 +13993,20 @@ int32_t bk_ui_row_set_movable(BkUiRow *row,
 
 /**
  * Says whether other rows may be dropped into this one (a folder or a group), in a tree whose rows move anywhere
- * (`bk_ui_set_rows_move_anywhere`; 0.34 5a3).
+ * (`bk_ui_set_rows_move_anywhere`; 0.34).
  */
 int32_t bk_ui_row_set_holds_rows(BkUiRow *row,
                                  int32_t holds);
 
 /**
- * Says whether a row's text is drawn dimmed, as a disabled row's (0.34 5a3); it still selects and clicks.
+ * Says whether a row's text is drawn dimmed, as a disabled row's (0.34); it still selects and clicks.
  */
 int32_t bk_ui_row_set_dim(BkUiRow *row,
                           int32_t dim);
 
 /**
  * Lets a tree's (or table's) movable rows be dragged anywhere (`on` 1): between any two rows or into a row that
- * holds rows, never into themselves; a move under another parent queues `BK_UI_EVENT_ROW_MOVED_TO` (0.34 5a3).
+ * holds rows, never into themselves; a move under another parent queues `BK_UI_EVENT_ROW_MOVED_TO` (0.34).
  * `BK_ERR_WRONG_KIND` for other widgets.
  */
 int32_t bk_ui_set_rows_move_anywhere(BkUi *ui,
@@ -20155,7 +20155,7 @@ int32_t bk_editor_run(const BkEditorOptions *opts,
                       size_t n);
 
 /**
- * The history's state to `*state` (0.34 5a2): a number that changes with every change to the document (and with
+ * The history's state to `*state` (0.34): a number that changes with every change to the document (and with
  * undo and redo), equal again when the document is back where it was; an app compares it with the one it saved
  * at to know whether the document is unsaved.
  */
@@ -20682,7 +20682,7 @@ int32_t bk_ui_set_color_picker_display(BkUi *ui,
 
 /**
  * Shows a thumbnail grid's thumbnails through `transform` (null: as they are): each copy is mapped when it is made,
- * so a new transform (or none) drops the copies and the items that show are asked for again (0.34 4b2a).
+ * so a new transform (or none) drops the copies and the items that show are asked for again (0.34).
  */
 int32_t bk_ui_set_thumbnail_display(BkUi *ui,
                                     uint32_t id,

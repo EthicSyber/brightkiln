@@ -4236,7 +4236,7 @@ The header title of a page of tabs.
 
 ### Ui.set_tab_closable(page, on=True)
 
-Make a page of tabs closable (0.34 5a2): its header shows a close mark, and a click on it (or a middle click on the
+Make a page of tabs closable (0.34): its header shows a close mark, and a click on it (or a middle click on the
 header) queues ``"close_requested"`` on the page; the page stays until you remove it.
 
 ### Ui.tab_closable(page)
@@ -4464,7 +4464,7 @@ Where the row with `key` shows (its index among shown rows), or None if it does 
 The key of the row at physical pixel `pos` (as of the last layout), or None.
 
 ### Ui.set_rows_move_anywhere(view, on=True)
-Lets a tree's (or table's) movable rows be dragged anywhere (0.34 5a3): between any two rows, or into a row that
+Lets a tree's (or table's) movable rows be dragged anywhere (0.34): between any two rows, or into a row that
 holds rows (`ViewRow.holds_rows`, its middle third), never into themselves or a row under them. A move under another
 parent queues ``"row_moved_to"`` with `UiEvent.parent` (None for the top level) and `UiEvent.index`; one among its
 siblings still ``"row_moved"``. Other views raise `BrightkilnError`.
@@ -7325,8 +7325,8 @@ Every step is also a method, with the step's keys as keyword arguments, `meta=` 
 `imaging.Raster.channel_mixer`, `imaging.Raster.auto_levels`, `imaging.Raster.auto_contrast`,
 `imaging.Raster.equalize`, `imaging.Raster.set_alpha`, `imaging.Raster.multiply_alpha`,
 `imaging.Raster.alpha_to_grey`, `imaging.Raster.alpha_from_grey`, `imaging.Raster.overlay`,
-`imaging.Raster.quantize`, `imaging.Raster.project` (0.34 2d2: a perspective, `matrix=` an `imaging.Projective` or
-nine numbers, or `quad=`), `imaging.Raster.convert_profile` (0.34 4a1: colours from the image's profile to
+`imaging.Raster.quantize`, `imaging.Raster.project` (0.34: a perspective, `matrix=` an `imaging.Projective` or
+nine numbers, or `quad=`), `imaging.Raster.convert_profile` (0.34: colours from the image's profile to
 `to=` (`"srgb"`, `"linear_srgb"`, `"display_p3"`, an `imaging.Profile` or `{"file": icc_bytes}`), and `source=`,
 `assume=`, `embed=`, `keep_unsupported=`; see `imaging.Profile`)
 (`r.resize(long_edge=1200, only_shrink=True)`). `imaging.step_names()` lists every step
@@ -7334,7 +7334,7 @@ name in order and `imaging.normalize_step(step)` gives a step's normal form (one
 
 ### imaging.Projective
 
-A projective map (a perspective) from source to output coordinates (0.34 2d2), immutable: nine numbers `(a, b, c,
+A projective map (a perspective) from source to output coordinates (0.34), immutable: nine numbers `(a, b, c,
 d, e, f, g, h, i)` row by row, x' = (a·x + b·y + c) / w, y' = (d·x + e·y + f) / w, w = g·x + h·y + i, mapping only
 points where w > 0 (in front of the horizon). `imaging.Projective(matrix=identity)` from the nine numbers,
 `imaging.Projective.matrix` gives them back; `imaging.Projective.from_affine(a, b, c, d, e, f)`;
@@ -7346,7 +7346,7 @@ the horizon). Maps compare equal by their numbers.
 
 ### imaging.Profile
 
-An ICC colour profile brightkiln can apply (0.34 4a): RGB matrix/TRC or grey TRC, version 2 or 4. Two profiles are
+An ICC colour profile brightkiln can apply (0.34): RGB matrix/TRC or grey TRC, version 2 or 4. Two profiles are
 equal when they map colours the same way, whatever their names and other tags; a Profile can be given wherever an
 option or step takes a profile (`to=`, `profile=`), as can a built-in name.
 
@@ -7555,13 +7555,13 @@ guide and the Rust documentation of `brightkiln::imaging::doc`; every result is 
   format: from the extension); `imaging.Document.export_layers(format="png", background=None, names=None,
   trim=False, groups=False, hidden=True, control=None, profile=None, **options)` (a list of `imaging.LayerFile`:
   `id`, `name`, `data`) and `imaging.Document.export_layers_to(folder, ...)` (how many files it wrote).
-- Colour (0.34 4a): `imaging.Document.profile` (the working profile, an `imaging.Profile`: the metadata's, sRGB when
+- Colour (0.34): `imaging.Document.profile` (the working profile, an `imaging.Profile`: the metadata's, sRGB when
   none; raises for one brightkiln cannot apply), `imaging.Document.assign_profile(profile)` (None: none; the pixels
   keep their values), `imaging.Document.convert_profile(profile)` (every pixel layer and text colour converted, then
   assigned), `imaging.Document.linear_light` (True draws the document in linear light: layers composite, and
   painting, gradients and resampling work, in the working profile's linear values; False, the default, on stored
   values); each change is a step when the history is on.
-- Guides (0.34 5a1): `imaging.Document.guides` (a list of `{"vertical": x}` and `{"horizontal": y}` dicts, canvas
+- Guides (0.34): `imaging.Document.guides` (a list of `{"vertical": x}` and `{"horizontal": y}` dicts, canvas
   pixels; set such dicts or `("vertical", x)` pairs, at most 4096 within 1e9 of the origin; a step named
   `"guides"` when the history is on; crops, canvas and image sizes and quarter turns move them; `.bkimage` and PSD
   files keep them).
@@ -7622,7 +7622,7 @@ guide and the Rust documentation of `brightkiln::imaging::doc`; every result is 
   miter_limit=4, cap="butt", antialias=True)`, `imaging.Document.draw_ellipse(...)` (the same arguments),
   `imaging.Document.draw_polygon(layer, points, fill=None, stroke=None, ...)` and
   `imaging.Document.draw_line(layer, points, stroke=(0, 0, 0, 1), ...)`.
-- Geometry (0.34 2d1; each a step, changing every layer, mask and the selection with the canvas):
+- Geometry (0.34; each a step, changing every layer, mask and the selection with the canvas):
   `imaging.Document.selection_bounds` (`(x, y, width, height)` holding every selected pixel, or None),
   `imaging.Document.crop(x, y, width, height, delete=False)` (the rectangle may reach outside the canvas; with
   `delete` the parts of rasters outside the new canvas are dropped),
@@ -7632,7 +7632,7 @@ guide and the Rust documentation of `brightkiln::imaging::doc`; every result is 
   (`"rotate90"`, `"rotate180"`, `"rotate270"`, `"mirror_horizontal"`, `"mirror_vertical"`, `"transpose"`,
   `"transverse"`, `"normal"`; exact), `imaging.Document.rotate(degrees, sampler="lanczos3")` (clockwise, the
   canvas growing to fit), `imaging.Document.flip_horizontal()` and `imaging.Document.flip_vertical()`.
-- Layer transforms (0.34 2d2; each a step; `parts` `"both"` (the default: a mask moves with its layer),
+- Layer transforms (0.34; each a step; `parts` `"both"` (the default: a mask moves with its layer),
   `"content"` or `"mask"`; groups move every layer in them, adjustment layers only their mask; maps are
   `imaging.Projective`s or nine numbers, canvas to canvas): `imaging.Document.content_bounds(layer, parts="both")`
   (`(x, y, width, height)` of what the layer shows, or None), `imaging.Document.translate_layer(layer, dx, dy,
@@ -7644,7 +7644,7 @@ guide and the Rust documentation of `brightkiln::imaging::doc`; every result is 
   `imaging.Document.transform_selected(layer, projective, sampler="lanczos3", mask=False)` (the selected part
   lifted, mapped and composited over what is left, the selection with it), `imaging.Document.move_selection(dx,
   dy)` and `imaging.Document.transform_selection(projective, nearest=False)` (the selection itself).
-- Text layers (0.34 2d3; each change a step): `imaging.Document.add_text(text="", font=None, face=0, size=32.0,
+- Text layers (0.34; each change a step): `imaging.Document.add_text(text="", font=None, face=0, size=32.0,
   color=(0, 0, 0, 1), align="left", line_spacing=1.0, placement=None, antialias=True, name="", parent=None,
   index=None)` (a `Layer` of kind `"text"`; `font` None for the built-in bk_sans, or a font file's bytes or path;
   `placement` six numbers `(a, b, c, d, e, f)`, text space to canvas), `imaging.Document.set_text(layer, text=None,
@@ -7654,15 +7654,15 @@ guide and the Rust documentation of `brightkiln::imaging::doc`; every result is 
   face, built_in)`), `imaging.Document.text_layout(layer)` (a dict of `ascent`, `descent`, `line_height` and `lines`
   with their `start`, `end`, `x`, `width`, `baseline` and `carets`) and `imaging.Document.rasterize(layer)` (a pixel
   layer of the same pixels).
-- Merges and groups (0.34 5a3): `imaging.Document.merge(layers, name="Merged")` (what the layers draw by themselves
+- Merges and groups (0.34): `imaging.Document.merge(layers, name="Merged")` (what the layers draw by themselves
   over transparency, trimmed, as one pixel layer at the topmost's place; a step "merge layers"; returns its id),
   `imaging.Document.merge_down(layer)` (with the layer below, named after it), `imaging.Document.merge_visible()`
   (the visible layers of the document's own stack), `imaging.Document.flatten_layers()` (hidden layers removed, the
   rest merged into "Background"; a step "flatten"), `imaging.Document.group_layers(layers, name="Group")` (a new
   group passing through at the topmost's place; returns its id) and `imaging.Document.ungroup(group)`.
-  `imaging.Document.state` (0.34 5b1) is a number that changes with every change (undo and redo too) and comes back
+  `imaging.Document.state` (0.34) is a number that changes with every change (undo and redo too) and comes back
   with the document: keep the one saved at to know whether there are unsaved changes.
-- Filters and previews (0.34 2e): `imaging.Document.filter(layer, steps, mask=False)` (0.33's steps, a `Pipeline`,
+- Filters and previews (0.34): `imaging.Document.filter(layer, steps, mask=False)` (0.33's steps, a `Pipeline`,
   a list of step dicts or one, on the layer's pixels or mask inside the selection; one step named after the step,
   `"filter"` for several), `imaging.Document.preview(layer, steps, mask=False, region=None)` (an
   `imaging.FilterPreview` computed on a thread of its own, only the canvas tiles meeting `region`; a newer preview of
@@ -7715,13 +7715,13 @@ depth)`), `len(script)` (its entries), `imaging.Script.new_document()`, `imaging
 `imaging.Renderer()` draws documents and keeps the canvas tiles it drew: `imaging.Renderer.render(doc, rect=None,
 control=None)` is `Document.render`, drawing again only the tiles that changed since. `imaging.Renderer.clear()`,
 `imaging.Renderer.tiles_drawn` (in all) and `imaging.Renderer.tiles_kept`. `imaging.Renderer(cache)` keeps its tiles
-in an `imaging.RenderCache` instead (0.34 3a3), and `imaging.Renderer.render_level(doc, level, rect=None,
+in an `imaging.RenderCache` instead (0.34), and `imaging.Renderer.render_level(doc, level, rect=None,
 control=None)` draws a rectangle of a level of the document's tile pyramid (each level the one below halved, in the
 document's format; level 0 is `render`).
 
 ### imaging.View
 
-A canvas view (0.34 3a3): `imaging.View(width, height, scale=1.0)` shows a document zoomed and panned on a screen of
+A canvas view (0.34): `imaging.View(width, height, scale=1.0)` shows a document zoomed and panned on a screen of
 `width` x `height` physical pixels at a device `scale` (0.25 to 16). It holds no document: `update`, `render` and
 the fits take one, copying it as it is then.
 
@@ -7755,16 +7755,16 @@ the fits take one, copying it as it is then.
   image of a `brightkiln.ui.Ui`, a viewport's say), `imaging.View.draw_gpu(canvas, pos=(0, 0))` (onto a
   `brightkiln.gpu.Canvas`, with a library built with the `gpu` feature), `imaging.View.close()` (stops the drawing
   and waits for its thread; also at the end of a `with` block and when collected).
-- Turning and overlays (0.34 3c4): `imaging.View.rotation` (degrees clockwise, 0 up to 360, about the view's centre;
+- Turning and overlays (0.34): `imaging.View.rotation` (degrees clockwise, 0 up to 360, about the view's centre;
   set any finite angle), `imaging.View.flipped` (mirrored left to right), `imaging.View.overlay` (the shapes drawn
   over the canvas, a list of dicts in canvas coordinates: `{"path": {"points", "closed", "line"}}`, `{"ellipse":
   {"rect", "line"}}`, `{"handle": {"at", "kind", "hot"}}`, `{"shade": {"points"}}`, a line `"ants"`, `"contrast"`
   or `{"solid": [r, g, b, a]}`; a `Tools` sets them; bad shapes raise `brightkiln.data.DataError`).
-- Display (0.34 4a4): `imaging.View.display_profile` (the monitor `imaging.Profile` the canvas is drawn through,
+- Display (0.34): `imaging.View.display_profile` (the monitor `imaging.Profile` the canvas is drawn through,
   converted from the document's working profile; None, the default, shows the stored values as they are),
   `imaging.View.display_color(doc, codes)` (the 8-bit `(r, g, b, a)` a swatch of a document colour, four codes at its
   depth, should show in this view).
-- Rulers (0.34 5a1; the [editor guide](editor.md#guides-rulers-and-snapping)): `imaging.View.ruler_marks(doc,
+- Rulers (0.34; the [editor guide](editor.md#guides-rulers-and-snapping)): `imaging.View.ruler_marks(doc,
   vertical=False, units="pixels")` (the marks of the ruler along the view's top edge, or its left edge with
   `vertical=True`, for the view as it is and `doc`'s density: `imaging.RulerMark` tuples `(at, value, major,
   label)`, `at` in logical pixels from the view's edge, `label` a major mark's number as text or None; units from
@@ -7772,7 +7772,7 @@ the fits take one, copying it as it is then.
 
 ### imaging.Tools
 
-The tool controller (0.34 3c4; Rust's `imaging::doc::tools::Tools`): `imaging.Tools(platform=None)` turns pointer,
+The tool controller (0.34; Rust's `imaging::doc::tools::Tools`): `imaging.Tools(platform=None)` turns pointer,
 pen, wheel and key events in a `View`'s logical pixels into commands on a `Document`'s history (which must be on) and
 changes of the view. It holds no document and no view: each call that needs them takes both.
 
@@ -7809,7 +7809,7 @@ changes of the view. It holds no document and no view: each call that needs them
   (draws what the view should show: a free transform's preview while one is open), `imaging.Tools.last_stroke`
   (`(x, y, pressure)` tuples), `imaging.Tools.gradient_ends`, `imaging.Tools.transform_quad`,
   `imaging.Tools.crop_box` (None when there is none).
-- Guides, numbers and sampling (0.34 5a1): `imaging.Tools.guide_from_ruler(doc, view, vertical, at, pointer=0)`
+- Guides, numbers and sampling (0.34): `imaging.Tools.guide_from_ruler(doc, view, vertical, at, pointer=0)`
   (a new guide dragged out of a ruler pressed at logical point `at`; the moves and release follow as events),
   `imaging.Tools.transform_numbers` (an open free transform's box as an `imaging.TransformNumbers` tuple `(x, y,
   width, height, angle, rectangle)`, or None), `imaging.Tools.set_transform_numbers(doc, view, x, y, width, height,
@@ -7820,7 +7820,7 @@ changes of the view. It holds no document and no view: each call that needs them
 
 ### imaging.RenderCache
 
-`imaging.RenderCache(budget=imaging.CACHE_DEFAULT_BUDGET)` (0.34 3a3) is a cache of drawn tiles (canvas tiles, the
+`imaging.RenderCache(budget=imaging.CACHE_DEFAULT_BUDGET)` (0.34) is a cache of drawn tiles (canvas tiles, the
 tile pyramid's levels, composed groups) shared by documents, renderers and views, keeping at most `budget` bytes of
 pixels (512 MiB by default): `imaging.RenderCache.stats` (an `imaging.CacheStats`: `budget`, `bytes`, `tiles`,
 `level_tiles`, `groups`, `tiles_drawn`, `tiles_reused`, `levels_drawn`, `levels_reused`, `groups_drawn`,
@@ -7838,7 +7838,7 @@ Option and document text errors are `brightkiln.data.DataError`.
 
 ## editor
 
-`from brightkiln import editor` (0.34 5b1): the image editor app.
+`from brightkiln import editor` (0.34): the image editor app.
 
 - `editor.run(settings=None, open=(), threads=0, platform="native")` opens the editor in a window and runs it until
   it quits (the close button is Quit; unsaved documents are asked about first), keeping its settings (the layout,
@@ -7846,16 +7846,16 @@ Option and document text errors are `brightkiln.data.DataError`.
   nothing is kept); `open` lists files to open at start. Call it on the main thread. Raises `imaging.ImagingError`
   in a build without window support.
 - `editor.run_script(script, out, settings=None, base=None, width=1280, height=800, scale=1.0, threads=0,
-  platform="other")` runs an app script (a str starting with `editor.SCRIPT_HEADER`, ``"brightkiln editor script
-  1"``; see the editor guide) with no window: screenshots (PNG from the software renderer), files answered to file
-  dialogs and the settings folder (``settings`` inside `out` unless given) go into `out`; ``open`` paths are relative
-  to `base`. Returns an `editor.ScriptReport` (`lines` run, `screenshots` written, whether it `quit`); an error
-  (`imaging.ImagingError`) names the line.
+  platform="other")` runs an app script (a str starting with `editor.SCRIPT_HEADER`, ``"brightkiln editor script 1"``;
+  [the editor guide](editor.md#the-app-script) lists its lines) with no window: screenshots (PNG from the software
+  renderer), files answered to file dialogs and the settings folder (``settings`` inside `out` unless given) go into
+  `out`; ``open`` paths are relative to `base`. Returns an `editor.ScriptReport` (`lines` run, `screenshots` written,
+  whether it `quit`); an error (`imaging.ImagingError`) names the line.
 - `editor.PLATFORMS`: ``("native", "mac", "other")``, whose shortcuts the app follows.
 
 ## browse
 
-`from brightkiln import browse` (0.34 4b3): the image browser's parts. Paths go in as str, bytes or path-like and
+`from brightkiln import browse` (0.34): the image browser's parts. Paths go in as str, bytes or path-like and
 come back as str (`os.fsdecode`); options are keywords named as in the option text; answers from worker threads are
 polled, `poll()` giving one or None. Every handle class frees its native object on `close()` (also when collected,
 or at the end of a `with` block); later calls raise `imaging.ImagingError`. Failures are `imaging.ImagingError`s,

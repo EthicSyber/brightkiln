@@ -1,4 +1,4 @@
-"""PSD from Python (0.34 1b3a): files psd-tools writes (a test-only reference, if it installs) are read as
+"""PSD from Python (0.34): files psd-tools writes (a test-only reference, if it installs) are read as
 documents with their layers, groups, offsets, opacity, visibility, blend modes and clipping, and their flattened
 image decodes through imaging.decode. tests/imaging_psd.rs checks the format in depth."""
 import io

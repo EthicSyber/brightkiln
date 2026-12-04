@@ -488,7 +488,7 @@ fn the_tools_read_the_merged_image_through_the_historys_cache() {
     }
 }
 
-// ------------------------------------------------------------------ linear light (0.34 4a3)
+// ------------------------------------------------------------------ linear light (0.34)
 
 #[test]
 fn levels_halve_in_linear_light() {

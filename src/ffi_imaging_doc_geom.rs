@@ -1,5 +1,5 @@
 //! The C API for a document's geometry (`bk_img_doc_crop`, `_canvas_size`, `_image_size`, `_orient`, `_rotate`,
-//! 0.34 2d1): the canvas cropped, resized or turned with every layer, mask and the selection. Each change is a step
+//! 0.34): the canvas cropped, resized or turned with every layer, mask and the selection. Each change is a step
 //! of the document's history when it is on. Settings are given as text (`{"anchor": "top_left", "delete": true}`,
 //! `{"sampler": "bilinear"}`), as a session script writes them.
 #![allow(clippy::missing_safety_doc)]

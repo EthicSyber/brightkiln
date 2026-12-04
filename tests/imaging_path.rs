@@ -1,4 +1,4 @@
-//! The coverage rasterizer (`imaging::path`, 0.34 2b): exact areas of simple shapes, random shapes against a
+//! The coverage rasterizer (`imaging::path`, 0.34): exact areas of simple shapes, random shapes against a
 //! supersampled reference of the documented rule, pixel centres, and hostile paths.
 
 use brightkiln::imaging::path::{coverage, Path};

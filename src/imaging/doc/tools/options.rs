@@ -106,7 +106,7 @@ pub struct CropOptions {
     pub delete: bool,
     /// A width to height ratio new boxes and their handles keep (default none: free; each side from 0.001 to
     /// 1000; text `"free"` or `"w:h"`, as `"16:9"`). Boxes stay on whole pixels, so the ratio is kept to within a
-    /// pixel (0.34 5a1).
+    /// pixel (0.34).
     pub ratio: Option<(f64, f64)>,
 }
 
@@ -343,7 +343,7 @@ pub struct GeneralOptions {
     /// Two number keys this close in time set an exact opacity (default 0.6; 0 to 10).
     pub digit_time: f64,
     /// Points, edges and guides dragged snap to the lines below (default false: an app turns it on, as the editor
-    /// app does; 0.34 5a1).
+    /// app does; 0.34).
     pub snap: bool,
     /// ... to the document's guides (default true).
     pub snap_to_guides: bool,

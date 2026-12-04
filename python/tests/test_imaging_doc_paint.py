@@ -1,4 +1,4 @@
-"""Painting from Python (`Document.stroke`, `erase`, `clone_stamp`, `live_stroke`, `pick`, 0.34 2c1): the stroke
+"""Painting from Python (`Document.stroke`, `erase`, `clone_stamp`, `live_stroke`, `pick`, 0.34): the stroke
 rule checked against a plain computation of it here, live strokes against one call, the history and scripts with
 hashes."""
 import pytest

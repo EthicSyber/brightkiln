@@ -1,1067 +1,1070 @@
 # Changelog
-## 0.34.0 (unreleased)
+## 0.34.0 (2026-12-04)
 
-- **Image editor**, piece 1a: layered documents, from Rust, C and Python. `imaging::doc::Document` is a canvas of
-  8 or 16 bits (sRGB RGBA) holding a stack of `Layer`s: pixels at any offset, groups (isolated, or passing
-  through), and adjustment layers applying one of 0.33's colour adjustment steps to what is below; each with a name,
-  visibility, a lock flag, opacity, any of the 19 blend modes, an optional grey `LayerMask` (its own offset, shown
-  or hidden outside, turned off without removing) and clipping to the base below. Layers get ids unique in the
-  document and never reused, and change only through the document (`insert`, `push`, `edit`, `edit_pixels`,
-  `remove`, `move_layer`, `duplicate`, `set_depth`), which converts pixels and masks to its formats and refuses
-  bad values without changing anything (opacity outside 0..=1, a step that is not a colour adjustment or that
-  dithers, groups nested over 64 deep, ...). Drawing is defined by `composite` calls: a document of pixel layers
-  flattens to exactly the bytes of compositing its layers in turn, and the other kinds have their rules in the
-  module documentation (checked against a whole-canvas reference of the rules on random documents). `render`
-  draws any rectangle (the same bytes as that rectangle of `flatten`), cut by canvas tiles on threads with a
+Image editor. brightkiln gains an image editing app in its own window, built on its own UI: a dock of panels the user
+arranges (tools, layers, history, colours, navigator, info), documents in tabs with rulers and guides, every menu with
+its shortcuts, filters and adjustments with live previews, adjustment layers, and open and save dialogs with thumbnails;
+it also runs with no window from app scripts, for demos, documentation and tests. Under it is a library usable without
+any window: layered documents (pixel, text and adjustment layers, groups, masks, clipping and blend modes) drawn only
+where they changed; their files (`.bkimage`, which keeps everything, OpenRaster on an in-house zip module, and PSD in
+and out); an undo history of commands on copy-on-write tiles, recorded as session scripts that play back; selections
+from an in-house coverage rasterizer; painting (a brush engine with pressure, the eraser, the clone stamp, fills,
+gradients and shapes); geometry (crops, canvas and image sizes, turns, layer transforms and perspective); text layers;
+0.33's filters applied inside the selection with previews on a thread; a canvas view that draws in the background,
+zoomed, turned and on high-DPI screens; a tool controller that turns pointer and key events into edits; ICC colour
+management (matrix/TRC profiles applied, a display transform, linear light); and the image browser (folders, thumbnails
+on worker threads with a disk cache, the file dialogs). The UI toolkit gains commands, menus and shortcuts, modal
+dialogs, a colour picker and thumbnail grids. All of it from Rust (`brightkiln::imaging::doc`, `brightkiln::editor`), C
+(`bk_img_doc_*`, `bk_editor_*`) and Python (`brightkiln.imaging`, `brightkiln.editor`) with the same results, with a
+guide for the three languages (`docs/editor.md`), a tutorial chapter, and the editor_lab and image_editor demos in each.
+
+### Layered documents and their files
+
+- Layered documents, from Rust, C and Python. `imaging::doc::Document` is a canvas of 8 or 16 bits (sRGB RGBA) holding a
+  stack of `Layer`s: pixels at any offset, groups (isolated, or passing through), and adjustment layers applying one of
+  0.33's colour adjustment steps to what is below; each with a name, visibility, a lock flag, opacity, any of the 19
+  blend modes, an optional grey `LayerMask` (its own offset, shown or hidden outside, turned off without removing) and
+  clipping to the base below. Layers get ids unique in the document and never reused, and change only through the
+  document (`insert`, `push`, `edit`, `edit_pixels`, `remove`, `move_layer`, `duplicate`, `set_depth`), which converts
+  pixels and masks to its formats and refuses bad values without changing anything (opacity outside 0..=1, a step that
+  is not a colour adjustment or that dithers, groups nested over 64 deep, ...). Drawing is defined by `composite` calls:
+  a document of pixel layers flattens to exactly the bytes of compositing its layers in turn, and the other kinds have
+  their rules in the module documentation (checked against a whole-canvas reference of the rules on random documents).
+  `render` draws any rectangle (the same bytes as that rectangle of `flatten`), cut by canvas tiles on threads with a
   cancel flag (`RenderOptions`); each change records the canvas tiles it touched (`stamp`, `changed_since`), and a
   `Renderer` keeps the tiles it drew and draws again only those that changed, across a document's copies too. C:
-  `bk_img_doc_*` (a `BkImgDoc` handle, layers by `uint64_t` id; `BkImgNewLayer`, `BkImgLayerInfo`,
-  `BkImgLayerMask`, `BK_IMG_LAYER_*` and `BK_IMG_LAYER_BLEND_*`; adjustment steps as text) and `bk_img_renderer_*`.
-  Python: `imaging.Document`, `Layer` (a view by id, settings as properties, blend modes by name from
-  `imaging.BLEND_MODES`), `LayerMask` and `Renderer`. A new guide, `docs/editor.md`, shows it all in the three
-  languages, and a new demo, editor_lab (`examples/editor_lab.rs`, `examples/editor_lab.c`,
-  `python/editor_lab.py`), builds a document of every kind of layer and writes the same files byte for byte from
-  each. ROADMAP: 0.34's pieces as agreed; a consolidation version after Type I becomes 0.36, and compression,
-  encryption and signatures 0.46 (later versions move up).
-- **Image editor**, piece 1b1: a document's files, from Rust, C and Python. The native format, `.bkimage`
-  (`Document::to_bkimage`, `save`; `imaging::doc::load`, `open`): one chunked binary file (CRC-32 per chunk, a
-  `HEAD` chunk, a JSON manifest of the layer tree and every metadata field in the text form's style, the metadata's
-  byte strings as `BLOB` chunks, an optional flattened PNG preview right after the manifest, read alone by
-  `read_preview`, and one `TILE` chunk per 256-pixel tile, PNG-filtered and deflated, tiles all zero left out)
-  that keeps every part of a document, ids and `next_id` included, and reads back equal; the bytes never depend on
-  the thread count (tiles are compressed and read on threads). It is versioned (a newer version, a required chunk
-  or manifest key it does not know is "made by a newer brightkiln"; unknown optional chunks are skipped with a
-  warning), never panics on hostile files (a damaged chunk, a tile given twice, a raster no layer owns, repeated
-  ids are format errors with their byte; `allow_partial` keeps the tiles that survive), and has limits
-  (`imaging::Limits` for the canvas, rasters, chunks and metadata, plus `max_layers` and `max_document_bytes`).
-  Importing (`Document::import`, through `load` / `open`; `Document::from_image`): any codec's file as a one-layer
-  document, turned upright, an animation's frames (composed) or a TIFF file's pages as layers, the first visible.
-  Exporting: `export` / `export_to` flattened through any codec's options, onto an optional background colour
-  (PFM onto white), and `export_layers` / `export_layers_to` each layer drawn alone to its own file (a name
-  template with `{index}`, `{name}`, `{id}`, names made safe and never two differing only in case, trimmed to the
-  layer or the canvas size, groups as one file or their layers, hidden layers or not). The option sets have a text
-  form (`SaveOptions`, `LoadOptions`, `ExportOptions`, `LayerExportOptions`). C: `bk_img_doc_load`, `_open`,
-  `_from_image`, `_to_bkimage`, `_save`, `_read_preview`, `_export`, `_export_to`, `_export_layers`,
-  `_export_layers_to` and `bk_img_layer_files_*`. Python: `imaging.load_document`, `open_document`,
-  `read_preview`, `Document.from_image`, `to_bkimage`, `save`, `export`, `export_to`, `export_layers`,
-  `export_layers_to`. Fuzz targets `decode_bkimage` and `bkimage_roundtrip`; `docs/editor.md` gains "Files" and
-  the file's layout; editor_lab saves, reads back, exports, imports and writes each layer, in all three
-  languages.
-- Fix (1a): a document took an adjustment layer whose step's values the step refuses (a white balance of 0.3 K,
-  say), and could then be neither drawn nor saved; `insert` and `edit` now check the values as the step does (on
-  one pixel) and refuse it, changing nothing.
-- **Image editor**, piece 1b2a: zip archives, from Rust, C and Python (`compress::zip`). `ZipReader` opens an
-  archive from memory, a file or any `Read + Seek` (data before it allowed), reading the end records (ZIP64 too),
-  the central directory and every local header; each `Entry` keeps its method number, flags, version fields, DOS
-  time and extended timestamp, attributes, raw local and central extra fields and comment, and its name decoded as
-  UTF-8 under the flag, from an Info-ZIP Unicode path field whose CRC matches, or as code page 437. `read`,
-  `reader` (a piece at a time) and `raw_data` give an entry's data, checked against its size and CRC-32 (and its
-  data descriptor's); other methods and encrypted entries list, and reading them fails with the new
-  `ErrorKind::Unsupported` ("unsupported method 12", "entry 3 is encrypted"; `compress::ErrorKind` is now
-  `#[non_exhaustive]`). Hostile archives are refused: entries that share bytes or reach into the central
-  directory, entries inflating past their recorded size, and `ZipLimits` (entries, the largest entry, all reads
-  together). `ZipWriter` adds stored and deflated entries with their sizes in the local header (no data
+  `bk_img_doc_*` (a `BkImgDoc` handle, layers by `uint64_t` id; `BkImgNewLayer`, `BkImgLayerInfo`, `BkImgLayerMask`,
+  `BK_IMG_LAYER_*` and `BK_IMG_LAYER_BLEND_*`; adjustment steps as text) and `bk_img_renderer_*`. Python:
+  `imaging.Document`, `Layer` (a view by id, settings as properties, blend modes by name from `imaging.BLEND_MODES`),
+  `LayerMask` and `Renderer`. A new guide, `docs/editor.md`, shows it all in the three languages, and a new demo,
+  editor_lab (`examples/editor_lab.rs`, `examples/editor_lab.c`, `python/editor_lab.py`), builds a document of every
+  kind of layer and writes the same files byte for byte from each. ROADMAP: 0.34's five parts; a consolidation
+  version after Type I becomes 0.36, and compression, encryption and signatures 0.46 (later versions move up).
+- A document's files, from Rust, C and Python. The native format, `.bkimage` (`Document::to_bkimage`, `save`;
+  `imaging::doc::load`, `open`): one chunked binary file (CRC-32 per chunk, a `HEAD` chunk, a JSON manifest of the layer
+  tree and every metadata field in the text form's style, the metadata's byte strings as `BLOB` chunks, an optional
+  flattened PNG preview right after the manifest, read alone by `read_preview`, and one `TILE` chunk per 256-pixel tile,
+  PNG-filtered and deflated, tiles all zero left out) that keeps every part of a document, ids and `next_id` included,
+  and reads back equal; the bytes never depend on the thread count (tiles are compressed and read on threads). It is
+  versioned (a newer version, a required chunk or manifest key it does not know is "made by a newer brightkiln"; unknown
+  optional chunks are skipped with a warning), never panics on hostile files (a damaged chunk, a tile given twice, a
+  raster no layer owns, repeated ids are format errors with their byte; `allow_partial` keeps the tiles that survive),
+  and has limits (`imaging::Limits` for the canvas, rasters, chunks and metadata, plus `max_layers` and
+  `max_document_bytes`). Importing (`Document::import`, through `load` / `open`; `Document::from_image`): any codec's
+  file as a one-layer document, turned upright, an animation's frames (composed) or a TIFF file's pages as layers, the
+  first visible. Exporting: `export` / `export_to` flattened through any codec's options, onto an optional background
+  colour (PFM onto white), and `export_layers` / `export_layers_to` each layer drawn alone to its own file (a name
+  template with `{index}`, `{name}`, `{id}`, names made safe and never two differing only in case, trimmed to the layer
+  or the canvas size, groups as one file or their layers, hidden layers or not). The option sets have a text form
+  (`SaveOptions`, `LoadOptions`, `ExportOptions`, `LayerExportOptions`). C: `bk_img_doc_load`, `_open`, `_from_image`,
+  `_to_bkimage`, `_save`, `_read_preview`, `_export`, `_export_to`, `_export_layers`, `_export_layers_to` and
+  `bk_img_layer_files_*`. Python: `imaging.load_document`, `open_document`, `read_preview`, `Document.from_image`,
+  `to_bkimage`, `save`, `export`, `export_to`, `export_layers`, `export_layers_to`. Fuzz targets `decode_bkimage` and
+  `bkimage_roundtrip`; `docs/editor.md` gains "Files" and the file's layout; editor_lab saves, reads back, exports,
+  imports and writes each layer, in all three languages.
+- Fixed: a document took an adjustment layer whose step's values the step refuses (a white balance of 0.3 K, say), and
+  could then be neither drawn nor saved; `insert` and `edit` now check the values as the step does (on one pixel) and
+  refuse it, changing nothing.
+- Zip archives, from Rust, C and Python (`compress::zip`). `ZipReader` opens an archive from memory, a file or any `Read
+  + Seek` (data before it allowed), reading the end records (ZIP64 too), the central directory and every local header;
+  each `Entry` keeps its method number, flags, version fields, DOS time and extended timestamp, attributes, raw local
+  and central extra fields and comment, and its name decoded as UTF-8 under the flag, from an Info-ZIP Unicode path
+  field whose CRC matches, or as code page 437. `read`, `reader` (a piece at a time) and `raw_data` give an entry's
+  data, checked against its size and CRC-32 (and its data descriptor's); other methods and encrypted entries list, and
+  reading them fails with the new `ErrorKind::Unsupported` ("unsupported method 12", "entry 3 is encrypted";
+  `compress::ErrorKind` is now `#[non_exhaustive]`). Hostile archives are refused: entries that share bytes or reach
+  into the central directory, entries inflating past their recorded size, and `ZipLimits` (entries, the largest entry,
+  all reads together). `ZipWriter` adds stored and deflated entries with their sizes in the local header (no data
   descriptors, so a stored `mimetype` comes first as OpenRaster and EPUB need), directories, raw copies of any entry
-  (`add_raw`, renaming allowed), and streams from any `Read` (`add_from`, seeking back; the same bytes as `add`);
-  ZIP64 when needed or forced (`Zip64::Always`), UTF-8 names, deterministic bytes. `zip::safe_path` turns a name
-  into a relative path that stays in its folder. The C API (`bk_zip_reader_*`, `bk_zip_writer_*`,
-  `bk_zip_safe_path`, `bk_compress_error`; options as JSON text) and the new `brightkiln.compress` module also give
-  whole-buffer `deflate` / `inflate` and the checksums. Checked against Python's `zipfile` both ways (ZIP64 forced,
-  data descriptors, bzip2 entries copied raw), Info-ZIP's `unzip -t` and `zip -fz`, hand-made damaged archives and
-  two fuzz targets (`zip_read`, `zip_roundtrip`); a new guide (`docs/compress.md`); editor_lab packs its files into
-  an archive, reads it back and copies it raw, in all three languages.
-- **Image editor**, piece 1b2b: OpenRaster (`.ora`, spec 0.0.6) in and out, from Rust, C and Python, on
-  `compress::zip`. `Document::to_ora` / `save_ora` (`OraOptions`: DEFLATE `level`, threads, cancel; the bytes never
-  depend on the thread count) write `mimetype` stored first, `stack.xml` (through `data::xml`), each layer as a PNG
-  in `data/` at the document's depth (16-bit kept), `mergedimage.png` with the document's metadata (ICC, EXIF,
-  text, density, ...) and a 256-pixel thumbnail; names, offsets, opacity, visibility, the edit lock
-  (`edit-locked`), isolated and pass-through groups (`isolation`), `xres` / `yres` and the `svg:` blend modes are
-  mapped. What OpenRaster cannot hold is baked into pixels with a warning each, keeping the look: masks
-  multiplied into their layer's alpha (a masked group drawn into one layer first), a clipped run drawn into one
-  layer, an adjustment layer, a pass-through group with a mask or an opacity below 1 and the blend modes OpenRaster
-  lacks (exclusion, subtract, divide) drawn with everything below them in their isolated stack into one layer, Add
-  written as `svg:plus` only where exact; hidden layers caught in a baking are kept, hidden, above the baked layer;
-  hidden adjustments and disabled masks are left out; metadata PNG cannot hold is renamed or left out with a
-  warning. No private attributes: `.bkimage` stays the lossless format. `doc::load` / `open` recognise OpenRaster
-  files (`DocFormat::OpenRaster`; an `auto` stack's opacity multiplied into its layers, `svg:plus` read as Add
-  and the Porter-Duff and unknown operations as normal with warnings, unknown elements warned about, layer files
-  of any codec decoded, SVG and unknown ones skipped, a missing one an error or, under `allow_partial`, an empty
+  (`add_raw`, renaming allowed), and streams from any `Read` (`add_from`, seeking back; the same bytes as `add`); ZIP64
+  when needed or forced (`Zip64::Always`), UTF-8 names, deterministic bytes. `zip::safe_path` turns a name into a
+  relative path that stays in its folder. The C API (`bk_zip_reader_*`, `bk_zip_writer_*`, `bk_zip_safe_path`,
+  `bk_compress_error`; options as JSON text) and the new `brightkiln.compress` module also give whole-buffer `deflate` /
+  `inflate` and the checksums. Checked against Python's `zipfile` both ways (ZIP64 forced, data descriptors, bzip2
+  entries copied raw), Info-ZIP's `unzip -t` and `zip -fz`, hand-made damaged archives and two fuzz targets (`zip_read`,
+  `zip_roundtrip`); a new guide (`docs/compress.md`); editor_lab packs its files into an archive, reads it back and
+  copies it raw, in all three languages.
+- OpenRaster (`.ora`, spec 0.0.6) in and out, from Rust, C and Python, on `compress::zip`. `Document::to_ora` /
+  `save_ora` (`OraOptions`: DEFLATE `level`, threads, cancel; the bytes never depend on the thread count) write
+  `mimetype` stored first, `stack.xml` (through `data::xml`), each layer as a PNG in `data/` at the document's depth
+  (16-bit kept), `mergedimage.png` with the document's metadata (ICC, EXIF, text, density, ...) and a 256-pixel
+  thumbnail; names, offsets, opacity, visibility, the edit lock (`edit-locked`), isolated and pass-through groups
+  (`isolation`), `xres` / `yres` and the `svg:` blend modes are mapped. What OpenRaster cannot hold is baked into pixels
+  with a warning each, keeping the look: masks multiplied into their layer's alpha (a masked group drawn into one layer
+  first), a clipped run drawn into one layer, an adjustment layer, a pass-through group with a mask or an opacity below
+  1 and the blend modes OpenRaster lacks (exclusion, subtract, divide) drawn with everything below them in their
+  isolated stack into one layer, Add written as `svg:plus` only where exact; hidden layers caught in a baking are kept,
+  hidden, above the baked layer; hidden adjustments and disabled masks are left out; metadata PNG cannot hold is renamed
+  or left out with a warning. No private attributes: `.bkimage` stays the lossless format. `doc::load` / `open`
+  recognise OpenRaster files (`DocFormat::OpenRaster`; an `auto` stack's opacity multiplied into its layers, `svg:plus`
+  read as Add and the Porter-Duff and unknown operations as normal with warnings, unknown elements warned about, layer
+  files of any codec decoded, SVG and unknown ones skipped, a missing one an error or, under `allow_partial`, an empty
   layer; 16 bits when any layer file or `mergedimage.png` is; limits from `LoadOptions`, its new `zip` field
-  (`ZipLimits`) and the codecs'). C: `bk_img_doc_to_ora`, `bk_img_doc_save_ora` (warnings through
-  `bk_img_warning`) and `BK_IMG_DOC_OPENRASTER`; Python: `Document.to_ora` (an `OraFile` of data and warnings),
-  `save_ora` and the `"openraster"` kind; the option text gains `OraOptions` and `LoadOptions`' `zip`. Documents
-  OpenRaster holds round-trip equal (ids given again in reading order), every kind of baking flattens to the
-  document's pixels (masks within one level), Python's `zipfile` and `ElementTree` check the layout, `pyora` reads
-  our files and writes files we read, and two fuzz targets (`decode_ora`, `ora_roundtrip`) run; `docs/editor.md`
-  gains "OpenRaster"; editor_lab saves an `.ora`, reopens it and prints the warnings, in all three languages.
-- **Image editor**, piece 1b3a: PSD and PSB files read, as documents and as images, from Rust, C and Python, on an
-  in-house reader (`imaging::psd`: the layout, then raw, run-length, ZIP and ZIP-with-prediction channels through
-  `compress`, TIFF's PackBits decoder shared). `doc::load` / `open` recognise them (`DocFormat::Psd`,
-  `BK_IMG_DOC_PSD = 4`, Python `"psd"`): RGB and greyscale files at 8 and 16 bits (`Lr16` included) give their
-  pixel layers at their offsets, Unicode names (`luni`; Pascal names as MacRoman), opacity, visibility, clipping,
-  locks, groups (isolated and pass-through, with their masks), the 19 blend modes brightkiln draws, user masks (the
-  real user mask when there is one; disabled, reveal-outside, invert and density applied) and invert, levels,
-  curves, posterize, threshold and channel mixer adjustment layers; what a document cannot hold comes in with a
-  warning (other blend modes as normal, fill opacity folded into opacity, text layers, smart objects and fill
-  layers as their pixels, effects, vector masks, blend-if, knockout, feather and the other adjustments left out;
-  curves of more than two points, posterize above 2 levels and threshold on colour kept with a note that
-  Photoshop's formulas differ); other colour modes come in as their flattened image, Lab, multichannel and 32-bit
-  files are refused. `Format::Psd` (`BK_IMG_FORMAT_PSD`, `Format.PSD`) decodes the flattened image of greyscale,
-  RGB, CMYK, indexed and bitmap files through `imaging::decode` (read only: `can_encode` false; the white matte
-  of transparent RGB and grey images undone; a file saved without it drawn from its layers with a warning), with
-  ICC, resolution, EXIF and XMP from the image resources, and `probe` reads its header; `Format::all()` is now
-  `&'static [Format]` (tests over it changed accordingly, and `bk_img_format_can_decode(9)` is PSD's now).
-  Limits from `LoadOptions` (`max_layers` counts every record, `max_document_bytes` is checked before decoding)
-  and the codecs', with `allow_partial` (cut files and damaged channels keep what they hold) and `strict` (damage
-  an error, what is not kept still a warning). Hand-made files of every part (`tests/support/psd_fix.rs`), every
-  cut and byte flip of a layered file, hostile headers and limits are tested; psd-tools writes files we read
-  (layers, groups, clipping, 16 bits) and its flattened image matches ours; a fuzz target (`decode_psd`) runs;
-  `docs/editor.md` gains "PSD", `docs/imaging.md` and `docs/reference.md` name `Format::Psd` (and the reference
-  no longer names a `Format.PFM` that does not exist).
-- **Image editor**, piece 1b3b: documents written as PSD files, from Rust (`Document::to_psd` / `save_psd`,
-  `PsdOptions`, `PsdFile`, `PsdCompression`, `PsdGrey`; the options' text form `{"compression": "rle" | "raw" |
-  "zip", "grey": "rgb" | "auto" | "grey"}`), C (`bk_img_doc_to_psd`, `bk_img_doc_save_psd`, options as text) and
-  Python (`Document.to_psd`, `save_psd`, `PsdFile`). The layers are written at the document's depth (16-bit layer
-  info in `Lr16`), each channel run-length (a row too long for its count raw), raw, or ZIP with prediction, with
-  Unicode and MacRoman names, offsets, opacity (rounded to 1/255, with a warning when that changes it),
-  visibility, locks, all 19 blend modes, masks (disabled and reveal-outside kept), clipping, isolated and
-  pass-through groups (written isolated, with a warning, where one clipped or a clipping base has a blend mode
-  other than normal: it is drawn isolated then), and invert, levels, curves (with the `Crv ` section), posterize, threshold and channel
-  mixer adjustment layers where their values are on PSD's grid (notes where Photoshop's formulas differ). Other
-  adjustments are baked into pixels with what is below them, by OpenRaster's `Baker` given a PSD mode (OpenRaster's
-  files are byte for byte as before). The composite is the flattened document over white, as Photoshop stores it;
-  ICC, resolution, EXIF and XMP go into image resources, the rest of the metadata is left out with a warning;
-  `grey: "auto"` writes a greyscale file when that is exact. A document over 30 000 pixels a side is refused, an
-  empty document reads back empty. Tests: random documents PSD holds round-trip equal (the same bytes on 1 and 3
+  (`ZipLimits`) and the codecs'). C: `bk_img_doc_to_ora`, `bk_img_doc_save_ora` (warnings through `bk_img_warning`) and
+  `BK_IMG_DOC_OPENRASTER`; Python: `Document.to_ora` (an `OraFile` of data and warnings), `save_ora` and the
+  `"openraster"` kind; the option text gains `OraOptions` and `LoadOptions`' `zip`. Documents OpenRaster holds
+  round-trip equal (ids given again in reading order), every kind of baking flattens to the document's pixels (masks
+  within one level), Python's `zipfile` and `ElementTree` check the layout, `pyora` reads our files and writes files we
+  read, and two fuzz targets (`decode_ora`, `ora_roundtrip`) run; `docs/editor.md` gains "OpenRaster"; editor_lab saves
+  an `.ora`, reopens it and prints the warnings, in all three languages.
+- PSD and PSB files read, as documents and as images, from Rust, C and Python, on an in-house reader (`imaging::psd`:
+  the layout, then raw, run-length, ZIP and ZIP-with-prediction channels through `compress`, TIFF's PackBits decoder
+  shared). `doc::load` / `open` recognise them (`DocFormat::Psd`, `BK_IMG_DOC_PSD = 4`, Python `"psd"`): RGB and
+  greyscale files at 8 and 16 bits (`Lr16` included) give their pixel layers at their offsets, Unicode names (`luni`;
+  Pascal names as MacRoman), opacity, visibility, clipping, locks, groups (isolated and pass-through, with their masks),
+  the 19 blend modes brightkiln draws, user masks (the real user mask when there is one; disabled, reveal-outside,
+  invert and density applied) and invert, levels, curves, posterize, threshold and channel mixer adjustment layers; what
+  a document cannot hold comes in with a warning (other blend modes as normal, fill opacity folded into opacity, text
+  layers, smart objects and fill layers as their pixels, effects, vector masks, blend-if, knockout, feather and the
+  other adjustments left out; curves of more than two points, posterize above 2 levels and threshold on colour kept with
+  a note that Photoshop's formulas differ); other colour modes come in as their flattened image, Lab, multichannel and
+  32-bit files are refused. `Format::Psd` (`BK_IMG_FORMAT_PSD`, `Format.PSD`) decodes the flattened image of greyscale,
+  RGB, CMYK, indexed and bitmap files through `imaging::decode` (read only: `can_encode` false; the white matte of
+  transparent RGB and grey images undone; a file saved without it drawn from its layers with a warning), with ICC,
+  resolution, EXIF and XMP from the image resources, and `probe` reads its header; `Format::all()` is now `&'static
+  [Format]` (tests over it changed accordingly, and `bk_img_format_can_decode(9)` is PSD's now). Limits from
+  `LoadOptions` (`max_layers` counts every record, `max_document_bytes` is checked before decoding) and the codecs',
+  with `allow_partial` (cut files and damaged channels keep what they hold) and `strict` (damage an error, what is not
+  kept still a warning). Hand-made files of every part (`tests/support/psd_fix.rs`), every cut and byte flip of a
+  layered file, hostile headers and limits are tested; psd-tools writes files we read (layers, groups, clipping, 16
+  bits) and its flattened image matches ours; a fuzz target (`decode_psd`) runs; `docs/editor.md` gains "PSD",
+  `docs/imaging.md` and `docs/reference.md` name `Format::Psd` (and the reference no longer names a `Format.PFM` that
+  does not exist).
+- Documents written as PSD files, from Rust (`Document::to_psd` / `save_psd`, `PsdOptions`, `PsdFile`, `PsdCompression`,
+  `PsdGrey`; the options' text form `{"compression": "rle" | "raw" | "zip", "grey": "rgb" | "auto" | "grey"}`), C
+  (`bk_img_doc_to_psd`, `bk_img_doc_save_psd`, options as text) and Python (`Document.to_psd`, `save_psd`, `PsdFile`).
+  The layers are written at the document's depth (16-bit layer info in `Lr16`), each channel run-length (a row too long
+  for its count raw), raw, or ZIP with prediction, with Unicode and MacRoman names, offsets, opacity (rounded to 1/255,
+  with a warning when that changes it), visibility, locks, all 19 blend modes, masks (disabled and reveal-outside kept),
+  clipping, isolated and pass-through groups (written isolated, with a warning, where one clipped or a clipping base has
+  a blend mode other than normal: it is drawn isolated then), and invert, levels, curves (with the `Crv ` section),
+  posterize, threshold and channel mixer adjustment layers where their values are on PSD's grid (notes where Photoshop's
+  formulas differ). Other adjustments are baked into pixels with what is below them, by OpenRaster's `Baker` given a PSD
+  mode (OpenRaster's files are byte for byte as before). The composite is the flattened document over white, as
+  Photoshop stores it; ICC, resolution, EXIF and XMP go into image resources, the rest of the metadata is left out with
+  a warning; `grey: "auto"` writes a greyscale file when that is exact. A document over 30 000 pixels a side is refused,
+  an empty document reads back empty. Tests: random documents PSD holds round-trip equal (the same bytes on 1 and 3
   threads, and written again), everything else bakes and flattens within one level, the composite decodes as the
   flattened document, greyscale, options, metadata, C and Python; psd-tools reads our files; a fuzz target
   (`psd_roundtrip`), and `decode_psd` writes what it reads. editor_lab saves `scene.psd`, reopens it, prints the
-  warnings and decodes its flattened image, in all three languages; `docs/editor.md` "PSD" covers writing.
-  Piece 1 is done.
-- **Image editor**, piece 2a1: commands and history. `imaging::doc::History` owns a document and changes it only
-  through `Command`s (adding, removing, moving and duplicating layers; a layer's settings as `LayerSettings`, its
-  offset, pixels, mask and step; pixels or mask values written into a rectangle; a layer replaced; the metadata
-  and the depth), with the document's own method names (`push`, `insert`, `remove`, `move_layer`, `duplicate`,
-  `edit`, `edit_pixels`, `edit_mask`, `set_meta`, `set_depth`) and `apply` / `apply_all`; `edit` turns what its
-  closure changed into those commands (only the tiles of a raster that changed are written). Commands go into
-  named steps (`begin` / `begin_merging` / `end` / `cancel`, nesting counted; a change outside a step is a step
-  named after it, one that changes nothing makes none), `undo` (ending an open step first) and `redo`, a new
-  change dropping what was left to redo. A step keeps only what its commands replaced (layer nodes cloned, their
-  tiles shared), a layer's pixels once per step (a stroke of many writes costs each tile once), and a merge key
-  continues the newest step (a slider); a cancelled step leaves the history as it was (what was left to redo
-  too). Undo and redo mark the canvas tiles they change. `HistoryLimits` (1 GiB
-  and 100 steps by default) drop the oldest steps first, counting each tile the document does not hold once
-  (`bytes`, `steps`, `oversize` for steps over the limit alone, which are dropped too). `Document::edit_mask`
-  (mask painting marking only its rectangle) is new. C: the document handle holds the history, off until
-  `bk_img_doc_history_on` (`BkImgHistoryLimits`), after which every `bk_img_doc_*` change is a command;
-  `bk_img_doc_history_off`, `_history_info` (`BkImgHistoryInfo`), `_history_step`, `_history_clear`,
-  `bk_img_doc_undo`, `_redo`, `bk_img_doc_step_begin` (with a merge key), `_step_end`, `_step_cancel`,
-  `bk_img_doc_layer_write_mask`. Python: `Document.history_on`, `history_off`, `clear_history`, `history`
-  (`HistoryInfo`, `HistoryStep`), `undo`, `redo`, `with doc.step(name, merge=None):` (cancelled by an exception),
-  `begin_step`, `end_step`, `cancel_step`, `Layer.write_mask`. Tests: random edit sequences of every command on
-  `doc_fix` documents undone all the way give the original document and redone the final one, with every changed
-  tile marked and a renderer matching the flattened document after each step; the counted bytes cover what the
-  history really holds and stay within the limit; steps, merging, cancelling, failures, C against Rust and Python.
-  `docs/editor.md` gains "History"; editor_lab edits a copy in five named steps, undoes two and redoes one, in all
-  three languages.
-- **Fixed** (found by 2a1's tests): a change to a clipped layer (clipping or unclipping it, hiding it, removing,
-  moving or adding one) did not mark its base's canvas tiles, though the base draws differently while layers are
-  clipped to it (a pass-through group as base is drawn isolated); a renderer could keep stale tiles there. The
-  base's extent is now marked too.
-- **Image editor**, piece 2a2: session scripts. `History::record` starts recording a `Script` of what follows
-  (dropping the steps kept so far: a script undoes only its own) and `take_script` gives it: every command in its
-  step (name and merge key), undos, redos and new limits, with the canvas and the history's limits. Writes to one
-  raster inside a step are joined into one write of the rectangle they painted; layers a command makes carry the
-  ids they were given; ids the document gave to layers the script does not make (a cancelled step's) are skipped
-  on playing (`skip_ids`). The text form is a `brightkiln_session` document (JSON or the binary form, through the
-  pipelines' field visitors, so every error has its line, column and key path): commands as one-key objects
-  (`insert`, `remove`, `move`, `duplicate`, `settings`, `offset`, `pixels`, `write_pixels`, `mask`, `write_mask`,
-  `adjustment`, `replace`, `meta`, `depth`), pixels as PNG files (every sample kept) inline in base64 or, with
-  `ScriptSaveOptions::files`, in `pixels/NNNN.png` beside the script; `Script::from_text`, `from_data`, `load`,
-  `to_text`, `to_data`, `save`, `canvas`, `limits`, `len`, `new_document`. `Script::play` (and `play_document`)
-  makes the steps in a history of the script's own limits, then gives the document and steps to the target (its
-  redo dropped; its history off: the document only); layers made are named by the ids the document gives them;
-  a canvas of another size or depth, an open step, a failing entry (named, with its position) or the cancel flag
-  (`PlayOptions`) change nothing. C: `bk_img_doc_record_start`, `bk_img_doc_recording`, `bk_img_doc_record_take`,
-  `BkImgScript` with `bk_img_script_from_text`, `_load`, `_to_text`, `_save`, `_play`, `_info`, `_new_document`,
-  `_free`, `_live_handles`. Python: `Document.start_recording`, `recording`, `take_script`, `with doc.record() as
-  rec:`, `imaging.Script` (`from_text`, `load`, `to_text`, `save`, `play`, `canvas`, `len`, `new_document`).
-  Tests: random sessions on random documents (every command, steps, strokes, merges, cancels, undos, redos)
-  recorded and played back give the same document and the same steps, through the text on 1 and 3 threads, the
-  binary form and pixel files; a C session writes the Rust script byte for byte; cut, flipped and hostile scripts
-  (pictures over the limits, groups nested too deep, unknown entries, ids 0) fail cleanly with their position; a
-  fuzz target (`session_script`). `docs/editor.md` gains "Session scripts"; editor_lab records its history part,
-  saves `session.json`, reads it back and plays it onto the document as it was, in all three languages.
-- **Image editor**, piece 2b: selections, and an in-house coverage rasterizer. `imaging::path` holds `Path`
-  (lines, quadratic and cubic curves, rectangles, ellipses, polygons; flattened to 1/64 pixel, ellipses through
-  points exactly on them, no trigonometry) and `coverage`: each pixel's area of the path, counted by winding
-  number and capped at 1 (exact for outlines that do not cross themselves), or by pixel centre (the nonzero rule);
-  2²⁰ points, coordinates up to 2²⁴ and 2³¹ rows of edges at most, beyond which it fails cleanly. A `Document`
-  now holds a selection (`selection`, `selection_stamp`): a canvas-sized grey mask at its depth, or none, changed
-  through `Document::select` / `History::select` and `Command::Select` with a `SelectOp` and a `Combine`
-  (replace, add as the larger value, subtract as old times one minus new, intersect as the smaller): rectangles,
-  ellipses, polygons and the lasso (antialiased or not), the magic wand (`Wand`: tolerance in 8-bit units,
-  contiguous by sides or corners, or global; `Sample::Merged` or a pixel layer), colour ranges (`ColorRange`:
-  tolerance and a linear softness), a layer's alpha or mask (`LayerSource`), a mask given, all, none, invert,
-  grow and shrink by a disc inside the canvas (exact distances for hard selections), feather (a Gaussian of
-  `r / 2`), border; and `Command::SelectionToMask` / `SelectionToAlpha` (refused on locked layers). Each change
-  is a step named after it that marks no canvas tiles; depth changes convert the selection; documents compare
-  equal with it; `.bkimage` files keep it in an optional `SELN` chunk (only when there is one, so other files
-  are as before); session scripts record `select` (its op as text: `{"ellipse": {...}}`, `"invert"`, `{"grow":
-  4}`, ...), `selection_to_mask` and `selection_to_alpha`, played by the tools again. `History::set_threads` sets
-  the tools' threads (results never depend on it; playing a script uses the target's). C: `bk_img_doc_selection`,
-  `_selection_stamp`, `bk_img_doc_set_selection`, `bk_img_doc_select_rect`, `_ellipse`, `_polygon`, `_lasso`,
-  `_wand`, `_color_range` (settings as JSON text), `_from_layer`, `_all`, `_none`, `_invert`, `_grow`, `_shrink`,
-  `_feather`, `_border`, `bk_img_doc_selection_to_mask`, `_to_alpha`, `bk_img_doc_set_threads`, with
-  `BK_IMG_SELECT_*`. Python: `Document.selection`, `selection_stamp`, `set_selection`, `select_rect`,
-  `select_ellipse`, `select_polygon`, `select_lasso`, `select_wand`, `select_color_range`, `select_from_layer`,
-  `select_all`, `deselect`, `invert_selection`, `grow_selection`, `shrink_selection`, `feather_selection`,
-  `border_selection`, `selection_to_mask`, `selection_to_alpha`, `set_threads`. Tests: the rasterizer against
-  exact areas (rectangles, simple polygons cut to each pixel, ellipses, curves) and random shapes against a
-  128 x 128 supersampled reference (within 1/32 a pixel, 1/1000 on average), pixel centres exactly; every op
-  against a whole-canvas reference of its rule on random `doc_fix` documents at both depths; `doc_fix::command`
-  makes selection commands too, so the random undo/redo, marks and script tests cover them; scripts played on 1
-  and 3 threads; files; hostile values; C and Python against Rust; fuzz targets `path_coverage` and
-  `session_script` (with the new commands). `docs/editor.md` gains "Selections"; editor_lab makes a selection
-  in six steps, masks the warming layer with it and plays the session back, in all three languages.
-- **Image editor**, piece 2c1: the brush engine. `Command::Stroke` (`History::stroke`) paints a `Stroke` on a
-  pixel layer or a layer's mask, inside the selection, refusing locked layers: the brush (`StrokeTool::Paint`: a
-  straight RGBA colour and any blend mode; luma on masks), the eraser (destination-out; 0 on masks) and the clone
-  stamp (a pixel layer or the merged image as it was before the stroke, at a whole-pixel offset; a mask reads
-  itself). A `Brush` has a size (0 to 4096), hardness, opacity, flow, spacing (0.01 to 10 of the diameter, at
-  least 1/4 pixel), a round or image `Tip` (bilinear, from halved copies so it is never shrunk more than twice)
-  and pen pressure on size and opacity (`size_pressure`, `opacity_pressure`, off by default). Dabs add up in a
-  float coverage, `m = max(m, min(c, m + flow·v·(1 − m)))`, sparse by canvas tile and filled on the history's
-  threads; the layer as it was is then composited once per touched tile under the coverage times the selection,
-  so only those tiles are composited and marked. Painting outside a raster grows it by whole tiles of its own
-  grid (its tiles stay shared; masks grow with their outside value; the eraser does not grow pixels). Live
-  strokes (`stroke_begin`, `stroke_add`, `stroke_end`, `stroke_cancel`, `stroke_active`) paint as points come and
-  end as one step equal to one call; every other change fails meanwhile. `Document::pick` reads a pixel or an
-  alpha-weighted square mean from a pixel layer or the merged image. Hostile values fail cleanly (2²⁰ points,
-  2²⁴ dabs, 2³⁴ pixels of dabs, NaN and infinite values, buffers allocated fallibly). Scripts record `stroke`
-  (the tool's values and points, an image tip as a picture), painted again when played; `History::record_hashed`
-  gives each step a 64-bit FNV-1a hash of the document's tiles after it, checked by `Script::play` (a differing
-  step is an error naming it; `Script::has_hashes`, `without_hashes`). C: `bk_img_doc_stroke`, `_stroke_begin`,
-  `_stroke_add`, `_stroke_end`, `_stroke_cancel`, `_stroke_active`, `bk_img_doc_pick` (settings as JSON text,
-  points as float triples), `bk_img_doc_record_start_hashed`, `bk_img_script_has_hashes`, `_drop_hashes`.
-  Python: `Document.stroke`, `erase`, `clone_stamp`, `with doc.live_stroke(...) as s:` (`imaging.LiveStroke`),
-  `stroke_active`, `pick`, `start_recording(hashes=True)` / `record(hashes=True)`, `Script.has_hashes`,
-  `drop_hashes`. Tests: strokes (every tool, pixels and masks, image tips, pressure, both depths, with and
-  without a selection) against a whole-canvas reference of the documented rule on `doc_fix` documents; live
-  strokes split at random equal one call, with every changed tile marked and a renderer kept right meanwhile;
-  `doc_fix::command` makes strokes, so the random undo/redo, marks, script and fuzz sessions cover them (the
-  `session_script` target also paints live strokes and records with hashes); scripts
-  with strokes played on 1, 2 and 5 threads; the hash check catching a changed stroke; hostile values; C and
-  Python against Rust. `docs/editor.md` gains "Painting"; editor_lab paints inside a selection (a pressure
-  stroke, a live eraser, a clone, a mask, a picked colour with an image tip) and plays the hashed session back,
+  warnings and decodes its flattened image, in all three languages; `docs/editor.md` "PSD" covers writing. Piece 1 is
+  done.
+
+### History and session scripts
+
+- Commands and history. `imaging::doc::History` owns a document and changes it only through `Command`s (adding,
+  removing, moving and duplicating layers; a layer's settings as `LayerSettings`, its offset, pixels, mask and step;
+  pixels or mask values written into a rectangle; a layer replaced; the metadata and the depth), with the document's own
+  method names (`push`, `insert`, `remove`, `move_layer`, `duplicate`, `edit`, `edit_pixels`, `edit_mask`, `set_meta`,
+  `set_depth`) and `apply` / `apply_all`; `edit` turns what its closure changed into those commands (only the tiles of a
+  raster that changed are written). Commands go into named steps (`begin` / `begin_merging` / `end` / `cancel`, nesting
+  counted; a change outside a step is a step named after it, one that changes nothing makes none), `undo` (ending an
+  open step first) and `redo`, a new change dropping what was left to redo. A step keeps only what its commands replaced
+  (layer nodes cloned, their tiles shared), a layer's pixels once per step (a stroke of many writes costs each tile
+  once), and a merge key continues the newest step (a slider); a cancelled step leaves the history as it was (what was
+  left to redo too). Undo and redo mark the canvas tiles they change. `HistoryLimits` (1 GiB and 100 steps by default)
+  drop the oldest steps first, counting each tile the document does not hold once (`bytes`, `steps`, `oversize` for
+  steps over the limit alone, which are dropped too). `Document::edit_mask` (mask painting marking only its rectangle)
+  is new. C: the document handle holds the history, off until `bk_img_doc_history_on` (`BkImgHistoryLimits`), after
+  which every `bk_img_doc_*` change is a command; `bk_img_doc_history_off`, `_history_info` (`BkImgHistoryInfo`),
+  `_history_step`, `_history_clear`, `bk_img_doc_undo`, `_redo`, `bk_img_doc_step_begin` (with a merge key),
+  `_step_end`, `_step_cancel`, `bk_img_doc_layer_write_mask`. Python: `Document.history_on`, `history_off`,
+  `clear_history`, `history` (`HistoryInfo`, `HistoryStep`), `undo`, `redo`, `with doc.step(name, merge=None):`
+  (cancelled by an exception), `begin_step`, `end_step`, `cancel_step`, `Layer.write_mask`. Tests: random edit sequences
+  of every command on `doc_fix` documents undone all the way give the original document and redone the final one, with
+  every changed tile marked and a renderer matching the flattened document after each step; the counted bytes cover what
+  the history really holds and stay within the limit; steps, merging, cancelling, failures, C against Rust and Python.
+  `docs/editor.md` gains "History"; editor_lab edits a copy in five named steps, undoes two and redoes one, in all three
+  languages.
+- Fixed: a change to a clipped layer (clipping or unclipping it, hiding it, removing, moving or adding one) did not mark
+  its base's canvas tiles, though the base draws differently while layers are clipped to it (a pass-through group as
+  base is drawn isolated); a renderer could keep stale tiles there. The base's extent is now marked too.
+- Session scripts. `History::record` starts recording a `Script` of what follows (dropping the steps kept so far: a
+  script undoes only its own) and `take_script` gives it: every command in its step (name and merge key), undos, redos
+  and new limits, with the canvas and the history's limits. Writes to one raster inside a step are joined into one write
+  of the rectangle they painted; layers a command makes carry the ids they were given; ids the document gave to layers
+  the script does not make (a cancelled step's) are skipped on playing (`skip_ids`). The text form is a
+  `brightkiln_session` document (JSON or the binary form, through the pipelines' field visitors, so every error has its
+  line, column and key path): commands as one-key objects (`insert`, `remove`, `move`, `duplicate`, `settings`,
+  `offset`, `pixels`, `write_pixels`, `mask`, `write_mask`, `adjustment`, `replace`, `meta`, `depth`), pixels as PNG
+  files (every sample kept) inline in base64 or, with `ScriptSaveOptions::files`, in `pixels/NNNN.png` beside the
+  script; `Script::from_text`, `from_data`, `load`, `to_text`, `to_data`, `save`, `canvas`, `limits`, `len`,
+  `new_document`. `Script::play` (and `play_document`) makes the steps in a history of the script's own limits, then
+  gives the document and steps to the target (its redo dropped; its history off: the document only); layers made are
+  named by the ids the document gives them; a canvas of another size or depth, an open step, a failing entry (named,
+  with its position) or the cancel flag (`PlayOptions`) change nothing. C: `bk_img_doc_record_start`,
+  `bk_img_doc_recording`, `bk_img_doc_record_take`, `BkImgScript` with `bk_img_script_from_text`, `_load`, `_to_text`,
+  `_save`, `_play`, `_info`, `_new_document`, `_free`, `_live_handles`. Python: `Document.start_recording`, `recording`,
+  `take_script`, `with doc.record() as rec:`, `imaging.Script` (`from_text`, `load`, `to_text`, `save`, `play`,
+  `canvas`, `len`, `new_document`). Tests: random sessions on random documents (every command, steps, strokes, merges,
+  cancels, undos, redos) recorded and played back give the same document and the same steps, through the text on 1 and 3
+  threads, the binary form and pixel files; a C session writes the Rust script byte for byte; cut, flipped and hostile
+  scripts (pictures over the limits, groups nested too deep, unknown entries, ids 0) fail cleanly with their position; a
+  fuzz target (`session_script`). `docs/editor.md` gains "Session scripts"; editor_lab records its history part, saves
+  `session.json`, reads it back and plays it onto the document as it was, in all three languages.
+
+### Selections and painting
+
+- Selections, and an in-house coverage rasterizer. `imaging::path` holds `Path` (lines, quadratic and cubic curves,
+  rectangles, ellipses, polygons; flattened to 1/64 pixel, ellipses through points exactly on them, no trigonometry) and
+  `coverage`: each pixel's area of the path, counted by winding number and capped at 1 (exact for outlines that do not
+  cross themselves), or by pixel centre (the nonzero rule); 2²⁰ points, coordinates up to 2²⁴ and 2³¹ rows of edges at
+  most, beyond which it fails cleanly. A `Document` now holds a selection (`selection`, `selection_stamp`): a
+  canvas-sized grey mask at its depth, or none, changed through `Document::select` / `History::select` and
+  `Command::Select` with a `SelectOp` and a `Combine` (replace, add as the larger value, subtract as old times one minus
+  new, intersect as the smaller): rectangles, ellipses, polygons and the lasso (antialiased or not), the magic wand
+  (`Wand`: tolerance in 8-bit units, contiguous by sides or corners, or global; `Sample::Merged` or a pixel layer),
+  colour ranges (`ColorRange`: tolerance and a linear softness), a layer's alpha or mask (`LayerSource`), a mask given,
+  all, none, invert, grow and shrink by a disc inside the canvas (exact distances for hard selections), feather (a
+  Gaussian of `r / 2`), border; and `Command::SelectionToMask` / `SelectionToAlpha` (refused on locked layers). Each
+  change is a step named after it that marks no canvas tiles; depth changes convert the selection; documents compare
+  equal with it; `.bkimage` files keep it in an optional `SELN` chunk (only when there is one, so other files are as
+  before); session scripts record `select` (its op as text: `{"ellipse": {...}}`, `"invert"`, `{"grow": 4}`, ...),
+  `selection_to_mask` and `selection_to_alpha`, played by the tools again. `History::set_threads` sets the tools'
+  threads (results never depend on it; playing a script uses the target's). C: `bk_img_doc_selection`,
+  `_selection_stamp`, `bk_img_doc_set_selection`, `bk_img_doc_select_rect`, `_ellipse`, `_polygon`, `_lasso`, `_wand`,
+  `_color_range` (settings as JSON text), `_from_layer`, `_all`, `_none`, `_invert`, `_grow`, `_shrink`, `_feather`,
+  `_border`, `bk_img_doc_selection_to_mask`, `_to_alpha`, `bk_img_doc_set_threads`, with `BK_IMG_SELECT_*`. Python:
+  `Document.selection`, `selection_stamp`, `set_selection`, `select_rect`, `select_ellipse`, `select_polygon`,
+  `select_lasso`, `select_wand`, `select_color_range`, `select_from_layer`, `select_all`, `deselect`,
+  `invert_selection`, `grow_selection`, `shrink_selection`, `feather_selection`, `border_selection`,
+  `selection_to_mask`, `selection_to_alpha`, `set_threads`. Tests: the rasterizer against exact areas (rectangles,
+  simple polygons cut to each pixel, ellipses, curves) and random shapes against a 128 x 128 supersampled reference
+  (within 1/32 a pixel, 1/1000 on average), pixel centres exactly; every op against a whole-canvas reference of its rule
+  on random `doc_fix` documents at both depths; `doc_fix::command` makes selection commands too, so the random
+  undo/redo, marks and script tests cover them; scripts played on 1 and 3 threads; files; hostile values; C and Python
+  against Rust; fuzz targets `path_coverage` and `session_script` (with the new commands). `docs/editor.md` gains
+  "Selections"; editor_lab makes a selection in six steps, masks the warming layer with it and plays the session back,
   in all three languages.
-- **Fixed** (found by 2c1's demo): a session script holding a raster of no pixels (an empty pixel layer, say)
-  could not be written, as PNG needs at least one pixel; such a raster is now written `{"empty": [width,
-  height]}` (and read back).
-- **Image editor**, piece 2c2: bucket fills, gradients and shapes. `Command::Fill` (`Fill`: from a pixel, matched
-  as the magic wand matches, by a tolerance in 8-bit units, contiguous by sides or corners or anywhere, in the
-  layer itself (its pixels or mask), the merged image or another pixel layer), `Command::Gradient` (`Gradient`:
-  linear or radial, 1 to 256 stops mixed premultiplied, `Spread` pad, repeat or reflect) and `Command::Shape`
-  (`Shape`: a rectangle, an ellipse, a polygon or a line, filled then stroked, antialiased or not), each a step
-  (`fill`, `gradient`, `rectangle`, `ellipse`, `polygon`, `line`), inside the selection on pixel layers and masks,
-  composited once per touched tile with an opacity and a blend mode (luma on masks), rasters grown by whole tiles,
-  locked layers refused. `imaging::path` gains stroking: `Path::stroked` with a `LineStyle` (width 0 to 4096;
-  `Join::Miter(limit)`, `Round`, `Bevel` on the outer side of corners, the inner side through the corner;
-  `Cap::Butt`, `Round`, `Square`; arcs through points on them within 1/64 pixel; every outline wound the same
-  way, so overlapping parts add up; outlines overlapping themselves by the capped-sum rule). The painting tools share a `Painter` (target, growth, compositing) with the brush
-  engine, and the wand's region search with the fill (selections unchanged). Scripts record `fill`, `gradient`
-  and `shape` by their values, painted again when played. C: `bk_img_doc_fill`, `bk_img_doc_gradient`,
-  `bk_img_doc_shape` (settings as JSON text). Python: `Document.fill`, `gradient`, `draw_rect`, `draw_ellipse`,
-  `draw_polygon`, `draw_line`. Tests: each tool against a whole-canvas reference of its rule on `doc_fix`
-  documents (both depths, with and without a selection, pixel layers and masks); stroke outlines against exact
-  areas (mitered rectangles, rotated lines with every cap) and a supersampled distance reference (round joins and
-  caps); `doc_fix::command` makes the three, so the random undo/redo, marks, script and fuzz sessions cover them;
-  scripts with hashes on 1 and 3 threads; hostile values (degenerate polygons, NaN and huge coordinates, 2²⁰ + 1
-  points, 257 stops, bad styles); C and Python against Rust; a fuzz target (`stroke_outline`). `docs/editor.md`
-  gains "Fills, gradients and shapes"; editor_lab adds a fill, a gradient and four shapes to its painting, in all
-  three languages.
-- **Image editor**, piece 2d1: the document's geometry. `Document::crop` (a rectangle, which may reach outside the
-  canvas), `crop_to_selection` (`selection_bounds`: every pixel selected above 0), `canvas_size` (an `Anchor`, a
-  middle rounded down), `image_size` and `rotate` (any angle about the centre, the canvas growing to its fitted
-  bounds; multiples of 90° exact) resample every layer and mask through `resample::transform` into its fitted
-  bounds (`Resampling`: Lanczos 3 by default, stored values, no dither; transparent edges, masks' outside value;
-  the selection bilinear), and `orient` turns and mirrors the whole document by any EXIF `Orientation`, exactly
-  (whole pixels). Every layer, mask and the selection change with the canvas; adjustments and the metadata stay.
-  Crops and canvas sizes keep what falls outside the new canvas unless asked to `delete` it. Each is a step
-  (`crop`, `canvas size`, `image size`, `rotate canvas 90` / `180` / `270`, `flip canvas horizontal` /
-  `vertical`, `transpose canvas`, `transverse canvas`, `rotate canvas`); orientations, quarter turns and crops or
-  canvas sizes that drop nothing keep no pixels (undone by moving or turning back), the others the old layers
-  (tiles shared); a new canvas size marks every tile. Scripts record `crop`, `canvas_size`, `image_size`, `orient`
-  and `rotate` by their values. C: `bk_img_doc_selection_bounds`, `bk_img_doc_crop`, `_crop_to_selection`,
-  `bk_img_doc_canvas_size`, `bk_img_doc_image_size`, `bk_img_doc_orient` (EXIF 1 to 8), `bk_img_doc_rotate`
-  (settings as JSON text). Python: `Document.selection_bounds`, `crop`, `crop_to_selection`, `canvas_size`,
-  `image_size`, `orient`, `rotate`, `flip_horizontal`, `flip_vertical`. Tests: each operation against a
-  whole-canvas reference of its rule (rasters placed by maps built from turns, mirrors and moves, and resampled
-  through `transform`) on `doc_fix` documents of both depths with and without a selection, orientations also
-  against the turned flattening and their inverses; `doc_fix::command` makes them, so the random undo/redo
-  (every changed tile marked), script and fuzz sessions cover them; hashed scripts on 1 and 3 threads; hostile
-  values (empty and huge sizes, NaN and infinite angles, offsets past `i32`); C and Python against Rust.
-  `docs/editor.md` gains "Geometry"; editor_lab crops, grows, turns, mirrors, rotates and resamples a document and
-  plays the hashed session back, in all three languages.
-- **Fixed** (found by 2d1's sessions): `History::edit_pixels` and `edit_mask` kept a step when their closure
-  changed no pixel (an empty raster written outside, say), which a script of the session, recording only what
-  changed, then lacked; such an edit now makes no step, as every other change of nothing.
-- **Image editor**, piece 2d2: layer transforms and perspective. `resample::Projective` (nine numbers, `x' = (a·x
-  + b·y + c) / w`, mapped where `w > 0`; `From<Affine>`, `quad` (a rectangle onto four corners, affine exactly for
-  a parallelogram; folds refused), `then`, `inverse`, `apply`, `to_affine`, `bounds`) and `resample::project`:
-  `transform` exactly for affine maps, else each output centre mapped back, the edge colour behind the horizon,
-  and `transform`'s 2D sampler with the footprint from the forward map's Jacobian there (stretched at most 128
-  times; a window missing the image, in the source or mapped around the pixel, gives the edge colour); a repeating
-  edge with a frame reaching behind the horizon, and an image corner behind it, refused. The `project` batch step
-  (`matrix` or `quad`) reaches it from C and Python; a pipeline or batch holding it is written as version 2 (others
-  stay version 1, so older readers read them), and versions past 2 are refused as made by a newer brightkiln.
-  Documents: `Document::translate` (`"move"`, whole pixels), `transform` (`"free transform"`, every raster into
-  its fitted bounds through `project`; a whole-pixel move is a move), `orient_layer` (`"flip layer horizontal"`,
-  `"rotate layer 90"`, ...: exact, about `content_bounds`, the box of what shows, the turned box's corner rounded
-  down) with `Parts` (`Both` by default, `Content`, `Mask`): groups move every layer and their own mask,
-  adjustments only their mask; locked layers (or groups holding one) and missing parts refused. The selection's
-  contents: `move_selected` and `transform_selected` lift `α·s`, leave `α·(1 − s)` (a mask's vacated part its
-  outside value), map the lifted part and composite it over the rest, grown by whole tiles when it reaches outside,
-  the selection mapped with it (a hard selection moved by whole pixels moves bytes); `SelectOp::Translate` and
+- The brush engine. `Command::Stroke` (`History::stroke`) paints a `Stroke` on a pixel layer or a layer's mask, inside
+  the selection, refusing locked layers: the brush (`StrokeTool::Paint`: a straight RGBA colour and any blend mode; luma
+  on masks), the eraser (destination-out; 0 on masks) and the clone stamp (a pixel layer or the merged image as it was
+  before the stroke, at a whole-pixel offset; a mask reads itself). A `Brush` has a size (0 to 4096), hardness, opacity,
+  flow, spacing (0.01 to 10 of the diameter, at least 1/4 pixel), a round or image `Tip` (bilinear, from halved copies
+  so it is never shrunk more than twice) and pen pressure on size and opacity (`size_pressure`, `opacity_pressure`, off
+  by default). Dabs add up in a float coverage, `m = max(m, min(c, m + flow·v·(1 − m)))`, sparse by canvas tile and
+  filled on the history's threads; the layer as it was is then composited once per touched tile under the coverage times
+  the selection, so only those tiles are composited and marked. Painting outside a raster grows it by whole tiles of its
+  own grid (its tiles stay shared; masks grow with their outside value; the eraser does not grow pixels). Live strokes
+  (`stroke_begin`, `stroke_add`, `stroke_end`, `stroke_cancel`, `stroke_active`) paint as points come and end as one
+  step equal to one call; every other change fails meanwhile. `Document::pick` reads a pixel or an alpha-weighted square
+  mean from a pixel layer or the merged image. Hostile values fail cleanly (2²⁰ points, 2²⁴ dabs, 2³⁴ pixels of dabs,
+  NaN and infinite values, buffers allocated fallibly). Scripts record `stroke` (the tool's values and points, an image
+  tip as a picture), painted again when played; `History::record_hashed` gives each step a 64-bit FNV-1a hash of the
+  document's tiles after it, checked by `Script::play` (a differing step is an error naming it; `Script::has_hashes`,
+  `without_hashes`). C: `bk_img_doc_stroke`, `_stroke_begin`, `_stroke_add`, `_stroke_end`, `_stroke_cancel`,
+  `_stroke_active`, `bk_img_doc_pick` (settings as JSON text, points as float triples),
+  `bk_img_doc_record_start_hashed`, `bk_img_script_has_hashes`, `_drop_hashes`. Python: `Document.stroke`, `erase`,
+  `clone_stamp`, `with doc.live_stroke(...) as s:` (`imaging.LiveStroke`), `stroke_active`, `pick`,
+  `start_recording(hashes=True)` / `record(hashes=True)`, `Script.has_hashes`, `drop_hashes`. Tests: strokes (every
+  tool, pixels and masks, image tips, pressure, both depths, with and without a selection) against a whole-canvas
+  reference of the documented rule on `doc_fix` documents; live strokes split at random equal one call, with every
+  changed tile marked and a renderer kept right meanwhile; `doc_fix::command` makes strokes, so the random undo/redo,
+  marks, script and fuzz sessions cover them (the `session_script` target also paints live strokes and records with
+  hashes); scripts with strokes played on 1, 2 and 5 threads; the hash check catching a changed stroke; hostile values;
+  C and Python against Rust. `docs/editor.md` gains "Painting"; editor_lab paints inside a selection (a pressure stroke,
+  a live eraser, a clone, a mask, a picked colour with an image tip) and plays the hashed session back, in all three
+  languages.
+- Fixed: a session script holding a raster of no pixels (an empty pixel layer, say) could not be written, as PNG needs
+  at least one pixel; such a raster is now written `{"empty": [width, height]}` (and read back).
+- Bucket fills, gradients and shapes. `Command::Fill` (`Fill`: from a pixel, matched as the magic wand matches, by a
+  tolerance in 8-bit units, contiguous by sides or corners or anywhere, in the layer itself (its pixels or mask), the
+  merged image or another pixel layer), `Command::Gradient` (`Gradient`: linear or radial, 1 to 256 stops mixed
+  premultiplied, `Spread` pad, repeat or reflect) and `Command::Shape` (`Shape`: a rectangle, an ellipse, a polygon or a
+  line, filled then stroked, antialiased or not), each a step (`fill`, `gradient`, `rectangle`, `ellipse`, `polygon`,
+  `line`), inside the selection on pixel layers and masks, composited once per touched tile with an opacity and a blend
+  mode (luma on masks), rasters grown by whole tiles, locked layers refused. `imaging::path` gains stroking:
+  `Path::stroked` with a `LineStyle` (width 0 to 4096; `Join::Miter(limit)`, `Round`, `Bevel` on the outer side of
+  corners, the inner side through the corner; `Cap::Butt`, `Round`, `Square`; arcs through points on them within 1/64
+  pixel; every outline wound the same way, so overlapping parts add up; outlines overlapping themselves by the
+  capped-sum rule). The painting tools share a `Painter` (target, growth, compositing) with the brush engine, and the
+  wand's region search with the fill (selections unchanged). Scripts record `fill`, `gradient` and `shape` by their
+  values, painted again when played. C: `bk_img_doc_fill`, `bk_img_doc_gradient`, `bk_img_doc_shape` (settings as JSON
+  text). Python: `Document.fill`, `gradient`, `draw_rect`, `draw_ellipse`, `draw_polygon`, `draw_line`. Tests: each tool
+  against a whole-canvas reference of its rule on `doc_fix` documents (both depths, with and without a selection, pixel
+  layers and masks); stroke outlines against exact areas (mitered rectangles, rotated lines with every cap) and a
+  supersampled distance reference (round joins and caps); `doc_fix::command` makes the three, so the random undo/redo,
+  marks, script and fuzz sessions cover them; scripts with hashes on 1 and 3 threads; hostile values (degenerate
+  polygons, NaN and huge coordinates, 2²⁰ + 1 points, 257 stops, bad styles); C and Python against Rust; a fuzz target
+  (`stroke_outline`). `docs/editor.md` gains "Fills, gradients and shapes"; editor_lab adds a fill, a gradient and four
+  shapes to its painting, in all three languages.
+
+### Geometry and text layers
+
+- The document's geometry. `Document::crop` (a rectangle, which may reach outside the canvas), `crop_to_selection`
+  (`selection_bounds`: every pixel selected above 0), `canvas_size` (an `Anchor`, a middle rounded down), `image_size`
+  and `rotate` (any angle about the centre, the canvas growing to its fitted bounds; multiples of 90° exact) resample
+  every layer and mask through `resample::transform` into its fitted bounds (`Resampling`: Lanczos 3 by default, stored
+  values, no dither; transparent edges, masks' outside value; the selection bilinear), and `orient` turns and mirrors
+  the whole document by any EXIF `Orientation`, exactly (whole pixels). Every layer, mask and the selection change with
+  the canvas; adjustments and the metadata stay. Crops and canvas sizes keep what falls outside the new canvas unless
+  asked to `delete` it. Each is a step (`crop`, `canvas size`, `image size`, `rotate canvas 90` / `180` / `270`, `flip
+  canvas horizontal` / `vertical`, `transpose canvas`, `transverse canvas`, `rotate canvas`); orientations, quarter
+  turns and crops or canvas sizes that drop nothing keep no pixels (undone by moving or turning back), the others the
+  old layers (tiles shared); a new canvas size marks every tile. Scripts record `crop`, `canvas_size`, `image_size`,
+  `orient` and `rotate` by their values. C: `bk_img_doc_selection_bounds`, `bk_img_doc_crop`, `_crop_to_selection`,
+  `bk_img_doc_canvas_size`, `bk_img_doc_image_size`, `bk_img_doc_orient` (EXIF 1 to 8), `bk_img_doc_rotate` (settings as
+  JSON text). Python: `Document.selection_bounds`, `crop`, `crop_to_selection`, `canvas_size`, `image_size`, `orient`,
+  `rotate`, `flip_horizontal`, `flip_vertical`. Tests: each operation against a whole-canvas reference of its rule
+  (rasters placed by maps built from turns, mirrors and moves, and resampled through `transform`) on `doc_fix` documents
+  of both depths with and without a selection, orientations also against the turned flattening and their inverses;
+  `doc_fix::command` makes them, so the random undo/redo (every changed tile marked), script and fuzz sessions cover
+  them; hashed scripts on 1 and 3 threads; hostile values (empty and huge sizes, NaN and infinite angles, offsets past
+  `i32`); C and Python against Rust. `docs/editor.md` gains "Geometry"; editor_lab crops, grows, turns, mirrors, rotates
+  and resamples a document and plays the hashed session back, in all three languages.
+- Fixed: `History::edit_pixels` and `edit_mask` kept a step when their closure changed no pixel (an empty raster written
+  outside, say), which a script of the session, recording only what changed, then lacked; such an edit now makes no
+  step, as every other change of nothing.
+- Layer transforms and perspective. `resample::Projective` (nine numbers, `x' = (a·x + b·y + c) / w`, mapped where `w >
+  0`; `From<Affine>`, `quad` (a rectangle onto four corners, affine exactly for a parallelogram; folds refused), `then`,
+  `inverse`, `apply`, `to_affine`, `bounds`) and `resample::project`: `transform` exactly for affine maps, else each
+  output centre mapped back, the edge colour behind the horizon, and `transform`'s 2D sampler with the footprint from
+  the forward map's Jacobian there (stretched at most 128 times; a window missing the image, in the source or mapped
+  around the pixel, gives the edge colour); a repeating edge with a frame reaching behind the horizon, and an image
+  corner behind it, refused. The `project` batch step (`matrix` or `quad`) reaches it from C and Python; a pipeline or
+  batch holding it is written as version 2 (others stay version 1, so older readers read them), and versions past 2 are
+  refused as made by a newer brightkiln. Documents: `Document::translate` (`"move"`, whole pixels), `transform` (`"free
+  transform"`, every raster into its fitted bounds through `project`; a whole-pixel move is a move), `orient_layer`
+  (`"flip layer horizontal"`, `"rotate layer 90"`, ...: exact, about `content_bounds`, the box of what shows, the turned
+  box's corner rounded down) with `Parts` (`Both` by default, `Content`, `Mask`): groups move every layer and their own
+  mask, adjustments only their mask; locked layers (or groups holding one) and missing parts refused. The selection's
+  contents: `move_selected` and `transform_selected` lift `α·s`, leave `α·(1 − s)` (a mask's vacated part its outside
+  value), map the lifted part and composite it over the rest, grown by whole tiles when it reaches outside, the
+  selection mapped with it (a hard selection moved by whole pixels moves bytes); `SelectOp::Translate` and
   `SelectOp::Transform` move and map the selection itself. Moves and turns keep their values in the history, free
-  transforms the old layer, the contents the tiles they changed and the old selection; scripts record
-  `translate`, `transform`, `orient_layer`, `move_selected`, `transform_selected` and the two selection ops by
-  their values. C: `bk_img_projective_from_affine`, `_quad`, `_then`, `_inverse`, `_apply`,
-  `bk_img_doc_content_bounds`, `bk_img_doc_translate`, `_transform`, `_orient_layer`, `_move_selected`,
-  `_transform_selected`, `bk_img_doc_select_translate`, `_select_transform` (settings as JSON text). Python:
-  `imaging.Projective`, `Raster.project`, `Document.content_bounds`, `translate_layer`, `transform_layer`,
-  `orient_layer`, `flip_layer_horizontal`, `flip_layer_vertical`, `move_selected`, `transform_selected`,
-  `move_selection`, `transform_selection`. Tests: every operation against a whole-canvas reference of its rule on
-  `doc_fix` documents (both depths, every kind of layer, masks, soft, hard and no selection); `project` against a
-  per-pixel numpy reference of its definition (project.json, nearest exact) and equal to `transform` for affine
-  maps, on any thread count; `doc_fix::command` makes the new commands (the older random sessions run new
-  sequences, still passing; `imaging_doc_select`'s reference learned the two new ops, and a script test no longer
-  takes a cut of only the closing newline for a damaged script); random sessions undone and redone with every
-  changed tile marked and played as hashed scripts on 1 and 3 threads; hostile maps, offsets and sizes; C and
-  Python against Rust; fuzz `projective_transform`, and `session_script` with the new commands. The batch text
-  tests count one more step (45 names). `docs/editor.md`'s "Geometry" gains "Layer transforms"; editor_lab
-  moves, turns, flips, tilts and puts layers in perspective, moves and squeezes the selection's contents and the
-  selection, and plays the hashed session back, in all three languages.
-- **Image editor**, piece 2d3a: text layers in Rust (C, Python and the demo come with 2d3b). `Content::Text`
-  holds a `TextLayer` (`Layer::text`): `text` (lines break at `\n` only, no other control character), `font`
-  (`TextFont::builtin()`, brightkiln's own bk_sans, or `TextFont::from_bytes` of a TrueType / OpenType face, up to
-  64 MiB, its bytes shared), `size` (0.5 to 4096 pixels per em), `color`, `line_spacing` (0 to 16), `align`
-  (`TextAlign::Left`, `Centre`, `Right` about the origin, the top of the first line), `placement` (an `Affine`,
-  text space to canvas) and `antialias`; `layout()` gives lines, widths, baselines and carets. The document draws a
-  text layer whenever its settings or depth change: unhinted outlines from swash in font units, advances only (no
-  kerning or shaping: 0.35), placed in f64 by the documented rule, each glyph a `Path` filled by the in-house
-  rasterizer tile by tile (the glyphs whose bounds reach each tile, `path::rows_of`), the colour's alpha times the
-  coverage, rounded; a layer then draws, clips, masks and blends as a pixel layer of those pixels (`drawn()`).
-  Damaged fonts are contained (a glyph swash cannot give draws nothing). Moves, flips, turns, affine free
-  transforms and every canvas geometry operation compose into the placement and draw it again; a perspective,
-  painting, fills, gradients, shapes, writing pixels, the selection to alpha and lifting the selection's contents
-  refuse a text layer; masks, selections from its alpha, the clone stamp, picking and fills read its pixels.
-  `Document::set_text` / `History::set_text` (`Command::SetText`, `"edit text"`, also from `History::edit`),
-  `rasterize` (`Command::Rasterize`, `"rasterize"`: a pixel layer of the same pixels); adding one is `"add text"`.
-  The history keeps the old settings and drawing, counts each font's bytes once, and a step that mapped text puts
-  its placement back exactly on undo (`Rec::Texts`). `.bkimage` is written as version 2 only when a text layer is
-  there (text records in the manifest, each font once as a `BLOB`, pixels drawn again on reading); without one it
-  is version 1, byte for byte as before. OpenRaster and PSD get the drawn pixels with a warning; layer export the
-  pixels. Scripts: a `text` layer kind (font `"bk_sans"`, `{"ttf": base64}` or `{"file": path}`, written to
-  `fonts/NNNN.ttf` with `files`), `set_text` and `rasterize`. C reports `BK_IMG_LAYER_TEXT` in a layer's info.
-  Tests: the drawing against a slow reference of the rule (outlines read with swash, flattened as `Path` does,
-  each contour clipped to each pixel, both fonts, both depths, every alignment, moves, turns, mirrors, scales and
-  skews, with and without antialiasing); text layers drawn as pixel layers of their drawing on `doc_fix` documents
-  (which now make text layers and text commands: older random sessions run new sequences, still passing; the
-  geometry and transform references learned text placements, a few hand-picked checks were made independent of
-  the random documents, and two flattening checks of a turned or cropped canvas allow text's redrawing two codes);
-  random sessions undone and redone with every tile marked, hashed scripts on 1 and 3 threads; files and versions;
-  hostile settings and fonts; fuzz `text_layer`, and `session_script` and `bkimage_roundtrip` with text.
-  `docs/editor.md` gains "Text layers".
-- **Fixed** (found by 2d3a's sessions): a session script read from text gave the layers a replace kept new ids
-  (the text holds them only in the command's `ids`), while the same script played from memory kept them, so a
-  script played while recording could read back to a document of other ids; reading a replace now gives its layers
-  their recorded ids.
-- **Image editor**, piece 2d3b: text layers from C and Python, and the demo. C: `bk_img_doc_add_text` (text and
-  settings as JSON text, `{"text", "size", "color", "line_spacing", "align", "placement" (six numbers),
-  "antialias"}`; a font as `BkImgTextFont`, a file's bytes and face, null for bk_sans; a font the document already
-  uses is shared), `bk_img_doc_set_text` (the keys given change), `bk_img_doc_set_text_font`, `bk_img_doc_text`,
-  `bk_img_doc_text_font`, `bk_img_doc_text_layout` (lines, baselines and carets as JSON) and
-  `bk_img_doc_rasterize`; `bk_img_doc_layer_pixels` gives a text layer's drawn pixels. Python:
-  `Document.add_text`, `set_text`, `set_text_font` (a font file's bytes or path), `text`, `text_settings`,
+  transforms the old layer, the contents the tiles they changed and the old selection; scripts record `translate`,
+  `transform`, `orient_layer`, `move_selected`, `transform_selected` and the two selection ops by their values. C:
+  `bk_img_projective_from_affine`, `_quad`, `_then`, `_inverse`, `_apply`, `bk_img_doc_content_bounds`,
+  `bk_img_doc_translate`, `_transform`, `_orient_layer`, `_move_selected`, `_transform_selected`,
+  `bk_img_doc_select_translate`, `_select_transform` (settings as JSON text). Python: `imaging.Projective`,
+  `Raster.project`, `Document.content_bounds`, `translate_layer`, `transform_layer`, `orient_layer`,
+  `flip_layer_horizontal`, `flip_layer_vertical`, `move_selected`, `transform_selected`, `move_selection`,
+  `transform_selection`. Tests: every operation against a whole-canvas reference of its rule on `doc_fix` documents
+  (both depths, every kind of layer, masks, soft, hard and no selection); `project` against a per-pixel numpy reference
+  of its definition (project.json, nearest exact) and equal to `transform` for affine maps, on any thread count;
+  `doc_fix::command` makes the new commands (the older random sessions run new sequences, still passing;
+  `imaging_doc_select`'s reference learned the two new ops, and a script test no longer takes a cut of only the closing
+  newline for a damaged script); random sessions undone and redone with every changed tile marked and played as hashed
+  scripts on 1 and 3 threads; hostile maps, offsets and sizes; C and Python against Rust; fuzz `projective_transform`,
+  and `session_script` with the new commands. The batch text tests count one more step (45 names). `docs/editor.md`'s
+  "Geometry" gains "Layer transforms"; editor_lab moves, turns, flips, tilts and puts layers in perspective, moves and
+  squeezes the selection's contents and the selection, and plays the hashed session back, in all three languages.
+- Text layers in Rust. `Content::Text` holds a `TextLayer` (`Layer::text`): `text` (lines break at `\n` only, no other
+  control character), `font` (`TextFont::builtin()`, brightkiln's own bk_sans, or `TextFont::from_bytes` of a TrueType /
+  OpenType face, up to 64 MiB, its bytes shared), `size` (0.5 to 4096 pixels per em), `color`, `line_spacing` (0 to 16),
+  `align` (`TextAlign::Left`, `Centre`, `Right` about the origin, the top of the first line), `placement` (an `Affine`,
+  text space to canvas) and `antialias`; `layout()` gives lines, widths, baselines and carets. The document draws a text
+  layer whenever its settings or depth change: unhinted outlines from swash in font units, advances only (no kerning or
+  shaping: 0.35), placed in f64 by the documented rule, each glyph a `Path` filled by the in-house rasterizer tile by
+  tile (the glyphs whose bounds reach each tile, `path::rows_of`), the colour's alpha times the coverage, rounded; a
+  layer then draws, clips, masks and blends as a pixel layer of those pixels (`drawn()`). Damaged fonts are contained (a
+  glyph swash cannot give draws nothing). Moves, flips, turns, affine free transforms and every canvas geometry
+  operation compose into the placement and draw it again; a perspective, painting, fills, gradients, shapes, writing
+  pixels, the selection to alpha and lifting the selection's contents refuse a text layer; masks, selections from its
+  alpha, the clone stamp, picking and fills read its pixels. `Document::set_text` / `History::set_text`
+  (`Command::SetText`, `"edit text"`, also from `History::edit`), `rasterize` (`Command::Rasterize`, `"rasterize"`: a
+  pixel layer of the same pixels); adding one is `"add text"`. The history keeps the old settings and drawing, counts
+  each font's bytes once, and a step that mapped text puts its placement back exactly on undo (`Rec::Texts`). `.bkimage`
+  is written as version 2 only when a text layer is there (text records in the manifest, each font once as a `BLOB`,
+  pixels drawn again on reading); without one it is version 1, byte for byte as before. OpenRaster and PSD get the drawn
+  pixels with a warning; layer export the pixels. Scripts: a `text` layer kind (font `"bk_sans"`, `{"ttf": base64}` or
+  `{"file": path}`, written to `fonts/NNNN.ttf` with `files`), `set_text` and `rasterize`. C reports `BK_IMG_LAYER_TEXT`
+  in a layer's info. Tests: the drawing against a slow reference of the rule (outlines read with swash, flattened as
+  `Path` does, each contour clipped to each pixel, both fonts, both depths, every alignment, moves, turns, mirrors,
+  scales and skews, with and without antialiasing); text layers drawn as pixel layers of their drawing on `doc_fix`
+  documents (which now make text layers and text commands: older random sessions run new sequences, still passing; the
+  geometry and transform references learned text placements, a few hand-picked checks were made independent of the
+  random documents, and two flattening checks of a turned or cropped canvas allow text's redrawing two codes); random
+  sessions undone and redone with every tile marked, hashed scripts on 1 and 3 threads; files and versions; hostile
+  settings and fonts; fuzz `text_layer`, and `session_script` and `bkimage_roundtrip` with text. `docs/editor.md` gains
+  "Text layers".
+- Fixed: a session script read from text gave the layers a replace kept new ids (the text holds them only in the
+  command's `ids`), while the same script played from memory kept them, so a script played while recording could read
+  back to a document of other ids; reading a replace now gives its layers their recorded ids.
+- Text layers from C and Python, and the demo. C: `bk_img_doc_add_text` (text and settings as JSON text, `{"text",
+  "size", "color", "line_spacing", "align", "placement" (six numbers), "antialias"}`; a font as `BkImgTextFont`, a
+  file's bytes and face, null for bk_sans; a font the document already uses is shared), `bk_img_doc_set_text` (the keys
+  given change), `bk_img_doc_set_text_font`, `bk_img_doc_text`, `bk_img_doc_text_font`, `bk_img_doc_text_layout` (lines,
+  baselines and carets as JSON) and `bk_img_doc_rasterize`; `bk_img_doc_layer_pixels` gives a text layer's drawn pixels.
+  Python: `Document.add_text`, `set_text`, `set_text_font` (a font file's bytes or path), `text`, `text_settings`,
   `text_font`, `text_layout`, `rasterize`, and `Layer.kind` `"text"`. Tests: C and Rust sessions give the same
-  `.bkimage` bytes and steps at both depths, the text, font and layout read back, one font given twice kept once,
-  bad values and handles fail cleanly; the Python calls with the history, files, scripts and bad values.
-  `docs/editor.md`'s "Text layers" gains Python and C examples, `docs/c-api.md` and `docs/reference.md` list the
-  calls; editor_lab adds a title and a skewed note, edits, moves, flips, turns the canvas with them and rasterizes
-  one, saves a version 2 `.bkimage` and plays the hashed session back, in all three languages.
-- **Image editor**, piece 2e1: filters on layers inside the selection, and previews on a thread, in Rust (C,
-  Python, the guide and the demo come with 2e2). `Command::Filter` (`History::filter`) applies a `Filter` (a layer,
-  its pixels or `mask`, and a 0.33 `Pipeline`; `Filter::step` for one step) as one step named after it (`"gaussian
-  blur"`, `"filter"` for several): the steps run on the layer's whole image (its rectangle united with the canvas,
-  transparent or the mask's outside value where it has no pixels, so neighbours are the old pixels inside the
-  selection or not; masks as linear grey), and the result is mixed with the old pixels by the selection inside the
-  canvas (`composite` with `Source` under the selection's codes; the top code takes the filtered bytes, 0 keeps the
-  old), the target growing by whole tiles where it changes. Every step keeping the size and reading no pictures is
-  taken (blurs, sharpen, unsharp mask, convolve, median, morphology, noise, edges, every adjustment, auto levels,
-  auto contrast and equalize over the whole image, alpha steps); geometry, convert, quantize, metadata, overlay,
+  `.bkimage` bytes and steps at both depths, the text, font and layout read back, one font given twice kept once, bad
+  values and handles fail cleanly; the Python calls with the history, files, scripts and bad values. `docs/editor.md`'s
+  "Text layers" gains Python and C examples, `docs/c-api.md` and `docs/reference.md` list the calls; editor_lab adds a
+  title and a skewed note, edits, moves, flips, turns the canvas with them and rasterizes one, saves a version 2
+  `.bkimage` and plays the hashed session back, in all three languages.
+
+### Filters and previews
+
+- Filters on layers inside the selection, and previews on a thread, in Rust. `Command::Filter` (`History::filter`)
+  applies a `Filter` (a layer, its pixels or `mask`, and a 0.33 `Pipeline`; `Filter::step` for one step) as one step
+  named after it (`"gaussian blur"`, `"filter"` for several): the steps run on the layer's whole image (its rectangle
+  united with the canvas, transparent or the mask's outside value where it has no pixels, so neighbours are the old
+  pixels inside the selection or not; masks as linear grey), and the result is mixed with the old pixels by the
+  selection inside the canvas (`composite` with `Source` under the selection's codes; the top code takes the filtered
+  bytes, 0 keeps the old), the target growing by whole tiles where it changes. Every step keeping the size and reading
+  no pictures is taken (blurs, sharpen, unsharp mask, convolve, median, morphology, noise, edges, every adjustment, auto
+  levels, auto contrast and equalize over the whole image, alpha steps); geometry, convert, quantize, metadata, overlay,
   alpha from grey and custom steps are refused, as are groups' and adjustment layers' pixels, text layers until
-  rasterized, and locked layers. The work goes in bands of canvas tile rows, each a crop of the layer's image on its
-  own tile grid with the steps' reach around it, so a small selection costs little and the pixels are the whole
-  image's (add noise takes a crop's place, `filter::add_noise_at`; 0.33's results unchanged). `FilterPreview`
-  (`History::preview`, which cancels the history's previous one, or `FilterPreview::start`) computes the canvas
-  tiles meeting a region on a thread of its own, with `progress` (tiles done of tiles to do), `state`
-  (`PreviewState`), `cancel`, `wait`, `wait_for`, `error`, `is_current` and `document` (a copy with the previewed
-  target in, only its tiles marked); `History::apply_preview` makes it the step, computing only the tiles it lacks;
-  both refuse a preview whose target, selection or canvas changed since it started. Scripts: `{"filter": {"id",
-  "mask", "steps"}}` with 0.33's step text. Tests: every kind of step on pixels and masks at both depths against a
-  slow reference of the rule (the pipeline run on the whole image by 0.33's code, then mixed by the selection per
-  pixel) with hard, soft, empty and no selections and selections past the layer's edges; bands against the whole
-  image for every local step (lib); refusals and growth; `doc_fix` sessions with filters (now also made by
-  `doc_fix::command`) undone and redone with every changed tile marked; hashed scripts on 1, 2 and 7 threads;
-  previews matching the step on 1, 2 and 9 threads, cancelled at random points, progress, stale documents, newer
-  previews cancelling older; hostile values; fuzz `filter_preview`, and `session_script` with filters applied and
-  previewed.
-- **Image editor**, piece 2e2: filters and previews from C and Python, the guide and the demo. C:
-  `bk_img_doc_filter` (a layer, `mask`, a `BkImgPipeline`), `bk_img_doc_preview` (an optional region; a
-  `BkImgPreview` handle, a newer preview of the document cancelling the older), `bk_img_preview_progress`,
-  `bk_img_preview_state` (`BK_IMG_PREVIEW_RUNNING`, `_DONE`, `_FAILED`, `_CANCELLED`), `bk_img_preview_cancel`,
-  `bk_img_preview_wait` (a timeout in milliseconds; other calls on the preview work while it waits),
-  `bk_img_preview_is_current`, `bk_img_preview_render`, `bk_img_doc_apply_preview`, `bk_img_preview_free` (cancels
-  and joins) and `bk_img_preview_live_handles`. Python: `Document.filter(layer, steps, mask=False)` (a `Pipeline`, a
-  list of step dicts or one), `Document.preview(layer, steps, mask=False, region=None)` giving an
-  `imaging.FilterPreview` (`progress`, `state`, `done`, `cancel`, `wait(timeout)`, `is_current`, `render`, `close`
-  and `with`), and `Document.apply_preview`. Tests: C and Rust filters give the same `.bkimage` bytes and steps,
-  undone to the start; C previews show and apply Rust's pixels, count progress, cancel, refuse a changed document
-  and free their threads; bad values and handles fail cleanly; Python's filters against `Pipeline.apply` on the
-  layer (with nothing and with a rectangle selected), masks, scripts, previews and bad values. `docs/editor.md` gains
-  "Filters" and "Previews" (Rust, Python and C examples), `docs/c-api.md` and `docs/reference.md` list the calls;
-  editor_lab blurs, smooths and sharpens inside a soft selection, replaces a preview by a newer one, saves the
-  preview's view and applies it, and plays the hashed session back, in all three languages. A filter no longer grows
-  a layer whose raster already covers the tiles it changes (found by the Python tests: a canvas-sized layer was
-  grown to its tile grid).
-- **Image editor**, piece 3a1: render caches and the tile pyramid, in Rust (C and Python with the view, 3a3).
-  `imaging::doc::RenderCache` (a shared handle, `Send + Sync`, 512 MiB by default; `new(budget)`, `budget`,
-  `set_budget`, `clear`, `stats` giving `CacheStats`, `same`) keeps canvas tiles, the tiles of a pyramid's levels and
-  the composed tiles of isolated groups under one byte budget, least recently used dropped first.
-  `Renderer::with_cache` draws through one (`Renderer::new` is unchanged; `cache`), composing an isolated group of
-  two or more layers once per canvas tile and taking it from the cache until something it was made from changes
-  (its layers' settings and places, and the identities of the pixel, mask and drawn-text tiles meeting the canvas
-  tile, held weakly), so a change inside one group, above it or of the group's own settings composes no other group
-  again, and undo or a preview's copy finds the earlier tiles. `Renderer::render_level` draws any rectangle of a
-  level of the tile pyramid (`level_count`, `level_size`: `ceil(w / 2^L)`): each level the one below halved, the
-  2 x 2 block's mean alpha and alpha-weighted mean colour rounded halves up (1 or 2 pixels at the edges), exactly
-  0.33's box resize by 2 on stored values where the block is whole; a level tile is kept with the newest stamp of
-  the canvas tiles under it, so after a change only the tiles over changed canvas tiles are made again; levels are
-  built tile by tile within the budget (a 2²⁸-pixel canvas through 16 MiB), on the options' threads, cancelled
-  cleanly. `History` has a cache (`render_cache`, `set_render_cache`) its tools read the merged image through (the
-  magic wand, colour range, merged fills, the clone stamp's merged source, picking), with the same results. The
-  whole-canvas renders stay byte for byte. Tests: cached renders and levels against fresh flattenings and a slow
-  reference of the halving rule after random sessions of every command with undo and redo, the canvas and level
-  tiles drawn counted against the stamps not seen before; levels against `resize` with `Sampler::Box`; group tiles
-  reused across changes elsewhere and undo; 1, 2 and 9 threads; cancelling at random points; budgets of 0 to a few
-  MiB held; long and huge canvases; bad levels and rectangles; the tools with and without a cache. Fuzz:
-  `render_cache`.
-- **Image editor**, piece 3a2: the canvas view, in Rust (C, Python, the guide and the demo come with 3a3).
-  `imaging::doc::View` shows a document zoomed and panned on a screen of physical pixels at a device scale (0.25 to
-  16): the zoom logical (1/128 to 128; `set_zoom` about an anchor, `zoom_step` along `zoom_steps`, `actual_size`,
-  `actual_pixels`, `fit`, `fit_rect`, `fit_selection`), the origin in whole physical pixels (`pan_by`,
+  rasterized, and locked layers. The work goes in bands of canvas tile rows, each a crop of the layer's image on its own
+  tile grid with the steps' reach around it, so a small selection costs little and the pixels are the whole image's (add
+  noise takes a crop's place, `filter::add_noise_at`; 0.33's results unchanged). `FilterPreview` (`History::preview`,
+  which cancels the history's previous one, or `FilterPreview::start`) computes the canvas tiles meeting a region on a
+  thread of its own, with `progress` (tiles done of tiles to do), `state` (`PreviewState`), `cancel`, `wait`,
+  `wait_for`, `error`, `is_current` and `document` (a copy with the previewed target in, only its tiles marked);
+  `History::apply_preview` makes it the step, computing only the tiles it lacks; both refuse a preview whose target,
+  selection or canvas changed since it started. Scripts: `{"filter": {"id", "mask", "steps"}}` with 0.33's step text.
+  Tests: every kind of step on pixels and masks at both depths against a slow reference of the rule (the pipeline run on
+  the whole image by 0.33's code, then mixed by the selection per pixel) with hard, soft, empty and no selections and
+  selections past the layer's edges; bands against the whole image for every local step (lib); refusals and growth;
+  `doc_fix` sessions with filters (now also made by `doc_fix::command`) undone and redone with every changed tile
+  marked; hashed scripts on 1, 2 and 7 threads; previews matching the step on 1, 2 and 9 threads, cancelled at random
+  points, progress, stale documents, newer previews cancelling older; hostile values; fuzz `filter_preview`, and
+  `session_script` with filters applied and previewed.
+- Filters and previews from C and Python, the guide and the demo. C: `bk_img_doc_filter` (a layer, `mask`, a
+  `BkImgPipeline`), `bk_img_doc_preview` (an optional region; a `BkImgPreview` handle, a newer preview of the document
+  cancelling the older), `bk_img_preview_progress`, `bk_img_preview_state` (`BK_IMG_PREVIEW_RUNNING`, `_DONE`,
+  `_FAILED`, `_CANCELLED`), `bk_img_preview_cancel`, `bk_img_preview_wait` (a timeout in milliseconds; other calls on
+  the preview work while it waits), `bk_img_preview_is_current`, `bk_img_preview_render`, `bk_img_doc_apply_preview`,
+  `bk_img_preview_free` (cancels and joins) and `bk_img_preview_live_handles`. Python: `Document.filter(layer, steps,
+  mask=False)` (a `Pipeline`, a list of step dicts or one), `Document.preview(layer, steps, mask=False, region=None)`
+  giving an `imaging.FilterPreview` (`progress`, `state`, `done`, `cancel`, `wait(timeout)`, `is_current`, `render`,
+  `close` and `with`), and `Document.apply_preview`. Tests: C and Rust filters give the same `.bkimage` bytes and steps,
+  undone to the start; C previews show and apply Rust's pixels, count progress, cancel, refuse a changed document and
+  free their threads; bad values and handles fail cleanly; Python's filters against `Pipeline.apply` on the layer (with
+  nothing and with a rectangle selected), masks, scripts, previews and bad values. `docs/editor.md` gains "Filters" and
+  "Previews" (Rust, Python and C examples), `docs/c-api.md` and `docs/reference.md` list the calls; editor_lab blurs,
+  smooths and sharpens inside a soft selection, replaces a preview by a newer one, saves the preview's view and applies
+  it, and plays the hashed session back, in all three languages. A filter no longer grows a layer whose raster already
+  covers the tiles it changes (found by the Python tests: a canvas-sized layer was grown to its tile grid).
+
+### The canvas view
+
+- Render caches and the tile pyramid, in Rust. `imaging::doc::RenderCache` (a shared handle, `Send + Sync`, 512 MiB by
+  default; `new(budget)`, `budget`, `set_budget`, `clear`, `stats` giving `CacheStats`, `same`) keeps canvas tiles, the
+  tiles of a pyramid's levels and the composed tiles of isolated groups under one byte budget, least recently used
+  dropped first. `Renderer::with_cache` draws through one (`Renderer::new` is unchanged; `cache`), composing an isolated
+  group of two or more layers once per canvas tile and taking it from the cache until something it was made from changes
+  (its layers' settings and places, and the identities of the pixel, mask and drawn-text tiles meeting the canvas tile,
+  held weakly), so a change inside one group, above it or of the group's own settings composes no other group again, and
+  undo or a preview's copy finds the earlier tiles. `Renderer::render_level` draws any rectangle of a level of the tile
+  pyramid (`level_count`, `level_size`: `ceil(w / 2^L)`): each level the one below halved, the 2 x 2 block's mean alpha
+  and alpha-weighted mean colour rounded halves up (1 or 2 pixels at the edges), exactly 0.33's box resize by 2 on
+  stored values where the block is whole; a level tile is kept with the newest stamp of the canvas tiles under it, so
+  after a change only the tiles over changed canvas tiles are made again; levels are built tile by tile within the
+  budget (a 2²⁸-pixel canvas through 16 MiB), on the options' threads, cancelled cleanly. `History` has a cache
+  (`render_cache`, `set_render_cache`) its tools read the merged image through (the magic wand, colour range, merged
+  fills, the clone stamp's merged source, picking), with the same results. The whole-canvas renders stay byte for byte.
+  Tests: cached renders and levels against fresh flattenings and a slow reference of the halving rule after random
+  sessions of every command with undo and redo, the canvas and level tiles drawn counted against the stamps not seen
+  before; levels against `resize` with `Sampler::Box`; group tiles reused across changes elsewhere and undo; 1, 2 and 9
+  threads; cancelling at random points; budgets of 0 to a few MiB held; long and huge canvases; bad levels and
+  rectangles; the tools with and without a cache. Fuzz: `render_cache`.
+- The canvas view, in Rust. `imaging::doc::View` shows a document zoomed and panned on a screen of physical pixels at a
+  device scale (0.25 to 16): the zoom logical (1/128 to 128; `set_zoom` about an anchor, `zoom_step` along `zoom_steps`,
+  `actual_size`, `actual_pixels`, `fit`, `fit_rect`, `fit_selection`), the origin in whole physical pixels (`pan_by`,
   `set_origin`; the view's centre kept over the canvas), the mapping both ways in logical and physical pixels
-  (`to_canvas`, `to_screen`, `to_canvas_px`, `to_screen_px`, `pixel_at`). It draws the canvas in chunks of 256
-  physical pixels of the zoomed canvas, which panning only moves and a document change draws again only over the
-  changed canvas tiles: at 100% and above the canvas pixel under each pixel's centre, below that an area average
-  of the tile pyramid's level covering each pixel 1 to 2 times (weights in 4096ths), alpha-weighted, over a
-  checkerboard at the document's depth, rounded once to 8 bits; around it the background and an edge line; the
-  pixel grid from 800% and a user `Grid` (majors and minors); then the selection's outline (marching ants, or a
-  static colour: `Outline`, `set_ants_phase`), a layer's bounds and `Guide`s (`ViewSettings`). `update` draws on a
-  thread of its own (the view's thread count, through a `RenderCache` it can share with a history), a newer update
-  cancelling the older, polled with `state` (`ViewState`), `progress`, `wait`, `wait_for`, `cancel` and `error`;
-  until chunks are in, older ones (or the zoom before's, scaled) show. `render` gives the exact view as an RGBA8
-  raster, `pixels` and `draw` what is in now (a `Surface`), `show` a UI image (a viewport's), and `draw_gpu` (feature
-  `gpu`) draws onto a `Canvas` from one texture per chunk uploaded once, byte for byte the same. Tests: the view's
-  pixels at 14 zooms, pans, scales 1, 1.5 and 2 and fits against a slow per-pixel reference of the documented rule
-  (the document flattened, levels by the reference halving), at both depths with selections, grids, bounds and
-  guides; chunks drawn again only where documents changed after random sessions; panning drawing only new chunks;
-  coordinate round trips at every zoom step and scale; 1, 2 and 9 threads; cancelled and replaced updates; a
-  document changed meanwhile; bad values, empty views, extreme zooms and scales; the GPU against the software
-  pixels. Fuzz: `canvas_view`.
-- **Image editor**, piece 3a3a: the canvas view and render caches from C and Python (the guide and the demo come
-  with 3a3b). C: a `BkImgView` (`bk_img_view_new`, `_free`, `_live_handles`, `_live_threads`) with its size and
-  scale, threads, zoom (`_set_zoom` about an anchor, `_zoom_step`, `_zoom_steps`, `_actual_size`, `_actual_pixels`,
-  `_fit`, `_fit_rect`, `_fit_selection`), pan and origin, the mapping both ways (`_to_canvas`, `_to_screen`,
-  `_to_canvas_px`, `_to_screen_px`, `_pixel_at`), settings and guides as JSON text (`_settings`, `_set_settings`;
-  keys left out take their defaults, `null` turns off the edge, the pixel grid, the user grid and the bounds),
-  `_ants_phase`, `_update`, `_state` (`BK_IMG_VIEW_CURRENT`, `_WORKING`, `_FAILED`), `_progress`, `_wait` (with a
-  timeout; the view is not held meanwhile, so a cancel or a newer update from another thread works and ends the
-  wait), `_cancel`, `_error`, `_render` (exact, or cancelled when another call cancelled or replaced its drawing),
-  `_pixels`, `_draw` (a `BkSurface`), `_show` (a UI image) and `_draw_gpu` (feature `gpu`); the view copies the
-  documents it is given, so their handles may change or be freed while it draws. Render caches as handles of their
-  own (`bk_img_cache_new`, `_free`, `_stats` with `BkImgCacheStats`, `_budget`, `_set_budget`, `_clear`, `_same`),
-  a document's (`bk_img_doc_cache`, `bk_img_doc_set_cache`) and a view's (`bk_img_view_cache`, `_set_cache`)
-  shared by handle, renderers drawing through one (`bk_img_renderer_new_cached`) and the tile pyramid's levels
+  (`to_canvas`, `to_screen`, `to_canvas_px`, `to_screen_px`, `pixel_at`). It draws the canvas in chunks of 256 physical
+  pixels of the zoomed canvas, which panning only moves and a document change draws again only over the changed canvas
+  tiles: at 100% and above the canvas pixel under each pixel's centre, below that an area average of the tile pyramid's
+  level covering each pixel 1 to 2 times (weights in 4096ths), alpha-weighted, over a checkerboard at the document's
+  depth, rounded once to 8 bits; around it the background and an edge line; the pixel grid from 800% and a user `Grid`
+  (majors and minors); then the selection's outline (marching ants, or a static colour: `Outline`, `set_ants_phase`), a
+  layer's bounds and `Guide`s (`ViewSettings`). `update` draws on a thread of its own (the view's thread count, through
+  a `RenderCache` it can share with a history), a newer update cancelling the older, polled with `state` (`ViewState`),
+  `progress`, `wait`, `wait_for`, `cancel` and `error`; until chunks are in, older ones (or the zoom before's, scaled)
+  show. `render` gives the exact view as an RGBA8 raster, `pixels` and `draw` what is in now (a `Surface`), `show` a UI
+  image (a viewport's), and `draw_gpu` (feature `gpu`) draws onto a `Canvas` from one texture per chunk uploaded once,
+  byte for byte the same. Tests: the view's pixels at 14 zooms, pans, scales 1, 1.5 and 2 and fits against a slow
+  per-pixel reference of the documented rule (the document flattened, levels by the reference halving), at both depths
+  with selections, grids, bounds and guides; chunks drawn again only where documents changed after random sessions;
+  panning drawing only new chunks; coordinate round trips at every zoom step and scale; 1, 2 and 9 threads; cancelled
+  and replaced updates; a document changed meanwhile; bad values, empty views, extreme zooms and scales; the GPU against
+  the software pixels. Fuzz: `canvas_view`.
+- The canvas view and render caches from C and Python. C: a `BkImgView` (`bk_img_view_new`, `_free`, `_live_handles`,
+  `_live_threads`) with its size and scale, threads, zoom (`_set_zoom` about an anchor, `_zoom_step`, `_zoom_steps`,
+  `_actual_size`, `_actual_pixels`, `_fit`, `_fit_rect`, `_fit_selection`), pan and origin, the mapping both ways
+  (`_to_canvas`, `_to_screen`, `_to_canvas_px`, `_to_screen_px`, `_pixel_at`), settings and guides as JSON text
+  (`_settings`, `_set_settings`; keys left out take their defaults, `null` turns off the edge, the pixel grid, the user
+  grid and the bounds), `_ants_phase`, `_update`, `_state` (`BK_IMG_VIEW_CURRENT`, `_WORKING`, `_FAILED`), `_progress`,
+  `_wait` (with a timeout; the view is not held meanwhile, so a cancel or a newer update from another thread works and
+  ends the wait), `_cancel`, `_error`, `_render` (exact, or cancelled when another call cancelled or replaced its
+  drawing), `_pixels`, `_draw` (a `BkSurface`), `_show` (a UI image) and `_draw_gpu` (feature `gpu`); the view copies
+  the documents it is given, so their handles may change or be freed while it draws. Render caches as handles of their
+  own (`bk_img_cache_new`, `_free`, `_stats` with `BkImgCacheStats`, `_budget`, `_set_budget`, `_clear`, `_same`), a
+  document's (`bk_img_doc_cache`, `bk_img_doc_set_cache`) and a view's (`bk_img_view_cache`, `_set_cache`) shared by
+  handle, renderers drawing through one (`bk_img_renderer_new_cached`) and the tile pyramid's levels
   (`bk_img_doc_level_count`, `_level_size`, `bk_img_renderer_render_level`). Python: `imaging.View` (the same, with
   `settings` as a dict over `imaging.VIEW_DEFAULTS` and `configure`, states as names, `error` as the exception, and
   `close`, `with` and collection stopping the drawing and joining its thread), `imaging.RenderCache` with
-  `imaging.CacheStats`, `Document.render_cache`, `Document.level_count`, `Document.level_size`, `Renderer(cache)`
-  and `Renderer.render_level`. Tests: C views against Rust's pixels byte for byte at 12 zooms, pans, scales 1, 1.5
-  and 2 and four kinds of settings on six random documents of every kind of layer, at both depths, with and without
-  a selection; the mapping, zoom steps and fits; settings text round tripped and refused at its column; waits with
-  timeouts, cancels and newer updates from other threads, renders cut off, the document handle changed or freed
-  while a view draws, a view freed during a wait, no handles or threads left; caches shared by documents, views
-  and renderers, their counts against Rust's, levels against `Renderer::render_level`; surfaces, UI images and GPU
-  canvases; hostile values (NaN and infinite zooms, pans and anchors, empty, huge and badly scaled views, null and
-  freed handles). Python: the same calls, the settings dict, threads and closing, a UI viewport showing the view,
-  and Python views against Rust's pixels (`test_imaging_rust.py`). Fuzz: `view_ffi_calls` (C calls against a Rust
-  view); `scripts/test_all.sh` runs the C view's GPU test with the Rust one's.
-- Fix (found in 3a3a): `View::pixel_at` overflowed (a panic in debug builds) for a screen pixel far from the
-  origin, and `View::set_origin` kept an origin so far out that drawing overflowed: the subtraction now saturates and
-  the origin is clamped to 10^15 physical pixels, as panning and zooming already clamp it.
-- **Image editor**, piece 3a3b: the canvas view's guide and demo. `docs/editor.md` gains "The canvas view" (zoom,
-  fits, pan and the mapping; drawing in the background, chunks redrawn only over changes, polling and headless
-  renders; settings, grids, outlines, bounds and guides; sharing a history's render cache; the tile pyramid's levels;
-  in Rust, Python and C, each run by the test suite) and the UI guide "A document in a viewport" (a view as big as a
-  viewport, shown in it, a click turned into the canvas pixel under it). The editor_lab demo, in all three languages
-  and byte for byte, shows the document in a canvas view sharing its render cache (`view/`): headless renders at
-  1/3, 1/2, 100%, 200% and 800% about one point, at a device scale of 2, with the selection's ants at two phases,
-  with a user grid, a layer's bounds, two guides and a static outline, and after a layer is hidden (one chunk of
-  twelve redrawn), the canvas pixel under the view's centre, and level 2 of the tile pyramid.
-- **Image editor**, piece 3b1: commands, menus, context menus and shortcuts in the UI toolkit. Commands
-  (`Ui::add_command`, named or not) are what menu items and shortcuts run, holding the state their items show:
-  enabled, checkable (`CommandCheck::Check`) or one of a radio group, checked; running one flips a checkable command
-  and queues `UiEventKind::Command`. Menu bars (`add_menu_bar`), menus and submenus (`add_menu`, `&` mnemonics),
-  items (`add_menu_item`, with a check mark or dot, an icon and the command's shortcut shown) and separators; a menu
-  added to any other container is a context menu, opened on its widget (`set_context_menu`) by a right click, the
-  Menu key or Shift+F10, or from code (`open_menu`). Open menus are popups over everything, kept inside the viewport
-  (flipped, moved, scrolled when too tall; only the rows that show are drawn), taking the pointer (a press outside
-  closes them and goes no further) and the keyboard: F10, a tap of Alt or Alt+letter reach the bar (Ctrl+F2 on a
-  Mac, no Alt there), arrows, Home, End, Enter, Space, mnemonic letters and Escape (one level at a time, the focus
-  given back); `MenuOpened` and `MenuClosed` events. Shortcuts (`bind_shortcut`) are `Chord`s with a platform-free
-  `primary` modifier (Cmd on a Mac, Ctrl elsewhere: `Ui::set_platform`) in a `Scope` (global, or a widget holding
-  the focus; inner ones win), refused when they collide in their scope on either platform; a focused text input
-  keeps the keys typing and editing need; menus show them ("Ctrl+S", "Shift+Cmd+S"); the shortcuts text
-  (`shortcuts_text`, `set_shortcuts_text`, `brightkiln shortcuts 1`, scopes named by `set_scope_name`) saves and
-  reads them for user settings. Three new theme styles (`menu_bar`, `menu`, `menu_item`; in theme text, and in the
-  C `BkUiTheme`, which grows: C callers rebuild); `UiError::Shortcut`. C: `bk_ui_command_*`, `bk_ui_shortcut_*`,
+  `imaging.CacheStats`, `Document.render_cache`, `Document.level_count`, `Document.level_size`, `Renderer(cache)` and
+  `Renderer.render_level`. Tests: C views against Rust's pixels byte for byte at 12 zooms, pans, scales 1, 1.5 and 2 and
+  four kinds of settings on six random documents of every kind of layer, at both depths, with and without a selection;
+  the mapping, zoom steps and fits; settings text round tripped and refused at its column; waits with timeouts, cancels
+  and newer updates from other threads, renders cut off, the document handle changed or freed while a view draws, a view
+  freed during a wait, no handles or threads left; caches shared by documents, views and renderers, their counts against
+  Rust's, levels against `Renderer::render_level`; surfaces, UI images and GPU canvases; hostile values (NaN and
+  infinite zooms, pans and anchors, empty, huge and badly scaled views, null and freed handles). Python: the same calls,
+  the settings dict, threads and closing, a UI viewport showing the view, and Python views against Rust's pixels
+  (`test_imaging_rust.py`). Fuzz: `view_ffi_calls` (C calls against a Rust view); `scripts/test_all.sh` runs the C
+  view's GPU test with the Rust one's.
+- Fixed: `View::pixel_at` overflowed (a panic in debug builds) for a screen pixel far from the origin, and
+  `View::set_origin` kept an origin so far out that drawing overflowed: the subtraction now saturates and the origin is
+  clamped to 10^15 physical pixels, as panning and zooming already clamp it.
+- The canvas view's guide and demo. `docs/editor.md` gains "The canvas view" (zoom, fits, pan and the mapping; drawing
+  in the background, chunks redrawn only over changes, polling and headless renders; settings, grids, outlines, bounds
+  and guides; sharing a history's render cache; the tile pyramid's levels; in Rust, Python and C, each run by the test
+  suite) and the UI guide "A document in a viewport" (a view as big as a viewport, shown in it, a click turned into the
+  canvas pixel under it). The editor_lab demo, in all three languages and byte for byte, shows the document in a canvas
+  view sharing its render cache (`view/`): headless renders at 1/3, 1/2, 100%, 200% and 800% about one point, at a
+  device scale of 2, with the selection's ants at two phases, with a user grid, a layer's bounds, two guides and a
+  static outline, and after a layer is hidden (one chunk of twelve redrawn), the canvas pixel under the view's centre,
+  and level 2 of the tile pyramid.
+
+### The UI toolkit
+
+- Commands, menus, context menus and shortcuts in the UI toolkit. Commands (`Ui::add_command`, named or not) are what
+  menu items and shortcuts run, holding the state their items show: enabled, checkable (`CommandCheck::Check`) or one of
+  a radio group, checked; running one flips a checkable command and queues `UiEventKind::Command`. Menu bars
+  (`add_menu_bar`), menus and submenus (`add_menu`, `&` mnemonics), items (`add_menu_item`, with a check mark or dot, an
+  icon and the command's shortcut shown) and separators; a menu added to any other container is a context menu, opened
+  on its widget (`set_context_menu`) by a right click, the Menu key or Shift+F10, or from code (`open_menu`). Open menus
+  are popups over everything, kept inside the viewport (flipped, moved, scrolled when too tall; only the rows that show
+  are drawn), taking the pointer (a press outside closes them and goes no further) and the keyboard: F10, a tap of Alt
+  or Alt+letter reach the bar (Ctrl+F2 on a Mac, no Alt there), arrows, Home, End, Enter, Space, mnemonic letters and
+  Escape (one level at a time, the focus given back); `MenuOpened` and `MenuClosed` events. Shortcuts (`bind_shortcut`)
+  are `Chord`s with a platform-free `primary` modifier (Cmd on a Mac, Ctrl elsewhere: `Ui::set_platform`) in a `Scope`
+  (global, or a widget holding the focus; inner ones win), refused when they collide in their scope on either platform;
+  a focused text input keeps the keys typing and editing need; menus show them ("Ctrl+S", "Shift+Cmd+S"); the shortcuts
+  text (`shortcuts_text`, `set_shortcuts_text`, `brightkiln shortcuts 1`, scopes named by `set_scope_name`) saves and
+  reads them for user settings. Three new theme styles (`menu_bar`, `menu`, `menu_item`; in theme text, and in the C
+  `BkUiTheme`, which grows: C callers rebuild); `UiError::Shortcut`. C: `bk_ui_command_*`, `bk_ui_shortcut_*`,
   `bk_ui_shortcuts_text`, `bk_ui_set_shortcuts_text`, `bk_ui_set_scope_name`, `bk_ui_set_platform`,
-  `bk_ui_add_menu_bar`, `bk_ui_add_menu`, `bk_ui_add_menu_item`, `bk_ui_add_menu_separator`, the context and open
-  menu calls and their rectangles, `BK_UI_EVENT_COMMAND`, `_MENU_OPENED`, `_MENU_CLOSED`, four widget kinds. Python:
-  the same on `ui.Ui`, `UiEvent.command`, `ui.PLATFORMS`, `ui.CHECK_KINDS`, `ui.ShortcutParseError`. The tutorial's
-  UI chapter and the C API guide gain "Menus, context menus and shortcuts"; the editor_lab demo (three languages,
-  byte for byte) drives a menu bar, submenus, a context menu and shortcuts headless (`ui/`), and `ui_demo.py` gives
-  its game a context menu and a shortcut. Tests: goldens at scales 1, 1.5 and 2 in the default and a custom theme,
-  pointer and keyboard sequences, C and Python against Rust (events and pixels), hostile values; fuzz
-  `shortcut_text` and `ui_events`. `tests/ui_theme_text.rs` changed with the theme (three more styles); a stray
-  `arrows.png` in the repository's root is deleted.
-- **Image editor**, piece 3b2a: modal dialogs in the UI toolkit. A dialog (`Ui::add_dialog`, `WidgetKind::Dialog`)
-  is a title bar, a body for the app's widgets (`dialog_body`, a scroll box) and a row of buttons
-  (`add_dialog_button`, each answering a `u32` result), kept out of the root's children and laid out, drawn and hit
-  only while open (`open_dialog`): centred, at most the viewport less 16 logical pixels each side (taller content
-  scrolls), on a stack of open dialogs with the theme's new `dim` drawn under the top one. The top dialog holds the
-  keyboard and the pointer: presses, the wheel and motion outside it are taken and reach nothing, Tab and the arrows
-  stay inside, only shortcuts scoped inside it run (the 3b1 `modal_top` hook made real), menu bars outside cannot be
-  reached while its own context menus work, and the focus moves to its first focusable widget (or its default
-  button) and comes back when it closes, also through stacked dialogs and removals. Enter presses the default
-  (`set_dialog_default`; a focused text input is submitted first, a focused button, text area or view keeps Enter,
-  a disabled default takes it and does nothing), Escape and the back action answer the cancel result
-  (`set_dialog_cancel`), and each answer closes the dialog with `UiEventKind::DialogClosed { result }`, or queues
-  `DialogResponse` while it holds (`set_dialog_hold`) until `close_dialog`; removing an open dialog closes it with no
-  event. Built in: `message_dialog` and `question_dialog` (`Buttons`, `Answer` codes), removed once closed. Theme:
-  `dialog` and `dialog_title` styles and the `dim` colour (in theme text, and in the C `BkUiTheme`, which grows: C
-  callers rebuild). C: `bk_ui_add_dialog`, `bk_ui_dialog_body`, `bk_ui_dialog_button_row`, `bk_ui_add_dialog_button`,
+  `bk_ui_add_menu_bar`, `bk_ui_add_menu`, `bk_ui_add_menu_item`, `bk_ui_add_menu_separator`, the context and open menu
+  calls and their rectangles, `BK_UI_EVENT_COMMAND`, `_MENU_OPENED`, `_MENU_CLOSED`, four widget kinds. Python: the same
+  on `ui.Ui`, `UiEvent.command`, `ui.PLATFORMS`, `ui.CHECK_KINDS`, `ui.ShortcutParseError`. The tutorial's UI chapter
+  and the C API guide gain "Menus, context menus and shortcuts"; the editor_lab demo (three languages, byte for byte)
+  drives a menu bar, submenus, a context menu and shortcuts headless (`ui/`), and `ui_demo.py` gives its game a context
+  menu and a shortcut. Tests: goldens at scales 1, 1.5 and 2 in the default and a custom theme, pointer and keyboard
+  sequences, C and Python against Rust (events and pixels), hostile values; fuzz `shortcut_text` and `ui_events`.
+  `tests/ui_theme_text.rs` changed with the theme (three more styles); a stray `arrows.png` in the repository's root is
+  deleted.
+- Modal dialogs in the UI toolkit. A dialog (`Ui::add_dialog`, `WidgetKind::Dialog`) is a title bar, a body for the
+  app's widgets (`dialog_body`, a scroll box) and a row of buttons (`add_dialog_button`, each answering a `u32` result),
+  kept out of the root's children and laid out, drawn and hit only while open (`open_dialog`): centred, at most the
+  viewport less 16 logical pixels each side (taller content scrolls), on a stack of open dialogs with the theme's new
+  `dim` drawn under the top one. The top dialog holds the keyboard and the pointer: presses, the wheel and motion
+  outside it are taken and reach nothing, Tab and the arrows stay inside, only shortcuts scoped inside it run (the
+  `modal_top` hook made real), menu bars outside cannot be reached while its own context menus work, and the focus moves
+  to its first focusable widget (or its default button) and comes back when it closes, also through stacked dialogs and
+  removals. Enter presses the default (`set_dialog_default`; a focused text input is submitted first, a focused button,
+  text area or view keeps Enter, a disabled default takes it and does nothing), Escape and the back action answer the
+  cancel result (`set_dialog_cancel`), and each answer closes the dialog with `UiEventKind::DialogClosed { result }`, or
+  queues `DialogResponse` while it holds (`set_dialog_hold`) until `close_dialog`; removing an open dialog closes it
+  with no event. Built in: `message_dialog` and `question_dialog` (`Buttons`, `Answer` codes), removed once closed.
+  Theme: `dialog` and `dialog_title` styles and the `dim` colour (in theme text, and in the C `BkUiTheme`, which grows:
+  C callers rebuild). C: `bk_ui_add_dialog`, `bk_ui_dialog_body`, `bk_ui_dialog_button_row`, `bk_ui_add_dialog_button`,
   `bk_ui_dialog_button_result`, `bk_ui_set_dialog_default` / `_default`, `bk_ui_set_dialog_cancel` / `_cancel`,
-  `bk_ui_set_dialog_hold` / `_hold`, `bk_ui_open_dialog`, `bk_ui_close_dialog`, `bk_ui_dialogs`,
-  `bk_ui_is_dialog_open`, `bk_ui_message_dialog`, `bk_ui_question_dialog`, `BK_UI_BUTTONS_*`, `BK_UI_ANSWER_*`,
-  `BK_UI_KIND_DIALOG`, `BK_UI_EVENT_DIALOG_CLOSED`, `_DIALOG_RESPONSE`. Python: the same on `ui.Ui`,
-  `UiEvent.result`, `ui.BUTTONS`, `ui.ANSWER_*`. The tutorial's UI chapter gains "Dialogs", the C API guide "Modal
-  dialogs" and the ui module's docs "Modal dialogs"; the editor_lab demo (three languages, byte for byte) fills a
-  layer's properties in a holding dialog with a question stacked over it and a message (`ui/dialog.png`,
-  `ui/message.png`), and `ui_demo.py`'s Reset button asks first. Tests: goldens at scales 1, 1.5 and 2 in the
-  default and a custom theme, keyboard and pointer sequences (focus, Enter, Escape, stacked, holding, shortcuts and
-  context menus inside, the gamepad's actions), C and Python against Rust (events and pixels), hostile values; fuzz
-  `ui_events` with dialogs. `tests/ui_theme_text.rs` changed with the theme (two more styles and `dim`), and
-  `test_demos.py`'s gamepad test answers the new Reset question.
-- **Image editor**, piece 3b2b: the colour picker and the images the UI owns. A colour picker
-  (`Ui::add_color_picker`, `WidgetKind::ColorPicker`) holds a colour as exact codes at 8 or 16 bits (a document's
-  depths): an HSV square with hue and alpha strips (drag, or arrow-key steps), the old colour (a click goes back) and
-  the new, up to 16 preset swatches (`set_color_picker_swatches`) and the recent colours (`recent_colors`, 16-bit
-  codes shared by every picker of a `Ui`, newest first, saved and read as text), and R, G, B, A (codes), H, S, V
-  (degrees and percent, 2 decimals at 8 bits and 4 at 16) and hex fields (`parse_color_text`: 8- or 16-bit digits at
-  either depth) taking their text on Enter or when the focus leaves. Every 8-bit colour and 16-bit colours (every value
-  per channel and a seeded million) round trip exactly through the model, hex and the HSV fields; a grey keeps its
-  hue and black its saturation. `color_picker_value`, `set_color_picker_value`, `color_picker_f32` /
-  `set_color_picker_f32` (for a document's tools), `color_picker_hsv`, `set_color_picker_depth`,
-  `color_picker_part` (`PickerPart`); each user change queues `Changed` on the picker. `Ui::color_dialog` puts one
-  in a dialog with OK and Cancel (OK adds the colour to the recent ones; `dialog_color_picker` reads it after it
-  closes). The UI's own images: ids from `0x8000_0000` (the lowest free first), drawn by both renderers, freed with
-  their widget, read with `image_pixels`, `image_owner` and `owned_image_count`, refused by `update_image` and
-  `set_gpu_image`. Theme: the `color_picker` style (in theme text and the C `BkUiTheme`, which grows: C callers
-  rebuild). C: `bk_ui_add_color_picker`, `bk_ui_color_picker_value` / `_set_`, `_float` / `_set_..._float`,
-  `bk_ui_color_picker_hsv`, `bk_ui_set_color_picker_depth`, `bk_ui_set_color_picker_swatches`,
+  `bk_ui_set_dialog_hold` / `_hold`, `bk_ui_open_dialog`, `bk_ui_close_dialog`, `bk_ui_dialogs`, `bk_ui_is_dialog_open`,
+  `bk_ui_message_dialog`, `bk_ui_question_dialog`, `BK_UI_BUTTONS_*`, `BK_UI_ANSWER_*`, `BK_UI_KIND_DIALOG`,
+  `BK_UI_EVENT_DIALOG_CLOSED`, `_DIALOG_RESPONSE`. Python: the same on `ui.Ui`, `UiEvent.result`, `ui.BUTTONS`,
+  `ui.ANSWER_*`. The tutorial's UI chapter gains "Dialogs", the C API guide "Modal dialogs" and the ui module's docs
+  "Modal dialogs"; the editor_lab demo (three languages, byte for byte) fills a layer's properties in a holding dialog
+  with a question stacked over it and a message (`ui/dialog.png`, `ui/message.png`), and `ui_demo.py`'s Reset button
+  asks first. Tests: goldens at scales 1, 1.5 and 2 in the default and a custom theme, keyboard and pointer sequences
+  (focus, Enter, Escape, stacked, holding, shortcuts and context menus inside, the gamepad's actions), C and Python
+  against Rust (events and pixels), hostile values; fuzz `ui_events` with dialogs. `tests/ui_theme_text.rs` changed with
+  the theme (two more styles and `dim`), and `test_demos.py`'s gamepad test answers the new Reset question.
+- The colour picker and the images the UI owns. A colour picker (`Ui::add_color_picker`, `WidgetKind::ColorPicker`)
+  holds a colour as exact codes at 8 or 16 bits (a document's depths): an HSV square with hue and alpha strips (drag, or
+  arrow-key steps), the old colour (a click goes back) and the new, up to 16 preset swatches
+  (`set_color_picker_swatches`) and the recent colours (`recent_colors`, 16-bit codes shared by every picker of a `Ui`,
+  newest first, saved and read as text), and R, G, B, A (codes), H, S, V (degrees and percent, 2 decimals at 8 bits and
+  4 at 16) and hex fields (`parse_color_text`: 8- or 16-bit digits at either depth) taking their text on Enter or when
+  the focus leaves. Every 8-bit colour and 16-bit colours (every value per channel and a seeded million) round trip
+  exactly through the model, hex and the HSV fields; a grey keeps its hue and black its saturation.
+  `color_picker_value`, `set_color_picker_value`, `color_picker_f32` / `set_color_picker_f32` (for a document's tools),
+  `color_picker_hsv`, `set_color_picker_depth`, `color_picker_part` (`PickerPart`); each user change queues `Changed` on
+  the picker. `Ui::color_dialog` puts one in a dialog with OK and Cancel (OK adds the colour to the recent ones;
+  `dialog_color_picker` reads it after it closes). The UI's own images: ids from `0x8000_0000` (the lowest free first),
+  drawn by both renderers, freed with their widget, read with `image_pixels`, `image_owner` and `owned_image_count`,
+  refused by `update_image` and `set_gpu_image`. Theme: the `color_picker` style (in theme text and the C `BkUiTheme`,
+  which grows: C callers rebuild). C: `bk_ui_add_color_picker`, `bk_ui_color_picker_value` / `_set_`, `_float` /
+  `_set_..._float`, `bk_ui_color_picker_hsv`, `bk_ui_set_color_picker_depth`, `bk_ui_set_color_picker_swatches`,
   `bk_ui_color_picker_part` (`BK_UI_PICKER_*`), `bk_ui_parse_color`, `bk_ui_recent_colors`, `bk_ui_add_recent_color`,
   `bk_ui_set_recent_colors`, `bk_ui_recent_colors_text` / `_set_`, `bk_ui_color_dialog`, `bk_ui_dialog_color_picker`,
   `bk_ui_image_size`, `bk_ui_image_read`, `bk_ui_image_owner`, `bk_ui_owned_image_count`, `BK_UI_KIND_COLOR_PICKER`.
-  Python: the same on `ui.Ui`, `ui.parse_color`, `ui.PICKER_PARTS`. The tutorial's UI chapter gains "Colour
-  pickers", the C API guide "Colour pickers and the UI's own images" and the ui module's docs "Colour pickers"; the
-  editor_lab demo (three languages, byte for byte) answers a 16-bit colour dialog from its fields and uses an 8-bit
-  picker by the pointer (`ui/picker.png`), and `ui_demo.py`'s ship takes its colour from a colour dialog. Tests:
-  goldens at scales 1, 1.5 and 2 in the default and a custom theme, pointer, keys and fields, depth changes, owned
-  images, C and Python against Rust (events, colours and pixels), hostile values; fuzz `color_text` (new) and
-  `ui_events` with pickers. `tests/ui_theme_text.rs` changed with the theme (one more style).
-- **Image editor**, piece 3b3: the thumbnail grid, as the base of 4b's browser. A thumbnail grid
-  (`Ui::add_thumbnail_grid`, `WidgetKind::Thumbnails`) is a view: items from a `RowSource` (top level only; the first
-  cell the label, the icon shown until the thumbnail comes) as square thumbnails with labels in rows that wrap to the
-  width and scroll, of which only the rows that show are asked for, laid out and drawn (a million items cost what a
-  screenful does). It shares the views' selection (multiple at first), cursor, anchor and events: a click selects one,
-  Ctrl+click toggles, Shift+click selects a range; Left and Right move by an item, Up and Down by a row, Page Up and
-  Page Down by the rows that show, Home and End to the ends; Space, Ctrl+A, Enter and double clicks as in lists; the
-  gamepad's directions move by item and row. Labels too wide are cut and end in "...". Thumbnails come by event: an
-  item that comes into view without one queues `UiEventKind::ThumbnailWanted { key }` (after the layout, once while
-  it shows), and `set_thumbnail` keeps a copy fitting the box (`set_thumbnail_size`, 96 logical pixels) at the
-  physical size, shrunk by a premultiplied area average with integer weights and never enlarged, as an image the UI
-  owns; until then the box shows the item's icon or the theme's `placeholder`. The copies stay under a byte budget
-  (`set_thumbnail_budget`, 64 MiB), the least recently shown dropped first, never one that shows; a new scale or box
-  size drops them and asks again; `forget_thumbnail` drops changed ones; `thumbnail_image`, `thumbnail_rect`,
-  `thumbnail_count`, `thumbnail_bytes`, `grid_columns`. A right press on a view's row or item (lists, trees, tables
-  and grids) now moves the cursor there first, selecting just it unless it is selected already, before the context
-  menu opens; the Menu key and Shift+F10 open a view's context menu at its cursor's row. Theme: the `thumbnail`
-  style, `placeholder` and `thumbnail_gap` (in theme text and at the end of the C `BkUiTheme`, which grows: C callers
-  rebuild). C: `bk_ui_add_thumbnail_grid`, `bk_ui_set_thumbnail`, `bk_ui_forget_thumbnail(s)`,
-  `bk_ui_set_thumbnail_size` / `bk_ui_thumbnail_size`, `bk_ui_set_thumbnail_budget` / `bk_ui_thumbnail_budget`,
-  `bk_ui_thumbnail_usage`, `bk_ui_thumbnail_image`, `bk_ui_thumbnail_rect`, `bk_ui_grid_columns`,
-  `BK_UI_KIND_THUMBNAILS`, `BK_UI_EVENT_THUMBNAIL_WANTED`. Python: the same on `ui.Ui` (`thumbnail_usage` gives count
-  and bytes), the ``"thumbnails"`` kind and the ``"thumbnail_wanted"`` event. The tutorial's UI chapter gains
-  "Thumbnail grids", the C API guide "Thumbnail grids" and the ui module's docs a part on them; the editor_lab demo
-  (three languages, byte for byte) fills a grid of 40 layer pictures given late, moves through it by keys, opens a
-  context menu on an item and sets the budget (`ui/thumbs.png`, `ui/thumbs_end.png`), and `ui_demo.py` picks the
-  game's sky from a Backdrop grid whose thumbnails come one per frame. Tests: goldens at scales 1, 1.5 and 2 in the
-  default and a custom theme, layout at every scale, 5 000 and a million items drawing only what shows, keys and the
-  pointer, late and forgotten thumbnails, the budget, the area average against a floating-point one, context menus,
-  C and Python against Rust (events, usage and pixels), hostile values, live handle counts; fuzz `ui_events` now covers
-  all of 3b (a grid with thumbnails, the budget, the box size and item counts). `tests/ui_theme_text.rs` changed with
-  the theme (one more style, `placeholder` and `thumbnail_gap`).
-- **Image editor**, piece 3c1: the tool controller's core (Rust), and views that turn. `imaging::doc::tools::Tools`
-  turns pointer, pen, wheel, key and modifier events in a view's logical coordinates (sub-pixel, any device scale,
-  mapped through the view's zoom, pan, rotation and mirror) into commands on a `History` and changes of a `View`,
-  headless: `Input` (`Down`, `Move` with coalesced `Sample`s carrying the caller's time, pressure and tilt, `Up`,
-  `Wheel` by lines or pixels, `Key`, `Mods`, `Leave`, `FocusLost`, `Deactivated`, `ModalOpened`), and `ToolEvent`s
-  polled back (`Status` with the canvas position, pixel, the merged colour as codes and the selection's or the box's
-  size; `StepMade`, `ToolChanged`, `CursorChanged` with `ToolCursor` data and its nearest `BK_CURSOR_*`, `LayerChosen`,
-  `GuidesChanged`, `ViewChanged`, `OptionsChanged`, `Refused`). Tools: move (auto-selecting the topmost layer showing
-  a pixel, or its outermost group; what is selected of a pixel layer when something is; guides dragged and dropped
-  off the view; Shift along an axis or diagonal), marquee (rectangle or ellipse on whole pixels; Shift, Alt and Space
-  during the drag), lasso (freehand or polygonal: clicks, Backspace, Enter, a click on the first corner), magic wand
-  (merged or the current layer), pan, zoom (a click, Alt out, scrubby, or a box) and rotate view (Shift snaps, a
-  double click straightens). Selection tools combine by the modifiers at the press and move the outline when pressed
-  inside the selection; arrows nudge (1, Shift 10). Each gesture is at most one step: a move holds a step open and
-  does it again from the start at each new place, so the step, and a session script, hold only the final command;
-  Escape cancels, and focus lost, deactivation, a modal dialog and a second pointer cancel the gesture under way, a
-  missed release ends it. Temporary tools: Space (pan; with the primary modifier zoom), the primary modifier with a
-  selection tool (move); the middle button pans with any tool; the wheel scrolls or zooms. `Tools::commands` (22 with
-  default shortcuts: tool keys, zoom, fit, 100%, rotation, flip, select all, none, invert, undo, redo),
-  `Tools::install` into a `Ui` and `run_command`. Options and presets as data with a text form like the theme's
-  (`ToolSettings`, `brightkiln tools 1`). The view: `View::set_rotation` (any angle, about its centre; the chunks do
-  not depend on it, so turning draws nothing again) and `set_flip`, a turned view sampling its plane bilinearly
-  (quarter turns and mirrors exact; mapping, zooming, panning and fitting follow), and `View::set_overlay` with
-  `Overlay` shapes in canvas coordinates drawn at a fixed size on the screen (lines solid, in ants or black on white,
-  ellipses, square and round handles, shading outside a polygon) through the coverage rasterizer; on the GPU a turned
-  view, and the box an overlay draws on, are put together on the CPU (the same pixels). Unturned views without an
+  Python: the same on `ui.Ui`, `ui.parse_color`, `ui.PICKER_PARTS`. The tutorial's UI chapter gains "Colour pickers",
+  the C API guide "Colour pickers and the UI's own images" and the ui module's docs "Colour pickers"; the editor_lab
+  demo (three languages, byte for byte) answers a 16-bit colour dialog from its fields and uses an 8-bit picker by the
+  pointer (`ui/picker.png`), and `ui_demo.py`'s ship takes its colour from a colour dialog. Tests: goldens at scales 1,
+  1.5 and 2 in the default and a custom theme, pointer, keys and fields, depth changes, owned images, C and Python
+  against Rust (events, colours and pixels), hostile values; fuzz `color_text` (new) and `ui_events` with pickers.
+  `tests/ui_theme_text.rs` changed with the theme (one more style).
+- The thumbnail grid, as the base of the image browser. A thumbnail grid (`Ui::add_thumbnail_grid`,
+  `WidgetKind::Thumbnails`) is a view: items from a `RowSource` (top level only; the first cell the label, the icon
+  shown until the thumbnail comes) as square thumbnails with labels in rows that wrap to the width and scroll, of which
+  only the rows that show are asked for, laid out and drawn (a million items cost what a screenful does). It shares the
+  views' selection (multiple at first), cursor, anchor and events: a click selects one, Ctrl+click toggles, Shift+click
+  selects a range; Left and Right move by an item, Up and Down by a row, Page Up and Page Down by the rows that show,
+  Home and End to the ends; Space, Ctrl+A, Enter and double clicks as in lists; the gamepad's directions move by item
+  and row. Labels too wide are cut and end in "...". Thumbnails come by event: an item that comes into view without one
+  queues `UiEventKind::ThumbnailWanted { key }` (after the layout, once while it shows), and `set_thumbnail` keeps a
+  copy fitting the box (`set_thumbnail_size`, 96 logical pixels) at the physical size, shrunk by a premultiplied area
+  average with integer weights and never enlarged, as an image the UI owns; until then the box shows the item's icon or
+  the theme's `placeholder`. The copies stay under a byte budget (`set_thumbnail_budget`, 64 MiB), the least recently
+  shown dropped first, never one that shows; a new scale or box size drops them and asks again; `forget_thumbnail` drops
+  changed ones; `thumbnail_image`, `thumbnail_rect`, `thumbnail_count`, `thumbnail_bytes`, `grid_columns`. A right press
+  on a view's row or item (lists, trees, tables and grids) now moves the cursor there first, selecting just it unless it
+  is selected already, before the context menu opens; the Menu key and Shift+F10 open a view's context menu at its
+  cursor's row. Theme: the `thumbnail` style, `placeholder` and `thumbnail_gap` (in theme text and at the end of the C
+  `BkUiTheme`, which grows: C callers rebuild). C: `bk_ui_add_thumbnail_grid`, `bk_ui_set_thumbnail`,
+  `bk_ui_forget_thumbnail(s)`, `bk_ui_set_thumbnail_size` / `bk_ui_thumbnail_size`, `bk_ui_set_thumbnail_budget` /
+  `bk_ui_thumbnail_budget`, `bk_ui_thumbnail_usage`, `bk_ui_thumbnail_image`, `bk_ui_thumbnail_rect`,
+  `bk_ui_grid_columns`, `BK_UI_KIND_THUMBNAILS`, `BK_UI_EVENT_THUMBNAIL_WANTED`. Python: the same on `ui.Ui`
+  (`thumbnail_usage` gives count and bytes), the ``"thumbnails"`` kind and the ``"thumbnail_wanted"`` event. The
+  tutorial's UI chapter gains "Thumbnail grids", the C API guide "Thumbnail grids" and the ui module's docs a part on
+  them; the editor_lab demo (three languages, byte for byte) fills a grid of 40 layer pictures given late, moves through
+  it by keys, opens a context menu on an item and sets the budget (`ui/thumbs.png`, `ui/thumbs_end.png`), and
+  `ui_demo.py` picks the game's sky from a Backdrop grid whose thumbnails come one per frame. Tests: goldens at scales
+  1, 1.5 and 2 in the default and a custom theme, layout at every scale, 5 000 and a million items drawing only what
+  shows, keys and the pointer, late and forgotten thumbnails, the budget, the area average against a floating-point one,
+  context menus, C and Python against Rust (events, usage and pixels), hostile values, live handle counts; fuzz
+  `ui_events` now covers all of these (a grid with thumbnails, the budget, the box size and item counts).
+  `tests/ui_theme_text.rs` changed with the theme (one more style, `placeholder` and `thumbnail_gap`).
+- What every list, tree, table and thumbnail grid does besides clicks and keys (`ui`; C and Python too). Type-ahead
+  find: text typed while a view has focus (`Ui::type_text`) moves the cursor to the first row from it whose first cell
+  begins with it, case ignored by `char::to_lowercase` (`starts_with_folded`); the same letter again steps on through
+  the rows starting with it, a second's pause of `Ui::step` starts again, Space inside a search is text, and plain
+  printable keys are not taken as shortcuts while a view has focus. `RowSource::find_prefix` (Rust) answers it for large
+  sources (by default it fills rows in turn). Rubber bands: in views that select several, a drag from empty space (a
+  grid's gaps, below a list's rows), or from a row past its text (the press still selects the row; a drag then bands),
+  selects what the band meets, Shift adding to and Ctrl toggling the selection before the press; Escape puts it back,
+  the view scrolls on each step while the pointer is past its top or bottom, the cursor ends on the item under the
+  band's corner, and a plain click on empty space clears the selection. Rows marked `ViewRow::movable` (C
+  `bk_ui_row_set_movable`, Python `ViewRow.movable`) can be dragged among their siblings (lists, trees, grids; a line
+  shows where they go): `UiEventKind::RowMoved { key, index }` (C `BK_UI_EVENT_ROW_MOVED`, the index in `ascending`;
+  Python ``"row_moved"`` with `UiEvent.index`), and the app moves it. A thumbnail grid's copies can go through a display
+  map (`Ui::set_thumbnail_display`, C `bk_ui_set_thumbnail_display` and Python `Ui.set_thumbnail_display` with a colour
+  transform), as a colour picker's images do. Dialogs keep a fixed size given by `set_size` (tested; no change needed).
+  Tests: `tests/ui_view_gestures.rs` (goldens `ui_gestures_band_*`, `ui_gestures_move_*`), `tests/ffi_ui_gestures.rs`,
+  `python/tests/test_ui_gestures.py`; fuzz `ui_events` with the new ops.
+
+### The tool controller, guides and rulers
+
+- The tool controller's core (Rust), and views that turn. `imaging::doc::tools::Tools` turns pointer, pen, wheel, key
+  and modifier events in a view's logical coordinates (sub-pixel, any device scale, mapped through the view's zoom, pan,
+  rotation and mirror) into commands on a `History` and changes of a `View`, headless: `Input` (`Down`, `Move` with
+  coalesced `Sample`s carrying the caller's time, pressure and tilt, `Up`, `Wheel` by lines or pixels, `Key`, `Mods`,
+  `Leave`, `FocusLost`, `Deactivated`, `ModalOpened`), and `ToolEvent`s polled back (`Status` with the canvas position,
+  pixel, the merged colour as codes and the selection's or the box's size; `StepMade`, `ToolChanged`, `CursorChanged`
+  with `ToolCursor` data and its nearest `BK_CURSOR_*`, `LayerChosen`, `GuidesChanged`, `ViewChanged`, `OptionsChanged`,
+  `Refused`). Tools: move (auto-selecting the topmost layer showing a pixel, or its outermost group; what is selected of
+  a pixel layer when something is; guides dragged and dropped off the view; Shift along an axis or diagonal), marquee
+  (rectangle or ellipse on whole pixels; Shift, Alt and Space during the drag), lasso (freehand or polygonal: clicks,
+  Backspace, Enter, a click on the first corner), magic wand (merged or the current layer), pan, zoom (a click, Alt out,
+  scrubby, or a box) and rotate view (Shift snaps, a double click straightens). Selection tools combine by the modifiers
+  at the press and move the outline when pressed inside the selection; arrows nudge (1, Shift 10). Each gesture is at
+  most one step: a move holds a step open and does it again from the start at each new place, so the step, and a session
+  script, hold only the final command; Escape cancels, and focus lost, deactivation, a modal dialog and a second pointer
+  cancel the gesture under way, a missed release ends it. Temporary tools: Space (pan; with the primary modifier zoom),
+  the primary modifier with a selection tool (move); the middle button pans with any tool; the wheel scrolls or zooms.
+  `Tools::commands` (22 with default shortcuts: tool keys, zoom, fit, 100%, rotation, flip, select all, none, invert,
+  undo, redo), `Tools::install` into a `Ui` and `run_command`. Options and presets as data with a text form like the
+  theme's (`ToolSettings`, `brightkiln tools 1`). The view: `View::set_rotation` (any angle, about its centre; the
+  chunks do not depend on it, so turning draws nothing again) and `set_flip`, a turned view sampling its plane
+  bilinearly (quarter turns and mirrors exact; mapping, zooming, panning and fitting follow), and `View::set_overlay`
+  with `Overlay` shapes in canvas coordinates drawn at a fixed size on the screen (lines solid, in ants or black on
+  white, ellipses, square and round handles, shading outside a polygon) through the coverage rasterizer; on the GPU a
+  turned view, and the box an overlay draws on, are put together on the CPU (the same pixels). Unturned views without an
   overlay draw exactly as before. Tests (`tests/imaging_doc_tools.rs`): turned views against the plane of an unturned
   one by the rule, mapping and fitting, handles the same size at every zoom and scale, lines, ants and shading; every
-  tool by scripted events at device scales 1, 1.5 and 2, zooms, turns and a mirror against the commands it should
-  make on a second history, with undo and redo after each; modifiers changed midway; cancels and every
-  interruption; temporary tools; commands through a `Ui`; status and cursors; scripts recorded from gestures played
-  back; options text; hostile values. Fuzz `tool_events` (event sequences through fuzzed views: no step left open,
-  scripts play back, undoing every step gives the first document).
-- **Image editor**, piece 3c2: free transform and crop in the tool controller. `edit.free_transform` (primary+T)
-  opens a free transform of the current layer (what is selected of a pixel layer when something is), its box the
-  layer's content bounds or the selection's: corner handles scale about the opposite corner (Shift keeps the
-  proportions, Alt about the centre, the primary modifier moves a corner alone for a perspective), edge handles
-  stretch, a press inside moves, outside turns about a pivot that can be dragged (Shift snaps), arrows move; a
-  preview document (the layer transformed bilinearly) is what `Tools::shown` gives meanwhile, and Enter, a double
-  click inside, a tool chosen or `finish` commit it as one `"free transform"` step with the document's sampler
-  (`History::transform` / `transform_selected` from the box onto the quad); Escape and undo cancel it. The crop tool
-  (`Tool::Crop`, C) draws a box on whole pixels (Shift square, Alt from its centre), changed by its handles (Shift
-  keeps the proportions), moved, and turned from outside; the primary modifier draws a straightening line (the box
-  turns so the line becomes level or upright, the whole canvas when there was no box); the outside is shaded.
-  Committed (Enter, a double click inside, a tool chosen), it is one `"crop"` step: a turn of the canvas the other
-  way, then the crop (`CropOptions::delete`, default on, also in the options text as `crop.delete`). Sessions stay
-  open across clicks; an interruption puts back the drag under way and keeps the session. `Tools::transform_quad`,
-  `Tools::crop_box`; `ToolCursor::ResizeNwse` / `ResizeNesw` (handles by their direction on the screen). Every
-  change a controller makes of several commands is now one step (a crop's turn and cut). Tests: corners, edges,
-  Alt, Shift and the primary modifier changed midway, moves, turns about a moved pivot, perspectives, the preview,
-  Escape, interruptions, commits by tool and double click, the selection's contents, crop boxes drawn, resized,
+  tool by scripted events at device scales 1, 1.5 and 2, zooms, turns and a mirror against the commands it should make
+  on a second history, with undo and redo after each; modifiers changed midway; cancels and every interruption;
+  temporary tools; commands through a `Ui`; status and cursors; scripts recorded from gestures played back; options
+  text; hostile values. Fuzz `tool_events` (event sequences through fuzzed views: no step left open, scripts play back,
+  undoing every step gives the first document).
+- Free transform and crop in the tool controller. `edit.free_transform` (primary+T) opens a free transform of the
+  current layer (what is selected of a pixel layer when something is), its box the layer's content bounds or the
+  selection's: corner handles scale about the opposite corner (Shift keeps the proportions, Alt about the centre, the
+  primary modifier moves a corner alone for a perspective), edge handles stretch, a press inside moves, outside turns
+  about a pivot that can be dragged (Shift snaps), arrows move; a preview document (the layer transformed bilinearly) is
+  what `Tools::shown` gives meanwhile, and Enter, a double click inside, a tool chosen or `finish` commit it as one
+  `"free transform"` step with the document's sampler (`History::transform` / `transform_selected` from the box onto the
+  quad); Escape and undo cancel it. The crop tool (`Tool::Crop`, C) draws a box on whole pixels (Shift square, Alt from
+  its centre), changed by its handles (Shift keeps the proportions), moved, and turned from outside; the primary
+  modifier draws a straightening line (the box turns so the line becomes level or upright, the whole canvas when there
+  was no box); the outside is shaded. Committed (Enter, a double click inside, a tool chosen), it is one `"crop"` step:
+  a turn of the canvas the other way, then the crop (`CropOptions::delete`, default on, also in the options text as
+  `crop.delete`). Sessions stay open across clicks; an interruption puts back the drag under way and keeps the session.
+  `Tools::transform_quad`, `Tools::crop_box`; `ToolCursor::ResizeNwse` / `ResizeNesw` (handles by their direction on the
+  screen). Every change a controller makes of several commands is now one step (a crop's turn and cut). Tests: corners,
+  edges, Alt, Shift and the primary modifier changed midway, moves, turns about a moved pivot, perspectives, the
+  preview, Escape, interruptions, commits by tool and double click, the selection's contents, crop boxes drawn, resized,
   moved, turned and straightened against the commands they should make, at every scale, zoom and turn; fuzz
   `tool_events` with both.
-- Roadmap: Web Kiln divided into I to V; HTML, CSS and URLs as data (I) and pages and sites from code (II) brought
-  forward to 0.37 and 0.38; later versions renumbered.
-- **Image editor**, piece 3c3: painting in the tool controller. New tools: `Tool::Brush` (B) and `Tool::Eraser` (E)
-  paint the current layer's pixels, or its mask (`Tools::set_mask`, `edit.paint_mask`), as a live stroke, one
-  `stroke_add` per event (only the tiles touched change, so a view redraws only the chunks over them) and one
-  `"brush"` / `"eraser"` step on release holding the stroke's points (a script plays them back to the same pixels);
-  the pointer's samples go through a pulled-string stabiliser (`BrushOptions::smoothing`, logical pixels, 0 to 100)
-  and centripetal Catmull-Rom curves (`curves`; steps of at most a quarter of the brush's size, one point of lag,
-  the tail drawn to the real end on release), deterministic from the events alone; a pen's pressure goes through
-  `PenOptions::pressure`, a `PressureCurve` of 2 to 8 points (Fritsch-Carlson's monotone cubic, the identity by
-  default), mice pressing fully, tilt carried but not read; a pen's eraser end is the eraser, with its own options,
-  while its events come; Shift+click draws a line on from the last stroke's end; the overlay shows the brush's
-  outline at the pointer (`OverlayLine::Contrast`; a cross under 4 logical pixels). An interruption keeps a stroke
-  as painted so far, Escape drops it. `Tool::Eyedropper` (I; Alt held with a painting tool) picks the foreground
-  colour (Alt: the background) through `Document::pick` (1, 3 or 5 pixels a side, merged or the current layer),
-  `ToolEvent::ColorPicked` giving codes at the document's depth; `Tools::foreground` / `background` and their
-  setters, `color.swap` (X) and `color.reset` (D), `ToolEvent::ColorsChanged`. `Tool::Fill` (a `"fill"` step:
-  tolerance, contiguous, diagonal, merged, opacity, blend mode) and `Tool::Gradient` (G and Shift+G between them):
-  a gradient is drawn as it is dragged in a step held open and drawn again from the start at each change; once
-  released its ends stay as handles to drag (Shift snaps the angle on the screen), and Enter, a press away, a tool
-  chosen or `finish` keep it as one `"gradient"` step, Escape or undo drop it (`Tools::gradient_ends`; kinds,
-  spread, stops `fg_bg` or `fg_clear`, reverse). `Tool::Text` (T): a click asks the app for text
-  (`ToolEvent::TextWanted`) for a text layer clicked (a drag moves it) or a new one at the point, given with
-  `Tools::set_text` (`"add text"` above the current layer with the text options and the foreground colour, or
-  `"edit text"`). Keys: [ and ] the size, Shift+[ and ] the hardness, number keys the opacity (two within
-  `GeneralOptions::digit_time` an exact percent: `Input::Key` gains `time`, `Input::key_at`). Options text groups
-  `brush`, `eraser`, `eyedropper`, `fill`, `gradient`, `text`, `pen`, with presets for each tool;
-  `Tools::last_stroke`; `ToolCursor::Brush`, `Eyedropper`, `Fill`, `Text`. A stroke latency bench
+- Painting in the tool controller. New tools: `Tool::Brush` (B) and `Tool::Eraser` (E) paint the current layer's pixels,
+  or its mask (`Tools::set_mask`, `edit.paint_mask`), as a live stroke, one `stroke_add` per event (only the tiles
+  touched change, so a view redraws only the chunks over them) and one `"brush"` / `"eraser"` step on release holding
+  the stroke's points (a script plays them back to the same pixels); the pointer's samples go through a pulled-string
+  stabiliser (`BrushOptions::smoothing`, logical pixels, 0 to 100) and centripetal Catmull-Rom curves (`curves`; steps
+  of at most a quarter of the brush's size, one point of lag, the tail drawn to the real end on release), deterministic
+  from the events alone; a pen's pressure goes through `PenOptions::pressure`, a `PressureCurve` of 2 to 8 points
+  (Fritsch-Carlson's monotone cubic, the identity by default), mice pressing fully, tilt carried but not read; a pen's
+  eraser end is the eraser, with its own options, while its events come; Shift+click draws a line on from the last
+  stroke's end; the overlay shows the brush's outline at the pointer (`OverlayLine::Contrast`; a cross under 4 logical
+  pixels). An interruption keeps a stroke as painted so far, Escape drops it. `Tool::Eyedropper` (I; Alt held with a
+  painting tool) picks the foreground colour (Alt: the background) through `Document::pick` (1, 3 or 5 pixels a side,
+  merged or the current layer), `ToolEvent::ColorPicked` giving codes at the document's depth; `Tools::foreground` /
+  `background` and their setters, `color.swap` (X) and `color.reset` (D), `ToolEvent::ColorsChanged`. `Tool::Fill` (a
+  `"fill"` step: tolerance, contiguous, diagonal, merged, opacity, blend mode) and `Tool::Gradient` (G and Shift+G
+  between them): a gradient is drawn as it is dragged in a step held open and drawn again from the start at each change;
+  once released its ends stay as handles to drag (Shift snaps the angle on the screen), and Enter, a press away, a tool
+  chosen or `finish` keep it as one `"gradient"` step, Escape or undo drop it (`Tools::gradient_ends`; kinds, spread,
+  stops `fg_bg` or `fg_clear`, reverse). `Tool::Text` (T): a click asks the app for text (`ToolEvent::TextWanted`) for a
+  text layer clicked (a drag moves it) or a new one at the point, given with `Tools::set_text` (`"add text"` above the
+  current layer with the text options and the foreground colour, or `"edit text"`). Keys: [ and ] the size, Shift+[ and
+  ] the hardness, number keys the opacity (two within `GeneralOptions::digit_time` an exact percent: `Input::Key` gains
+  `time`, `Input::key_at`). Options text groups `brush`, `eraser`, `eyedropper`, `fill`, `gradient`, `text`, `pen`, with
+  presets for each tool; `Tools::last_stroke`; `ToolCursor::Brush`, `Eyedropper`, `Fill`, `Text`. A stroke latency bench
   (`tests/imaging_doc_tools_bench.rs`, ignored). Tests: each tool by scripted events against the commands it should
-  make, at every scale, zoom, turn and mirror; the stabiliser and curves against a reference of their rule; the
-  pressure curve against Fritsch-Carlson written again; the eraser end, Shift+click, interruptions, Escape, keys,
-  options text, scripts played back, hostile values; fuzz `tool_events` with every new tool, command and option.
-- **Fixed** (found by 3c3): `Tools::apply_preset` did nothing for a crop preset (its options were read but not
-  applied, and it returned false).
-- **Image editor**, piece 3c4: the tool controller from C and Python, the guide and the demo; piece 3 is done. C:
-  `BkImgTools` (`bk_img_tools_*`) takes the document and view handles in each call (the document's history must be
-  on: gestures cancel and redo their steps), events as `BkImgToolInput` with `BkImgToolSample` arrays
-  (`BK_IMG_INPUT_*`, `BK_IMG_DEVICE_*`, `BK_IMG_BUTTON_*`, `BK_UI_MOD_*` bits), polled as `BkImgToolEvent`
-  (`BK_IMG_TOOL_EVENT_*`, their text valid until the next poll), tools as `BK_IMG_TOOL_*`, cursors as
-  `BK_IMG_TOOL_CURSOR_*` with the nearest `BK_CURSOR_*`, options and presets as the `brightkiln tools 1` text,
-  commands by name and `bk_img_tools_install` on a `BkUi`, colours, the mask flag, text answered, the view updated
-  with a free transform's preview (`bk_img_tools_update_view`), the last stroke, a gradient's ends, a transform's
-  quad and a crop box; `BkImgView` gains `bk_img_view_rotation` / `_set_rotation`, `_flipped` / `_set_flip` and
-  `_overlay` / `_set_overlay` (overlay shapes as a JSON array). Python: `imaging.Tools` (`press`, `move`,
-  `release`, `wheel`, `key`, the interruptions, `poll` / `events` giving `imaging.ToolEvent`s, `set_tool`,
+  make, at every scale, zoom, turn and mirror; the stabiliser and curves against a reference of their rule; the pressure
+  curve against Fritsch-Carlson written again; the eraser end, Shift+click, interruptions, Escape, keys, options text,
+  scripts played back, hostile values; fuzz `tool_events` with every new tool, command and option.
+- Fixed: `Tools::apply_preset` did nothing for a crop preset (its options were read but not applied, and it returned
+  false).
+- The tool controller from C and Python, the guide and the demo. C: `BkImgTools` (`bk_img_tools_*`) takes the document
+  and view handles in each call (the document's history must be on: gestures cancel and redo their steps), events as
+  `BkImgToolInput` with `BkImgToolSample` arrays (`BK_IMG_INPUT_*`, `BK_IMG_DEVICE_*`, `BK_IMG_BUTTON_*`, `BK_UI_MOD_*`
+  bits), polled as `BkImgToolEvent` (`BK_IMG_TOOL_EVENT_*`, their text valid until the next poll), tools as
+  `BK_IMG_TOOL_*`, cursors as `BK_IMG_TOOL_CURSOR_*` with the nearest `BK_CURSOR_*`, options and presets as the
+  `brightkiln tools 1` text, commands by name and `bk_img_tools_install` on a `BkUi`, colours, the mask flag, text
+  answered, the view updated with a free transform's preview (`bk_img_tools_update_view`), the last stroke, a gradient's
+  ends, a transform's quad and a crop box; `BkImgView` gains `bk_img_view_rotation` / `_set_rotation`, `_flipped` /
+  `_set_flip` and `_overlay` / `_set_overlay` (overlay shapes as a JSON array). Python: `imaging.Tools` (`press`,
+  `move`, `release`, `wheel`, `key`, the interruptions, `poll` / `events` giving `imaging.ToolEvent`s, `set_tool`,
   `run_command`, `install`, `options`, `configure`, `apply_preset`, `layer`, `mask`, `foreground`, `background`,
   `set_text`, `update_view`, ...), `imaging.TOOLS`, `TOOL_CURSORS`, `TOOL_EVENT_KINDS`, and `View.rotation`,
-  `View.flipped`, `View.overlay`. `docs/editor.md` gains "The tool controller" (Rust, Python and C, run by the
-  tests) and "The canvas view" turned views and overlays; the C API guide and the reference their parts. editor_lab
-  gains a `tools` section in the three languages, byte for byte: a scripted session through a view at scale 1.5
-  (selections, a move, a free transform, a smoothed pen stroke with pressure, the pen's eraser end, a fill, a
-  gradient with an end dragged, an eyedropper pick, text, a crop), the view turned and mirrored with the brush's
-  outline over it, pictures, and the steps played back from a script. Tests: a session through C against Rust at
-  three scales, zooms, turns and depths (documents, events, overlays, steps, view places), the view calls, hostile
-  values and live handles; Python's calls; fuzz `tools_ffi_calls` (fuzzed C calls against Rust).
-- **Image editor**, piece 4a1: colour profiles and transforms (`imaging::color`). `Profile::parse` reads ICC
-  version 2 and 4 RGB matrix/TRC and grey TRC profiles (sampled `curv` and all five `para` functions), every offset
-  and size checked; lookup-table, CMYK, Lab, device-link, named-colour and version 5 profiles are recognised and
-  refused (`ErrorKind::Format`, saying which), and `ProfileInfo::read` describes any profile without refusing it.
-  sRGB, linear sRGB and Display P3 are built in; `Profile::rgb` (chromaticities and a `Curve`, Bradford-adapted to
-  D50) and `Profile::grey` build others, written as ICC version 4 profiles with an MD5 profile ID and read back, so
-  `Profile::icc` / `to_meta` embed and read back equal; `Profile::from_meta` finds an image's profile in the PNG
-  order (ICC, sRGB chunk, gamma and chromaticities). `color::Transform` maps between profiles by the relative
-  colorimetric intent at 8, 16 and 32 bits on a `Runner`'s threads, with a documented exact rule (codes decoded
-  through per-code tables, the matrices in float64, codes found by counting the destination curve's thresholds),
-  alpha kept, grey and RGB pixels changing mode with the destination, palettes transformed, equal profiles copying.
-  Pipelines gain `Step::ConvertProfile` (`ProfileConversion`: `to`, `source`, `assume`, `embed`,
-  `keep_unsupported`; text `convert_profile`, profiles by name or as ICC files), written as pipeline version 3;
-  nothing applies a profile unless asked. Tests: every pair of seven profiles (built, and written by hand in
-  versions 2 and 4 with falling curves) on every mode at 8 and 16 bits, code for code against an independent
+  `View.flipped`, `View.overlay`. `docs/editor.md` gains "The tool controller" (Rust, Python and C, run by the tests)
+  and "The canvas view" turned views and overlays; the C API guide and the reference their parts. editor_lab gains a
+  `tools` section in the three languages, byte for byte: a scripted session through a view at scale 1.5 (selections, a
+  move, a free transform, a smoothed pen stroke with pressure, the pen's eraser end, a fill, a gradient with an end
+  dragged, an eyedropper pick, text, a crop), the view turned and mirrored with the brush's outline over it, pictures,
+  and the steps played back from a script. Tests: a session through C against Rust at three scales, zooms, turns and
+  depths (documents, events, overlays, steps, view places), the view calls, hostile values and live handles; Python's
+  calls; fuzz `tools_ffi_calls` (fuzzed C calls against Rust).
+- Guides, rulers, snapping and numbers, what the app's canvas and options bar need from the library, from Rust, C and
+  Python. Guides belong to the document now (`Document::guides`, `set_guides`, `History::set_guides` as a `"guides"`
+  step; at most 4096, each within 1e9 of the origin): crops and canvas sizes move them with the canvas, image sizes
+  scale them, quarter turns and mirrors map them, each undone exactly; they mark no tile. Every view draws its
+  document's guides (`View::set_guides` and the view settings text's `guides` are gone). `.bkimage` keeps them in a
+  `GUID` chunk (version 4, only when there are guides), PSD in its grid and guides resource (1032, to 1/32 pixel, a
+  warning when one is rounded; psd-tools reads them), OpenRaster leaves them out with a warning; session scripts record
+  them (`"guides"`). `View::ruler_marks` gives a ruler's marks for the view and the document's density (`RulerUnits`:
+  pixels, inches, centimetres, millimetres; majors at 1, 2 or 5 times a power of ten at least 64 logical pixels apart
+  with their numbers, minors at least 6; none for a turned view). The tool controller drags guides as steps held open
+  (`"move guide"`, `"add guide"`, `"remove guide"`) and out of a ruler (`Tools::guide_from_ruler`), snaps
+  (`GeneralOptions::snap`, off by default, `snap_to_guides`, `snap_to_canvas`, `snap_distance`: marquees, crop boxes, a
+  free transform's box, moved layers and selections, guides to the canvas's edges and centre), gives and takes a free
+  transform's box in numbers (`TransformNumbers`), sets a crop box by numbers (`set_crop_box`), keeps a crop ratio
+  (`CropOptions::ratio`, `crop.ratio = 3:2`), and samples a colour once for the app (`sample_once`,
+  `ToolEvent::Sampled`). C: `bk_img_doc_guides`, `bk_img_doc_set_guides`, `bk_img_view_ruler_marks` (`BkImgRulerMark`,
+  `BK_IMG_RULER_*`), `bk_img_tools_guide_from_ruler`, `_transform_numbers`, `_set_transform_numbers`
+  (`BkImgTransformNumbers`), `_set_crop_box`, `_sample_once`, `_sampling`, `BK_IMG_TOOL_EVENT_SAMPLED`. Python:
+  `Document.guides`, `View.ruler_marks` (`RulerMark`, `RULER_UNITS`), and the same on `Tools` (`TransformNumbers`).
+  `docs/editor.md` gains "Guides, rulers and snapping"; editor_lab gains a `guides` section in all three languages.
+
+### Colour management
+
+- Colour profiles and transforms (`imaging::color`). `Profile::parse` reads ICC version 2 and 4 RGB matrix/TRC and grey
+  TRC profiles (sampled `curv` and all five `para` functions), every offset and size checked; lookup-table, CMYK, Lab,
+  device-link, named-colour and version 5 profiles are recognised and refused (`ErrorKind::Format`, saying which), and
+  `ProfileInfo::read` describes any profile without refusing it. sRGB, linear sRGB and Display P3 are built in;
+  `Profile::rgb` (chromaticities and a `Curve`, Bradford-adapted to D50) and `Profile::grey` build others, written as
+  ICC version 4 profiles with an MD5 profile ID and read back, so `Profile::icc` / `to_meta` embed and read back equal;
+  `Profile::from_meta` finds an image's profile in the PNG order (ICC, sRGB chunk, gamma and chromaticities).
+  `color::Transform` maps between profiles by the relative colorimetric intent at 8, 16 and 32 bits on a `Runner`'s
+  threads, with a documented exact rule (codes decoded through per-code tables, the matrices in float64, codes found by
+  counting the destination curve's thresholds), alpha kept, grey and RGB pixels changing mode with the destination,
+  palettes transformed, equal profiles copying. Pipelines gain `Step::ConvertProfile` (`ProfileConversion`: `to`,
+  `source`, `assume`, `embed`, `keep_unsupported`; text `convert_profile`, profiles by name or as ICC files), written as
+  pipeline version 3; nothing applies a profile unless asked. Tests: every pair of seven profiles (built, and written by
+  hand in versions 2 and 4 with falling curves) on every mode at 8 and 16 bits, code for code against an independent
   reference (`tests/support/icc_ref.rs`); Little CMS through Pillow's ImageCms within one code
-  (`test_color_reference.py`, `examples/color_reference.rs`); damaged and refused profiles; fuzz `icc_profile`
-  (any bytes, transforms against the reference) and `icc_roundtrip`; a bench (`imaging_color_bench`).
-- **Image editor**, piece 4a2: documents with colour profiles, the view's display transform and the picker's display
-  map. `Document::profile` is the working profile (the metadata's, sRGB when none; a grey one stands as an RGB
-  profile of its curve), `Document::assign_profile` tags (no tile changes) and `Document::convert_profile` converts
-  every pixel layer and text colour (masks and adjustments left alone); both are history commands
-  (`Command::AssignProfile` / `ConvertProfile`, `History::assign_profile` / `convert_profile`, steps "assign
-  profile" and "convert to profile") and script entries (`assign_profile`, `convert_profile`; profiles by name or
-  ICC inline). `LoadOptions::profile` converts what is loaded (each TIFF page from its own profile), and loading
-  keeps a profile it cannot apply (a warning for imported images or when converting; pages with other profiles warn
-  too); `ExportOptions::profile` and
-  `LayerExportOptions::profile` convert the flattened image and embed the target; the option texts take `profile`,
-  and colour profiles in every text form are a built-in name, `{"file": ...}` or `{"icc": base64}` (a pipeline's
-  profile not read from a file is now written inline). `View::set_display_profile` draws the canvas through a
-  monitor profile (chunks keyed by the two profiles; checkerboard, grids and overlays as given; nothing changes
-  without one), `View::display_color` gives a stored colour as shown. The UI gains `ColorMap` (which
-  `color::Transform` implements) and `Ui::set_color_picker_display`: the picker's square, strips and swatches are
-  drawn through it while its colour and fields stay the stored codes. Tests: `tests/imaging_doc_color.rs`
-  (conversion against the transform layer by layer, history and scripts, loading and exporting, the view at whole
-  levels against the transform of the plain view, the picker).
-- **Image editor**, piece 4a3a: linear light per document. `Document::set_linear_light` (off by default; a history
-  command, `Command::SetLinearLight` / `History::set_linear_light`, step "linear light", script entry
-  `linear_light` with `on`) draws a document in its working profile's linear values: each pixel and text layer is
-  decoded by the profile's own curves (any curve, per channel, not only sRGB's) into linear floats, layers, groups,
-  clipping and masks composite as before on those floats with 0.33's `composite` (no rounding between layers, at
-  either depth), and the result is encoded back by the curves' thresholds (4a1's rule). Adjustment layers still
-  work on stored values (the backdrop encoded to the document's depth, the step run, the result decoded and mixed
-  in linear light); filters keep their own light setting; a working profile brightkiln cannot apply is read with
-  sRGB's curve. The pyramid halves colour in linear values when it is on; group tiles are kept per curves; turning
-  it on or off, and assigning other curves while on, marks every tile. `.bkimage` writes version 3 (manifest
-  `linear_light`) only for such documents, so every other file is as before; OpenRaster and PSD export warn that
-  it is not kept. A document without it draws bit for bit as before. Tests: the drawing reference
-  (`tests/imaging_doc.rs`), the pyramid and the view extended with a linear mode on random documents and random
-  profiles (`tests/support/lin_ref.rs`, its curves read again by `icc_ref`), `tests/imaging_doc_linear.rs`
+  (`test_color_reference.py`, `examples/color_reference.rs`); damaged and refused profiles; fuzz `icc_profile` (any
+  bytes, transforms against the reference) and `icc_roundtrip`; a bench (`imaging_color_bench`).
+- Documents with colour profiles, the view's display transform and the picker's display map. `Document::profile` is the
+  working profile (the metadata's, sRGB when none; a grey one stands as an RGB profile of its curve),
+  `Document::assign_profile` tags (no tile changes) and `Document::convert_profile` converts every pixel layer and text
+  colour (masks and adjustments left alone); both are history commands (`Command::AssignProfile` / `ConvertProfile`,
+  `History::assign_profile` / `convert_profile`, steps "assign profile" and "convert to profile") and script entries
+  (`assign_profile`, `convert_profile`; profiles by name or ICC inline). `LoadOptions::profile` converts what is loaded
+  (each TIFF page from its own profile), and loading keeps a profile it cannot apply (a warning for imported images or
+  when converting; pages with other profiles warn too); `ExportOptions::profile` and `LayerExportOptions::profile`
+  convert the flattened image and embed the target; the option texts take `profile`, and colour profiles in every text
+  form are a built-in name, `{"file": ...}` or `{"icc": base64}` (a pipeline's profile not read from a file is now
+  written inline). `View::set_display_profile` draws the canvas through a monitor profile (chunks keyed by the two
+  profiles; checkerboard, grids and overlays as given; nothing changes without one), `View::display_color` gives a
+  stored colour as shown. The UI gains `ColorMap` (which `color::Transform` implements) and
+  `Ui::set_color_picker_display`: the picker's square, strips and swatches are drawn through it while its colour and
+  fields stay the stored codes. Tests: `tests/imaging_doc_color.rs` (conversion against the transform layer by layer,
+  history and scripts, loading and exporting, the view at whole levels against the transform of the plain view, the
+  picker).
+- Linear light per document. `Document::set_linear_light` (off by default; a history command, `Command::SetLinearLight`
+  / `History::set_linear_light`, step "linear light", script entry `linear_light` with `on`) draws a document in its
+  working profile's linear values: each pixel and text layer is decoded by the profile's own curves (any curve, per
+  channel, not only sRGB's) into linear floats, layers, groups, clipping and masks composite as before on those floats
+  with 0.33's `composite` (no rounding between layers, at either depth), and the result is encoded back by the curves'
+  thresholds (the profiles' rule). Adjustment layers still work on stored values (the backdrop encoded to the document's
+  depth, the step run, the result decoded and mixed in linear light); filters keep their own light setting; a working
+  profile brightkiln cannot apply is read with sRGB's curve. The pyramid halves colour in linear values when it is on;
+  group tiles are kept per curves; turning it on or off, and assigning other curves while on, marks every tile.
+  `.bkimage` writes version 3 (manifest `linear_light`) only for such documents, so every other file is as before;
+  OpenRaster and PSD export warn that it is not kept. A document without it draws bit for bit as before. Tests: the
+  drawing reference (`tests/imaging_doc.rs`), the pyramid and the view extended with a linear mode on random documents
+  and random profiles (`tests/support/lin_ref.rs`, its curves read again by `icc_ref`), `tests/imaging_doc_linear.rs`
   (history, scripts, files).
-- **Image editor**, piece 4a3b: editing in linear light. In a document drawn in linear light, strokes, the clone
-  stamp, fills and shapes composite a pixel layer in linear values (the layer and the paint decoded by the working
-  profile's curves, one `composite`, the result encoded; a pixel left as it was, or copied whole from the paint,
-  keeps its codes exactly, whatever the curve), gradients decode their stops (unrounded) and mix them in linear
-  values, and image size, rotation, free transforms and transformed selections resample pixel layers in linear
-  values (the nearest sampler only picks pixels, so nothing is decoded). Masks and the selection stay coverage;
-  documents without it paint and resample exactly as before. Tests: the stroke, fill, gradient, shape, geometry and
-  layer-transform references gain a linear mode (`LinRef::composite_keeping`), live strokes in linear light, a
-  flat curve's untouched codes kept.
-- **Image editor**, piece 4a4: colour management from C and Python, with docs and a demo. C: `BkImgProfile` handles
-  (`bk_img_profile_parse`, `_builtin`, `_rgb`, `_grey` from `BkImgPrimaries` and a `BkImgCurve`, `_from_meta`,
-  `_icc`, `_name`, `_info`, `_curve`, `_equal`, `_free`), `bk_img_icc_header` (any profile's header),
-  `BkImgTransform` handles (`bk_img_transform_new`, `_apply` on rasters, `_apply_pixels` in place,
-  `_is_identity`, `_free`), documents (`bk_img_doc_profile`, `_assign_profile`, `_convert_profile`,
-  `_linear_light`, `_set_linear_light`, history steps when on), views (`bk_img_view_set_display_profile`,
-  `_display_profile`, `_display_color`) and pickers (`bk_ui_set_color_picker_display`). Python: `imaging.Profile`,
-  `Curve`, `Transform`, `profile_header`, `SRGB_PRIMARIES` / `DISPLAY_P3_PRIMARIES`; `Document.profile`,
-  `assign_profile`, `convert_profile`, `linear_light`; `View.display_profile`, `display_color`;
-  `Ui.set_color_picker_display`; a Profile wherever an option or step takes a profile, and `profile=` on
-  `Document.export` and its kin. Docs: a colour management section in the imaging guide, a colour section in the
-  editor guide (working profile, assign and convert, linear light, the display profile and which one a Mac app
-  should pass for GPU and software windows), the C API and Python reference; editor_lab's `color` section in
-  Rust, C and Python (the same files byte for byte). Tests: `tests/ffi_imaging_color.rs`,
+- Editing in linear light. In a document drawn in linear light, strokes, the clone stamp, fills and shapes composite a
+  pixel layer in linear values (the layer and the paint decoded by the working profile's curves, one `composite`, the
+  result encoded; a pixel left as it was, or copied whole from the paint, keeps its codes exactly, whatever the curve),
+  gradients decode their stops (unrounded) and mix them in linear values, and image size, rotation, free transforms and
+  transformed selections resample pixel layers in linear values (the nearest sampler only picks pixels, so nothing is
+  decoded). Masks and the selection stay coverage; documents without it paint and resample exactly as before. Tests: the
+  stroke, fill, gradient, shape, geometry and layer-transform references gain a linear mode
+  (`LinRef::composite_keeping`), live strokes in linear light, a flat curve's untouched codes kept.
+- Colour management from C and Python, with docs and a demo. C: `BkImgProfile` handles (`bk_img_profile_parse`,
+  `_builtin`, `_rgb`, `_grey` from `BkImgPrimaries` and a `BkImgCurve`, `_from_meta`, `_icc`, `_name`, `_info`,
+  `_curve`, `_equal`, `_free`), `bk_img_icc_header` (any profile's header), `BkImgTransform` handles
+  (`bk_img_transform_new`, `_apply` on rasters, `_apply_pixels` in place, `_is_identity`, `_free`), documents
+  (`bk_img_doc_profile`, `_assign_profile`, `_convert_profile`, `_linear_light`, `_set_linear_light`, history steps when
+  on), views (`bk_img_view_set_display_profile`, `_display_profile`, `_display_color`) and pickers
+  (`bk_ui_set_color_picker_display`). Python: `imaging.Profile`, `Curve`, `Transform`, `profile_header`,
+  `SRGB_PRIMARIES` / `DISPLAY_P3_PRIMARIES`; `Document.profile`, `assign_profile`, `convert_profile`, `linear_light`;
+  `View.display_profile`, `display_color`; `Ui.set_color_picker_display`; a Profile wherever an option or step takes a
+  profile, and `profile=` on `Document.export` and its kin. Docs: a colour management section in the imaging guide, a
+  colour section in the editor guide (working profile, assign and convert, linear light, the display profile and which
+  one a Mac app should pass for GPU and software windows), the C API and Python reference; editor_lab's `color` section
+  in Rust, C and Python (the same files byte for byte). Tests: `tests/ffi_imaging_color.rs`,
   `python/tests/test_imaging_color.py`; fuzz `profile_ffi_calls`.
-- Roadmap: numerics added as 0.39.0 (arrays, linear algebra, the FFT, statistics, numerical methods and charts, for
-  the rest of the library to build on); later versions move up by one, and Type III gains maths typesetting.
-- **Image editor**, piece 4b1a: the image browser's folder model, in Rust (`imaging::browse`; C, Python, the docs
-  and the demo come with 4b3). `Listing::read` lists a folder: `Entry`s with their name as the system gives it
-  (`display_name` with U+FFFD where it is not UTF-8), file, folder or other (a link counts as its target), size,
-  date, hidden flag (a dot name, Windows' attribute, a Mac's `UF_HIDDEN`) and the error of an entry that could not
-  be read; `ListOptions` filter files by extension (`Filter::Images`, `Documents`, `Openable` (the default), `All`,
-  `Formats`), keep hidden entries or not and cap the count (1 000 000, then `truncated`); `Sort` by name in natural
-  order (`IMG_2` before `IMG_10`, letters without case, ties by the name's bytes), size, date, kind or dimensions
-  (given by the caller; unknown last), folders first. Every entry has a key (FNV-1a of its name, moved on past a
-  collision) that stays across sorts and changes. `Watcher` reads the folder again every interval on its own
+
+### The image browser
+
+- The image browser's folder model, in Rust (`imaging::browse`). `Listing::read` lists a folder: `Entry`s with their
+  name as the system gives it (`display_name` with U+FFFD where it is not UTF-8), file, folder or other (a link counts
+  as its target), size, date, hidden flag (a dot name, Windows' attribute, a Mac's `UF_HIDDEN`) and the error of an
+  entry that could not be read; `ListOptions` filter files by extension (`Filter::Images`, `Documents`, `Openable` (the
+  default), `All`, `Formats`), keep hidden entries or not and cap the count (1 000 000, then `truncated`); `Sort` by
+  name in natural order (`IMG_2` before `IMG_10`, letters without case, ties by the name's bytes), size, date, kind or
+  dimensions (given by the caller; unknown last), folders first. Every entry has a key (FNV-1a of its name, moved on
+  past a collision) that stays across sorts and changes. `Watcher` reads the folder again every interval on its own
   thread (or now, `poll_now`) and gives `Change`s (added, removed, changed, the folder failing and readable again,
-  truncation), which `Listing::apply` takes, keeping keys. `file_info` reads a file's format and size from its first
-  256 KiB (`InfoOptions`; a GIF's frames or a JPEG with long segments before its frame header read whole up to
-  16 MiB): image codecs through `probe`, with the EXIF orientation where the readers apply it (JPEG, PNG, TIFF,
-  WebP), so `FileInfo::size` is what decoding gives; `.bkimage` from its `HEAD` chunk, OpenRaster from
-  `stack.xml` by seeking in the archive, PSD from its header; `extension_matches` tells a misnamed file.
-  `Infos` runs it on worker threads: requests by key and `Priority` (visible, soon, later), moved, cancelled one by
-  one or all at once (a new generation), polled; a panic in a job is caught and answered as an error, and a file
-  still being read after 10 s (a network folder that hangs) is answered "not responding", its worker set aside
-  and replaced (at most 4 set aside at once). `places` gives the home, desktop, documents, downloads and pictures
-  folders (`user-dirs.dirs` on Linux), the volumes and the root; `UserPlaces` holds the app's bookmarks and recent
-  folders, as text. `format_time` shows dates at an offset the app gives. Tests: `tests/imaging_browse.rs` (every
-  format's details against decoding and loading, turned files, damaged files, links, odd names, watching), lib
-  tests of the worker pool, natural order, dates and places; fuzz `browse_info`.
-- Roadmap: platform services (native folder watchers, the local time zone, the monitor's ICC profile, dragging
-  files out to other apps) join 0.36.0's consolidation.
-- **Image editor**, piece 4b1b: thumbnails for the image browser, in Rust (`imaging::browse`; C, Python, the docs
-  and the demo come with 4b3). `thumbnail` / `thumbnail_of_bytes` make an 8-bit sRGB RGBA thumbnail whose long
-  side is at most its `bucket` (128, 256, 512 or 1024 physical pixels, the smallest at least the size asked):
-  from the file's own preview when `ThumbOptions::embedded` allows (`IfLargeEnough` by default: at least the
-  bucket; `.bkimage`'s `PREV` found by seeking from chunk to chunk, OpenRaster's thumbnail, PSD's resource 1036 or
-  1033, a JPEG's EXIF thumbnail when it has the image's shape), else decoded (JPEG at the coarsest DCT scale that
-  still reaches the bucket, OpenRaster's merged image, a document drawn, any codec's image, all turned by their
-  EXIF orientation), shrunk by the thumbnail grid's area average (`ui`'s rule, now shared) and mapped to sRGB by
-  its profile (`ThumbProfile` says whether it was converted, assumed or could not be applied); files over 512 MiB
-  and images over 100 megapixels are refused. `Thumbnail` gives the picture's size as shown and its
-  `ThumbSource`. `DiskCache` keeps them as PNG files named by the MD5 of the path and bucket, with the path, size,
-  date, bucket and rule version as text keys checked on reading (`Stamp`), a hit marking the entry used; `prune`
-  drops entries whose pictures are gone, leftover temporary files, then the least recently used down to 90% of
-  the budget (512 MiB); the folder and files are private to their owner on Unix, and `default_dir` gives each
-  system's usual place. `Thumbnailer` makes them on worker threads by priority, with a memory cache (128 MiB;
-  hits answered at the next poll without a thread) and the disk cache (files under 64 KiB, and files in the cache
-  itself, not kept), pruning at start and every 64 entries written; `forget` drops a changed picture. Tests:
-  `tests/imaging_browse_thumbs.rs` (every codec, size and bucket against a reference built from public calls,
-  profiles, orientation, every embedded preview, limits, damaged files, the disk cache's keys, damage, versions,
-  pruning order and odd paths, the thumbnailer's caches); fuzz `browse_thumbnail`.
-- **Image editor**, piece 4b2a: what every list, tree, table and thumbnail grid does besides clicks and keys (`ui`;
-  C and Python too). Type-ahead find: text typed while a view has focus (`Ui::type_text`) moves the cursor to the
-  first row from it whose first cell begins with it, case ignored by `char::to_lowercase` (`starts_with_folded`);
-  the same letter again steps on through the rows starting with it, a second's pause of `Ui::step` starts again,
-  Space inside a search is text, and plain printable keys are not taken as shortcuts while a view has focus.
-  `RowSource::find_prefix` (Rust) answers it for large sources (by default it fills rows in turn). Rubber bands:
-  in views that select several, a drag from empty space (a grid's gaps, below a list's rows), or from a row past
-  its text (the press still selects the row; a drag then bands), selects what the band meets, Shift adding to and
-  Ctrl toggling the selection before the press; Escape puts it back, the view scrolls on each step while the
-  pointer is past its top or bottom, the cursor ends on the item under the band's corner, and a plain click on
-  empty space clears the selection. Rows marked `ViewRow::movable` (C `bk_ui_row_set_movable`, Python
-  `ViewRow.movable`) can be dragged among their siblings (lists, trees, grids; a line shows where they go):
-  `UiEventKind::RowMoved { key, index }` (C `BK_UI_EVENT_ROW_MOVED`, the index in `ascending`; Python
-  ``"row_moved"`` with `UiEvent.index`), and the app moves it. A thumbnail grid's copies can go through a display
-  map (`Ui::set_thumbnail_display`, C `bk_ui_set_thumbnail_display` and Python `Ui.set_thumbnail_display` with a
-  colour transform), as a colour picker's images do. Dialogs keep a fixed size given by `set_size` (tested; no
-  change needed). Tests: `tests/ui_view_gestures.rs` (goldens `ui_gestures_band_*`, `ui_gestures_move_*`),
-  `tests/ffi_ui_gestures.rs`, `python/tests/test_ui_gestures.py`; fuzz `ui_events` with the new ops.
-- **Image editor**, piece 4b2b: the open and save dialogs and the browser panel, in Rust (`imaging::browse`; C,
-  Python, the docs and the demo come with 4b3). `FileDialog` (`FileDialogOptions::open()` / `save(name)`,
-  `new`, `open`, `update` each frame, `handle` for every event giving a `FileDialogResult`: `Opened(paths)`,
-  `Saved { path, format }` or `Cancelled`) is a `ui` dialog of a fixed size holding the places (system places,
-  bookmarks that can be dragged and removed, recent folders), a path bar (one button per part, "..." for those that
-  do not fit, Ctrl+L or a click on its empty space for a text field taking a path, `~` for home), the folder as a
-  table (name, size in decimal units, kind, dimensions as the details come, date; sorted by its header) or a grid of
-  thumbnails (Ctrl+1, Ctrl+2; through `BrowserOptions::display`), a preview pane (a 256-pixel thumbnail and the
-  file's details, or a count), a View menu, the entries' and places' context menus, and the keys (Backspace or
-  Alt+Up, Alt+Left, Alt+Right, Ctrl+H, F5, Enter, Escape, type-ahead). The open dialog selects several files and
-  has a filter button; the save dialog has a name field (a typed extension of a format offered picks it, any other
-  name gets the chosen format's), a format button with a menu, Options... (the format's main options in an
-  inspector above it: compression levels, previews, JPEG quality, subsampling and progressive, WebP lossless,
-  quality and effort, TIFF compression, GIF colours and dither, PSD compression and colour) and a question before
-  replacing a file. `Browser` is the same without the buttons, for a dock (`BrowserEvent`: `Activated`,
-  `Selected`, `FolderChanged`). `doc::SaveFormat` (`.bkimage`, OpenRaster, PSD or an image with
-  `ExportOptions`; `all`, `for_extension`, `write`, text `{"jpeg"...}`-style as `{"image": {...}}`) is what the
-  save dialog gives; `Thumbnailer::poll_where` lets parts of an app share one thumbnailer. Tests:
-  `tests/imaging_browse_dialog.rs` (goldens `browse_dialog_*`), the lib tests of the name rules, sizes, paths and
-  options.
-- **Image editor**, piece 4b2c: more for the file dialogs and the browser panel (Rust; C and Python with 4b3).
-  Folders show thumbnails in the grid: `folder_thumbnail` draws a folder holding up to four of its pictures (the
-  first by name that can be made) in a 2 x 2 grid, and `Thumbnailer::request_folder` makes them on the workers
-  (kept in memory by the folder's stamp, not on disk). New folder (the save dialog's button, Ctrl+Shift+N, the
-  entries' menu) and Rename (F2, the menu) ask for a name in a dialog above (refusing names that exist, slashes and
-  the rest `bad_name` refuses, with a message, the dialog kept), then select the result. Tab in the path field
-  completes the part after the last slash from its folder (case ignored; hidden entries only when the part starts
-  with a dot): one match taken whole, a folder with its slash, several to what they share, and Tab again with
-  nothing to add shows them in a menu (at most 32). `BrowserState` (folder, view, sort, hidden files, the panes'
-  weights, the grid's box size; `to_text` / `from_text`) is read and given back by `FileDialog::state` /
-  `set_state` and `Browser::state` / `set_state`. In `ui`: `Ui::set_tab_completes` makes Tab in a text input queue
-  `UiEventKind::Complete` instead of moving the focus (C `bk_ui_set_tab_completes`, `BK_UI_EVENT_COMPLETE`; Python
-  `Ui.set_tab_completes`, ``"complete"``). Tests: `tests/imaging_browse_dialog.rs` (the new parts; goldens with a
-  folder's thumbnail), `tests/ui_view_gestures.rs`, `tests/ffi_ui_gestures.rs`, `python/tests/test_ui_gestures.py`.
-- **Image editor**, piece 4b3a: the image browser from C and Python. C (`src/ffi_imaging_browse.rs`): folders
-  (`bk_img_folder_*`: listed, sorted, watched, polled for changes by key), file details (`bk_img_file_info`,
-  `bk_img_infos_*` on workers), thumbnails (`bk_img_thumbnail`, `bk_img_folder_thumbnail`, `bk_img_thumbnailer_*`
-  on workers, shareable with dialogs and panels, each polling only its own keys), the disk cache
-  (`bk_img_disk_cache_*`), `bk_img_places`, `bk_img_format_time`, the open and save dialogs
-  (`bk_img_file_dialog_*`: made, opened, updated and given the `BkUi`'s events, the result's paths and save format
-  as text, parts, overlays, state, choice) and the panel (`bk_img_browser_*`); paths as bytes, options as text
-  (new `from_text` / `to_text` for `ListOptions`, `ThumbnailerOptions`, `BrowserOptions`, `FileDialogOptions`).
+  truncation), which `Listing::apply` takes, keeping keys. `file_info` reads a file's format and size from its first 256
+  KiB (`InfoOptions`; a GIF's frames or a JPEG with long segments before its frame header read whole up to 16 MiB):
+  image codecs through `probe`, with the EXIF orientation where the readers apply it (JPEG, PNG, TIFF, WebP), so
+  `FileInfo::size` is what decoding gives; `.bkimage` from its `HEAD` chunk, OpenRaster from `stack.xml` by seeking in
+  the archive, PSD from its header; `extension_matches` tells a misnamed file. `Infos` runs it on worker threads:
+  requests by key and `Priority` (visible, soon, later), moved, cancelled one by one or all at once (a new generation),
+  polled; a panic in a job is caught and answered as an error, and a file still being read after 10 s (a network folder
+  that hangs) is answered "not responding", its worker set aside and replaced (at most 4 set aside at once). `places`
+  gives the home, desktop, documents, downloads and pictures folders (`user-dirs.dirs` on Linux), the volumes and the
+  root; `UserPlaces` holds the app's bookmarks and recent folders, as text. `format_time` shows dates at an offset the
+  app gives. Tests: `tests/imaging_browse.rs` (every format's details against decoding and loading, turned files,
+  damaged files, links, odd names, watching), lib tests of the worker pool, natural order, dates and places; fuzz
+  `browse_info`.
+- Thumbnails for the image browser, in Rust (`imaging::browse`). `thumbnail` / `thumbnail_of_bytes` make an 8-bit sRGB
+  RGBA thumbnail whose long side is at most its `bucket` (128, 256, 512 or 1024 physical pixels, the smallest at least
+  the size asked): from the file's own preview when `ThumbOptions::embedded` allows (`IfLargeEnough` by default: at
+  least the bucket; `.bkimage`'s `PREV` found by seeking from chunk to chunk, OpenRaster's thumbnail, PSD's resource
+  1036 or 1033, a JPEG's EXIF thumbnail when it has the image's shape), else decoded (JPEG at the coarsest DCT scale
+  that still reaches the bucket, OpenRaster's merged image, a document drawn, any codec's image, all turned by their
+  EXIF orientation), shrunk by the thumbnail grid's area average (`ui`'s rule, now shared) and mapped to sRGB by its
+  profile (`ThumbProfile` says whether it was converted, assumed or could not be applied); files over 512 MiB and images
+  over 100 megapixels are refused. `Thumbnail` gives the picture's size as shown and its `ThumbSource`. `DiskCache`
+  keeps them as PNG files named by the MD5 of the path and bucket, with the path, size, date, bucket and rule version as
+  text keys checked on reading (`Stamp`), a hit marking the entry used; `prune` drops entries whose pictures are gone,
+  leftover temporary files, then the least recently used down to 90% of the budget (512 MiB); the folder and files are
+  private to their owner on Unix, and `default_dir` gives each system's usual place. `Thumbnailer` makes them on worker
+  threads by priority, with a memory cache (128 MiB; hits answered at the next poll without a thread) and the disk cache
+  (files under 64 KiB, and files in the cache itself, not kept), pruning at start and every 64 entries written; `forget`
+  drops a changed picture. Tests: `tests/imaging_browse_thumbs.rs` (every codec, size and bucket against a reference
+  built from public calls, profiles, orientation, every embedded preview, limits, damaged files, the disk cache's keys,
+  damage, versions, pruning order and odd paths, the thumbnailer's caches); fuzz `browse_thumbnail`.
+- The open and save dialogs and the browser panel, in Rust (`imaging::browse`). `FileDialog`
+  (`FileDialogOptions::open()` / `save(name)`, `new`, `open`, `update` each frame, `handle` for every event giving a
+  `FileDialogResult`: `Opened(paths)`, `Saved { path, format }` or `Cancelled`) is a `ui` dialog of a fixed size holding
+  the places (system places, bookmarks that can be dragged and removed, recent folders), a path bar (one button per
+  part, "..." for those that do not fit, Ctrl+L or a click on its empty space for a text field taking a path, `~` for
+  home), the folder as a table (name, size in decimal units, kind, dimensions as the details come, date; sorted by its
+  header) or a grid of thumbnails (Ctrl+1, Ctrl+2; through `BrowserOptions::display`), a preview pane (a 256-pixel
+  thumbnail and the file's details, or a count), a View menu, the entries' and places' context menus, and the keys
+  (Backspace or Alt+Up, Alt+Left, Alt+Right, Ctrl+H, F5, Enter, Escape, type-ahead). The open dialog selects several
+  files and has a filter button; the save dialog has a name field (a typed extension of a format offered picks it, any
+  other name gets the chosen format's), a format button with a menu, Options... (the format's main options in an
+  inspector above it: compression levels, previews, JPEG quality, subsampling and progressive, WebP lossless, quality
+  and effort, TIFF compression, GIF colours and dither, PSD compression and colour) and a question before replacing a
+  file. `Browser` is the same without the buttons, for a dock (`BrowserEvent`: `Activated`, `Selected`,
+  `FolderChanged`). `doc::SaveFormat` (`.bkimage`, OpenRaster, PSD or an image with `ExportOptions`; `all`,
+  `for_extension`, `write`, text `{"jpeg"...}`-style as `{"image": {...}}`) is what the save dialog gives;
+  `Thumbnailer::poll_where` lets parts of an app share one thumbnailer. Tests: `tests/imaging_browse_dialog.rs` (goldens
+  `browse_dialog_*`), the lib tests of the name rules, sizes, paths and options.
+- More for the file dialogs and the browser panel. Folders show thumbnails in the grid: `folder_thumbnail` draws a
+  folder holding up to four of its pictures (the first by name that can be made) in a 2 x 2 grid, and
+  `Thumbnailer::request_folder` makes them on the workers (kept in memory by the folder's stamp, not on disk). New
+  folder (the save dialog's button, Ctrl+Shift+N, the entries' menu) and Rename (F2, the menu) ask for a name in a
+  dialog above (refusing names that exist, slashes and the rest `bad_name` refuses, with a message, the dialog kept),
+  then select the result. Tab in the path field completes the part after the last slash from its folder (case ignored;
+  hidden entries only when the part starts with a dot): one match taken whole, a folder with its slash, several to what
+  they share, and Tab again with nothing to add shows them in a menu (at most 32). `BrowserState` (folder, view, sort,
+  hidden files, the panes' weights, the grid's box size; `to_text` / `from_text`) is read and given back by
+  `FileDialog::state` / `set_state` and `Browser::state` / `set_state`. In `ui`: `Ui::set_tab_completes` makes Tab in a
+  text input queue `UiEventKind::Complete` instead of moving the focus (C `bk_ui_set_tab_completes`,
+  `BK_UI_EVENT_COMPLETE`; Python `Ui.set_tab_completes`, ``"complete"``). Tests: `tests/imaging_browse_dialog.rs` (the
+  new parts; goldens with a folder's thumbnail), `tests/ui_view_gestures.rs`, `tests/ffi_ui_gestures.rs`,
+  `python/tests/test_ui_gestures.py`.
+- The image browser from C and Python. C (`src/ffi_imaging_browse.rs`): folders (`bk_img_folder_*`: listed, sorted,
+  watched, polled for changes by key), file details (`bk_img_file_info`, `bk_img_infos_*` on workers), thumbnails
+  (`bk_img_thumbnail`, `bk_img_folder_thumbnail`, `bk_img_thumbnailer_*` on workers, shareable with dialogs and panels,
+  each polling only its own keys), the disk cache (`bk_img_disk_cache_*`), `bk_img_places`, `bk_img_format_time`, the
+  open and save dialogs (`bk_img_file_dialog_*`: made, opened, updated and given the `BkUi`'s events, the result's paths
+  and save format as text, parts, overlays, state, choice) and the panel (`bk_img_browser_*`); paths as bytes, options
+  as text (new `from_text` / `to_text` for `ListOptions`, `ThumbnailerOptions`, `BrowserOptions`, `FileDialogOptions`).
   Python: `brightkiln.browse` (`Folder`, `file_info`, `Infos`, `thumbnail`, `folder_thumbnail`, `Thumbnailer`,
   `DiskCache`, `places`, `format_time`, `FileDialog`, `Browser`). A save format's text always names the codec
   (`{"image": {"format": {"png": {}}}}`, not `{"image": {}}`). Tests: `tests/ffi_imaging_browse.rs`,
-  `tests/c/imaging_browse_smoke.c`, `python/tests/test_browse.py` (the disk cache's names against hashlib's MD5);
-  fuzz `browse_ffi_calls`.
-- **Image editor**, piece 4b3b: the image browser's guide and demo, which ends 4b. `docs/editor.md` gains "The
-  image browser" (after "Files"): folders listed, sorted and watched, file details on workers, thumbnails (buckets,
-  the memory cache, the disk cache and its file names, embedded previews, folder thumbnails, one thumbnailer
-  shared), places, bookmarks and recent folders, the open and save dialogs (their parts and keys), embedding a
-  dialog (each frame's `update` and `handle`, the result, the state kept as text) and the browser panel, with
-  examples in Rust, C and Python run by the test suite. editor_lab gains a `browser` section in all three languages,
-  working in OUT_FOLDER/browser as its current folder so every path is relative and the output the same on any
-  machine: four pictures and a folder with fixed dates, listed by name, size and dimensions, thumbnails made twice
-  through a disk cache (decoded, then from the disk) and the cache's file names, and a save dialog driven by keys
-  over an existing file (the replace question answered Yes). The tutorial's "File dialogs" chapter moves to 0.36,
-  whose documentation pass ends with a review by CI tests on GitHub (ROADMAP).
-- **Image editor**, piece 5a1: guides, rulers, snapping and numbers, what the app's canvas and options bar need
-  from the library, from Rust, C and Python. Guides belong to the document now (`Document::guides`, `set_guides`,
-  `History::set_guides` as a `"guides"` step; at most 4096, each within 1e9 of the origin): crops and canvas sizes
-  move them with the canvas, image sizes scale them, quarter turns and mirrors map them, each undone exactly; they
-  mark no tile. Every view draws its document's guides (`View::set_guides` and the view settings text's `guides`
-  are gone). `.bkimage` keeps them in a `GUID` chunk (version 4, only when there are guides), PSD in its grid and
-  guides resource (1032, to 1/32 pixel, a warning when one is rounded; psd-tools reads them), OpenRaster leaves
-  them out with a warning; session scripts record them (`"guides"`). `View::ruler_marks` gives a ruler's marks for
-  the view and the document's density (`RulerUnits`: pixels, inches, centimetres, millimetres; majors at 1, 2 or 5
-  times a power of ten at least 64 logical pixels apart with their numbers, minors at least 6; none for a turned
-  view). The tool controller drags guides as steps held open (`"move guide"`, `"add guide"`, `"remove guide"`) and
-  out of a ruler (`Tools::guide_from_ruler`), snaps (`GeneralOptions::snap`, off by default, `snap_to_guides`,
-  `snap_to_canvas`, `snap_distance`: marquees, crop boxes, a free transform's box, moved layers and selections,
-  guides to the canvas's edges and centre), gives and takes a free transform's box in numbers
-  (`TransformNumbers`), sets a crop box by numbers (`set_crop_box`), keeps a crop ratio (`CropOptions::ratio`,
-  `crop.ratio = 3:2`), and samples a colour once for the app (`sample_once`, `ToolEvent::Sampled`). C:
-  `bk_img_doc_guides`, `bk_img_doc_set_guides`, `bk_img_view_ruler_marks` (`BkImgRulerMark`,
-  `BK_IMG_RULER_*`), `bk_img_tools_guide_from_ruler`, `_transform_numbers`, `_set_transform_numbers`
-  (`BkImgTransformNumbers`), `_set_crop_box`, `_sample_once`, `_sampling`, `BK_IMG_TOOL_EVENT_SAMPLED`. Python:
-  `Document.guides`, `View.ruler_marks` (`RulerMark`, `RULER_UNITS`), and the same on `Tools`
-  (`TransformNumbers`). `docs/editor.md` gains "Guides, rulers and snapping"; editor_lab gains a `guides` section
-  in all three languages.
-- **Image editor**, piece 5a2a: the editor app's shell, `brightkiln::editor` (Rust; every feature set, no window
-  yet). `App` owns a `Ui` and is driven by its own pointer, wheel, key and text calls (`handle_event` takes a
-  window's `InputEvent` with the `window` feature) and `frame`, drawn by `draw` or `screenshot`: a menu bar, the
-  options bar and a dock of the toolbox (`tools`) and the document area (`documents`), itself a dock with a
-  closable panel per document (`doc.N`, so documents are tabs that can be split), each with its `History`, `View`
-  (fitted when first shown, sized to its viewport, drawn on its threads) and `Tools` (the tool, options and colours
-  carried to whichever document is active; the canvas's pointer, wheel and keys go to the active one's tools, none
-  while a dialog is open). File: New (a dialog of size, resolution, 16 bits and a transparent background,
-  remembered), Open (several files; one already open is made active), Open Recent (10, newest first; a file that
-  fails is dropped with an error dialog; Clear Recent), Save (to its file in its format, else Save As), Save As
-  (`.bkimage`, OpenRaster, PSD; the document then belongs to that file), Export (the flattened image in a codec's
-  format, offering the imported file's or the last export's name and folder), Close and Quit; the open, save and
+  `tests/c/imaging_browse_smoke.c`, `python/tests/test_browse.py` (the disk cache's names against hashlib's MD5); fuzz
+  `browse_ffi_calls`.
+- The image browser's guide and demo, which ends 4b. `docs/editor.md` gains "The image browser" (after "Files"): folders
+  listed, sorted and watched, file details on workers, thumbnails (buckets, the memory cache, the disk cache and its
+  file names, embedded previews, folder thumbnails, one thumbnailer shared), places, bookmarks and recent folders, the
+  open and save dialogs (their parts and keys), embedding a dialog (each frame's `update` and `handle`, the result, the
+  state kept as text) and the browser panel, with examples in Rust, C and Python run by the test suite. editor_lab gains
+  a `browser` section in all three languages, working in OUT_FOLDER/browser as its current folder so every path is
+  relative and the output the same on any machine: four pictures and a folder with fixed dates, listed by name, size and
+  dimensions, thumbnails made twice through a disk cache (decoded, then from the disk) and the cache's file names, and a
+  save dialog driven by keys over an existing file (the replace question answered Yes). The tutorial's "File dialogs"
+  chapter moves to 0.36, whose documentation pass ends with a review by CI tests on GitHub (ROADMAP).
+
+### The editor app
+
+- The editor app's shell, `brightkiln::editor` (Rust; every feature set, no window yet). `App` owns a `Ui` and is driven
+  by its own pointer, wheel, key and text calls (`handle_event` takes a window's `InputEvent` with the `window` feature)
+  and `frame`, drawn by `draw` or `screenshot`: a menu bar, the options bar and a dock of the toolbox (`tools`) and the
+  document area (`documents`), itself a dock with a closable panel per document (`doc.N`, so documents are tabs that can
+  be split), each with its `History`, `View` (fitted when first shown, sized to its viewport, drawn on its threads) and
+  `Tools` (the tool, options and colours carried to whichever document is active; the canvas's pointer, wheel and keys
+  go to the active one's tools, none while a dialog is open). File: New (a dialog of size, resolution, 16 bits and a
+  transparent background, remembered), Open (several files; one already open is made active), Open Recent (10, newest
+  first; a file that fails is dropped with an error dialog; Clear Recent), Save (to its file in its format, else Save
+  As), Save As (`.bkimage`, OpenRaster, PSD; the document then belongs to that file), Export (the flattened image in a
+  codec's format, offering the imported file's or the last export's name and folder), Close and Quit; the open, save and
   export dialogs share one `Thumbnailer` and their bookmarks. A document is unsaved while its history's new
-  `History::state` differs from the state it was opened or saved at (" *" on its tab); Close asks Save, Don't Save
-  or Cancel, Quit asks for each unsaved document in the order they were opened (Cancel stops it, nothing closed)
-  and then closes them all and writes the settings (`is_done`). Imported images have no file: Save goes to Save As,
-  offering `.bkimage`. Shortcuts: the app's bound everywhere (primary+N, O, S, Shift+S, Shift+E, W, Q, Ctrl+Tab and
-  Ctrl+Shift+Tab; undo and redo too), the tools' while the focus is in the document area, primary being Cmd on the
-  Mac (`AppOptions::platform`). The settings folder (`AppOptions::settings`) holds `layout.txt` (the main dock, also
-  written when the user changes it), `settings.txt` (`AppSettings`: recent files, window size, a display profile,
-  rulers and their units, the New dialog's values, the tools' text, tool and colours; snapping on by default),
-  `browser.txt` and `places.txt`; a missing or bad file gives the defaults with a note (`take_notes`), and nothing
-  is written without a folder. Library additions: `History::state` (each change a new number, from one counter for
-  all histories; undo and redo give back the number of the state they return to; a played script's steps keep the
-  target's state below them), `Ui::set_tab_closable` / `tab_closable` / `tab_close_rect` and
-  `UiEventKind::CloseRequested` (a close mark on the tab, or a middle click on the header; `BK_UI_EVENT_CLOSE_REQUESTED`
-  and Python's `"close_requested"`, the setters from C and Python with 5b1), `FileDialog::set_user_places`.
-- **Image editor**, piece 5a2b: the editor app's canvas surroundings. Each document's panel has rulers along its top
-  and left (`View::ruler_marks` drawn into the `Ui`'s images when the view, its size or the units change; numbers
-  along the top, one character under another down the left), a corner button cycling the units (pixels, inches,
-  centimetres, millimetres), View > Rulers (primary+R) and Ruler Units; a press on a ruler drags out a guide
-  (`Tools::guide_from_ruler`: horizontal from the top, vertical from the left), snapping on by default (View >
-  Snap, primary+Shift+;, and a check box in the options bar, for every document), View > Clear Guides as a step. The
-  toolbox is a button per tool (the current one drawn pressed and checked in the Tools menu). The options bar shows
-  the chosen tool's options from its text (check boxes for true and false, fields for the rest, applied on Enter, a
-  refused value shown again with a note) and, while a free transform or a crop box is open, their numbers (centre,
-  width, height, angle: `set_transform_numbers`, `set_crop_box`). The menus hold every tool command: Edit (undo,
-  redo, free transform, paint on mask), Select (all, none, invert), View (zoom, fit, actual size, reset rotation,
-  flip, rulers, units, snap, clear guides), Tools (each tool, marquee shape, lasso mode, brush size and hardness,
-  swap and default colours) and Window. The default layout gives the toolbox a tenth of the width.
-- **Image editor**, piece 5a3 (5a3a and 5a3b in one tarball): the editor app's panels and the Image, Layer and
-  Filter menus. The main dock gains five panels, placed on the right by the default layout (a `layout.txt` saved
-  without them gives the default, with a note): **Layers** (the active document's tree, top first: a visibility
-  check box, a thumbnail and the name with markers for text, adjustments, pass-through, clipping, masks, lock,
-  blend mode and opacity; rows dragged among their siblings, between other rows or into a group; several rows
-  selected with Ctrl and Shift, the cursor row the tools' target; a double click opens the layer's properties;
-  controls for the target's blend mode (a menu of radios), opacity (a slider and a field; drags merge into one
-  step), lock, clipping and pass-through; New, Group, Mask, Adjust (a menu) and Delete), **History** (Start and
-  the steps, those undone dimmed; a click goes back or forward to it), **Colours** (foreground and background
-  swatches opening 3b2's picker at the document's depth, Swap, Default, Pick from the canvas through
-  `Tools::sample_once`), **Navigator** (the document drawn small from the render cache's pyramid with the view's
-  box, a press or drag centres the view there, a zoom slider in powers of two) and **Info** (the pointer's position
-  in the ruler units, the merged colour under it as codes, the selection's or canvas's size). Image menu: Mode (8
-  or 16 bits, linear light, assigning or converting to sRGB, Display P3 or linear sRGB), Adjustments (fourteen),
-  Image Size (keeping proportions, six resamplers), Canvas Size (nine anchors), Rotate Canvas (quarter turns, 180,
-  any angle), flips, Crop to Selection. Layer menu: new layer, group and adjustment layer (fourteen), duplicate,
-  delete, rename, properties, group, ungroup, layer mask (add, reveal, hide, from the selection, enable, apply,
-  delete), clipping, lock, rasterize, merge down, merge layers, merge visible, flatten. Filter menu: Gaussian and
-  box blur, sharpen, unsharp mask, median, minimum/maximum, add noise, find edges. Adjustments and filters open a
-  dialog built from a table of their options (sliders with number fields that update as they are typed, check
-  boxes, choice buttons; Enter is OK), Curves with its curve dragged on a graph (points added, moved, dragged off
-  to remove; master, red, green and blue), Levels over the image's histogram; on a layer they show 2e's threaded
-  preview of the view's part with its progress, Cancel stopping it, OK applying the preview's step
-  (`apply_preview`, or the filter computed then); on an adjustment layer they change its step live inside an open
-  step, a new adjustment layer and its settings making one step (Cancel removes it). Library additions:
-  `Document::merge`, `group_layers`, `ungroup` and `History::merge`, `merge_down`, `merge_visible`, `flatten`,
-  `group_layers`, `ungroup` (`Command::Merge`, `Group`, `Ungroup`, recorded in session scripts as `merge`,
+  `History::state` differs from the state it was opened or saved at (" *" on its tab); Close asks Save, Don't Save or
+  Cancel, Quit asks for each unsaved document in the order they were opened (Cancel stops it, nothing closed) and then
+  closes them all and writes the settings (`is_done`). Imported images have no file: Save goes to Save As, offering
+  `.bkimage`. Shortcuts: the app's bound everywhere (primary+N, O, S, Shift+S, Shift+E, W, Q, Ctrl+Tab and
+  Ctrl+Shift+Tab; undo and redo too), the tools' while the focus is in the document area, primary being Cmd on the Mac
+  (`AppOptions::platform`). The settings folder (`AppOptions::settings`) holds `layout.txt` (the main dock, also written
+  when the user changes it), `settings.txt` (`AppSettings`: recent files, window size, a display profile, rulers and
+  their units, the New dialog's values, the tools' text, tool and colours; snapping on by default), `browser.txt` and
+  `places.txt`; a missing or bad file gives the defaults with a note (`take_notes`), and nothing is written without a
+  folder. Library additions: `History::state` (each change a new number, from one counter for all histories; undo and
+  redo give back the number of the state they return to; a played script's steps keep the target's state below them),
+  `Ui::set_tab_closable` / `tab_closable` / `tab_close_rect` and `UiEventKind::CloseRequested` (a close mark on the tab,
+  or a middle click on the header; `BK_UI_EVENT_CLOSE_REQUESTED` and Python's `"close_requested"`, with their setters
+  from C and Python), `FileDialog::set_user_places`.
+- The editor app's canvas surroundings. Each document's panel has rulers along its top and left (`View::ruler_marks`
+  drawn into the `Ui`'s images when the view, its size or the units change; numbers along the top, one character under
+  another down the left), a corner button cycling the units (pixels, inches, centimetres, millimetres), View > Rulers
+  (primary+R) and Ruler Units; a press on a ruler drags out a guide (`Tools::guide_from_ruler`: horizontal from the top,
+  vertical from the left), snapping on by default (View > Snap, primary+Shift+;, and a check box in the options bar, for
+  every document), View > Clear Guides as a step. The toolbox is a button per tool (the current one drawn pressed and
+  checked in the Tools menu). The options bar shows the chosen tool's options from its text (check boxes for true and
+  false, fields for the rest, applied on Enter, a refused value shown again with a note) and, while a free transform or
+  a crop box is open, their numbers (centre, width, height, angle: `set_transform_numbers`, `set_crop_box`). The menus
+  hold every tool command: Edit (undo, redo, free transform, paint on mask), Select (all, none, invert), View (zoom,
+  fit, actual size, reset rotation, flip, rulers, units, snap, clear guides), Tools (each tool, marquee shape, lasso
+  mode, brush size and hardness, swap and default colours) and Window. The default layout gives the toolbox a tenth of
+  the width.
+- The editor app's panels and the Image, Layer and Filter menus. The main dock gains five panels, placed on the right by
+  the default layout (a `layout.txt` saved without them gives the default, with a note): **Layers** (the active
+  document's tree, top first: a visibility check box, a thumbnail and the name with markers for text, adjustments,
+  pass-through, clipping, masks, lock, blend mode and opacity; rows dragged among their siblings, between other rows or
+  into a group; several rows selected with Ctrl and Shift, the cursor row the tools' target; a double click opens the
+  layer's properties; controls for the target's blend mode (a menu of radios), opacity (a slider and a field; drags
+  merge into one step), lock, clipping and pass-through; New, Group, Mask, Adjust (a menu) and Delete), **History**
+  (Start and the steps, those undone dimmed; a click goes back or forward to it), **Colours** (foreground and background
+  swatches opening the colour picker at the document's depth, Swap, Default, Pick from the canvas through
+  `Tools::sample_once`), **Navigator** (the document drawn small from the render cache's pyramid with the view's box, a
+  press or drag centres the view there, a zoom slider in powers of two) and **Info** (the pointer's position in the
+  ruler units, the merged colour under it as codes, the selection's or canvas's size). Image menu: Mode (8 or 16 bits,
+  linear light, assigning or converting to sRGB, Display P3 or linear sRGB), Adjustments (fourteen), Image Size (keeping
+  proportions, six resamplers), Canvas Size (nine anchors), Rotate Canvas (quarter turns, 180, any angle), flips, Crop
+  to Selection. Layer menu: new layer, group and adjustment layer (fourteen), duplicate, delete, rename, properties,
+  group, ungroup, layer mask (add, reveal, hide, from the selection, enable, apply, delete), clipping, lock, rasterize,
+  merge down, merge layers, merge visible, flatten. Filter menu: Gaussian and box blur, sharpen, unsharp mask, median,
+  minimum/maximum, add noise, find edges. Adjustments and filters open a dialog built from a table of their options
+  (sliders with number fields that update as they are typed, check boxes, choice buttons; Enter is OK), Curves with its
+  curve dragged on a graph (points added, moved, dragged off to remove; master, red, green and blue), Levels over the
+  image's histogram; on a layer they show the threaded preview of the view's part with its progress, Cancel stopping it,
+  OK applying the preview's step (`apply_preview`, or the filter computed then); on an adjustment layer they change its
+  step live inside an open step, a new adjustment layer and its settings making one step (Cancel removes it). Library
+  additions: `Document::merge`, `group_layers`, `ungroup` and `History::merge`, `merge_down`, `merge_visible`,
+  `flatten`, `group_layers`, `ungroup` (`Command::Merge`, `Group`, `Ungroup`, recorded in session scripts as `merge`,
   `group` and `ungroup`); the UI's `Ui::set_rows_move_anywhere` with `ViewRow::holds_rows` and
   `UiEventKind::RowMovedTo`, and `ViewRow::dim` (C: `bk_ui_set_rows_move_anywhere`, `bk_ui_row_set_holds_rows`,
   `bk_ui_row_set_dim`, `BK_UI_EVENT_ROW_MOVED_TO` with `BkUiEvent`'s new `parent` and `has_parent`; Python:
   `Ui.set_rows_move_anywhere`, `ViewRow.holds_rows` and `.dim`, `"row_moved_to"` events with `parent`).
   `App::widget_named` and `widget_names` name the app's widgets and the open dialog's parts. Tests:
-  `tests/editor_panels.rs`, `tests/editor_dialogs.rs`, `tests/imaging_doc_merge.rs`, and in
-  `tests/ui_view_gestures.rs`, `tests/ffi_ui_gestures.rs`, `python/tests/test_ui_gestures.py`.
-- **Image editor**, piece 5b1 (5b1a and 5b1b in one tarball): the editor app's entry points and its demo.
-  `editor::run(AppOptions, &[PathBuf])` (the `window` feature) opens the app in a window at the size its settings
-  remember, drawn by the software renderer at the screen's pixels, the title naming the active document, the pointer
-  the tool's shape over a canvas, the close button as Quit, and the settings written when it ends.
-  `editor::run_script` drives the app with no window from an app script (`brightkiln editor script 1`, then
-  `size`, `open`, `command`, `set` (a field, check box, slider or colour picker), `answer` (a result, or `file` for a
-  file dialog: `App::answer_file_dialog`), `key` (a chord, or `down`/`up`), `type`, `click`, `double`, `press`,
+  `tests/editor_panels.rs`, `tests/editor_dialogs.rs`, `tests/imaging_doc_merge.rs`, and in `tests/ui_view_gestures.rs`,
+  `tests/ffi_ui_gestures.rs`, `python/tests/test_ui_gestures.py`.
+- The editor app's entry points and its demo. `editor::run(AppOptions, &[PathBuf])` (the `window` feature) opens the app
+  in a window at the size its settings remember, drawn by the software renderer at the screen's pixels, the title naming
+  the active document, the pointer the tool's shape over a canvas, the close button as Quit, and the settings written
+  when it ends. `editor::run_script` drives the app with no window from an app script (`brightkiln editor script 1`,
+  then `size`, `open`, `command`, `set` (a field, check box, slider or colour picker), `answer` (a result, or `file` for
+  a file dialog: `App::answer_file_dialog`), `key` (a chord, or `down`/`up`), `type`, `click`, `double`, `press`,
   `move`, `release` and `wheel` on a named widget (with an offset), `canvas X Y` or `at X Y`, `show` (a panel's tab),
-  `frames`, `wait` (until views, previews and dialogs have finished: `App::busy`), `screenshot` and `quit`); errors
-  name the line; `ScriptReport` gives the lines run, the screenshots, the notes and dialogs' messages, and whether
-  it quit; screenshots, files and the settings folder go into the output folder. `App::canvas_to_window`,
-  `cursor`, `draw_frame`, `frame_layout`. C: `bk_editor_run`, `bk_editor_run_script`, `bk_editor_options_defaults`
-  (`BkEditorOptions`, `BkEditorReport`, `BK_EDITOR_PLATFORM_*`), the setters left from 5a2
-  (`bk_ui_set_tab_closable`, `bk_ui_tab_closable`, `bk_img_doc_state`) and 5a3's merges and groups
-  (`bk_img_doc_merge`, `_merge_down`, `_merge_visible`, `_flatten_layers`, `_group_layers`, `_ungroup`). Python:
-  `brightkiln.editor` (`run`, `run_script`, `ScriptReport`, `PLATFORMS`, `SCRIPT_HEADER`), `Ui.set_tab_closable`,
-  `Ui.tab_closable`, `Document.merge`, `merge_down`, `merge_visible`, `flatten_layers`, `group_layers`, `ungroup`
-  and `state`. The demo `image_editor` in Rust, C and Python (`examples/image_editor.rs`, `examples/image_editor.c`,
-  `python/image_editor.py`): a window (`--settings`, files to open), or `--script OUT` running
-  `examples/image_editor.txt` (a landscape made as a user would: gradient sky, a sun selected, filled and blurred
-  through its preview, hills painted and grouped, a hue/saturation adjustment layer, a flip undone, the info panel),
-  six screenshots and the document saved and exported, the same files from the three languages and on any thread
-  count. Fuzz target `editor_app` (user actions, or an app script), and `session_script` with merges and groups;
-  fuzzing found a layout growing by the scale every frame, so an image along a `Fill` axis now asks for no room.
-  Tests: `tests/editor_script.rs`, `tests/ffi_editor.rs`, `tests/image_editor.rs`, `python/tests/test_editor.py`,
+  `frames`, `wait` (until views, previews and dialogs have finished: `App::busy`), `screenshot` and `quit`); errors name
+  the line; `ScriptReport` gives the lines run, the screenshots, the notes and dialogs' messages, and whether it quit;
+  screenshots, files and the settings folder go into the output folder. `App::canvas_to_window`, `cursor`, `draw_frame`,
+  `frame_layout`. C: `bk_editor_run`, `bk_editor_run_script`, `bk_editor_options_defaults` (`BkEditorOptions`,
+  `BkEditorReport`, `BK_EDITOR_PLATFORM_*`), the app's setters (`bk_ui_set_tab_closable`, `bk_ui_tab_closable`,
+  `bk_img_doc_state`) and the merges and groups (`bk_img_doc_merge`, `_merge_down`, `_merge_visible`, `_flatten_layers`,
+  `_group_layers`, `_ungroup`). Python: `brightkiln.editor` (`run`, `run_script`, `ScriptReport`, `PLATFORMS`,
+  `SCRIPT_HEADER`), `Ui.set_tab_closable`, `Ui.tab_closable`, `Document.merge`, `merge_down`, `merge_visible`,
+  `flatten_layers`, `group_layers`, `ungroup` and `state`. The demo `image_editor` in Rust, C and Python
+  (`examples/image_editor.rs`, `examples/image_editor.c`, `python/image_editor.py`): a window (`--settings`, files to
+  open), or `--script OUT` running `examples/image_editor.txt` (a landscape made as a user would: gradient sky, a sun
+  selected, filled and blurred through its preview, hills painted and grouped, a hue/saturation adjustment layer, a flip
+  undone, the info panel), six screenshots and the document saved and exported, the same files from the three languages
+  and on any thread count. Fuzz target `editor_app` (user actions, or an app script), and `session_script` with merges
+  and groups; fuzzing found a layout growing by the scale every frame, so an image along a `Fill` axis now asks for no
+  room. Tests: `tests/editor_script.rs`, `tests/ffi_editor.rs`, `tests/image_editor.rs`, `python/tests/test_editor.py`,
   `python/tests/test_image_editor.py`.
+- The app's documentation. `docs/editor.md` gains "The app": the window and its dock (the panels, `layout.txt` and the
+  settings folder's four files), documents (New, Open, Open Recent, Save, Save As, Export, Close and Quit with their
+  questions), every menu as a table of items, commands and shortcuts (Windows and Linux, and the Mac), the panels
+  (layers, history, colours, navigator, info), the filter and adjustment dialogs (previews, Cancel, Curves, Levels,
+  adjustment layers), the app script in full (every line, targets, widget names, the output and base folders) with a
+  worked script, and starting the app from Rust, C and Python. The tutorial gains "21. An image editor", which builds
+  the demo's landscape step by step with the screenshots its script draws (`docs/images/editor/`); "When something goes
+  wrong" is now 22. `tests/editor_guide.rs` checks that the chapter names every command, widget, dialog part and script
+  word, that its menu tables match the menus, that its scripts run, and that the tutorial's scripts are the demo's and
+  its pictures what the demo draws. Fixes: the colours panel's Pick now sets the foreground colour (the sampled colour
+  was dropped), and "Black & White" shows its `&` in the menus (it was taken as a mnemonic). c-api.md and reference.md
+  link the app chapter.
+
+### The release and the roadmap
+
+- The release: version 0.34.0 (`bk_version()` 0x002200); README (the image editor: what is in, a section with an
+  example, the guide, the tests, the limits); ROADMAP (0.34.0 done); the user-facing docs and API docs without
+  the development plan's labels; and seed inputs for the editor's fuzz targets (`fuzz/seeds/`).
+- Web Kiln divided into I to V; HTML, CSS and URLs as data (I) and pages and sites from code (II) brought
+  forward to 0.37 and 0.38; later versions renumbered.
+- Numerics added as 0.39.0 (arrays, linear algebra, the FFT, statistics, numerical methods and charts, for the
+  rest of the library to build on); later versions move up by one, and Type III gains maths typesetting.
+- Platform services (native folder watchers, the local time zone, the monitor's ICC profile, dragging files out
+  to other apps) join 0.36.0's consolidation.
 
 ## 0.33.0 (2026-11-25)
 

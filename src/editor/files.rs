@@ -1,4 +1,4 @@
-//! New, open, save, save as, export, close and quit, with the questions they ask (0.34 5a2).
+//! New, open, save, save as, export, close and quit, with the questions they ask (0.34).
 
 use super::{settings, ui_err, App, Closing, DialogUse, DocId, MAX_RECENT};
 use crate::imaging::browse::FileDialogResult;

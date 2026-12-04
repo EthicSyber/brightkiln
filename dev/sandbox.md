@@ -1259,3 +1259,28 @@ GitHub). None of this applies on the maintainer's Mac.
   `-detect_leaks=0`, as `browse_ffi_calls`: a script's file dialog leaves browse workers finishing after the input.
 - The window entry point cannot run here without a display: `xvfb-run` starts it (a smoke test: it keeps running
   until killed by `timeout`).
+
+## The guide's app chapter and the tutorial's (0.34, 5b2)
+
+- The menu tables were made with `BK_PRINT_MENUS=1 cargo test --no-default-features --test editor_guide
+  the_guide_tables -- --nocapture` and pasted; the screenshots with `BK_BLESS=1` on the same test file.
+- rustdoc runs no code block whose tag it does not know (`app-script`), and `test_docs.py` runs only `python` and
+  `c`, so the scripts are run by `tests/editor_guide.rs` alone.
+- An app script that changed a new document and ends with `quit` asks the unsaved question: answer it on the next
+  line (`answer 2`, Don't Save), or the report's `quit` is false (the guide's first examples missed it).
+
+## The 0.34.0 release (5c)
+
+- The development plan's labels were taken out of user-facing text with one regular expression over the tracked
+  sources, docs, examples and tests: `0.34 piece N`, `0.34 5a3` and lists like `0.34 5a2, 5a3` became `0.34`
+  (bare labels in comments, such as editor_lab's "Then (2b) selections", stay, as 0.33's do). A label like
+  `piece 3b` must be matched as a whole (`piece \d\w*`): the first pass left "0.34b". The header was regenerated
+  after (`scripts/gen_header.sh`: comments only).
+- The CHANGELOG's 0.34 bullets were regrouped by area with a short script keyed on each bullet's label (a bullet
+  without one stops it), then the labels inside the text were replaced by hand.
+- pip also needs `hypothesis` and `python-xlib` here (the full pytest stops at collection without the first, and
+  the window tests fail without the second). `test_cursor_drop.py::test_gpu_window_cursor` fails in a build without
+  the `gpu` feature (it raises `RuntimeError`, which the test does not skip on); the Mac's builds have it.
+- `fuzz/seeds/` was made from the demo script, the guide's worked script and editor_lab's session scripts (run
+  with Python against the release library), plus random bytes from a fixed seed.
+

@@ -422,6 +422,19 @@ module others will reuse.
   `BK_EV_RESIZED`; `draw_frame` draws without waiting for views (the screenshot path waits).
 - C (`src/ffi_editor.rs`): `bk_editor_run` exists in every build (cbindgen sees it); without the window feature it
   fails `BK_ERR_UNSUPPORTED`.
+- The guide's app chapter and the tutorial's chapter 21 are tested by `tests/editor_guide.rs` (5b2): the menus'
+  tables are rows the test builds from the live menu bar (an item's text without its mnemonic, its command, the
+  first shortcut's label on `Platform::Other` and `Mac`), so a renamed item, command or shortcut fails it
+  (`BK_PRINT_MENUS=1` prints the tables to paste); every named command (`Ui::command_count`), every
+  `App::widget_names` entry, the `dialog.*` parts and every script word (read from `script.rs`'s match arms) must
+  be named in backquotes. `app-script` fenced blocks (rustdoc and `test_docs.py` both skip that tag) are run in
+  the guide, and in the tutorial joined (comments and blanks dropped) must equal `examples/image_editor.txt`. The
+  tutorial's pictures in `docs/images/editor/` are the demo's screenshots compared byte for byte (`BK_BLESS=1`
+  writes them); the software renderer and bk_sans make them the same on every machine.
+- Fuzzing: `fuzz/seeds/editor_app`, `session_script` and `ui_events` hold seed inputs (0.34.0) for runs that
+  start from an empty corpus; libFuzzer takes the folder after the corpus.
+- Tool events: `ToolEvent::Sampled` (the colours panel's Pick, `Tools::sample_once`) sets the foreground colour,
+  scaled from the document's depth (5b2; it was dropped before).
 
 ## Colour management (`imaging/color/`, 0.34 4a1)
 

@@ -1,5 +1,5 @@
 #![no_main]
-//! Perspectives (0.34 2d2): any map made from the input (a rectangle onto four corners, or nine raw numbers: NaN,
+//! Perspectives (0.34): any map made from the input (a rectangle onto four corners, or nine raw numbers: NaN,
 //! huge, singular and folding ones included) applied with any sampler, edge and frame to a small image of any of a
 //! few formats fails cleanly or gives the frame's size; an affine map gives exactly what `transform` gives; and
 //! with a transparent edge every pixel behind the horizon is transparent.

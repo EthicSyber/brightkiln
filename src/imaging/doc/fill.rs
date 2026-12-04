@@ -1,4 +1,4 @@
-//! The other painting tools (0.34 2c2): the bucket fill, gradients and shapes. See [`Fill`], [`Gradient`] and
+//! The other painting tools (0.34): the bucket fill, gradients and shapes. See [`Fill`], [`Gradient`] and
 //! [`Shape`], and the editor guide's "Painting".
 
 use super::paint::{check_color, luma, pixel, solid, Painter, Placed};

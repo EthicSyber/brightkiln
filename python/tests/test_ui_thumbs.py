@@ -1,4 +1,4 @@
-"""brightkiln.ui thumbnail grids (0.34 3b3) through Python: the grid scene drawn from Python matching the Rust golden
+"""brightkiln.ui thumbnail grids (0.34) through Python: the grid scene drawn from Python matching the Rust golden
 images (scales 1, 1.5, 2; default and custom themes), thumbnails asked for and given late, keys and the pointer giving
 the Rust cursor, selection and events, the copies and their budget, a context menu moving the cursor first, the theme's
 new settings, and misuse."""

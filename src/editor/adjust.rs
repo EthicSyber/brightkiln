@@ -1,4 +1,4 @@
-//! The adjustment and filter dialogs (0.34 5a3b): one dialog per step, built from a table of its options
+//! The adjustment and filter dialogs (0.34): one dialog per step, built from a table of its options
 //! (sliders with number fields, check boxes, choice buttons), with Curves' curve drawn and dragged and Levels'
 //! histogram. A dialog either filters the target layer (or its mask), showing a threaded preview with its
 //! progress and cancel, or edits an adjustment layer's step live inside an open history step.

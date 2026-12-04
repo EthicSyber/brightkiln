@@ -1,4 +1,4 @@
-"""brightkiln.ui commands, menus, context menus and shortcuts (0.34 3b1) through Python: the menu scene drawn from
+"""brightkiln.ui commands, menus, context menus and shortcuts (0.34) through Python: the menu scene drawn from
 Python matching the Rust golden images (scales 1, 1.5, 2; default and custom themes), keyboard and pointer sequences
 giving the Rust events, shortcuts in and out of text inputs, shortcuts text, and misuse."""
 import os

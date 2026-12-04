@@ -1,4 +1,4 @@
-//! Guides, rulers, snapping and numbers through C against Rust (0.34 5a1): a document's guides as text (a step, the
+//! Guides, rulers, snapping and numbers through C against Rust (0.34): a document's guides as text (a step, the
 //! canvas moving them, files keeping them), a view's ruler marks, a guide dragged out of a ruler and snapped, a
 //! free transform and a crop box set by numbers, a colour sampled for the app; hostile values fail cleanly and no
 //! handles are left.

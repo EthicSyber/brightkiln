@@ -1,4 +1,4 @@
-"""Session scripts from Python (`Document.record`, `Script`, 0.34 2a2): a session recorded and played back gives
+"""Session scripts from Python (`Document.record`, `Script`, 0.34): a session recorded and played back gives
 the same document, through text and files beside the script; errors carry their position."""
 import pytest
 

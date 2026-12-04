@@ -1,4 +1,4 @@
-//! Colour management through C against Rust (0.34 4a4): `bk_img_profile_*` profiles (read, built in, built from
+//! Colour management through C against Rust (0.34): `bk_img_profile_*` profiles (read, built in, built from
 //! primaries and every kind of curve, described, from metadata, headers of kinds not applied), `bk_img_transform_*`
 //! on rasters and packed pixels against `Transform`, a document's working profile, assign, convert and linear light
 //! (history steps, undo), a view's display profile and display colour, a picker's display map; hostile values and

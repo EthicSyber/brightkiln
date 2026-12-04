@@ -1,4 +1,4 @@
-//! Layer transforms and projective maps through C against Rust (0.34 2d2): the same moves, free transforms,
+//! Layer transforms and projective maps through C against Rust (0.34): the same moves, free transforms,
 //! turns, the selection's contents and the selection itself made with `bk_img_doc_*` and with `History` give the
 //! same documents (as `.bkimage` bytes) and steps, undo goes back to the start, `bk_img_projective_*` match
 //! `Projective`, the `project` step matches `resample::project`, and the calls check their handles and values.

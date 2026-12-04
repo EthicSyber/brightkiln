@@ -1,4 +1,4 @@
-//! The tool controller (`imaging::doc::tools`, 0.34 3c1) and what it needs of the view: a turned or mirrored view's
+//! The tool controller (`imaging::doc::tools`, 0.34) and what it needs of the view: a turned or mirrored view's
 //! pixels against the plane of an unturned one; mapping, zooming, panning and fitting a turned view; overlays (sizes
 //! on the screen, lines, ants, shading, bad values); every tool driven by scripted event sequences at device scales
 //! 1, 1.5 and 2, zooms and turns, against the commands it should make on a second history; modifiers changed in the

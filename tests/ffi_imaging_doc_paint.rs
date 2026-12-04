@@ -1,4 +1,4 @@
-//! Painting through C against Rust (0.34 2c1): strokes (brush, eraser, clone, on pixels and masks, an image tip,
+//! Painting through C against Rust (0.34): strokes (brush, eraser, clone, on pixels and masks, an image tip,
 //! pressure) made with `bk_img_doc_stroke*` and with `History::stroke` give the same documents and steps, live
 //! strokes equal one call, picking, recording with hashes, and the calls check their handles and values.
 

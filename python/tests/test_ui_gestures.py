@@ -1,4 +1,4 @@
-"""brightkiln.ui's 0.34 4b2a view features through Python: type-ahead find in a list (`type_text`), rows marked
+"""brightkiln.ui's 0.34 view features through Python: type-ahead find in a list (`type_text`), rows marked
 `movable` dragged among their siblings (``"row_moved"`` with `key` and `index`), rubber bands from empty space (Shift,
 Escape), a thumbnail grid's display transform, and the band's golden image drawn from Python matching Rust's."""
 import os
@@ -204,7 +204,7 @@ def test_the_band_matches_the_rust_golden_image(scale, tag):
 
 class Folders(ui.RowSource):
     """Two folders (keys 1, 2) holding fruit (10, 11) and veg (20): every row movable, folders holding rows,
-    the fruit's undone step dimmed (0.34 5a3)."""
+    the fruit's undone step dimmed (0.34)."""
 
     KIDS = {None: [1, 2], 1: [10, 11], 2: [20]}
 

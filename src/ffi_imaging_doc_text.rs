@@ -1,4 +1,4 @@
-//! The C API for text layers (0.34 2d3): `bk_img_doc_add_text` adds one, `bk_img_doc_set_text` and
+//! The C API for text layers (0.34): `bk_img_doc_add_text` adds one, `bk_img_doc_set_text` and
 //! `bk_img_doc_set_text_font` change its text, settings and font, `bk_img_doc_text`, `bk_img_doc_text_font` and
 //! `bk_img_doc_text_layout` read them, and `bk_img_doc_rasterize` turns it into a pixel layer, each change a step of
 //! the document's history when it is on. Text and settings are given as text (`{"text": "Hello", "size": 24,

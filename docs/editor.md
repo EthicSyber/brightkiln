@@ -1,24 +1,24 @@
 # The image editor
 
-brightkiln 0.34 is an image editor: an app in its own window, built on brightkiln's own UI. Under the app is a
-library you can use without any window, from Rust (`brightkiln::imaging::doc`), C (`bk_img_doc_*`,
-[C API](c-api.md#imaging)) and Python (`brightkiln.imaging.Document`, [reference](reference.md#imagingdocument)),
-with the same results in all three. This guide covers that library as it grows; so far, **layered documents**:
-layers, groups, masks, clipping, adjustment layers, and drawing them (all of it, a part, or only what changed),
-their **files**: brightkiln's own `.bkimage` format, image files imported as documents, and exports; and their
-**history**: every change as a command that can be undone and redone, in named steps, recorded as **session
-scripts** that play back onto a document; and **selections**: a grey mask over the canvas, made from shapes,
-colours and layers, that the editing tools work inside; and **painting**: the brush, the eraser and the clone
-stamp, stroked whole or point by point as the pen moves, colour picking, bucket fills, gradients and shapes; and
-the canvas's **geometry**: crops, canvas and image sizes, turns and mirrors, and layer transforms; and **text
-layers**: text of one font, size and colour in several lines, drawn from the font's outlines and kept editable;
-and **filters**: the imaging guide's filters and adjustments applied to a layer inside the selection, with
-**previews** computed on a thread of their own while the settings change; and the **canvas view**: a document
-shown zoomed and panned on a screen, drawn in the background and shown headless, in a UI viewport or on the GPU;
-and **guides**: lines kept in the document, with the rulers' marks and snapping, and an options bar's numbers;
-and the **image browser**: folders listed, sorted and watched, thumbnails made on worker threads and cached, and
-the open and save dialogs. It builds on the [imaging guide](imaging.md): a layer's pixels are a `Raster`, layers
-blend by [compositing](imaging.md#operations)'s blend modes, and adjustment layers apply its colour adjustment steps.
+brightkiln 0.34 is an image editor: an app in its own window, built on brightkiln's own UI. Under the app is a library
+you can use without any window, from Rust (`brightkiln::imaging::doc`), C (`bk_img_doc_*`, [C API](c-api.md#imaging))
+and Python (`brightkiln.imaging.Document`, [reference](reference.md#imagingdocument)), with the same results in all
+three. This guide covers that library: **layered documents**: layers, groups, masks, clipping, adjustment layers, and
+drawing them (all of it, a part, or only what changed), their **files**: brightkiln's own `.bkimage` format, image files
+imported as documents, and exports; and their **history**: every change as a command that can be undone and redone, in
+named steps, recorded as **session scripts** that play back onto a document; and **selections**: a grey mask over the
+canvas, made from shapes, colours and layers, that the editing tools work inside; and **painting**: the brush, the
+eraser and the clone stamp, stroked whole or point by point as the pen moves, colour picking, bucket fills, gradients
+and shapes; and the canvas's **geometry**: crops, canvas and image sizes, turns and mirrors, and layer transforms; and
+**text layers**: text of one font, size and colour in several lines, drawn from the font's outlines and kept editable;
+and **filters**: the imaging guide's filters and adjustments applied to a layer inside the selection, with **previews**
+computed on a thread of their own while the settings change; and the **canvas view**: a document shown zoomed and panned
+on a screen, drawn in the background and shown headless, in a UI viewport or on the GPU; and **guides**: lines kept in
+the document, with the rulers' marks and snapping, and an options bar's numbers; and the **image browser**: folders
+listed, sorted and watched, thumbnails made on worker threads and cached, and the open and save dialogs; and finally
+**the app** itself, with its window, menus, panels and dialogs, its settings folder, and app scripts that drive it with
+no window. It builds on the [imaging guide](imaging.md): a layer's pixels are a `Raster`, layers blend by
+[compositing](imaging.md#operations)'s blend modes, and adjustment layers apply its colour adjustment steps.
 
 The editor_lab demo is a complete program in each language ([Rust](../examples/editor_lab.rs),
 [C](../examples/editor_lab.c), [Python](../python/editor_lab.py)): it builds a document of every kind of layer,
@@ -3199,6 +3199,534 @@ zone (dates are UTC unless the app gives `utc_offset`), dragging files out to ot
 Thumbnails are 8-bit and shrunk on stored values; animations give their first frame and TIFF its first page.
 Previews embedded in files carry no profile and are taken as sRGB. A dialog's size is fixed. Paths that are not
 UTF-8 work everywhere in Rust; from C and Python, on Unix only.
+
+## The app
+
+Everything above comes together in the **editor app**: documents in tabs over canvas views, the tool controller,
+menus and shortcuts, panels for the layers, the history and the colours, the filter and adjustment dialogs, and the
+file dialogs, in one window built on brightkiln's own UI. It lives in `brightkiln::editor` (Rust), `bk_editor_*`
+(C, [C API](c-api.md#the-image-editor-app)) and `brightkiln.editor` (Python, [reference](reference.md#editor)). The
+app is a library like the rest: an `App` owns a headless `Ui` and is given input, run a frame at a time and drawn,
+so a window, a script and a test all drive it the same way. `editor::run` opens it in a window; `editor::run_script`
+drives it from an **app script** with no window, writing screenshots and files. The image_editor demo
+([Rust](../examples/image_editor.rs), [C](../examples/image_editor.c), [Python](../python/image_editor.py)) does
+both: with no arguments (or files to open) it opens the window, and with `--script OUT` it runs
+[`examples/image_editor.txt`](../examples/image_editor.txt), which paints a small landscape the way a user would. The
+[tutorial](tutorial.md#21-an-image-editor) builds that landscape step by step.
+
+### The window
+
+The window is the **menu bar**, the **options bar** under it and the **main dock** below. The dock holds named panels,
+arranged the way the user leaves them: by default the toolbox (`tools`) down the left, the document area
+(`documents`) in the middle, and on the right the navigator, colours and info as tabs over the layers and history as
+tabs. Panels are dragged by their tab into another group (as a tab) or beside it (a split), and the splits'
+dividers are dragged; the arrangement is kept in the settings folder's `layout.txt`, in the dock's own text form
+([`Ui::dock_layout_text`](reference.md#ui)), whenever it changes.
+
+The **document area** is a dock of its own: each open document is a tab there, named after its file (or
+`Untitled-N`), with ` *` after the name while it has unsaved changes and a close mark (a middle click on the tab
+closes it too). Tabs can be dragged into splits to see two documents side by side; Ctrl+Tab and Ctrl+Shift+Tab go
+to the next and previous one. The active document is the one whose tab was chosen last: the menus, the panels and
+the options bar work on it, and its name is in the window's title. Each document has its own
+[history](#history), [canvas view](#the-canvas-view) and [tool controller](#the-tool-controller), so its zoom, its
+tool's gesture and its undo steps are its own; the tool chosen, its options and the colours carry over to the
+document made active.
+
+Each document shows **rulers** along its top and left (View > Rulers), in the units of View > Ruler Units, read from the
+document's density (72 pixels per inch without one); the button in their corner cycles through the units. A press on a
+ruler drags out a [guide](#guides-rulers-and-snapping) (a horizontal one from the top ruler, a vertical one from the
+left), which the move tool drags again later (dropped outside the view, it goes); View > Clear Guides removes them all,
+as one step. **Snapping** (View > Snap, or the check box at the start of the options bar) is on in the app and holds for
+every document: moves, selections, crops and transforms snap to the guides and to the canvas's edges and centre.
+
+The **toolbox** is a column of buttons, one per tool (Move, Marquee, Lasso, Wand, Crop, Picker, Brush, Eraser,
+Fill, Gradient, Text, Hand, Zoom, Rotate); the Tools menu holds the same tools with their keys. The **options bar**
+shows the chosen tool's options as fields (check boxes for switches): a number typed and Enter (or a check box
+clicked) sets it, and a value the tool refuses is put back with a note. While a free transform or a crop box is
+open, the bar shows its numbers instead (x, y, width, height and angle), which set it when typed. The tools
+themselves (gestures, modifiers, sessions, the number keys for opacity) work as [the tool
+controller](#the-tool-controller) describes; their keys work while the focus is in the document area (a click on
+the canvas puts it there).
+
+### Documents: new, open, save, close
+
+**New** (Ctrl+N) asks for the width and height in pixels, the resolution in pixels per inch, 16 bits per channel or
+8, and a transparent background or white, starting from the values used last. **Open** (Ctrl+O) shows the [open
+dialog](#the-image-browser) and opens each file chosen in a tab of its own; a file already open is made active
+instead. `.bkimage`, OpenRaster and PSD files open as the layered documents they hold, and an image file (PNG, JPEG,
+WebP, TIFF and the rest) is **imported**: it becomes a document with one layer, which has no file of its own yet.
+File > Open Recent lists the last ten files opened or saved, newest first; one that fails to open is dropped from the
+list with a message, and Clear Recent empties it.
+
+**Save** (Ctrl+S) writes the document to its file in its format. A document with no file (new, or imported) goes to
+**Save As** (Ctrl+Shift+S), which offers the layered formats, `.bkimage` first: `.bkimage` keeps everything, while
+OpenRaster and PSD bake what they cannot hold and say so in a message after the save (see [Files](#files)). After a
+save the document belongs to that file and is no longer unsaved. **Export** (Ctrl+Shift+E) writes a flattened copy
+in an image format, offering the last export's (or the imported file's) folder and name; the document's own file and
+unsaved state stay as they were. A gesture under way (a stroke, a transform) ends before Save, Save As, Export or
+Close, so the file holds what the history holds.
+
+**Close** (Ctrl+W) closes the active document, asking first when it has unsaved changes: **Save**, **Don't Save** or
+**Cancel** (Escape). Save on a document with no file opens Save As, and the document closes once that is saved.
+**Quit** (Ctrl+Q, or the window's close button) asks the same about every unsaved document in the order they were
+opened; Cancel on any of them stops quitting and closes nothing. Once every one is answered for, the documents close,
+the settings are written and the app ends.
+
+### Menus and shortcuts
+
+Every menu item runs a **command** by name, the same names an app script's `command` runs. The shortcuts below are
+the defaults: on the Mac, Cmd takes Ctrl's place (a shortcut written `primary+` in the shortcuts text). The app's
+commands work anywhere in the window; the tools' (the Edit, Select, View zoom and Tools items, marked by keys
+without Ctrl, and Ctrl+T, Ctrl+A, Ctrl+D, Ctrl+Shift+I and the zoom keys) work while the focus is in the document
+area, and undo and redo work everywhere. Items that need a document are greyed while none is open, and Undo and
+Redo while there is nothing to undo or redo.
+
+#### File
+
+| Item | Command | Windows, Linux | Mac |
+| --- | --- | --- | --- |
+| New... | `file.new` | Ctrl+N | Cmd+N |
+| Open... | `file.open` | Ctrl+O | Cmd+O |
+| Open Recent > Clear Recent | `file.recent_clear` |  |  |
+| Save | `file.save` | Ctrl+S | Cmd+S |
+| Save As... | `file.save_as` | Ctrl+Shift+S | Shift+Cmd+S |
+| Export... | `file.export` | Ctrl+Shift+E | Shift+Cmd+E |
+| Close | `file.close` | Ctrl+W | Cmd+W |
+| Quit | `app.quit` | Ctrl+Q | Cmd+Q |
+
+#### Edit
+
+| Item | Command | Windows, Linux | Mac |
+| --- | --- | --- | --- |
+| Undo | `edit.undo` | Ctrl+Z | Cmd+Z |
+| Redo | `edit.redo` | Ctrl+Shift+Z | Shift+Cmd+Z |
+| Free Transform | `edit.free_transform` | Ctrl+T | Cmd+T |
+| Paint on Mask | `edit.paint_mask` |  |  |
+
+#### Image
+
+| Item | Command | Windows, Linux | Mac |
+| --- | --- | --- | --- |
+| Mode > 8 Bits/Channel | `image.depth_8` |  |  |
+| Mode > 16 Bits/Channel | `image.depth_16` |  |  |
+| Mode > Linear Light | `image.linear_light` |  |  |
+| Mode > Assign Profile > None | `image.assign_none` |  |  |
+| Mode > Assign Profile > sRGB | `image.assign_srgb` |  |  |
+| Mode > Assign Profile > Display P3 | `image.assign_display_p3` |  |  |
+| Mode > Assign Profile > Linear sRGB | `image.assign_linear_srgb` |  |  |
+| Mode > Convert to Profile > sRGB | `image.convert_srgb` |  |  |
+| Mode > Convert to Profile > Display P3 | `image.convert_display_p3` |  |  |
+| Mode > Convert to Profile > Linear sRGB | `image.convert_linear_srgb` |  |  |
+| Adjustments > Brightness/Contrast... | `adjust.brightness_contrast` |  |  |
+| Adjustments > Levels... | `adjust.levels` | Ctrl+L | Cmd+L |
+| Adjustments > Curves... | `adjust.curves` | Ctrl+M | Cmd+M |
+| Adjustments > Exposure... | `adjust.exposure` |  |  |
+| Adjustments > Gamma... | `adjust.gamma` |  |  |
+| Adjustments > Hue/Saturation... | `adjust.hsl` | Ctrl+U | Cmd+U |
+| Adjustments > Vibrance... | `adjust.vibrance` |  |  |
+| Adjustments > Color Balance... | `adjust.color_balance` |  |  |
+| Adjustments > White Balance... | `adjust.white_balance` |  |  |
+| Adjustments > Black & White... | `adjust.greyscale` |  |  |
+| Adjustments > Channel Mixer... | `adjust.channel_mixer` |  |  |
+| Adjustments > Invert... | `adjust.invert` | Ctrl+I | Cmd+I |
+| Adjustments > Posterize... | `adjust.posterize` |  |  |
+| Adjustments > Threshold... | `adjust.threshold` |  |  |
+| Image Size... | `image.size` | Ctrl+Alt+I | Option+Cmd+I |
+| Canvas Size... | `image.canvas_size` | Ctrl+Alt+C | Option+Cmd+C |
+| Rotate Canvas > 90 Degrees Clockwise | `image.rotate_cw` |  |  |
+| Rotate Canvas > 90 Degrees Counterclockwise | `image.rotate_ccw` |  |  |
+| Rotate Canvas > 180 Degrees | `image.rotate_180` |  |  |
+| Rotate Canvas > Arbitrary... | `image.rotate` |  |  |
+| Rotate Canvas > Flip Horizontal | `image.flip_horizontal` |  |  |
+| Rotate Canvas > Flip Vertical | `image.flip_vertical` |  |  |
+| Crop to Selection | `image.crop_to_selection` |  |  |
+
+#### Layer
+
+| Item | Command | Windows, Linux | Mac |
+| --- | --- | --- | --- |
+| New Layer | `layer.new` | Ctrl+Shift+N | Shift+Cmd+N |
+| New Group | `layer.new_group` |  |  |
+| New Adjustment Layer > Brightness/Contrast... | `layer.adjustment.brightness_contrast` |  |  |
+| New Adjustment Layer > Levels... | `layer.adjustment.levels` |  |  |
+| New Adjustment Layer > Curves... | `layer.adjustment.curves` |  |  |
+| New Adjustment Layer > Exposure... | `layer.adjustment.exposure` |  |  |
+| New Adjustment Layer > Gamma... | `layer.adjustment.gamma` |  |  |
+| New Adjustment Layer > Hue/Saturation... | `layer.adjustment.hsl` |  |  |
+| New Adjustment Layer > Vibrance... | `layer.adjustment.vibrance` |  |  |
+| New Adjustment Layer > Color Balance... | `layer.adjustment.color_balance` |  |  |
+| New Adjustment Layer > White Balance... | `layer.adjustment.white_balance` |  |  |
+| New Adjustment Layer > Black & White... | `layer.adjustment.greyscale` |  |  |
+| New Adjustment Layer > Channel Mixer... | `layer.adjustment.channel_mixer` |  |  |
+| New Adjustment Layer > Invert... | `layer.adjustment.invert` |  |  |
+| New Adjustment Layer > Posterize... | `layer.adjustment.posterize` |  |  |
+| New Adjustment Layer > Threshold... | `layer.adjustment.threshold` |  |  |
+| Duplicate | `layer.duplicate` | Ctrl+J | Cmd+J |
+| Delete | `layer.delete` |  |  |
+| Rename... | `layer.rename` |  |  |
+| Layer Properties... | `layer.properties` |  |  |
+| Group Layers | `layer.group` | Ctrl+G | Cmd+G |
+| Ungroup | `layer.ungroup` | Ctrl+Shift+G | Shift+Cmd+G |
+| Layer Mask > Add | `layer.mask_add` |  |  |
+| Layer Mask > Reveal All | `layer.mask_reveal` |  |  |
+| Layer Mask > Hide All | `layer.mask_hide` |  |  |
+| Layer Mask > From Selection | `layer.mask_selection` |  |  |
+| Layer Mask > Enable or Disable | `layer.mask_toggle` |  |  |
+| Layer Mask > Apply | `layer.mask_apply` |  |  |
+| Layer Mask > Delete | `layer.mask_delete` |  |  |
+| Clipping Mask | `layer.clip` | Ctrl+Alt+G | Option+Cmd+G |
+| Lock | `layer.lock` |  |  |
+| Rasterize | `layer.rasterize` |  |  |
+| Merge Down | `layer.merge_down` | Ctrl+E | Cmd+E |
+| Merge Layers | `layer.merge` |  |  |
+| Merge Visible | `layer.merge_visible` |  |  |
+| Flatten Image | `layer.flatten` |  |  |
+
+#### Select
+
+| Item | Command | Windows, Linux | Mac |
+| --- | --- | --- | --- |
+| All | `select.all` | Ctrl+A | Cmd+A |
+| None | `select.none` | Ctrl+D | Cmd+D |
+| Invert | `select.invert` | Ctrl+Shift+I | Shift+Cmd+I |
+
+#### Filter
+
+| Item | Command | Windows, Linux | Mac |
+| --- | --- | --- | --- |
+| Gaussian Blur... | `filter.gaussian_blur` |  |  |
+| Box Blur... | `filter.box_blur` |  |  |
+| Sharpen... | `filter.sharpen` |  |  |
+| Unsharp Mask... | `filter.unsharp_mask` |  |  |
+| Median... | `filter.median` |  |  |
+| Minimum/Maximum... | `filter.morphology` |  |  |
+| Add Noise... | `filter.add_noise` |  |  |
+| Find Edges... | `filter.detect_edges` |  |  |
+
+#### View
+
+| Item | Command | Windows, Linux | Mac |
+| --- | --- | --- | --- |
+| Zoom In | `view.zoom_in` | Ctrl+= | Cmd+= |
+| Zoom Out | `view.zoom_out` | Ctrl+- | Cmd+- |
+| Fit on Screen | `view.fit` | Ctrl+0 | Cmd+0 |
+| Actual Size | `view.actual_size` | Ctrl+1 | Cmd+1 |
+| Reset Rotation | `view.reset_rotation` | Shift+R | Shift+R |
+| Flip | `view.flip` |  |  |
+| Rulers | `view.rulers` | Ctrl+R | Cmd+R |
+| Ruler Units > Pixels | `view.units_pixels` |  |  |
+| Ruler Units > Inches | `view.units_inches` |  |  |
+| Ruler Units > Centimeters | `view.units_centimeters` |  |  |
+| Ruler Units > Millimeters | `view.units_millimeters` |  |  |
+| Snap | `view.snap` | Ctrl+Shift+; | Shift+Cmd+; |
+| Clear Guides | `view.clear_guides` |  |  |
+
+#### Tools
+
+| Item | Command | Windows, Linux | Mac |
+| --- | --- | --- | --- |
+| Move | `tool.move` | V | V |
+| Marquee | `tool.marquee` | M | M |
+| Lasso | `tool.lasso` | L | L |
+| Wand | `tool.wand` | W | W |
+| Crop | `tool.crop` | C | C |
+| Picker | `tool.eyedropper` | I | I |
+| Brush | `tool.brush` | B | B |
+| Eraser | `tool.eraser` | E | E |
+| Fill | `tool.fill` |  |  |
+| Gradient | `tool.gradient` |  |  |
+| Text | `tool.text` | T | T |
+| Hand | `tool.pan` | H | H |
+| Zoom | `tool.zoom` | Z | Z |
+| Rotate | `tool.rotate_view` | R | R |
+| Marquee Shape | `tool.marquee_shape` | Shift+M | Shift+M |
+| Lasso Mode | `tool.lasso_mode` | Shift+L | Shift+L |
+| Brush Smaller | `brush.smaller` | [ | [ |
+| Brush Larger | `brush.larger` | ] | ] |
+| Brush Softer | `brush.softer` | Shift+[ | Shift+[ |
+| Brush Harder | `brush.harder` | Shift+] | Shift+] |
+| Swap Colours | `color.swap` | X | X |
+| Default Colours | `color.reset` | D | D |
+
+#### Window
+
+| Item | Command | Windows, Linux | Mac |
+| --- | --- | --- | --- |
+| Next Document | `window.next` | Ctrl+Tab | Control+Tab |
+| Previous Document | `window.previous` | Ctrl+Shift+Tab | Control+Shift+Tab |
+
+Besides the menus, the tools have four commands with no menu item: `tool.fill_group` (G: the paint bucket or the
+gradient, whichever was chosen last), `tool.fill_cycle` (Shift+G: the other of the two), `tool.cancel` and
+`tool.finish` (what Escape and Enter do to a gesture or session under way).
+
+### Panels
+
+**Layers** shows the active document's layers as a tree, the top layer first, each row with its visibility box, a
+thumbnail of the layer's own pixels and its name, followed by what the row does not show otherwise: `text`,
+`adjustment: levels`, `pass through`, `clipped`, `mask` (or `mask off`), `locked`, its blend mode and its opacity when
+under 100%. The row with the cursor is the **target layer** the tools paint on and the commands change; Ctrl+click
+(Cmd+click) and Shift+click select several rows, which Group Layers and Merge Layers take (the target alone
+otherwise). Rows are dragged to reorder them and into or out of groups. A double click opens the layer's settings
+(Layer > Layer Properties): an adjustment layer's dialog, or the name of any other layer. Under the tree, the target
+layer's **blend mode** (a menu), **opacity** (a slider and a number; a drag is one step), **Lock**, **Clip** (a
+clipping mask onto the layer below) and, for a group, **Pass through**; and buttons for a **New** layer, **Group**,
+a **Mask** (from the selection when there is one, else revealing all), an **Adjustment** layer (a menu of them) and
+**Delete**. A new group passes through, so grouping changes nothing drawn; a new pixel layer goes right above the
+target, in its group. Merging draws the layers together over transparency into one pixel layer named after the
+bottom one, and Flatten Image keeps the visible layers only, as one layer named "Background".
+
+**History** lists the active document's steps under "Start", the last done marked and those undone dimmed; a click on a
+row undoes or redoes to it, and a new change after an undo drops the dimmed ones. The history keeps a bounded number of
+steps and bytes (see [History](#history)); once the oldest are dropped, "Start" is the oldest state kept.
+
+**Colours** shows the foreground and background swatches (a click opens the colour picker, holding exact codes at
+the document's depth), **Swap** (X) and **Default** (D: black and white), and **Pick**, which makes the next press on
+the canvas sample a colour into the foreground. The colours are the same for every document.
+
+**Navigator** draws the active document small, with the view's rectangle on it: a click or drag there centres the
+view on that point, and the slider below zooms from 1/128 to 128 times, with the zoom shown beside it.
+
+**Info** shows the canvas point under the pointer (in the rulers' units), the merged image's colour at that pixel (its
+stored codes, 0 to 255 or 0 to 65535) and the selection's size (the canvas's when nothing is selected).
+
+### Filter and adjustment dialogs
+
+Image > Adjustments and the Filter menu open a **dialog** for the step on the target layer (or on its mask, with Edit
+> Paint on Mask on), inside the selection when there is one. Each option is a slider with a number field (or a check
+box, or a choice button); a number typed takes effect as it is typed, and Enter is OK. The canvas shows a
+**preview**, computed on a thread of its own while the values change, with its progress on the dialog's status line
+(see [Previews](#previews)); the **Preview** check box shows the layer as it is instead. **OK** applies the step as one
+history step (waiting for the filter to finish), and **Cancel** (or Escape) puts everything back.
+
+**Curves** draws its curve over a grid: a press on the graph picks the nearest point or adds one, a drag moves it,
+and a point dragged well off the graph is removed (the two ends stay); its channel button switches between the
+master curve and red, green and blue. **Levels** draws the luminance histogram of what is under the dialog behind
+its input and output marks.
+
+Layer > New Adjustment Layer (and the layers panel's Adjustment button) makes an **adjustment layer** above the target
+and opens the same dialog on it: the change shows at once on the canvas (the layer is live), OK keeps the layer and
+its settings as one step, and Cancel removes it. A double click on an adjustment layer opens its dialog again.
+
+Image > Image Size asks for the width and height (Keep proportions holds the ratio) and the resampling; Canvas Size
+for the new size and the anchor the old canvas keeps; Rotate Canvas > Arbitrary for an angle and the resampling.
+Image > Mode turns the document to 8 or 16 bits per channel, switches [linear light](#colour), and assigns or
+converts its colour profile.
+
+### The settings folder
+
+What the app keeps between runs lives in a **settings folder** of four text files, read when it starts and written
+when it quits (and `layout.txt` whenever the dock changes). With no folder, the app starts from the defaults and
+writes nothing; a missing or unreadable file gives the defaults for that part, with a note.
+
+- `layout.txt`: the main dock's arrangement, in the dock's text form. Documents are not reopened at start.
+- `settings.txt`: one line of JSON (`AppSettings`): `recent` (up to ten paths, newest first), `window` (the
+  window's size in logical pixels, `[w, h]`, 1280 x 800 by default), `display_profile` (an ICC file for the
+  monitor), `rulers`, `ruler_units` (`"pixels"`, `"inches"`, `"centimeters"`, `"millimeters"`), New's last values
+  (`new_size`, `new_bits`, `new_ppi`, `new_background`: `"white"` or `"transparent"`), `tools` (the tools' options
+  and presets as [the options text](#the-tool-controller)), `tool` (the one chosen) and the `foreground` and
+  `background` colours (`[r, g, b, a]`, 0 to 1). Keys equal to their defaults are left out, and keys left out take
+  their defaults.
+- `browser.txt`: the file dialogs' state ([`BrowserState`](#the-image-browser): the folder, the view, the sort).
+- `places.txt`: the file dialogs' bookmarks and recent folders (`UserPlaces`).
+
+### The app script
+
+An **app script** drives the app as a user would, with no window: commands, keys, pointer presses and drags on named
+widgets or canvas points, typed text and dialog answers, with **screenshots** drawn by the software renderer. It is
+for demos, documentation and tests (the editing itself is still recorded as [session scripts](#session-scripts),
+which replay onto a document by number; an app script replays the clicks). Its first line is
+`brightkiln editor script 1`; then one action a line, with `#` starting a comment and strings in double quotes with
+JSON's escapes. After each line the app runs a frame (a sixtieth of a second).
+
+| Line | What it does |
+| --- | --- |
+| `size W H [SCALE]` | The window's size in physical pixels, and its scale (physical pixels per logical one). |
+| `open "a.png" ...` | Opens files, relative to the base folder. |
+| `command NAME` | Runs a command by name, as its menu item or shortcut does. |
+| `set WIDGET VALUE` | A field's text, a check box (`true`, `false`), a slider (a number) or a colour picker (`"#rrggbb"`, or `"#rrggbbaa"`). |
+| `answer N` | Closes the top dialog with the result `N`: 1 is OK, Create or Save, 2 Cancel (the unsaved question's are 1 Save, 2 Don't Save, 3 Cancel). |
+| `answer file "out.png"` | Answers the open file dialog with a file in the output folder: Open opens it; Save As and Export write the document in the dialog's format with that extension. |
+| `key CHORD`, `key down CHORD`, `key up CHORD` | A chord pressed and let go (`primary+z`, `shift+m`, `escape`), or held and let go. |
+| `type "text"` | Text typed into the focused field. |
+| `click TARGET`, `double TARGET` | A left click, or two. |
+| `press BUTTON TARGET`, `move TARGET`, `release BUTTON TARGET` | A button (`left`, `middle`, `right`) held, the pointer moved, the button let go: a drag. |
+| `wheel DX DY TARGET` | The wheel turned by lines over a target. |
+| `show PANEL` | A panel's tab chosen: `layers`, `history`, `colors`, `navigator` or `info`. |
+| `frames N` | N frames run. |
+| `wait` | Frames until the views, previews and file dialogs have finished (at most `max_frames`, 6000 by default). |
+| `screenshot "name.png"` | The window drawn (views finished first) as a PNG in the output folder. |
+| `quit` | Quit: unsaved documents still ask, so answer them on the next lines. |
+
+A **target** is a widget by name (its middle, or a point given in logical pixels from its top-left corner:
+`click layers.tree 40 12`), `canvas X Y` (a point of the active document's canvas, in its pixels, wherever the view
+shows it), or `at X Y` (a point of the window, in physical pixels). Shortcuts follow `Platform::Other` in scripts
+(Ctrl), so a script runs alike on every machine; `primary` is Ctrl there.
+
+**Widgets by name** (`App::widget_named`, all of them listed by `App::widget_names`):
+
+- the panels: `panel.layers`, `panel.history`, `panel.colors`, `panel.navigator`, `panel.info`, `panel.tools`,
+  `panel.documents`;
+- the layers panel: `layers.tree`, `layers.blend`, `layers.opacity` (the slider), `layers.opacity_text` (the number),
+  `layers.lock`, `layers.clip`, `layers.pass_through`, and the buttons `layers.new`, `layers.group`, `layers.mask`,
+  `layers.adjust`, `layers.delete`;
+- `history.list`; `colors.foreground`, `colors.background`, `colors.swap`, `colors.default`, `colors.pick`;
+  `navigator.picture`, `navigator.zoom`, `navigator.percent`; `info.position`, `info.color`, `info.selection`;
+- the toolbox's buttons, `tools.<tool>` for each tool of the Tools menu (`tools.move`, `tools.marquee`,
+  `tools.lasso`, `tools.wand`, `tools.crop`, `tools.eyedropper`, `tools.brush`, `tools.eraser`, `tools.fill`,
+  `tools.gradient`, `tools.text`, `tools.pan`, `tools.zoom`, `tools.rotate_view`); `menu_bar` and `options_bar`;
+- the open dialog's parts, `dialog.<part>`: `dialog.dialog` itself; an adjustment's or filter's fields by their key in
+  the step's text (`dialog.sigma_x`, `dialog.master.in_black`: the slider, check box or choice button, with `.text`
+  after the key for its number field), `dialog.preview`, `dialog.status`, and Curves' and Levels' `dialog.graph` and
+  `dialog.channel`; New's `dialog.width`, `dialog.height`, `dialog.resolution`, `dialog.16_bits` and
+  `dialog.transparent`; Image Size's and Canvas Size's `dialog.width`, `dialog.height`, `dialog.keep` and
+  `dialog.choice`; Rotate's `dialog.angle` and `dialog.choice`; the layer name's `dialog.name`; a colour's
+  `dialog.picker`.
+
+Screenshots, the files answered to file dialogs and the settings folder (`settings` inside it, unless given) go
+into the **output folder**; `open` paths are relative to the **base folder** (the current folder unless given). The
+run gives a report: the lines run, the screenshots written, the app's notes and the messages its dialogs showed
+(Rust), and whether the app quit; an error names the line. This script makes a card with a red rectangle, warms it
+with an adjustment layer and saves it both ways:
+
+```app-script
+brightkiln editor script 1
+size 1024 640
+command file.new                  # New: 240 x 160, white
+set dialog.width "240"
+set dialog.height "160"
+answer 1
+command layer.new                 # "Layer 1", above the background
+show colors
+click colors.foreground
+set dialog.picker "#c0392b"
+answer 1
+command tool.marquee
+press left canvas 40 40           # a rectangle dragged out ...
+move canvas 120 80
+release left canvas 200 120
+command tool.fill                 # ... and filled
+click canvas 120 80
+command select.none
+command layer.adjustment.hsl      # an adjustment layer over both
+set dialog.hue.text "30"
+answer 1
+show layers
+wait
+screenshot "card-shot.png"
+command file.save                 # no file yet: Save As
+answer file "card.bkimage"
+command file.export
+answer file "card.png"
+quit
+```
+
+### Starting the app
+
+From Rust, `editor::run(AppOptions, &files)` opens the window (the `window` feature) and returns when the app has
+quit; `AppOptions` gives the settings folder (`settings`), the threads, the platform whose shortcuts it follows and
+the places the file dialogs show. `editor::run_script(text, &ScriptOptions)` runs an app script: `ScriptOptions`
+holds the app's options, the output folder (`out`), the base folder (`base`) and `max_frames`, and the report is a
+`ScriptReport`.
+
+```rust
+use brightkiln::editor::{run_script, ScriptOptions};
+
+let out = std::env::temp_dir().join(format!("bk_editor_guide_app_{}", std::process::id()));
+let mut o = ScriptOptions { out: out.clone(), ..Default::default() };
+o.app.system_places = Some(Vec::new()); // the file dialogs list no places of the system
+let text = "brightkiln editor script 1\n\
+            size 800 500\n\
+            command file.new\n\
+            answer 1\n\
+            command layer.new\n\
+            screenshot \"new.png\"\n\
+            quit\n\
+            answer 2\n"; // the question about the unsaved picture: Don't Save
+let r = run_script(text, &o).unwrap();
+assert_eq!((r.lines, r.screenshots.len(), r.quit), (7, 1, true));
+assert!(out.join("settings/layout.txt").is_file());
+# std::fs::remove_dir_all(&out).unwrap();
+
+// The window, with its settings kept in a folder of the program's choosing:
+#[cfg(feature = "window")]
+if std::env::args().any(|a| a == "--window") {
+    let o = brightkiln::editor::AppOptions { settings: Some("editor-settings".into()), ..Default::default() };
+    brightkiln::editor::run(o, &[]).unwrap();
+}
+```
+
+From C, `BkEditorOptions` (filled by `bk_editor_options_defaults`) holds the settings folder, the threads, the
+platform (`BK_EDITOR_PLATFORM_NATIVE`, `BK_EDITOR_PLATFORM_MAC`, `BK_EDITOR_PLATFORM_OTHER`) and, for scripts, the
+window's size and scale and the output and base folders. `bk_editor_run(opts, paths, lens, n)` opens the window and
+blocks until the app quits; `bk_editor_run_script(script, len, opts, report)` runs a script and fills a
+`BkEditorReport` (`lines`, `screenshots`, `quit`).
+
+```c
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+int main(int argc, char **argv) {
+    BkEditorOptions o;
+    bk_editor_options_defaults(&o);
+    if (argc > 1 && strcmp(argv[1], "--window") == 0) {
+        o.settings = "editor-settings";
+        o.settings_len = strlen(o.settings);
+        return bk_editor_run(&o, NULL, NULL, 0) == BK_OK ? 0 : 1;
+    }
+    o.platform = BK_EDITOR_PLATFORM_OTHER;
+    o.width = 800;
+    o.height = 500;
+    o.out = "out";
+    o.out_len = 3;
+    const char *s = "brightkiln editor script 1\n"
+                    "command file.new\n"
+                    "answer 1\n"
+                    "screenshot \"new.png\"\n"
+                    "quit\n";
+    BkEditorReport r;
+    if (bk_editor_run_script(s, strlen(s), &o, &r) != BK_OK) {
+        uint8_t msg[256];
+        size_t n = bk_last_error_message(msg, sizeof msg);
+        printf("%.*s\n", (int)(n < sizeof msg ? n : sizeof msg), (const char *)msg);
+        return 1;
+    }
+    return r.lines == 4 && r.screenshots == 1 && r.quit ? 0 : 1;
+}
+```
+
+From Python, `editor.run(settings=None, open=(), threads=0, platform="native")` opens the window, and
+`editor.run_script(script, out, settings=None, base=None, width=1280, height=800, scale=1.0, threads=0,
+platform="other")` runs a script, returning an `editor.ScriptReport` (`lines`, `screenshots`, `quit`).
+
+```python
+import sys
+from brightkiln import editor
+
+script = editor.SCRIPT_HEADER + """
+command file.new
+answer 1
+command layer.new
+screenshot "new.png"
+quit
+answer 2
+"""
+r = editor.run_script(script, "out", width=800, height=500)   # answer 2: Don't Save the new picture
+assert (r.lines, r.screenshots, r.quit) == (6, 1, True)
+
+if "--window" in sys.argv:
+    editor.run(settings="editor-settings")
+```
+
+**Limits.** The window is drawn by the software renderer (no GPU path for the app yet), every frame at 60 a second,
+and its position is not kept. Documents are not watched for changes on disk (0.36's platform services). The toolbox
+is text buttons (icons with 0.36). The layers panel's thumbnails show a layer's own pixels (not its opacity, mask
+or blend mode) and there is no mask thumbnail; the navigator and the info panel ignore the display profile; Curves
+edits points only, Levels the master channel only, and the filter dialogs offer no convolution kernel. Merging
+draws the layers given over transparency, so a layer blending with layers not merged may look different after.
+App scripts set fields without the events a user's typing makes (`type` makes them), answer file dialogs by path
+(the dialog's own browsing is not driven) and cannot drive native windows; `answer file` refuses an extension the
+dialog does not offer (an image format in Save As, a layered one in Export).
 
 ## Errors and limits
 

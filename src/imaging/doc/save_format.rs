@@ -1,4 +1,4 @@
-//! The formats a document is saved in, each with its options: what a save dialog offers and gives back (0.34 4b2b).
+//! The formats a document is saved in, each with its options: what a save dialog offers and gives back (0.34).
 
 use super::{Document, ExportOptions, OraOptions, PsdOptions, SaveOptions};
 use crate::imaging::{EncodeOptions, Format, ImagingError};

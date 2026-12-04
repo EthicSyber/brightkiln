@@ -1,4 +1,4 @@
-//! Around the canvas (0.34 5a2b): the rulers, guides dragged out of them, the toolbox and the options bar.
+//! Around the canvas (0.34): the rulers, guides dragged out of them, the toolbox and the options bar.
 
 use super::{App, Doc, DocId};
 use crate::imaging::doc::tools::{Tool, ToolSettings, TransformNumbers};

@@ -60,10 +60,10 @@ pub struct ViewRow {
     pub check: Option<bool>,
     /// Whether the row has children it can be expanded to show (trees and tables).
     pub has_children: bool,
-    /// Whether the user may drag the row to another place among its siblings (0.34 4b2a): the view queues
+    /// Whether the user may drag the row to another place among its siblings (0.34): the view queues
     /// [`UiEventKind::RowMoved`] and the app moves it in its data.
     pub movable: bool,
-    /// Whether other rows may be dropped into this one (a folder or a group; 0.34 5a3), in a tree whose rows may
+    /// Whether other rows may be dropped into this one (a folder or a group; 0.34), in a tree whose rows may
     /// move anywhere ([`Ui::set_rows_move_anywhere`]).
     pub holds_rows: bool,
     /// Whether the row's text is drawn dimmed, as a disabled row's (steps undone in a history list, say; 0.34
@@ -129,7 +129,7 @@ pub trait RowSource: Send {
         (0..n).find(|&i| self.key(parent, i) == key)
     }
 
-    /// Type-ahead find (0.34 4b2a): the index of the first top-level row from `from` on, wrapping round to the
+    /// Type-ahead find (0.34): the index of the first top-level row from `from` on, wrapping round to the
     /// start, whose first cell begins with `prefix`, case ignored (`prefix` comes lowercased by
     /// [`char::to_lowercase`]; compare with [`starts_with_folded`]). By default it fills each row in turn; give a
     /// quicker one for large sources. Only asked while the view shows the top level alone, in order (lists, grids,
@@ -247,7 +247,7 @@ pub(super) struct ViewState {
     typed_at: f64,
     /// A press that may become a drag (a rubber band, a row moved), or the drag under way.
     gesture: Option<Box<gesture::Gesture>>,
-    /// Whether movable rows may be dropped under another parent (0.34 5a3).
+    /// Whether movable rows may be dropped under another parent (0.34).
     anywhere: bool,
 }
 
@@ -764,7 +764,7 @@ impl Ui {
         Ok(())
     }
 
-    /// Whether a tree's movable rows may be dragged anywhere (0.34 5a3): between any two rows, or into a row that
+    /// Whether a tree's movable rows may be dragged anywhere (0.34): between any two rows, or into a row that
     /// holds rows ([`ViewRow::holds_rows`]), but never into themselves or a row under them. A move under another
     /// parent queues [`UiEventKind::RowMovedTo`]; one among its siblings still queues [`UiEventKind::RowMoved`].
     /// Off at first (rows move among their siblings only). Only trees and tables take it.

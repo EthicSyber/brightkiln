@@ -1,4 +1,4 @@
-//! Selections (0.34 2b): a grey coverage mask over the canvas, made from shapes, colours and layers, combined
+//! Selections (0.34): a grey coverage mask over the canvas, made from shapes, colours and layers, combined
 //! and changed. See [`SelectOp`] and the editor guide's "Selections".
 
 use super::*;

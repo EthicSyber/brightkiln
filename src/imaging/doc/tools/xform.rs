@@ -8,7 +8,7 @@ use crate::imaging::doc::{Document, HandleKind, History, LayerId, Overlay, Overl
 use crate::imaging::resample::{Affine, Projective, Sampler};
 use crate::imaging::ImagingError;
 
-/// A free transform's box in numbers ([`Tools::transform_numbers`], [`Tools::set_transform_numbers`]; 0.34 5a1).
+/// A free transform's box in numbers ([`Tools::transform_numbers`], [`Tools::set_transform_numbers`]; 0.34).
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct TransformNumbers {
@@ -744,7 +744,7 @@ impl Tools {
         }
     }
 
-    /// A free transform's box in numbers ([`TransformNumbers`]), while one is open (0.34 5a1).
+    /// A free transform's box in numbers ([`TransformNumbers`]), while one is open (0.34).
     pub fn transform_numbers(&self) -> Option<TransformNumbers> {
         let Some(Gesture::Xform(xf)) = &self.gesture else { return None };
         let q = xf.quad;
@@ -764,7 +764,7 @@ impl Tools {
         Some(TransformNumbers { x: c.0, y: c.1, width, height, angle, rectangle })
     }
 
-    /// Sets an open free transform's box from numbers (0.34 5a1; an options bar's fields): a rectangle centred at
+    /// Sets an open free transform's box from numbers (0.34; an options bar's fields): a rectangle centred at
     /// `(x, y)`, `width` along its top edge turned `angle` degrees clockwise, `height` down its side (negative:
     /// mirrored), replacing any skew or perspective. The pivot keeps its place in the box; the preview follows.
     /// Fails, changing nothing, when no free transform is open, for numbers that are not finite, a centre past 1e9,
@@ -799,7 +799,7 @@ impl Tools {
         Ok(())
     }
 
-    /// Opens or replaces a crop box from numbers (0.34 5a1; an options bar's fields): centred at `centre`, `width` x
+    /// Opens or replaces a crop box from numbers (0.34; an options bar's fields): centred at `centre`, `width` x
     /// `height` pixels (rounded to whole pixels, at least 1), turned `angle` degrees clockwise (an upright box's
     /// corners on whole pixels). The crop tool must be in use or a crop box open; committed as any crop box is.
     /// Fails, changing nothing, otherwise, or for numbers that are not finite, a centre past 1e9 or a side past

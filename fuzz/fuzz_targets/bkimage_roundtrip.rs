@@ -1,6 +1,6 @@
 #![no_main]
 //! A document built from the input (layers, groups, masks, adjustments, metadata) saves and reads back equal,
-//! with the same bytes on 1 and 3 threads; drawn in linear light too (0.34 4a3: version 3 files).
+//! with the same bytes on 1 and 3 threads; drawn in linear light too (0.34: version 3 files).
 #[path = "../../tests/support/doc_fix.rs"]
 mod doc_fix;
 

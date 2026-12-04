@@ -1,4 +1,4 @@
-//! Selections (`imaging::doc`, 0.34 2b): every op checked against a whole-canvas reference of its documented rule
+//! Selections (`imaging::doc`, 0.34): every op checked against a whole-canvas reference of its documented rule
 //! on `doc_fix` documents; the history (undo all the way, redo), scripts on any thread count, `.bkimage` files,
 //! and hostile values.
 

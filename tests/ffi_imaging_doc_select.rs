@@ -1,4 +1,4 @@
-//! Selections through C against Rust (0.34 2b): the same selection calls made with `bk_img_doc_select_*` and with
+//! Selections through C against Rust (0.34): the same selection calls made with `bk_img_doc_select_*` and with
 //! `History::select` give the same selections and steps, layers get the selection as a mask or alpha, and the calls
 //! check their handles and values.
 

@@ -1,5 +1,5 @@
 #![no_main]
-//! The tool controller (0.34 3c1, 3c2: free transform and crop; 3c3: brush, eraser, eyedropper, fill, gradient,
+//! The tool controller (0.34: free transform and crop; 3c3: brush, eraser, eyedropper, fill, gradient,
 //! text): fuzzed sequences of pointer, pen, wheel, key, modifier and interruption events,
 //! commands, tool and option changes, through views of fuzzed scale, zoom, rotation and mirror. Every event is
 //! taken (the values are in range), no step is left open between gestures, the overlay draws, a script recorded
@@ -66,7 +66,7 @@ fuzz_target!(|data: &[u8]| {
     let depth = if data[8] & 1 == 1 { Depth::U16 } else { Depth::U8 };
     let (w, h) = (1 + data[9] as u32 % 60, 1 + data[10] as u32 % 50);
     let mut doc = doc_fix::random_doc(seed, w, h, depth, 1 + (data[11] % 4) as u32);
-    doc.set_linear_light(data[11] & 0x80 != 0); // painting in linear light (0.34 4a3)
+    doc.set_linear_light(data[11] & 0x80 != 0); // painting in linear light (0.34)
     doc.set_guides(vec![Guide::Vertical(w as f64 / 2.0), Guide::Horizontal(h as f64 / 3.0)]).unwrap();
     let first = doc.clone();
     let mut hist = History::new(doc, Default::default());

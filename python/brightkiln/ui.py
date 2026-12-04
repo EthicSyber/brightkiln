@@ -2902,7 +2902,7 @@ class Ui:
                 out.append(DrawCmd(kind))
         return out
 
-    # ---- commands, menus and shortcuts (0.34 3b1)
+    # ---- commands, menus and shortcuts (0.34)
 
     def add_command(self, name=None):
         """Add a command (enabled and plain), optionally named (1 to 64 ASCII letters, digits, ``.``, ``_`` or ``-``,

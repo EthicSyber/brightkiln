@@ -1,4 +1,4 @@
-"""brightkiln.browse (0.34 4b3a): a folder listed, sorted, refreshed; file details and thumbnails made now and on
+"""brightkiln.browse (0.34): a folder listed, sorted, refreshed; file details and thumbnails made now and on
 worker threads (the second pass through the disk cache); the disk cache's file names (the MD5 of the path, a 0 byte
 and the bucket, checked with hashlib); places and dates; a save dialog driven through a `ui.Ui` (a typed extension
 picks the format, an existing file asks first); the browser panel's events; bad arguments."""

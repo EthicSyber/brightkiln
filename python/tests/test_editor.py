@@ -1,4 +1,4 @@
-"""The editor app and its library additions from Python (0.34 5a3, 5b1): `editor.run_script` (screenshots, the
+"""The editor app and its library additions from Python (0.34): `editor.run_script` (screenshots, the
 settings folder, errors with their line), `editor.run` without a window, `Document.merge`, `merge_down`,
 `merge_visible`, `flatten_layers`, `group_layers`, `ungroup` and `state`, and `Ui.set_tab_closable`."""
 import os

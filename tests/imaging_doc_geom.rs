@@ -1,4 +1,4 @@
-//! A document's geometry (`imaging::doc`, 0.34 2d1): crop, canvas size, image size, orientations and rotations
+//! A document's geometry (`imaging::doc`, 0.34): crop, canvas size, image size, orientations and rotations
 //! checked against whole-canvas references of their documented rules on random documents (both depths, every
 //! kind of layer, masks, with and without a selection), in random sessions undone and redone with every changed
 //! tile marked, recorded as scripts played on several thread counts, and with hostile values.

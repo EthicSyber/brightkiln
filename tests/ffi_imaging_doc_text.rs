@@ -1,4 +1,4 @@
-//! Text layers through C against Rust (0.34 2d3): the same text layers added, edited, given fonts, moved, turned
+//! Text layers through C against Rust (0.34): the same text layers added, edited, given fonts, moved, turned
 //! and rasterized with `bk_img_doc_*` and with `History` give the same documents (as `.bkimage` bytes) and steps;
 //! the text, font and layout read back as Rust gives them; and the calls check their handles and values.
 

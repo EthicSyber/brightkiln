@@ -1,4 +1,4 @@
-"""Selections from Python (`Document.select_*`, 0.34 2b): shapes, the wand, colour ranges, layers, changes, the
+"""Selections from Python (`Document.select_*`, 0.34): shapes, the wand, colour ranges, layers, changes, the
 history and scripts, checked against plain rules computed here."""
 import pytest
 

@@ -1,4 +1,4 @@
-//! Layer transforms (`imaging::doc`, 0.34 2d2): moves, free transforms (scale, rotation, skew, perspective) and
+//! Layer transforms (`imaging::doc`, 0.34): moves, free transforms (scale, rotation, skew, perspective) and
 //! flips and turns of layers, the selection's contents moved and transformed, and the selection itself, checked
 //! against whole-canvas references of their documented rules on random documents (both depths, every kind of
 //! layer, masks, with and without a selection), in random sessions undone and redone with every changed tile
@@ -153,7 +153,7 @@ fn doc_in(seed: u64, w: u32, h: u32, linear: bool) -> Document {
     d
 }
 
-/// Seeds on stored values, then a few in linear light (0.34 4a3).
+/// Seeds on stored values, then a few in linear light (0.34).
 fn cases(stored: u64, linear: u64) -> impl Iterator<Item = (u64, bool)> {
     (0..stored).map(|s| (s, false)).chain((0..linear).map(|s| (s + 500, true)))
 }

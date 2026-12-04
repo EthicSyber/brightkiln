@@ -1,4 +1,4 @@
-//! Colour management (0.34 4a1): profiles read, refused and built; transforms against the independent reference in
+//! Colour management (0.34): profiles read, refused and built; transforms against the independent reference in
 //! `support/icc_ref.rs`, code for code; the profile step of pipelines.
 
 #[path = "support/icc_ref.rs"]

@@ -1,5 +1,5 @@
 #![no_main]
-//! The tool controller through C (0.34 3c4): fuzzed `bk_img_tools_*` calls (events of every kind with fuzzed fields,
+//! The tool controller through C (0.34): fuzzed `bk_img_tools_*` calls (events of every kind with fuzzed fields,
 //! commands, tools, layers, options and presets text, colours, text, finish and cancel, polls) and the view's
 //! rotation, flip and overlay text, made on C handles and the same calls on Rust's `Tools`, `History` and `View`.
 //! Every result code agrees; the documents, the events polled, the overlays and the views' turns end equal; fuzzed

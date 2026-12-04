@@ -1,4 +1,4 @@
-/* Modal dialogs from C (0.34 3b2a): a dialog built and opened, the focus inside and given back, Enter and Escape,
+/* Modal dialogs from C (0.34): a dialog built and opened, the focus inside and given back, Enter and Escape,
  * a press outside taken, a question stacked over it, a holding dialog, the theme's dim, and misuse.
  * Build: cc -Wall -Wextra -Werror -Iinclude tests/c/ui_dialogs_smoke.c -Ltarget/release -lbrightkiln -lm */
 #include <stdint.h>

@@ -1,4 +1,4 @@
-"""OpenRaster from Python (0.34 1b2b): documents saved as .ora read back, what OpenRaster cannot hold comes back as
+"""OpenRaster from Python (0.34): documents saved as .ora read back, what OpenRaster cannot hold comes back as
 warnings, Python's zipfile and ElementTree find the layout the spec asks for, and pyora (a test-only reference, if
 it installs) reads our files and writes files we read. tests/imaging_doc_ora.rs checks the format in depth."""
 import io

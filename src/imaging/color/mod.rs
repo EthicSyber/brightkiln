@@ -1,4 +1,4 @@
-//! Colour management: ICC profiles read and written, and transforms between them (0.34 4a).
+//! Colour management: ICC profiles read and written, and transforms between them (0.34).
 //!
 //! **Profiles.** [`Profile::parse`] reads ICC version 2 and 4 profiles of the two kinds screens, cameras and image
 //! files use most: RGB matrix/TRC profiles (three colorants and three tone curves) and grey TRC profiles (one tone

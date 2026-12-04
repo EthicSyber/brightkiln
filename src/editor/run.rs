@@ -1,4 +1,4 @@
-//! The app in a window (0.34 5b1, the `window` feature): [`run`].
+//! The app in a window (0.34, the `window` feature): [`run`].
 
 use super::{App, AppOptions};
 use crate::display::{Display, RunEvent, BK_EV_RESIZED};

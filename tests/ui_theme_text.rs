@@ -18,7 +18,7 @@ fn default_round_trips_and_text_is_stable() {
     let text = t.to_text();
     assert_eq!(Theme::from_text(&text), Ok(t));
     assert_eq!(Theme::from_text(&text).unwrap().to_text(), text);
-    // 26 styles (the menus' three from 0.34 3b1, the dialogs' two from 3b2a, the colour picker's from 3b2b, the
+    // 26 styles (the menus' three from 0.34, the dialogs' two from 3b2a, the colour picker's from 3b2b, the
     // thumbnail grid's from 3b3) x (12 colours + padding + text_px + border_width) + 16 theme-wide (`dim` from 3b2a,
     // `placeholder` and `thumbnail_gap` from 3b3) + header
     assert_eq!(text.lines().count(), 26 * 15 + 16 + 1);

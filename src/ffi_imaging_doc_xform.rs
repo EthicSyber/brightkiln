@@ -1,4 +1,4 @@
-//! The C API for projective maps and layer transforms (0.34 2d2): `bk_img_projective_*` build and use the nine
+//! The C API for projective maps and layer transforms (0.34): `bk_img_projective_*` build and use the nine
 //! numbers of a map (`a, b, c, d, e, f, g, h, i`, row by row: x' = (a·x + b·y + c) / w, y' = (d·x + e·y + f) / w,
 //! w = g·x + h·y + i); `bk_img_doc_translate`, `_transform`, `_orient_layer`, `_move_selected`,
 //! `_transform_selected`, `_select_translate` and `_select_transform` move and map layers, the selection's

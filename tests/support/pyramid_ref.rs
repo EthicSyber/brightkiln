@@ -1,4 +1,4 @@
-//! A slow reference of the tile pyramid's halving rule (0.34 3a1), written from its documentation: a level's pixel
+//! A slow reference of the tile pyramid's halving rule (0.34), written from its documentation: a level's pixel
 //! is the 2 x 2 block's (1 or 2 pixels at the right and bottom edges) mean alpha, and its alpha-weighted mean
 //! colour (0 where the block is clear), each rounded to the nearest code, halves up. Shared by the tests and the
 //! fuzz targets.

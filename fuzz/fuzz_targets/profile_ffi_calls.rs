@@ -1,5 +1,5 @@
 #![no_main]
-//! Colour management through the C API (0.34 4a4): the input's first byte picks how the rest is used: as an ICC
+//! Colour management through the C API (0.34): the input's first byte picks how the rest is used: as an ICC
 //! profile's bytes (`bk_img_profile_parse` and `bk_img_icc_header` never crash; a profile read gives the same bytes,
 //! name and info as Rust's, and transforms packed pixels as Rust does), or as a curve given to
 //! `bk_img_profile_rgb` / `_grey` (refused cleanly, or the profile Rust builds). Every handle is freed.

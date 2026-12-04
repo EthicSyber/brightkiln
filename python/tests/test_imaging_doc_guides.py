@@ -1,4 +1,4 @@
-"""Guides, rulers, snapping and numbers from Python (0.34 5a1): `Document.guides` (a step, moved with the canvas,
+"""Guides, rulers, snapping and numbers from Python (0.34): `Document.guides` (a step, moved with the canvas,
 kept in `.bkimage` and PSD files, PSD's resource read by psd-tools as a reference), `View.ruler_marks`,
 `Tools.guide_from_ruler` with snapping, `Tools.transform_numbers` / `set_transform_numbers`, `Tools.set_crop_box`
 with a ratio, `Tools.sample_once`, hostile values. The same from C is checked against Rust in

@@ -1,5 +1,5 @@
 #![no_main]
-//! Colour text (0.34 3b2b): `parse_color_text` never panics, and a colour that reads writes back (as the picker's hex
+//! Colour text (0.34): `parse_color_text` never panics, and a colour that reads writes back (as the picker's hex
 //! field shows it) to the same codes at both depths; the same text typed into a picker's hex, RGB and HSV fields and
 //! the recent colours text never panics, a field that does not read leaves the colour as it was, and recent colours
 //! text that reads writes back text that reads the same. The first byte picks the depth and the field.

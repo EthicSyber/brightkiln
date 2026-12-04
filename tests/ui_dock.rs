@@ -580,7 +580,7 @@ proptest! {
     }
 }
 
-/// Closable panels (0.34 5a2): a close mark on the tab, clicked or the header middle-clicked, asks to close; the
+/// Closable panels (0.34): a close mark on the tab, clicked or the header middle-clicked, asks to close; the
 /// panel stays until removed, and keeps its mark when it moves to another stack.
 #[test]
 fn closable_panels_ask_to_close() {

@@ -243,7 +243,7 @@ fn affine(dir: &str, samplers: &[(&str, Sampler)], edges: &[(&str, Edge)]) {
     std::fs::write(std::path::Path::new(dir).join("affine.json"), s).unwrap();
 }
 
-/// Perspective cases (0.34 2d2): rectangles onto quads that shrink towards one side or a corner (the footprint
+/// Perspective cases (0.34): rectangles onto quads that shrink towards one side or a corner (the footprint
 /// changing across the image), one that grows, one whose horizon crosses the frame, every kernel, with and without
 /// alpha; the colour edges with frames reaching past the image; 8-bit sRGB in linear and stored light.
 fn perspective(dir: &str, samplers: &[(&str, Sampler)], edges: &[(&str, Edge)]) {

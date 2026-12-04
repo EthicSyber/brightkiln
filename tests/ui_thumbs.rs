@@ -1,4 +1,4 @@
-//! Thumbnail grids (0.34 3b3): layout at scales 1, 1.5 and 2, only what shows asked for and drawn (thousands and a
+//! Thumbnail grids (0.34): layout at scales 1, 1.5 and 2, only what shows asked for and drawn (thousands and a
 //! million items), selection and scrolling by the keys and the pointer, thumbnails asked for by event and given late,
 //! the copies (shrunk exactly, made again at a new scale or size) and their byte budget, context menus moving the
 //! cursor first, hostile values, and the golden images in the default theme and a custom one. Regenerate the images

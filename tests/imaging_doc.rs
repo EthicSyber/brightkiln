@@ -738,7 +738,7 @@ fn a_pass_through_group_draws_as_if_not_grouped() {
     );
 }
 
-// ------------------------------------------------------------------ linear light (0.34 4a3)
+// ------------------------------------------------------------------ linear light (0.34)
 
 fn linear_doc(seed: u64, w: u32, h: u32, d: Depth, layers: u32) -> Document {
     let mut doc = random_doc(seed, w, h, d, layers);

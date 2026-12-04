@@ -1,4 +1,4 @@
-//! The C API for selections (`bk_img_doc_select*`, 0.34 2b): the selection a document holds, made from shapes,
+//! The C API for selections (`bk_img_doc_select*`, 0.34): the selection a document holds, made from shapes,
 //! the magic wand, a colour range, a layer's alpha or mask or a mask given, and changed (inverted, grown,
 //! shrunk, feathered, bordered); each change is a step of the document's history when it is on. The wand's and
 //! colour range's settings are given as text (`{"tolerance": 40, "contiguous": false, "layer": 3}`), as a

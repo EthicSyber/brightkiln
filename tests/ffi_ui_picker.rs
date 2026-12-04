@@ -1,4 +1,4 @@
-//! The C API of the colour picker, recent colours, the colour dialog and the images the UI owns (0.34 3b2b) against
+//! The C API of the colour picker, recent colours, the colour dialog and the images the UI owns (0.34) against
 //! the Rust one: the picker scene built through C draws the same pixels and gives the same events and colours for
 //! random input, owned images read back through C as Rust gives them, and every call checks its handle, ids,
 //! pointers and values.

@@ -1,4 +1,4 @@
-"""Layer transforms from Python (0.34 2d2): `imaging.Projective`, the `project` step, `Document.translate_layer`,
+"""Layer transforms from Python (0.34): `imaging.Projective`, the `project` step, `Document.translate_layer`,
 `transform_layer`, `orient_layer`, `move_selected`, `transform_selected`, `move_selection` and
 `transform_selection`, checked against plain rules computed here, the history, scripts and bad values."""
 import pytest

@@ -1,4 +1,4 @@
-//! Menu bars, menus, context menus and commands (0.34 3b1): layout and the golden images at scales 1, 1.5 and 2 in
+//! Menu bars, menus, context menus and commands (0.34): layout and the golden images at scales 1, 1.5 and 2 in
 //! the default theme and a custom one, mouse and keyboard sequences, commands' check marks and radio groups, and
 //! hostile values. Regenerate the images with `BRIGHTKILN_UPDATE_GOLDEN=1`.
 #[path = "support/ui_menu_scene.rs"]

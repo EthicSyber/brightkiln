@@ -1,5 +1,5 @@
 #![no_main]
-//! Canvas views through C (0.34 3a3): a byte picks a `bk_img_view_*` call (zoom, steps, fits, pan, origin, size,
+//! Canvas views through C (0.34): a byte picks a `bk_img_view_*` call (zoom, steps, fits, pan, origin, size,
 //! settings text, ants, updates, cancels, waits, renders, the mapping, document changes) made on a C view and the
 //! same call on a Rust `View`; every result code, zoom, origin, mapped point and rendered pixel must agree, and
 //! fuzzed settings text is either refused or read without harm.

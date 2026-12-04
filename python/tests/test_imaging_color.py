@@ -1,4 +1,4 @@
-"""Colour management from Python (0.34 4a4): profiles read, built and described; transforms on rasters and packed
+"""Colour management from Python (0.34): profiles read, built and described; transforms on rasters and packed
 pixels; profiles in step and option text; a document's working profile, assign, convert and linear light (with
 undo); a view's display profile and display colour; a colour picker's display map; bad values."""
 import pytest

@@ -197,7 +197,7 @@ pub enum Step {
     /// Changes the metadata: see [`MetaEdit`].
     Meta(MetaEdit),
     /// Maps the image through a projective map (a perspective; source to output): [`resample::project`]. A
-    /// pipeline holding it is written as version 2 (0.34 2d2).
+    /// pipeline holding it is written as version 2 (0.34).
     Project {
         /// The map.
         matrix: Projective,
@@ -205,7 +205,7 @@ pub enum Step {
         transform: Transform,
     },
     /// Converts the colours from the image's profile to another: see [`ProfileConversion`]. A pipeline holding it
-    /// is written as version 3 (0.34 4a1).
+    /// is written as version 3 (0.34).
     ConvertProfile(ProfileConversion),
     /// Code of your own: see [`CustomStep`].
     Custom(CustomStep),

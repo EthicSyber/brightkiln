@@ -1,5 +1,5 @@
 #![no_main]
-//! Render caches and the tile pyramid (0.34 3a1): random sessions of every command (undo and redo too) on random
+//! Render caches and the tile pyramid (0.34): random sessions of every command (undo and redo too) on random
 //! documents, drawn through a shared cache of a fuzzed budget at fuzzed thread counts: the canvas and every level
 //! asked for are the bytes of a fresh flattening and the slow halving reference, the budget holds. Since 4a3,
 //! documents may start in linear light with a random profile, and sessions turn it on and off.

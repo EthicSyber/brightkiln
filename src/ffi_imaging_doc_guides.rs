@@ -1,4 +1,4 @@
-//! C API for a document's guides and a view's rulers (0.34 5a1).
+//! C API for a document's guides and a view's rulers (0.34).
 
 use crate::ffi_collide::{fail, list, lock, out};
 use crate::ffi_ecs::find;

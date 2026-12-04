@@ -145,7 +145,7 @@ pub(super) struct TextEditor {
     rows_dirty: bool,
     geo: Geo,
     caret_rect: Option<Rect>,
-    /// Tab queues `Complete` instead of moving the focus (text inputs; 0.34 4b2c).
+    /// Tab queues `Complete` instead of moving the focus (text inputs; 0.34).
     pub completes: bool,
 }
 
@@ -863,7 +863,7 @@ impl Ui {
         Ok(())
     }
 
-    /// Makes Tab in a text input queue [`UiEventKind::Complete`] instead of moving the focus on (0.34 4b2c): for
+    /// Makes Tab in a text input queue [`UiEventKind::Complete`] instead of moving the focus on (0.34): for
     /// completing what was typed, as a path field does. Shift+Tab still moves back. [`UiError::WrongKind`] for
     /// other widgets.
     pub fn set_tab_completes(&mut self, id: WidgetId, on: bool) -> Result<(), UiError> {

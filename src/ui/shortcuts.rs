@@ -502,7 +502,7 @@ impl Ui {
         if editing && text_takes(code, mods, self.menus.platform) {
             return false;
         }
-        // A focused list, tree, table or grid takes printable keys (codes 32 to 126) for type-ahead find (0.34 4b2a).
+        // A focused list, tree, table or grid takes printable keys (codes 32 to 126) for type-ahead find (0.34).
         let finding = self.focus.is_some_and(|f| self.kind(f).is_some_and(WidgetKind::is_view));
         let plain = !(mods.contains(Mods::CTRL) || mods.contains(Mods::SUPER) || mods.contains(Mods::ALT));
         if finding && plain && (32..=126).contains(&code) {

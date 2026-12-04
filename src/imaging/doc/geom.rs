@@ -1,4 +1,4 @@
-//! Geometry of the whole document (0.34 2d1): crop, canvas size, image size, quarter turns and mirrors, and
+//! Geometry of the whole document (0.34): crop, canvas size, image size, quarter turns and mirrors, and
 //! rotation by any angle. Every operation changes the canvas and every layer, mask and the selection with it.
 
 use super::{new_stamp, Content, Document, Layer, LayerMask};

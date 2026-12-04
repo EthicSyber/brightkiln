@@ -2208,7 +2208,7 @@ selecting what it meets (Shift adds, Ctrl toggles, Escape puts the selection bac
 pointer is past the top or bottom). A row marked with `bk_ui_row_set_movable(row, 1)` can be dragged among its
 siblings: `BK_UI_EVENT_ROW_MOVED` gives its key in `data` and its new index among them (counted with it taken out)
 in `ascending`; move it in your data and call `bk_ui_view_invalidate`. In a tree or table given
-`bk_ui_set_rows_move_anywhere(ui, view, 1)` (0.34 5a3), movable rows also go between any two rows or into a row
+`bk_ui_set_rows_move_anywhere(ui, view, 1)` (0.34), movable rows also go between any two rows or into a row
 marked `bk_ui_row_set_holds_rows(row, 1)` (its middle third), never into themselves: a move under another parent is
 `BK_UI_EVENT_ROW_MOVED_TO`, with the key in `data`, its index among the new parent's rows in `ascending` and the
 parent in `parent` when `has_parent` is 1 (0: the top level). `bk_ui_row_set_dim(row, 1)` draws a row's text dimmed
@@ -3783,40 +3783,40 @@ The reference list (every `bk_img_` function, grouped):
   `_render`, `_flatten`, `_stamp`, `_changed_since`; a renderer keeping the canvas tiles it drew:
   `bk_img_renderer_new`, `_free`, `_live_handles`, `_render`, `_clear`, `_stats`. A step's text is freed with
   `bk_buffer_free`.
-- A document's history (0.34 2a; off until turned on, then every change above is a command in a step that can be
+- A document's history (0.34; off until turned on, then every change above is a command in a step that can be
   undone and redone; `BkImgHistoryLimits`, `BkImgHistoryInfo`): `bk_img_doc_history_on`, `_history_off`,
   `_history_info`, `_history_step` (a step's name and bytes), `_history_clear`, `bk_img_doc_undo`, `_redo` (1
   when done, 0 when there was nothing), `bk_img_doc_step_begin` (a name and an optional merge key),
   `_step_end`, `_step_cancel`.
-- Session scripts (0.34 2a; a `BkImgScript *`, a document's changes recorded and played back; text as
+- Session scripts (0.34; a `BkImgScript *`, a document's changes recorded and played back; text as
   `brightkiln_session` JSON, errors with their position through `bk_data_error_position`):
   `bk_img_doc_record_start`, `bk_img_doc_recording`, `bk_img_doc_record_take`, `bk_img_script_from_text`,
   `_load`, `_to_text`, `_save` (pictures inline, or as files beside it), `_play` (the control's cancel flag
   between entries), `_info` (canvas and entries), `_new_document`, `_free`, `_live_handles`; the text of
   `bk_img_script_to_text` is freed with `bk_buffer_free`. Recording with a hash of the document's tiles after
-  each step, checked when playing (0.34 2c1): `bk_img_doc_record_start_hashed`, `bk_img_script_has_hashes`,
+  each step, checked when playing (0.34): `bk_img_doc_record_start_hashed`, `bk_img_script_has_hashes`,
   `bk_img_script_drop_hashes`.
-- Selections (0.34 2b; a grey mask at the document's depth, a step of the history each; combines
+- Selections (0.34; a grey mask at the document's depth, a step of the history each; combines
   `BK_IMG_SELECT_REPLACE`, `_ADD`, `_SUBTRACT`, `_INTERSECT`; the wand's and colour range's settings as JSON text):
   `bk_img_doc_selection` (a null raster when nothing is selected), `bk_img_doc_selection_stamp`,
   `bk_img_doc_set_selection`, `bk_img_doc_select_rect`, `_ellipse`, `_polygon`, `_lasso` (points as `x, y` float
   pairs), `_wand`, `_color_range`, `_from_layer` (`BK_IMG_SELECT_FROM_ALPHA` or `_MASK`), `_all`, `_none`,
   `_invert`, `_grow`, `_shrink`, `_feather`, `_border`, `bk_img_doc_selection_to_mask`, `_to_alpha`, and
   `bk_img_doc_set_threads` (the tools' threads; results never depend on it).
-- Painting (0.34 2c1; inside the selection, on pixel layers and masks, a step of the history each; a stroke's
+- Painting (0.34; inside the selection, on pixel layers and masks, a step of the history each; a stroke's
   settings as JSON text, its points as `x, y, pressure` float triples, an image tip as an optional raster):
   `bk_img_doc_stroke` (brush, eraser or clone stamp, whole), a live stroke: `bk_img_doc_stroke_begin`,
   `_stroke_add`, `_stroke_end`, `_stroke_cancel`, `_stroke_active`; and `bk_img_doc_pick` (a pixel or a square's
-  mean, from a layer or the merged image). Fills, gradients and shapes (0.34 2c2; settings as JSON text):
+  mean, from a layer or the merged image). Fills, gradients and shapes (0.34; settings as JSON text):
   `bk_img_doc_fill` (from a pixel, by tolerance), `bk_img_doc_gradient` (linear or radial, stops, spread) and
   `bk_img_doc_shape` (a rectangle, an ellipse, a polygon or a line, filled and stroked with joins and caps; a
   polygon's or line's points as `x, y` float pairs).
-- Geometry (0.34 2d1; the canvas with every layer, mask and the selection, a step of the history each; settings
+- Geometry (0.34; the canvas with every layer, mask and the selection, a step of the history each; settings
   as JSON text): `bk_img_doc_selection_bounds`, `bk_img_doc_crop`, `_crop_to_selection` (pixels outside the new
   canvas kept or dropped), `bk_img_doc_canvas_size` (`anchor`, `delete`), `bk_img_doc_image_size` (`sampler`),
   `bk_img_doc_orient` (EXIF orientation 1 to 8, exact) and `bk_img_doc_rotate` (any angle, the canvas growing
   to fit).
-- Layer transforms (0.34 2d2; a step of the history each; settings as JSON text: `sampler`, and `parts` (`both`,
+- Layer transforms (0.34; a step of the history each; settings as JSON text: `sampler`, and `parts` (`both`,
   `content`, `mask`)). Projective maps are nine doubles, row by row (`x' = (a·x + b·y + c) / w`, `y' = (d·x + e·y
   + f) / w`, `w = g·x + h·y + i`): `bk_img_projective_from_affine` (six doubles), `bk_img_projective_quad` (a
   rectangle onto four corners), `bk_img_projective_then`, `bk_img_projective_inverse`, `bk_img_projective_apply`;
@@ -3825,7 +3825,7 @@ The reference list (every `bk_img_` function, grouped):
   (resampled), `bk_img_doc_orient_layer` (EXIF orientation 1 to 8, exact), `bk_img_doc_move_selected` and
   `bk_img_doc_transform_selected` (the selection's contents, the selection with them), `bk_img_doc_select_translate`
   and `bk_img_doc_select_transform` (the selection itself).
-- Text layers (0.34 2d3; a step of the history each; text and settings as JSON text: `text`, `size`, `color`,
+- Text layers (0.34; a step of the history each; text and settings as JSON text: `text`, `size`, `color`,
   `line_spacing`, `align` (`left`, `centre`, `right`), `placement` (six doubles `a, b, c, d, e, f`: `x' = a·x + b·y
   + c`, `y' = d·x + e·y + f`, text space to canvas) and `antialias`; a font as `BkImgTextFont`, a TrueType or
   OpenType file's bytes and face, null for the built-in bk_sans; bytes out freed with `bk_buffer_free`):
@@ -3834,15 +3834,15 @@ The reference list (every `bk_img_` function, grouped):
   `bk_img_doc_text_layout` (lines, baselines and carets in text space) and `bk_img_doc_rasterize` (a pixel layer
   of the pixels it draws). A text layer's `BkImgLayerInfo.kind` is `BK_IMG_LAYER_TEXT`, with the place and size of
   the pixels it draws, and `bk_img_doc_layer_pixels` gives a copy of them.
-- Merges and groups (0.34 5a3; a step of the history each; ids as `n` `uint64_t`s, names as UTF-8 with their
+- Merges and groups (0.34; a step of the history each; ids as `n` `uint64_t`s, names as UTF-8 with their
   length, the new layer's id to `*made` when it is not null): `bk_img_doc_merge` (what the layers draw by themselves
   over transparency, trimmed, as one pixel layer at the topmost's place: "merge layers"), `bk_img_doc_merge_down`
   (with the layer below, named after it), `bk_img_doc_merge_visible` (the visible layers of the document's own
   stack), `bk_img_doc_flatten_layers` (hidden layers removed, the rest merged into "Background": "flatten"),
   `bk_img_doc_group_layers` (a new group passing through at the topmost's place) and `bk_img_doc_ungroup`.
-  `bk_img_doc_state` (0.34 5b1) gives a number that changes with every change (undo and redo too) and comes back with
+  `bk_img_doc_state` (0.34) gives a number that changes with every change (undo and redo too) and comes back with
   the document: keep the one saved at to know whether there are unsaved changes.
-- Filters and previews (0.34 2e; a filter is a step of the history; steps as a `BkImgPipeline`): `bk_img_doc_filter`
+- Filters and previews (0.34; a filter is a step of the history; steps as a `BkImgPipeline`): `bk_img_doc_filter`
   (0.33's steps on a layer's pixels, or its mask with `mask` not 0, inside the selection; the steps run on the
   layer's whole image and the result is mixed by the selection; steps that change the size or format or read
   pictures refused), `bk_img_doc_preview` (computed on a thread of its own, only the canvas tiles meeting an optional
@@ -3853,7 +3853,7 @@ The reference list (every `bk_img_` function, grouped):
   started from), `bk_img_preview_render` (a rectangle of the document showing the preview),
   `bk_img_doc_apply_preview` (the preview as the filter's step, computing only the tiles it lacks; refused for a
   changed document), `bk_img_preview_free` (cancels and waits for its thread) and `bk_img_preview_live_handles`.
-- Canvas views (0.34 3a3; a `BkImgView *` showing a document zoomed and panned on a screen of physical pixels at a
+- Canvas views (0.34; a `BkImgView *` showing a document zoomed and panned on a screen of physical pixels at a
   device scale; it holds no document: the calls that take one copy it as it is, so the handle may change or be
   freed while the view draws; settings as JSON text, bytes out freed with `bk_buffer_free`; an anchor is
   two doubles in logical pixels, null for the view's centre): `bk_img_view_new`, `_free` (stops the drawing and
@@ -3867,17 +3867,17 @@ The reference list (every `bk_img_` function, grouped):
   thread works), `_cancel`, `_error` (the failed drawing's error as the call's own), `_render` (the exact view as an
   RGBA8 raster; cancelled when another call cancelled or replaced the drawing meanwhile), `_pixels` (what is in
   now), `_draw` (into a `BkSurface`), `_show` (into a registered UI image) and, with the `gpu` feature,
-  `_draw_gpu` (onto a `BkGpuCanvas`). Turned views and overlays (0.34 3c4): `bk_img_view_rotation`,
+  `_draw_gpu` (onto a `BkGpuCanvas`). Turned views and overlays (0.34): `bk_img_view_rotation`,
   `_set_rotation` (degrees clockwise, about the view's centre), `_flipped`, `_set_flip` (mirrored left to right),
   `_overlay` and `_set_overlay` (the shapes drawn over the canvas as a JSON array: `{"path": {"points", "closed",
   "line"}}`, `{"ellipse": {"rect", "line"}}`, `{"handle": {"at", "kind", "hot"}}`, `{"shade": {"points"}}` in canvas
   coordinates, a line `"ants"`, `"contrast"` or `{"solid": [r, g, b, a]}`).
-- Guides and rulers (0.34 5a1): `bk_img_doc_guides` and `bk_img_doc_set_guides` (the document's guides as JSON
+- Guides and rulers (0.34): `bk_img_doc_guides` and `bk_img_doc_set_guides` (the document's guides as JSON
   text, `[{"vertical": x}, {"horizontal": y}]`; a step named `"guides"` when the history is on; crops, canvas and
   image sizes and quarter turns move them; the views draw them), `bk_img_view_ruler_marks` (a ruler's marks for the
   view and a document's density into `BkImgRulerMark`s: `at`, `value`, `major`, a NUL-terminated `label`; units
   `BK_IMG_RULER_PIXELS`, `BK_IMG_RULER_INCHES`, `BK_IMG_RULER_CENTIMETERS`, `BK_IMG_RULER_MILLIMETERS`).
-- The tool controller (0.34 3c4; a `BkImgTools *` turning pointer, pen, wheel and key events in a view's logical
+- The tool controller (0.34; a `BkImgTools *` turning pointer, pen, wheel and key events in a view's logical
   pixels into commands on a document's history, which must be on, and changes of the view; it holds neither, so the
   calls that need them take the document and view handles; `BK_IMG_TOOL_*` names the tools in Rust's `Tool::ALL`
   order): `bk_img_tools_new`, `_free`, `_live_handles`, `_set_platform` (`BK_UI_PLATFORM_*`), `_event` (a
@@ -3894,14 +3894,14 @@ The reference list (every `bk_img_` function, grouped):
   `_mask`, `_set_mask`, `_colors`, `_set_colors` (straight RGBA floats), `_set_text` (answers a text wanted),
   `_cursor` (`BK_IMG_TOOL_CURSOR_*` and the nearest `BK_CURSOR_*`), `_update_view` (draws what the view should show:
   a free transform's preview while one is open), `_last_stroke` (`x, y, pressure` floats), `_gradient_ends`,
-  `_transform_quad` and `_crop_box` (1 when there is one). For an app's rulers and options bar (0.34 5a1):
+  `_transform_quad` and `_crop_box` (1 when there is one). For an app's rulers and options bar (0.34):
   `bk_img_tools_guide_from_ruler` (a new guide dragged out of a ruler; its moves and release come as events),
   `_transform_numbers` and `_set_transform_numbers` (a `BkImgTransformNumbers`: an open free transform's box as its
   centre, width, height, angle and whether it is a rectangle), `_set_crop_box` (five doubles, as `_crop_box`
   gives them; the crop tool in use or a box open), `_sample_once` (the next press samples a colour for the app, a
   `BK_IMG_TOOL_EVENT_SAMPLED`) and `_sampling`. Snapping and a crop box's ratio are options (`general.snap`,
   `general.snap_to_guides`, `general.snap_to_canvas`, `general.snap_distance`, `crop.ratio`).
-- Render caches (0.34 3a3; a `BkImgCache *` naming a cache of drawn tiles that documents, renderers and views
+- Render caches (0.34; a `BkImgCache *` naming a cache of drawn tiles that documents, renderers and views
   share; `BkImgCacheStats`; `BK_IMG_CACHE_DEFAULT_BUDGET`, 512 MiB): `bk_img_cache_new`, `_free` (the cache lives
   on while anything draws through it), `_live_handles`, `_stats`, `_budget`, `_set_budget`, `_clear`, `_same`;
   `bk_img_doc_cache` (the cache the document's tools read the merged image through), `bk_img_doc_set_cache`,
@@ -3916,7 +3916,7 @@ The reference list (every `bk_img_` function, grouped):
   hold baked or left out with a warning each), `_read_preview` (a null raster when the file has none), `_export`, `_export_to`,
   `_export_layers`, `_export_layers_to`; the files of `bk_img_doc_export_layers` (`BkImgLayerFile`: id, name,
   bytes, valid while the handle lives): `bk_img_layer_files_count`, `_get`, `_free`, `_live_handles`.
-- Colour management (0.34 4a; `BkImgProfile *` and `BkImgTransform *` handles, immutable once made; `BkImgCurve`
+- Colour management (0.34; `BkImgProfile *` and `BkImgTransform *` handles, immutable once made; `BkImgCurve`
   with `BK_IMG_CURVE_IDENTITY`, `BK_IMG_CURVE_GAMMA`, `BK_IMG_CURVE_SAMPLED`, `BK_IMG_CURVE_PARAMETRIC`;
   `BkImgPrimaries`, `BkImgProfileInfo`, `BkImgIccHeader`): `bk_img_profile_parse`, `_builtin` (`"srgb"`,
   `"linear_srgb"`, `"display_p3"`), `_rgb`, `_grey`, `_from_meta` (1 with a profile, 0 when the metadata gives
@@ -3929,7 +3929,7 @@ The reference list (every `bk_img_` function, grouped):
   `bk_img_view_display_profile`, `bk_img_view_display_color`, `bk_ui_set_color_picker_display` and
   `bk_ui_set_thumbnail_display` (a transform, null for none). The `convert_profile` step, `LoadOptions`' and `ExportOptions`' `profile` take a profile as text:
   a built-in name or `{"icc": "<base64>"}` (`bk_img_profile_icc` gives the bytes).
-- The image browser (0.34 4b3; paths as bytes, UTF-8 or on Unix whatever bytes the system takes, given out up to
+- The image browser (0.34; paths as bytes, UTF-8 or on Unix whatever bytes the system takes, given out up to
   `cap` with the full length in `*len`; answers from worker threads polled one at a time, a failed one's code in
   `*status` and its message from `*_error`; `BK_IMG_PRIORITY_VISIBLE`, `_SOON`, `_LATER`). Folders (`BkImgFolder *`,
   listed in order and read again by a thread of its own every `watch_ms`, 0 for never; `BkImgEntry` with
@@ -4029,21 +4029,22 @@ The data mapping traits (`ToData` / `FromData`, `bk_data_struct!`, `bk_data_enum
 Rust-only: from C, data is read and built through node ids. So is `Events` over a Rust reader: C feeds bytes to a
 `BkDataReader`.
 
-## The image editor app (0.34 5b1)
+## The image editor app
 
-The editor app itself runs from C. `BkEditorOptions` (filled by `bk_editor_options_defaults`) holds the settings
-folder (`settings`, `settings_len`; none: nothing is kept), `threads`, the platform whose shortcuts it follows
-(`BK_EDITOR_PLATFORM_NATIVE`, `_MAC`, `_OTHER`), and for scripts the window's `width`, `height` and `scale`, the
-output folder (`out`, `out_len`) and the folder `open` paths are relative to (`base`, `base_len`).
+The editor app itself runs from C ([the editor guide](editor.md#the-app) describes the app). `BkEditorOptions` (filled
+by `bk_editor_options_defaults`) holds the settings folder (`settings`, `settings_len`; none: nothing is kept),
+`threads`, the platform whose shortcuts it follows (`BK_EDITOR_PLATFORM_NATIVE`, `BK_EDITOR_PLATFORM_MAC`,
+`BK_EDITOR_PLATFORM_OTHER`), and for scripts the window's `width`, `height` and `scale`, the output folder (`out`,
+`out_len`) and the folder `open` paths are relative to (`base`, `base_len`).
 
 - `bk_editor_run(opts, paths, lens, n)` opens the editor in a window (the `window` feature; `BK_ERR_UNSUPPORTED`
   without it) and runs it until it quits, then writes its settings; the `n` paths are opened at start. Call it on the
   main thread.
-- `bk_editor_run_script(script, len, opts, report)` runs an app script (`brightkiln editor script 1`, then lines
-  naming commands, keys, pointer events on named widgets or canvas points, typed text, dialog answers and
-  screenshots; see the editor guide) with no window. Screenshots, files answered to file dialogs and the settings
-  folder go into `opts->out`. `BkEditorReport` gives the `lines` run, the `screenshots` written and whether it
-  `quit`; an error names the line (`bk_last_error_message`).
+- `bk_editor_run_script(script, len, opts, report)` runs an app script (`brightkiln editor script 1`, then lines naming
+  commands, keys, pointer events on named widgets or canvas points, typed text, dialog answers and screenshots; [the
+  editor guide](editor.md#the-app-script) lists them) with no window. Screenshots, files answered to file dialogs and
+  the settings folder go into `opts->out`. `BkEditorReport` gives the `lines` run, the `screenshots` written and whether
+  it `quit`; an error names the line (`bk_last_error_message`).
 
 ```c
 #include <stdio.h>
@@ -4070,5 +4071,5 @@ int main(void) {
 }
 ```
 
-Closable tabs (0.34 5a2): `bk_ui_set_tab_closable(ui, page, 1)` shows a close mark on a page's header, a click on it
+Closable tabs (0.34): `bk_ui_set_tab_closable(ui, page, 1)` shows a close mark on a page's header, a click on it
 (or a middle click on the header) queuing `BK_UI_EVENT_CLOSE_REQUESTED`; `bk_ui_tab_closable` reads it.

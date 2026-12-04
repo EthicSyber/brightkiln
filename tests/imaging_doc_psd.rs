@@ -1,4 +1,4 @@
-//! Writing documents as PSD files (0.34 1b3b): what PSD holds round-trips equal (and writes the same bytes
+//! Writing documents as PSD files (0.34): what PSD holds round-trips equal (and writes the same bytes
 //! again, whatever the thread count); what it cannot hold is baked and flattens as the document does; the layout,
 //! options, greyscale, metadata and limits.
 

@@ -1,4 +1,4 @@
-"""Canvas views and render caches from Python (0.34 3a3): `imaging.View` (size, zoom, fits, pan, the mapping, the
+"""Canvas views and render caches from Python (0.34): `imaging.View` (size, zoom, fits, pan, the mapping, the
 settings dict, polling, waiting, cancelling, threads, closing), `imaging.RenderCache` shared by documents, renderers
 and views, the pyramid's levels, and the view shown on a surface, in a UI viewport and on a GPU canvas. Pixels are
 checked against Rust's in `test_imaging_rust.py` (`test_views_match_rust`)."""
@@ -120,7 +120,7 @@ def test_settings_round_trip_as_a_dict():
     with pytest.raises(DataError):
         v.settings = {"outline": "dots"}
     with pytest.raises(DataError):
-        v.settings = {"guides": [{"vertical": 2}]}  # guides are the document's (0.34 5a1)
+        v.settings = {"guides": [{"vertical": 2}]}  # guides are the document's (0.34)
     with pytest.raises(TypeError):
         v.settings = [1]
     assert v.settings["background"] == [1, 2, 3]  # nothing changed

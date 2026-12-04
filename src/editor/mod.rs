@@ -1,4 +1,4 @@
-//! The image editor app (0.34 piece 5): documents in tabs over the canvas view, the tool controller, menus and
+//! The image editor app (0.34): documents in tabs over the canvas view, the tool controller, menus and
 //! shortcuts, the file dialogs and the settings it keeps, all on a [`Ui`] with no window, so it builds in every
 //! feature set and is driven the same way by a window, a script or a test.
 //!
@@ -154,7 +154,7 @@ struct Doc {
     shown_title: String,
     /// Its rulers.
     rulers: canvas::Rulers,
-    /// A filter's preview shown instead of the document while its dialog is open (0.34 5a3b).
+    /// A filter's preview shown instead of the document while its dialog is open (0.34).
     preview: Option<Document>,
     /// The view needs `update`, its picture needs showing, it has not been fitted yet.
     dirty: bool,
@@ -234,11 +234,11 @@ pub struct App {
     shown_tool: Option<Tool>,
     /// The options bar.
     bar: canvas::Bar,
-    /// The dock panels (0.34 5a3).
+    /// The dock panels (0.34).
     panels: panels::Panels,
     /// The canvas point under the pointer (logical canvas pixels) and its document.
     pointer_canvas: Option<(DocId, (f64, f64))>,
-    /// The adjustment or filter dialog open (0.34 5a3b).
+    /// The adjustment or filter dialog open (0.34).
     step_dialog: Option<adjust::StepDialog>,
     /// The image size, canvas size or rotate dialog open.
     geom_dialog: Option<image::GeomDialog>,
@@ -1148,16 +1148,25 @@ impl App {
 
     fn tool_events(&mut self) {
         let mut notes = Vec::new();
+        let mut sampled = None;
         for d in &mut self.docs {
             while let Some(ev) = d.tools.poll() {
                 match ev {
                     ToolEvent::Refused(why) => notes.push(format!("{}: {why}", d.name)),
                     ToolEvent::StepMade(_) | ToolEvent::ViewChanged | ToolEvent::GuidesChanged => d.dirty = true,
+                    // the colours panel's Pick: the colour sampled becomes the foreground
+                    ToolEvent::Sampled(k) => {
+                        let top = if d.hist.document().depth() == crate::imaging::Depth::U16 { 65535.0 } else { 255.0 };
+                        sampled = Some(k.map(|v| f32::from(v) / top));
+                    }
                     _ => {}
                 }
             }
         }
         self.notes.extend(notes);
+        if let Some(c) = sampled {
+            self.set_color(false, c);
+        }
         let ids: Vec<DocId> = self.docs.iter().map(|d| d.id).collect();
         for id in ids {
             self.pick_layer(id);

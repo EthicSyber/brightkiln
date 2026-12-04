@@ -1,4 +1,4 @@
-//! Linear light per document (0.34 4a3), outside drawing (which `imaging_doc.rs`, `imaging_doc_cache.rs` and
+//! Linear light per document (0.34), outside drawing (which `imaging_doc.rs`, `imaging_doc_cache.rs` and
 //! `imaging_doc_view.rs` check against the reference): the history command and its undo, session scripts, the
 //! `.bkimage` version 3 only when it is on, OpenRaster and PSD warnings, and profiles brightkiln cannot apply.
 

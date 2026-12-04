@@ -1,4 +1,4 @@
-//! The C API for canvas views (`bk_img_view_*`) and render caches (`bk_img_cache_*`), 0.34 3a3: a document shown
+//! The C API for canvas views (`bk_img_view_*`) and render caches (`bk_img_cache_*`), 0.34: a document shown
 //! zoomed and panned on a screen of physical pixels, drawn in chunks on a thread of its own and polled, headless
 //! or shown in a UI image or on a GPU canvas; and the caches of drawn tiles that documents, renderers and views
 //! share, with the levels of the tile pyramid.

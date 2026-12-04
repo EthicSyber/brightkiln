@@ -12,7 +12,7 @@ import weakref as _weakref
 from collections import namedtuple as _namedtuple
 from ctypes import POINTER, c_char_p, c_float, c_int32, c_size_t, c_uint8, c_uint32, c_void_p
 
-__version__ = "0.33.0"
+__version__ = "0.34.0"
 
 
 def _load():

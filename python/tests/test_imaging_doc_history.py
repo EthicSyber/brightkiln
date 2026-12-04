@@ -1,4 +1,4 @@
-"""A document's history from Python (`Document.history_on`, `undo`, `redo`, `step`, 0.34 2a1): every change made
+"""A document's history from Python (`Document.history_on`, `undo`, `redo`, `step`, 0.34): every change made
 with the history on can be undone and redone, steps group and merge, a failed `with` block is cancelled, the
 limits hold, and the undone tiles are marked for a renderer."""
 import random

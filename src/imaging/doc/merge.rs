@@ -1,4 +1,4 @@
-//! Merging and grouping layers (0.34 5a3): [`Document::merge`], [`Document::group_layers`] and
+//! Merging and grouping layers (0.34): [`Document::merge`], [`Document::group_layers`] and
 //! [`Document::ungroup`], and the records [`History`](super::History) keeps for them.
 
 use super::render::RenderOptions;
@@ -82,7 +82,7 @@ impl Document {
         Ok((raster, rect.x + x, rect.y + y))
     }
 
-    /// Merges layers into one pixel layer (0.34 5a3): what they draw by themselves over transparency (their masks,
+    /// Merges layers into one pixel layer (0.34): what they draw by themselves over transparency (their masks,
     /// clipping among them, adjustment layers and groups applied; hidden layers draw nothing), trimmed to the
     /// pixels with alpha above 0 inside the canvas, as a normal layer at full opacity named `name`. It takes the
     /// place of the topmost layer given; the others are removed. A layer inside a group given goes with the
@@ -131,7 +131,7 @@ impl Document {
         Ok((id, taken))
     }
 
-    /// Puts layers into a new group named `name` (0.34 5a3), passing through (so they draw as before), at the
+    /// Puts layers into a new group named `name` (0.34), passing through (so they draw as before), at the
     /// place of the topmost layer given, the layers in their drawing order. A layer inside a group given goes
     /// with the group. Fails, changing nothing, for no layers, a missing layer or one given twice, or groups
     /// nested too deep. Returns the group's id.
@@ -179,7 +179,7 @@ impl Document {
     }
 
     /// Takes the layers out of a group into its place, in their order, and removes the group (its opacity,
-    /// blend mode and mask go with it) (0.34 5a3). Fails, changing nothing, when the layer is missing or no group.
+    /// blend mode and mask go with it) (0.34). Fails, changing nothing, when the layer is missing or no group.
     pub fn ungroup(&mut self, id: LayerId) -> Result<(), ImagingError> {
         self.ungroup_with(id).map(|_| ())
     }

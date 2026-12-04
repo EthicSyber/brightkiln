@@ -96,7 +96,7 @@ pub fn add_noise(img: &Raster, o: &AddNoise) -> Result<Raster, ImagingError> {
 }
 
 /// [`add_noise`] as if the image's top-left pixel were at `origin` of a larger image (the noise of each pixel is
-/// that position's): what a filter run on part of a layer uses (0.34 2e). Origin `(0, 0)` is [`add_noise`].
+/// that position's): what a filter run on part of a layer uses (0.34). Origin `(0, 0)` is [`add_noise`].
 pub(crate) fn add_noise_at(img: &Raster, o: &AddNoise, origin: (u32, u32)) -> Result<Raster, ImagingError> {
     let ok = match o.kind {
         NoiseKind::Gaussian { sigma } => sigma.is_finite() && sigma >= 0.0,

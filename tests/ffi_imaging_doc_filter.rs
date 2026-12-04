@@ -1,4 +1,4 @@
-//! Filters and previews through C against Rust (0.34 2e2): the same filters made with `bk_img_doc_filter` and with
+//! Filters and previews through C against Rust (0.34): the same filters made with `bk_img_doc_filter` and with
 //! `History::filter` give the same documents (as `.bkimage` bytes) and steps, and undo goes back to the start;
 //! previews through `bk_img_doc_preview` show and apply the pixels Rust's do, report progress and state, cancel,
 //! refuse a changed document, and free their threads; the calls check their handles and values.

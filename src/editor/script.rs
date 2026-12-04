@@ -1,4 +1,4 @@
-//! The app's scripted mode (0.34 5b1): an [`App`] driven by lines of text with no window, as a user would drive it
+//! The app's scripted mode (0.34): an [`App`] driven by lines of text with no window, as a user would drive it
 //! (commands, keys, pointer events on named widgets or canvas points, typed text, dialog answers), with
 //! screenshots drawn by the software renderer. Document edits by number belong to session scripts
 //! ([`Script`](crate::imaging::doc::Script)); these drive the app itself.

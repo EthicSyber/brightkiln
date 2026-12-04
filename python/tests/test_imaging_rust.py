@@ -294,7 +294,7 @@ def test_batches_match_rust(ref):
 
 
 def test_views_match_rust(ref):
-    """Canvas views (0.34 3a3): the same documents, settings, zooms, anchors and pans give Rust's pixels."""
+    """Canvas views (0.34): the same documents, settings, zooms, anchors and pans give Rust's pixels."""
     folder, cases = ref
     docs = {}
     for c in cases["views"]:

@@ -1,5 +1,5 @@
 #![no_main]
-//! Shortcuts text and chord text (0.34 3b1): reading never panics; a chord that reads writes back to the same chord;
+//! Shortcuts text and chord text (0.34): reading never panics; a chord that reads writes back to the same chord;
 //! shortcuts text that reads writes back text that reads the same into another UI with the same commands and scopes;
 //! and a refused text changes nothing. The first byte picks the kind (even: shortcuts text, odd: one chord, whose
 //! keys are then pressed on a UI holding it).

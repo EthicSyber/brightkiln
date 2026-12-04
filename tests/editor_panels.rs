@@ -1,4 +1,4 @@
-//! The editor app's panels (0.34 5a3): layers, history, colours, navigator and info, and the layer commands.
+//! The editor app's panels (0.34): layers, history, colours, navigator and info, and the layer commands.
 
 use brightkiln::editor::{App, AppOptions, DocId};
 use brightkiln::imaging::composite::BlendMode;
@@ -457,6 +457,15 @@ fn the_colour_panel_picks_swaps_and_resets() {
     a.ui_mut().close_dialog(d, 2).unwrap();
     frames(&mut a, 2);
     assert_eq!(a.tools(id).unwrap().background(), [1.0, 1.0, 1.0, 1.0]);
+    // Pick: the next press on the canvas samples the foreground (the red square), and the tool stays as it was
+    let tool = a.tools(id).unwrap().tool();
+    click(&mut a, "colors.pick");
+    let (x, y) = a.canvas_to_window(id, 40.0, 40.0).unwrap();
+    click_at(&mut a, x, y);
+    frames(&mut a, 2);
+    assert_eq!(a.tools(id).unwrap().foreground(), [1.0, 0.0, 0.0, 1.0]);
+    assert_eq!(a.tools(id).unwrap().tool(), tool);
+    assert_eq!(names(&a, id), ["Red", "Background"], "nothing painted");
 }
 
 #[test]

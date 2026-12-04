@@ -1,4 +1,4 @@
-//! A profile's own curves, for documents drawn in linear light (0.34 4a3).
+//! A profile's own curves, for documents drawn in linear light (0.34).
 //!
 //! **Decoding** a code `k` of `max` (255 or 65535): each colour channel's `curve.eval(k / max)` rounded to `f32`;
 //! alpha `k / max` as `f32` (the converter's rule). **Encoding** a linear value `L` (`f32`): the number of

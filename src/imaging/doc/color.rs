@@ -1,4 +1,4 @@
-//! A document's colour profile: the working profile, assigning one and converting to one (0.34 4a2).
+//! A document's colour profile: the working profile, assigning one and converting to one (0.34).
 
 use super::text::sync_texts;
 use super::{Content, Document, Layer};

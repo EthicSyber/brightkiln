@@ -1,4 +1,4 @@
-//! The editor app's Image, Layer and Filter menus and their dialogs (0.34 5a3b).
+//! The editor app's Image, Layer and Filter menus and their dialogs (0.34).
 
 use brightkiln::editor::{App, AppOptions, DocId};
 use brightkiln::imaging::doc::{Content, Document, Layer, LayerId, Sample, SelectOp};

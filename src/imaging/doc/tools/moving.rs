@@ -277,7 +277,7 @@ impl Tools {
         }
     }
 
-    /// Starts dragging a new guide out of a ruler (0.34 5a1): `vertical` is the guide's direction (a vertical
+    /// Starts dragging a new guide out of a ruler (0.34): `vertical` is the guide's direction (a vertical
     /// guide comes from the ruler along the left edge, a horizontal one from the top), `pointer` the pointer that
     /// pressed the ruler, `at` where (logical, usually just outside the view). The guide appears once the pointer
     /// moves, follows it on whole pixels (snapping to the canvas's edges and centre) and is added as one step

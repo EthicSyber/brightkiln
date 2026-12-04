@@ -1,5 +1,5 @@
 #![no_main]
-//! Stroke outlines (0.34 2c2): any polyline made from the input (moves, lines, closes, rectangles, polygons; any
+//! Stroke outlines (0.34): any polyline made from the input (moves, lines, closes, rectangles, polygons; any
 //! coordinates, NaN and huge ones included) stroked with any style fails cleanly or gives coverage from 0 to 1;
 //! nothing is covered farther from the lines than the style allows (half the width, times the miter limit at
 //! corners, a square cap's diagonal); and an open line stroked with round joins and caps covers fully every pixel

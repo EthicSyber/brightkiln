@@ -1,4 +1,4 @@
-//! The app's settings folder: four text files read when the app starts and written when it quits (0.34 5a2).
+//! The app's settings folder: four text files read when the app starts and written when it quits (0.34).
 //!
 //! - `layout.txt`: the main dock's arrangement, in the dock's own form ([`Ui::dock_layout_text`](crate::ui::Ui)).
 //! - `settings.txt`: one line of JSON, [`AppSettings::to_text`].

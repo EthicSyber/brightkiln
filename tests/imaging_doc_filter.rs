@@ -1,4 +1,4 @@
-//! Filters on layers inside the selection (0.34 2e): against a slow reference of the documented rule (the steps
+//! Filters on layers inside the selection (0.34): against a slow reference of the documented rule (the steps
 //! run on the layer's whole image by 0.33's own pipeline, then mixed with the old pixels by the selection's
 //! coverage pixel by pixel) at both depths, on pixels and masks, with hard, soft, empty and no selections and
 //! selections past the layer's edges; refusals; sessions with undo, redo and marks; scripts with hashes on any

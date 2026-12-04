@@ -1,4 +1,4 @@
-/* Compression and zip archives C API smoke test (0.34, 1b2a): DEFLATE round trips in the three wrappers and the
+/* Compression and zip archives C API smoke test (0.34): DEFLATE round trips in the three wrappers and the
  * checksums, an archive written with a stored mimetype first, a deflated entry with options, a directory and a
  * comment, read back entry by entry, a raw copy renamed, a damaged CRC with its kind, a safe path, and no handle
  * left behind. */

@@ -1,4 +1,4 @@
-//! The C API of thumbnail grids (0.34 3b3) against the Rust one: the grid scene built through C (a `BkUiRowSource`
+//! The C API of thumbnail grids (0.34) against the Rust one: the grid scene built through C (a `BkUiRowSource`
 //! of the same items) gives the same events and draws the same pixels for random input, thumbnails given as asked,
 //! scale, size and budget changes; every call checks its handle, ids and pointers; live handles go back to where
 //! they were.

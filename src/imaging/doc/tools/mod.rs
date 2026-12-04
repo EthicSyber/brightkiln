@@ -483,7 +483,7 @@ pub enum ToolEvent {
     /// The foreground or background colour changed otherwise (swapped, reset, set).
     ColorsChanged,
     /// The press [`Tools::sample_once`] asked for sampled this colour: codes at the document's depth (0 to 255 or
-    /// 65535); the foreground colour is unchanged (0.34 5a1).
+    /// 65535); the foreground colour is unchanged (0.34).
     Sampled([u16; 4]),
     /// The text tool wants text from the app's field: for a new text layer at canvas point `at` (`layer` none), or
     /// for the text layer `layer` (its text now `text`). The app gives it with [`Tools::set_text`].

@@ -1,4 +1,4 @@
-//! The C API of 0.34 4b2a's view features against the Rust one: rows marked movable through `bk_ui_row_set_movable`
+//! The C API of 0.34's view features against the Rust one: rows marked movable through `bk_ui_row_set_movable`
 //! dragged in a C list give `BK_UI_EVENT_ROW_MOVED` with the key in `data` and the index in `ascending`, as Rust's
 //! `RowMoved`; type-ahead find through `bk_ui_type_text` moves the cursor as Rust's does; a thumbnail grid's display
 //! transform (`bk_ui_set_thumbnail_display`) maps its copies and checks its handles.
@@ -189,7 +189,7 @@ fn a_grid_draws_its_copies_through_a_transform() {
     }
 }
 
-/// A C tree: folders 1 and 2 holding 10, 11 and 20; every row movable, the folders holding rows (0.34 5a3).
+/// A C tree: folders 1 and 2 holding 10, 11 and 20; every row movable, the folders holding rows (0.34).
 unsafe extern "C" fn t_count(_user: *mut c_void, has: i32, p: u64) -> usize {
     match (has, p) {
         (0, _) => 2,

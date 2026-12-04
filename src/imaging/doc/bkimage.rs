@@ -28,7 +28,7 @@ use std::sync::Arc;
 /// The file's first bytes.
 pub(crate) const SIGNATURE: [u8; 8] = [0x89, b'B', b'K', b'I', 0x0D, 0x0A, 0x1A, 0x0A];
 
-/// The newest format version this brightkiln reads, and the one it writes for documents with guides (0.34 5a1).
+/// The newest format version this brightkiln reads, and the one it writes for documents with guides (0.34).
 const VERSION: u16 = 4;
 
 /// The version of documents drawn in linear light, without guides (what every brightkiln from 4a3 reads).

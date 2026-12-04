@@ -17,7 +17,7 @@ outside a colour edge set to that colour. Where nothing shrinks, nearest and bil
 ``scipy.ndimage.affine_transform`` (order 0 and 1). Tolerances: float images 2e-5 on premultiplied values (windows
 of up to a few hundred taps summed in float32), 8-bit images one code.
 
-Perspectives (``resample::project``, 0.34 2d2; project.json) against the same reference made per pixel: each output
+Perspectives (``resample::project``, 0.34; project.json) against the same reference made per pixel: each output
 centre ``(x', y')`` mapped back through numpy's inverse of the 3 x 3 matrix to ``(X, Y, W)``, the edge colour where
 ``W <= 0`` (behind the horizon), else the source point ``(X / W, Y / W)`` and the footprint from the SVD of the forward
 map's Jacobian there, ``J = W·[[a − g·x', b − h·x'], [d − g·y', e − h·y']]``, its singular values held between
@@ -467,7 +467,7 @@ def test_affine_matches_scipy_where_nothing_shrinks(affine_cases, sampler, order
             assert np.array_equal(got, scipy_affine(c, order)), name
 
 
-# ---- perspectives (0.34 2d2) ----
+# ---- perspectives (0.34) ----
 
 
 def projective_reference(c):

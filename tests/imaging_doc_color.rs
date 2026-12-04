@@ -1,4 +1,4 @@
-//! Documents and colour profiles (0.34 4a2): the working profile, assigning and converting (with history and
+//! Documents and colour profiles (0.34): the working profile, assigning and converting (with history and
 //! scripts), loading and exporting with profiles, the view's display transform and the picker's display map.
 
 use brightkiln::imaging::color::{Curve, Profile, Transform};

@@ -1,4 +1,4 @@
-//! The Image, Layer and Filter menus' commands (0.34 5a3b): image size, canvas size, rotating and flipping, crop
+//! The Image, Layer and Filter menus' commands (0.34): image size, canvas size, rotating and flipping, crop
 //! to selection, depth, linear light and profiles; the adjustment and filter dialogs (`adjust.rs`).
 
 use super::adjust::{ADJUST_SPECS, FILTER_SPECS};

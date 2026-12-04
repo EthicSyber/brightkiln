@@ -50,7 +50,7 @@ pub(in crate::ui) struct Grid {
     gap: f32,
     text_h: f32,
     pad: super::super::Edges,
-    /// The map the copies are made through (0.34 4b2a).
+    /// The map the copies are made through (0.34).
     display: Option<super::super::picker::Shown>,
 }
 
@@ -420,7 +420,7 @@ impl Ui {
         Ok(())
     }
 
-    /// Show a grid's thumbnails through a display map (0.34 4b2a), as a colour picker's images
+    /// Show a grid's thumbnails through a display map (0.34), as a colour picker's images
     /// ([`Ui::set_color_picker_display`]): each copy is mapped when it is made, so a new map (one with another
     /// [`ColorMap::key`](crate::ui::ColorMap::key), or none) drops the copies and the items that show are asked for again. Icons are not mapped
     /// (the UI's own colours are not colour-managed).

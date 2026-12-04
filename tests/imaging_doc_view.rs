@@ -1,4 +1,4 @@
-//! The canvas view (`imaging::doc::View`, 0.34 3a2): its pixels at many zooms, pans and device scales against a
+//! The canvas view (`imaging::doc::View`, 0.34): its pixels at many zooms, pans and device scales against a
 //! slow reference of its documented rule (the document flattened, the levels halved by the reference, then the
 //! sampling, checkerboard, edge, grids, outline, bounds and guides written again pixel by pixel), at both depths on
 //! random documents of every kind of layer; chunks drawn again only where the document changed, after random

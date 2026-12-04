@@ -1,4 +1,4 @@
-//! Projective maps (perspective) and the sampler that follows them (0.34 2d2).
+//! Projective maps (perspective) and the sampler that follows them (0.34).
 
 use super::affine::{snap, Affine, Footprint};
 use super::crop::for_edge;

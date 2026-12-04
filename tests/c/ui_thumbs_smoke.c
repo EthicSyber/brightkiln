@@ -1,4 +1,4 @@
-/* Thumbnail grids from C (0.34 3b3): a grid of 10 000 items from a row source, the thumbnails asked for answered,
+/* Thumbnail grids from C (0.34): a grid of 10 000 items from a row source, the thumbnails asked for answered,
  * the keys moving the cursor by item and row, a context menu opened on an item, the budget, and misuse.
  * Build: cc -Wall -Wextra -Werror -Iinclude tests/c/ui_thumbs_smoke.c -Ltarget/release -lbrightkiln -lm */
 #include <stdint.h>

@@ -1,4 +1,4 @@
-//! The app's dock panels besides the toolbox and the documents (0.34 5a3): layers (`layers.rs`), history, colours,
+//! The app's dock panels besides the toolbox and the documents (0.34): layers (`layers.rs`), history, colours,
 //! navigator and info, built into the main dock and kept up to date each frame; and the names scripts and tests
 //! find the app's widgets by ([`App::widget_named`]).
 

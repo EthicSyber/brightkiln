@@ -1,4 +1,4 @@
-//! Shortcuts (0.34 3b1): chords and their text, scopes, conflicts, text inputs keeping their keys, menus showing
+//! Shortcuts (0.34): chords and their text, scopes, conflicts, text inputs keeping their keys, menus showing
 //! them, and the shortcuts text for user settings.
 use brightkiln::actions::Mods;
 use brightkiln::keys::*;

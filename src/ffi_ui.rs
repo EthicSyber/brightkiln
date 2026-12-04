@@ -407,7 +407,7 @@ pub struct BkUiEvent {
     /// 1 if a `BK_UI_EVENT_SORTED` column sorts ascending, else 0; a `BK_UI_EVENT_ROW_MOVED` or
     /// `_ROW_MOVED_TO` row's new index.
     pub ascending: u32,
-    /// A `BK_UI_EVENT_ROW_MOVED_TO` row's new parent (when `has_parent` is 1); 0 for the other kinds (0.34 5a3).
+    /// A `BK_UI_EVENT_ROW_MOVED_TO` row's new parent (when `has_parent` is 1); 0 for the other kinds (0.34).
     pub parent: u64,
     /// 1 when `parent` holds a key, else 0 (the top level, or another kind).
     pub has_parent: u32,

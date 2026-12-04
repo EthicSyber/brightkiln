@@ -1,4 +1,4 @@
-//! Stroke latency through the tool controller (0.34 3c3): for brushes of 10, 100 and 500 pixels on a 4000 x 3000
+//! Stroke latency through the tool controller (0.34): for brushes of 10, 100 and 500 pixels on a 4000 x 3000
 //! document at 8 and 16 bits, the time from a pointer event to the stroke's tiles composited (`event`), and to the
 //! view's chunks ready over them (`ready`: `View::update` and `wait` sharing the history's render cache): mean, median
 //! and 95th percentile over 120 events of a long wavy drag at 100%, 11 logical pixels an event. A 500-pixel brush

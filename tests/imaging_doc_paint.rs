@@ -1,4 +1,4 @@
-//! Painting (0.34 2c1): the stroke rule against a whole-canvas reference of its documented definition, live
+//! Painting (0.34): the stroke rule against a whole-canvas reference of its documented definition, live
 //! strokes against one call, marks, undo and redo, picking, scripts with hashes and hostile values.
 
 #[path = "support/doc_fix.rs"]
@@ -530,7 +530,7 @@ fn live_strokes_give_what_one_call_gives() {
             doc.edit(l, |x| x.locked = false).unwrap();
         }
         if seed % 3 == 2 {
-            // linear light (0.34 4a3)
+            // linear light (0.34)
             doc.assign_profile(Some(&lin_ref::random_profile(&mut icc_ref::Rng(seed)))).unwrap();
             doc.set_linear_light(true);
         }

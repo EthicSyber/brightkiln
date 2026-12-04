@@ -1,4 +1,4 @@
-//! The colour picker and the images the UI owns (0.34 3b2b): layout and the golden images at scales 1, 1.5 and 2 in
+//! The colour picker and the images the UI owns (0.34): layout and the golden images at scales 1, 1.5 and 2 in
 //! the default theme and a custom one, the square, strips and swatches by the pointer and the keys, the fields (RGB,
 //! HSV and hex) round tripping 8- and 16-bit codes exactly, the colour dialog and recent colours, depth changes, the
 //! owned images (ids, owner, pixels, freed with their widget) and hostile values. Regenerate the images with

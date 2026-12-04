@@ -1510,7 +1510,7 @@ fn new_steps_are_their_operations() {
     let _ = f;
 }
 
-/// A pipeline holding a `convert_profile` step is written as version 3 (0.34 4a1); built-in profiles by name, others
+/// A pipeline holding a `convert_profile` step is written as version 3 (0.34); built-in profiles by name, others
 /// as the files they were read from; a file that is not a profile brightkiln applies is an error where it is named.
 #[test]
 fn profile_steps_mark_version_3() {

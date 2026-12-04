@@ -1,4 +1,4 @@
-//! Session scripts through C against Rust (0.34 2a2): a session recorded through `bk_img_doc_*` gives the script
+//! Session scripts through C against Rust (0.34): a session recorded through `bk_img_doc_*` gives the script
 //! text the same session gives in Rust, byte for byte; scripts go in and out as text and files and play back;
 //! errors keep their position, and every call checks its handles.
 

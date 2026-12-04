@@ -719,7 +719,7 @@ pub enum UiEventKind {
         /// The item's key.
         key: u64,
     },
-    /// The user dragged a movable row ([`ViewRow::movable`]) to another place among its siblings (0.34 4b2a): move
+    /// The user dragged a movable row ([`ViewRow::movable`]) to another place among its siblings (0.34): move
     /// it in the source's data so that it is the parent's row `index` (counted with it taken out), then call
     /// [`Ui::view_invalidate`]. The view changes nothing itself.
     RowMoved {
@@ -728,7 +728,7 @@ pub enum UiEventKind {
         /// Its new index among its siblings.
         index: u32,
     },
-    /// The user dragged a movable row into another parent (0.34 5a3), in a tree whose rows may move anywhere
+    /// The user dragged a movable row into another parent (0.34), in a tree whose rows may move anywhere
     /// ([`Ui::set_rows_move_anywhere`]): move it in the source's data so that it is row `index` of `parent`
     /// (`None`: the top level), then call [`Ui::view_invalidate`]. A move among its own siblings still queues
     /// [`UiEventKind::RowMoved`].
@@ -740,9 +740,9 @@ pub enum UiEventKind {
         /// Its index among the new parent's rows.
         index: u32,
     },
-    /// Tab was pressed in a text input that completes ([`Ui::set_tab_completes`]; 0.34 4b2c): complete its text.
+    /// Tab was pressed in a text input that completes ([`Ui::set_tab_completes`]; 0.34): complete its text.
     Complete,
-    /// The user asked to close this tab page, made closable with [`Ui::set_tab_closable`] (0.34 5a2): its close
+    /// The user asked to close this tab page, made closable with [`Ui::set_tab_closable`] (0.34): its close
     /// mark was clicked, or its header middle-clicked. The page stays: remove it, or keep it (after asking, say).
     CloseRequested,
 }

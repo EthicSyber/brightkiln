@@ -55,19 +55,21 @@ docs and a demo.
   WebP writing, smaller animations, and speed work; then TIFF with JPEG, 12-bit, lossless and arithmetic-coded JPEG
   and scan scripts; 5 C (`bk_img_*`) and Python (`brightkiln.imaging`) for all of it, byte for byte; 6 a guide for
   the three languages, a tutorial chapter and the image_lab demo in each.
+- **0.34.0, image editor** (done): 1 layered documents (layers, groups, masks, clipping, adjustment layers,
+  drawing only what changed), the `.bkimage` format, zip archives and OpenRaster, and PSD (layers in and out, its
+  flattened image through `imaging::decode`); 2 the editing core: commands and history on copy-on-write tiles,
+  session scripts, selections, painting (brushes, fills, gradients, shapes), geometry (crop, sizes, turns, layer
+  transforms) and text layers, 0.33's filters inside the selection with threaded previews; 3 the canvas view (zoom,
+  pan, turn, high-DPI, big images) and the UI it needs (menus, shortcuts, dialogs, a colour picker, thumbnail
+  grids), and the tool controller; 4 colour management (ICC matrix/TRC profiles applied, a display transform,
+  linear light) and the image browser (folders, thumbnails, open and save dialogs); 5 the app (a dock of panels,
+  documents in tabs, rulers and guides, every menu), its demo in the three languages, scripted with no window, a
+  guide chapter and a tutorial chapter.
 
 ## Next, in order
 
 Each version is about five pieces, agreed at its start; the order can change as needs show up.
 
-- **0.34.0, image editor**: an image editing app in its own window, built on the UI, over a library usable without
-  a window from Rust, C and Python: 1 layered documents (layers, groups, masks, clipping, adjustment layers,
-  drawing only what changed), their own file format, zip and OpenRaster, and PSD (layers in and out, its flattened
-  image through `imaging::decode`); 2 the editing core: commands and history on copy-on-write tiles, scripted
-  sessions, selections, brushes and shapes, geometry (crop, resize, transform) and text layers, 0.33's filters
-  with previews, threads and cancel; 3 the canvas view (zoom, pan, high-DPI, big images) and the UI it needs
-  (menus, shortcuts, dialogs, a colour picker, thumbnail grids); 4 colour management (ICC matrix/TRC profiles
-  applied) and the image browser; 5 the app, its demo in the three languages, and the release.
 - **0.35.0, Type I**: brightkiln's own text engine: an in-house TrueType/OpenType reader and rasterizer replacing the
   outside one, kerning, line breaking and wrapping, rich text (runs of fonts, sizes, colours and styles), and the same
   pixels on the software and GPU renderers; bk_sans gains accented Latin, Greek, Cyrillic and symbols. Its rich-text

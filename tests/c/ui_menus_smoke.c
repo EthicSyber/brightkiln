@@ -1,4 +1,4 @@
-/* Commands, menus, context menus and shortcuts from C (0.34 3b1): a menu bar opened and chosen from the keyboard and
+/* Commands, menus, context menus and shortcuts from C (0.34): a menu bar opened and chosen from the keyboard and
  * the pointer, a context menu, shortcuts in and out of a text input, shortcuts text, and misuse.
  * Build: cc -Wall -Wextra -Werror -Iinclude tests/c/ui_menus_smoke.c -Ltarget/release -lbrightkiln -lm */
 #include <stdint.h>

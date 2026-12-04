@@ -1,5 +1,5 @@
 """Bucket fills, gradients and shapes from Python (`Document.fill`, `gradient`, `draw_rect`, `draw_ellipse`,
-`draw_polygon`, `draw_line`, 0.34 2c2): their rules on small canvases computed here, the history and scripts."""
+`draw_polygon`, `draw_line`, 0.34): their rules on small canvases computed here, the history and scripts."""
 import pytest
 
 from brightkiln import data, imaging

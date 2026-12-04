@@ -1,5 +1,5 @@
 #![no_main]
-//! The editor app (0.34 5a3, 5b1): fuzzed sequences of what a user does (commands of every menu but the file
+//! The editor app (0.34): fuzzed sequences of what a user does (commands of every menu but the file
 //! dialogs', pointer presses, drags and wheels anywhere in the window, keys, typed text, dialog answers, the
 //! panels' widgets clicked, fields set), or a fuzzed app script run with no window. Nothing panics, every frame
 //! draws, and quitting answers every question.

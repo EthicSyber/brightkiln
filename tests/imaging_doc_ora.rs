@@ -1,4 +1,4 @@
-//! OpenRaster files (`imaging::doc`, 0.34 1b2b): documents OpenRaster holds come back equal; what it cannot hold
+//! OpenRaster files (`imaging::doc`, 0.34): documents OpenRaster holds come back equal; what it cannot hold
 //! is baked into pixels that flatten as the document does; files from other writers are read with warnings, and
 //! hostile ones fail cleanly.
 

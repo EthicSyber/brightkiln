@@ -397,11 +397,11 @@ pub struct Document {
     sel_stamp: u64,
     /// The cache the tools read the merged image through (a history's; not compared, not saved).
     cache: Option<RenderCache>,
-    /// Whether layers composite in the working profile's linear values (0.34 4a3).
+    /// Whether layers composite in the working profile's linear values (0.34).
     linear: bool,
     /// The working profile's curves while `linear` is on (made again whenever the metadata changes).
     lin: Option<std::sync::Arc<crate::imaging::color::lin::Lin>>,
-    /// The guides (0.34 5a1).
+    /// The guides (0.34).
     guides: Vec<Guide>,
 }
 

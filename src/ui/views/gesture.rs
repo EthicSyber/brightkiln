@@ -1,4 +1,4 @@
-//! What a view does besides clicks and keys (0.34 4b2a): type-ahead find, rubber-band selection and rows dragged to
+//! What a view does besides clicks and keys (0.34): type-ahead find, rubber-band selection and rows dragged to
 //! another place among their siblings. A press that may become a drag keeps a [`Gesture`] in the view's state
 //! while `Drag::View` holds the pointer; it starts once the pointer has moved [`DRAG_START`] logical pixels.
 
@@ -35,7 +35,7 @@ enum Kind {
     /// A movable row: its key, parent, index among its siblings and their count, and the gap it would go into
     /// (0 before the first sibling to `count` after the last).
     Move { key: u64, parent: Option<u64>, index: usize, count: usize, gap: Option<usize> },
-    /// A movable row in a tree whose rows move anywhere (0.34 5a3): its key, parent and index, and where it would
+    /// A movable row in a tree whose rows move anywhere (0.34): its key, parent and index, and where it would
     /// go.
     MoveTo { key: u64, parent: Option<u64>, index: usize, to: Option<Target> },
 }

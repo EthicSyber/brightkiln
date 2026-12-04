@@ -146,7 +146,7 @@ pub fn thumbnail(path: impl AsRef<Path>, side: u32, o: &ThumbOptions) -> Result<
 const FOLDER_PICTURES: usize = 4;
 const FOLDER_TRIES: usize = 12;
 
-/// A folder's thumbnail (0.34 4b2c): a folder drawn at the bucket for `side`, holding up to four of its pictures
+/// A folder's thumbnail (0.34): a folder drawn at the bucket for `side`, holding up to four of its pictures
 /// (the first by name that can be made, each shrunk into a quarter of its front) in a 2 x 2 grid; an empty folder
 /// shows the folder alone. Hidden files and documents are left out; at most 12 files are tried.
 ///
@@ -668,7 +668,7 @@ impl Thumbnailer {
     }
 
     /// The answers since the last poll whose keys pass `mine`, leaving the others for another poll: for parts of
-    /// an app sharing one thumbnailer, each asking under keys of its own (0.34 4b2b).
+    /// an app sharing one thumbnailer, each asking under keys of its own (0.34).
     pub fn poll_where(&self, mine: impl Fn(u64) -> bool) -> Vec<(u64, Result<Thumbnail, ImagingError>)> {
         let mut out = Vec::new();
         lock(&self.ready).retain(|r| {

@@ -1,4 +1,4 @@
-//! The C API of commands, menus, context menus and shortcuts (0.34 3b1) against the Rust one: the menu scene built
+//! The C API of commands, menus, context menus and shortcuts (0.34) against the Rust one: the menu scene built
 //! through C draws the same pixels and gives the same events for random input, and every call checks its handle,
 //! ids, pointers and text.
 #[path = "support/ui_menu_scene.rs"]

@@ -1,4 +1,4 @@
-//! Compression and zip archives through C against Rust (0.34 1b2a): whole-buffer DEFLATE and checksums give the
+//! Compression and zip archives through C against Rust (0.34): whole-buffer DEFLATE and checksums give the
 //! Rust bytes, archives written from C are the Rust writer's bytes, every entry field reads back, raw copies keep
 //! entries, errors give their kind and byte, option text errors are placed, and no handle is left behind.
 

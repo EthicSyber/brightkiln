@@ -360,7 +360,7 @@ impl Pipeline {
         Ok(Applied { raster: r, meta: m })
     }
 
-    /// Runs the steps on one image without metadata (0.34 2e's filters): add-noise steps as if the image's
+    /// Runs the steps on one image without metadata (0.34's filters): add-noise steps as if the image's
     /// top-left pixel were at `origin` of a larger image, so a part of an image gets that part's noise. An error
     /// names its step as [`Pipeline::apply`]'s do.
     pub(crate) fn run_at(&self, r: &Raster, origin: (u32, u32), o: &ApplyOptions) -> Result<Raster, ImagingError> {

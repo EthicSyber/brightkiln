@@ -1,4 +1,4 @@
-//! The C API for painting (`bk_img_doc_stroke*`, `bk_img_doc_pick`, 0.34 2c1; `bk_img_doc_fill`,
+//! The C API for painting (`bk_img_doc_stroke*`, `bk_img_doc_pick`, 0.34; `bk_img_doc_fill`,
 //! `bk_img_doc_gradient`, `bk_img_doc_shape`, 2c2): brush, eraser and clone stamp strokes, given whole or live
 //! (begun, added to point by point, ended or cancelled), colour picking, bucket fills, gradients and shapes. Each
 //! change is a step of the document's history when it is on. Settings are given as text

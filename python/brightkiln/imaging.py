@@ -1871,7 +1871,7 @@ def normalize_step(step):
         pics.close()
 
 
-# ------------------------------------------------------------------ projective maps (0.34 2d2)
+# ------------------------------------------------------------------ projective maps (0.34)
 
 _D = ctypes.c_double
 _PD = POINTER(ctypes.c_double)
@@ -2732,7 +2732,7 @@ __all__ += ["Document", "Layer", "LayerMask", "Renderer", "BLEND_MODES", "LayerF
             "TOOLS", "TOOL_CURSORS", "TOOL_EVENT_KINDS", "RULER_UNITS", "RulerMark", "TransformNumbers",
             "CACHE_DEFAULT_BUDGET"]
 
-# Colour management (0.34 4a): in its own file, imported here.
+# Colour management (0.34): in its own file, imported here.
 from ._imaging_color import (Curve, Profile, ProfileHeader, Transform, profile_header, SRGB_PRIMARIES,  # noqa: E402
                              DISPLAY_P3_PRIMARIES)
 

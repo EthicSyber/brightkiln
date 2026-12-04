@@ -1,4 +1,4 @@
-"""Filters and previews from Python (0.34 2e): `Document.filter`, `Document.preview`, `FilterPreview` and
+"""Filters and previews from Python (0.34): `Document.filter`, `Document.preview`, `FilterPreview` and
 `Document.apply_preview`, checked against the steps run on the whole layer by `Pipeline.apply` (with nothing and
 with a hard rectangle selected), the history, scripts, previews' progress, state, cancelling and staleness, and bad
 values."""

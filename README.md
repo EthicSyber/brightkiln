@@ -23,11 +23,14 @@ What is in today:
 - **Images**: rasters in any pixel format with their metadata; PNG and APNG, JPEG, WebP, TIFF, GIF, BMP, QOI and
   PNM read and written; filters, resampling, colour adjustments, compositing, animations, pipelines and batch runs
   over folders.
+- **Image editor**: an app in its own window (a dock of panels, documents in tabs, layers, history, selections,
+  painting, filters with live previews, rulers and guides, colour management, open and save dialogs with
+  thumbnails), over a library of layered documents usable without any window; `.bkimage`, OpenRaster and PSD files;
+  scripted with no window for demos and tests.
 - **Sound**: decoding WAV, AIFF, CAF, FLAC, Ogg Vorbis and MP3, synthesis, a mixer with buses and effects,
   streaming, a soundboard, and output on macOS, Linux and Windows.
 
-An image editor, a text engine, 3D, animation, modeling, video and more come next: see the
-[roadmap](ROADMAP.md).
+A text engine, web documents, 3D, animation, modeling, video and more come next: see the [roadmap](ROADMAP.md).
 
 ## Quick start
 
@@ -49,6 +52,7 @@ python3 python/ecs_demo.py                 # an arena game built on the ECS: sys
 python3 python/editor_demo.py              # tool panels: a docked level editor over an ECS world, with an outliner and inspector
 python3 python/data_demo.py                # a level-data browser: JSON, CSV and XML files, streaming, broken files
 python3 python/audio_demo.py               # sound: effects, streamed music, buses, a hum that follows you, drum pads
+python3 python/image_editor.py             # the image editor app (files to open after it; --script OUT: no window)
 ```
 
 Python loads the library from `target/release`. Most demos take `--poll` (the polling loop instead of the callback
@@ -474,6 +478,40 @@ The same from Rust (`brightkiln::imaging`) and C (`bk_img_*`), with the same byt
 the [imaging guide](docs/imaging.md), the [tutorial](docs/tutorial.md#20-images-and-photos), the
 [Python reference](docs/reference.md#imaging) and the [C API](docs/c-api.md#imaging).
 
+## Image editor
+
+brightkiln's image editor is an app in its own window: a dock of panels you arrange (tools, layers, history,
+colours, navigator, info), documents in tabs with rulers and guides, every menu with its shortcuts, filters and
+adjustments with live previews on a thread of their own, adjustment layers, and open and save dialogs with
+thumbnails. Under it is a library you can use without any window: **layered documents** (pixel, text and
+adjustment layers, groups, masks, clipping, blend modes) with an undo history and session scripts, selections,
+painting, geometry, filters, a canvas view that draws in the background, the tool controller that turns pointer
+events into edits, colour management (ICC profiles applied, linear light) and the image browser. Documents are
+saved as `.bkimage` (everything kept), OpenRaster and PSD, and exported to every image format.
+
+```python
+from brightkiln import editor
+
+# editor.run(settings="editor-settings") opens the window; a script drives the app with no window:
+script = editor.SCRIPT_HEADER + """
+command file.new
+answer 1
+command layer.new
+screenshot "new.png"
+command file.save
+answer file "picture.bkimage"
+quit
+"""
+report = editor.run_script(script, "out", width=960, height=600)
+print(report.lines, report.screenshots, report.quit)   # 7 1 True
+```
+
+The same from Rust (`brightkiln::editor`, `brightkiln::imaging::doc`) and C (`bk_editor_*`, `bk_img_doc_*`). Try
+`python3 python/image_editor.py` (the window) or `python3 python/image_editor.py --script out` (a landscape painted
+by script, with screenshots; also in Rust and C), and `python3 python/editor_lab.py out` (the library, end to end).
+See the [editor guide](docs/editor.md), the [tutorial](docs/tutorial.md#21-an-image-editor), the
+[Python reference](docs/reference.md#imagingdocument) and the [C API](docs/c-api.md#the-image-editor-app).
+
 ## Documentation
 
 - [Roadmap](ROADMAP.md): what comes next, version by version.
@@ -481,13 +519,17 @@ the [imaging guide](docs/imaging.md), the [tutorial](docs/tutorial.md#20-images-
   suite: 1 a first picture, 2 colours, alpha and shapes, 3 images, 4 text, 5 opening a window (and several), 6
   keyboard, mouse and focus, 7 the callback loop, 8 a small game, 9 timers, 10 the GPU, 11 sprites and transforms,
   12 input actions (and gamepads), 13 collision (and physics), 14 camera and tile maps, 15 particles, 16 user
-  interface, 17 entities and systems, 18 data formats, 19 sound and music, 20 images and photos, 21 when
-  something goes wrong.
+  interface, 17 entities and systems, 18 data formats, 19 sound and music, 20 images and photos, 21 an image
+  editor, 22 when something goes wrong.
 - [Reference](docs/reference.md): every function, class and constant of the Python package, in the tutorial's order.
 - [Keys](docs/keys.md): all 194 keys with their constants, codes and names.
 - [C API](docs/c-api.md): using the library from C and other languages, with every function described.
 - [Imaging](docs/imaging.md): rasters, metadata, every image format, operations, pipelines and batch runs, from
   Rust, C and Python side by side, with examples that the tests run.
+- [Image editor](docs/editor.md): layered documents and their files, history and session scripts, selections,
+  painting, geometry, text layers, filters and previews, the canvas view, the tool controller, guides, colour
+  management, the image browser and the app itself (its menus, panels, settings and app scripts), from Rust, C and
+  Python side by side, with examples that the tests run.
 - [Compression](docs/compress.md): DEFLATE in its three wrappers and zip archives read and written (ZIP64, UTF-8
   names, hostile archives refused), from Rust, C and Python side by side, with examples that the tests run.
 - [Audio](docs/audio.md): reading audio files, the `AudioBuffer`, synthesis, analysis, resampling, the mixer and its
@@ -556,6 +598,9 @@ Run everything available locally: `sh scripts/test_all.sh`
 | Imaging from C and Python | every call against the Rust one, byte for byte (files, pixels, metadata, errors with their byte and text place); handles freed, forged and wrong-kind; custom steps on worker threads; cancelling; the image_lab demo in Rust, C and Python writing the same files | `tests/ffi_imaging*.rs`, `tests/c/imaging*_smoke.c`, `python/tests/test_imaging*.py`, `test_image_lab.py`, `tests/image_lab.rs` |
 | Zip archives | our archives read by Python's `zipfile` and tested by Info-ZIP's `unzip -t`; `zipfile`'s (ZIP64 forced, data descriptors, other methods) and Info-ZIP's (`zip -fz`, extended timestamps) read by ours; code page 437 and Unicode path names; hand-made damaged and hostile archives (bad CRCs, overlapping entries, every cut and flipped bit, inflating past the recorded size); limits; raw copies; streaming giving the same bytes; C and Python against Rust byte for byte | `tests/compress_zip.rs`, `tests/ffi_compress.rs`, `tests/c/compress_smoke.c`, `python/tests/test_compress.py` |
 | Imaging guide | every Rust example in `docs/imaging.md` runs as a doctest, and its C and Python ones run in `test_docs.py` | `cargo test`, `python/tests/test_docs.py` |
+| Layered documents | layers, groups, masks, clipping and adjustment layers drawn against a slow model (whole, in part, only what changed); `.bkimage`, OpenRaster and PSD read and written (against psd-tools and pyora), damaged and hostile files; history and session scripts replayed; selections, painting, geometry, text layers and filters inside the selection at both depths; previews on threads with cancel; colour transforms against Little CMS; the same from C and Python, byte for byte | `tests/imaging_doc*.rs`, `tests/ffi_imaging_doc*.rs`, `python/tests/test_imaging_doc*.py` |
+| Editor app | the canvas view and its render caches, the tool controller's gestures, the image browser and its dialogs, the app's menus, panels, dialogs, files and settings driven as a user would; app scripts; the editor_lab and image_editor demos writing the same files in Rust, C and Python | `tests/editor_*.rs`, `tests/image_editor.rs`, `python/tests/test_editor*.py`, `test_image_editor.py` |
+| Editor guide | the guide's Rust, C and Python examples run; its app chapter names every command, widget and script word, its menu tables match the menus, its app scripts run; the tutorial's scripts are the demo's and its pictures what the demo draws | `cargo test`, `tests/editor_guide.rs`, `python/tests/test_docs.py` |
 | Rust API docs | every public item documented (`missing_docs`), the docs built with warnings as errors in every feature set, and their examples run as doctests | `cargo doc`, `cargo test --doc` |
 | Timers | the scheduler against a plain model for any sequence of adds, cancels, clock advances and polls; one-shot and repeating timers, late timers skipping missed ticks, ordering, cancelling, limits, huge delays; the Python side with a manual clock (callbacks, events, exceptions, timers made inside callbacks) and the default timer inside `event.get()` and `run()` loops with real windows; C checks | `src/timers.rs`, `tests/properties.rs`, `python/tests/test_timers.py`, `python/tests/test_timer_loops.py`, `tests/c/abi_smoke.c` |
 | Keyboard, mouse and focus input | the key table (every window-system key mapped once, unique codes and names, classic codes unchanged, Python and docs generated from it); typed text, repeats, modifiers, state, relative motion, wheel, enter/leave, drops and focus loss in unit tests; real synthetic key, mouse, wheel, text and focus input on both the software and GPU windows (every key group, held and released); state is current inside `run()` callbacks; C key table and state queries | `src/keys.rs`, `src/display.rs`, `python/tests/test_keys.py`, `python/tests/test_input.py`, `tests/c/abi_smoke.c`, `tests/c/run_smoke.c` |
@@ -566,7 +611,7 @@ Run everything available locally: `sh scripts/test_all.sh`
 | GPU window | window opens, presents and reopens (smoke test); the captured X screen matches the software renderer at 1:1, 2x, downscaled and odd sizes | `tests/gpu_window.rs`, `python/tests/test_gpu_screen.py` |
 | Screen pixels | real X-screen readback after `flip()` at 1:1, 2x and downscaled window sizes (Linux/Xvfb) | `python/tests/test_screen.py` |
 | Windows and displays | follow sizes and scale math, size limits, window and vsync modes, video-mode sorting (unit); C display and GPU display smoke tests (follow, modes, monitors, several windows, one `run()` for all, cursors, drops, fast mode changes); several windows polled and run, routing, close buttons, GPU context sharing, cursors, real XDND drops, held mode changes, the window demo and its tour (Linux/Xvfb) | `src/window_size.rs`, `src/display.rs`, `src/cursor.rs`, `tests/c/display_smoke.c`, `tests/c/gpu_display_smoke.c`, `python/tests/test_window.py`, `test_run_many.py`, `test_cursor_drop.py`, `test_mode_change.py`, `test_window_demo.py` |
-| Fuzzing (CI, nightly) | libFuzzer on image decode (every format, animations, probing), image round trips (PNG, JPEG, WebP, TIFF, animations), batch documents, imaging option text and C call sequences, audio decode (every format), font load, draw ops, and JSON, XML, CSV and binary data reading | `fuzz/` |
+| Fuzzing (CI, nightly) | libFuzzer on image decode (every format, animations, probing), image round trips (PNG, JPEG, WebP, TIFF, animations), batch documents, imaging option text and C call sequences, audio decode (every format), font load, draw ops, and JSON, XML, CSV and binary data reading; documents (`.bkimage`, OpenRaster, PSD, zip, ICC profiles), session scripts, text layers, strokes, previews, the canvas view, the tools, UI events, the browser and the editor app | `fuzz/` |
 | Miri / ASan / coverage / cargo-deny | see `.github/workflows/ci.yml` | CI |
 
 `cargo run --release --no-default-features --example bench` prints software-renderer timings,
@@ -626,8 +671,12 @@ characters bk_sans lacks, and keeps its own permissive license (`tests/assets/De
   JPEG files get no DAC segment (default arithmetic conditioning) and scan scripts of at most 32 scans. Decoders and
   encoders check a cancel flag only before they start. Smaller animation frames are chosen one frame at a time from a
   quick estimate, keeping every pixel exact. From C and Python a batch's output format, existing-file rule and open
-  options are set through a batch document; paths are UTF-8; the C demo is POSIX only. Colour management stops at
-  tags: ICC profiles are kept and written, not applied.
+  options are set through a batch document; paths are UTF-8; the C demo is POSIX only. Colour management applies
+  ICC matrix/TRC (RGB) and grey TRC profiles; other kinds (lookup tables, CMYK, Lab) are kept, not applied.
+- Image editor: the app's window is drawn by the software renderer (no GPU path yet), and its toolbox is text
+  buttons; text layers use one font (bk_sans) at a size and colour, until 0.35's text engine; folders are watched by
+  reading them again, and the dates are UTC unless the app gives an offset, until 0.36's platform services. Files
+  are not watched for changes while open. See the guide's limits in each chapter.
 - The callback loop never uses timer-based waiting: macOS may not fire timers while a window is held, so it always polls and
   paces frames by sleeping after each one.
 - On macOS, borderless fullscreen is the instant kind on the current desktop (menu bar and dock hidden), not a

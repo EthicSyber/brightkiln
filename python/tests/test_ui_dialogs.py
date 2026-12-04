@@ -1,4 +1,4 @@
-"""brightkiln.ui modal dialogs (0.34 3b2a) through Python: the dialog scene drawn from Python matching the Rust golden
+"""brightkiln.ui modal dialogs (0.34) through Python: the dialog scene drawn from Python matching the Rust golden
 images (scales 1, 1.5, 2; default and custom themes), keyboard and pointer sequences giving the Rust events (focus
 inside and given back, Enter and Escape, the pointer outside taken, stacked and holding dialogs, shortcuts and context
 menus inside), the built-in dialogs, and misuse."""

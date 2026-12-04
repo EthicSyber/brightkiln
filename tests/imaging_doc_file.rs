@@ -1,4 +1,4 @@
-//! A document's files (`imaging::doc`, 0.34 1b1): `.bkimage` files read back equal, whatever the thread count,
+//! A document's files (`imaging::doc`, 0.34): `.bkimage` files read back equal, whatever the thread count,
 //! and hostile ones fail cleanly; image files import as documents; documents export flattened or layer by layer.
 
 #[path = "support/doc_fix.rs"]

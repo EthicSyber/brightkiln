@@ -1,4 +1,4 @@
-//! What views do besides clicks and keys (0.34 4b2a): type-ahead find (lists, trees, grids, a source's own
+//! What views do besides clicks and keys (0.34): type-ahead find (lists, trees, grids, a source's own
 //! `find_prefix`, Space inside a search, printable keys kept from shortcuts), rubber-band selection (from empty
 //! space and from rows past their text, Shift and Ctrl, Escape, a plain click clearing, scrolling while past the
 //! edge), rows dragged among their siblings (lists, trees, grids, Escape), a thumbnail grid's display map, dialogs
@@ -686,7 +686,7 @@ fn golden_gestures() {
     }
 }
 
-/// The fruit tree with every row movable and the top rows holding rows (0.34 5a3).
+/// The fruit tree with every row movable and the top rows holding rows (0.34).
 struct Folders;
 
 impl RowSource for Folders {

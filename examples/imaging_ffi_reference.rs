@@ -755,7 +755,7 @@ fn batches(out: &Path, j: &mut String) {
     );
 }
 
-/// Canvas views (0.34 3a3): `doc_fix` documents saved as `.bkimage` (a selection in some), and what views of them
+/// Canvas views (0.34): `doc_fix` documents saved as `.bkimage` (a selection in some), and what views of them
 /// show at several zooms, pans, scales and settings.
 fn views(out: &Path, j: &mut String) {
     use brightkiln::imaging::doc::{Combine, Grid, Guide, Outline, SelectOp, View, ViewSettings};
@@ -769,7 +769,7 @@ fn views(out: &Path, j: &mut String) {
             doc.select(op, Combine::Replace).unwrap();
         }
         if seed == 1 {
-            // guides belong to the document (0.34 5a1): the file holds them
+            // guides belong to the document (0.34): the file holds them
             doc.set_guides(vec![Guide::Vertical(50.5), Guide::Horizontal(-4.0)]).unwrap();
         }
         let file = format!("view_doc_{seed}.bkimage");

@@ -1,4 +1,4 @@
-//! The open and save dialogs and the browser panel (0.34 4b2b), headless: listing and sorting a folder, moving
+//! The open and save dialogs and the browser panel (0.34), headless: listing and sorting a folder, moving
 //! about (rows, the path bar and its text field, back, forward, up, places, bookmarks dragged and removed), the
 //! list and grid views with thumbnails and the preview pane, filters and hidden files, folder changes, opening one
 //! file or several, saving (names, extensions, formats, a file replaced only once agreed, folders typed, bad names),

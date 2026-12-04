@@ -1,4 +1,4 @@
-//! Guides, rulers, snapping and numbers (0.34 5a1): guides kept in the document and moved with the canvas (each
+//! Guides, rulers, snapping and numbers (0.34): guides kept in the document and moved with the canvas (each
 //! geometry step undone and redone), their files (`.bkimage` version 4, PSD's resource 1032, OpenRaster's warning),
 //! session scripts, the rulers' marks, and the tool controller's snapping, numbers, crop ratio and sampling.
 

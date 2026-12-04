@@ -1,4 +1,4 @@
-//! Filters on a layer inside the selection, and their previews on a thread (0.34 2e). See [`Filter`] and
+//! Filters on a layer inside the selection, and their previews on a thread (0.34). See [`Filter`] and
 //! [`FilterPreview`], and the editor guide's "Filters" and "Previews".
 
 use super::paint::{grow_to, region, sel_codes, Painter, Placed};

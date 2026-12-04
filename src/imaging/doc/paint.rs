@@ -1,4 +1,4 @@
-//! Painting (0.34 2c1): the brush, the eraser and the clone stamp, live strokes and colour picking. See
+//! Painting (0.34): the brush, the eraser and the clone stamp, live strokes and colour picking. See
 //! [`Stroke`] and the editor guide's "Painting".
 
 use super::history::crop;

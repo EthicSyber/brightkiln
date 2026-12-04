@@ -1,4 +1,4 @@
-//! The C API of the image browser (0.34 4b3a) against the Rust one: a folder listed, sorted and refreshed through
+//! The C API of the image browser (0.34) against the Rust one: a folder listed, sorted and refreshed through
 //! `bk_img_folder_*` as `Listing` lists it; file details and thumbnails made now and on worker threads as Rust's
 //! (the second pass hitting the cache); the disk cache's file names; a save dialog driven through `BkUi` that
 //! gives the path and format, confirming a replace; the browser panel's events; bad handles and the wrong `BkUi`.

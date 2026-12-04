@@ -1,4 +1,4 @@
-"""The tool controller from Python (0.34 3c4): `imaging.Tools` driving a `Document`'s history and a `View` (selections,
+"""The tool controller from Python (0.34): `imaging.Tools` driving a `Document`'s history and a `View` (selections,
 the brush with a pen, the eraser end, the eyedropper, the paint bucket, a gradient with an end dragged, text, a free
 transform and a crop, keys, commands, options and presets), its `ToolEvent`s, the view's rotation, flip and overlay,
 hostile values and closed handles. The same session from Rust and C is checked against Rust in

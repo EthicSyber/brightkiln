@@ -1,4 +1,4 @@
-//! The C API for colour management (0.34 4a): ICC profiles (`bk_img_profile_*`: read, built in, built from
+//! The C API for colour management (0.34): ICC profiles (`bk_img_profile_*`: read, built in, built from
 //! primaries and a curve, described, from an image's metadata), transforms between them (`bk_img_transform_*`, on
 //! rasters and on packed pixels), a document's working profile and linear light (`bk_img_doc_profile`,
 //! `bk_img_doc_assign_profile`, `bk_img_doc_convert_profile`, `bk_img_doc_linear_light`,
@@ -457,7 +457,7 @@ fn transform_of(h: *const BkImgTransform) -> Result<Transform, i32> {
     transform(h)
 }
 
-/// A transform handle as a display map (null: none), for the browser's thumbnails (0.34 4b3a).
+/// A transform handle as a display map (null: none), for the browser's thumbnails (0.34).
 pub(crate) fn transform_map(h: *const BkImgTransform) -> Result<Option<Arc<dyn crate::ui::ColorMap>>, i32> {
     if h.is_null() {
         return Ok(None);
@@ -652,7 +652,7 @@ pub unsafe extern "C" fn bk_ui_set_color_picker_display(
 }
 
 /// Shows a thumbnail grid's thumbnails through `transform` (null: as they are): each copy is mapped when it is made,
-/// so a new transform (or none) drops the copies and the items that show are asked for again (0.34 4b2a).
+/// so a new transform (or none) drops the copies and the items that show are asked for again (0.34).
 #[no_mangle]
 pub unsafe extern "C" fn bk_ui_set_thumbnail_display(ui: *mut BkUi, id: u32, transform: *const BkImgTransform) -> i32 {
     let t = if transform.is_null() {

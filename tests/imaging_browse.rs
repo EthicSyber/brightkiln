@@ -1,4 +1,4 @@
-//! The browser's folder model (0.34 4b1a): listing, filters, sorting, keys, watching, file details on threads.
+//! The browser's folder model (0.34): listing, filters, sorting, keys, watching, file details on threads.
 
 use brightkiln::imaging::browse::{
     file_info, info_of_bytes, Change, EntryKind, FileInfo, Filter, InfoOptions, Infos, ListOptions, Listing, Priority,

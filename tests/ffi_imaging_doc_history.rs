@@ -1,4 +1,4 @@
-//! A document's history through C against Rust (0.34 2a1): the same changes made with `bk_img_doc_*` (history on)
+//! A document's history through C against Rust (0.34): the same changes made with `bk_img_doc_*` (history on)
 //! and with `History` give the same steps, bytes and pixels, undo and redo through C give back each state, and the
 //! history calls check their handles and values.
 

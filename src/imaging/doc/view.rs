@@ -450,7 +450,7 @@ pub struct View {
     error: Option<ImagingError>,
     /// The chunks the last update wanted, and their keys.
     wanted: Vec<Task>,
-    /// The monitor's profile the canvas is drawn through (0.34 4a2).
+    /// The monitor's profile the canvas is drawn through (0.34).
     display: Option<Profile>,
     /// The last display transform made: the document's profile's and the display's fingerprints, and it.
     display_made: Option<(u64, u64, Transform)>,
@@ -741,7 +741,7 @@ impl View {
         (f(x.saturating_sub(self.origin.0)), f(y.saturating_sub(self.origin.1)))
     }
 
-    // ------------------------------------------------------------------ rotation and flip (0.34 3c1)
+    // ------------------------------------------------------------------ rotation and flip (0.34)
 
     /// The rotation, in degrees clockwise, from 0 up to 360.
     pub fn rotation(&self) -> f64 {
@@ -826,7 +826,7 @@ impl View {
         Rect64 { x0: x0 - m, y0: y0 - m, x1: x1 + m, y1: y1 + m }
     }
 
-    // ------------------------------------------------------------------ overlays (0.34 3c1)
+    // ------------------------------------------------------------------ overlays (0.34)
 
     /// The shapes drawn over the canvas.
     pub fn overlay(&self) -> &[Overlay] {

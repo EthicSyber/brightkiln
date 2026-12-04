@@ -1,4 +1,4 @@
-//! A document's geometry through C against Rust (0.34 2d1): the same crops, canvas and image sizes, orientations
+//! A document's geometry through C against Rust (0.34): the same crops, canvas and image sizes, orientations
 //! and rotations made with `bk_img_doc_*` and with `History` give the same documents (as `.bkimage` bytes) and
 //! steps, undo goes back to the start, and the calls check their handles and values.
 

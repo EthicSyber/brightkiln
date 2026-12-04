@@ -1,0 +1,17 @@
+# Seed inputs
+
+Starting inputs for fuzz targets whose inputs are slow to find from nothing (each run of `editor_app` builds a whole
+app). Pass a target's folder after its corpus folder, which libFuzzer then grows:
+
+```sh
+cargo fuzz run editor_app fuzz/corpus/editor_app fuzz/seeds/editor_app -- -detect_leaks=0 -max_total_time=1800
+```
+
+- `editor_app`: app scripts (a first byte of 0, then the lines: the demo's and the editor guide's worked script) and
+  user actions (4 bytes each).
+- `session_script`: session scripts as text (a first byte of 0, then a script editor_lab writes) and random sessions
+  (an odd first byte).
+- `ui_events`: event sequences (4 bytes each).
+
+They were made by a short script from `examples/image_editor.txt`, `docs/editor.md` and editor_lab's output, with
+random bytes from a fixed seed; any input is valid, so they never go stale, only less useful.

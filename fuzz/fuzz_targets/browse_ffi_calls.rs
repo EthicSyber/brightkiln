@@ -1,5 +1,5 @@
 #![no_main]
-//! The image browser through the C API (0.34 4b3a). The input's first byte picks how the rest is used:
+//! The image browser through the C API (0.34). The input's first byte picks how the rest is used:
 //! - as option text for `bk_img_folder_open`, `bk_img_thumbnailer_new`, `bk_img_file_dialog_new` and
 //!   `bk_img_browser_new` (refused cleanly exactly when Rust's `from_text` refuses it; empty text is the defaults);
 //! - as a file's bytes: `bk_img_file_info` and `bk_img_thumbnail` agree with Rust's on success and failure;

@@ -1,4 +1,4 @@
-//! The tool controller's painting tools (`imaging::doc::tools`, 0.34 3c3): the brush and the eraser through live
+//! The tool controller's painting tools (`imaging::doc::tools`, 0.34): the brush and the eraser through live
 //! strokes, pen pressure through the curve, the stabiliser and curves against a reference of their rule, the pen's
 //! eraser end, Shift+click lines, interruptions and Escape; the eyedropper, the colours, the paint bucket, the
 //! gradient (held open, its ends dragged), text; keys, commands, options text and presets; scripts played back;

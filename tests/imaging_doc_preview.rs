@@ -1,4 +1,4 @@
-//! Filter previews on a thread (0.34 2e): the same pixels as the step on 1, 2 and many threads, cancelled at
+//! Filter previews on a thread (0.34): the same pixels as the step on 1, 2 and many threads, cancelled at
 //! random points (nothing changed), progress rising to the end, previews of a changed document refused, many
 //! previews started and cancelled in turn, a region's preview applied.
 

@@ -1,4 +1,4 @@
-//! Commands and history (`imaging::doc::History`, 0.34 2a1): random edit sequences on random documents undone all
+//! Commands and history (`imaging::doc::History`, 0.34): random edit sequences on random documents undone all
 //! the way give the original document and redone give the final one, with the canvas tiles that change marked;
 //! steps, merging, cancelling and the limits.
 
@@ -374,7 +374,7 @@ fn pixel_edits_that_change_nothing_make_no_step() {
     assert_eq!(p.steps(), h.steps());
 }
 
-/// `History::state` (0.34 5a2): each change a new number, undo and redo back to the numbers they return to.
+/// `History::state` (0.34): each change a new number, undo and redo back to the numbers they return to.
 #[test]
 fn state_names_the_document_as_it_is() {
     let dot = || Layer::pixels("dot", Raster::new(1, 1, PixelFormat::RGBA8).unwrap());

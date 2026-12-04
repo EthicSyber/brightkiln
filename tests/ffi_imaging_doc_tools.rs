@@ -1,4 +1,4 @@
-//! The tool controller through C against Rust (0.34 3c4): a scripted session of every tool (selections, a move, a
+//! The tool controller through C against Rust (0.34): a scripted session of every tool (selections, a move, a
 //! free transform, a crop, a smoothed pen stroke with pressure, the pen's eraser end, an eyedropper pick, a fill, a
 //! gradient with an end dragged, text, keys, the wheel, interruptions), commands, options and presets given to
 //! `bk_img_tools_*` and to Rust's `Tools` at several scales, zooms, turns and mirrors gives the same documents, view

@@ -1,5 +1,5 @@
 //! The C API for filters and their previews (`bk_img_doc_filter`, `bk_img_doc_preview`, `bk_img_preview_*`,
-//! 0.34 2e): 0.33's steps (a `BkImgPipeline`) applied to a layer's pixels or mask inside the selection, as a step
+//! 0.34): 0.33's steps (a `BkImgPipeline`) applied to a layer's pixels or mask inside the selection, as a step
 //! of the document's history when it is on, and previews computed on a thread of their own, polled for progress,
 //! cancelled, shown and applied.
 #![allow(clippy::missing_safety_doc)]

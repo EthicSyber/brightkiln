@@ -1,4 +1,4 @@
-//! The layers panel (0.34 5a3): the active document's layer tree (top layer first) with visibility, thumbnails and
+//! The layers panel (0.34): the active document's layer tree (top layer first) with visibility, thumbnails and
 //! markers, reordering and moving into groups by dragging, the controls of the target layer (blend mode, opacity,
 //! lock, clipping, pass-through) and buttons for new layers, groups, masks, adjustment layers and deleting. The
 //! tree's cursor row is the tools' target layer; several rows can be selected for grouping and merging.

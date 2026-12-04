@@ -1,4 +1,4 @@
-//! A document's files through C against Rust (0.34 1b1): loading, saving, previews, exporting and layer files
+//! A document's files through C against Rust (0.34): loading, saving, previews, exporting and layer files
 //! give the bytes the Rust calls give; options come as text; errors name their cause; no handle is left behind.
 
 #[path = "support/doc_fix.rs"]
