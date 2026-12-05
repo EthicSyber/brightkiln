@@ -19,6 +19,18 @@
   on damaged files. Rust only for now; nothing uses it yet (text layers move to it in 1b, `Font` in piece 2).
   Fixtures from `scripts/make_font_fixtures.py` (fontTools, test-only) in `tests/assets/fonts/`; a `font_face`
   fuzz target. dev/plan.md: 0.35's agreed pieces.
+- Piece 1b, CFF outlines and text layers on the font reader: `Face::outline` reads `CFF ` outlines: Type 2
+  charstrings, local and global subroutines, CID-keyed fonts (FDArray, FDSelect formats 0, 3 and 4), `seac`
+  (explicit and through `endchar`), the flex operators and Type 1 flex, hints skipped, with limits on operands (513),
+  nesting (10) and work, built as FreeType builds them unhinted (whole font units, font matrices) so that they match
+  swash's exactly (every glyph and every character's glyph of the fixtures, and damaged CFF tables). Tables are now
+  found as FreeType-compatible readers find them (a binary search of a sorted directory), and damaged TrueType
+  glyphs read as they read them (a component cut short ends the glyph, contour ends past its end give no points,
+  components are checked first). Text layers read their fonts with brightkiln's reader instead of swash (outlines,
+  plus a crate-private `font::compat` reading line metrics, characters and advances as swash did until piece 4):
+  every drawing stays byte for byte the same, every file swash loaded still loads, and a test compares both readers
+  on thousands of damaged fonts. Fixtures from `scripts/make_font_fixtures.py`: `dejavu_cff.otf` (DejaVu Sans,
+  2600 glyphs, converted with subroutines and `seac`) and `cid.otf` (every operator); a `font_cff` fuzz target.
 
 ## 0.34.0 (2026-12-04)
 

@@ -613,7 +613,7 @@ impl Rec {
     }
 
     /// The bytes of every font the record keeps.
-    fn fonts<'a>(&'a self, out: &mut Vec<&'a Arc<Vec<u8>>>) {
+    fn fonts<'a>(&'a self, out: &mut Vec<&'a Arc<[u8]>>) {
         match self {
             Rec::Put { layer: l, .. } | Rec::Replace { layer: l, .. } => layer_fonts(l, out),
             Rec::All { layers, .. } => layers.iter().for_each(|l| layer_fonts(l, out)),
@@ -1610,7 +1610,7 @@ impl History {
             }
         }
         for f in self.doc.fonts() {
-            held.insert(Arc::as_ptr(f) as usize, usize::MAX);
+            held.insert(Arc::as_ptr(f).cast::<u8>() as usize, usize::MAX);
         }
         let n = self.undo.len() + self.redo.len();
         let mut bytes = vec![0u64; n];
@@ -1626,7 +1626,7 @@ impl History {
                     r.fonts(&mut fs);
                 }
                 for f in fs {
-                    let p = Arc::as_ptr(f) as usize;
+                    let p = Arc::as_ptr(f).cast::<u8>() as usize;
                     match held.get_mut(&p) {
                         Some(o) if *o == usize::MAX => {}
                         Some(o) => *o = k,
@@ -2397,7 +2397,7 @@ impl Document {
     }
 
     /// The bytes of every font the document's text layers use.
-    fn fonts(&self) -> Vec<&Arc<Vec<u8>>> {
+    fn fonts(&self) -> Vec<&Arc<[u8]>> {
         let mut out = Vec::new();
         self.layers.iter().for_each(|l| layer_fonts(l, &mut out));
         out
@@ -2508,7 +2508,7 @@ impl Document {
 }
 
 /// Every font a layer's text layers use.
-fn layer_fonts<'a>(l: &'a Layer, out: &mut Vec<&'a Arc<Vec<u8>>>) {
+fn layer_fonts<'a>(l: &'a Layer, out: &mut Vec<&'a Arc<[u8]>>) {
     if let Content::Text(t) = &l.content {
         out.push(t.font.shared());
     }

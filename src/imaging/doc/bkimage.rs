@@ -151,7 +151,7 @@ fn layer_rec<'d>(l: &'d Layer, held: &mut Vec<Held<'d>>, blobs: &mut Vec<Vec<u8>
             let font = if t.font.is_builtin() {
                 FontRec { builtin: Some("bk_sans".into()), blob: None, face: 0 }
             } else {
-                let key = Arc::as_ptr(t.font.shared()) as usize;
+                let key = Arc::as_ptr(t.font.shared()).cast::<u8>() as usize;
                 let b = *fonts.entry(key).or_insert_with(|| {
                     blobs.push(t.font.data().to_vec());
                     (blobs.len() - 1) as u32

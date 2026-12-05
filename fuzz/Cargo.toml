@@ -30,6 +30,12 @@ test = false
 doc = false
 
 [[bin]]
+name = "font_cff"
+path = "fuzz_targets/font_cff.rs"
+test = false
+doc = false
+
+[[bin]]
 name = "load_font"
 path = "fuzz_targets/load_font.rs"
 test = false

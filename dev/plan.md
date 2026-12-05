@@ -13,7 +13,7 @@ pieces:
 
 1. **Font reader** (`brightkiln::font`), replacing swash's reading: 1a the container (TTF, OTF, TTC), metrics,
    `name`, `OS/2`, `post`, `cmap` (formats 0, 4, 6, 12, 13, 14) and `glyf` outlines (done); 1b `CFF ` outlines
-   (Type 2 charstrings, subroutines), and text layers switched to the reader; 1c kerning (`kern`, and GPOS pair
+   (Type 2 charstrings, subroutines), and text layers switched to the reader (done); 1c kerning (`kern`, and GPOS pair
    adjustment, lookup type 2 through extension lookups). One chat for 1a to 1c.
 2. **Rasterizing**: UI glyphs on `imaging::path`'s coverage rasterizer, glyph caches and the GPU atlas keyed by
    glyph id, quarter-pixel horizontal positions; swash removed from Cargo.toml (its parity tests become stored
@@ -34,6 +34,13 @@ instance (variations with Type II); fontTools is a test-only reference (`scripts
 small fixtures in `tests/assets/fonts/`; a CFF test font converted from DejaVu Sans comes with 1b). Results that
 change on purpose: UI text with quarter-pixel positions (goldens and tutorial screenshots blessed with
 `BK_BLESS=1` after looking at them); text layers only where a font has kerning.
+
+1b's choices (agreed): text layers keep swash's choice of `cmap` subtable (formats 4 and 12, a symbol one first),
+its line metrics and its advances through the crate-private `font::compat` until piece 4 moves them to the font
+set; outlines come from the reader. `font::compat` and `imaging/doc/text_swash_parity.rs` go when piece 4 (compat)
+and piece 2 (the swash comparisons, kept as stored outputs) are done. Kerning (1c) is offered as `Face::kerning`
+giving a `Kerning` of three values (the first glyph's advance, the second's offset and advance), GPOS's `kern`
+feature taken from the DFLT script, else `latn`, else the first script.
 
 0.36 (consolidation) comes right after: the full documentation and library pass, platform services, and the
 tutorial's "File dialogs", ending with a review by CI tests on GitHub.

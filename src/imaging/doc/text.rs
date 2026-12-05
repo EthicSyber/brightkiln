@@ -7,17 +7,14 @@
 //! those pixels does. The drawing rule and the fonts are in [`TextLayer`]'s documentation.
 
 use super::{Content, Document, Layer, LayerId};
+use crate::font::{self, compat, compat::SwashFace};
 use crate::imaging::path::{rows_of, Path};
 use crate::imaging::resample::Affine;
 use crate::imaging::{Depth, ImagingError, PixelFormat, Raster, Runner};
 use crate::surface::Rect;
 use std::collections::HashMap;
 use std::fmt;
-use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{Arc, Mutex, OnceLock};
-use swash::scale::ScaleContext;
-use swash::zeno::Verb;
-use swash::FontRef;
 
 /// The largest font file read.
 const MAX_FONT_BYTES: usize = 64 << 20;
@@ -77,12 +74,14 @@ struct Cache {
 }
 
 struct Face {
-    data: Arc<Vec<u8>>,
+    data: Arc<[u8]>,
     builtin: bool,
     face: u32,
     hash: u64,
-    offset: u32,
-    key: swash::CacheKey,
+    /// The face as brightkiln's font reader reads it, for outlines (`None` when it cannot: it draws nothing).
+    reader: Option<font::Face>,
+    /// Its line metrics, characters and advances as swash read them (until piece 4).
+    sw: SwashFace,
     upem: f64,
     ascent: f64,
     descent: f64,
@@ -104,17 +103,13 @@ fn fnv(bytes: &[u8], face: u32) -> u64 {
     h
 }
 
-fn tag(t: &[u8; 4]) -> u32 {
-    swash::tag_from_bytes(t)
-}
-
 impl TextFont {
     /// brightkiln's built-in font, bk_sans (the bytes of [`Font::builtin_bytes`](crate::Font::builtin_bytes)).
     pub fn builtin() -> TextFont {
         static BUILTIN: OnceLock<TextFont> = OnceLock::new();
         BUILTIN
             .get_or_init(|| {
-                let data = Arc::new(crate::Font::builtin_bytes().to_vec());
+                let data: Arc<[u8]> = Arc::from(crate::Font::builtin_bytes());
                 TextFont(Arc::new(Face::load(data, 0, true).expect("the built-in font is valid")))
             })
             .clone()
@@ -130,7 +125,7 @@ impl TextFont {
         if data.len() > MAX_FONT_BYTES {
             return Err(ImagingError::limit("a font file is at most 64 MiB"));
         }
-        Ok(TextFont(Arc::new(Face::load(Arc::new(data.to_vec()), face, false)?)))
+        Ok(TextFont(Arc::new(Face::load(Arc::from(data), face, false)?)))
     }
 
     /// Whether this is the built-in font.
@@ -154,7 +149,7 @@ impl TextFont {
     }
 
     /// The shared bytes (for counting them once).
-    pub(crate) fn shared(&self) -> &Arc<Vec<u8>> {
+    pub(crate) fn shared(&self) -> &Arc<[u8]> {
         &self.0.data
     }
 }
@@ -176,78 +171,57 @@ impl fmt::Debug for TextFont {
 }
 
 impl Face {
-    fn load(data: Arc<Vec<u8>>, face: u32, builtin: bool) -> Result<Face, ImagingError> {
+    fn load(data: Arc<[u8]>, face: u32, builtin: bool) -> Result<Face, ImagingError> {
         let bad = |why: &str| ImagingError::invalid(format!("not a usable font: {why}"));
-        let probe = catch_unwind(AssertUnwindSafe(|| -> Result<_, String> {
-            let font = FontRef::from_index(&data, face as usize).ok_or_else(|| {
-                if face == 0 {
-                    "not a TrueType or OpenType file".to_string()
-                } else {
-                    format!("the file has no face {face}")
-                }
-            })?;
-            // swash subtracts one from `hhea`'s metric count when it looks up an advance (see `Font::check`)
-            let hhea = font.table(tag(b"hhea")).unwrap_or(&[]);
-            let long = hhea.get(34..36).map_or(0, |b| u16::from_be_bytes([b[0], b[1]]));
-            if long == 0 || font.table(tag(b"hmtx")).is_none() {
-                return Err("it has no horizontal metrics".to_string());
-            }
-            if font.table(tag(b"glyf")).is_none()
-                && font.table(tag(b"CFF ")).is_none()
-                && font.table(tag(b"CFF2")).is_none()
-            {
-                return Err("it has no outlines".to_string());
-            }
-            let m = font.metrics(&[]);
-            Ok((font.offset, font.key, m.units_per_em, m.ascent, m.descent, m.leading))
-        }));
-        let (offset, key, upem, ascent, descent, gap) = match probe {
-            Ok(Ok(v)) => v,
-            Ok(Err(e)) => return Err(bad(&e)),
-            Err(_) => return Err(bad("the file is damaged")),
+        // Which files load, and their metrics, characters and advances, are as swash read them until piece 4.
+        let Some(sw) = SwashFace::read(&data, face) else {
+            return Err(bad(&if face == 0 {
+                "not a TrueType or OpenType file".to_string()
+            } else {
+                format!("the file has no face {face}")
+            }));
         };
-        if !(16..=16384).contains(&upem) {
+        let dir = compat::directory(&data, face).unwrap_or(0);
+        let table = |t: &[u8; 4]| compat::table_data(&data, dir, t);
+        let long = table(b"hhea").and_then(|h| h.get(34..36)).map_or(0, |b| u16::from_be_bytes([b[0], b[1]]));
+        if long == 0 || table(b"hmtx").is_none() {
+            return Err(bad("it has no horizontal metrics"));
+        }
+        if table(b"glyf").is_none() && table(b"CFF ").is_none() && table(b"CFF2").is_none() {
+            return Err(bad("it has no outlines"));
+        }
+        if !(16..=16384).contains(&sw.units_per_em) {
             return Err(bad("its size of the em is not 16 to 16384 units"));
         }
-        let finite = [ascent, descent, gap].iter().all(|v| v.is_finite());
-        if !finite {
-            return Err(bad("its line metrics are not numbers"));
-        }
         let hash = fnv(&data, face);
+        let reader =
+            compat::outlines_found(&data, face).then(|| font::Face::for_text_layers(data.clone(), face)).flatten();
         Ok(Face {
-            data,
             builtin,
             face,
             hash,
-            offset,
-            key,
-            upem: upem as f64,
-            ascent: ascent as f64,
-            descent: descent as f64,
-            gap: gap as f64,
+            reader,
+            upem: sw.units_per_em as f64,
+            ascent: sw.ascent as f64,
+            descent: sw.descent as f64,
+            gap: sw.line_gap as f64,
+            sw,
+            data,
             cache: Mutex::new(Cache::default()),
         })
-    }
-
-    fn font(&self) -> FontRef<'_> {
-        FontRef { data: &self.data, offset: self.offset, key: self.key }
     }
 
     fn cache(&self) -> std::sync::MutexGuard<'_, Cache> {
         self.cache.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// A character's glyph and advance (font units); glyph 0 and no advance when swash fails on it.
+    /// A character's glyph and advance (font units).
     fn char_glyph(&self, ch: char) -> (u16, f64) {
         if let Some(v) = self.cache().chars.get(&ch) {
             return *v;
         }
-        let font = self.font();
-        let v = catch_unwind(AssertUnwindSafe(|| {
-            let g = font.charmap().map(ch);
-            (g, font.glyph_metrics(&[]).advance_width(g))
-        }))
-        .map_or((0, 0.0), |(g, a)| (g, if a.is_finite() && a.abs() <= 1e6 { a as f64 } else { 0.0 }));
+        let g = self.sw.glyph(&self.data, ch);
+        let v = (g, self.sw.advance(&self.data, g) as f64);
         let mut c = self.cache();
         if c.chars.len() >= MAX_CACHE {
             c.chars.clear();
@@ -256,21 +230,17 @@ impl Face {
         v
     }
 
-    /// A glyph's outline (empty when it has none, or swash fails on it, or it is too large or not finite).
+    /// A glyph's outline (empty when it has none, or the reader fails on it, or it is too large).
     fn outline(&self, g: u16) -> Arc<Vec<Seg>> {
         if let Some(v) = self.cache().glyphs.get(&g) {
             return v.clone();
         }
-        let font = self.font();
-        let segs = catch_unwind(AssertUnwindSafe(|| {
-            let mut ctx = ScaleContext::new();
-            let mut scaler = ctx.builder(font).size(0.0).hint(false).build();
-            let o = scaler.scale_outline(g)?;
-            segments(o.verbs(), o.points())
-        }))
-        .ok()
-        .flatten()
-        .unwrap_or_default();
+        let segs = self
+            .reader
+            .as_ref()
+            .and_then(|r| r.outline_for_text_layers(font::GlyphId(g)).ok())
+            .and_then(|o| segments(o.segments()))
+            .unwrap_or_default();
         let v = Arc::new(segs);
         let mut c = self.cache();
         if c.glyphs.len() >= MAX_CACHE {
@@ -281,23 +251,33 @@ impl Face {
     }
 }
 
-/// An outline's verbs and points as segments; `None` when they do not match, are too many or are not finite.
-fn segments(verbs: &[Verb], points: &[swash::zeno::Point]) -> Option<Vec<Seg>> {
-    if points.len() > MAX_GLYPH_POINTS || points.iter().any(|p| !(p.x.is_finite() && p.y.is_finite())) {
+/// An outline's segments in 64-bit floats; `None` when they have too many points.
+fn segments(o: &[font::Segment]) -> Option<Vec<Seg>> {
+    use font::Segment as S;
+    let points: usize = o
+        .iter()
+        .map(|s| match s {
+            S::Move(_) | S::Line(_) => 1,
+            S::Quad(..) => 2,
+            S::Cubic(..) => 3,
+            S::Close => 0,
+        })
+        .sum();
+    if points > MAX_GLYPH_POINTS {
         return None;
     }
-    let mut it = points.iter().map(|p| [p.x as f64, p.y as f64]);
-    let mut out = Vec::with_capacity(verbs.len());
-    for v in verbs {
-        out.push(match v {
-            Verb::MoveTo => Seg::Move(it.next()?),
-            Verb::LineTo => Seg::Line(it.next()?),
-            Verb::QuadTo => Seg::Quad(it.next()?, it.next()?),
-            Verb::CurveTo => Seg::Cubic(it.next()?, it.next()?, it.next()?),
-            Verb::Close => Seg::Close,
-        });
-    }
-    it.next().is_none().then_some(out)
+    let p = |q: &[f32; 2]| [q[0] as f64, q[1] as f64];
+    Some(
+        o.iter()
+            .map(|s| match s {
+                S::Move(a) => Seg::Move(p(a)),
+                S::Line(a) => Seg::Line(p(a)),
+                S::Quad(a, b) => Seg::Quad(p(a), p(b)),
+                S::Cubic(a, b, c) => Seg::Cubic(p(a), p(b), p(c)),
+                S::Close => Seg::Close,
+            })
+            .collect(),
+    )
 }
 
 /// A text layer's settings, and (in a document) the pixels they draw.
@@ -310,8 +290,8 @@ fn segments(verbs: &[Verb], points: &[swash::zeno::Point]) -> Option<Vec<Seg>> {
 ///
 /// # The drawing rule
 ///
-/// With `s = size / units_per_em` and the font's ascent `A`, descent `D` and line gap `G` (font units, as swash
-/// reads them: `hhea`, or `OS/2`'s typographic values when the font asks for them), the line height is
+/// With `s = size / units_per_em` and the font's ascent `A`, descent `D` and line gap `G` (font units: `hhea`'s,
+/// or `OS/2`'s typographic values when the font asks for them), the line height is
 /// `L = (A + D + G) · s · line_spacing` and line `i` (lines break at `\n` only) has its baseline at
 /// `y_i = A · s + i · L` in text space (y down). Each character takes the glyph the font's character map gives
 /// (glyph 0 when it has none) and its advance from `hmtx` (no kerning or shaping). A line's width `W` is the sum
@@ -333,8 +313,8 @@ fn segments(verbs: &[Verb], points: &[swash::zeno::Point]) -> Option<Vec<Seg>> {
 ///
 /// [`TextFont::builtin`] is brightkiln's own font, bk_sans (printable ASCII, the arrows ← ↑ → ↓ and −; licensed as
 /// brightkiln is); [`TextFont::from_bytes`] reads a TrueType or OpenType file (one face of a collection). A font's
-/// bytes are shared by every layer and step using it. Fonts are read by swash, whose failures on a damaged font
-/// are contained: a glyph it cannot read draws nothing.
+/// bytes are shared by every layer and step using it. Fonts are read by brightkiln's own font reader
+/// ([`font`](crate::font)): a glyph it cannot read (in a damaged font) draws nothing.
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct TextLayer {
@@ -764,3 +744,7 @@ impl Document {
         self.edit(id, |l| l.content = Content::Pixels { raster, x, y })
     }
 }
+
+#[cfg(test)]
+#[path = "text_swash_parity.rs"]
+mod swash_parity;

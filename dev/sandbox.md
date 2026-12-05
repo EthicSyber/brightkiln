@@ -1300,3 +1300,34 @@ GitHub). None of this applies on the maintainer's Mac.
 - `cargo fuzz build -O font_face` was killed for lack of memory here (7 GB, 2 cores; with `-s none` and one job
   too): cargo-fuzz now installs (`cargo install cargo-fuzz --locked`), but the instrumented library is too big to
   build. The font fuzz runs were done on the Mac instead.
+
+## CFF outlines and text layers (0.35, 1b)
+
+- skrifa 0.44 reads CFF through read-fonts 0.41 (`~/.cargo/registry/src/*/read-fonts-0.41.0/src/ps/`: `cs.rs` the
+  evaluator, `cff/stack.rs`, `cff/dict.rs`, `num.rs`, `transform.rs`; `skrifa-0.44.0/src/outline/cff/mod.rs` the
+  subfonts and font matrices). What decides exact equality: the operand stack keeps its 513 slots (reads past the
+  top give what an earlier operator left; a pop from an empty stack reads slot 0); integers and 16.16 values stay
+  apart (`callsubr` with a fraction fails); unknown operators clear the stack; unscaled points go through
+  `x · 1/64`, `>> 10`, the matrix, `<< 16`, so they are whole units; the font matrix is read with FreeType's
+  dynamic scaling of real numbers and, when its em is not `head`'s, forces a scale even for unscaled outlines;
+  degenerate moves and lines are filtered after that transform. DICT errors abort the Top, Font and Private DICTs
+  but not the charset walk `seac` makes. The reader's tests compare all of this on damaged tables too
+  (`damaged_cff_matches_swash`; 40 000 rounds in release passed once).
+- fontTools cannot compile `seac` (12 6) again after decompiling it: `make_font_fixtures.py` writes charstrings as
+  bytes it encodes itself, and sets `recalcBBoxes = False` (recomputing bounds decompiles every charstring). Its
+  own small subroutinizer keeps the DejaVu conversion free of new packages (`cffsubr` would be one). Running the
+  script rewrites the older fixtures too (their `head` dates change): restore them with
+  `git checkout tests/assets/fonts` unless they are meant to change.
+- Text layers now read fonts with `font::Face` (outlines) and `font::compat` (swash's acceptance, line metrics,
+  `cmap` choice and advances). `imaging/doc/text_swash_parity.rs` compares both on 8 fonts and their damaged copies
+  (`BK_FONT_ROUNDS`, default 150; 2000 took 18 s in a debug build): no file swash loaded is refused, metrics and
+  characters match, and outlines match but for components placed by point numbers past the points loaded so far
+  (skrifa reads whatever its buffer holds there; the reader fails): 7 in 432 000. Compare in debug builds only:
+  swash's release build wraps where its debug build panics (advances of a face without `maxp`, say), and 0.34's
+  text layers caught those panics. Getting there needed skrifa's table lookup (binary search of a sorted
+  directory, offset 0 is no table), its `loca` rules (a length that is not whole entries: no TrueType outlines;
+  glyphs bounded by `loca`, not `maxp`), no side bearings when `hmtx` is cut short, components walked by id first,
+  and a TTC face reached only through the faces before it (swash's `Fonts` iterator stops at the first bad one).
+- A scratch crate outside the repo with `skrifa = "=0.44.0"` and `swash = "=0.2.10"` (offline, from the registry)
+  shows what each says on one damaged file; dump the files from the parity test to look at them.
+- `cargo fuzz build -O font_cff` is not tried here (font_face was too big for this sandbox).

@@ -319,6 +319,27 @@ fn text_draws_by_its_rule() {
     assert!(loose < 50, "{loose} pixels a code away");
 }
 
+/// Fonts with CFF outlines (0.35, 1b): DejaVu Sans converted, and a CID-keyed one with two font matrices.
+#[test]
+fn cff_text_draws_by_its_rule() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/assets/fonts/");
+    let mut loose = 0;
+    for (fi, (file, text)) in
+        [("dejavu_cff.otf", "Kiln: Ägé ∑ж\nWAVE fi"), ("cid.otf", "ABCDEFGH\nIJKLP")].into_iter().enumerate()
+    {
+        let font = TextFont::from_bytes(&std::fs::read(format!("{dir}{file}")).unwrap(), 0).unwrap();
+        for (pi, p) in placements().into_iter().enumerate().take(4) {
+            let mut t = TextLayer::new(text);
+            t.font = font.clone();
+            t.size = [19.0, 9.5][fi];
+            t.placement = p;
+            t.antialias = pi != 2;
+            loose += check_rule(&t, Depth::U8);
+        }
+    }
+    assert!(loose < 30, "{loose} pixels a code away");
+}
+
 #[test]
 fn text_layouts_follow_the_rule() {
     let mut t = TextLayer::new("ab\ncde");

@@ -225,3 +225,89 @@ fn limits_and_damage() {
         }
     }
 }
+
+#[test]
+fn cff_outlines_match_swash() {
+    // DejaVu Sans converted: subroutines (global ones biased by 1131), `seac`, fractional points.
+    let dejavu = fixture("dejavu_cff.otf");
+    assert_eq!(face(&dejavu).outline_format(), OutlineFormat::Cff);
+    matches_swash(&dejavu, 0, true);
+    // CID-keyed, two Font DICTs (one with its own matrix), every operator.
+    matches_swash(&fixture("cid.otf"), 0, true);
+}
+
+#[test]
+fn cff_operators_and_limits() {
+    let f = face(&fixture("cid.otf"));
+    let o = |c: char| f.outline(f.glyph(c).unwrap());
+    let names = ["hints", "flexes", "curves", "moves", "typeone_flex", "divide", "unknown", "stale", "nested"];
+    for (i, n) in names.iter().enumerate() {
+        let r = o((b'A' + i as u8) as char);
+        assert!(r.as_ref().is_ok_and(|o| !o.is_empty()), "{n}: {r:?}");
+    }
+    // Subroutines 11 deep, and 514 operands: past the limits.
+    assert_eq!(o('J').unwrap_err().kind(), FontErrorKind::Limit);
+    assert_eq!(o('N').unwrap_err().kind(), FontErrorKind::Limit);
+    // `endchar` in a subroutine; no `endchar` at all; nothing drawn.
+    assert!(!o('K').unwrap().is_empty());
+    assert!(!o('L').unwrap().is_empty());
+    assert!(o('M').unwrap().is_empty() && o('O').unwrap().is_empty());
+    // A box after hints and masks, from the first Font DICT (its width, 600, is read and not drawn).
+    use Segment::*;
+    assert_eq!(o('A').unwrap().segments()[..3], [Move([20.0, 20.0]), Line([300.0, 20.0]), Line([300.0, 400.0])]);
+}
+
+/// Bytes changed at random inside a font's `CFF ` table: our outlines still match swash's (where swash does not
+/// panic), errors included.
+#[test]
+fn damaged_cff_matches_swash() {
+    for (data, glyphs) in [(fixture("cid.otf"), 17u16), (fixture("dejavu_cff.otf"), 40)] {
+        let f = face(&data);
+        let cff = f.table(b"CFF ").unwrap();
+        let start = cff.as_ptr() as usize - f.data().as_ptr() as usize;
+        // The header, INDEXes and DICTs, and the first charstrings and subroutines.
+        let span = cff.len().min(6000);
+        let mut seed = 0x2545_F491_4F6C_DD1Du64;
+        let mut compared = 0;
+        for _ in 0..1500 {
+            let mut d = data.clone();
+            for _ in 0..3 {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                d[start + (seed >> 8) as usize % span] = (seed >> 40) as u8;
+            }
+            let Ok(ours) = Face::new(d.clone(), 0) else { continue };
+            for g in 0..glyphs {
+                let theirs = std::panic::catch_unwind(|| swash_outline(&d, 0, g));
+                let Ok(theirs) = theirs else { continue };
+                let o = ours.outline(GlyphId(g)).ok().map(|o| o.segments().to_vec());
+                assert_eq!(o, theirs, "glyph {g}");
+                compared += 1;
+            }
+        }
+        assert!(compared > 1000);
+    }
+}
+
+#[test]
+fn cff_damage_never_panics() {
+    for data in [fixture("cid.otf"), fixture("dejavu_cff.otf")[..60_000].to_vec()] {
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        for _ in 0..1500 {
+            let mut d = data.clone();
+            for _ in 0..6 {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                let i = (seed >> 8) as usize % d.len();
+                d[i] = (seed >> 40) as u8;
+            }
+            if let Ok(f) = Face::new(d, 0) {
+                for g in 0..f.glyph_count().min(64) {
+                    let _ = f.outline(GlyphId(g));
+                }
+            }
+        }
+    }
+}

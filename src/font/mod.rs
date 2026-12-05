@@ -23,7 +23,10 @@
 //! - **Files**: TrueType (`00 01 00 00` or `true`), OpenType with CFF outlines (`OTTO`) and collections (`ttcf`).
 //!   WOFF and WOFF2 files are refused as unsupported (they come with Type II).
 //! - **Tables**: `head`, `hhea`, `maxp` and `hmtx` are required; `cmap`, `name`, `OS/2` and `post` are read when
-//!   present; `glyf` and `loca` give TrueType outlines (`CFF ` outlines come with the next piece).
+//!   present; `glyf` and `loca` give TrueType outlines, `CFF ` gives CFF ones (`CFF2` is not read yet). A table is
+//!   found as FreeType-compatible readers find it: by a binary search of the directory when its tags are in strictly
+//!   increasing order, else the first record with the tag; a record at offset 0 or reaching past the end of the
+//!   file is no table.
 //! - **Characters** (`cmap`): formats 0, 4, 6, 12 and 13, and format 14 for variation sequences. The subtable used
 //!   is the first, in the file's order, of: a full-repertoire Unicode one (platform 3 encoding 10, or platform 0
 //!   encoding 4 or 6); a BMP Unicode one (platform 3 encoding 1, or platform 0 encodings 0 to 3); a Windows symbol
@@ -40,12 +43,27 @@
 //!   contour starts at its first on-curve point when that is its first point; else at its last point, when that
 //!   one is on the curve (which is then not repeated); else at the midpoint of the last and first points; two
 //!   off-curve points in a row have an on-curve point at their midpoint; every contour ends with
-//!   [`Segment::Close`], after a curve back to its start when its last point is off the curve.
+//!   [`Segment::Close`], after a curve back to its start when its last point is off the curve. Before loading, a
+//!   glyph's components are walked by their flags and glyph ids alone, and fail when one names a glyph that cannot
+//!   be read; a component cut short ends the glyph there, and contour ends past a glyph's end give it no points.
+//! - **Outlines** (`CFF `): Type 2 charstrings with local and global subroutines, CID-keyed fonts (each glyph's
+//!   Font DICT from `FDSelect` formats 0, 3 and 4, with its own Private DICT and subroutines), `seac` accents
+//!   (explicit, or `endchar` with four operands; base and accent found through StandardEncoding and the charset),
+//!   the flex operators, Type 1 flex through `callothersubr`, and `div`; hints are skipped (only counted, for the
+//!   length of hint masks), unknown operators clear the stack, and a charstring without `endchar` ends as if it had
+//!   one. Points are in whole font units, as FreeType's unhinted CFF loading gives them: each coordinate's 16.16
+//!   value times 1/64, its last 10 bits dropped, then the font matrix (the Top DICT's, concatenated with the Font
+//!   DICT's, normalized) and, when that matrix's em is not `head`'s, the scale between them. Contours that draw
+//!   nothing and lines of no length are left out, as FreeType leaves them. Limits: 513 operands, subroutines (and
+//!   `seac` components) nested 10 deep, one `seac` level, 1 048 576 operators and operands and 262 144 segments a
+//!   glyph.
 //!
 //! Nothing here panics on any input: a damaged file gives a [`FontError`] when the face is read, or when a glyph
 //! is.
 
+mod cff;
 mod cmap;
+pub(crate) mod compat;
 mod glyf;
 mod read;
 #[cfg(test)]
@@ -283,6 +301,8 @@ struct Inner {
     line: LineMetrics,
     info: FaceInfo,
     cmap: cmap::Cmap,
+    /// The `CFF ` table read for outlines (`None` without one); its errors come with each outline.
+    cff: Option<Result<cff::Cff, FontError>>,
 }
 
 /// One face of a TrueType or OpenType file (see the [module](self) documentation). Cloning shares the bytes.
@@ -325,6 +345,38 @@ fn directories(data: &[u8]) -> Result<Vec<usize>, FontError> {
     }
 }
 
+/// Finds a table's record as FreeType-compatible readers do: by binary search when the directory's tags are in
+/// strictly increasing order, else the first record with the tag; a record at offset 0, or reaching past the end of
+/// the file, is no table.
+fn find_table(data: &[u8], records: Bytes<'_>, tag: &[u8; 4]) -> Option<(usize, usize)> {
+    let n = records.len() / 16;
+    let tag_at = |i: usize| records.0[i * 16..i * 16 + 4].try_into().unwrap_or([0u8; 4]);
+    let sorted = (1..n).all(|i| tag_at(i - 1) < tag_at(i)) && (n == 0 || tag_at(0) > [0u8; 4]);
+    let i = if sorted {
+        // Tags strictly increasing: the one match, if any.
+        let (mut lo, mut hi) = (0, n);
+        loop {
+            if lo >= hi {
+                return None;
+            }
+            let mid = (lo + hi) / 2;
+            match tag_at(mid).cmp(tag) {
+                std::cmp::Ordering::Less => lo = mid + 1,
+                std::cmp::Ordering::Greater => hi = mid,
+                std::cmp::Ordering::Equal => break mid,
+            }
+        }
+    } else {
+        (0..n).find(|&i| tag_at(i) == *tag)?
+    };
+    let (start, len) = (records.u32(i * 16 + 8)? as usize, records.u32(i * 16 + 12)? as usize);
+    if start == 0 {
+        return None;
+    }
+    let end = start.checked_add(len)?;
+    (end <= data.len()).then_some((start, len))
+}
+
 /// How many faces a font file holds: 1 for a `.ttf` or `.otf` file, the count listed for a collection.
 ///
 /// ```
@@ -343,30 +395,26 @@ impl Face {
     /// `maxp`, `hmtx`) is missing or cut short, the face has no glyphs or no horizontal metrics, its `glyf` has no
     /// `loca`, or its `loca` format is not 0 or 1.
     pub fn new(data: impl Into<Arc<[u8]>>, index: u32) -> Result<Face, FontError> {
-        let data: Arc<[u8]> = data.into();
+        Face::open(data.into(), index, false)
+    }
+
+    fn open(data: Arc<[u8]>, index: u32, for_text: bool) -> Result<Face, FontError> {
         let dirs = directories(&data)?;
         let directory = *dirs.get(index as usize).ok_or_else(|| {
             FontError::new(FontErrorKind::NoSuchFace, format!("the file has no face {index} ({} faces)", dirs.len()))
         })?;
-        let inner = Self::read(&data, directory)?;
+        let inner = Self::read(&data, directory, for_text)?;
         Ok(Face(Arc::new(Inner { data, index, directory, ..inner })))
     }
 
-    fn read(data: &Arc<[u8]>, directory: usize) -> Result<Inner, FontError> {
+    /// Reads the face; `for_text` (text layers) asks only what swash's outlines asked: `maxp` may be missing, `hmtx`
+    /// cut short, the face without glyphs, and a `loca` format other than 1 is the short one.
+    fn read(data: &Arc<[u8]>, directory: usize, for_text: bool) -> Result<Inner, FontError> {
         let b = Bytes(data);
         let cut = || FontError::damaged("the table directory is cut short");
         let count = b.u16(directory.checked_add(4).ok_or_else(cut)?).ok_or_else(cut)? as usize;
-        let mut found: Vec<([u8; 4], Span)> = Vec::with_capacity(count);
-        for i in 0..count {
-            let r = b.slice(directory + 12 + i * 16, 16).ok_or_else(cut)?;
-            let tag = [r.0[0], r.0[1], r.0[2], r.0[3]];
-            let (start, len) = (r.u32(8).unwrap_or(0) as usize, r.u32(12).unwrap_or(0) as usize);
-            // A table outside the file is left out (a required one then fails below).
-            if b.slice(start, len).is_some() && !found.iter().any(|(t, _)| *t == tag) {
-                found.push((tag, Span { start, len }));
-            }
-        }
-        let get = |t: &[u8; 4]| found.iter().find(|(f, _)| f == t).map(|(_, s)| *s);
+        let records = b.slice(directory + 12, count * 16).ok_or_else(cut)?;
+        let get = |t: &[u8; 4]| find_table(data, records, t).map(|(start, len)| Span { start, len });
         let need = |t: &[u8; 4], min: usize| -> Result<Span, FontError> {
             let name = String::from_utf8_lossy(t).trim_end().to_string();
             let s = get(t).ok_or_else(|| FontError::damaged(&format!("it has no `{name}` table")))?;
@@ -378,7 +426,7 @@ impl Face {
         let tables = Tables {
             head: need(b"head", 54)?,
             hhea: need(b"hhea", 36)?,
-            maxp: need(b"maxp", 6)?,
+            maxp: if for_text { get(b"maxp").unwrap_or_default() } else { need(b"maxp", 6)? },
             hmtx: need(b"hmtx", 0)?,
             cmap: get(b"cmap"),
             name: get(b"name"),
@@ -392,22 +440,34 @@ impl Face {
         let t = |s: Span| Bytes(&data[s.start..s.start + s.len]);
         let (head, hhea, maxp) = (t(tables.head), t(tables.hhea), t(tables.maxp));
         let upem = head.u16(18).unwrap_or(0);
-        let glyphs = maxp.u16(4).unwrap_or(0);
+        let mut glyphs = maxp.u16(4).unwrap_or(0);
         let long_metrics = hhea.u16(34).unwrap_or(0);
-        if glyphs == 0 {
+        if glyphs == 0 && !for_text {
             return Err(FontError::damaged("it has no glyphs"));
         }
-        if long_metrics == 0 || tables.hmtx.len < long_metrics as usize * 4 {
+        if (long_metrics == 0 || tables.hmtx.len < long_metrics as usize * 4) && !for_text {
             return Err(FontError::damaged("it has no horizontal metrics, or they are cut short"));
         }
         let long_loca = match head.i16(50).unwrap_or(-1) {
             0 => false,
             1 => true,
-            _ if tables.glyf.is_none() => false,
+            _ if tables.glyf.is_none() || for_text => false,
             _ => return Err(FontError::damaged("its `loca` format is not 0 or 1")),
         };
-        if tables.glyf.is_some() && tables.loca.is_none() {
+        if tables.glyf.is_some() && tables.loca.is_none() && !for_text {
             return Err(FontError::damaged("it has `glyf` outlines but no `loca` table"));
+        }
+        let mut tables = tables;
+        if for_text {
+            // Glyphs are bounded by `loca` (or the CFF CharStrings), as they were for swash; a `loca` whose length
+            // is not a whole number of entries (or none) gives no TrueType outlines.
+            let size = if long_loca { 4 } else { 2 };
+            match tables.loca {
+                Some(l) if l.len.is_multiple_of(size) => {
+                    glyphs = (l.len / size).saturating_sub(1).min(u16::MAX as usize) as u16;
+                }
+                _ => tables.glyf = None,
+            }
         }
         let os2 = tables.os2.map(t);
         let post = tables.post.map(t);
@@ -448,6 +508,7 @@ impl Face {
             bounds: [36, 38, 40, 42].map(|o| head.i16(o).unwrap_or(0) as i32),
         };
         let cmap = cmap::Cmap::find(data, tables.cmap);
+        let cff = tables.cff.map(|s| cff::Cff::read(&data[s.start..s.start + s.len]));
         Ok(Inner {
             data: data.clone(),
             index: 0,
@@ -460,6 +521,7 @@ impl Face {
             line,
             info,
             cmap,
+            cff,
         })
     }
 
@@ -482,17 +544,13 @@ impl Face {
         self.0.index
     }
 
-    /// The bytes of a table (`b"GPOS"`, say), if the face has it.
+    /// The bytes of a table (`b"GPOS"`, say), if the face has it (see the module's "Tables" for which record a
+    /// damaged directory gives).
     pub fn table(&self, tag: &[u8; 4]) -> Option<&[u8]> {
         let b = Bytes(&self.0.data);
         let count = b.u16(self.0.directory + 4)? as usize;
-        (0..count).find_map(|i| {
-            let r = b.slice(self.0.directory + 12 + i * 16, 16)?;
-            if r.0[..4] != tag[..] {
-                return None;
-            }
-            b.slice(r.u32(8)? as usize, r.u32(12)? as usize).map(|s| s.0)
-        })
+        let records = b.slice(self.0.directory + 12, count * 16)?;
+        find_table(&self.0.data, records, tag).map(|(s, l)| &self.0.data[s..s + l])
     }
 
     /// The size of the em in font units (`head`; may be any value the file gives, even 0).
@@ -556,7 +614,7 @@ impl Face {
 
     /// A glyph's advance width in font units (`hmtx`; glyphs past its long metrics take the last one's).
     pub fn advance(&self, glyph: GlyphId) -> u16 {
-        let i = glyph.0.min(self.0.long_metrics - 1) as usize;
+        let i = glyph.0.min(self.0.long_metrics.saturating_sub(1)) as usize;
         self.bytes(self.0.tables.hmtx).u16(i * 4).unwrap_or(0)
     }
 
@@ -568,8 +626,9 @@ impl Face {
     }
 
     /// A glyph's outline (empty for a glyph with no contours). Fails for a glyph id not below
-    /// [`glyph_count`](Self::glyph_count), a damaged glyph, one past the limits (65 535 points or contours, 32
-    /// levels of nested components, 65 535 components in all), and outlines not read yet (CFF, CFF2).
+    /// [`glyph_count`](Self::glyph_count), a damaged glyph, one past the limits (TrueType: 65 535 points or contours,
+    /// 32 levels of nested components, 65 535 components in all; CFF: see the module's "Outlines"), and outlines not
+    /// read yet (CFF2).
     pub fn outline(&self, glyph: GlyphId) -> Result<Outline, FontError> {
         if glyph.0 >= self.0.glyphs {
             return Err(FontError::new(
@@ -577,6 +636,10 @@ impl Face {
                 format!("the face has no glyph {} ({} glyphs)", glyph.0, self.0.glyphs),
             ));
         }
+        self.outline_unchecked(glyph)
+    }
+
+    fn outline_unchecked(&self, glyph: GlyphId) -> Result<Outline, FontError> {
         match self.outline_format() {
             OutlineFormat::TrueType => {
                 let (glyf, loca) = match (self.0.tables.glyf, self.0.tables.loca) {
@@ -593,8 +656,32 @@ impl Face {
                 };
                 glyf::outline(&src, glyph).map(|segments| Outline { segments })
             }
+            OutlineFormat::Cff => match (&self.0.cff, self.0.tables.cff) {
+                (Some(Ok(cff)), Some(s)) => {
+                    cff.outline(self.bytes(s).0, self.0.upem, glyph.0).map(|segments| Outline { segments })
+                }
+                (Some(Err(e)), _) => Err(e.clone()),
+                _ => Ok(Outline::default()),
+            },
             OutlineFormat::None => Ok(Outline::default()),
-            _ => Err(FontError::new(FontErrorKind::Unsupported, "CFF and CFF2 outlines are not read yet")),
+            OutlineFormat::Cff2 => Err(FontError::new(FontErrorKind::Unsupported, "CFF2 outlines are not read yet")),
+        }
+    }
+
+    /// Face `index` of a file for text layers: `None` when the reader cannot read it (text layers load the files
+    /// swash loaded, and draw nothing for glyphs the reader cannot read).
+    pub(crate) fn for_text_layers(data: Arc<[u8]>, index: u32) -> Option<Face> {
+        Face::open(data, index, true).ok()
+    }
+
+    /// A glyph's outline for text layers (glyphs bounded by `loca` or the CFF CharStrings, not `maxp`).
+    pub(crate) fn outline_for_text_layers(&self, glyph: GlyphId) -> Result<Outline, FontError> {
+        match self.outline_format() {
+            OutlineFormat::Cff => self.outline_unchecked(glyph),
+            _ if glyph.0 >= self.0.glyphs => {
+                Err(FontError::new(FontErrorKind::NoSuchGlyph, format!("the face has no glyph {}", glyph.0)))
+            }
+            _ => self.outline_unchecked(glyph),
         }
     }
 

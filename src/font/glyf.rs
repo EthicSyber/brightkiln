@@ -16,6 +16,10 @@ pub(super) struct Source<'a> {
 impl Source<'_> {
     fn lsb(&self, g: u16) -> i32 {
         let (g, long) = (g as usize, self.long_metrics as usize);
+        if self.hmtx.len() < long * 4 {
+            // Cut short (only in faces read for text layers): no side bearings, as FreeType's readers find none.
+            return 0;
+        }
         let at = if g < long { g * 4 + 2 } else { long * 4 + (g - long) * 2 };
         self.hmtx.i16(at).unwrap_or(0) as i32
     }
@@ -121,6 +125,10 @@ fn load(src: &Source<'_>, g: u16, depth: u32, p: &mut Points) -> Result<(), Font
 fn simple(d: Bytes<'_>, contours: usize, p: &mut Points) -> Result<(), FontError> {
     let cut = || damaged("a glyph is cut short");
     let base = p.xy.len();
+    if d.len() < 10 + contours * 2 {
+        // Contour ends past the glyph's end: no points at all, as FreeType's readers find none.
+        return Ok(());
+    }
     if p.ends.len() + contours > MAX_CONTOURS {
         return Err(limit("more than 65 535 contours"));
     }
@@ -179,47 +187,12 @@ fn simple(d: Bytes<'_>, contours: usize, p: &mut Points) -> Result<(), FontError
 }
 
 fn composite(src: &Source<'_>, d: Bytes<'_>, depth: u32, p: &mut Points) -> Result<(), FontError> {
-    let cut = || damaged("a composite glyph is cut short");
     let base = p.xy.len();
     let mut at = 10;
     loop {
-        let flags = d.u16(at).ok_or_else(cut)?;
-        let glyph = d.u16(at + 2).ok_or_else(cut)?;
-        at += 4;
-        let (a1, a2) = if flags & ARGS_ARE_WORDS != 0 {
-            let (a, b) = (d.u16(at).ok_or_else(cut)?, d.u16(at + 2).ok_or_else(cut)?);
-            at += 4;
-            if flags & ARGS_ARE_XY != 0 {
-                (a as i16 as i32, b as i16 as i32)
-            } else {
-                (a as i32, b as i32)
-            }
-        } else {
-            let (a, b) = (d.u8(at).ok_or_else(cut)?, d.u8(at + 1).ok_or_else(cut)?);
-            at += 2;
-            if flags & ARGS_ARE_XY != 0 {
-                (a as i8 as i32, b as i8 as i32)
-            } else {
-                (a as i32, b as i32)
-            }
-        };
-        // F2Dot14 to 16.16: [xx, yx, xy, yy], with x' = x·xx + y·xy and y' = x·yx + y·yy.
-        let f = |o: usize| d.i16(o).map(|v| v as i32 * 4).ok_or_else(cut);
-        let m = if flags & HAVE_SCALE != 0 {
-            let s = f(at)?;
-            at += 2;
-            Some([s, 0, 0, s])
-        } else if flags & HAVE_XY_SCALE != 0 {
-            let (sx, sy) = (f(at)?, f(at + 2)?);
-            at += 4;
-            Some([sx, 0, 0, sy])
-        } else if flags & HAVE_TWO_BY_TWO != 0 {
-            let v = [f(at)?, f(at + 2)?, f(at + 4)?, f(at + 6)?];
-            at += 8;
-            Some(v)
-        } else {
-            None
-        };
+        // A component cut short ends the glyph there (the components before it stay), as FreeType's readers do.
+        let Some(Component { flags, glyph, a1, a2, m, next }) = component(d, at) else { return Ok(()) };
+        at = next;
         let start = p.xy.len();
         let pp1 = p.pp1;
         load(src, glyph, depth + 1, p)?;
@@ -265,8 +238,99 @@ fn composite(src: &Source<'_>, d: Bytes<'_>, depth: u32, p: &mut Points) -> Resu
     }
 }
 
+/// The walk FreeType's readers make before loading a glyph: every component's glyph (read from its flags and id
+/// alone, its other fields skipped even when cut short) must be readable, nested at most 32 deep.
+fn check(src: &Source<'_>, g: u16, depth: u32, visits: &mut u32) -> Result<(), FontError> {
+    if depth > MAX_DEPTH {
+        return Err(limit("components nested more than 32 deep"));
+    }
+    *visits += 1;
+    if *visits > MAX_VISITS {
+        return Err(limit("more than 65 535 components"));
+    }
+    let Some(d) = glyph_data(src, g)? else { return Ok(()) };
+    let contours = d.i16(0).ok_or_else(|| damaged("a glyph's header is cut short"))?;
+    if d.len() < if contours >= 0 { 12 } else { 10 } {
+        return Err(damaged("a glyph's header is cut short"));
+    }
+    if contours >= 0 {
+        return Ok(());
+    }
+    let mut at = 10usize;
+    while let (Some(flags), Some(glyph)) = (d.u16(at), d.u16(at + 2)) {
+        at += 4 + if flags & ARGS_ARE_WORDS != 0 { 4 } else { 2 };
+        at += if flags & HAVE_SCALE != 0 {
+            2
+        } else if flags & HAVE_XY_SCALE != 0 {
+            4
+        } else if flags & HAVE_TWO_BY_TWO != 0 {
+            8
+        } else {
+            0
+        };
+        check(src, glyph, depth + 1, visits)?;
+        if flags & MORE_COMPONENTS == 0 {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// A component's flags, glyph, arguments, transform (16.16 `[xx, yx, xy, yy]`) and where the next starts.
+struct Component {
+    flags: u16,
+    glyph: u16,
+    a1: i32,
+    a2: i32,
+    m: Option<[i32; 4]>,
+    next: usize,
+}
+
+/// The component at `at`; `None` when cut short.
+fn component(d: Bytes<'_>, mut at: usize) -> Option<Component> {
+    let flags = d.u16(at)?;
+    let glyph = d.u16(at + 2)?;
+    at += 4;
+    let (a1, a2) = if flags & ARGS_ARE_WORDS != 0 {
+        let (a, b) = (d.u16(at)?, d.u16(at + 2)?);
+        at += 4;
+        if flags & ARGS_ARE_XY != 0 {
+            (a as i16 as i32, b as i16 as i32)
+        } else {
+            (a as i32, b as i32)
+        }
+    } else {
+        let (a, b) = (d.u8(at)?, d.u8(at + 1)?);
+        at += 2;
+        if flags & ARGS_ARE_XY != 0 {
+            (a as i8 as i32, b as i8 as i32)
+        } else {
+            (a as i32, b as i32)
+        }
+    };
+    // F2Dot14 to 16.16: [xx, yx, xy, yy], with x' = x·xx + y·xy and y' = x·yx + y·yy.
+    let f = |o: usize| d.i16(o).map(|v| v as i32 * 4);
+    let m = if flags & HAVE_SCALE != 0 {
+        let s = f(at)?;
+        at += 2;
+        Some([s, 0, 0, s])
+    } else if flags & HAVE_XY_SCALE != 0 {
+        let (sx, sy) = (f(at)?, f(at + 2)?);
+        at += 4;
+        Some([sx, 0, 0, sy])
+    } else if flags & HAVE_TWO_BY_TWO != 0 {
+        let v = [f(at)?, f(at + 2)?, f(at + 4)?, f(at + 6)?];
+        at += 8;
+        Some(v)
+    } else {
+        None
+    };
+    Some(Component { flags, glyph, a1, a2, m, next: at })
+}
+
 /// A glyph's outline as segments.
 pub(super) fn outline(src: &Source<'_>, g: GlyphId) -> Result<Vec<Segment>, FontError> {
+    check(src, g.0, 0, &mut 0)?;
     let mut p = Points::default();
     load(src, g.0, 0, &mut p)?;
     if p.pp1 != 0 {

@@ -190,11 +190,318 @@ def metrics_font():
     return fb
 
 
+# CFF fixtures (0.35, 1b). Charstrings are encoded here, byte by byte, so that every operator the reader runs can be
+# written (fontTools' compiler checks operands, and knows no `seac`).
+
+T2_OPS = {
+    "hstem": [1], "vstem": [3], "vmoveto": [4], "rlineto": [5], "hlineto": [6], "vlineto": [7], "rrcurveto": [8],
+    "callsubr": [10], "return": [11], "endchar": [14], "hstemhm": [18], "hintmask": [19], "cntrmask": [20],
+    "rmoveto": [21], "hmoveto": [22], "vstemhm": [23], "rcurveline": [24], "rlinecurve": [25], "vvcurveto": [26],
+    "hhcurveto": [27], "callgsubr": [29], "vhcurveto": [30], "hvcurveto": [31], "dotsection": [12, 0],
+    "seac": [12, 6], "div": [12, 12], "callothersubr": [12, 16], "pop": [12, 17], "hflex": [12, 34],
+    "flex": [12, 35], "hflex1": [12, 36], "flex1": [12, 37],
+}
+
+
+def t2_number(v):
+    if isinstance(v, float) and v != int(v):
+        return bytes([255]) + int(round(v * 65536)).to_bytes(4, "big", signed=True)
+    v = int(v)
+    if -107 <= v <= 107:
+        return bytes([v + 139])
+    if 108 <= v <= 1131:
+        return bytes([(v - 108 >> 8) + 247, (v - 108) & 0xFF])
+    if -1131 <= v <= -108:
+        return bytes([(-v - 108 >> 8) + 251, (-v - 108) & 0xFF])
+    return bytes([28]) + v.to_bytes(2, "big", signed=True)
+
+
+def t2_encode(program):
+    """Bytes of a program: numbers, operator names, `bytes` (written as they are: masks, unknown operators)."""
+    out = bytearray()
+    for item in program:
+        if isinstance(item, (bytes, bytearray)):
+            out += item
+        elif isinstance(item, str):
+            out += bytes(T2_OPS[item])
+        else:
+            out += t2_number(item)
+    return bytes(out)
+
+
+def bias(count):
+    return 107 if count < 1240 else 1131 if count < 33900 else 32768
+
+
+def commands(program):
+    """A program split into commands (operands and their operator)."""
+    out, cur = [], []
+    for item in program:
+        cur.append(item)
+        if isinstance(item, str):
+            out.append(tuple(cur))
+            cur = []
+    if cur:
+        out.append(tuple(cur))
+    return out
+
+
+def subroutinize(programs, sizes, min_count, call, pool, most):
+    """Moves runs of 2 to `max(sizes)` commands found in at least `min_count` programs into subroutines (appended to
+    `pool`, called with `call`), longest and most used first; the programs are rewritten in place."""
+    counts = {}
+    for prog in programs:
+        seen = set()
+        for n in sizes:
+            for i in range(len(prog) - n + 1):
+                run = tuple(prog[i:i + n])
+                if any(c[-1] == "endchar" for c in run[:-1]) or run in seen:
+                    continue
+                seen.add(run)
+                counts[run] = counts.get(run, 0) + 1
+    def size(run):
+        return sum(3 if cmd[0] == "CALL" else len(t2_encode(list(cmd))) for cmd in run)
+
+    chosen = [r for r, c in counts.items() if c >= min_count and size(r) > 4]
+    chosen.sort(key=lambda r: (-counts[r] * size(r), repr(r)))
+    chosen = sorted(chosen[:most], key=lambda r: (-len(r), -counts[r], repr(r)))
+    first = len(pool)
+    index = {r: first + i for i, r in enumerate(chosen)}
+    pool.extend([list(r) for r in chosen])
+    for p, prog in enumerate(programs):
+        out, i = [], 0
+        while i < len(prog):
+            for n in sorted(sizes, reverse=True):
+                run = tuple(prog[i:i + n])
+                if len(run) == n and run in index:
+                    out.append(("CALL", call, index[run]))
+                    i += n
+                    break
+            else:
+                out.append(prog[i])
+                i += 1
+        programs[p] = out
+    return len(chosen)
+
+
+def prune(programs, gpool, lpool):
+    """Drops subroutines nothing calls, renumbering the calls."""
+    used = {"callgsubr": set(), "callsubr": set()}
+    pools = {"callgsubr": gpool, "callsubr": lpool}
+    todo = list(programs)
+    while todo:
+        for cmd in todo.pop():
+            if cmd[0] == "CALL" and cmd[2] not in used[cmd[1]]:
+                used[cmd[1]].add(cmd[2])
+                todo.append(pools[cmd[1]][cmd[2]])
+    new = {op: {old: i for i, old in enumerate(sorted(used[op]))} for op in used}
+
+    def renum(prog):
+        return [("CALL", c[1], new[c[1]][c[2]]) if c[0] == "CALL" else c for c in prog]
+
+    programs[:] = [renum(p) for p in programs]
+    return ([renum(gpool[i]) for i in sorted(used["callgsubr"])], [renum(lpool[i]) for i in sorted(used["callsubr"])])
+
+
+def flatten(prog, counts):
+    """A program of commands and calls as operands and operators (calls biased by their pool's count)."""
+    out = []
+    for cmd in prog:
+        if cmd[0] == "CALL":
+            _, op, i = cmd
+            out += [i - bias(counts[op]), op]
+        else:
+            out += list(cmd)
+    return out
+
+
+def dejavu_cff():
+    """DejaVu Sans with CFF outlines: quadratic curves become cubics (fractional points kept), runs of commands
+    shared by many glyphs move into global and local subroutines (some calling others, some ending with `endchar`),
+    and accented letters whose parts are in StandardEncoding become `seac` (one explicit)."""
+    from fontTools.cffLib import GlobalSubrsIndex, SubrsIndex
+    from fontTools.encodings.StandardEncoding import StandardEncoding
+    from fontTools.misc.psCharStrings import T2CharString
+    from fontTools.pens.t2CharStringPen import T2CharStringPen
+    from fontTools.ttLib import TTFont
+
+    src = TTFont(os.path.join("tests", "assets", "DejaVuSans.ttf"))
+    # The first 2600 glyphs (Latin, Greek, Cyrillic and more), to keep the file small.
+    order = src.getGlyphOrder()[:2600]
+    gs = src.getGlyphSet()
+    hmtx = src["hmtx"]
+    progs = {}
+    for i, name in enumerate(order):
+        # Every fifth glyph keeps its fractional points (16.16 operands); the others are rounded.
+        pen = T2CharStringPen(hmtx[name][0], gs, roundTolerance=0 if i % 5 == 0 else 0.5)
+        gs[name].draw(pen)
+        progs[name] = commands(pen.getCharString().program)
+    code = {n: i for i, n in enumerate(StandardEncoding) if n != ".notdef"}
+    glyf = src["glyf"]
+    seacs = []
+    for name in order:
+        g = glyf[name]
+        if not g.isComposite() or len(g.components) != 2 or not all(c.glyphName in order for c in g.components):
+            continue
+        base, accent = g.components
+        if base.glyphName in code and accent.glyphName in code and (base.x, base.y) == (0, 0):
+            seacs.append((name, base.glyphName, accent.glyphName, accent.x, accent.y))
+    for k, (name, base, accent, x, y) in enumerate(seacs[:60]):
+        w = hmtx[name][0]
+        if k == 0:
+            progs[name] = [(w, x, y, code[base], code[accent], "seac"), ("endchar",)]
+        else:
+            progs[name] = [(w, x, y, code[base], code[accent], "endchar")]
+    names = list(order)
+    programs = [progs[n] for n in names]
+    gpool, lpool = [], []
+    # Global first (many, so their bias is 1131), then local ones over the programs and the global bodies, twice
+    # (so local subroutines call global ones and each other).
+    subroutinize(programs, (4, 3, 2), 2, "callgsubr", gpool, 2500)
+    for _ in range(2):
+        n, m, k = len(programs), len(gpool), len(lpool)
+        both = programs + gpool + lpool
+        subroutinize(both, (3, 2), 3, "callsubr", lpool, 400)
+        programs, gpool[:], lpool[:] = both[:n], both[n:n + m], both[n + m:] + lpool[k:]
+    gpool, lpool = prune(programs, gpool, lpool)
+    # More than 1240 global subroutines, so that their numbers are biased by 1131 (the extra ones are not called).
+    gpool += [[(1, 1, "rlineto")]] * (1300 - len(gpool))
+    counts = {"callgsubr": len(gpool), "callsubr": len(lpool)}
+    fb = FontBuilder(src["head"].unitsPerEm, isTTF=False)
+    fb.setupGlyphOrder(names)
+    kept = set(names)
+    fb.setupCharacterMap({c: n for c, n in src.getBestCmap().items() if n in kept})
+    charstrings = {n: T2CharString(bytecode=t2_encode(flatten(p, counts))) for n, p in zip(names, programs)}
+    fb.setupCFF("DejaVuSansCFF", {"FullName": "DejaVu Sans CFF"}, charstrings, {"defaultWidthX": 0, "nominalWidthX": 0})
+    cff = fb.font["CFF "].cff
+    top = cff.topDictIndex[0]
+    gsubrs = GlobalSubrsIndex()
+    for i, body in enumerate(gpool):
+        tail = [] if body[-1][-1] == "endchar" or i % 2 else ["return"]
+        gsubrs.append(T2CharString(bytecode=t2_encode(flatten(body, counts) + tail)))
+    cff.GlobalSubrs = gsubrs
+    top.GlobalSubrs = gsubrs
+    lsubrs = SubrsIndex()
+    for i, body in enumerate(lpool):
+        tail = [] if body[-1][-1] == "endchar" or i % 2 else ["return"]
+        lsubrs.append(T2CharString(bytecode=t2_encode(flatten(body, counts) + tail)))
+    top.Private.Subrs = lsubrs
+    for n in names:
+        top.CharStrings[n].globalSubrs = gsubrs
+    fb.setupHorizontalMetrics({n: hmtx[n] for n in names})
+    hhea = src["hhea"]
+    fb.setupHorizontalHeader(ascent=hhea.ascent, descent=hhea.descent, lineGap=hhea.lineGap)
+    fb.setupNameTable({"familyName": "DejaVu Sans CFF", "styleName": "Book"})
+    # Bounds copied, not recomputed (recomputing would decompile the charstrings, and fontTools cannot compile
+    # `seac` again).
+    fb.font.recalcBBoxes = False
+    head = fb.font["head"]
+    head.xMin, head.yMin, head.xMax, head.yMax = (getattr(src["head"], k) for k in ("xMin", "yMin", "xMax", "yMax"))
+    fb.setupOS2()
+    fb.setupPost()
+    print(f"dejavu_cff: {len(gpool)} global and {len(lpool)} local subroutines, {len(seacs[:60])} seac", file=sys.stderr)
+    return fb
+
+
+def cid_font():
+    """A small CID-keyed font: two Font DICTs (the second with its own font matrix) chosen by an FDSelect of format
+    3, each with local subroutines, and glyphs using every kind of charstring operator: hints and masks, the flex
+    operators, the curve forms with odd counts, Type 1 flex through `callothersubr`, `div`, an unknown operator,
+    subroutines nested 10 deep (and 11, which fails), operands read past the stack's top, and no `endchar`."""
+    from fontTools.cffLib import FDArrayIndex, FDSelect, FontDict, PrivateDict, SubrsIndex
+    from fontTools.misc.psCharStrings import T2CharString
+
+    def box(x0, y0, x1, y1):
+        return [x0, y0, "rmoveto", x1 - x0, y1 - y0, -(x1 - x0), "hlineto"]
+
+    # Local subroutines (the same numbering in both Font DICTs): 0 to 9 a chain, each calling the next (subroutine 9
+    # draws a line), 10 a box ending with `endchar`, 11 a hint mask (two stems) and a line.
+    chain = [[i + 1 - 107, "callsubr", "return"] for i in range(9)] + [[50, 0, "rlineto", "return"]]
+    subrs = chain + [box(10, 10, 60, 80) + ["endchar"], ["hintmask", bytes([0xC0]), 30, 30, "rlineto", "return"]]
+    deep = len(subrs)
+    subrs.append([0 - 107, "callsubr", "return"])  # one more level: 11 deep from a glyph
+    glyphs = {
+        ".notdef": [500] + box(50, 0, 450, 700) + ["endchar"],
+        "hints": [600, 10, 20, 300, 40, "hstemhm", 50, 60, "vstemhm", 70, 30, "hintmask", bytes([0xE0])]
+        + box(20, 20, 300, 400) + ["cntrmask", bytes([0x80]), "endchar"],
+        "flexes": [0, 0, "rmoveto", 10, 20, 30, 40, 50, 0, 60, -40, 70, -20, 80, 0, 50, "flex",
+                   10, 20, 30, 40, 50, 60, 70, "hflex", 10, 20, 30, 40, 50, 60, 70, 80, 90, "hflex1",
+                   -10, -20, -30, -40, -50, -60, -70, -80, -90, -100, -5, "flex1", "endchar"],
+        "curves": [100, 100, "rmoveto", 5, 10, 20, 30, 40, 50, 60, 70, 80, "hhcurveto",
+                   5, 10, 20, 30, 40, 50, 60, 70, 80, "vvcurveto",
+                   10, 20, 30, 40, 50, 60, 70, 80, 15, "hvcurveto", 10, 20, 30, 40, 50, 60, 70, 80, 15, "vhcurveto",
+                   10, 20, 30, 40, 50, 60, 5, 5, "rcurveline", 5, 5, 6, 6, 10, 20, 30, 40, 50, 60, "rlinecurve",
+                   "endchar"],
+        "moves": [300, 40, "hmoveto", 100, "vlineto", 100, 20, 30, "hlineto", 60, "vmoveto", 10, 10, 10, "vlineto",
+                  2.5, 3.25, "rmoveto", 0, 0, "rlineto", 5, 0, "rlineto", -5, 0, "rlineto", "endchar"],
+        "typeone_flex": [0, 0, "rmoveto", 0, 1, "callothersubr", 10, 0, "rmoveto", 5, 5, "rmoveto", 5, 5, "rmoveto",
+                         5, 0, "rmoveto", 5, -5, "rmoveto", 5, -5, "rmoveto", 5, 0, "rmoveto", 50, 100, 0, 3, 0,
+                         "callothersubr", "rlineto", "endchar"],
+        "divide": [0, 0, "rmoveto", 7, 2, "div", 100, "rlineto", 1, 3, "div", 50, 9, 4, "div", "rlinecurve",
+                   "dotsection", "endchar"],
+        "unknown": [0, 0, "rmoveto", 99, 99, bytes([2]), 30, 40, "rlineto", 77, bytes([12, 40]), 10, "hlineto",
+                    "endchar"],
+        "stale": [0, 0, "rmoveto", 10, 20, 30, "rlineto", 1, 2, 3, 4, 5, 6, 7, "hvcurveto", 9, "rrcurveto", "endchar"],
+        "nested": [0, 0, "rmoveto", 0 - 107, "callsubr", 11 - 107, "callsubr", "endchar"],
+        "too_deep": [0, 0, "rmoveto", deep - 107, "callsubr", "endchar"],
+        "subr_endchar": [500, 10 - 107, "callsubr"],
+        "no_endchar": [0, 0, "rmoveto", 100, 0, 0, 100, "rlineto"],
+        "empty": ["endchar"],
+        "stack_full": [0, 0, "rmoveto"] + [1] * 514 + ["rlineto", "endchar"],
+        "width_only": [250, "endchar"],
+        "ab": [600] + box(0, 0, 200, 700) + box(300, 0, 500, 300) + ["endchar"],
+    }
+    names = list(glyphs)
+    fds = [0 if i < len(names) // 2 else 1 for i in range(len(names))]
+    fb = FontBuilder(1000, isTTF=False)
+    cids = [".notdef"] + ["cid%05d" % i for i in range(1, len(names))]
+    fb.setupGlyphOrder(cids)
+    fb.setupCharacterMap({0x41 + i: cid for i, cid in enumerate(cids[1:])})
+    charstrings = {cid: T2CharString(bytecode=t2_encode(glyphs[n])) for cid, n in zip(cids, names)}
+    fb.setupCFF("CIDFixture", {"FullName": "CID Fixture"}, charstrings, {})
+    cff = fb.font["CFF "].cff
+    top = cff.topDictIndex[0]
+    top.ROS = ("Adobe", "Identity", 0)
+    top.CIDCount = len(cids)
+    fdarray = FDArrayIndex()
+    for k in range(2):
+        fd = FontDict()
+        fd.setCFF2(False)
+        priv = PrivateDict()
+        local = SubrsIndex()
+        for body in subrs:
+            local.append(T2CharString(bytecode=t2_encode(body)))
+        priv.Subrs = local
+        fd.Private = priv
+        if k == 1:
+            fd.FontMatrix = [1.2, 0, 0.25, 1.1, 0, 0]
+        fdarray.append(fd)
+    top.FDArray = fdarray
+    sel = FDSelect()
+    sel.format = 3
+    sel.gidArray = fds
+    top.FDSelect = sel
+    del top.Private
+    for cid, fd in zip(cids, fds):
+        top.CharStrings[cid].private = fdarray[fd].Private
+    fb.setupHorizontalMetrics({cid: (600, 0) for cid in cids})
+    fb.setupHorizontalHeader(ascent=800, descent=-200)
+    fb.setupNameTable({"familyName": "CID Fixture", "styleName": "Regular"})
+    fb.font.recalcBBoxes = False
+    head = fb.font["head"]
+    head.xMin, head.yMin, head.xMax, head.yMax = -200, -200, 1200, 1000
+    fb.setupOS2()
+    fb.setupPost(keepGlyphNames=False)
+    return fb
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     cmap_fonts()
     save(composite_font(), "composite.ttf")
     save(metrics_font(), "metrics.ttf")
+    save(dejavu_cff(), "dejavu_cff.otf")
+    save(cid_font(), "cid.otf")
     from fontTools.ttLib import TTFont
 
     coll = TTCollection()
