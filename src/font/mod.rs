@@ -58,6 +58,18 @@
 //!   `seac` components) nested 10 deep, one `seac` level, 1 048 576 operators and operands and 262 144 segments a
 //!   glyph.
 //!
+//! - **Kerning** ([`Face::kerning`]): from GPOS when the `kern` feature of its script (`latn`, else DFLT, else
+//!   the first script listed; that script's default language system, with its required feature) lists lookups:
+//!   those lookups, each once and in lookup-list order, each adding its values. A lookup's pair adjustment
+//!   subtables (type 2, or type 9 extensions of it) are tried in order until one applies: format 1 when the first
+//!   glyph is covered and the pair is listed; format 2 when the first glyph is covered and both glyphs' classes are
+//!   below the class counts (the record applies even when all zero). The first glyph's x advance and the second
+//!   glyph's x placement and x advance are taken; y values and device tables are not (default instance, unhinted),
+//!   nor FeatureVariations. Without GPOS kerning: the `kern` table's format 0 subtables (Microsoft or Apple
+//!   headers) that are horizontal, not minimum and not cross-stream (Apple: nor variation), their values added (a
+//!   Microsoft subtable with the override bit replaces the sum so far). Pairs and coverage are found by binary
+//!   search, as the tables are sorted.
+//!
 //! Nothing here panics on any input: a damaged file gives a [`FontError`] when the face is read, or when a glyph
 //! is.
 
@@ -65,6 +77,7 @@ mod cff;
 mod cmap;
 pub(crate) mod compat;
 mod glyf;
+mod kern;
 mod read;
 #[cfg(test)]
 mod tests;
@@ -193,6 +206,19 @@ pub struct FaceNames {
     pub typographic_subfamily: Option<String>,
 }
 
+/// The kerning of a pair of glyphs, in font units (see the module's "Kerning"): what a layout adds when the second
+/// glyph follows the first.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Kerning {
+    /// Added to the first glyph's advance (the usual kerning: negative brings the pair closer).
+    pub left_advance: i32,
+    /// Moves the second glyph along x, without moving the glyphs after it.
+    pub right_offset: i32,
+    /// Added to the second glyph's advance.
+    pub right_advance: i32,
+}
+
 /// Where a face's outlines come from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -287,6 +313,8 @@ struct Tables {
     loca: Option<Span>,
     cff: Option<Span>,
     cff2: Option<Span>,
+    gpos: Option<Span>,
+    kern: Option<Span>,
 }
 
 struct Inner {
@@ -303,6 +331,7 @@ struct Inner {
     cmap: cmap::Cmap,
     /// The `CFF ` table read for outlines (`None` without one); its errors come with each outline.
     cff: Option<Result<cff::Cff, FontError>>,
+    kerning: kern::Source,
 }
 
 /// One face of a TrueType or OpenType file (see the [module](self) documentation). Cloning shares the bytes.
@@ -436,6 +465,8 @@ impl Face {
             loca: get(b"loca"),
             cff: get(b"CFF "),
             cff2: get(b"CFF2"),
+            gpos: get(b"GPOS"),
+            kern: get(b"kern"),
         };
         let t = |s: Span| Bytes(&data[s.start..s.start + s.len]);
         let (head, hhea, maxp) = (t(tables.head), t(tables.hhea), t(tables.maxp));
@@ -509,6 +540,8 @@ impl Face {
         };
         let cmap = cmap::Cmap::find(data, tables.cmap);
         let cff = tables.cff.map(|s| cff::Cff::read(&data[s.start..s.start + s.len]));
+        let span = |s: Option<Span>| s.map(|s| (s.start, s.len));
+        let kerning = kern::Source::find(data, span(tables.gpos), span(tables.kern));
         Ok(Inner {
             data: data.clone(),
             index: 0,
@@ -522,6 +555,7 @@ impl Face {
             info,
             cmap,
             cff,
+            kerning,
         })
     }
 
@@ -683,6 +717,20 @@ impl Face {
             }
             _ => self.outline_unchecked(glyph),
         }
+    }
+
+    /// The kerning of `first` followed by `second` (all zero when the face does not kern them; see the module's
+    /// "Kerning"). Layout does not apply it yet.
+    ///
+    /// ```
+    /// use brightkiln::font::{Face, GlyphId, Kerning};
+    ///
+    /// let face = Face::new(brightkiln::Font::builtin_bytes(), 0).unwrap();
+    /// let (a, v) = (face.glyph('A').unwrap(), face.glyph('V').unwrap());
+    /// assert_eq!(face.kerning(a, v), Kerning::default()); // bk_sans has no kerning
+    /// ```
+    pub fn kerning(&self, first: GlyphId, second: GlyphId) -> Kerning {
+        self.0.kerning.kerning(&self.0.data, first.0, second.0)
     }
 
     /// The face's names (see [`FaceNames`]).

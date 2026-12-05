@@ -311,3 +311,66 @@ fn cff_damage_never_panics() {
         }
     }
 }
+
+/// Compares every pair of the glyphs a `.kerning.txt` file lists with the kerning fontTools read
+/// (`scripts/make_font_fixtures.py` writes them).
+fn kerning_vs_fonttools(font: &[u8], reference: &str) -> usize {
+    let f = face(font);
+    let text = std::fs::read_to_string(format!("{}/tests/assets/fonts/{reference}", env!("CARGO_MANIFEST_DIR")))
+        .expect("reference");
+    let mut lines = text.lines().filter(|l| !l.starts_with('#'));
+    let glyphs: Vec<u16> = lines.next().unwrap().split(' ').map(|v| v.parse().unwrap()).collect();
+    let mut want = std::collections::HashMap::new();
+    for l in lines {
+        let v: Vec<i32> = l.split(' ').map(|v| v.parse().unwrap()).collect();
+        want.insert((v[0] as u16, v[1] as u16), (v[2], v[3], v[4]));
+    }
+    for &a in &glyphs {
+        for &b in &glyphs {
+            let k = f.kerning(GlyphId(a), GlyphId(b));
+            let w = want.get(&(a, b)).copied().unwrap_or_default();
+            assert_eq!((k.left_advance, k.right_offset, k.right_advance), w, "kerning of {a} {b} in {reference}");
+        }
+    }
+    want.len()
+}
+
+#[test]
+fn kerning_matches_fonttools() {
+    assert_eq!(kerning_vs_fonttools(&fixture("kern0.ttf"), "kern0.kerning.txt"), 5);
+    assert_eq!(kerning_vs_fonttools(&fixture("kern_apple.ttf"), "kern_apple.kerning.txt"), 2);
+    assert_eq!(kerning_vs_fonttools(&fixture("gpos_pair.ttf"), "gpos_pair.kerning.txt"), 9);
+    assert!(kerning_vs_fonttools(DEJAVU, "dejavu.kerning.txt") > 900);
+    // No kerning: bk_sans, and glyph ids the face does not have.
+    let f = face(crate::Font::builtin_bytes());
+    assert_eq!(f.kerning(GlyphId(1), GlyphId(2)), Kerning::default());
+    let g = face(&fixture("gpos_pair.ttf"));
+    assert_eq!(g.kerning(GlyphId(60_000), GlyphId(1)), Kerning::default());
+    // A value record for the second glyph: its offset and advance.
+    let k = g.kerning(g.glyph('A').unwrap(), g.glyph('E').unwrap());
+    assert_eq!((k.left_advance, k.right_offset, k.right_advance), (-10, 5, 7));
+}
+
+#[test]
+fn damaged_kerning_never_panics() {
+    for data in [fixture("gpos_pair.ttf"), fixture("kern0.ttf"), fixture("kern_apple.ttf")] {
+        let mut seed = 0x1234_5678_9ABC_DEF1u64;
+        for _ in 0..3000 {
+            let mut d = data.clone();
+            for _ in 0..3 {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                let i = (seed >> 8) as usize % d.len();
+                d[i] = (seed >> 40) as u8;
+            }
+            if let Ok(f) = Face::new(d, 0) {
+                for a in 0..8 {
+                    for b in 0..8 {
+                        let _ = f.kerning(GlyphId(a), GlyphId(b));
+                    }
+                }
+            }
+        }
+    }
+}

@@ -495,6 +495,203 @@ def cid_font():
     return fb
 
 
+# Kerning fixtures (0.35, 1c), and the kerning fontTools reads in them (the reference for the reader's tests).
+
+
+def kern_fonts():
+    """`kern` tables: a Microsoft one (an override subtable, a cross-stream and a minimum one ignored) and an Apple
+    one (a vertical subtable ignored)."""
+    from fontTools.ttLib.tables._k_e_r_n import KernTable_format_0
+
+    def sub(cov, pairs, apple=False):
+        st = KernTable_format_0(apple=apple)
+        st.version, st.coverage, st.format, st.kernTable = 0, cov, 0, dict(pairs)
+        if apple:
+            st.tupleIndex = 0
+        return st
+
+    fb = with_cmap(base_font(), [subtable(4, 3, 1, {0x41 + i: n for i, n in enumerate(NAMES[1:])})])
+    kern = newTable("kern")
+    kern.version = 0
+    kern.kernTables = [
+        sub(0x01, {("A", "B"): -50, ("A", "C"): -30, ("B", "A"): 20, ("D", "E"): -10}),
+        sub(0x09, {("A", "C"): -5, ("E", "A"): 40}),  # override
+        sub(0x05, {("A", "B"): 999}),  # cross-stream
+        sub(0x03, {("A", "B"): 777}),  # minimum
+    ]
+    fb.font["kern"] = kern
+    save(fb, "kern0.ttf")
+    fb = with_cmap(base_font(), [subtable(4, 3, 1, {0x41 + i: n for i, n in enumerate(NAMES[1:])})])
+    kern = newTable("kern")
+    kern.version = 1.0
+    kern.kernTables = [sub(0x00, {("A", "B"): -60, ("C", "A"): 15}, True), sub(0x80, {("A", "B"): 5}, True)]
+    fb.font["kern"] = kern
+    save(fb, "kern_apple.ttf")
+
+
+GPOS_FEA = """
+languagesystem DFLT dflt;
+languagesystem latn dflt;
+@L1 = [A B];
+@R1 = [C D];
+lookup PAIRS {
+    pos A C -40;
+    pos A <0 0 -10 0> E <5 0 7 0>;
+    subtable;
+    pos @L1 @R1 -25;
+} PAIRS;
+lookup EXT useExtension {
+    pos [B E] [A B] <0 0 -15 0>;
+} EXT;
+lookup MORE {
+    pos B C <0 0 -3 0>;
+} MORE;
+lookup DFLT_ONLY {
+    pos D A -99;
+} DFLT_ONLY;
+feature kern {
+    script DFLT;
+    language dflt;
+    lookup DFLT_ONLY;
+    script latn;
+    language dflt;
+    lookup PAIRS;
+    lookup EXT;
+    lookup MORE;
+} kern;
+"""
+
+
+def gpos_font():
+    """GPOS pair adjustment: formats 1 (with a second value record) and 2 in one lookup (format 1 tried first), one
+    behind an extension lookup, values from two lookups added, and a lookup only DFLT uses (`latn` is chosen)."""
+    from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
+
+    fb = with_cmap(base_font(), [subtable(4, 3, 1, {0x41 + i: n for i, n in enumerate(NAMES[1:])})])
+    addOpenTypeFeaturesFromString(fb.font, GPOS_FEA)
+    return fb
+
+
+def kerning_reference(font, glyphs):
+    """The kerning of every pair of `glyphs` (ids) by the reader's documented rules, read from fontTools' parse of
+    the tables: `{(first, second): (left_advance, right_offset, right_advance)}`, nonzero ones only."""
+    order = font.getGlyphOrder()
+    lookups = []
+    gpos = font["GPOS"].table if "GPOS" in font else None
+    if gpos is not None and gpos.ScriptList and gpos.FeatureList and gpos.LookupList:
+        recs = gpos.ScriptList.ScriptRecord
+        pick = next((r for want in ("latn", "DFLT") for r in recs if r.ScriptTag == want), recs[0] if recs else None)
+        ls = pick.Script.DefaultLangSys if pick is not None else None
+        if ls is not None:
+            idx = ([ls.ReqFeatureIndex] if ls.ReqFeatureIndex != 0xFFFF else []) + list(ls.FeatureIndex)
+            feats = gpos.FeatureList.FeatureRecord
+            li = sorted({i for f in idx if f < len(feats) and feats[f].FeatureTag == "kern"
+                         for i in feats[f].Feature.LookupListIndex})
+            for i in li:
+                lk = gpos.LookupList.Lookup[i]
+                subs = []
+                for st in lk.SubTable:
+                    if lk.LookupType == 9:
+                        if st.ExtensionLookupType != 2:
+                            continue
+                        st = st.ExtSubTable
+                    elif lk.LookupType != 2:
+                        break
+                    subs.append(st)
+                if subs:
+                    lookups.append(subs)
+
+    def vals(v1, v2):
+        g = lambda v, a: getattr(v, a, 0) if v is not None else 0
+        return (g(v1, "XAdvance"), g(v2, "XPlacement"), g(v2, "XAdvance"))
+
+    def apply(st, a, b):
+        cov = st.Coverage.glyphs
+        if a not in cov:
+            return None
+        if st.Format == 1:
+            ps = st.PairSet[cov.index(a)]
+            for r in ps.PairValueRecord:
+                if r.SecondGlyph == b:
+                    return vals(getattr(r, "Value1", None), getattr(r, "Value2", None))
+            return None
+        c1 = st.ClassDef1.classDefs.get(a, 0) if st.ClassDef1 else 0
+        c2 = st.ClassDef2.classDefs.get(b, 0) if st.ClassDef2 else 0
+        if c1 >= st.Class1Count or c2 >= st.Class2Count:
+            return None
+        r = st.Class1Record[c1].Class2Record[c2]
+        return vals(getattr(r, "Value1", None), getattr(r, "Value2", None))
+
+    kern = []
+    if not lookups and "kern" in font:
+        for st in font["kern"].kernTables:
+            if getattr(st, "format", None) != 0:
+                continue
+            if st.apple:
+                if st.coverage & 0xE0 == 0:
+                    kern.append((st.kernTable, False))
+            elif st.coverage & 1 and not st.coverage & 6:
+                kern.append((st.kernTable, bool(st.coverage & 8)))
+    out = {}
+    for x in glyphs:
+        for y in glyphs:
+            a, b = order[x], order[y]
+            k = [0, 0, 0]
+            for subs in lookups:
+                for st in subs:
+                    v = apply(st, a, b)
+                    if v is not None:
+                        k = [k[i] + v[i] for i in range(3)]
+                        break
+            for table, replace in kern:
+                if (a, b) in table:
+                    k[0] = table[(a, b)] if replace else k[0] + table[(a, b)]
+            if any(k):
+                out[(x, y)] = tuple(k)
+    return out
+
+
+def write_kerning(path, glyphs):
+    """Writes `<font>.kerning.txt`: the glyphs compared, then each nonzero pair's kerning."""
+    from fontTools.ttLib import TTFont
+
+    font = TTFont(path)
+    ref = kerning_reference(font, glyphs)
+    with open(path.rsplit(".", 1)[0] + ".kerning.txt", "w") as f:
+        f.write("# Kerning by fontTools' reading (scripts/make_font_fixtures.py): glyphs, then\n")
+        f.write("# first second left_advance right_offset right_advance\n")
+        f.write(" ".join(map(str, glyphs)) + "\n")
+        for (x, y), k in sorted(ref.items()):
+            f.write(f"{x} {y} {k[0]} {k[1]} {k[2]}\n")
+    return len(ref)
+
+
+def kerning_fixtures():
+    kern_fonts()
+    save(gpos_font(), "gpos_pair.ttf")
+    from fontTools.ttLib import TTFont
+
+    for name in ("kern0.ttf", "kern_apple.ttf", "gpos_pair.ttf"):
+        write_kerning(os.path.join(OUT, name), list(range(len(NAMES))))
+    # DejaVu Sans (a GPOS `kern` feature): every pair of printable ASCII and Latin-1 letters' glyphs.
+    dejavu = os.path.join("tests", "assets", "DejaVuSans.ttf")
+    cmap = TTFont(dejavu).getBestCmap()
+    order = TTFont(dejavu).getGlyphOrder()
+    chars = [c for c in range(0x20, 0x7F)] + [c for c in range(0xC0, 0x100)]
+    glyphs = sorted({order.index(cmap[c]) for c in chars if c in cmap})
+    from fontTools.ttLib import TTFont as T
+
+    font = T(dejavu)
+    ref = kerning_reference(font, glyphs)
+    with open(os.path.join(OUT, "dejavu.kerning.txt"), "w") as f:
+        f.write("# DejaVuSans.ttf's kerning by fontTools' reading (scripts/make_font_fixtures.py): glyphs, then\n")
+        f.write("# first second left_advance right_offset right_advance\n")
+        f.write(" ".join(map(str, glyphs)) + "\n")
+        for (x, y), k in sorted(ref.items()):
+            f.write(f"{x} {y} {k[0]} {k[1]} {k[2]}\n")
+    print(f"dejavu kerning: {len(ref)} pairs of {len(glyphs)} glyphs", file=sys.stderr)
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     cmap_fonts()
@@ -502,6 +699,7 @@ def main():
     save(metrics_font(), "metrics.ttf")
     save(dejavu_cff(), "dejavu_cff.otf")
     save(cid_font(), "cid.otf")
+    kerning_fixtures()
     from fontTools.ttLib import TTFont
 
     coll = TTCollection()

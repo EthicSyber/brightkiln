@@ -1322,12 +1322,25 @@ GitHub). None of this applies on the maintainer's Mac.
   `cmap` choice and advances). `imaging/doc/text_swash_parity.rs` compares both on 8 fonts and their damaged copies
   (`BK_FONT_ROUNDS`, default 150; 2000 took 18 s in a debug build): no file swash loaded is refused, metrics and
   characters match, and outlines match but for components placed by point numbers past the points loaded so far
-  (skrifa reads whatever its buffer holds there; the reader fails): 7 in 432 000. Compare in debug builds only:
-  swash's release build wraps where its debug build panics (advances of a face without `maxp`, say), and 0.34's
-  text layers caught those panics. Getting there needed skrifa's table lookup (binary search of a sorted
+  (skrifa reads whatever its buffer holds there; the reader fails): 7 in 432 000. swash's debug and release builds
+  differ where it overflows: without `maxp`, its advances panicked in debug (0.34's text layers caught that and
+  drew nothing) and wrapped in release (the advance of glyph 65 535 read past `hmtx`). `font::compat` follows the
+  release build; the parity test skips those faces' characters when overflow is checked. `test_quick.sh` tests
+  release builds, so run the parity test both ways (it passed 2000 rounds in each).
+  Getting there needed skrifa's table lookup (binary search of a sorted
   directory, offset 0 is no table), its `loca` rules (a length that is not whole entries: no TrueType outlines;
   glyphs bounded by `loca`, not `maxp`), no side bearings when `hmtx` is cut short, components walked by id first,
   and a TTC face reached only through the faces before it (swash's `Fonts` iterator stops at the first bad one).
 - A scratch crate outside the repo with `skrifa = "=0.44.0"` and `swash = "=0.2.10"` (offline, from the registry)
   shows what each says on one damaged file; dump the files from the parity test to look at them.
 - `cargo fuzz build -O font_cff` is not tried here (font_face was too big for this sandbox).
+
+## Kerning (0.35, 1c)
+
+- fontTools is the reference: `make_font_fixtures.py`'s `kerning_reference` applies the reader's documented rules
+  to fontTools' parse of GPOS and `kern` and writes `<font>.kerning.txt` (the glyphs compared, then each nonzero
+  pair). feaLib (`addOpenTypeFeaturesFromString`) builds GPOS fixtures from feature text: `subtable;` splits a
+  lookup, `useExtension` makes extension lookups, `[..] [..]` pairs become format 2, `pos A <..> E <..>` gives a
+  second value record.
+- DejaVu Sans's DFLT script has a `kern` feature listing only lookup 15 (not Latin); `latn` lists 14 and 15. So
+  the script tried first is `latn`.

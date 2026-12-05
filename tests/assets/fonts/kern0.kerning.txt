@@ -1,0 +1,8 @@
+# Kerning by fontTools' reading (scripts/make_font_fixtures.py): glyphs, then
+# first second left_advance right_offset right_advance
+0 1 2 3 4 5
+1 2 -50 0 0
+1 3 -5 0 0
+2 1 20 0 0
+4 5 -10 0 0
+5 1 40 0 0

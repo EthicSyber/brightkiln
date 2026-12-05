@@ -31,6 +31,13 @@
   every drawing stays byte for byte the same, every file swash loaded still loads, and a test compares both readers
   on thousands of damaged fonts. Fixtures from `scripts/make_font_fixtures.py`: `dejavu_cff.otf` (DejaVu Sans,
   2600 glyphs, converted with subroutines and `seac`) and `cid.otf` (every operator); a `font_cff` fuzz target.
+- Piece 1c, kerning: `Face::kerning` gives a glyph pair's `Kerning` (the first glyph's advance, the second's offset
+  and advance, in font units) from GPOS pair adjustment (lookup type 2, formats 1 and 2, through extension lookups)
+  of the `kern` feature of `latn` (else DFLT, else the first script), or else from the `kern` table (format 0,
+  Microsoft and Apple headers, the override bit). Checked against fontTools' reading on every pair of glyphs of three
+  fixtures (`kern0.ttf`, `kern_apple.ttf`, `gpos_pair.ttf`, with the expected values in `.kerning.txt` files beside
+  them) and of DejaVu Sans's printable ASCII and Latin-1 letters (988 kerned pairs). Not applied to layout yet
+  (piece 4). The `font_face` fuzz target also kerns glyph pairs.
 
 ## 0.34.0 (2026-12-04)
 

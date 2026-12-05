@@ -1,10 +1,3 @@
 lib font::
-lib imaging::doc::text
-lib imaging::doc::
 doc font
-doc TextLayer
 test imaging_doc_text
-test ffi_imaging_doc_text
-test imaging_doc
-test imaging_doc_history
-pytest test_imaging_doc_text.py

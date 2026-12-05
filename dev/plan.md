@@ -14,7 +14,7 @@ pieces:
 1. **Font reader** (`brightkiln::font`), replacing swash's reading: 1a the container (TTF, OTF, TTC), metrics,
    `name`, `OS/2`, `post`, `cmap` (formats 0, 4, 6, 12, 13, 14) and `glyf` outlines (done); 1b `CFF ` outlines
    (Type 2 charstrings, subroutines), and text layers switched to the reader (done); 1c kerning (`kern`, and GPOS pair
-   adjustment, lookup type 2 through extension lookups). One chat for 1a to 1c.
+   adjustment, lookup type 2 through extension lookups) (done). One chat for 1a to 1c.
 2. **Rasterizing**: UI glyphs on `imaging::path`'s coverage rasterizer, glyph caches and the GPU atlas keyed by
    glyph id, quarter-pixel horizontal positions; swash removed from Cargo.toml (its parity tests become stored
    reference outputs first).
@@ -40,7 +40,9 @@ its line metrics and its advances through the crate-private `font::compat` until
 set; outlines come from the reader. `font::compat` and `imaging/doc/text_swash_parity.rs` go when piece 4 (compat)
 and piece 2 (the swash comparisons, kept as stored outputs) are done. Kerning (1c) is offered as `Face::kerning`
 giving a `Kerning` of three values (the first glyph's advance, the second's offset and advance), GPOS's `kern`
-feature taken from the DFLT script, else `latn`, else the first script.
+feature taken from the `latn` script, else DFLT, else the first (agreed as DFLT first; changed in 1c because DejaVu
+Sans's DFLT `kern` feature lists only its non-Latin lookup, so DFLT first gave no Latin kerning at all). Piece 4 may
+pass the run's script instead.
 
 0.36 (consolidation) comes right after: the full documentation and library pass, platform services, and the
 tutorial's "File dialogs", ending with a review by CI tests on GitHub.
