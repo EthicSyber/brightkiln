@@ -95,6 +95,7 @@ pub mod cursor;
 pub mod data;
 pub mod ecs;
 pub mod editor;
+pub mod font;
 pub mod fontgen;
 mod image_io;
 pub mod imaging;

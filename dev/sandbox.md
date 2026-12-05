@@ -1284,3 +1284,19 @@ GitHub). None of this applies on the maintainer's Mac.
 - `fuzz/seeds/` was made from the demo script, the guide's worked script and editor_lab's session scripts (run
   with Python against the release library), plus random bytes from a fixed seed.
 
+
+## The font reader (0.35, 1a)
+
+- swash 0.2.10 reads outlines through skrifa 0.44 (`~/.cargo/registry/src/*/skrifa-0.44.0/src/outline/`): its
+  unhinted `glyf` path is FreeType's, and three details decide exact equality: contours start as
+  `contour_to_path_freetype` starts them; composite transforms round each 16.16 product to a whole unit; and every
+  outline moves in x by `lsb − x_min` (the first phantom point; `USE_MY_METRICS` components give theirs). DejaVu
+  Sans showed the last one (glyph 1600's `hmtx` and header disagree by one unit).
+- swash's `cmap` uses formats 4 and 12 only and picks a symbol subtable first; brightkiln's reader prefers Unicode
+  ones, so parity on every character is checked only for fonts whose choice is the same (DejaVu, bk_sans, the
+  format 4 and 12 fixtures).
+- fontTools 4.67 is installed here (`python3 -I scripts/make_font_fixtures.py`); `font::` tests take about a second
+  in a debug build (the 1.1 million character comparisons included).
+- `cargo fuzz build -O font_face` was killed for lack of memory here (7 GB, 2 cores; with `-s none` and one job
+  too): cargo-fuzz now installs (`cargo install cargo-fuzz --locked`), but the instrumented library is too big to
+  build. The font fuzz runs were done on the Mac instead.

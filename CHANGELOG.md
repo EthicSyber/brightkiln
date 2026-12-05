@@ -9,6 +9,16 @@
   terminal. A mobile dev kit (I to III: iOS/iPadOS, Android, touch UI and editor) goes last under "Then" and stays
   last. dev/plan.md: the reorder, 0.35's new point, and two stale version numbers fixed (zip methods and encryption
   for 0.51, video thumbnails for 0.55).
+- Piece 1a, the font reader: `brightkiln::font`, brightkiln's own reader of TrueType and OpenType files (`Face`,
+  `face_count`): `.ttf`, `.otf` and collections; `head`, `hhea`, `maxp`, `hmtx`, `name`, `OS/2` and `post`
+  (`LineMetrics`, `FaceInfo`, `FaceNames`); characters through `cmap` formats 0, 4, 6, 12 and 13, and variation
+  sequences through format 14 (`Face::glyph`, `variant_glyph`, `for_each_mapping`); `glyf` outlines with composite
+  glyphs (`Face::outline`, `Outline`, `Segment`), built and placed as FreeType builds and places them unhinted, so
+  they match swash's outlines exactly (checked on every glyph of DejaVu Sans, bk_sans and the fixtures, and every
+  character's glyph); limits on points, contours and nested components, errors (`FontError`) and never a panic
+  on damaged files. Rust only for now; nothing uses it yet (text layers move to it in 1b, `Font` in piece 2).
+  Fixtures from `scripts/make_font_fixtures.py` (fontTools, test-only) in `tests/assets/fonts/`; a `font_face`
+  fuzz target. dev/plan.md: 0.35's agreed pieces.
 
 ## 0.34.0 (2026-12-04)
 
