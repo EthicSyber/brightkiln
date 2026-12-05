@@ -75,7 +75,7 @@ Each version is about five pieces, agreed at its start; the order can change as 
   pixels on the software and GPU renderers; bk_sans gains accented Latin, Greek, Cyrillic and symbols. Its rich-text
   style model (font, size, weight, style, colour, decoration) maps one to one onto CSS properties, so Web Kiln II's
   computed values and Web Kiln III's rendering plug straight in, and UI rich text can later take a small HTML subset
-  as markup.
+  as markup. Grapheme clusters (UAX #29) and East Asian cell widths (UAX #11) come with it, for 0.40's terminal.
 - **0.36.0, consolidation**: a pass over the whole library after the editor and the text engine: every guide, the
   tutorial and the references brought up to date, and older APIs brought into line with the conventions set since
   (naming, options as text, controls, errors, paths that are not UTF-8 from C and Python), with the demos
@@ -103,67 +103,100 @@ Each version is about five pieces, agreed at its start; the order can change as 
 - **0.39.0, numerics**: brightkiln's own numerical library, for the rest of it to build on: n-dimensional arrays
   (integer, float and complex elements, strided views, slicing, broadcasting) and their arithmetic; linear algebra
   (matrices of any size; LU, QR, Cholesky, SVD and eigenvalues; solving and least squares), with small fixed-size
-  vectors and matrices for geometry that 0.42's 3D math builds on; the FFT (real and complex, any length) and
+  vectors and matrices for geometry that 0.44's 3D math builds on; the FFT (real and complex, any length) and
   convolution, shared by audio analysis, imaging and video; statistics (summaries, quantiles, histograms,
   correlation, regression, the common distributions and tests) and seeded random generators; numerical methods
-  (roots, minimization, integration, interpolation and splines, which 0.40's curves use); and charts (line, scatter,
+  (roots, minimization, integration, interpolation and splines, which 0.42's curves use); and charts (line, scatter,
   bar, histogram and heat map) drawn by brightkiln on the software and GPU renderers and in UI widgets, saved as PNG
   or SVG. Each operation's rule and accuracy are documented and checked against NumPy and SciPy as test-only
   references; from Rust, C and Python (arrays to and from numpy).
-- **0.40.0, curves, timelines and node graphs**: editable curves (keyframes, tangents), a multi-track timeline, and node
+- **0.40.0, Terminal I: terminal apps**: brightkiln's own low-level terminal layer, doing what curses and blessed do
+  and more: raw mode, the alternate screen, resizing, suspend and resume, and the terminal always restored, after a
+  panic, a crash signal or Ctrl+C too; keys with their modifiers (legacy sequences and modern keyboard protocols such
+  as kitty's), the mouse, bracketed paste and focus; 16, 256 and true colour, detected with fallback; a screen of
+  cells redrawn by sending only what changed; Unicode widths and grapheme clusters from 0.35's text engine; pictures
+  in terminals with kitty, sixel or iTerm graphics; and recording a session to brightkiln's own text format and
+  playing it back. Then the UI toolkit draws to a terminal through it, in a cell mode: layout units are columns and
+  rows with every rectangle snapped to whole cells, text measured in cells, the draw list turned into cells by a third
+  renderer beside the software and GPU ones (fills as cell backgrounds, outlines as joined box-drawing characters,
+  text with bold, italic and underline as cell attributes, colours blended per cell then reduced to what the terminal
+  shows, images as terminal pictures or half-blocks), mouse events at cell centres and terminal colour themes; so
+  menus, shortcuts, commands, dialogs, focus, lists, tables, tabs and the dock work in a terminal with the same code
+  and the same app scripts, and viewports show as pictures. macOS and Linux first; the platform part (terminal modes,
+  signals, size) is one module beside 0.36's platform services, so Windows (console, ConPTY) is added there alone.
+- **0.41.0, Terminal II: embedded terminal**: a terminal emulator inside brightkiln apps: a VT/xterm parser (the
+  ECMA-48 state machine; CSI, OSC and DCS sequences; SGR; modes; the alternate screen), a screen with scrollback that
+  reflows on resize, selection and copy, and a pseudo-terminal running a shell or a program (resizing, signals, exit
+  status), shown as a widget, such as a console panel in the editor. It shares 0.40's key and mouse encoding (run the
+  other way), colour model, widths and recordings, and runs brightkiln's own terminal apps through a pseudo-terminal
+  so the two test each other. bk_mono, brightkiln's monospaced font, comes here in its regular weight for the widget
+  (box-drawing and block characters drawn by code, aligned across cells); Type II adds its other weights and italic.
+  macOS and Linux first, Windows (ConPTY) later in the same platform module.
+- **0.42.0, curves, timelines and node graphs**: editable curves (keyframes, tangents), a multi-track timeline, and node
   graph editing, as widgets and as data, shared by animation, video, materials and effects.
-- **0.41.0, Type II**: the bk_sans family grows (weights, italic) and gains a monospaced companion, bk_mono; fontgen
+- **0.43.0, Type II**: the bk_sans family grows (weights, italic), and so does bk_mono (from 0.41); fontgen
   learns kerning, ligatures and a variable weight axis; signed-distance-field text for sharp text at any scale and in
   3D scenes; WOFF and WOFF2 fonts, with Brotli in `compress`.
-- **0.42.0, 3D core** (GPU only, tested on a software Vulkan): 3D math, cameras, meshes, the depth buffer, primitives,
+- **0.44.0, 3D core** (GPU only, tested on a software Vulkan): 3D math, cameras, meshes, the depth buffer, primitives,
   picking, `Transform3D` and 3D drawing in the ECS, 3D in a UI viewport.
-- **0.43.0, 3D look**: materials and textures, lights and shadows, environment lighting, transparency, basic
+- **0.45.0, 3D look**: materials and textures, lights and shadows, environment lighting, transparency, basic
   post-processing.
-- **0.44.0, 3D assets**: glTF in and out (on 0.32's JSON), instancing, level of detail, an asset catalogue.
-- **0.45.0, animation**: skeletons and skinning, keyframe clips on 0.40's curves, blending and layers, root motion,
+- **0.46.0, 3D assets**: glTF in and out (on 0.32's JSON), instancing, level of detail, an asset catalogue.
+- **0.47.0, animation**: skeletons and skinning, keyframe clips on 0.42's curves, blending and layers, root motion,
   inverse kinematics (limbs, look-at, feet and hands on surfaces), animation state machines.
-- **0.46.0 and 0.47.0, modeling**: an editable mesh structure; primitives; vertex, edge and face selection; edit tools
+- **0.48.0 and 0.49.0, modeling**: an editable mesh structure; primitives; vertex, edge and face selection; edit tools
   (extrude, inset, bevel, loop cut, merge); then modifiers (mirror, array, subdivision, booleans), UV unwrapping and
   editing, weight painting for skeletons, and export.
-- **0.48.0, 3D physics**: rigid bodies, shapes and joints, ray and shape casts, triggers, and a character controller
+- **0.50.0, 3D physics**: rigid bodies, shapes and joints, ray and shape casts, triggers, and a character controller
   (slopes, steps, ledges) with a collision-aware follow camera.
-- **0.49.0, compression, encryption and signatures**: more compression methods (bzip2, LZMA/xz, Zstandard; Brotli
-  comes with 0.41) as codecs of their own and as zip methods; in-house cryptographic building blocks (SHA-2, and
+- **0.51.0, compression, encryption and signatures**: more compression methods (bzip2, LZMA/xz, Zstandard; Brotli
+  comes with 0.43) as codecs of their own and as zip methods; in-house cryptographic building blocks (SHA-2, and
   SHA-1 only where old formats need it; AES-GCM and ChaCha20-Poly1305; PBKDF2 and Argon2; X25519 and Ed25519),
   written to run in constant time and checked against the standard test vectors (NIST, RFCs, Wycheproof); encrypted
   zip archives (WinZip AES, and reading the old ZipCrypto); and signatures in use: signed asset packs, save games and
   updates, refusing anything altered.
-- **0.50.0 to 0.52.0, gameplay systems**: pathfinding (grids, navigation meshes, flow fields for crowds); AI (state
+- **0.52.0 to 0.54.0, gameplay systems**: pathfinding (grids, navigation meshes, flow fields for crowds); AI (state
   machines, behaviour trees, utility scoring); line of sight and cover; terrain; world streaming and level of detail for
   large open worlds; 3D positional audio and an audio sync for the ECS; a save-game layer on 0.32's data formats
   (versioned saves with migration from older versions, save slots, autosave, and saving only what changed since the last
   save) and saves for very large worlds; dialogue, quests, inventory and stats as data-driven systems; fog of war and
   box selection for many units; networking (deterministic lockstep, which brightkiln's bit-identical rule already suits,
   and client-server replication of ECS state).
-- **0.53.0 and 0.54.0, video**: in-house decoding and encoding of image sequences, GIF, APNG and an open video codec
+- **0.55.0 and 0.56.0, video**: in-house decoding and encoding of image sequences, GIF, APNG and an open video codec
   (patented formats only through an optional external encoder program at run time); clips, cutting, compositing,
-  text, transitions, effects and audio on 0.40's timeline, as a scriptable pipeline; then a video editor in its own
+  text, transitions, effects and audio on 0.42's timeline, as a scriptable pipeline; then a video editor in its own
   window.
-- **0.55.0, data stores**: an embedded in-house SQL database (tables, indexes, transactions, a practical SQL subset)
+- **0.57.0, data stores**: an embedded in-house SQL database (tables, indexes, transactions, a practical SQL subset)
   for saves, game data and asset catalogues, mapped to ECS components and Python objects.
-- **0.56.0, Type III**: complex-script shaping, bidirectional text, colour emoji, font fallback across several
+- **0.58.0, Type III**: complex-script shaping, bidirectional text, colour emoji, font fallback across several
   fonts, and maths typesetting (TeX-style layout of fractions, roots, sub- and superscripts, large operators and
   matrices, written as TeX-like text or MathML), which Web Kiln III uses to draw MathML.
-- **0.57.0, font editor**: a font editing app reusing the image editor's canvas, editing fontgen's `.glyphs` sources
+- **0.59.0, font editor**: a font editing app reusing the image editor's canvas, editing fontgen's `.glyphs` sources
   live (outlines, metrics, kerning, the weight axis) with instant previews in real text.
-- **0.58.0, Web Kiln III: layout and rendering**: the CSS box model, block and inline layout, flexbox and grid, text
-  through brightkiln's own engine (complex scripts and bidi from 0.56's Type III), pages drawn to surfaces and shown in
+- **0.60.0, Web Kiln III: layout and rendering**: the CSS box model, block and inline layout, flexbox and grid, text
+  through brightkiln's own engine (complex scripts and bidi from 0.58's Type III), pages drawn to surfaces and shown in
   a UI viewport.
-- **0.59.0, Web Kiln IV: JavaScript**: an in-house ECMAScript engine with the DOM and events bound to Web Kiln's tree.
+- **0.61.0, Web Kiln IV: JavaScript**: an in-house ECMAScript engine with the DOM and events bound to Web Kiln's tree.
 
 ## Then
 
-- **Web Kiln V: fetching** (optional): an HTTP client with TLS on 0.49's in-house crypto, so pages can load what they
+- **Web Kiln V: fetching** (optional): an HTTP client with TLS on 0.51's in-house crypto, so pages can load what they
   link to.
 - **Editors**: a game editor (scenes, prefabs, an asset browser, play mode, the inspector and outliner of 0.30) and a
   modeling and animation app, both built from the layers above.
 - Together these cover third-person action-adventure, turn-based tactics, open-world role-playing and real-time
   strategy games, as well as 2D games, tools and media work.
+- **Mobile dev kit, I to III** (kept last: versions added later go before it): brightkiln apps for iPhone and iPad
+  (iOS/iPadOS) and Android from the same Rust, C and Python code, through the platforms' system frameworks only and
+  their own command-line tools. I: the iOS/iPadOS platform layer (UIKit through the Objective-C runtime; app
+  lifecycle, windows and safe areas, touch and gestures, Apple Pencil pressure and tilt, keyboards, rotation, the GPU
+  through Metal) and packaging, signing and running on simulators and devices with `xcodebuild`, `codesign` and
+  `simctl`. II: the same for Android (a native activity through the NDK, stylus pressure, the GPU through Vulkan or
+  GLES; the SDK's build-tools, `apksigner` and `adb`). III: the UI toolkit and the editor adapted to touch. Built on
+  0.36's platform services (one layer per system, replacing winit and softbuffer on phones and tablets), the GPU
+  renderer's Metal, Vulkan and GLES backends, 0.35's text input and the editor's pen pressure. How Python apps run on
+  devices (a bundled CPython runtime or not) is decided when the series starts. Late on purpose: test devices (an iPad,
+  an iPhone, an Android phone) come first.
 
 Done versions are in [CHANGELOG.md](CHANGELOG.md).
 

@@ -1,4 +1,15 @@
 # Changelog
+## 0.35.0 (in progress)
+
+- Roadmap update, from v0.34.0: the terminal comes after numerics, as 0.40 (Terminal I: a low-level terminal layer
+  like curses and blessed and more, and the UI toolkit in a cell mode drawing to a terminal with the same code and app
+  scripts) and 0.41 (Terminal II: an embedded terminal emulator with a pseudo-terminal as a widget, bringing bk_mono's
+  regular weight); every later version moves up by two (Type II 0.43, compression, encryption and signatures 0.51,
+  Type III 0.58, Web Kiln III and IV 0.60 and 0.61). Type I (0.35) gains grapheme clusters and cell widths for the
+  terminal. A mobile dev kit (I to III: iOS/iPadOS, Android, touch UI and editor) goes last under "Then" and stays
+  last. dev/plan.md: the reorder, 0.35's new point, and two stale version numbers fixed (zip methods and encryption
+  for 0.51, video thumbnails for 0.55).
+
 ## 0.34.0 (2026-12-04)
 
 Image editor. brightkiln gains an image editing app in its own window, built on its own UI: a dock of panels the user

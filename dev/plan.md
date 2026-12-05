@@ -20,6 +20,8 @@ renderers, and bk_sans with accented Latin, Greek, Cyrillic and symbols. The pro
   by the new engine), with every result that changes on purpose said so;
 - the tutorial's and guides' screenshots and golden images that new glyphs redraw (`tests/editor_guide.rs` compares
   the tutorial's byte for byte: `BK_BLESS=1` after looking at them).
+- grapheme clusters (UAX #29) and East Asian cell widths (UAX #11), which 0.40's terminal (cells, cursor moves,
+  the UI's cell mode) and 0.41's embedded terminal build on.
 
 0.36 (consolidation) comes right after: the full documentation and library pass, platform services, and the
 tutorial's "File dialogs", ending with a review by CI tests on GitHub.
@@ -34,6 +36,15 @@ random generators, numerical methods, charts; NumPy and SciPy as test-only refer
 (now 0.40) and the 3D math (now in 0.42's 3D core) that build on it; every later version moves up by one
 (compression, encryption and signatures 0.49, Web Kiln III and IV 0.58 and 0.59). Type III (now 0.56) gains maths
 typesetting (TeX-style layout, TeX-like text or MathML), which Web Kiln III uses to draw MathML.
+
+Roadmap reordered (from v0.34.0): the terminal is 0.40 (Terminal I: brightkiln's own low-level terminal layer, and
+the UI toolkit drawing to a terminal in a cell mode with the same code and app scripts) and 0.41 (Terminal II: an
+embedded terminal emulator with a pseudo-terminal, shown as a widget; bk_mono's regular weight comes with it), after
+numerics; every later version moves up by two (curves 0.42, Type II 0.43, 3D core 0.44, compression, encryption and
+signatures 0.51, Type III 0.58, Web Kiln III and IV 0.60 and 0.61). macOS and Linux first, the platform part in one
+module for Windows later. A mobile dev kit (I to III: iOS/iPadOS, Android, touch UI and editor) is last under
+"Then" and stays last: versions added later go before it. Whether Python apps on devices bundle a CPython runtime is
+decided when it starts.
 
 ## How pieces go (from 0.33)
 
@@ -132,7 +143,7 @@ Carried as they were at the release; the imaging points are where the editor may
   are not changed in place: copy entries with `add_raw` into a new one. C and Python write archives in memory only
   (`bk_zip_writer_save` writes the finished bytes; no streaming entries, which are Rust's `add_from`), and their
   entry options have no raw extra fields; a C reader made from bytes copies them. Methods besides stored and
-  deflated, and encryption, are for 0.48 (entries keep what they need). The option text of `EntryOptions` and
+  deflated, and encryption, are for 0.51 (entries keep what they need). The option text of `EntryOptions` and
   `ZipLimits` lives in `imaging::batch::text::zip`, with the other option sets' text machinery.
 - 1b2b: masks baked into alpha round once (the renderer multiplies coverage unrounded), so a file can draw one
   level away where a mask was; each baking with a backdrop merges everything below in its isolated stack, so an
@@ -410,7 +421,7 @@ Carried as they were at the release; the imaging points are where the editor may
   4 workers at once). Animations give their first frame, TIFF its first page. The disk cache is keyed by the path
   as given (one file reached by two paths is kept twice); on Windows, entries for paths that are not UTF-8 are
   pruned for room only. `file_info` (4b1a) sees a PNG's `eXIf` only within the first 256 KiB. Video and audio
-  thumbnails wait for 0.53; an encrypted cache for 0.49.
+  thumbnails wait for 0.55; an encrypted cache for 0.51.
 - 4b2a: type-ahead compares the first cell only, as typed (no search across columns, no accents folded beyond
   `char::to_lowercase`), and a large source without `find_prefix` (all of C and Python's) fills its rows in turn
   on each key; the search resets only by time when the app calls `Ui::step`. A band starts from empty space or a
