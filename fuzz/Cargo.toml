@@ -36,8 +36,8 @@ test = false
 doc = false
 
 [[bin]]
-name = "load_font"
-path = "fuzz_targets/load_font.rs"
+name = "font_raster"
+path = "fuzz_targets/font_raster.rs"
 test = false
 doc = false
 

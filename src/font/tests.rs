@@ -10,27 +10,6 @@ fn face(data: &[u8]) -> Face {
     Face::new(data.to_vec(), 0).expect("a valid face")
 }
 
-/// swash's unhinted outline in font units, as segments (the reference while swash is still a dependency).
-fn swash_outline(data: &[u8], index: usize, g: u16) -> Option<Vec<Segment>> {
-    use swash::zeno::Verb;
-    let font = swash::FontRef::from_index(data, index)?;
-    let mut ctx = swash::scale::ScaleContext::new();
-    let mut scaler = ctx.builder(font).size(0.0).hint(false).build();
-    let o = scaler.scale_outline(g)?;
-    let mut it = o.points().iter().map(|p| [p.x, p.y]);
-    let mut out = Vec::new();
-    for v in o.verbs() {
-        out.push(match v {
-            Verb::MoveTo => Segment::Move(it.next()?),
-            Verb::LineTo => Segment::Line(it.next()?),
-            Verb::QuadTo => Segment::Quad(it.next()?, it.next()?),
-            Verb::CurveTo => Segment::Cubic(it.next()?, it.next()?, it.next()?),
-            Verb::Close => Segment::Close,
-        });
-    }
-    Some(out)
-}
-
 /// A face's reading as stored records: line metrics, units per em and glyph count; one hash per 256 glyphs (each
 /// glyph's advance and outline, `None` for an outline that cannot be read); with `chars`, one per Unicode plane of
 /// every character's glyph; and the segments of eight sample glyphs.
@@ -141,34 +120,11 @@ fn our_reading(data: &[u8], index: u32, chars: bool) -> Vec<String> {
     )
 }
 
-/// swash's reading of a face, as [`reading`]'s records.
-fn swash_reading(data: &[u8], index: u32, chars: bool) -> Vec<String> {
-    let s = swash::FontRef::from_index(data, index as usize).unwrap();
-    let m = s.metrics(&[]);
-    let gm = s.glyph_metrics(&[]);
-    let map = s.charmap();
-    let glyph = |c: char| map.map(c);
-    reading(
-        [m.units_per_em as f32, m.ascent, m.descent, m.leading],
-        m.glyph_count,
-        |g| gm.advance_width(g),
-        |g| swash_outline(data, index as usize, g),
-        chars.then_some(&glyph as &dyn Fn(char) -> u16),
-    )
-}
-
 /// Every glyph's outline and advance, the line metrics and (when `chars`) every character's glyph match swash's,
-/// as stored in `tests/assets/fonts/ref/<name>.txt`.
+/// as stored in `tests/assets/fonts/ref/<name>.txt` (written while swash was a dependency, 0.35 piece 2a).
 fn matches_swash(name: &str, data: &[u8], index: u32, chars: bool) {
-    let header = format!(
-        "swash 0.2.10's reading of {name}, face {index}: metrics (units per em, ascent, descent, line gap, glyphs),\n\
-         FNV-1a 64 of each 256 glyphs' advances and outlines, {}eight sample outlines.\n\
-         Written by font::tests with BK_BLESS_FONT_REFS=1 while swash was a dependency (0.35, piece 2a).",
-        if chars { "of each plane's characters' glyphs, " } else { "" }
-    );
     let file = format!("{}.txt", name.replace(['.', ' '], "_"));
-    let theirs = swash_reading(data, index, chars);
-    super::stored::stored(&file, &header, Some(&theirs), &our_reading(data, index, chars));
+    super::stored::check(&file, "the reader", &our_reading(data, index, chars));
 }
 
 #[test]
@@ -375,20 +331,15 @@ fn cff_operators_and_limits() {
     assert_eq!(o('A').unwrap().segments()[..3], [Move([20.0, 20.0]), Line([300.0, 20.0]), Line([300.0, 400.0])]);
 }
 
-/// Bytes changed at random inside a font's `CFF ` table: our outlines still match swash's (where swash does not
-/// panic), errors included. Stored in `tests/assets/fonts/ref/damaged_cff.txt`: per font, one hash per 100 rounds of
-/// the outlines compared, and each (round, glyph) where swash panicked (not compared).
+/// Bytes changed at random inside a font's `CFF ` table: our outlines still match swash's, errors included, as
+/// stored in `tests/assets/fonts/ref/damaged_cff.txt` (written while swash was a dependency, 0.35 piece 2a): per font,
+/// one hash per 100 rounds of the outlines compared, and each (round, glyph) where swash panicked (not compared).
 #[test]
 fn damaged_cff_matches_swash() {
     use super::stored::{self, Fnv};
-    // The skipped glyphs: swash's panics when writing or comparing with swash, the stored list after.
-    let stored_skips: Vec<String> = if stored::writing() {
-        Vec::new()
-    } else {
-        stored::load("damaged_cff.txt").into_iter().filter(|r| r.starts_with("skip ")).collect()
-    };
+    let stored_records = stored::load("damaged_cff.txt");
+    let skips: Vec<&String> = stored_records.iter().filter(|r| r.starts_with("skip ")).collect();
     let mut records = Vec::new();
-    let mut skips = Vec::new();
     for (k, (data, glyphs)) in [(fixture("cid.otf"), 17u16), (fixture("dejavu_cff.otf"), 40)].into_iter().enumerate() {
         let f = face(&data);
         let cff = f.table(b"CFF ").unwrap();
@@ -396,7 +347,6 @@ fn damaged_cff_matches_swash() {
         // The header, INDEXes and DICTs, and the first charstrings and subroutines.
         let span = cff.len().min(6000);
         let mut seed = 0x2545_F491_4F6C_DD1Du64;
-        let mut compared = 0;
         let (mut h, mut n) = (Fnv::new(), 0);
         for round in 0..1500 {
             let mut d = data.clone();
@@ -406,27 +356,17 @@ fn damaged_cff_matches_swash() {
                 seed ^= seed << 17;
                 d[start + (seed >> 8) as usize % span] = (seed >> 40) as u8;
             }
-            if let Ok(ours) = Face::new(d.clone(), 0) {
+            if let Ok(ours) = Face::new(d, 0) {
                 for g in 0..glyphs {
-                    let o = ours.outline(GlyphId(g)).ok().map(|o| o.segments().to_vec());
-                    let skip = format!("skip {k} {round} {g}");
-                    match std::panic::catch_unwind(|| swash_outline(&d, 0, g)) {
-                        Ok(theirs) => {
-                            assert_eq!(o, theirs, "glyph {g}");
-                            compared += 1;
-                        }
-                        Err(_) => skips.push(skip.clone()),
+                    if skips.iter().any(|s| **s == format!("skip {k} {round} {g}")) {
+                        continue;
                     }
-                    let skipped =
-                        if stored::writing() { skips.last() == Some(&skip) } else { stored_skips.contains(&skip) };
-                    if !skipped {
-                        h.u16(g);
-                        match o {
-                            None => h.u8(0xFF),
-                            Some(o) => segments_hash(&mut h, &o),
-                        }
-                        n += 1;
+                    h.u16(g);
+                    match ours.outline(GlyphId(g)) {
+                        Err(_) => h.u8(0xFF),
+                        Ok(o) => segments_hash(&mut h, o.segments()),
                     }
+                    n += 1;
                 }
             } else {
                 h.u8(0xFE);
@@ -436,21 +376,9 @@ fn damaged_cff_matches_swash() {
                 (h, n) = (Fnv::new(), 0);
             }
         }
-        assert!(compared > 1000);
     }
-    let header = "Our CFF outlines of damaged copies of cid.otf (font 0, 17 glyphs) and dejavu_cff.otf (font 1, 40 \
-                  glyphs),\nas font::tests' damaged_cff_matches_swash makes them, where they matched swash 0.2.10's: \
-                  per font, FNV-1a 64 of\neach 100 rounds' outlines (the count compared), and each (font, round, \
-                  glyph) where swash's release\nbuild panicked (not compared). Written with BK_BLESS_FONT_REFS=1 in \
-                  a release build while swash was a\ndependency (0.35, piece 2a).";
-    let mut all = records.clone();
-    all.extend(if stored::writing() { skips.clone() } else { stored_skips.clone() });
-    if stored::writing() {
-        stored::write("damaged_cff.txt", header, &all);
-    }
-    stored::check("damaged_cff.txt", "the reader", &all);
-    // swash's debug build panics where its release build wraps: it may skip more, never fewer.
-    assert!(stored_skips.iter().all(|s| skips.contains(s)) || stored::writing(), "swash panicked elsewhere");
+    records.extend(skips.into_iter().cloned());
+    stored::check("damaged_cff.txt", "the reader", &records);
 }
 
 #[test]

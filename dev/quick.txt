@@ -1,3 +1,13 @@
 lib font::
+lib text::
+lib fontgen::
 lib imaging::doc::text
+doc Font
 test imaging_doc_text
+test golden
+test gpu_golden
+test ui
+test ui_text
+test ui_dock
+test editor_guide
+test fontgen

@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
-//! Glyph atlas: glyph bitmaps are rasterized on the CPU (by the same code as the software renderer),
-//! packed into shared textures, and drawn as textured quads.
+//! Glyph atlas: glyph bitmaps are rasterized on the CPU (by the same code as the software renderer), one per glyph,
+//! size and quarter-pixel offset, packed into shared textures, and drawn as textured quads.
 //!
 //! Atlas texels are (255, 255, 255, coverage), so drawing with a colour tint gives
 //! (tint.rgb, coverage * tint.a): the same straight-alpha blend the software renderer does per pixel.
@@ -40,22 +40,23 @@ pub(super) struct Slot {
 #[derive(Default)]
 pub(super) struct Atlas {
     pages: Vec<Page>,
-    glyphs: HashMap<(u64, char, u32), Slot>,
+    /// Keyed by font id, glyph id, pixel size's bits and quarter-pixel offset.
+    glyphs: HashMap<(u64, u16, u32, u8), Slot>,
     next_page_id: u64,
 }
 
 impl Atlas {
     /// The slot for `g`, rasterizing and uploading it first if it is not in the atlas yet.
     pub(super) fn slot(&mut self, ctx: &GpuContext, font: &mut Font, g: &PlacedGlyph, px: f32) -> Slot {
-        let key = (font.id(), g.ch, px.to_bits());
+        let key = (font.id(), g.glyph, px.to_bits(), g.quarter);
         if let Some(s) = self.glyphs.get(&key) {
             return s.clone();
         }
-        let coverage = font.coverage(g.ch, px);
         let (w, h) = (g.width as u32, g.height as u32);
         let (page, x, y) = self.allocate(ctx, w, h);
+        let coverage = font.coverage(g, px);
         let mut rgba = Vec::with_capacity(coverage.len() * 4);
-        for c in &coverage {
+        for c in coverage {
             rgba.extend_from_slice(&[255, 255, 255, *c]);
         }
         let p = &self.pages[page];

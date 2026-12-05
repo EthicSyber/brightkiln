@@ -1,16 +1,19 @@
 #![forbid(unsafe_code)]
-//! TrueType/OpenType text via swash (a maintained pure-Rust font scaler), with a per-size glyph cache.
+//! TrueType/OpenType text: glyphs read by brightkiln's font reader ([`font::Face`](crate::font::Face)) and drawn
+//! by its coverage rasterizer ([`imaging::path`](crate::imaging::path)), with a per-font glyph cache.
 //!
 //! Layout (where each glyph goes) is done once, by [`Font::layout`], and shared by the software renderer
-//! (`Font::draw`) and the GPU renderer (`Canvas::draw_text`), so both put every glyph at the same pixel.
+//! (`Font::draw`) and the GPU renderer (`Canvas::draw_text`), so both put every glyph at the same pixel. Glyphs sit
+//! at quarter-pixel horizontal positions: the pen (the sum of the advances) is rounded to the nearest quarter pixel
+//! and each glyph is drawn at that quarter, so spacing follows the font's advances to a quarter pixel. Each line's
+//! baseline is a whole pixel.
 
+use crate::font::{Face, GlyphId};
+use crate::imaging::path::{self, Path};
 use crate::surface::{Color, Surface};
+use crate::Rect;
 use std::collections::HashMap;
-use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU64, Ordering};
-use swash::scale::{Render, ScaleContext, Source};
-use swash::zeno::Format;
-use swash::{CacheKey, FontRef};
 
 static NEXT_FONT_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -18,27 +21,33 @@ static NEXT_FONT_ID: AtomicU64 = AtomicU64::new(1);
 pub struct Font {
     #[cfg_attr(not(feature = "gpu"), allow(dead_code))] // only the GPU glyph atlas reads it
     id: u64,
-    data: Vec<u8>,
-    offset: u32,
-    key: CacheKey,
-    scaler_cache: ScaleContext,
-    cache: HashMap<(char, u32), (GlyphInfo, Vec<u8>)>,
+    face: Face,
+    cache: HashMap<GlyphKey, Glyph>,
+    /// The bytes of the bitmaps in `cache`.
+    cached: usize,
 }
 
-/// Size and placement of one rasterized glyph, relative to its pen position and the baseline.
-#[derive(Clone, Copy)]
-struct GlyphInfo {
+/// A glyph id, a pixel size's bits and a quarter-pixel offset (0 to 3).
+type GlyphKey = (u16, u32, u8);
+
+/// When the cached bitmaps of a font pass this many bytes, its cache starts over.
+const CACHE_BYTES: usize = 16 << 20;
+
+/// One rasterized glyph: its bitmap's size and placement relative to its pen position's whole pixel and the
+/// baseline, and its coverage (0-255, row-major, `width * height`).
+struct Glyph {
     width: usize,
     height: usize,
-    left: i32, // pixels from the pen position to the bitmap's left edge
+    left: i32, // pixels from the pen's whole pixel to the bitmap's left edge
     top: i32,  // pixels from the baseline up to the bitmap's top edge
-    advance: f32,
+    coverage: Vec<u8>,
 }
 
-/// One visible glyph, positioned: its bitmap's top-left pixel and size.
+/// One visible glyph, positioned: its glyph id and quarter-pixel offset, its bitmap's top-left pixel and size.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PlacedGlyph {
-    pub ch: char,
+    pub glyph: u16,
+    pub quarter: u8,
     pub x: i32,
     pub y: i32,
     pub width: usize,
@@ -56,32 +65,17 @@ fn clamp_px(px: f32) -> f32 {
 }
 
 impl Font {
-    /// Another `Font` over the same face (same id, so it shares GPU glyph atlases), with empty caches: for handing a
+    /// Another `Font` over the same face (same id, so it shares GPU glyph atlases), with an empty cache: for handing a
     /// copy of a C font handle's font to something that keeps it.
     pub(crate) fn duplicate(&self) -> Font {
-        Font {
-            id: self.id,
-            data: self.data.clone(),
-            offset: self.offset,
-            key: self.key,
-            scaler_cache: ScaleContext::new(),
-            cache: HashMap::new(),
-        }
+        Font { id: self.id, face: self.face.clone(), cache: HashMap::new(), cached: 0 }
     }
 
-    /// Loads a font from the bytes of a TrueType file.
+    /// Loads a font from the bytes of a TrueType or OpenType file (its first face), as
+    /// [`font::Face::new`](crate::font::Face::new) reads it.
     pub fn from_bytes(data: &[u8]) -> Result<Self, String> {
-        // The font libraries parse untrusted bytes. A bug in them must never take the caller down, so a panic
-        // while reading the file means "not a valid font".
-        let (offset, key) = catch_unwind(|| Self::check(data)).map_err(|_| "not a valid font file".to_string())??;
-        Ok(Self {
-            id: NEXT_FONT_ID.fetch_add(1, Ordering::Relaxed),
-            data: data.to_vec(),
-            offset,
-            key,
-            scaler_cache: ScaleContext::new(),
-            cache: HashMap::new(),
-        })
+        let face = Face::new(data.to_vec(), 0).map_err(|e| format!("not a valid font file ({})", e.message()))?;
+        Ok(Self { id: NEXT_FONT_ID.fetch_add(1, Ordering::Relaxed), face, cache: HashMap::new(), cached: 0 })
     }
 
     /// brightkiln's built-in font, **bk_sans**: a monoline geometric sans covering printable ASCII, the arrows
@@ -107,80 +101,95 @@ impl Font {
         include_bytes!("../assets/fonts/bk_sans.ttf")
     }
 
-    /// Parse the font header and refuse fonts the rest of the code cannot safely use.
-    fn check(data: &[u8]) -> Result<(u32, CacheKey), String> {
-        let font = FontRef::from_index(data, 0).ok_or("not a valid font file")?;
-        // Every font must have horizontal metrics: the OpenType specification requires `hhea` and `hmtx`.
-        // This is also a safety check. swash subtracts one from the metric count in `hhea` when it looks up a
-        // glyph's width, and a missing or truncated table reads as a count of 0, which overflows (a panic in
-        // builds with overflow checks, which includes debug builds and the fuzzer). Real fonts always have at
-        // least one metric.
-        let hhea = font.table(swash::tag_from_bytes(b"hhea")).unwrap_or(&[]);
-        let long_metrics = hhea.get(34..36).map_or(0, |b| u16::from_be_bytes([b[0], b[1]]));
-        if long_metrics == 0 || font.table(swash::tag_from_bytes(b"hmtx")).is_none() {
-            return Err("not a valid font file (it has no horizontal metrics)".to_string());
-        }
-        Ok((font.offset, font.key))
-    }
-
     /// Unique per loaded font; lets the GPU glyph atlas tell fonts apart.
     #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
     pub(crate) fn id(&self) -> u64 {
         self.id
     }
 
-    fn glyph(&mut self, ch: char, px: f32) -> &(GlyphInfo, Vec<u8>) {
-        let key = (ch, px.to_bits());
-        if self.cache.len() > 4096 {
-            self.cache.clear();
-        }
+    /// Pixels per font unit at `px`.
+    fn scale(&self, px: f32) -> f32 {
+        px / self.face.units_per_em() as f32
+    }
+
+    /// The glyph of `ch` (the missing glyph, 0, when the font has none) and its advance in pixels at `px`.
+    fn char_glyph(&self, ch: char, px: f32) -> (u16, f32) {
+        let g = self.face.glyph(ch).unwrap_or(GlyphId(0));
+        (g.0, self.face.advance(g) as f32 * self.scale(px))
+    }
+
+    fn glyph(&mut self, g: u16, px: f32, quarter: u8) -> &Glyph {
+        let key = (g, px.to_bits(), quarter);
         if !self.cache.contains_key(&key) {
-            let entry = self.rasterize(ch, px);
-            self.cache.insert(key, entry);
+            let glyph = self.rasterize(g, px, quarter);
+            if self.cached + glyph.coverage.len() > CACHE_BYTES {
+                self.cache.clear();
+                self.cached = 0;
+            }
+            self.cached += glyph.coverage.len();
+            self.cache.insert(key, glyph);
         }
         &self.cache[&key]
     }
 
-    fn rasterize(&mut self, ch: char, px: f32) -> (GlyphInfo, Vec<u8>) {
-        // A damaged font can make the font libraries panic while they read glyph data. That must not escape:
-        // the glyph is drawn blank instead, and the scaler (whose state a panic may have left half-updated) is
-        // started afresh.
-        match catch_unwind(AssertUnwindSafe(|| self.rasterize_unchecked(ch, px))) {
-            Ok(entry) => entry,
-            Err(_) => {
-                self.scaler_cache = ScaleContext::new();
-                (GlyphInfo { width: 0, height: 0, left: 0, top: 0, advance: 0.0 }, Vec::new())
+    /// Draws glyph `g` at `px` with its pen `quarter / 4` pixel right of a whole pixel, on a baseline at y = 0. A
+    /// glyph the reader cannot read, or with no outline, has no bitmap.
+    fn rasterize(&self, g: u16, px: f32, quarter: u8) -> Glyph {
+        let empty = Glyph { width: 0, height: 0, left: 0, top: 0, coverage: Vec::new() };
+        let Ok(outline) = self.face.outline(GlyphId(g)) else { return empty };
+        let (s, dx) = (self.scale(px), quarter as f32 * 0.25);
+        let at = |p: [f32; 2]| [p[0] * s + dx, -p[1] * s];
+        let mut path = Path::new();
+        for seg in outline.segments() {
+            use crate::font::Segment::*;
+            match *seg {
+                Move(p) => {
+                    let [x, y] = at(p);
+                    path.move_to(x, y);
+                }
+                Line(p) => {
+                    let [x, y] = at(p);
+                    path.line_to(x, y);
+                }
+                Quad(c, p) => {
+                    let ([cx, cy], [x, y]) = (at(c), at(p));
+                    path.quad_to(cx, cy, x, y);
+                }
+                Cubic(c1, c2, p) => {
+                    let [x, y] = at(p);
+                    path.cubic_to(at(c1), at(c2), x, y);
+                }
+                Close => path.close(),
             }
         }
-    }
-
-    fn rasterize_unchecked(&mut self, ch: char, px: f32) -> (GlyphInfo, Vec<u8>) {
-        let font = FontRef { data: &self.data, offset: self.offset, key: self.key };
-        let glyph_id = font.charmap().map(ch);
-        let advance = font.glyph_metrics(&[]).scale(px).advance_width(glyph_id);
-        let mut scaler = self.scaler_cache.builder(font).size(px).hint(false).build();
-        match Render::new(&[Source::Outline]).format(Format::Alpha).render(&mut scaler, glyph_id) {
-            Some(img)
-                if img.placement.width > 0
-                    && img.placement.height > 0
-                    && img.data.len() == img.placement.width as usize * img.placement.height as usize =>
-            {
-                let p = img.placement;
-                let info =
-                    GlyphInfo { width: p.width as usize, height: p.height as usize, left: p.left, top: p.top, advance };
-                (info, img.data)
-            }
-            _ => (GlyphInfo { width: 0, height: 0, left: 0, top: 0, advance }, Vec::new()),
+        let Some(b) = path.bounds() else { return empty };
+        // A damaged font's points may lie far away: only a few ems around the pen are drawn.
+        let reach = (px.ceil() as i32) * 4;
+        let (x0, y0) = (b.x.max(-reach), b.y.max(-reach));
+        let (x1, y1) = (b.x.saturating_add(b.w).min(reach), b.y.saturating_add(b.h).min(reach));
+        if x1 <= x0 || y1 <= y0 {
+            return empty;
         }
+        let rect = Rect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+        let (w, h) = (rect.w as usize, rect.h as usize);
+        let mut coverage = vec![0u8; w * h];
+        let drawn = path::rows(&path, rect, true, |y, c| {
+            for (d, v) in coverage[y * w..(y + 1) * w].iter_mut().zip(c) {
+                *d = (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+            }
+            Ok(())
+        });
+        if drawn.is_err() {
+            return empty;
+        }
+        Glyph { width: w, height: h, left: rect.x, top: -rect.y, coverage }
     }
 
     /// (ascent, line height) in pixels at `px`.
     fn line_metrics(&self, px: f32) -> (f32, f32) {
-        let font = FontRef { data: &self.data, offset: self.offset, key: self.key };
-        match catch_unwind(AssertUnwindSafe(|| font.metrics(&[]).scale(px))) {
-            Ok(m) => (m.ascent, m.ascent + m.descent + m.leading),
-            Err(_) => (px * 0.8, px * 1.2), // a damaged font: sensible proportions
-        }
+        let (m, s) = (self.face.line_metrics(), self.scale(px));
+        let ascent = m.ascent as f32 * s;
+        (ascent, ascent + m.descent as f32 * s + m.line_gap as f32 * s)
     }
 
     /// Size in pixels of `text` (handles '\n').
@@ -195,7 +204,7 @@ impl Font {
                 pen = 0.0;
                 lines += 1;
             } else {
-                pen += self.glyph(ch, px).0.advance;
+                pen += self.char_glyph(ch, px).1;
             }
         }
         max_w = max_w.max(pen);
@@ -215,31 +224,36 @@ impl Font {
                 baseline += line_h;
                 continue;
             }
-            let m = self.glyph(ch, px).0;
+            let (g, advance) = self.char_glyph(ch, px);
+            // The pen to the nearest quarter pixel: a whole pixel and a quarter.
+            let quarters = (pen_x as f64 * 4.0).round() as i64;
+            let (whole, quarter) = (quarters.div_euclid(4), quarters.rem_euclid(4) as u8);
+            let m = self.glyph(g, px, quarter);
             if m.width > 0 && m.height > 0 {
                 out.push(PlacedGlyph {
-                    ch,
-                    x: (pen_x + m.left as f32).round() as i32,
-                    y: (baseline - m.top as f32).round() as i32,
+                    glyph: g,
+                    quarter,
+                    x: (whole + m.left as i64).clamp(i32::MIN as i64, i32::MAX as i64) as i32,
+                    y: (baseline.round() as i32).saturating_sub(m.top),
                     width: m.width,
                     height: m.height,
                 });
             }
-            pen_x += m.advance;
+            pen_x += advance;
         }
         (out, px)
     }
 
-    /// Coverage (0-255, row-major, `width * height`) of one glyph at an already-clamped pixel size.
-    pub(crate) fn coverage(&mut self, ch: char, px: f32) -> Vec<u8> {
-        self.glyph(ch, px).1.clone()
+    /// Coverage (0-255, row-major, `width * height`) of a placed glyph at an already-clamped pixel size.
+    pub(crate) fn coverage(&mut self, g: &PlacedGlyph, px: f32) -> &[u8] {
+        &self.glyph(g.glyph, px, g.quarter).coverage
     }
 
     /// Draw `text` with its top-left corner at (x, y).
     pub fn draw(&mut self, dst: &mut Surface, text: &str, x: i32, y: i32, px: f32, color: Color) {
         let (glyphs, px) = self.layout(text, x, y, px);
         for g in glyphs {
-            let bitmap = self.coverage(g.ch, px);
+            let bitmap = self.coverage(&g, px);
             for row in 0..g.height {
                 for col in 0..g.width {
                     let cov = bitmap[row * g.width + col] as u32;
@@ -276,8 +290,45 @@ mod tests {
         let mut f = Font::builtin();
         let (g, px) = f.layout("a b\nc", 5, 7, 20.0);
         assert_eq!(px, 20.0);
-        assert_eq!(g.iter().map(|g| g.ch).collect::<String>(), "abc"); // the space has no bitmap
+        let ids: Vec<u16> = "abc".chars().map(|c| f.char_glyph(c, 20.0).0).collect();
+        assert_eq!(g.iter().map(|g| g.glyph).collect::<Vec<_>>(), ids); // the space has no bitmap
         assert!(g[2].y > g[0].y, "the second line is lower");
         assert_eq!(f.layout("x", 0, 0, f32::NAN).1, 16.0); // bad sizes are clamped identically everywhere
+    }
+
+    #[test]
+    fn pens_round_to_quarter_pixels() {
+        let mut f = Font::builtin();
+        let px = 13.0;
+        let (g, adv) = f.char_glyph('i', px);
+        let (placed, _) = f.layout("iiiiiiii", 0, 0, px);
+        assert_eq!(placed.len(), 8);
+        for (k, p) in placed.iter().enumerate() {
+            let q = (k as f32 * adv * 4.0).round() as i32;
+            assert_eq!((p.glyph, p.quarter as i32), (g, q.rem_euclid(4)), "glyph {k}");
+        }
+        // Each quarter is its own bitmap, shifted right by a quarter pixel: the ink moves right.
+        let ink = |q: u8| {
+            let b = f.glyph(g, px, q);
+            let (w, c) = (b.width, &b.coverage);
+            let sum: f64 = c.iter().map(|&v| v as f64).sum();
+            let x: f64 = c.iter().enumerate().map(|(i, &v)| (i % w) as f64 * v as f64).sum();
+            x / sum + b.left as f64
+        };
+        let centres: Vec<f64> = (0..4).map(ink).collect();
+        for w in centres.windows(2) {
+            assert!((w[1] - w[0] - 0.25).abs() < 0.02, "{centres:?}");
+        }
+    }
+
+    #[test]
+    fn the_same_glyph_is_cached_once() {
+        let mut f = Font::builtin();
+        // Two characters missing from bk_sans both draw the missing glyph, from one cached bitmap.
+        let (a, b) = (f.char_glyph('\u{4E00}', 20.0).0, f.char_glyph('\u{4E01}', 20.0).0);
+        assert_eq!((a, b), (0, 0));
+        f.layout("\u{4E00}\u{4E01}", 0, 0, 20.0);
+        assert!(f.cache.len() <= 2, "one bitmap per quarter used");
+        assert!(f.cache.keys().all(|k| k.0 == 0));
     }
 }

@@ -46,6 +46,17 @@
   copies swash loaded and a hash per 25 (`text_swash_parity.rs`). Each test still checks swash too until piece 2b
   removes it. The text layers' slow reference (`tests/imaging_doc_text.rs`) reads its fonts with `font::Face`, its
   test font's reading kept as a hash checked against swash. Nothing drawn changes.
+- Piece 2b, UI text on brightkiln's rasterizer, swash removed: `Font` reads its file with `font::Face` (first face,
+  Unicode `cmap` subtables first) and draws glyphs with `imaging::path`'s coverage rasterizer (antialiased, nonzero,
+  the outline scaled and filled, `round(coverage · 255)`). Glyphs sit at quarter-pixel horizontal positions: the pen
+  is rounded to the nearest quarter pixel and each glyph is drawn at its quarter, each line's baseline on a whole
+  pixel, so UI text changes slightly everywhere (goldens and the tutorial's screenshots written again). `Font`'s glyph
+  cache and the GPU atlas are keyed by glyph id, size and quarter (characters sharing a glyph share its bitmap);
+  `Font`'s cache starts over past 16 MB instead of 4096 glyphs. `measure` adds advances without rasterizing. No
+  `catch_unwind` around fonts any more: the reader and rasterizer are brightkiln's own and fuzzed. swash leaves
+  `[dependencies]` and `[dev-dependencies]`; the swash comparisons check the stored outputs of 2a only; text layers
+  draw byte for byte as before. The `load_font` fuzz target becomes `font_raster` (sizes from 1 to 512 px and every
+  quarter on damaged fonts).
 
 ## 0.34.0 (2026-12-04)
 

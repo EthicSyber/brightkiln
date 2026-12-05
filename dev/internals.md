@@ -815,9 +815,10 @@ module others will reuse.
 
 ## Text layers (`imaging/doc/text.rs`, 0.34 2d3)
 
-- `TextFont` (an `Arc<Face>`: bytes, face, FNV hash, swash's offset and key, metrics in font units, and a
-  `Mutex<Cache>` of characters' glyphs and advances and glyphs' outlines as `Seg`s, 4096 each; every swash call under
-  `catch_unwind`, a failure drawing nothing), `TextLayer` (public settings plus a private `drawn: Option<Arc<Drawn>>`
+- `TextFont` (an `Arc<Face>`: bytes, face, FNV hash, the `font::Face` for outlines and `font::compat`'s `SwashFace`
+  for line metrics, characters and advances (0.35 1b; compat goes in piece 4), metrics in font units, and a
+  `Mutex<Cache>` of characters' glyphs and advances and glyphs' outlines as `Seg`s, 4096 each; a glyph the reader
+  cannot read draws nothing), `TextLayer` (public settings plus a private `drawn: Option<Arc<Drawn>>`
   holding the settings it drew, the format, the raster and its corner), `TextLayout` / `TextLine`.
   `TextLayer::sync(fmt)` draws unless the drawing held is of these settings at that format: `doc::check` calls it,
   so every `insert`, `edit`, `replace`, `put_back`, `assemble` and `set_depth` keeps text drawn; the geometry
@@ -846,8 +847,9 @@ module others will reuse.
   through `text_from_text` / `text_to_text` and the layout through `layout_to_text` in `batch/text/edit.rs`;
   `ffi_imaging_doc::add_layer` is crate-wide). Python: the "text layers (2d3)" part of `Document` in
   `_imaging_doc.py` (`_font`, `_text_settings`, `_TextFont`).
-- Tests: `tests/imaging_doc_text.rs` (`ref_glyphs` / `ref_draw`: outlines from swash, a dev-dependency, flattened as
-  `Path` does, each contour clipped to each pixel by Sutherland–Hodgman; `mapped_by` for transforms and geometry;
+- Tests: `tests/imaging_doc_text.rs` (`ref_glyphs` / `ref_draw`: outlines from `font::Face`, swash's reading kept as
+  `TEST_FONT_READING` and `tests/assets/fonts/ref/` (0.35 2a), flattened as `Path` does, each contour clipped to
+  each pixel by Sutherland–Hodgman; `mapped_by` for transforms and geometry;
   `fresh` checks a layer holds its settings' drawing); `doc_fix::text_layer` and `test_font` (a `fontgen` font of
   2048 units with overlapping strokes); fuzz `text_layer`; `tests/ffi_imaging_doc_text.rs`,
   `python/tests/test_imaging_doc_text.py`.
@@ -1687,3 +1689,15 @@ module others will reuse.
 - `csp::convert` computes Y, then U and V, in bands of 32 rows with `Runner::each` (disjoint `&mut` parts, one
   per item); the alpha cleanup and padding stay serial.
 
+## UI text (`text.rs`, `gpu/text.rs`, 0.35 2b)
+
+- `Font`: a `font::Face` (first face), an id (shared by `duplicate`, so C font handles share atlases) and a cache of
+  `Glyph`s (size, left and top from the pen's whole pixel and the baseline, coverage bytes) keyed by
+  `(glyph id, px bits, quarter)`, cleared past 16 MB of coverage. `rasterize` scales the outline by px/upem (y down),
+  shifts it by quarter/4 px, takes `Path::bounds` clipped to 4 px-sizes around the pen (damaged fonts' far points)
+  and fills it with `path::rows` (antialiased, nonzero), `round(v · 255)`. `layout` rounds the pen to quarters
+  (`div_euclid` / `rem_euclid` by 4) and each line's baseline to a whole pixel; `measure` sums advances only (no
+  rasterizing). Advances are `advance · (px / upem)` and line metrics scaled each, as swash scaled them.
+- The GPU atlas (`gpu/text.rs`) keys slots by `(font id, glyph id, px bits, quarter)` and uploads `Font::coverage`.
+- Tests: `text::tests`, the goldens (`tests/golden`, `docs/images/editor`); fuzz `font_raster` (sizes and quarters
+  from damaged fonts).

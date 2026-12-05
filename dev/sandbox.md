@@ -1358,3 +1358,21 @@ GitHub). None of this applies on the maintainer's Mac.
   so the stored skip list comes from the release build and debug runs may only skip more.
 - Text layers' drawings were hashed by a temporary example (5 fonts, 2 texts, 4 sizes, 4 placements, both depths):
   `all 0eebe8f998e53704` before 2b; 2b must print the same.
+
+## UI text off swash (0.35, 2b)
+
+- Text layers' hashes after 2b: the same (`all 0eebe8f998e53704`).
+- The goldens of UI text live in two places with two switches: `BRIGHTKILN_UPDATE_GOLDEN=1` rewrites
+  `tests/golden/*.png` (golden, ui*, sprite, imaging_browse_dialog, fontgen), `BK_BLESS=1` rewrites
+  `docs/images/editor/` (editor_guide). Run both on the files the run lists, then compare with `git show HEAD:` in a
+  small PIL script (the window of the most difference, 4x, before and after side by side); 46 files changed in 2b.
+- `export` in one Bash call does not reach the next: put `CARGO_PROFILE_RELEASE_LTO=false` in a job script, or a
+  release build of the integration tests takes over 25 minutes (with LTO) instead of about 8.
+- `cargo metadata` in `fuzz/` drops packages no longer used from `fuzz/Cargo.lock` without updating the rest.
+- No GPU adapter here: `gpu_golden` runs no tests, so the atlas's new key is checked by clippy and on the Mac only.
+- The disk filled (73 GB here) when 2b's dependency change rebuilt every test binary next to 2a's: `target/debug` held
+  57 GB. Run the full debug tests with `CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0` (about 15 GB), and clear
+  `target/debug` between sub-pieces that change dependencies.
+- `scripts/check_header.sh` regenerates `include/brightkiln.h` in place: after a failed check, `git checkout
+  include/brightkiln.h`. A `Font` doc comment edit shows there (cbindgen copies the struct's doc into the header).
+

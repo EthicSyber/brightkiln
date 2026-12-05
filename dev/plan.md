@@ -49,12 +49,14 @@ a dependency) and 2b (UI glyphs on `path::coverage`, swash removed). `Font` read
 Unicode `cmap` first), not `font::compat`; no `catch_unwind` around the reader or the rasterizer (in-house and
 fuzzed, as the codecs); the pen rounded to the nearest quarter pixel, the baseline to a whole pixel per line; caches
 keyed by glyph id, size and quarter, `Font`'s with a 16 MB budget. 2a (done): `tests/assets/fonts/ref/` holds
-swash's readings (written with `BK_BLESS_FONT_REFS=1` in a release build; `font::stored` reads and writes them).
-What could not be kept: `BK_FONT_ROUNDS` past 150 compares only the first 150 copies (DejaVu 30) with swash's (more
-are only read); glyphs where swash panicked stay uncompared (none in the release build that wrote the files); the 7
-in 432 000 components placed by points past those loaded stay skipped (skrifa read leftover buffer contents).
-`bk_sans_ttf.txt` is swash's reading of today's bk_sans: when piece 5 changes the font, it becomes a reading of the
-reader (write it again from the reader then, saying so in its header).
+swash's readings (written with `BK_BLESS_FONT_REFS=1` in a release build; `font::stored` reads them, and wrote them
+in 2a). 2b (done): `Font` on the reader and `path`'s rasterizer, swash gone; the `load_font` fuzz target became
+`font_raster`. What could not be kept: `BK_FONT_ROUNDS` past 150 compares only the first 150 copies (DejaVu Sans's
+first 25 of 30) with swash's (more are only read); glyphs where swash panicked stay uncompared (none in the
+release build that wrote the files); the 7 in 432 000 components placed by points past those loaded stay skipped
+(skrifa read leftover buffer contents). `bk_sans_ttf.txt` is swash's reading of today's bk_sans: when piece 5
+changes the font, it becomes the reader's reading (write it again from the reader with 2a's writer, saying so in its
+header).
 
 0.36 (consolidation) comes right after: the full documentation and library pass, platform services, and the
 tutorial's "File dialogs", ending with a review by CI tests on GitHub.

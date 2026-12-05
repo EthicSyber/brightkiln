@@ -1,6 +1,7 @@
 //! Stored reference outputs (0.35, piece 2): what swash 0.2.10 read from the test fonts, written while swash was a
-//! dependency (`BK_BLESS_FONT_REFS=1`) and kept as small text files in `tests/assets/fonts/ref/`, so that the font
-//! reader is still compared with it after swash is gone.
+//! dependency (piece 2a, with `BK_BLESS_FONT_REFS=1`) and kept as small text files in `tests/assets/fonts/ref/`, so
+//! that the font reader is still compared with it now that swash is gone. Nothing writes them any more: a stored file
+//! changes only when its font does, and its header must then say it is the reader's reading.
 //!
 //! A file is comment lines (`#`) and then one record per line. Records are FNV-1a 64 hashes over blocks of glyphs,
 //! characters or damaged copies, with full segment lists for a few sample glyphs (to see what changed).
@@ -51,30 +52,10 @@ fn path(name: &str) -> PathBuf {
     PathBuf::from(format!("{}/tests/assets/fonts/ref/{name}", env!("CARGO_MANIFEST_DIR")))
 }
 
-/// Whether this run writes the stored files (only while swash is a dependency: piece 2a).
-pub(crate) fn writing() -> bool {
-    std::env::var_os("BK_BLESS_FONT_REFS").is_some()
-}
-
 /// The records of a stored file (comments left out).
 pub(crate) fn load(name: &str) -> Vec<String> {
     let text = std::fs::read_to_string(path(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
     text.lines().filter(|l| !l.starts_with('#') && !l.is_empty()).map(str::to_string).collect()
-}
-
-/// Writes `records` as stored file `name` under a comment header.
-pub(crate) fn write(name: &str, header: &str, records: &[String]) {
-    let mut text = String::new();
-    for h in header.lines() {
-        text.push_str(&format!("# {h}\n"));
-    }
-    for r in records {
-        text.push_str(r);
-        text.push('\n');
-    }
-    let p = path(name);
-    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-    std::fs::write(p, text).unwrap();
 }
 
 /// Compares `records` with stored file `name`, listing the first records that differ.
@@ -90,17 +71,4 @@ pub(crate) fn check(name: &str, what: &str, records: &[String]) {
     let n = diff.len();
     diff.truncate(6);
     assert!(n == 0, "{name}: {n} records differ from {what}'s reading\n{}", diff.join("\n"));
-}
-
-/// Writes (when [`writing`]) or checks stored file `name`: `theirs` is swash's reading (while swash is a
-/// dependency), `ours` the reader's. Both must match the stored records.
-pub(crate) fn stored(name: &str, header: &str, theirs: Option<&[String]>, ours: &[String]) {
-    if writing() {
-        let theirs = theirs.expect("the stored files are written from swash's reading");
-        write(name, header, theirs);
-    }
-    if let Some(t) = theirs {
-        check(name, "swash", t);
-    }
-    check(name, "the reader", ours);
 }

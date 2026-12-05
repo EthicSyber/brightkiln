@@ -140,12 +140,6 @@ impl SwashFace {
         u16_at(d, self.hmtx.wrapping_add(i * 4)).unwrap_or(0)
     }
 
-    /// Whether the face has no long metrics (where swash's debug build failed on every advance).
-    #[cfg(test)]
-    pub(crate) fn no_long_metrics(&self) -> bool {
-        self.long_metrics == 0
-    }
-
     /// A character's glyph (0 for none).
     pub(crate) fn glyph(&self, d: &[u8], ch: char) -> u16 {
         let Some((at, format, symbol)) = self.cmap else { return 0 };

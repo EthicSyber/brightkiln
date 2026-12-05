@@ -53,14 +53,14 @@ fn every_character_maps_to_its_glyph() {
         "glyph a 500\ndot 250 250 100\nglyph b 500\ndot 250 250 100\nglyph z 500\nglyph U+00E9 500\nglyph U+FFFE 10\n",
     );
     let ttf = s.to_ttf().unwrap();
-    let font = swash::FontRef::from_index(&ttf, 0).unwrap();
-    let cm = font.charmap();
-    let ids: Vec<u16> = ['a', 'b', 'z', '\u{e9}', '\u{fffe}'].iter().map(|&c| cm.map(c)).collect();
+    let font = crate::font::Face::new(ttf, 0).unwrap();
+    let id = |c: char| font.glyph(c).map_or(0, |g| g.0);
+    let ids: Vec<u16> = ['a', 'b', 'z', '\u{e9}', '\u{fffe}'].into_iter().map(id).collect();
     assert_eq!(ids, [1, 2, 3, 4, 5]);
-    assert_eq!(cm.map('c'), 0);
-    let m = font.glyph_metrics(&[]);
-    assert_eq!(m.advance_width(5), 10.0);
-    assert_eq!(m.advance_width(0), 500.0); // .notdef is half an em
+    assert_eq!(id('c'), 0);
+    use crate::font::GlyphId;
+    assert_eq!(font.advance(GlyphId(5)), 10);
+    assert_eq!(font.advance(GlyphId(0)), 500); // .notdef is half an em
 }
 
 #[test]

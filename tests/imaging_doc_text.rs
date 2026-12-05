@@ -65,35 +65,7 @@ const TEST_FONT_READING: u64 = 0x4958_b629_635f_88f3;
 
 #[test]
 fn reference_fonts_read_as_swash_read_them() {
-    let ttf = test_font().data().to_vec();
-    let f = Face::new(ttf.clone(), 0).unwrap();
-    // While swash is a dependency (piece 2a): the reading is swash's.
-    let s = swash::FontRef::from_index(&ttf, 0).unwrap();
-    let (m, sm) = (f.line_metrics(), s.metrics(&[]));
-    assert_eq!((m.ascent as f32, m.descent as f32, m.line_gap as f32), (sm.ascent, sm.descent, sm.leading));
-    assert_eq!((f.units_per_em(), f.glyph_count()), (sm.units_per_em, sm.glyph_count));
-    let mut ctx = swash::scale::ScaleContext::new();
-    for g in 0..f.glyph_count() {
-        assert_eq!(f.advance(GlyphId(g)) as f32, s.glyph_metrics(&[]).advance_width(g));
-        let mut scaler = ctx.builder(s).size(0.0).hint(false).build();
-        let theirs = scaler.scale_outline(g).map(|o| o.points().iter().map(|p| [p.x, p.y]).collect::<Vec<_>>());
-        let ours = f.outline(GlyphId(g)).ok().map(|o| {
-            let mut v = Vec::new();
-            for seg in o.segments() {
-                match *seg {
-                    Segment::Move(p) | Segment::Line(p) => v.push(p),
-                    Segment::Quad(a, b) => v.extend([a, b]),
-                    Segment::Cubic(a, b, c) => v.extend([a, b, c]),
-                    Segment::Close => {}
-                }
-            }
-            v
-        });
-        assert_eq!(ours, theirs, "glyph {g}");
-    }
-    for c in (0..0x10000u32).filter_map(char::from_u32) {
-        assert_eq!(f.glyph(c).map_or(0, |g| g.0), s.charmap().map(c));
-    }
+    let f = Face::new(test_font().data().to_vec(), 0).unwrap();
     assert_eq!(reading_hash(&f), TEST_FONT_READING, "{:#018x}", reading_hash(&f));
 }
 
