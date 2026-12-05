@@ -1,10 +1,11 @@
-//! Text layers (0.34): the drawing rule against a slow reference (outlines read with swash, placed as the rule
-//! says, flattened as `Path` does, and filled pixel by pixel by clipping each contour to the pixel), and what every
-//! other part of the editor does with a text layer.
+//! Text layers (0.34): the drawing rule against a slow reference (outlines read with brightkiln's font reader, as
+//! swash read them, placed as the rule says, flattened as `Path` does, and filled pixel by pixel by clipping each
+//! contour to the pixel), and what every other part of the editor does with a text layer.
 
 #[path = "support/doc_fix.rs"]
 mod doc_fix;
 
+use brightkiln::font::{Face, GlyphId, Segment};
 use brightkiln::imaging::doc::{
     load, Command, Content, Document, Fill, History, Layer, LayerId, LayerSource, LoadOptions, OraOptions, Parts,
     PsdOptions, Resampling, SaveOptions, Script, SelectOp, Shape, ShapeKind, Stroke, StrokePoint, StrokeTool,
@@ -14,9 +15,87 @@ use brightkiln::imaging::resample::{Affine, Projective};
 use brightkiln::imaging::{Depth, ErrorKind, Orientation, Raster};
 use brightkiln::Rect;
 use doc_fix::{random_doc, test_font, Lcg};
-use swash::scale::ScaleContext;
-use swash::zeno::Verb;
-use swash::FontRef;
+
+// ------------------------------------------------------------------ the reference's fonts
+
+/// FNV-1a 64 of a face's reading: units per em, line metrics, glyph count, every glyph's advance and outline, and
+/// the glyph of every character of the Basic Multilingual Plane.
+fn reading_hash(f: &Face) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    let mut eat = |b: &[u8]| {
+        for &x in b {
+            h = (h ^ x as u64).wrapping_mul(0x0100_0000_01b3);
+        }
+    };
+    let m = f.line_metrics();
+    for v in [f.units_per_em() as i32, m.ascent, m.descent, m.line_gap, f.glyph_count() as i32] {
+        eat(&v.to_le_bytes());
+    }
+    for g in 0..f.glyph_count() {
+        eat(&f.advance(GlyphId(g)).to_le_bytes());
+        let Ok(o) = f.outline(GlyphId(g)) else {
+            eat(&[0xFF]);
+            continue;
+        };
+        for seg in o.segments() {
+            let (code, pts): (u8, Vec<[f32; 2]>) = match *seg {
+                Segment::Move(p) => (0, vec![p]),
+                Segment::Line(p) => (1, vec![p]),
+                Segment::Quad(a, b) => (2, vec![a, b]),
+                Segment::Cubic(a, b, c) => (3, vec![a, b, c]),
+                Segment::Close => (4, vec![]),
+            };
+            eat(&[code]);
+            for p in pts {
+                eat(&p[0].to_bits().to_le_bytes());
+                eat(&p[1].to_bits().to_le_bytes());
+            }
+        }
+    }
+    for c in (0..0x10000u32).filter_map(char::from_u32) {
+        eat(&f.glyph(c).map_or(0, |g| g.0).to_le_bytes());
+    }
+    h
+}
+
+/// doc_fix's test font as the reader reads it, the same as swash 0.2.10 read it (checked while swash was a
+/// dependency, 0.35 piece 2a). The built-in font and the CFF fixtures are compared with swash's stored readings by
+/// `font::tests`.
+const TEST_FONT_READING: u64 = 0x4958_b629_635f_88f3;
+
+#[test]
+fn reference_fonts_read_as_swash_read_them() {
+    let ttf = test_font().data().to_vec();
+    let f = Face::new(ttf.clone(), 0).unwrap();
+    // While swash is a dependency (piece 2a): the reading is swash's.
+    let s = swash::FontRef::from_index(&ttf, 0).unwrap();
+    let (m, sm) = (f.line_metrics(), s.metrics(&[]));
+    assert_eq!((m.ascent as f32, m.descent as f32, m.line_gap as f32), (sm.ascent, sm.descent, sm.leading));
+    assert_eq!((f.units_per_em(), f.glyph_count()), (sm.units_per_em, sm.glyph_count));
+    let mut ctx = swash::scale::ScaleContext::new();
+    for g in 0..f.glyph_count() {
+        assert_eq!(f.advance(GlyphId(g)) as f32, s.glyph_metrics(&[]).advance_width(g));
+        let mut scaler = ctx.builder(s).size(0.0).hint(false).build();
+        let theirs = scaler.scale_outline(g).map(|o| o.points().iter().map(|p| [p.x, p.y]).collect::<Vec<_>>());
+        let ours = f.outline(GlyphId(g)).ok().map(|o| {
+            let mut v = Vec::new();
+            for seg in o.segments() {
+                match *seg {
+                    Segment::Move(p) | Segment::Line(p) => v.push(p),
+                    Segment::Quad(a, b) => v.extend([a, b]),
+                    Segment::Cubic(a, b, c) => v.extend([a, b, c]),
+                    Segment::Close => {}
+                }
+            }
+            v
+        });
+        assert_eq!(ours, theirs, "glyph {g}");
+    }
+    for c in (0..0x10000u32).filter_map(char::from_u32) {
+        assert_eq!(f.glyph(c).map_or(0, |g| g.0), s.charmap().map(c));
+    }
+    assert_eq!(reading_hash(&f), TEST_FONT_READING, "{:#018x}", reading_hash(&f));
+}
 
 // ------------------------------------------------------------------ the reference
 
@@ -39,20 +118,19 @@ struct Glyph {
 
 /// The glyphs of a text layer as the documented rule places them.
 fn ref_glyphs(t: &TextLayer) -> Vec<Glyph> {
-    let font = FontRef::from_index(t.font.data(), t.font.face() as usize).unwrap();
-    let m = font.metrics(&[]);
-    let (upem, a, d, g) = (m.units_per_em as f64, m.ascent as f64, m.descent as f64, m.leading as f64);
+    let font = Face::new(t.font.data().to_vec(), t.font.face()).unwrap();
+    let m = font.line_metrics();
+    let (upem, a, d, g) = (font.units_per_em() as f64, m.ascent as f64, m.descent as f64, m.line_gap as f64);
     let s = t.size / upem;
     let lh = (a + d + g) * s * t.line_spacing;
-    let mut ctx = ScaleContext::new();
     let mut out = Vec::new();
     for (i, line) in t.text.split('\n').enumerate() {
         let base = a * s + i as f64 * lh;
-        let ids: Vec<(u16, f64)> = line
+        let ids: Vec<(GlyphId, f64)> = line
             .chars()
             .map(|c| {
-                let id = font.charmap().map(c);
-                (id, font.glyph_metrics(&[]).advance_width(id) as f64)
+                let id = font.glyph(c).unwrap_or(GlyphId(0));
+                (id, font.advance(id) as f64)
             })
             .collect();
         let width = ids.iter().fold(0.0f64, |w, (_, adv)| w + adv * s);
@@ -65,20 +143,18 @@ fn ref_glyphs(t: &TextLayer) -> Vec<Glyph> {
         for (id, adv) in ids {
             let gx = x0 + pen;
             pen += adv * s;
-            let mut scaler = ctx.builder(font).size(0.0).hint(false).build();
-            let Some(o) = scaler.scale_outline(id) else { continue };
-            let at = |p: &swash::zeno::Point| -> [f64; 2] {
-                let (x, y) = t.placement.apply(gx + p.x as f64 * s, base - p.y as f64 * s);
+            let Ok(o) = font.outline(id) else { continue };
+            let at = |p: &[f32; 2]| -> [f64; 2] {
+                let (x, y) = t.placement.apply(gx + p[0] as f64 * s, base - p[1] as f64 * s);
                 [x as f32 as f64, y as f32 as f64]
             };
             let mut subs: Vec<Vec<[f64; 2]>> = Vec::new();
-            let mut pts = o.points().iter();
-            for v in o.verbs() {
-                match v {
-                    Verb::MoveTo => subs.push(vec![at(pts.next().unwrap())]),
-                    Verb::LineTo => subs.last_mut().unwrap().push(at(pts.next().unwrap())),
-                    Verb::QuadTo => {
-                        let (c, e) = (at(pts.next().unwrap()), at(pts.next().unwrap()));
+            for seg in o.segments() {
+                match seg {
+                    Segment::Move(p) => subs.push(vec![at(p)]),
+                    Segment::Line(p) => subs.last_mut().unwrap().push(at(p)),
+                    Segment::Quad(c, e) => {
+                        let (c, e) = (at(c), at(e));
                         let sub = subs.last_mut().unwrap();
                         let st = *sub.last().unwrap();
                         let dd = [st[0] - 2.0 * c[0] + e[0], st[1] - 2.0 * c[1] + e[1]];
@@ -96,8 +172,8 @@ fn ref_glyphs(t: &TextLayer) -> Vec<Glyph> {
                             });
                         }
                     }
-                    Verb::CurveTo => {
-                        let (c1, c2, e) = (at(pts.next().unwrap()), at(pts.next().unwrap()), at(pts.next().unwrap()));
+                    Segment::Cubic(c1, c2, e) => {
+                        let (c1, c2, e) = (at(c1), at(c2), at(e));
                         let sub = subs.last_mut().unwrap();
                         let st = *sub.last().unwrap();
                         let d1 = [st[0] - 2.0 * c1[0] + c2[0], st[1] - 2.0 * c1[1] + c2[1]];
@@ -118,7 +194,7 @@ fn ref_glyphs(t: &TextLayer) -> Vec<Glyph> {
                             });
                         }
                     }
-                    Verb::Close => {}
+                    Segment::Close => {}
                 }
             }
             let all: Vec<&[f64; 2]> = subs.iter().flatten().collect();
@@ -355,10 +431,10 @@ fn text_layouts_follow_the_rule() {
         assert_eq!(*line.carets.last().unwrap(), line.x + line.width);
     }
     assert!((l.lines[1].baseline - l.lines[0].baseline - l.line_height).abs() < 1e-12);
-    let font = FontRef::from_index(t.font.data(), 0).unwrap();
-    let m = font.metrics(&[]);
-    let s = 20.0 / m.units_per_em as f64;
-    assert!((l.line_height - (m.ascent + m.descent + m.leading) as f64 * s * 1.5).abs() < 1e-9);
+    let font = Face::new(t.font.data().to_vec(), 0).unwrap();
+    let m = font.line_metrics();
+    let s = 20.0 / font.units_per_em() as f64;
+    assert!((l.line_height - (m.ascent + m.descent + m.line_gap) as f64 * s * 1.5).abs() < 1e-9);
     assert!((l.lines[0].baseline - m.ascent as f64 * s).abs() < 1e-9);
     // an empty text has one empty line and draws nothing
     let (r, x, y) = drawn(&TextLayer::new(""), Depth::U8);

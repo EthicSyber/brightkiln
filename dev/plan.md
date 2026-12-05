@@ -44,6 +44,18 @@ feature taken from the `latn` script, else DFLT, else the first (agreed as DFLT 
 Sans's DFLT `kern` feature lists only its non-Latin lookup, so DFLT first gave no Latin kerning at all). Piece 4 may
 pass the run's script instead.
 
+Piece 2's choices (agreed): two sub-pieces in one chat, 2a (swash's comparisons kept as stored outputs, swash still
+a dependency) and 2b (UI glyphs on `path::coverage`, swash removed). `Font` reads with `font::Face` (its rules,
+Unicode `cmap` first), not `font::compat`; no `catch_unwind` around the reader or the rasterizer (in-house and
+fuzzed, as the codecs); the pen rounded to the nearest quarter pixel, the baseline to a whole pixel per line; caches
+keyed by glyph id, size and quarter, `Font`'s with a 16 MB budget. 2a (done): `tests/assets/fonts/ref/` holds
+swash's readings (written with `BK_BLESS_FONT_REFS=1` in a release build; `font::stored` reads and writes them).
+What could not be kept: `BK_FONT_ROUNDS` past 150 compares only the first 150 copies (DejaVu 30) with swash's (more
+are only read); glyphs where swash panicked stay uncompared (none in the release build that wrote the files); the 7
+in 432 000 components placed by points past those loaded stay skipped (skrifa read leftover buffer contents).
+`bk_sans_ttf.txt` is swash's reading of today's bk_sans: when piece 5 changes the font, it becomes a reading of the
+reader (write it again from the reader then, saying so in its header).
+
 0.36 (consolidation) comes right after: the full documentation and library pass, platform services, and the
 tutorial's "File dialogs", ending with a review by CI tests on GitHub.
 

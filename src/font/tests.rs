@@ -31,46 +31,164 @@ fn swash_outline(data: &[u8], index: usize, g: u16) -> Option<Vec<Segment>> {
     Some(out)
 }
 
-/// Every glyph's outline and advance, the line metrics and (when `chars`) every character's glyph match swash's.
-fn matches_swash(data: &[u8], index: u32, chars: bool) {
-    let f = Face::new(data.to_vec(), index).unwrap();
-    let s = swash::FontRef::from_index(data, index as usize).unwrap();
-    let m = s.metrics(&[]);
-    let line = f.line_metrics();
-    assert_eq!((line.ascent as f32, line.descent as f32, line.line_gap as f32), (m.ascent, m.descent, m.leading));
-    assert_eq!((f.units_per_em(), f.glyph_count()), (m.units_per_em, m.glyph_count));
-    let gm = s.glyph_metrics(&[]);
-    for g in 0..f.glyph_count() {
-        assert_eq!(f.advance(GlyphId(g)) as f32, gm.advance_width(g), "advance of glyph {g}");
-        let ours = f.outline(GlyphId(g)).ok().map(|o| o.segments().to_vec());
-        assert_eq!(ours, swash_outline(data, index as usize, g), "outline of glyph {g}");
+/// A face's reading as stored records: line metrics, units per em and glyph count; one hash per 256 glyphs (each
+/// glyph's advance and outline, `None` for an outline that cannot be read); with `chars`, one per Unicode plane of
+/// every character's glyph; and the segments of eight sample glyphs.
+fn reading(
+    metrics: [f32; 4],
+    count: u16,
+    advance: impl Fn(u16) -> f32,
+    outline: impl Fn(u16) -> Option<Vec<Segment>>,
+    glyph: Option<&dyn Fn(char) -> u16>,
+) -> Vec<String> {
+    use super::stored::Fnv;
+    let mut out = vec![format!("metrics {} {} {} {} {count}", metrics[0], metrics[1], metrics[2], metrics[3])];
+    for start in (0..count as u32).step_by(256) {
+        let end = (start + 256).min(count as u32);
+        let mut h = Fnv::new();
+        for g in start..end {
+            h.f32(advance(g as u16));
+            match outline(g as u16) {
+                None => h.u8(0xFF),
+                Some(o) => segments_hash(&mut h, &o),
+            }
+        }
+        out.push(format!("glyphs {start}-{} {:016x}", end - 1, h.finish()));
     }
-    if chars {
-        let map = s.charmap();
-        for c in (0..=0x10FFFFu32).filter_map(char::from_u32) {
-            assert_eq!(f.glyph(c).map_or(0, |g| g.0), map.map(c), "glyph of U+{:04X}", c as u32);
+    if let Some(glyph) = glyph {
+        for plane in 0..=16u32 {
+            let (mut h, mut mapped) = (Fnv::new(), 0);
+            for c in (plane << 16..(plane + 1) << 16).filter_map(char::from_u32) {
+                let g = glyph(c);
+                if g != 0 {
+                    h.u32(c as u32);
+                    h.u16(g);
+                    mapped += 1;
+                }
+            }
+            out.push(format!("chars {plane} {mapped} {:016x}", h.finish()));
+        }
+    }
+    for k in 0..8u32 {
+        let g = (k * count as u32 / 8) as u16;
+        let text = outline(g).map_or("none".to_string(), |o| segments_text(&o));
+        out.push(format!("sample {g} {text}"));
+    }
+    out
+}
+
+fn segments_hash(h: &mut super::stored::Fnv, segs: &[Segment]) {
+    for s in segs {
+        let (code, pts): (u8, &[[f32; 2]]) = match s {
+            Segment::Move(p) => (0, std::slice::from_ref(p)),
+            Segment::Line(p) => (1, std::slice::from_ref(p)),
+            Segment::Quad(a, b) => {
+                h.u8(2);
+                for p in [a, b] {
+                    h.f32(p[0]);
+                    h.f32(p[1]);
+                }
+                continue;
+            }
+            Segment::Cubic(a, b, c) => {
+                h.u8(3);
+                for p in [a, b, c] {
+                    h.f32(p[0]);
+                    h.f32(p[1]);
+                }
+                continue;
+            }
+            Segment::Close => (4, &[]),
+        };
+        h.u8(code);
+        for p in pts {
+            h.f32(p[0]);
+            h.f32(p[1]);
         }
     }
 }
 
+fn segments_text(segs: &[Segment]) -> String {
+    let mut t = Vec::new();
+    for s in segs {
+        match s {
+            Segment::Move(p) => t.push(format!("M {} {}", p[0], p[1])),
+            Segment::Line(p) => t.push(format!("L {} {}", p[0], p[1])),
+            Segment::Quad(a, b) => t.push(format!("Q {} {} {} {}", a[0], a[1], b[0], b[1])),
+            Segment::Cubic(a, b, c) => t.push(format!("C {} {} {} {} {} {}", a[0], a[1], b[0], b[1], c[0], c[1])),
+            Segment::Close => t.push("Z".to_string()),
+        }
+    }
+    if t.is_empty() {
+        "empty".to_string()
+    } else {
+        t.join(" ")
+    }
+}
+
+/// The reader's reading of a face, as [`reading`]'s records.
+fn our_reading(data: &[u8], index: u32, chars: bool) -> Vec<String> {
+    let f = Face::new(data.to_vec(), index).unwrap();
+    let line = f.line_metrics();
+    let m = [f.units_per_em() as f32, line.ascent as f32, line.descent as f32, line.line_gap as f32];
+    let glyph = |c: char| f.glyph(c).map_or(0, |g| g.0);
+    reading(
+        m,
+        f.glyph_count(),
+        |g| f.advance(GlyphId(g)) as f32,
+        |g| f.outline(GlyphId(g)).ok().map(|o| o.segments().to_vec()),
+        chars.then_some(&glyph as &dyn Fn(char) -> u16),
+    )
+}
+
+/// swash's reading of a face, as [`reading`]'s records.
+fn swash_reading(data: &[u8], index: u32, chars: bool) -> Vec<String> {
+    let s = swash::FontRef::from_index(data, index as usize).unwrap();
+    let m = s.metrics(&[]);
+    let gm = s.glyph_metrics(&[]);
+    let map = s.charmap();
+    let glyph = |c: char| map.map(c);
+    reading(
+        [m.units_per_em as f32, m.ascent, m.descent, m.leading],
+        m.glyph_count,
+        |g| gm.advance_width(g),
+        |g| swash_outline(data, index as usize, g),
+        chars.then_some(&glyph as &dyn Fn(char) -> u16),
+    )
+}
+
+/// Every glyph's outline and advance, the line metrics and (when `chars`) every character's glyph match swash's,
+/// as stored in `tests/assets/fonts/ref/<name>.txt`.
+fn matches_swash(name: &str, data: &[u8], index: u32, chars: bool) {
+    let header = format!(
+        "swash 0.2.10's reading of {name}, face {index}: metrics (units per em, ascent, descent, line gap, glyphs),\n\
+         FNV-1a 64 of each 256 glyphs' advances and outlines, {}eight sample outlines.\n\
+         Written by font::tests with BK_BLESS_FONT_REFS=1 while swash was a dependency (0.35, piece 2a).",
+        if chars { "of each plane's characters' glyphs, " } else { "" }
+    );
+    let file = format!("{}.txt", name.replace(['.', ' '], "_"));
+    let theirs = swash_reading(data, index, chars);
+    super::stored::stored(&file, &header, Some(&theirs), &our_reading(data, index, chars));
+}
+
 #[test]
 fn dejavu_matches_swash() {
-    matches_swash(DEJAVU, 0, true);
+    matches_swash("DejaVuSans.ttf", DEJAVU, 0, true);
 }
 
 #[test]
 fn builtin_matches_swash() {
-    matches_swash(crate::Font::builtin_bytes(), 0, true);
+    matches_swash("bk_sans.ttf", crate::Font::builtin_bytes(), 0, true);
 }
 
 #[test]
 fn composites_match_swash() {
     let data = fixture("composite.ttf");
-    matches_swash(&data, 0, true);
+    matches_swash("composite.ttf", &data, 0, true);
     // The same font as the second face of a collection.
-    matches_swash(&fixture("pair.ttc"), 1, false);
-    matches_swash(&fixture("cmap4.ttf"), 0, true);
-    matches_swash(&fixture("cmap12.ttf"), 0, true);
+    matches_swash("pair.ttc 1", &fixture("pair.ttc"), 1, false);
+    matches_swash("cmap4.ttf", &fixture("cmap4.ttf"), 0, true);
+    matches_swash("cmap12.ttf", &fixture("cmap12.ttf"), 0, true);
 }
 
 #[test]
@@ -231,9 +349,9 @@ fn cff_outlines_match_swash() {
     // DejaVu Sans converted: subroutines (global ones biased by 1131), `seac`, fractional points.
     let dejavu = fixture("dejavu_cff.otf");
     assert_eq!(face(&dejavu).outline_format(), OutlineFormat::Cff);
-    matches_swash(&dejavu, 0, true);
+    matches_swash("dejavu_cff.otf", &dejavu, 0, true);
     // CID-keyed, two Font DICTs (one with its own matrix), every operator.
-    matches_swash(&fixture("cid.otf"), 0, true);
+    matches_swash("cid.otf", &fixture("cid.otf"), 0, true);
 }
 
 #[test]
@@ -258,10 +376,20 @@ fn cff_operators_and_limits() {
 }
 
 /// Bytes changed at random inside a font's `CFF ` table: our outlines still match swash's (where swash does not
-/// panic), errors included.
+/// panic), errors included. Stored in `tests/assets/fonts/ref/damaged_cff.txt`: per font, one hash per 100 rounds of
+/// the outlines compared, and each (round, glyph) where swash panicked (not compared).
 #[test]
 fn damaged_cff_matches_swash() {
-    for (data, glyphs) in [(fixture("cid.otf"), 17u16), (fixture("dejavu_cff.otf"), 40)] {
+    use super::stored::{self, Fnv};
+    // The skipped glyphs: swash's panics when writing or comparing with swash, the stored list after.
+    let stored_skips: Vec<String> = if stored::writing() {
+        Vec::new()
+    } else {
+        stored::load("damaged_cff.txt").into_iter().filter(|r| r.starts_with("skip ")).collect()
+    };
+    let mut records = Vec::new();
+    let mut skips = Vec::new();
+    for (k, (data, glyphs)) in [(fixture("cid.otf"), 17u16), (fixture("dejavu_cff.otf"), 40)].into_iter().enumerate() {
         let f = face(&data);
         let cff = f.table(b"CFF ").unwrap();
         let start = cff.as_ptr() as usize - f.data().as_ptr() as usize;
@@ -269,7 +397,8 @@ fn damaged_cff_matches_swash() {
         let span = cff.len().min(6000);
         let mut seed = 0x2545_F491_4F6C_DD1Du64;
         let mut compared = 0;
-        for _ in 0..1500 {
+        let (mut h, mut n) = (Fnv::new(), 0);
+        for round in 0..1500 {
             let mut d = data.clone();
             for _ in 0..3 {
                 seed ^= seed << 13;
@@ -277,17 +406,51 @@ fn damaged_cff_matches_swash() {
                 seed ^= seed << 17;
                 d[start + (seed >> 8) as usize % span] = (seed >> 40) as u8;
             }
-            let Ok(ours) = Face::new(d.clone(), 0) else { continue };
-            for g in 0..glyphs {
-                let theirs = std::panic::catch_unwind(|| swash_outline(&d, 0, g));
-                let Ok(theirs) = theirs else { continue };
-                let o = ours.outline(GlyphId(g)).ok().map(|o| o.segments().to_vec());
-                assert_eq!(o, theirs, "glyph {g}");
-                compared += 1;
+            if let Ok(ours) = Face::new(d.clone(), 0) {
+                for g in 0..glyphs {
+                    let o = ours.outline(GlyphId(g)).ok().map(|o| o.segments().to_vec());
+                    let skip = format!("skip {k} {round} {g}");
+                    match std::panic::catch_unwind(|| swash_outline(&d, 0, g)) {
+                        Ok(theirs) => {
+                            assert_eq!(o, theirs, "glyph {g}");
+                            compared += 1;
+                        }
+                        Err(_) => skips.push(skip.clone()),
+                    }
+                    let skipped =
+                        if stored::writing() { skips.last() == Some(&skip) } else { stored_skips.contains(&skip) };
+                    if !skipped {
+                        h.u16(g);
+                        match o {
+                            None => h.u8(0xFF),
+                            Some(o) => segments_hash(&mut h, &o),
+                        }
+                        n += 1;
+                    }
+                }
+            } else {
+                h.u8(0xFE);
+            }
+            if round % 100 == 99 {
+                records.push(format!("rounds {k} {}-{round} {n} {:016x}", round - 99, h.finish()));
+                (h, n) = (Fnv::new(), 0);
             }
         }
         assert!(compared > 1000);
     }
+    let header = "Our CFF outlines of damaged copies of cid.otf (font 0, 17 glyphs) and dejavu_cff.otf (font 1, 40 \
+                  glyphs),\nas font::tests' damaged_cff_matches_swash makes them, where they matched swash 0.2.10's: \
+                  per font, FNV-1a 64 of\neach 100 rounds' outlines (the count compared), and each (font, round, \
+                  glyph) where swash's release\nbuild panicked (not compared). Written with BK_BLESS_FONT_REFS=1 in \
+                  a release build while swash was a\ndependency (0.35, piece 2a).";
+    let mut all = records.clone();
+    all.extend(if stored::writing() { skips.clone() } else { stored_skips.clone() });
+    if stored::writing() {
+        stored::write("damaged_cff.txt", header, &all);
+    }
+    stored::check("damaged_cff.txt", "the reader", &all);
+    // swash's debug build panics where its release build wraps: it may skip more, never fewer.
+    assert!(stored_skips.iter().all(|s| skips.contains(s)) || stored::writing(), "swash panicked elsewhere");
 }
 
 #[test]

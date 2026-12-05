@@ -1,0 +1,35 @@
+# Our CFF outlines of damaged copies of cid.otf (font 0, 17 glyphs) and dejavu_cff.otf (font 1, 40 glyphs),
+# as font::tests' damaged_cff_matches_swash makes them, where they matched swash 0.2.10's: per font, FNV-1a 64 of
+# each 100 rounds' outlines (the count compared), and each (font, round, glyph) where swash's release
+# build panicked (not compared). Written with BK_BLESS_FONT_REFS=1 in a release build while swash was a
+# dependency (0.35, piece 2a).
+rounds 0 0-99 1700 42fa211fa262575c
+rounds 0 100-199 1700 1fe359484401af42
+rounds 0 200-299 1700 35336ba40d3377fc
+rounds 0 300-399 1700 072c333f13deb59f
+rounds 0 400-499 1700 6024af0ef9cb89a9
+rounds 0 500-599 1700 3e552814d002d0ea
+rounds 0 600-699 1700 8a9cb52be842e08d
+rounds 0 700-799 1700 07cb1cf25bb0b92e
+rounds 0 800-899 1700 94704046be20db25
+rounds 0 900-999 1700 97f717632f2912fe
+rounds 0 1000-1099 1700 24854941eacd443e
+rounds 0 1100-1199 1700 4c7e1e22e417c80f
+rounds 0 1200-1299 1700 f0860239a76d5c27
+rounds 0 1300-1399 1700 0b15f35ab46cf08d
+rounds 0 1400-1499 1700 7e4e95e57f5eeb83
+rounds 1 0-99 4000 5dd9ffb9cc1a11d3
+rounds 1 100-199 4000 f7da1024b1d4d4f6
+rounds 1 200-299 4000 6e746cd32159a3b1
+rounds 1 300-399 4000 e6711a3fc6e4867d
+rounds 1 400-499 4000 5cf54866a1d60ea6
+rounds 1 500-599 4000 2639b8c225885cb5
+rounds 1 600-699 4000 2639b8c225885cb5
+rounds 1 700-799 4000 037adfc1e66ab2d3
+rounds 1 800-899 4000 40fda6db0f3feba4
+rounds 1 900-999 4000 7b264d7906852af6
+rounds 1 1000-1099 4000 2580fa1d8edc8ffe
+rounds 1 1100-1199 4000 2639b8c225885cb5
+rounds 1 1200-1299 4000 091c04d0130937b6
+rounds 1 1300-1399 4000 2639b8c225885cb5
+rounds 1 1400-1499 4000 5eb3aa8deb991bae

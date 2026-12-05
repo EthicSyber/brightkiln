@@ -1,0 +1,30 @@
+# swash 0.2.10's reading of cid.otf, face 0: metrics (units per em, ascent, descent, line gap, glyphs),
+# FNV-1a 64 of each 256 glyphs' advances and outlines, of each plane's characters' glyphs, eight sample outlines.
+# Written by font::tests with BK_BLESS_FONT_REFS=1 while swash was a dependency (0.35, piece 2a).
+metrics 1000 800 200 0 17
+glyphs 0-16 c8619e52d1c8fc15
+chars 0 16 8466de33fb5aa345
+chars 1 0 cbf29ce484222325
+chars 2 0 cbf29ce484222325
+chars 3 0 cbf29ce484222325
+chars 4 0 cbf29ce484222325
+chars 5 0 cbf29ce484222325
+chars 6 0 cbf29ce484222325
+chars 7 0 cbf29ce484222325
+chars 8 0 cbf29ce484222325
+chars 9 0 cbf29ce484222325
+chars 10 0 cbf29ce484222325
+chars 11 0 cbf29ce484222325
+chars 12 0 cbf29ce484222325
+chars 13 0 cbf29ce484222325
+chars 14 0 cbf29ce484222325
+chars 15 0 cbf29ce484222325
+chars 16 0 cbf29ce484222325
+sample 0 M 50 0 L 450 0 L 450 700 L 50 700 Z
+sample 2 M 0 0 C 10 20 40 60 90 60 C 150 20 220 0 300 0 C 310 0 330 30 370 30 C 420 30 480 0 550 0 C 560 20 590 60 640 60 C 700 60 770 140 860 0 C 850 -20 820 -60 770 -120 C 700 -200 610 -300 860 -305 Z
+sample 4 M 40 0 L 40 100 L 140 100 L 140 120 L 170 120 Z M 170 180 L 170 190 L 180 190 L 180 200 Z M 182 203 L 187 203 Z
+sample 6 M 0 0 L 3 100 Z
+sample 8 M 0 0 L -384 -480 L -1176 -480 C -1248 -480 -1368 -600 -1392 -744 Z
+sample 10 none
+sample 12 M 0 0 L -2616 0 L -3168 -2400 Z
+sample 14 none

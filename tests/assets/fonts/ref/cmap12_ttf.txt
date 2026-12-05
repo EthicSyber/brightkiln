@@ -1,0 +1,30 @@
+# swash 0.2.10's reading of cmap12.ttf, face 0: metrics (units per em, ascent, descent, line gap, glyphs),
+# FNV-1a 64 of each 256 glyphs' advances and outlines, of each plane's characters' glyphs, eight sample outlines.
+# Written by font::tests with BK_BLESS_FONT_REFS=1 while swash was a dependency (0.35, piece 2a).
+metrics 1000 800 200 90 6
+glyphs 0-5 ae9cc1bb88446352
+chars 0 1 20eb0b82b8201c6d
+chars 1 2 705bdabe1e1cf229
+chars 2 0 cbf29ce484222325
+chars 3 0 cbf29ce484222325
+chars 4 0 cbf29ce484222325
+chars 5 0 cbf29ce484222325
+chars 6 0 cbf29ce484222325
+chars 7 0 cbf29ce484222325
+chars 8 0 cbf29ce484222325
+chars 9 0 cbf29ce484222325
+chars 10 0 cbf29ce484222325
+chars 11 0 cbf29ce484222325
+chars 12 0 cbf29ce484222325
+chars 13 0 cbf29ce484222325
+chars 14 0 cbf29ce484222325
+chars 15 0 cbf29ce484222325
+chars 16 0 cbf29ce484222325
+sample 0 M 50 0 L 50 300 L 150 300 L 150 0 Z
+sample 0 M 50 0 L 50 300 L 150 300 L 150 0 Z
+sample 1 M 50 0 L 50 400 L 200 400 L 200 0 Z
+sample 2 M 50 0 L 50 500 L 250 500 L 250 0 Z
+sample 3 M 50 0 L 50 600 L 300 600 L 300 0 Z
+sample 3 M 50 0 L 50 600 L 300 600 L 300 0 Z
+sample 4 M 50 0 L 50 700 L 350 700 L 350 0 Z
+sample 5 M 50 0 L 50 800 L 400 800 L 400 0 Z

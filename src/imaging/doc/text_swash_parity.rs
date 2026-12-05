@@ -1,8 +1,11 @@
 //! Text layers' fonts against swash's reading of them (as text layers read fonts in 0.34), on real fonts and many
 //! damaged ones: every file swash loaded still loads, with the same line metrics, characters' glyphs and advances,
-//! and glyph outlines. Goes in piece 2 with swash, its answers kept as stored outputs.
+//! and glyph outlines. swash's answers are kept as stored outputs (`tests/assets/fonts/ref/text_parity.txt`): per
+//! font, which of each 25 damaged copies swash loaded and a hash of what the reader reads from them, written while
+//! swash was a dependency (0.35, piece 2a) and checked after.
 
 use super::*;
+use crate::font::stored::{self, Fnv};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use swash::scale::ScaleContext;
 use swash::zeno::Verb;
@@ -128,16 +131,18 @@ struct Counts {
 }
 
 /// Compares one file's face with swash's reading; counts what differs.
-fn compare(data: &[u8], face: u32, c: &mut Counts, note: &mut Vec<String>) {
+/// Returns whether swash loaded the face, and hashes what the reader read from it into `h` when it did.
+fn compare(data: &[u8], face: u32, c: &mut Counts, note: &mut Vec<String>, h: &mut Fnv) -> bool {
     c.fonts += 1;
-    let Some((upem, a, d, g)) = swash_load(data, face) else { return };
+    let Some((upem, a, d, g)) = swash_load(data, face) else { return false };
     c.loaded += 1;
+    hash_ours(data, face, h);
     let ours = match Face::load(Arc::from(data), face, false) {
         Ok(f) => f,
         Err(e) => {
             c.refused += 1;
             note.push(format!("refused: {e}"));
-            return;
+            return true;
         }
     };
     if (ours.upem, ours.ascent, ours.descent, ours.gap) != (upem as f64, a as f64, d as f64, g as f64) {
@@ -179,6 +184,34 @@ fn compare(data: &[u8], face: u32, c: &mut Counts, note: &mut Vec<String>) {
             note.push(format!("outline {gl}: {} vs {} items ({why})", got.len(), want.len()));
         }
     }
+    true
+}
+
+/// Hashes what the reader reads from a face swash loaded: line metrics, the characters' glyphs and advances, and
+/// the outlines of glyphs 0 to 23 and the characters' glyphs (a glyph the reader cannot read hashes as empty).
+fn hash_ours(data: &[u8], face: u32, h: &mut Fnv) {
+    let Ok(ours) = Face::load(Arc::from(data), face, false) else {
+        h.u8(0xFE);
+        return;
+    };
+    for v in [ours.upem, ours.ascent, ours.descent, ours.gap] {
+        h.f64(v);
+    }
+    let mut glyphs: Vec<u16> = (0..24).collect();
+    for ch in CHARS.chars() {
+        let (g, adv) = ours.char_glyph(ch);
+        h.u16(g);
+        h.f64(adv);
+        glyphs.push(g);
+    }
+    for g in glyphs {
+        let flat = ours_flat(&ours.outline(g));
+        h.u32(flat.len() as u32);
+        for p in flat {
+            h.f64(p[0]);
+            h.f64(p[1]);
+        }
+    }
 }
 
 fn mutations(base: &[u8], rounds: usize, seed: u64, mut f: impl FnMut(&[u8])) {
@@ -207,6 +240,9 @@ fn mutations(base: &[u8], rounds: usize, seed: u64, mut f: impl FnMut(&[u8])) {
     }
 }
 
+/// Damaged copies hashed together in one stored record.
+const BLOCK: usize = 25;
+
 #[test]
 fn fonts_read_as_swash_read_them() {
     let fonts: Vec<(Vec<u8>, u32)> = vec![
@@ -219,16 +255,53 @@ fn fonts_read_as_swash_read_them() {
         (fixture("fonts/cmap_symbol.ttf"), 0),
         (fixture("fonts/metrics.ttf"), 0),
     ];
-    let rounds: usize = std::env::var("BK_FONT_ROUNDS").ok().and_then(|v| v.parse().ok()).unwrap_or(150);
+    const DEFAULT_ROUNDS: usize = 150;
+    let rounds: usize = std::env::var("BK_FONT_ROUNDS").ok().and_then(|v| v.parse().ok()).unwrap_or(DEFAULT_ROUNDS);
     let mut c = Counts::default();
     let mut note = Vec::new();
+    let mut records = Vec::new();
     for (k, (data, face)) in fonts.iter().enumerate() {
-        compare(data, *face, &mut c, &mut note);
+        let mut h = Fnv::new();
+        let loaded = compare(data, *face, &mut c, &mut note, &mut h);
+        records.push(format!("font {k} original {} {:016x}", loaded as u8, h.finish()));
         // DejaVu is large: its damage is tried on fewer copies.
-        let n = if data.len() > 100_000 { rounds / 5 } else { rounds };
-        mutations(data, n, 0x9E37_79B9_7F4A_7C15 ^ k as u64, |d| compare(d, *face, &mut c, &mut note));
+        let big = data.len() > 100_000;
+        let n = if big { rounds / 5 } else { rounds };
+        let stored_n = if big { DEFAULT_ROUNDS / 5 } else { DEFAULT_ROUNDS };
+        let (mut h, mut mask, mut i) = (Fnv::new(), 0u32, 0);
+        mutations(data, n, 0x9E37_79B9_7F4A_7C15 ^ k as u64, |d| {
+            let mut scratch = Fnv::new();
+            let hh = if i < stored_n { &mut h } else { &mut scratch };
+            if compare(d, *face, &mut c, &mut note, hh) {
+                mask |= 1 << (i % BLOCK);
+            }
+            i += 1;
+            if i % BLOCK == 0 && i <= stored_n {
+                records.push(format!("font {k} rounds {}-{} {mask:07x} {:016x}", i - BLOCK, i - 1, h.finish()));
+                (h, mask) = (Fnv::new(), 0);
+            }
+        });
     }
     note.truncate(40);
     assert!(c.refused + c.metrics + c.chars + c.outlines == 0, "{c:?}\n{}", note.join("\n"));
     assert!(c.loaded > 300 && c.anchors * 1000 <= c.compared, "{c:?}");
+    let header = "What text layers' fonts read, on 8 fonts (font k as listed in text_swash_parity.rs) and damaged \
+                  copies\n(BK_FONT_ROUNDS=150, DejaVu Sans 30), where it matched swash 0.2.10's reading: per font, \
+                  whether swash\nloaded the original and which of each 25 damaged copies it loaded (a bit per \
+                  copy), with an FNV-1a 64 of\nwhat the reader read from them. Written with BK_BLESS_FONT_REFS=1 \
+                  in a release build while swash was a\ndependency (0.35, piece 2a).";
+    if stored::writing() {
+        assert_eq!(rounds, DEFAULT_ROUNDS, "the stored file is written with the default rounds");
+        stored::write("text_parity.txt", header, &records);
+    }
+    // With fewer rounds only the blocks made are compared; with more, the extra copies are only read.
+    let want = stored::load("text_parity.txt");
+    let key = |r: &String| r.rsplitn(3, ' ').nth(2).unwrap_or_default().to_string();
+    for r in &records {
+        let w = want.iter().find(|w| key(w) == key(r));
+        assert_eq!(w, Some(r), "text_parity.txt: a record differs from the reader's reading");
+    }
+    if rounds >= DEFAULT_ROUNDS {
+        assert_eq!(records.len(), want.len(), "text_parity.txt: records missing");
+    }
 }

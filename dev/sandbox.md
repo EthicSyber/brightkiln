@@ -1344,3 +1344,17 @@ GitHub). None of this applies on the maintainer's Mac.
   second value record.
 - DejaVu Sans's DFLT script has a `kern` feature listing only lookup 15 (not Latin); `latn` lists 14 and 15. So
   the script tried first is `latn`.
+
+## Stored references (0.35, 2a)
+
+- Stored outputs that stand in for a dependency are written by the tests themselves under an env variable of their
+  own (`BK_BLESS_FONT_REFS`, not `BK_BLESS`: blessing goldens must never rewrite swash's readings), and checked
+  against both the old reference and the new code in the same delivery, so the Mac run confirms them too.
+- Hash the new code's output where it was checked equal to the reference, and store which cases the reference
+  skipped or refused (a skip list, a bit mask per block): the stored files then say exactly what was compared.
+  Random damage must be prefix-stable (each round from the rounds before it) for a smaller `BK_FONT_ROUNDS` to
+  compare a prefix of the blocks.
+- swash's release build panicked on none of the 1500 damaged CFF copies per font; its debug build may panic on more,
+  so the stored skip list comes from the release build and debug runs may only skip more.
+- Text layers' drawings were hashed by a temporary example (5 fonts, 2 texts, 4 sizes, 4 placements, both depths):
+  `all 0eebe8f998e53704` before 2b; 2b must print the same.

@@ -38,6 +38,14 @@
   fixtures (`kern0.ttf`, `kern_apple.ttf`, `gpos_pair.ttf`, with the expected values in `.kerning.txt` files beside
   them) and of DejaVu Sans's printable ASCII and Latin-1 letters (988 kerned pairs). Not applied to layout yet
   (piece 4). The `font_face` fuzz target also kerns glyph pairs.
+- Piece 2a, swash's readings stored: the tests comparing the font reader with swash now compare it with stored
+  reference outputs written from swash (`tests/assets/fonts/ref/`, 20 KB of text, `BK_BLESS_FONT_REFS=1` writes them
+  while swash is a dependency): per font, the line metrics, an FNV-1a 64 of each 256 glyphs' advances and outlines, of
+  each Unicode plane's characters' glyphs and eight sample outlines (`font::tests`, 8 fonts); the damaged CFF copies
+  as one hash per 100 rounds (`damaged_cff_matches_swash`); text layers' fonts and their damaged copies as which
+  copies swash loaded and a hash per 25 (`text_swash_parity.rs`). Each test still checks swash too until piece 2b
+  removes it. The text layers' slow reference (`tests/imaging_doc_text.rs`) reads its fonts with `font::Face`, its
+  test font's reading kept as a hash checked against swash. Nothing drawn changes.
 
 ## 0.34.0 (2026-12-04)
 

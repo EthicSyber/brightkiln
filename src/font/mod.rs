@@ -80,6 +80,8 @@ mod glyf;
 mod kern;
 mod read;
 #[cfg(test)]
+pub(crate) mod stored;
+#[cfg(test)]
 mod tests;
 
 use read::Bytes;

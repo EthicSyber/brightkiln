@@ -1,0 +1,30 @@
+# swash 0.2.10's reading of composite.ttf, face 0: metrics (units per em, ascent, descent, line gap, glyphs),
+# FNV-1a 64 of each 256 glyphs' advances and outlines, of each plane's characters' glyphs, eight sample outlines.
+# Written by font::tests with BK_BLESS_FONT_REFS=1 while swash was a dependency (0.35, piece 2a).
+metrics 1000 800 200 0 12
+glyphs 0-11 97e7092ba2cd34d1
+chars 0 11 77a4f947bbe374ed
+chars 1 0 cbf29ce484222325
+chars 2 0 cbf29ce484222325
+chars 3 0 cbf29ce484222325
+chars 4 0 cbf29ce484222325
+chars 5 0 cbf29ce484222325
+chars 6 0 cbf29ce484222325
+chars 7 0 cbf29ce484222325
+chars 8 0 cbf29ce484222325
+chars 9 0 cbf29ce484222325
+chars 10 0 cbf29ce484222325
+chars 11 0 cbf29ce484222325
+chars 12 0 cbf29ce484222325
+chars 13 0 cbf29ce484222325
+chars 14 0 cbf29ce484222325
+chars 15 0 cbf29ce484222325
+chars 16 0 cbf29ce484222325
+sample 0 M 0 0 L 0 100 L 100 100 L 100 0 Z
+sample 1 M 0 20 L 0 330 L 200 330 L 200 20 Z
+sample 3 M 0 9 L 0 319 L 200 319 L 200 9 Z M 453 3 Q 553 304 653.5 304 Q 754 304 854 3 Q 654 -98 453 3 Z
+sample 4 M 0 9 Q 50 160 100.5 160 Q 151 160 201 9 Q 101 -42 0 9 Z
+sample 6 M 181 13 Q 0 274 60.5 354.5 Q 121 435 422 334 Q 383 113 181 13 Z
+sample 7 M 0 40 Q 50 276 100.5 301 Q 151 326 201 140 Q 101 19 0 40 Z
+sample 9 M 262 14 L 262 324 L 462 324 L 462 14 Z M 715 8 Q 815 309 915.5 309 Q 1016 309 1116 8 Q 916 -93 715 8 Z M 181 73 Q 0 334 60.5 414.5 Q 121 495 422 394 Q 383 173 181 73 Z
+sample 10 M 256 128 Q 512 128 320 96 Q 128 64 320 64 Q 512 64 256 96 Q 0 128 256 128 Z
