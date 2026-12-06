@@ -372,3 +372,9 @@ name = "editor_app"
 path = "fuzz_targets/editor_app.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "unicode_text"
+path = "fuzz_targets/unicode_text.rs"
+test = false
+doc = false

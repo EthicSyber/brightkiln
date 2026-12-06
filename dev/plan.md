@@ -58,6 +58,24 @@ release build that wrote the files); the 7 in 432 000 components placed by point
 changes the font, it becomes the reader's reading (write it again from the reader with 2a's writer, saying so in its
 header).
 
+Piece 3's choices (agreed): two sub-pieces in one chat, 3a (`scripts/gen_unicode.py`, the tables, properties,
+grapheme clusters and cell widths) and 3b (line breaking: UAX #14 17.0's pair table and the rules with context,
+`LineBreakTest.txt`). Inputs are UCD 17.0.0 files the maintainer downloads (UnicodeData.txt,
+DerivedCoreProperties.txt, EastAsianWidth.txt, LineBreak.txt, emoji/emoji-data.txt,
+emoji/emoji-variation-sequences.txt, auxiliary/GraphemeBreakProperty.txt and the two test files) and Unicode's
+plain-text license.txt; the tables (`src/unicode/tables.rs`), the license (beside them and beside the test data) and
+the gzipped test files (`tests/assets/unicode/`) are committed, and Cargo.toml's license becomes
+`(MIT OR Apache-2.0) AND Unicode-3.0`. One 32-bit record per code point in a three-stage lookup (`c >> 8`, then
+blocks of 32 and 8; 33.5 KB, where two stages took 95 KB); line break classes join the records in 3b. Cell widths
+follow the per-cluster model of terminals with mode 2027, ambiguous characters narrow unless asked (rules in
+`unicode/width.rs`'s docs); `char_width` is the per-code-point `wcwidth` the 0.41 emulator may need for programs that
+count that way. No dictionary breaking for SA scripts (Thai, Lao, Khmer, Myanmar: no breaks inside their runs) until
+Type III. Rust only; C and Python with piece 6. 3a (done): every case of `GraphemeBreakTest.txt` passes, none
+skipped. 3b (done): every case of `LineBreakTest.txt` passes, none skipped. The pair table is not written by the
+script but built once (at first use) from the same rule function the slow path runs, so the rules live in one
+place (`unicode/line.rs`'s `decide`); the generator writes each code point's class (LB1 resolved, QU split by Pi
+and Pf, OP and CP by East Asian width).
+
 0.36 (consolidation) comes right after: the full documentation and library pass, platform services, and the
 tutorial's "File dialogs", ending with a review by CI tests on GitHub.
 

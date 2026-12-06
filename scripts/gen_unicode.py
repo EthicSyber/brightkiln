@@ -1,0 +1,380 @@
+#!/usr/bin/env python3
+"""Writes brightkiln's Unicode tables from the Unicode Character Database (UCD 17.0.0).
+
+    python3 -I scripts/gen_unicode.py <UCD folder> <license.txt>          # write the files
+    python3 -I scripts/gen_unicode.py <UCD folder> <license.txt> --check  # compare with the committed ones
+
+<UCD folder> holds the files of https://www.unicode.org/Public/17.0.0/ucd/ (UnicodeData.txt and the rest, with
+its emoji/ and auxiliary/ folders); <license.txt> is https://www.unicode.org/license.txt. Python's standard library
+only. Written (or checked), relative to the repository:
+
+- src/unicode/tables.rs: the property tables (generated; never edited by hand);
+- src/unicode/LICENSE-Unicode.txt and tests/assets/unicode/LICENSE-Unicode.txt: Unicode's license, unchanged;
+- tests/assets/unicode/GraphemeBreakTest.txt.gz and LineBreakTest.txt.gz: Unicode's test files, as test data.
+
+Every input file must be the 17.0.0 one (its first line says so). The output is the same on every run: no dates,
+the gzip files carry no name and mtime 0. Different zlib builds compress the same text to different bytes, so
+`--check` compares the gzip files' contents, and writing them on another machine may change their bytes only.
+
+The tables: one 32-bit record per code point (the fields are listed in tables.rs's header), records shared, then a
+three-stage lookup: STAGE1[c >> 8] (u8) picks a block of 32 entries of STAGE2 (u16), STAGE2[.. + (c >> 3 & 31)]
+a block of 8 entries of STAGE3 (u16), STAGE3[.. + (c & 7)] the record's index in RECORDS (u32). Identical blocks
+are stored once at both levels.
+"""
+import argparse
+import gzip
+import hashlib
+import os
+import re
+import sys
+
+VERSION = (17, 0, 0)
+N = 0x110000
+
+INPUTS = [
+    "UnicodeData.txt",
+    "DerivedCoreProperties.txt",
+    "EastAsianWidth.txt",
+    "LineBreak.txt",
+    "emoji/emoji-data.txt",
+    "emoji/emoji-variation-sequences.txt",
+    "auxiliary/GraphemeBreakProperty.txt",
+    "auxiliary/GraphemeBreakTest.txt",
+    "auxiliary/LineBreakTest.txt",
+]
+
+# General_Category, in the order of `GeneralCategory`'s variants (src/unicode/mod.rs).
+GC = ["Lu", "Ll", "Lt", "Lm", "Lo", "Mn", "Mc", "Me", "Nd", "Nl", "No", "Pc", "Pd", "Ps", "Pe", "Pi", "Pf", "Po",
+      "Sm", "Sc", "Sk", "So", "Zs", "Zl", "Zp", "Cc", "Cf", "Cs", "Co", "Cn"]
+# East_Asian_Width, in the order of `EastAsianWidth`'s variants.
+EAW = ["N", "A", "H", "F", "Na", "W"]
+# Grapheme_Cluster_Break, in the order of the crate-private `Gcb`.
+GCB = ["Other", "CR", "LF", "Control", "Extend", "ZWJ", "Regional_Indicator", "Prepend", "SpacingMark", "L", "V",
+       "T", "LV", "LVT"]
+# Indic_Conjunct_Break.
+INCB = ["None", "Linker", "Consonant", "Extend"]
+# Line_Break as brightkiln's rules use it, in the order of the crate-private `Lb` (src/unicode/line.rs): LB1's
+# resolution applied (AI, SG and XX are AL; SA is CM when Mn or Mc, else AL; CJ is NS), QU split by General_Category
+# (Pi, Pf, other) and OP and CP split by East_Asian_Width (F, W and H are East Asian), as UAX #14 17.0's rules need.
+LB = ["BK", "CR", "LF", "NL", "SP", "ZW", "WJ", "GL", "BA", "BB", "B2", "HY", "HH", "CB", "CL", "CP", "CP_EA", "EX",
+      "IN", "NS", "OP", "OP_EA", "QU", "QU_Pi", "QU_Pf", "IS", "NU", "PO", "PR", "SY", "AL", "HL", "ID", "EB", "EM",
+      "H2", "H3", "JL", "JV", "JT", "RI", "AP", "AK", "AS", "VF", "VI", "CM", "ZWJ"]
+# Cell width of one code point: 0, 1, 2, or 3 for "1, or 2 where ambiguous characters are wide".
+WIDTH_AMBIGUOUS = 3
+
+# Record layout (bit offset, width). Keep in step with src/unicode/mod.rs.
+FIELDS = [
+    ("gc", 0, 5),
+    ("eaw", 5, 3),
+    ("gcb", 8, 4),
+    ("incb", 12, 2),
+    ("width", 14, 2),
+    ("ext_pict", 16, 1),
+    ("vs", 17, 1),       # has emoji variation sequences (emoji-variation-sequences.txt)
+    ("ignorable", 18, 1),  # Default_Ignorable_Code_Point
+    ("lb", 19, 6),
+]
+
+STAGE1_SHIFT = 8
+STAGE2_BITS = 5
+STAGE3_BITS = 3
+
+
+def read_bytes(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def check_version(name, text):
+    first = text.split("\n", 1)[0]
+    if name == "UnicodeData.txt":
+        return  # no header; checked through the other files
+    want = "-%d.%d.%d.txt" % VERSION
+    base = os.path.basename(name)
+    if base.startswith("emoji-"):
+        # emoji-data.txt and emoji-variation-sequences.txt name no version on line 1; their header has it.
+        if ("Version: %d.%d" % VERSION[:2]) not in text[:600] and ("%d.%d.%d" % VERSION) not in text[:600]:
+            sys.exit("%s: not the %d.%d.%d file" % ((name,) + VERSION))
+        return
+    if want not in first:
+        sys.exit("%s: first line %r is not the %d.%d.%d file" % ((name, first) + VERSION))
+
+
+def parse_ranges(text):
+    """Yields (first, last, fields) for every data line, and the @missing lines as (first, last, fields, True)."""
+    missing, rows = [], []
+    for line in text.split("\n"):
+        m = re.match(r"#\s*@missing:\s*([0-9A-Fa-f]+)\.\.([0-9A-Fa-f]+)\s*;\s*(.*)$", line)
+        if m:
+            fields = [f.strip() for f in m.group(3).split("#")[0].split(";")]
+            missing.append((int(m.group(1), 16), int(m.group(2), 16), fields))
+            continue
+        line = line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        fields = [f.strip() for f in line.split(";")]
+        first, _, last = fields[0].partition("..")
+        a = int(first, 16)
+        rows.append((a, int(last, 16) if last else a, fields[1:]))
+    return missing, rows
+
+
+def fill_enum(text, values, default):
+    """A per-code-point list of indexes into `values`, from a file of `range ; value` lines and its @missing
+    defaults (applied in file order, then the data lines)."""
+    index = {v: i for i, v in enumerate(values)}
+    out = [index[default]] * N
+    missing, rows = parse_ranges(text)
+    for a, b, f in missing:
+        out[a:b + 1] = [index[f[0]]] * (b - a + 1)
+    for a, b, f in rows:
+        out[a:b + 1] = [index[f[0]]] * (b - a + 1)
+    return out
+
+
+def binary_property(text, name):
+    """Code points with property `name` in a file of `range ; property` lines (or `range ; prop ; value`)."""
+    out = bytearray(N)
+    for a, b, f in parse_ranges(text)[1]:
+        if f[0] == name and len(f) == 1:
+            out[a:b + 1] = b"\x01" * (b - a + 1)
+    return out
+
+
+def general_categories(text):
+    index = {v: i for i, v in enumerate(GC)}
+    out = [index["Cn"]] * N
+    pending = None
+    for line in text.split("\n"):
+        if not line:
+            continue
+        f = line.split(";")
+        c, name, gc = int(f[0], 16), f[1], index[f[2]]
+        if name.endswith(", First>"):
+            pending = c
+        elif name.endswith(", Last>"):
+            out[pending:c + 1] = [gc] * (c + 1 - pending)
+            pending = None
+        else:
+            out[c] = gc
+    return out
+
+
+def line_break_class(raw, gc, eaw):
+    """The class `LB` lists for one code point, from its Line_Break value."""
+    if raw in ("AI", "SG", "XX"):
+        raw = "AL"
+    elif raw == "SA":
+        raw = "CM" if GC[gc] in ("Mn", "Mc") else "AL"
+    elif raw == "CJ":
+        raw = "NS"
+    elif raw == "QU" and GC[gc] in ("Pi", "Pf"):
+        raw = "QU_" + GC[gc]
+    elif raw in ("OP", "CP") and EAW[eaw] in ("F", "W", "H"):
+        raw += "_EA"
+    return LB.index(raw)
+
+
+def cell_width(c, gc, eaw, gcb, ignorable):
+    """Cell width of one code point (see `char_width` in src/unicode/width.rs, whose docs list these rules)."""
+    g = GC[gc]
+    if g == "Cc":
+        return 0
+    if c == 0x00AD:
+        return 1  # soft hyphen: shown where it ends a line, so one cell, as wcwidth gives it
+    if c == 0x115F:
+        return 2  # Hangul choseong filler: starts a syllable, which is wide
+    if ignorable:
+        return 0
+    if g in ("Mn", "Me"):
+        return 0
+    if g == "Cf" and GCB[gcb] != "Prepend":
+        return 0  # format characters, but not prepended concatenation marks (U+0600..U+0605 and others), shown
+    if GCB[gcb] in ("V", "T"):
+        return 0  # Hangul medial vowels and final consonants join the syllable before them
+    e = EAW[eaw]
+    if e in ("W", "F"):
+        return 2
+    if e == "A":
+        return WIDTH_AMBIGUOUS
+    return 1
+
+
+def build(ucd):
+    raw, texts = {}, {}
+    for name in INPUTS:
+        raw[name] = read_bytes(os.path.join(ucd, name))
+        texts[name] = raw[name].decode("utf-8")
+        check_version(name, texts[name])
+    gc = general_categories(texts["UnicodeData.txt"])
+    eaw = fill_enum(texts["EastAsianWidth.txt"], EAW, "N")
+    gcb = fill_enum(texts["auxiliary/GraphemeBreakProperty.txt"], GCB, "Other")
+    lb_raw = ["XX"] * N
+    missing, rows = parse_ranges(texts["LineBreak.txt"])
+    for a, b, f in missing + rows:
+        lb_raw[a:b + 1] = [f[0]] * (b - a + 1)
+    incb = [0] * N
+    for a, b, f in parse_ranges(texts["DerivedCoreProperties.txt"])[1]:
+        if f[0] == "InCB":
+            incb[a:b + 1] = [INCB.index(f[1])] * (b - a + 1)
+    ignorable = binary_property(texts["DerivedCoreProperties.txt"], "Default_Ignorable_Code_Point")
+    ext_pict = binary_property(texts["emoji/emoji-data.txt"], "Extended_Pictographic")
+    vs = bytearray(N)
+    for line in texts["emoji/emoji-variation-sequences.txt"].split("\n"):
+        line = line.split("#", 1)[0].strip()
+        if line:
+            seq = line.split(";")[0].split()
+            vs[int(seq[0], 16)] = 1
+
+    values = {}
+    records = []
+    per_cp = [0] * N
+    for c in range(N):
+        fields = {
+            "gc": gc[c], "eaw": eaw[c], "gcb": gcb[c], "incb": incb[c],
+            "width": cell_width(c, gc[c], eaw[c], gcb[c], ignorable[c]),
+            "ext_pict": ext_pict[c], "vs": vs[c], "ignorable": ignorable[c],
+            "lb": line_break_class(lb_raw[c], gc[c], eaw[c]),
+        }
+        rec = 0
+        for name, shift, width in FIELDS:
+            assert fields[name] < (1 << width)
+            rec |= fields[name] << shift
+        i = values.get(rec)
+        if i is None:
+            i = values[rec] = len(records)
+            records.append(rec)
+        per_cp[c] = i
+    assert len(records) <= 0x10000
+
+    b3 = 1 << STAGE3_BITS
+    blocks3, stage2_flat = {}, []
+    for s in range(0, N, b3):
+        key = tuple(per_cp[s:s + b3])
+        stage2_flat.append(blocks3.setdefault(key, len(blocks3)))
+    b2 = 1 << STAGE2_BITS
+    blocks2, stage1 = {}, []
+    for s in range(0, len(stage2_flat), b2):
+        key = tuple(stage2_flat[s:s + b2])
+        stage1.append(blocks2.setdefault(key, len(blocks2)))
+    assert len(stage1) == N >> STAGE1_SHIFT
+    assert len(blocks2) <= 0x100 and len(blocks3) <= 0x10000
+    stage2 = [i for block in blocks2 for i in block]
+    stage3 = [i for block in blocks3 for i in block]
+    return raw, texts, stage1, stage2, stage3, records
+
+
+def array(name, ty, values, per_line):
+    lines = ["pub(crate) static %s: [%s; %d] = [" % (name, ty, len(values))]
+    for s in range(0, len(values), per_line):
+        lines.append("    " + ", ".join(str(v) for v in values[s:s + per_line]) + ",")
+    lines.append("];")
+    return "\n".join(lines)
+
+
+def tables_rs(raw, stage1, stage2, stage3, records):
+    size = len(stage1) + 2 * len(stage2) + 2 * len(stage3) + 4 * len(records)
+    head = [
+        "// Generated by scripts/gen_unicode.py from the Unicode Character Database %d.%d.%d; do not edit." % VERSION,
+        "//",
+        "// Data derived from the Unicode Character Database, Copyright (c) 1991-2026 Unicode, Inc., under the",
+        "// Unicode License v3 (LICENSE-Unicode.txt beside this file).",
+        "//",
+        "// Inputs (SHA-256):",
+    ]
+    for name in INPUTS:
+        digest = hashlib.sha256(raw[name]).hexdigest()
+        head.append("//   %s  %s" % (digest, name))
+    head += [
+        "//",
+        "// One u32 record per code point, fields (name offset:width):",
+        "//   " + ", ".join("%s %d:%d" % f for f in FIELDS) + ".",
+        "// Lookup: STAGE1[c >> 8] -> block of 32 in STAGE2; STAGE2[block * 32 + (c >> 3 & 31)] -> block of 8 in",
+        "// STAGE3; STAGE3[block * 8 + (c & 7)] -> RECORDS. %d records, %d and %d blocks, %d bytes in all."
+        % (len(records), len(stage2) >> STAGE2_BITS, len(stage3) >> STAGE3_BITS, size),
+        "",
+        "/// The UCD version of these tables.",
+        "pub(crate) static VERSION: (u8, u8, u8) = (%d, %d, %d);" % VERSION,
+        "",
+        "/// General_Category short names, in `GeneralCategory`'s order.",
+        "#[cfg(test)]",
+        "pub(crate) static GC_NAMES: [&str; %d] = [%s];" % (len(GC), ", ".join('"%s"' % g for g in GC)),
+        "",
+        "/// East_Asian_Width short names, in `EastAsianWidth`'s order.",
+        "#[cfg(test)]",
+        "pub(crate) static EAW_NAMES: [&str; %d] = [%s];" % (len(EAW), ", ".join('"%s"' % e for e in EAW)),
+        "",
+        "/// Grapheme_Cluster_Break names, in `Gcb`'s order.",
+        "#[cfg(test)]",
+        "pub(crate) static GCB_NAMES: [&str; %d] = [%s];" % (len(GCB), ", ".join('"%s"' % g for g in GCB)),
+        "",
+        "/// Line break class names, in `Lb`'s order.",
+        "#[cfg(test)]",
+        "pub(crate) static LB_NAMES: [&str; %d] = [%s];" % (len(LB), ", ".join('"%s"' % v for v in LB)),
+        "",
+        array("STAGE1", "u8", stage1, 32),
+        "",
+        array("STAGE2", "u16", stage2, 32),
+        "",
+        array("STAGE3", "u16", stage3, 32),
+        "",
+        array("RECORDS", "u32", records, 16),
+        "",
+    ]
+    return "\n".join(head)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("ucd", help="the UCD 17.0.0 folder (UnicodeData.txt, emoji/, auxiliary/)")
+    ap.add_argument("license", help="Unicode's license.txt (plain text)")
+    ap.add_argument("--check", action="store_true", help="compare with the committed files instead of writing")
+    args = ap.parse_args()
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+    with open(args.license, "rb") as f:
+        license_bytes = f.read()
+    if not license_bytes.startswith(b"UNICODE LICENSE V3"):
+        sys.exit("%s: not Unicode's plain-text license (it must start with UNICODE LICENSE V3)" % args.license)
+
+    raw, texts, stage1, stage2, stage3, records = build(args.ucd)
+    outputs = {
+        "src/unicode/tables.rs": tables_rs(raw, stage1, stage2, stage3, records).encode("utf-8"),
+        "src/unicode/LICENSE-Unicode.txt": license_bytes,
+        "tests/assets/unicode/LICENSE-Unicode.txt": license_bytes,
+    }
+    for name in ("GraphemeBreakTest.txt", "LineBreakTest.txt"):
+        data = raw["auxiliary/" + name]
+        outputs["tests/assets/unicode/%s.gz" % name] = gzip.compress(data, compresslevel=9, mtime=0)
+
+    failed = False
+    for rel, data in outputs.items():
+        path = os.path.join(root, rel)
+        if args.check:
+            try:
+                with open(path, "rb") as f:
+                    have = f.read()
+                if rel.endswith(".gz"):
+                    # Compare what the files hold: zlib builds (Apple's zlib, zlib-ng) compress the same text to
+                    # different bytes.
+                    same = gzip.decompress(have) == gzip.decompress(data)
+                else:
+                    same = have == data
+            except (OSError, EOFError, gzip.BadGzipFile):
+                same = False
+            print("%s %s" % ("same" if same else "DIFFERS", rel))
+            failed |= not same
+        else:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as f:
+                f.write(data)
+            print("wrote %s (%d bytes)" % (rel, len(data)))
+    size = len(stage1) + 2 * len(stage2) + 2 * len(stage3) + 4 * len(records)
+    print("tables: %d records, %d + %d blocks, %d bytes" % (len(records), len(stage2) >> STAGE2_BITS,
+                                                          len(stage3) >> STAGE3_BITS, size))
+    if failed:
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

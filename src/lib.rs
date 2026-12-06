@@ -221,6 +221,7 @@ pub mod tile_collide;
 pub mod tiles;
 pub mod timers;
 pub mod ui;
+pub mod unicode;
 pub mod window_size;
 
 #[cfg(feature = "gpu")]

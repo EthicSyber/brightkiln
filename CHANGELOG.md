@@ -57,6 +57,26 @@
   `[dependencies]` and `[dev-dependencies]`; the swash comparisons check the stored outputs of 2a only; text layers
   draw byte for byte as before. The `load_font` fuzz target becomes `font_raster` (sizes from 1 to 512 px and every
   quarter on damaged fonts).
+- Piece 3a, Unicode tables and grapheme clusters: `brightkiln::unicode`, from brightkiln's own tables of the Unicode
+  Character Database 17.0.0 (`src/unicode/tables.rs`, 33.5 KB of data in a three-stage lookup, written by
+  `scripts/gen_unicode.py` from Unicode's files with Python's standard library, `--check` comparing): extended
+  grapheme clusters by UAX #29 (`graphemes`, `grapheme_indices`, `next_grapheme_boundary`, `prev_grapheme_boundary`,
+  `is_grapheme_boundary`; Indic conjuncts, emoji ZWJ sequences and flags), checked on every case of Unicode's
+  `GraphemeBreakTest.txt` (766, none skipped); terminal cell widths per code point (`char_width`, as `wcwidth`) and
+  per cluster (`cluster_width`, `str_width`: 0, 1 or 2, emoji presentation by U+FE0E and U+FE0F, flags 2,
+  `AmbiguousWidth` narrow or wide); `general_category` and `east_asian_width`. Nothing allocates; nothing uses it yet
+  (piece 4 does), Rust only (C and Python with piece 6). Unicode's license beside the tables and the test files
+  (gzipped, in `tests/assets/unicode/`), and Cargo.toml's license is now `(MIT OR Apache-2.0) AND Unicode-3.0`. A
+  `unicode_text` fuzz target and a `unicode_bench` test (clusters, widths, moving back by clusters).
+- Piece 3b, line breaking: `unicode::line_breaks` gives a text's line break opportunities by UAX #14 17.0
+  (`LineBreak`: the offset and `BreakKind::Mandatory` or `Allowed`; the end of the text is mandatory), every rule
+  from LB4 to LB31 with 17.0's additions (the unambiguous hyphen HH in LB20a and LB21a, LB20a for Hebrew letters,
+  besides 15.1 and 16.0's quotation marks, LB15c and LB15d, East Asian quotes, numbers by LB25's expression and
+  Aksara scripts), checked on every case of Unicode's `LineBreakTest.txt` (19 338, none skipped). A pair table of
+  the classes (built once from the rules themselves: 380 of its 4608 entries defer to the rules with context) decides
+  most boundaries; random texts break the same through the table and through the rules alone. No breaks inside
+  Thai, Lao, Khmer and Myanmar runs (they need a dictionary). The tables gain the line break classes (36.3 KB).
+  The `unicode_text` fuzz target and the `unicode_bench` test cover breaks too.
 
 ## 0.34.0 (2026-12-04)
 

@@ -1,0 +1,500 @@
+use super::grapheme::{next_boundary, FAST_STEPS, NO_FAST_PATH};
+use super::*;
+use crate::compress::{inflate, Format};
+
+/// One of Unicode's test files, from `tests/assets/unicode/` (stored gzipped by `scripts/gen_unicode.py`).
+pub(super) fn unicode_test_file(name: &str) -> String {
+    let path = format!("{}/tests/assets/unicode/{name}.gz", env!("CARGO_MANIFEST_DIR"));
+    let gz = std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    String::from_utf8(inflate(&gz, Format::Gzip).expect("gzip")).expect("UTF-8")
+}
+
+/// A test line (`÷ 0061 × 0308 ÷`) as its text and the byte offsets marked `÷`.
+pub(super) fn parse_case(line: &str) -> Option<(String, Vec<usize>)> {
+    let data = line.split('#').next()?.trim();
+    if data.is_empty() {
+        return None;
+    }
+    let mut text = String::new();
+    let mut breaks = Vec::new();
+    for token in data.split_whitespace() {
+        match token {
+            "÷" => breaks.push(text.len()),
+            "×" => {}
+            hex => text.push(char::from_u32(u32::from_str_radix(hex, 16).expect("hex")).expect("scalar")),
+        }
+    }
+    Some((text, breaks))
+}
+
+fn boundaries(s: &str) -> Vec<usize> {
+    let mut out: Vec<usize> = grapheme_indices(s).map(|(i, _)| i).collect();
+    out.push(s.len());
+    out
+}
+
+/// Every check of one text against its expected boundaries (which include 0 and the end).
+fn check_text(s: &str, want: &[usize], what: &str) {
+    assert_eq!(boundaries(s), want, "{what}: {s:?}");
+    let joined: String = graphemes(s).collect();
+    assert_eq!(joined, s);
+    for i in 0..=s.len() + 1 {
+        assert_eq!(is_grapheme_boundary(s, i), want.contains(&i), "{what}: is_boundary {i} of {s:?}");
+        let next = want.iter().copied().find(|&b| b > i).unwrap_or(s.len());
+        assert_eq!(next_grapheme_boundary(s, i), next, "{what}: next after {i} of {s:?}");
+        let prev = want.iter().copied().rev().find(|&b| b < i.min(s.len())).unwrap_or(0);
+        assert_eq!(prev_grapheme_boundary(s, i), prev, "{what}: prev before {i} of {s:?}");
+    }
+}
+
+#[test]
+fn grapheme_break_test_every_case() {
+    let text = unicode_test_file("GraphemeBreakTest.txt");
+    assert!(text.starts_with("# GraphemeBreakTest-17.0.0.txt"));
+    let mut cases = 0;
+    for (n, line) in text.lines().enumerate() {
+        let Some((s, want)) = parse_case(line) else { continue };
+        let what = format!("GraphemeBreakTest.txt line {}", n + 1);
+        check_text(&s, &want, &what);
+        NO_FAST_PATH.with(|f| f.set(true));
+        assert_eq!(boundaries(&s), want, "{what} without the fast path");
+        NO_FAST_PATH.with(|f| f.set(false));
+        cases += 1;
+    }
+    assert_eq!(cases, 766, "every case of the 17.0.0 file, none skipped");
+}
+
+#[test]
+fn every_code_point_has_a_record() {
+    let mut counts = [0u32; 30];
+    for c in (0..0x11_0000u32).filter_map(char::from_u32) {
+        let p = Props::of(c);
+        counts[general_category(c) as usize] += 1;
+        assert!(p.width() <= 3);
+        let _ = (east_asian_width(c), p.gcb(), p.incb());
+    }
+    assert_eq!(counts[GeneralCategory::Surrogate as usize], 0);
+    // UnicodeData.txt 17.0.0: 5 185 Lu? Rather than the whole census, the categories every version has many of.
+    assert!(counts[GeneralCategory::OtherLetter as usize] > 100_000);
+    assert_eq!(counts[GeneralCategory::Control as usize], 65);
+    assert_eq!(counts[GeneralCategory::PrivateUse as usize], 6400 + 2 * 65534);
+}
+
+#[test]
+fn enum_orders_match_the_generator() {
+    for (i, name) in tables::GC_NAMES.iter().enumerate() {
+        assert_eq!(GC_ALL[i].abbr(), *name);
+        assert_eq!(GC_ALL[i] as usize, i);
+    }
+    let eaw = ["Neutral", "Ambiguous", "Halfwidth", "Fullwidth", "Narrow", "Wide"];
+    for (i, short) in tables::EAW_NAMES.iter().enumerate() {
+        assert_eq!(format!("{:?}", EAW_ALL[i]), eaw[i], "{short}");
+    }
+    for (i, name) in tables::GCB_NAMES.iter().enumerate() {
+        assert_eq!(format!("{:?}", GCB_ALL[i]).to_lowercase(), name.replace('_', "").to_lowercase());
+    }
+    assert_eq!(version(), (17, 0, 0));
+}
+
+#[test]
+fn properties() {
+    use EastAsianWidth as E;
+    use GeneralCategory as G;
+    let gc = [
+        ('A', G::UppercaseLetter),
+        ('ß', G::LowercaseLetter),
+        ('ǅ', G::TitlecaseLetter),
+        ('中', G::OtherLetter),
+        ('\u{301}', G::NonspacingMark),
+        ('\u{93E}', G::SpacingMark),
+        ('\u{20DD}', G::EnclosingMark),
+        ('7', G::DecimalNumber),
+        ('«', G::InitialPunctuation),
+        ('»', G::FinalPunctuation),
+        ('€', G::CurrencySymbol),
+        ('\u{A0}', G::SpaceSeparator),
+        ('\u{2028}', G::LineSeparator),
+        ('\u{7F}', G::Control),
+        ('\u{200D}', G::Format),
+        ('\u{E000}', G::PrivateUse),
+        ('\u{378}', G::Unassigned),
+        ('\u{10FFFF}', G::Unassigned),
+        ('\u{20000}', G::OtherLetter), // CJK Extension B (a First/Last range)
+        ('\u{AC01}', G::OtherLetter),  // a Hangul syllable (a range)
+    ];
+    for (c, want) in gc {
+        assert_eq!(general_category(c), want, "{c:?}");
+    }
+    assert!(G::OtherLetter.is_letter() && !G::NonspacingMark.is_letter());
+    assert!(G::EnclosingMark.is_mark() && G::LetterNumber.is_number() && G::FinalPunctuation.is_punctuation());
+    assert!(G::OtherSymbol.is_symbol() && G::ParagraphSeparator.is_separator() && G::Unassigned.is_other());
+    assert!(!G::OtherPunctuation.is_symbol() && !G::MathSymbol.is_punctuation() && !G::Control.is_separator());
+    let eaw = [
+        ('a', E::Narrow),
+        ('中', E::Wide),
+        ('Ａ', E::Fullwidth),
+        ('ｱ', E::Halfwidth),
+        ('±', E::Ambiguous),
+        ('é', E::Ambiguous),
+        ('\u{301}', E::Ambiguous),
+        ('\u{5D0}', E::Neutral),
+        ('😀', E::Wide),
+        ('\u{3FFFD}', E::Wide), // unassigned, in a plane EastAsianWidth.txt defaults to W
+        ('\u{9FFF}', E::Wide),  // last of the CJK Unified Ideographs block
+        ('\u{E0080}', E::Neutral),
+    ];
+    for (c, want) in eaw {
+        assert_eq!(east_asian_width(c), want, "{c:?}");
+    }
+}
+
+#[test]
+fn widths() {
+    use AmbiguousWidth::{Narrow, Wide};
+    let chars = [
+        ('\0', 0, 0),
+        ('\u{7F}', 0, 0),
+        ('\u{9B}', 0, 0),
+        (' ', 1, 1),
+        ('a', 1, 1),
+        ('\u{AD}', 1, 1),  // soft hyphen
+        ('\u{300}', 0, 0), // combining grave (also East Asian Ambiguous)
+        ('\u{20DD}', 0, 0),
+        ('\u{93E}', 1, 1), // Devanagari vowel sign aa (Mc)
+        ('\u{200B}', 0, 0),
+        ('\u{200D}', 0, 0),
+        ('\u{FE0F}', 0, 0),
+        ('\u{E0041}', 0, 0), // tag A
+        ('\u{600}', 1, 1),   // Arabic number sign (Cf, prepended)
+        ('\u{61C}', 0, 0),   // Arabic letter mark (Cf)
+        ('\u{1100}', 2, 2),  // Hangul choseong
+        ('\u{115F}', 2, 2),  // its filler
+        ('\u{1161}', 0, 0),  // jungseong
+        ('\u{11A8}', 0, 0),  // jongseong
+        ('\u{AC00}', 2, 2),
+        ('中', 2, 2),
+        ('Ａ', 2, 2),
+        ('ｱ', 1, 1),
+        ('±', 1, 2),
+        ('\u{E000}', 1, 2), // private use is Ambiguous
+        ('😀', 2, 2),
+        ('\u{2764}', 1, 1),
+        ('\u{1F1EF}', 1, 1),
+        ('\u{378}', 1, 1),
+        ('\u{3FFFD}', 2, 2),
+    ];
+    for (c, narrow, wide) in chars {
+        assert_eq!((char_width(c, Narrow), char_width(c, Wide)), (narrow, wide), "{c:?}");
+    }
+    let clusters = [
+        ("", 0),
+        ("\r\n", 0),
+        ("\u{1}", 0),
+        ("\u{200B}", 0),
+        ("\u{200D}", 0),
+        ("\u{FE0F}", 0),
+        ("\u{301}", 1), // a mark with no base
+        ("e\u{301}", 1),
+        ("\u{1100}\u{1161}\u{11A8}", 2), // a syllable from jamo
+        ("\u{1161}", 1),                 // a lone medial vowel shows
+        ("👍🏽", 2),
+        ("👨\u{200D}👩\u{200D}👧", 2),
+        ("\u{2764}\u{FE0F}", 2),
+        ("\u{2764}\u{FE0F}\u{200D}\u{1F525}", 2),
+        ("\u{231A}\u{FE0E}", 1),  // watch, emoji by default, text style asked
+        ("1\u{FE0F}\u{20E3}", 2), // keycap
+        ("1\u{FE0E}", 1),
+        ("a\u{FE0F}", 1), // no variation sequence for "a"
+        ("🇫🇷", 2),
+        ("\u{1F1EB}", 1),
+        ("क्षि", 1),
+        ("\u{600}1", 1),
+        ("±", 1),
+    ];
+    for (g, want) in clusters {
+        assert_eq!(cluster_width(g, Narrow), want, "{g:?}");
+    }
+    assert_eq!(cluster_width("±", Wide), 2);
+    assert_eq!(str_width("Hello, world!\r\n\t", Narrow), 13);
+    assert_eq!(str_width("e\u{301}👨\u{200D}👩\u{200D}👧🇫🇷x", Narrow), 6);
+    assert_eq!(str_width("α±", Wide), 4);
+}
+
+#[test]
+fn ascii_fast_paths_are_taken_and_agree() {
+    let text = "The quick brown fox\r\njumps over 13 lazy dogs.\t\u{1}~";
+    let before = FAST_STEPS.with(|n| n.get());
+    let fast = boundaries(text);
+    let width = str_width(text, AmbiguousWidth::Narrow);
+    assert!(FAST_STEPS.with(|n| n.get()) > before + 40);
+    NO_FAST_PATH.with(|f| f.set(true));
+    let slow = boundaries(text);
+    let slow_width = str_width(text, AmbiguousWidth::Narrow);
+    NO_FAST_PATH.with(|f| f.set(false));
+    assert_eq!(fast, slow);
+    assert_eq!(width, slow_width);
+    assert_eq!(width, 44);
+}
+
+/// xorshift64*, enough for test strings.
+pub(super) struct TestRng(pub(super) u64);
+
+impl TestRng {
+    pub(super) fn below(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        (self.0.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 33) as usize % n
+    }
+}
+
+/// Code points that exercise every rule.
+pub(super) const POOL: &[char] = &[
+    'a',
+    'Z',
+    ' ',
+    '1',
+    '\r',
+    '\n',
+    '\u{1}',
+    '\u{85}',
+    '\u{301}',
+    '\u{200D}',
+    '\u{200C}',
+    '\u{FE0F}',
+    '\u{FE0E}',
+    '\u{1F3FD}',
+    '\u{1F44D}',
+    '\u{1F468}',
+    '\u{2764}',
+    '\u{1F1EB}',
+    '\u{1F1F7}',
+    '\u{1100}',
+    '\u{1161}',
+    '\u{11A8}',
+    '\u{AC00}',
+    '\u{AC01}',
+    '\u{915}',
+    '\u{94D}',
+    '\u{93C}',
+    '\u{93F}',
+    '\u{903}',
+    '\u{600}',
+    '\u{D4E}',
+    '中',
+    '±',
+    '\u{E0041}',
+    '\u{378}',
+    '\u{AD}',
+    '\u{1F1E6}',
+];
+
+#[test]
+fn random_texts_are_consistent() {
+    let mut rng = TestRng(0x9E37_79B9_7F4A_7C15);
+    for round in 0..3000 {
+        let len = rng.below(12);
+        let s: String = (0..len).map(|_| POOL[rng.below(POOL.len())]).collect();
+        let want = boundaries(&s);
+        check_text(&s, &want, &format!("round {round}"));
+        // Each cluster on its own is one cluster, and restarting at a boundary gives the same next boundary.
+        for w in want.windows(2) {
+            assert_eq!(next_boundary(&s, w[0]), w[1]);
+            assert_eq!(graphemes(&s[w[0]..w[1]]).count(), 1, "{s:?}");
+        }
+        let total: usize = graphemes(&s).map(|g| usize::from(cluster_width(g, AmbiguousWidth::Narrow))).sum();
+        assert_eq!(str_width(&s, AmbiguousWidth::Narrow), total);
+        assert!(graphemes(&s).all(|g| cluster_width(g, AmbiguousWidth::Wide) <= 2));
+    }
+}
+
+fn break_list(s: &str) -> Vec<usize> {
+    line_breaks(s).map(|b| b.offset).collect()
+}
+
+#[test]
+fn line_break_test_every_case() {
+    let text = unicode_test_file("LineBreakTest.txt");
+    assert!(text.starts_with("# LineBreakTest-17.0.0.txt"));
+    let mut cases = 0;
+    let mut failed = Vec::new();
+    for (n, line) in text.lines().enumerate() {
+        let Some((s, mut want)) = parse_case(line) else { continue };
+        want.retain(|&b| b != 0);
+        let fast = break_list(&s);
+        NO_FAST_PATH.with(|f| f.set(true));
+        let slow = break_list(&s);
+        NO_FAST_PATH.with(|f| f.set(false));
+        if fast != want || slow != want {
+            failed.push(format!("line {}: {line}\n  want {want:?} fast {fast:?} slow {slow:?}", n + 1));
+        }
+        cases += 1;
+    }
+    assert!(
+        failed.is_empty(),
+        "{} of {cases} cases fail:\n{}",
+        failed.len(),
+        failed[..failed.len().min(15)].join("\n")
+    );
+    assert_eq!(cases, 19338, "every case of the 17.0.0 file, none skipped");
+}
+
+#[test]
+fn line_break_classes_match_the_generator() {
+    for (i, name) in tables::LB_NAMES.iter().enumerate() {
+        assert_eq!(format!("{:?}", line::LB_ALL[i]).to_lowercase(), name.replace('_', "").to_lowercase());
+        assert_eq!(line::LB_ALL[i] as usize, i);
+    }
+    let lb = |c: char| Props::of(c).lb();
+    use line::Lb;
+    // LB1's resolution and the splits, as the generator writes them.
+    assert_eq!(lb('a'), Lb::Al);
+    assert_eq!(lb('\u{378}'), Lb::Al); // XX
+    assert_eq!(lb('±'), Lb::Pr);
+    assert_eq!(lb('§'), Lb::Al); // AI
+    assert_eq!(lb('\u{E33}'), Lb::Al); // Thai sara am: SA, Lo
+    assert_eq!(lb('\u{E31}'), Lb::Cm); // Thai mai han-akat: SA, Mn
+    assert_eq!(lb('\u{3041}'), Lb::Ns); // small hiragana a: CJ
+    assert_eq!(lb('«'), Lb::QuPi);
+    assert_eq!(lb('»'), Lb::QuPf);
+    assert_eq!(lb('"'), Lb::Qu);
+    assert_eq!(lb('('), Lb::Op);
+    assert_eq!(lb('（'), Lb::OpEa);
+    assert_eq!(lb(')'), Lb::Cp);
+    assert_eq!(lb('）'), Lb::Cl);
+    assert_eq!(lb('\u{2010}'), Lb::Hh); // the hyphen: HH since 17.0
+}
+
+#[test]
+fn pair_table_needs_context_only_where_rules_look_further() {
+    let table = line::pair_table();
+    let context = table.iter().map(|&v| u32::from(v & 3 == 3) + u32::from(v >> 2 == 3)).sum::<u32>();
+    // Quotation marks, hyphens before letters, numbers, Aksara, flags and emoji modifiers: a small part.
+    eprintln!("{context} of {} entries need context", 2 * table.len());
+    assert!(context < 600, "{context} of {} entries need context", 2 * table.len());
+    let before = FAST_STEPS.with(|n| n.get());
+    let text = "Lorem ipsum dolor sit amet, 漢字 と かな; 1 234,5 € (x) - y.\n";
+    let fast: Vec<LineBreak> = line_breaks(text).collect();
+    assert!(FAST_STEPS.with(|n| n.get()) > before + 30);
+    NO_FAST_PATH.with(|f| f.set(true));
+    let slow: Vec<LineBreak> = line_breaks(text).collect();
+    NO_FAST_PATH.with(|f| f.set(false));
+    assert_eq!(fast, slow);
+}
+
+#[test]
+fn line_break_kinds() {
+    use BreakKind::{Allowed, Mandatory};
+    let got: Vec<(usize, BreakKind)> =
+        line_breaks("a b\nc\r\nd\re\u{85}f\u{2028}g\u{B}h").map(|b| (b.offset, b.kind)).collect();
+    assert_eq!(
+        got,
+        [
+            (2, Allowed),
+            (4, Mandatory),
+            (7, Mandatory),
+            (9, Mandatory),
+            (12, Mandatory),
+            (16, Mandatory),
+            (18, Mandatory),
+            (19, Mandatory)
+        ]
+    );
+    assert_eq!(line_breaks("").count(), 0);
+    assert_eq!(break_list("\n"), [1]);
+    assert_eq!(break_list("   "), [3]);
+    assert_eq!(break_list("a\u{200B}b"), [4, 5]); // ZW
+    assert_eq!(break_list("a\u{2060}b c"), [6, 7]); // WJ
+    assert_eq!(break_list("ab"), [2]);
+    assert_eq!(break_list("🇫🇷🇯🇵🇺"), [8, 16, 20]);
+    assert_eq!(break_list("ภาษาไทย ok"), [22, 24]); // no breaks inside Thai
+    assert_eq!(break_list("$(12.50)"), [8]);
+    assert_eq!(break_list("日本語"), [3, 6, 9]);
+}
+
+/// Code points of every line break class, and a few that need context.
+const LB_POOL: &[char] = &[
+    'a',
+    'א',
+    '1',
+    ' ',
+    '\n',
+    '\r',
+    '\u{85}',
+    '\u{B}',
+    '\u{200B}',
+    '\u{2060}',
+    '\u{A0}',
+    '-',
+    '\u{2010}',
+    '\u{AD}',
+    '\u{B4}',
+    '\u{2014}',
+    '\u{FFFC}',
+    ')',
+    '）',
+    ']',
+    '(',
+    '（',
+    '!',
+    '"',
+    '«',
+    '»',
+    '「',
+    '」',
+    ',',
+    '.',
+    '/',
+    '%',
+    '$',
+    '€',
+    '\u{2024}',
+    '中',
+    'ぁ',
+    'ー',
+    '\u{301}',
+    '\u{200D}',
+    '\u{1F44D}',
+    '\u{1F3FD}',
+    '\u{1F1EB}',
+    '\u{1100}',
+    '\u{1161}',
+    '\u{11A8}',
+    '\u{AC00}',
+    '\u{AC01}',
+    '\u{11F00}',
+    '\u{11F04}',
+    '\u{11F41}',
+    '\u{11F03}',
+    '\u{25CC}',
+    '\u{1B05}',
+    '\u{1B44}',
+    '\u{E31}',
+    '\u{E01}',
+    '\u{1FFFE}',
+    '\u{1F000}',
+    '\u{20DD}',
+    '\u{2018}',
+    '\u{2019}',
+    '\u{3000}',
+    '\u{2E3A}',
+    '\u{1B50}',
+    '\u{1BC0}',
+];
+
+#[test]
+fn random_texts_break_the_same_fast_and_slow() {
+    let mut rng = TestRng(0x2545_F491_4F6C_DD1D);
+    for round in 0..20_000 {
+        let len = 1 + rng.below(10);
+        let s: String = (0..len).map(|_| LB_POOL[rng.below(LB_POOL.len())]).collect();
+        let fast: Vec<LineBreak> = line_breaks(&s).collect();
+        NO_FAST_PATH.with(|f| f.set(true));
+        let slow: Vec<LineBreak> = line_breaks(&s).collect();
+        NO_FAST_PATH.with(|f| f.set(false));
+        assert_eq!(fast, slow, "round {round}: {s:?}");
+        assert_eq!(fast.last().map(|b| b.offset), Some(s.len()));
+        assert!(fast.windows(2).all(|w| w[0].offset < w[1].offset) && fast[0].offset > 0);
+        assert!(fast.iter().all(|b| s.is_char_boundary(b.offset)));
+    }
+}

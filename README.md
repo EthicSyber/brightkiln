@@ -634,6 +634,11 @@ The examples and demos draw text with brightkiln's built-in font, bk_sans, which
 the rest of brightkiln. The DejaVu Sans font in `tests/assets/` is used only by tests that need a font file or
 characters bk_sans lacks, and keeps its own permissive license (`tests/assets/DejaVu-LICENSE.txt`).
 
+`brightkiln::unicode`'s tables (`src/unicode/tables.rs`, written by `scripts/gen_unicode.py`) hold data derived
+from the Unicode Character Database, and the tests read Unicode's test files (`tests/assets/unicode/`): both are
+used under the Unicode License v3, Copyright © 1991-2026 Unicode, Inc. (`src/unicode/LICENSE-Unicode.txt`), which is
+why Cargo.toml's license is `(MIT OR Apache-2.0) AND Unicode-3.0`.
+
 ## Known limits
 
 - The GPU renderer is not a default feature: build with `--features gpu`. It draws rectangles and outlines, image

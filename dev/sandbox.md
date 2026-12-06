@@ -1376,3 +1376,31 @@ GitHub). None of this applies on the maintainer's Mac.
 - `scripts/check_header.sh` regenerates `include/brightkiln.h` in place: after a failed check, `git checkout
   include/brightkiln.h`. A `Font` doc comment edit shows there (cbindgen copies the struct's doc into the header).
 
+## Unicode tables (0.35, 3a)
+
+- The UCD files the maintainer sends come from a Mac: the zip has `__MACOSX/` and `.DS_Store`, and a license saved
+  from a browser may be RTF (`{\rtf1`): `gen_unicode.py` refuses anything not starting `UNICODE LICENSE V3`; get it
+  with `curl -O https://www.unicode.org/license.txt`. Unpack the zip outside the repo and pass its `UCD/` folder.
+- `python3 -I scripts/gen_unicode.py <UCD> <license.txt>` takes about 2 s; `--check` compares without writing (the
+  inputs' SHA-256 are in tables.rs's header, so a different download shows there first).
+- The test files go in gzipped (LineBreakTest.txt is 3.2 MB, 218 KB gzipped) and the tests read them with
+  `compress::inflate`, so they cost no dependency.
+  This sandbox's Python compresses with zlib-ng, the Mac's with Apple's zlib: the same text gives different gzip
+  bytes, so `--check` compares contents (3a's check said DIFFERS for both files on the Mac before that).
+- `rustfmt` skips `tables.rs` through `#[rustfmt::skip] mod tables;` in `unicode/mod.rs` (as `keys`), so its long
+  lines need no wrapping.
+- `cargo check --bin unicode_text` in `fuzz/` works here (a plain build); the instrumented `cargo fuzz build -O` is
+  left to the Mac, as for the font targets.
+- Bench on the sandbox (release without LTO): clusters 165 MB/s over the 1 MB mixed text, widths 66 MB/s (both
+  passes), moving back by clusters 86 MB/s.
+
+## Line breaking (0.35, 3b)
+
+- `LineBreakTest.html` (in the UCD's `auxiliary/`) lists the rules as the test file numbers them (LB21a is 21.1,
+  each part of a rule in hundredths) and the sets it uses (`QU_Pi`, `CPmEastAsian`, `DottedCircle`,
+  `ExtPictUnassigned`): read it before UAX #14 itself when a case fails. Revision 55's Modifications list 17.0's
+  changes (HH; LB20a with HL).
+- Every case passed through both paths on the first run: writing each rule once, with `?` on whatever context it
+  needs, gave the table and the slow path from one function.
+- Bench on the sandbox (release without LTO): line breaks 92 MB/s over the 1 MB mixed text.
+

@@ -1701,3 +1701,25 @@ module others will reuse.
 - The GPU atlas (`gpu/text.rs`) keys slots by `(font id, glyph id, px bits, quarter)` and uploads `Font::coverage`.
 - Tests: `text::tests`, the goldens (`tests/golden`, `docs/images/editor`); fuzz `font_raster` (sizes and quarters
   from damaged fonts).
+
+## Unicode (`unicode/`, 0.35 3a)
+
+- `tables.rs` is generated (`scripts/gen_unicode.py`): `STAGE1` (u8, 4352 entries, `c >> 8`), `STAGE2` (u16 blocks of
+  32, `c >> 3 & 31`), `STAGE3` (u16 blocks of 8, `c & 7`) give the index of a `RECORDS` u32. `Props::of` reads it;
+  its fields (`FIELDS` in the script): general category, East Asian width, grapheme break, InCB, the cell width
+  (0, 1, 2, 3 for ambiguous), Extended_Pictographic, has emoji variation sequences, Default_Ignorable. The enums'
+  orders are the script's lists, checked by `tests::enum_orders_match_the_generator`.
+- `grapheme.rs`: `pair(a, b)` gives Break, Join or Context (GB9c, GB11, GB12/13); `State` keeps the context since
+  the last boundary. Only joins need context, so a pair that breaks is a boundary whatever came before:
+  `safe_start` steps back to one, which is how `prev_`, `next_` and `is_grapheme_boundary` start anywhere. Two ASCII
+  bytes break (but CR LF) without a lookup; `cfg(test)` `FAST_STEPS` / `NO_FAST_PATH` check that path.
+- `width.rs`: the per-code-point width is computed by the script (`cell_width`); `cluster_width` adds the cluster
+  rules (controls 0, ignorables only 0, at least 1, FE0E / FE0F, flags).
+- `line.rs`: elements are a code point and its marks and ZWJs (LB9; a lone one is AL, LB10), read by `read_el`.
+  `decide(&Ctx)` applies LB4 to LB31 in order; `Ctx` leaves unknown (`None`) whatever lies beyond the two elements
+  (the element before `a`, the last non-space and the one before it, two elements after `b`, the RI parity, LB25's
+  number state, each element's flags), and a rule that needs it returns `None`. `pairs()` (a `OnceLock`) runs
+  `decide` on every class pair with and without spaces between: 2 bits each, Join, Break, Mandatory or Context.
+  The iterator uses the table unless it says Context or `a` ends with ZWJ, then calls `decide` with everything
+  (`decide_slow`, two elements of look-ahead). `NO_FAST_PATH` sends every boundary there in tests.
+
