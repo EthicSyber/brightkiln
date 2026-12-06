@@ -65,6 +65,8 @@ def test_window_cursors():
 
 @needs_window
 def test_gpu_window_cursor():
+    if not bk.gpu.HAS_GPU:
+        pytest.skip("this build of libbrightkiln has no GPU support")
     try:
         w = bk.gpu.Window((64, 48), "kiln cursor gpu")
     except bk.BrightkilnError as e:

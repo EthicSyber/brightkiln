@@ -158,8 +158,17 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@nightly
         with: { components: rust-src }
+      - name: Free disk space (a full disk kills the linker with SIGBUS)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      # Line tables are enough for ASan's reports; full debug info for every test binary filled the disk.
       - run: cargo test --no-default-features -Zbuild-std --target x86_64-unknown-linux-gnu
-        env: { RUSTFLAGS: "-Zsanitizer=address", RUSTDOCFLAGS: "-Zsanitizer=address" }
+        env:
+          RUSTFLAGS: "-Zsanitizer=address"
+          RUSTDOCFLAGS: "-Zsanitizer=address"
+          CARGO_PROFILE_DEV_DEBUG: line-tables-only
+          CARGO_INCREMENTAL: "0"
 
   fuzz:
     runs-on: ubuntu-latest
@@ -187,7 +196,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with: { components: llvm-tools-preview }
       - uses: taiki-e/install-action@cargo-llvm-cov
+      - name: Free disk space (a full disk kills the linker with SIGBUS)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      # Coverage needs no debug info (it has its own mapping); full debug info for every test binary filled the disk.
       - run: cargo llvm-cov --no-default-features --lcov --output-path lcov.info
+        env: { CARGO_PROFILE_DEV_DEBUG: "0", CARGO_INCREMENTAL: "0" }
       - uses: actions/upload-artifact@v4
         with: { name: lcov, path: lcov.info }
 

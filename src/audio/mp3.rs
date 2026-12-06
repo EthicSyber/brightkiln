@@ -392,14 +392,14 @@ fn parse_side_info(data: &[u8], h: &Header) -> SideInfo {
     } else {
         si.main_data_begin = br.read(9) as usize;
         br.read(if nch == 1 { 5 } else { 3 });
-        for ch in 0..nch {
-            for g in 0..4 {
-                si.scfsi[ch][g] = br.bit() == 1;
+        for scfsi in si.scfsi.iter_mut().take(nch) {
+            for s in scfsi.iter_mut() {
+                *s = br.bit() == 1;
             }
         }
     }
-    for gr in 0..h.granules() {
-        for ch in 0..nch {
+    for granules in si.gr.iter_mut().take(h.granules()) {
+        for slot in granules.iter_mut().take(nch) {
             let mut g = Granule {
                 part2_3_length: br.read(12) as usize,
                 big_values: br.read(9) as usize,
@@ -411,15 +411,15 @@ fn parse_side_info(data: &[u8], h: &Header) -> SideInfo {
             if g.window_switching {
                 g.block_type = br.read(2) as u8;
                 g.mixed = br.bit() == 1;
-                for t in 0..2 {
-                    g.table_select[t] = br.read(5) as usize;
+                for t in g.table_select.iter_mut().take(2) {
+                    *t = br.read(5) as usize;
                 }
-                for w in 0..3 {
-                    g.subblock_gain[w] = br.read(3) as i32;
+                for w in g.subblock_gain.iter_mut() {
+                    *w = br.read(3) as i32;
                 }
             } else {
-                for t in 0..3 {
-                    g.table_select[t] = br.read(5) as usize;
+                for t in g.table_select.iter_mut() {
+                    *t = br.read(5) as usize;
                 }
                 g.region0_count = br.read(4) as usize;
                 g.region1_count = br.read(3) as usize;
@@ -429,7 +429,7 @@ fn parse_side_info(data: &[u8], h: &Header) -> SideInfo {
             }
             g.scalefac_scale = br.bit() == 1;
             g.count1table = br.bit() as usize;
-            si.gr[gr][ch] = g;
+            *slot = g;
         }
     }
     si
@@ -461,13 +461,13 @@ fn read_scalefactors_mpeg1(
     let (s1, s2) = SLEN[g.scalefac_compress & 15];
     if g.block_type == 2 && g.window_switching {
         let long_bands = if g.mixed { 8 } else { 0 };
-        for sfb in 0..long_bands {
-            sf.l[sfb] = br.read(s1) as i32;
+        for l in sf.l.iter_mut().take(long_bands) {
+            *l = br.read(s1) as i32;
         }
-        for sfb in (if g.mixed { 3 } else { 0 })..12 {
+        for (sfb, s) in sf.s.iter_mut().enumerate().take(12).skip(if g.mixed { 3 } else { 0 }) {
             let n = if sfb < 6 { s1 } else { s2 };
-            for w in 0..3 {
-                sf.s[sfb][w] = br.read(n) as i32;
+            for w in s.iter_mut() {
+                *w = br.read(n) as i32;
             }
         }
     } else {

@@ -792,8 +792,7 @@ impl Imdct {
 
     fn fft(&self, re: &mut [f32], im: &mut [f32]) {
         let size = re.len();
-        for i in 0..size {
-            let j = self.rev[i];
+        for (i, &j) in self.rev.iter().enumerate().take(size) {
             if i < j {
                 re.swap(i, j);
                 im.swap(i, j);
@@ -1336,11 +1335,8 @@ impl<S: Source> VorbisStream<S> {
                             .map(|slot| order.get(slot).copied().filter(|&c| c < self.channels).unwrap_or(slot))
                             .collect();
                         out.reserve(n * self.channels);
-                        for i in 0..n {
-                            for &c in &cols {
-                                out.push(self.pending[c][i]);
-                            }
-                        }
+                        let pending = &self.pending;
+                        out.extend((0..n).flat_map(|i| cols.iter().map(move |&c| pending[c][i])));
                         for p in &mut self.pending {
                             p.drain(..n);
                         }

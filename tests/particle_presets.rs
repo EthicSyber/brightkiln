@@ -12,8 +12,9 @@ const HEAD: &str = "brightkiln particles 1\n";
 /// Stops past `color_count` copy the last used one, as text reads them back.
 fn normalised(mut cfg: EmitterConfig) -> EmitterConfig {
     let n = cfg.color_count as usize;
-    for i in n..BK_MAX_COLOR_STOPS {
-        cfg.colors[i] = cfg.colors[n - 1];
+    let last = cfg.colors[n - 1];
+    for c in cfg.colors.iter_mut().take(BK_MAX_COLOR_STOPS).skip(n) {
+        *c = last;
     }
     cfg
 }

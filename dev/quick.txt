@@ -1,8 +1,7 @@
-# piece 0.35 3b: line breaking
-lib unicode::
-doc unicode
-bench unicode_bench unicode_bench
-fnv graphemes_mixed|f58a57554298764a
-fnv cluster_widths_mixed|847e15c44eac97b2
-fnv line_breaks_mixed|0d83d837e848c786
-fnv prev_boundary_64k|092bacf9bc370532
+# CI fixes after 0.35 3b
+lib audio::
+lib imaging::browse
+lib gamepad::
+test particle_presets
+pytest test_editor_lab.py
+pytest test_cursor_drop.py

@@ -44,9 +44,11 @@ impl Stamp {
     }
 }
 
-/// A path as text: itself when it is UTF-8, else `hex:` and its bytes in hex.
+/// A path as text: itself when it is UTF-8 (with `/` between components on Windows too, so a cache's file names and
+/// keys are the same on every system; Windows reads `/` back as a separator), else `hex:` and its bytes in hex.
 pub(crate) fn path_text(p: &Path) -> String {
     match p.to_str() {
+        Some(s) if cfg!(windows) => s.replace('\\', "/"),
         Some(s) => s.to_string(),
         None => format!("hex:{}", hex(p.as_os_str().as_encoded_bytes())),
     }

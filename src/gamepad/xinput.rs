@@ -36,7 +36,7 @@ use std::time::{Duration, Instant};
 // --- Microsoft's interface, as `xinput.h` defines it ---
 
 const ERROR_SUCCESS: u32 = 0;
-#[cfg(test)] // only the fake XInput in the tests returns it; the backend only checks for success
+#[cfg(all(test, not(windows)))] // only the fake XInput (tests elsewhere than Windows) returns it
 const ERROR_DEVICE_NOT_CONNECTED: u32 = 1167;
 /// `XUSER_MAX_COUNT`.
 const SLOTS: usize = 4;

@@ -1404,3 +1404,14 @@ GitHub). None of this applies on the maintainer's Mac.
   needs, gave the table and the slow path from one function.
 - Bench on the sandbox (release without LTO): line breaks 92 MB/s over the 1 MB mixed text.
 
+
+## CI fixes (0.35, after 3b)
+
+- GitHub's stable clippy (1.100) runs ahead of the sandbox's (1.97) and the Mac's (1.99), and the sandbox cannot
+  install another toolchain (static.rust-lang.org is not reachable). `needless_range_loop` grew to index through
+  struct fields (`si.scfsi[ch]`, `self.rev[i]`); a rough scan (`for v in a..b` whose body uses `v` only as a whole
+  index) found the 12 CI listed and one more in `tests/particle_presets.rs`. CI stops at the library, so tests and
+  examples may still show some on the next run.
+- `cargo install cargo-deny --locked` builds here (about 5 minutes) and `cargo deny --all-features check` runs as
+  CI's supply-chain job does; `cargo update -p <crate>` reaches crates.io.
+- A linker dying with signal 7 (SIGBUS) on GitHub's runners is a full disk (lld maps its output file).

@@ -77,6 +77,13 @@
   most boundaries; random texts break the same through the table and through the rules alone. No breaks inside
   Thai, Lao, Khmer and Myanmar runs (they need a dictionary). The tables gain the line break classes (36.3 KB).
   The `unicode_text` fuzz target and the `unicode_bench` test cover breaks too.
+- CI fixes: clippy 1.100's `needless_range_loop` (which now looks through struct fields) in the MP3 side info and
+  scale factors, Vorbis's FFT and output interleaving, and a particle test; XInput's `ERROR_DEVICE_NOT_CONNECTED`
+  compiled only where the fake XInput uses it (Windows test builds had it unused); the thumbnail cache names a
+  picture by its path with `/` on Windows too, so its file names are the same everywhere (the editor_lab demo's
+  Windows run had other names); the Python GPU cursor test skips on builds without GPU support;
+  `pin-project-lite` 0.2.17 (yanked) updated to 0.2.19; the sanitizer and coverage jobs free disk space and build
+  with less debug info (their linkers died with SIGBUS on a full disk).
 
 ## 0.34.0 (2026-12-04)
 
