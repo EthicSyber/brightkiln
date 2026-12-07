@@ -3,7 +3,8 @@
 //! the bytes give the text (lossy UTF-8) after a header of span edits; the first byte also picks the width and
 //! the alignment. Runs cover the text in order, each glyph lies in its run on a grapheme boundary, and every
 //! advance is finite; lines cover the text in order, every offset hit testing gives is a grapheme boundary,
-//! carets do not go back along a line, and `offset_at` at a caret finds that caret again.
+//! carets do not go back along a line, and `offset_at` at a caret finds that caret again; drawing the layout
+//! onto a small surface, at an offset the bytes give, does not panic.
 use brightkiln::text::{
     Affinity, Align, DecorationLine, FontSet, FontStyle, FontWeight, LayoutOptions, Length, LineEnd, LineHeight,
     RichText, Style,
@@ -129,4 +130,7 @@ fuzz_target!(|data: &[u8]| {
     }
     let rects = layout.selection_rects(0..text.len());
     assert!(rects.iter().all(|r| r.w >= 0.0 && r.h >= 0.0));
+    let mut surface = brightkiln::Surface::new(48, 32);
+    let at = |i: usize| i32::from(data.get(i).copied().unwrap_or(0) as i8) * 4;
+    layout.draw(set(), &mut surface, at(13), at(14));
 });

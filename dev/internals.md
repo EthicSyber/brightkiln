@@ -1701,6 +1701,8 @@ module others will reuse.
 - The GPU atlas (`gpu/text.rs`) keys slots by `(font id, glyph id, px bits, quarter)` and uploads `Font::coverage`.
 - Tests: `text::tests`, the goldens (`tests/golden`, `docs/images/editor`); fuzz `font_raster` (sizes and quarters
   from damaged fonts).
+- Since 0.35 4b2 the rasterizing is `text/raster.rs`'s `rasterize` (an outline, a scale, a quarter, an optional
+  clip), shared with laid-out text, and `Font::id` comes from the face uid counter (`set::next_uid`).
 
 ## Unicode (`unicode/`, 0.35 3a)
 
@@ -1766,4 +1768,11 @@ module others will reuse.
   points), `boundary_x`; `offset_at` returns a break cluster's start for a click past a line ending in one.
 - Tests: `text/layout_tests.rs` (by hand, with bk_sans's round advances at 10 px; `check_invariants` also run on
   400 random texts); fuzz `text_layout`; bench `tests/text_bench.rs`.
+- Drawing (4b2, `text/raster.rs`): `Pen::at` rounds as `Font::layout` does; `FontSet::glyph_bitmap` serves
+  `Arc<Glyph>`s from the set's `GlyphCache` (a `Mutex` behind an `Arc`, so clones share it), or rasterizes uncached,
+  clipped to the surface (`surface_clip`), above `MAX_CACHED_PX`. `decoration_shape` turns a `DecorationRect`
+  into whole-pixel rectangles or an antialiased `Path`, only over the drawn width (dashes and dots keep their phase
+  from the line's start); `path_coverage` fills a path for both renderers. The GPU atlas (`gpu/text.rs`) keys
+  slots by `AtlasKey` (face uid, glyph, size, quarter, synthesis key), refuses bitmaps larger than a page, and
+  `Canvas::blit_coverage` draws those (and decoration paths) through a one-off texture.
 

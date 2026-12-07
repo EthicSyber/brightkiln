@@ -1,12 +1,13 @@
 #![forbid(unsafe_code)]
-//! Glyph atlas: glyph bitmaps are rasterized on the CPU (by the same code as the software renderer), one per glyph,
-//! size and quarter-pixel offset, packed into shared textures, and drawn as textured quads.
+//! Glyph atlas: glyph bitmaps are rasterized on the CPU (by the same code as the software renderer), one per face,
+//! glyph, size, quarter-pixel offset and synthesis, packed into shared textures, and drawn as textured quads.
+//! Bitmaps larger than a page are not kept: the canvas draws them another way (see `Canvas::draw_layout`).
 //!
 //! Atlas texels are (255, 255, 255, coverage), so drawing with a colour tint gives
 //! (tint.rgb, coverage * tint.a): the same straight-alpha blend the software renderer does per pixel.
 
 use super::{GpuContext, FORMAT};
-use crate::text::{Font, PlacedGlyph};
+use crate::text::{Font, Glyph, PlacedGlyph};
 use std::collections::HashMap;
 
 const PAGE: u32 = 1024;
@@ -40,21 +41,46 @@ pub(super) struct Slot {
 #[derive(Default)]
 pub(super) struct Atlas {
     pages: Vec<Page>,
-    /// Keyed by font id, glyph id, pixel size's bits and quarter-pixel offset.
-    glyphs: HashMap<(u64, u16, u32, u8), Slot>,
+    /// Keyed by face uid (a UI font's id, or a set's face uid: one counter), glyph id, pixel size's bits,
+    /// quarter-pixel offset and synthesis (none for UI fonts).
+    glyphs: HashMap<AtlasKey, Slot>,
     next_page_id: u64,
 }
 
+/// A face uid, glyph id, pixel size's bits, quarter-pixel offset and synthesis key.
+pub(super) type AtlasKey = (u64, u16, u32, u8, (u32, bool));
+
+/// Whether a bitmap fits an atlas page.
+pub(super) fn fits(w: usize, h: usize) -> bool {
+    w <= PAGE as usize && h <= PAGE as usize
+}
+
 impl Atlas {
-    /// The slot for `g`, rasterizing and uploading it first if it is not in the atlas yet.
-    pub(super) fn slot(&mut self, ctx: &GpuContext, font: &mut Font, g: &PlacedGlyph, px: f32) -> Slot {
-        let key = (font.id(), g.glyph, px.to_bits(), g.quarter);
+    /// The slot for a UI font's glyph `g`, rasterizing and uploading it first if it is not in the atlas yet
+    /// (`None` for a bitmap larger than a page).
+    pub(super) fn slot(&mut self, ctx: &GpuContext, font: &mut Font, g: &PlacedGlyph, px: f32) -> Option<Slot> {
+        let key = (font.id(), g.glyph, px.to_bits(), g.quarter, (0, false));
         if let Some(s) = self.glyphs.get(&key) {
-            return s.clone();
+            return Some(s.clone());
         }
-        let (w, h) = (g.width as u32, g.height as u32);
-        let (page, x, y) = self.allocate(ctx, w, h);
         let coverage = font.coverage(g, px);
+        self.upload(ctx, key, g.width, g.height, coverage)
+    }
+
+    /// The slot for a laid-out glyph's bitmap (`None` for a bitmap larger than a page).
+    pub(super) fn slot_for(&mut self, ctx: &GpuContext, key: AtlasKey, glyph: &Glyph) -> Option<Slot> {
+        if let Some(s) = self.glyphs.get(&key) {
+            return Some(s.clone());
+        }
+        self.upload(ctx, key, glyph.width, glyph.height, &glyph.coverage)
+    }
+
+    fn upload(&mut self, ctx: &GpuContext, key: AtlasKey, w: usize, h: usize, coverage: &[u8]) -> Option<Slot> {
+        if !fits(w, h) {
+            return None;
+        }
+        let (w, h) = (w as u32, h as u32);
+        let (page, x, y) = self.allocate(ctx, w, h);
         let mut rgba = Vec::with_capacity(coverage.len() * 4);
         for c in coverage {
             rgba.extend_from_slice(&[255, 255, 255, *c]);
@@ -73,7 +99,7 @@ impl Atlas {
         );
         let slot = Slot { page: p.id, bind: p.bind.clone(), x, y };
         self.glyphs.insert(key, slot.clone());
-        slot
+        Some(slot)
     }
 
     /// Find room for a `w` x `h` glyph: an existing shelf, else a new shelf, else a new page.

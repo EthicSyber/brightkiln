@@ -118,6 +118,17 @@
   top (as `OS/2` defines it; the value read is unchanged). Tests checked by hand, a randomized invariants test, the
   `text_layout` fuzz target extended to lines and hit testing, and `tests/text_bench.rs` (a 256 KB mixed paragraph
   with bk_sans and DejaVu Sans). Rust only; nothing drawn changes yet (drawing comes in 4b2).
+- Piece 4b2, drawing laid-out text: `Layout::draw` onto a `Surface` and `Canvas::draw_layout` on the GPU (the same
+  pixels), with the set that laid it out: underlines and overlines, then the glyphs (pens to quarter pixels,
+  baselines to whole pixels, synthesized bold and oblique outlines), then line-throughs; decoration strokes at least
+  a pixel thick, solid, double and dashed snapped to whole pixels, dotted and wavy antialiased, built only over what
+  they are drawn on. One rasterizer for `Font` and layouts (`Font`'s pixels unchanged: bk_sans text through a layout
+  draws the same bytes as `Font::draw`); a cache of glyph bitmaps in each `FontSet` (shared by its clones), keyed by
+  face uid, glyph, size, quarter and synthesis, and the GPU atlas keyed the same way, `Font` ids and face uids from
+  one counter; glyphs above 512 px drawn uncached, only where they show. Fixed: a glyph bitmap larger than an atlas
+  page (a damaged font's glyph near 512 px) no longer reaches the atlas (it is drawn through a texture of its own).
+  A `rich_text` golden (blessed after looking at it), a GPU comparison with software (`layouts_match_software`), and
+  the `text_layout` fuzz target draws each layout. The UI and text layers do not use layouts yet (4c and 6).
 
 ## 0.34.0 (2026-12-04)
 

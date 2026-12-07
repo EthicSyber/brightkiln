@@ -1269,3 +1269,37 @@ fn a_resized_canvas_keeps_its_top_left_pixels_like_a_surface() {
     assert!(c.resize(1 << 20, 1).is_err());
     assert_eq!((c.width(), c.height()), (16, 12), "unchanged after a failed resize");
 }
+
+/// Laid-out rich text (piece 0.35 4b2): `Canvas::draw_layout` puts the same pixels as `Layout::draw`, through the
+/// atlas (synthesized faces keyed apart), the decorations (rectangles and paths), and glyphs too large for the
+/// atlas (drawn through a texture of their own).
+#[test]
+fn layouts_match_software() {
+    use brightkiln::text::{
+        Align, DecorationLine, DecorationStyle, FontSet, FontStyle, FontWeight, LayoutOptions, RichText, Style,
+    };
+    let ctx = gpu!();
+    let set = FontSet::new();
+    let mut t = RichText::new(
+        "Rich text: bold, slanted, wavy and dotted lines, a long line that wraps.",
+        Style::new().size_px(15.0).color([0.1, 0.1, 0.2, 1.0]),
+    );
+    t.push_span(11..15, Style::new().weight(FontWeight::bold())).unwrap();
+    t.push_span(17..24, Style::new().style(FontStyle::Italic)).unwrap();
+    t.push_span(26..30, Style::new().decoration(DecorationLine::underline()).decoration_style(DecorationStyle::Wavy))
+        .unwrap();
+    t.push_span(35..41, Style::new().decoration(DecorationLine::overline()).decoration_style(DecorationStyle::Dotted))
+        .unwrap();
+    t.push_span(50..54, Style::new().decoration(DecorationLine::line_through())).unwrap();
+    let small = set.layout(&t, &LayoutOptions::new().width(150.0).align(Align::Justify));
+    let big = set.layout(&RichText::new("Wy", Style::new().size_px(700.0)), &LayoutOptions::new());
+    for (name, layout, x, y) in [("layout_small", &small, 3, 2), ("layout_big", &big, -40, -150)] {
+        let mut canvas = Canvas::new(&ctx, 180, 120).unwrap();
+        let mut sw = Surface::new(180, 120);
+        canvas.clear(BG);
+        sw.fill(BG);
+        canvas.draw_layout(&set, layout, x, y);
+        layout.draw(&set, &mut sw, x, y);
+        assert_close(name, &canvas.read_pixels().unwrap(), &sw, 2);
+    }
+}

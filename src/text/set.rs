@@ -1,12 +1,19 @@
 //! Font sets: faces grouped into families, matched by CSS's rules, with fallback per grapheme cluster.
 
+use super::raster::GlyphCache;
 use super::style::{Computed, Family, FontStyle, Generic};
 use crate::font::{Face, FontError, GlyphId};
 use crate::unicode::Props;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 static NEXT_FACE_UID: AtomicU64 = AtomicU64::new(1);
+
+/// A new uid for a face of a set or a UI [`Font`](super::Font): one counter for both, so glyph caches and the GPU
+/// atlas never mistake one for the other.
+pub(crate) fn next_uid() -> u64 {
+    NEXT_FACE_UID.fetch_add(1, Ordering::Relaxed)
+}
 
 /// The oblique angle synthesized for `italic` (CSS's default oblique angle).
 const SYNTHETIC_OBLIQUE_DEGREES: f32 = 14.0;
@@ -119,7 +126,7 @@ fn stretch_of(width_class: u16) -> f32 {
 }
 
 /// The faces text is drawn with: families of faces, matched by CSS's rules (see the [module](super)'s "Font
-/// sets"). A new set holds bk_sans (family `bk_sans`), which is also the last fallback. Cloning shares the faces.
+/// sets"). A new set holds bk_sans (family `bk_sans`), which is also the last fallback. Cloning shares the faces and the cache of glyph bitmaps.
 ///
 /// ```
 /// use brightkiln::text::{FontSet, Style, RichText};
@@ -136,6 +143,8 @@ pub struct FontSet {
     generics: Vec<(Generic, usize)>,
     fallback: Vec<usize>,
     default_family: usize,
+    /// Glyph bitmaps drawn from the set's faces (shared by clones; keyed by face uid).
+    glyphs: Arc<Mutex<GlyphCache>>,
 }
 
 impl Default for FontSet {
@@ -156,6 +165,7 @@ impl FontSet {
             generics: Vec::new(),
             fallback: Vec::new(),
             default_family: 0,
+            glyphs: Arc::default(),
         };
         if let Some(f) = bk_sans() {
             let _ = set.add_as(f, "bk_sans");
@@ -198,7 +208,7 @@ impl FontSet {
             weight: f32::from(info.weight.clamp(1, 1000)),
             style,
             stretch: stretch_of(info.width),
-            uid: NEXT_FACE_UID.fetch_add(1, Ordering::Relaxed),
+            uid: next_uid(),
         });
         self.families[fi].faces.push(id);
         Ok(FaceId(id as u32))
@@ -375,6 +385,11 @@ impl FontSet {
     /// The faces a style tries for each cluster, in order, with their synthesis.
     pub(crate) fn candidates(&self, style: &Computed) -> Vec<(FaceId, Synthesis)> {
         self.family_order(&style.font_family).into_iter().filter_map(|fi| self.match_in(fi, style)).collect()
+    }
+
+    /// The set's glyph cache.
+    pub(crate) fn glyph_cache(&self) -> &Mutex<GlyphCache> {
+        &self.glyphs
     }
 
     /// The internal face record's `Face` by index (crate use; ids come from this set).

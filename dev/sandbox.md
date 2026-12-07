@@ -1443,3 +1443,15 @@ GitHub). None of this applies on the maintainer's Mac.
 - Bench on the sandbox (release without LTO, 256 KB): shaping 33 ms, layout at 600 px 52 ms (shaping included),
   relayout at 300 px 7.7 ms.
 
+## Drawing laid-out text (0.35, 4b2)
+
+- The rasterizer moved out of `Font` unchanged, and `layouts_draw_plain_text_as_fonts_do` checks bk_sans text
+  through a layout gives the same bytes as `Font::draw` (same baseline from the strut, same pens): a cheap guard
+  that UI text did not move. `tests/golden` and `ui_text` passed without blessing.
+- `rich_text.png` was looked at 2x (PIL `NEAREST`) before keeping it: justified paragraph with synthesized bold and
+  oblique, fallback Greek and Cyrillic, the alignments, the five decoration styles, tabs and letter spacing.
+- Decorations as wide as a layout can be (2048 bytes at 4096 px with 64k px letter spacing) made millions of dots;
+  `decoration_shape` builds only what lies over the surface. Keep anything per-pixel or per-repeat in drawing
+  bounded by the destination, not by the layout.
+- No GPU adapter here: `layouts_match_software` (gpu_golden) skips; it runs on the Mac.
+

@@ -71,3 +71,81 @@ fn blit_alpha_sprite() {
     bg.blit(&sprite, -12, -12);
     check("blit_alpha_sprite", &bg, 0);
 }
+
+/// Rich text laid out and drawn (piece 0.35 4b2): wrapping and justification with spans of other weights, styles,
+/// colours, sizes and fonts (synthesized bold and oblique on bk_sans, Greek and Cyrillic from DejaVu Sans), the
+/// four alignments, the five decoration styles on each line kind, tabs, letter spacing and a mandatory break.
+fn rich_text_scene() -> Surface {
+    use brightkiln::text::{
+        Align, DecorationLine, DecorationStyle, DecorationThickness, FontSet, FontStyle, FontWeight, LayoutOptions,
+        Length, RichText, Style,
+    };
+    let mut set = FontSet::new();
+    set.add_bytes(include_bytes!("assets/DejaVuSans.ttf")).unwrap();
+    assert!(set.push_fallback("DejaVu Sans"));
+    let mut s = Surface::new(400, 300);
+    s.fill(c(250, 250, 245));
+    let ink = [0.08, 0.08, 0.1, 1.0];
+
+    // A justified paragraph with spans.
+    let text =
+        "The quick brown fox jumps over the lazy dog: bold, slanted, red, big, DejaVu, Ελληνικά and Русский text.";
+    let mut p = RichText::new(text, Style::new().size_px(14.0).color(ink));
+    let at = |w: &str| text.find(w).unwrap()..text.find(w).unwrap() + w.len();
+    p.push_span(at("bold"), Style::new().weight(FontWeight::bold())).unwrap();
+    p.push_span(at("slanted"), Style::new().style(FontStyle::Italic)).unwrap();
+    p.push_span(at("red"), Style::new().color([0.8, 0.1, 0.1, 1.0])).unwrap();
+    p.push_span(at("big"), Style::new().size_px(22.0)).unwrap();
+    p.push_span(at("DejaVu"), Style::new().family("DejaVu Sans")).unwrap();
+    let l = set.layout(&p, &LayoutOptions::new().width(190.0).align(Align::Justify));
+    s.rect(Rect { x: 8, y: 8, w: 190, h: l.size().1.ceil() as i32 }, c(232, 236, 245));
+    l.draw(&set, &mut s, 8, 8);
+
+    // The four alignments in a 180 px box.
+    for (i, align) in [Align::Start, Align::End, Align::Center, Align::Justify].into_iter().enumerate() {
+        let y = 8 + i as i32 * 38;
+        s.rect(Rect { x: 210, y, w: 180, h: 34 }, c(236, 240, 230));
+        let t = RichText::new(
+            &format!("{align:?}: some words to wrap over two lines"),
+            Style::new().size_px(13.0).color(ink),
+        );
+        set.layout(&t, &LayoutOptions::new().width(180.0).align(align)).draw(&set, &mut s, 210, y);
+    }
+
+    // The decoration styles, each on a line kind.
+    let styles = [
+        (DecorationStyle::Solid, DecorationLine::underline(), [0.1, 0.4, 0.8, 1.0]),
+        (DecorationStyle::Double, DecorationLine::underline(), [0.7, 0.2, 0.2, 1.0]),
+        (DecorationStyle::Dotted, DecorationLine::overline(), [0.2, 0.6, 0.2, 1.0]),
+        (DecorationStyle::Dashed, DecorationLine::line_through(), [0.5, 0.2, 0.6, 1.0]),
+        (DecorationStyle::Wavy, DecorationLine::underline(), [0.9, 0.4, 0.0, 1.0]),
+    ];
+    for (i, (style, line, color)) in styles.into_iter().enumerate() {
+        let mut t = RichText::new(&format!("{style:?} decoration, gjpqy"), Style::new().size_px(16.0).color(ink));
+        t.push_span(0..t.text().len(), Style::new().decoration(line).decoration_style(style).decoration_color(color))
+            .unwrap();
+        set.layout(&t, &LayoutOptions::new()).draw(&set, &mut s, 8 + (i as i32 % 2) * 200, 170 + (i as i32 / 2) * 30);
+    }
+    // Thick double line-through in DejaVu Sans, and an overline across two spans.
+    let mut t = RichText::new("thick double", Style::new().family("DejaVu Sans").size_px(16.0).color(ink));
+    t.push_span(
+        0..12,
+        Style::new()
+            .decoration(DecorationLine { underline: false, overline: true, line_through: true })
+            .decoration_style(DecorationStyle::Double)
+            .decoration_thickness(DecorationThickness::Length(Length::Px(2.0))),
+    )
+    .unwrap();
+    t.push_span(6..12, Style::new().color([0.1, 0.5, 0.5, 1.0])).unwrap();
+    set.layout(&t, &LayoutOptions::new()).draw(&set, &mut s, 208, 230);
+
+    // Tabs, letter spacing and a mandatory break.
+    let t = RichText::new("a\tb\tc\nspaced out", Style::new().size_px(14.0).letter_spacing(Length::Px(3.0)).color(ink));
+    set.layout(&t, &LayoutOptions::new().tab_size(4.0)).draw(&set, &mut s, 8, 255);
+    s
+}
+
+#[test]
+fn rich_text() {
+    check("rich_text", &rich_text_scene(), 4);
+}

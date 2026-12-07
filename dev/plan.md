@@ -108,7 +108,9 @@ thickness t: double a second stroke t away, dots t every 2t, dashes 3t with 2t g
 3t; a selected mandatory break shows a space wide; the fuzz target checks that a caret round-trips through
 `offset_at` (the same caret; two boundaries share an x where a cluster has no width), only on lines with a height;
 `tab_size` is an option (8). 4b1 (done): `Layout`, `LayoutOptions`, `Align`, `Affinity`, `Line`, `LineEnd`,
-`PositionedGlyph`, `DecorationRect`, `DecorationKind`, `TextRect`.
+`PositionedGlyph`, `DecorationRect`, `DecorationKind`, `TextRect`. 4b2 (done): `Layout::draw`,
+`Canvas::draw_layout`, `text/raster.rs` (the shared rasterizer, the set's glyph cache, decoration shapes); glyphs
+above 512 px are drawn uncached and clipped; bitmaps larger than an atlas page go through a texture of their own.
 
 0.36 (consolidation) comes right after: the full documentation and library pass, platform services, and the
 tutorial's "File dialogs", ending with a review by CI tests on GitHub.

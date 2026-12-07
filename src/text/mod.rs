@@ -8,7 +8,8 @@
 //!   ([`Shaped`]).
 //!
 //! - [`Layout`] ([`FontSet::layout`]): shaped text broken into lines, aligned, with line boxes, decorations'
-//!   geometry and hit testing by grapheme cluster (see "Lines").
+//!   geometry and hit testing by grapheme cluster (see "Lines"), drawn onto surfaces ([`Layout::draw`]) and GPU
+//!   canvases (`Canvas::draw_layout`, with the `gpu` feature).
 //!
 //! Right-to-left text is laid out left to right in the order it is stored until bidi reordering comes (with
 //! shaping, in Type III).
@@ -106,12 +107,21 @@
 //! ends one line or starts the next), and [`Layout::selection_rects`] one rectangle per line, covering the
 //! hanging white space and a mandatory break (a space wide) of a line the selection goes on past.
 //!
+//! Drawing ([`Layout::draw`], `Canvas::draw_layout`) puts underlines and overlines under the glyphs and
+//! line-throughs over them. Glyphs are placed as UI text places them (pens to the nearest quarter pixel,
+//! baselines to whole pixels) and drawn from the set's cache of glyph bitmaps (by face, glyph, size, quarter and
+//! synthesis; shared by the set's clones; started over past 16 MB); glyphs above 512 px are drawn uncached, only
+//! where they show. Decoration strokes are at least a pixel thick; solid, double and dashed ones are snapped to
+//! whole pixels, dotted and wavy ones antialiased.
+//!
 //! [`line_metrics`]: crate::font::Face::line_metrics
 //!
 //! # UI text
 //!
 //! TrueType/OpenType text: glyphs read by brightkiln's font reader ([`font::Face`](crate::font::Face)) and drawn
-//! by its coverage rasterizer ([`imaging::path`](crate::imaging::path)), with a per-font glyph cache.
+//! by its coverage rasterizer ([`imaging::path`](crate::imaging::path)), with a per-font glyph cache. A [`Font`]
+//! draws plain text with its own face at its own size; laid-out rich text ([`Layout`]) draws the same glyphs with
+//! the same placement and rasterizer, so plain text in bk_sans looks the same either way.
 //!
 //! Layout (where each glyph goes) is done once, by `Font::layout`, and shared by the software renderer
 //! (`Font::draw`) and the GPU renderer (`Canvas::draw_text`), so both put every glyph at the same pixel. Glyphs sit
@@ -122,6 +132,7 @@
 mod layout;
 #[cfg(test)]
 mod layout_tests;
+mod raster;
 #[cfg(test)]
 mod rich_tests;
 mod runs;
@@ -140,13 +151,11 @@ pub use style::{
 };
 
 use crate::font::{Face, GlyphId};
-use crate::imaging::path::{self, Path};
 use crate::surface::{Color, Surface};
-use crate::Rect;
+pub(crate) use raster::Glyph;
+#[cfg(feature = "gpu")]
+pub(crate) use raster::{decoration_shape, path_coverage, surface_clip, to_color, DecorationShape, Pen, MAX_CACHED_PX};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
-
-static NEXT_FONT_ID: AtomicU64 = AtomicU64::new(1);
 
 /// A TrueType font that draws text onto surfaces (see [`Font::builtin`] for the built-in one).
 pub struct Font {
@@ -163,16 +172,6 @@ type GlyphKey = (u16, u32, u8);
 
 /// When the cached bitmaps of a font pass this many bytes, its cache starts over.
 const CACHE_BYTES: usize = 16 << 20;
-
-/// One rasterized glyph: its bitmap's size and placement relative to its pen position's whole pixel and the
-/// baseline, and its coverage (0-255, row-major, `width * height`).
-struct Glyph {
-    width: usize,
-    height: usize,
-    left: i32, // pixels from the pen's whole pixel to the bitmap's left edge
-    top: i32,  // pixels from the baseline up to the bitmap's top edge
-    coverage: Vec<u8>,
-}
 
 /// One visible glyph, positioned: its glyph id and quarter-pixel offset, its bitmap's top-left pixel and size.
 #[derive(Clone, Copy, Debug)]
@@ -206,7 +205,7 @@ impl Font {
     /// [`font::Face::new`](crate::font::Face::new) reads it.
     pub fn from_bytes(data: &[u8]) -> Result<Self, String> {
         let face = Face::new(data.to_vec(), 0).map_err(|e| format!("not a valid font file ({})", e.message()))?;
-        Ok(Self { id: NEXT_FONT_ID.fetch_add(1, Ordering::Relaxed), face, cache: HashMap::new(), cached: 0 })
+        Ok(Self { id: set::next_uid(), face, cache: HashMap::new(), cached: 0 })
     }
 
     /// brightkiln's built-in font, **bk_sans**: a monoline geometric sans covering printable ASCII, the arrows
@@ -266,54 +265,7 @@ impl Font {
     /// Draws glyph `g` at `px` with its pen `quarter / 4` pixel right of a whole pixel, on a baseline at y = 0. A
     /// glyph the reader cannot read, or with no outline, has no bitmap.
     fn rasterize(&self, g: u16, px: f32, quarter: u8) -> Glyph {
-        let empty = Glyph { width: 0, height: 0, left: 0, top: 0, coverage: Vec::new() };
-        let Ok(outline) = self.face.outline(GlyphId(g)) else { return empty };
-        let (s, dx) = (self.scale(px), quarter as f32 * 0.25);
-        let at = |p: [f32; 2]| [p[0] * s + dx, -p[1] * s];
-        let mut path = Path::new();
-        for seg in outline.segments() {
-            use crate::font::Segment::*;
-            match *seg {
-                Move(p) => {
-                    let [x, y] = at(p);
-                    path.move_to(x, y);
-                }
-                Line(p) => {
-                    let [x, y] = at(p);
-                    path.line_to(x, y);
-                }
-                Quad(c, p) => {
-                    let ([cx, cy], [x, y]) = (at(c), at(p));
-                    path.quad_to(cx, cy, x, y);
-                }
-                Cubic(c1, c2, p) => {
-                    let [x, y] = at(p);
-                    path.cubic_to(at(c1), at(c2), x, y);
-                }
-                Close => path.close(),
-            }
-        }
-        let Some(b) = path.bounds() else { return empty };
-        // A damaged font's points may lie far away: only a few ems around the pen are drawn.
-        let reach = (px.ceil() as i32) * 4;
-        let (x0, y0) = (b.x.max(-reach), b.y.max(-reach));
-        let (x1, y1) = (b.x.saturating_add(b.w).min(reach), b.y.saturating_add(b.h).min(reach));
-        if x1 <= x0 || y1 <= y0 {
-            return empty;
-        }
-        let rect = Rect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
-        let (w, h) = (rect.w as usize, rect.h as usize);
-        let mut coverage = vec![0u8; w * h];
-        let drawn = path::rows(&path, rect, true, |y, c| {
-            for (d, v) in coverage[y * w..(y + 1) * w].iter_mut().zip(c) {
-                *d = (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-            }
-            Ok(())
-        });
-        if drawn.is_err() {
-            return empty;
-        }
-        Glyph { width: w, height: h, left: rect.x, top: -rect.y, coverage }
+        raster::rasterize(self.face.outline(GlyphId(g)).ok(), self.scale(px), px, quarter, None)
     }
 
     /// (ascent, line height) in pixels at `px`.

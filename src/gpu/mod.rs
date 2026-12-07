@@ -695,7 +695,11 @@ impl Canvas {
         let (ctx, tint) = (self.ctx.clone(), to_f32(c));
         let mut atlas = ctx.atlas.lock().unwrap_or_else(|e| e.into_inner());
         for g in glyphs {
-            let slot = atlas.slot(&ctx, font, &g, px);
+            let Some(slot) = atlas.slot(&ctx, font, &g, px) else {
+                let coverage = font.coverage(&g, px).to_vec();
+                self.blit_coverage(&coverage, g.width, g.x as i64, g.y as i64, c);
+                continue;
+            };
             let (gx, gy) = (g.x as i64, g.y as i64);
             let (sx0, sy0) = ((-gx).max(0), (-gy).max(0));
             let (sx1, sy1) = ((self.w as i64 - gx).min(g.width as i64), (self.h as i64 - gy).min(g.height as i64));
@@ -705,6 +709,97 @@ impl Canvas {
             let dst = (gx + sx0, gy + sy0, gx + sx1, gy + sy1);
             let texel0 = (slot.x as f32 + sx0 as f32, slot.y as f32 + sy0 as f32);
             self.push_quad(BatchKey::Page(slot.page), Some(&slot.bind), dst, Some(texel0), tint, NO_SHAPE);
+        }
+    }
+
+    /// Draws laid-out rich text with its top-left corner at (x, y), with the set that laid it out: the same pixels
+    /// as [`Layout::draw`](crate::text::Layout::draw) (glyphs through the atlas, keyed by face uid, glyph, size,
+    /// quarter and synthesis; underlines and overlines first, line-throughs last).
+    pub fn draw_layout(&mut self, set: &crate::text::FontSet, layout: &crate::text::Layout, x: i32, y: i32) {
+        use crate::text::{decoration_shape, surface_clip, to_color, DecorationKind, Pen, MAX_CACHED_PX};
+        let (ox, oy) = (x as f32, y as f32);
+        for under in [true, false] {
+            if !under {
+                let ctx = self.ctx.clone();
+                let mut atlas = ctx.atlas.lock().unwrap_or_else(|e| e.into_inner());
+                for g in layout.glyphs() {
+                    let pen = Pen::at(ox + g.x, oy + g.baseline);
+                    let clip = surface_clip(pen, i64::from(self.w), i64::from(self.h));
+                    let bitmap = set.glyph_bitmap(g.face_id, g.glyph, g.size, pen.quarter, g.synthesis, clip);
+                    if bitmap.width == 0 || bitmap.height == 0 {
+                        continue;
+                    }
+                    let (gx, gy) = (pen.x + i64::from(bitmap.left), pen.baseline - i64::from(bitmap.top));
+                    let color = to_color(g.color);
+                    let key = (set.face_uid(g.face_id), g.glyph.0, g.size.to_bits(), pen.quarter, g.synthesis.key());
+                    let slot = if g.size <= MAX_CACHED_PX { atlas.slot_for(&ctx, key, &bitmap) } else { None };
+                    let Some(slot) = slot else {
+                        self.blit_coverage(&bitmap.coverage, bitmap.width, gx, gy, color);
+                        continue;
+                    };
+                    let (sx0, sy0) = ((-gx).max(0), (-gy).max(0));
+                    let (sx1, sy1) =
+                        ((self.w as i64 - gx).min(bitmap.width as i64), (self.h as i64 - gy).min(bitmap.height as i64));
+                    if sx0 >= sx1 || sy0 >= sy1 {
+                        continue;
+                    }
+                    let dst = (gx + sx0, gy + sy0, gx + sx1, gy + sy1);
+                    let texel0 = (slot.x as f32 + sx0 as f32, slot.y as f32 + sy0 as f32);
+                    self.push_quad(
+                        BatchKey::Page(slot.page),
+                        Some(&slot.bind),
+                        dst,
+                        Some(texel0),
+                        to_f32(color),
+                        NO_SHAPE,
+                    );
+                }
+            }
+            for d in layout.decorations() {
+                if (d.kind == DecorationKind::LineThrough) == under {
+                    continue;
+                }
+                let color = to_color(d.color);
+                match decoration_shape(d, ox, oy, self.w as f32) {
+                    Some(crate::text::DecorationShape::Rects(rects)) => {
+                        for r in rects {
+                            self.fill_rect(r, color);
+                        }
+                    }
+                    Some(crate::text::DecorationShape::Path(p)) => {
+                        if let Some((r, cov)) = crate::text::path_coverage(&p, self.w, self.h) {
+                            self.blit_coverage(&cov, r.w as usize, i64::from(r.x), i64::from(r.y), color);
+                        }
+                    }
+                    None => {}
+                }
+            }
+        }
+    }
+
+    /// Blends coverage (0-255, row-major, `w` wide) in a colour at (x, y), clipped to the canvas, through a
+    /// texture of its own (for bitmaps the atlas does not keep).
+    fn blit_coverage(&mut self, coverage: &[u8], w: usize, x: i64, y: i64, c: Color) {
+        if w == 0 || coverage.is_empty() {
+            return;
+        }
+        let h = coverage.len() / w;
+        // Only the part on the canvas.
+        let (sx0, sy0) = ((-x).max(0) as usize, (-y).max(0) as usize);
+        let sx1 = (self.w as i64 - x).clamp(0, w as i64) as usize;
+        let sy1 = (self.h as i64 - y).clamp(0, h as i64) as usize;
+        if sx0 >= sx1 || sy0 >= sy1 {
+            return;
+        }
+        let mut rgba = Vec::with_capacity((sx1 - sx0) * (sy1 - sy0) * 4);
+        for line in coverage.chunks_exact(w).skip(sy0).take(sy1 - sy0) {
+            for &cov in &line[sx0..sx1] {
+                rgba.extend_from_slice(&[c.r, c.g, c.b, crate::sprite::mul255(u32::from(cov), u32::from(c.a)) as u8]);
+            }
+        }
+        let Some(s) = Surface::from_rgba((sx1 - sx0) as u32, (sy1 - sy0) as u32, rgba) else { return };
+        if let Ok(img) = GpuImage::from_surface(&self.ctx, &s) {
+            self.blit(&img, (x + sx0 as i64) as i32, (y + sy0 as i64) as i32);
         }
     }
 

@@ -3,7 +3,10 @@
 //! 'x' 5.6, '0' 6.0, ' ' 2.6; ascent 9, descent 2.5, no line gap; underline −100 / 50, strikeout 285 / 50.
 
 use super::*;
-use crate::font::Face;
+use crate::font::{Face, GlyphId};
+use crate::surface::Surface;
+use crate::Rect;
+use std::sync::Arc;
 
 const DEJAVU: &[u8] = include_bytes!("../../tests/assets/DejaVuSans.ttf");
 
@@ -543,5 +546,116 @@ fn hit_testing_invariants_on_random_text() {
         for r in l.selection_rects(0..text.len()) {
             assert!(r.w >= 0.0 && r.h >= 0.0, "round {round}");
         }
+    }
+}
+
+// ---- drawing (4b2) ----
+
+#[test]
+fn layouts_draw_plain_text_as_fonts_do() {
+    // bk_sans at 20 px with the root's strut: the same baseline and pens as `Font::draw`, so the same pixels.
+    let set = FontSet::new();
+    let mut font = Font::builtin();
+    for (text, x, y) in [("Hello, kiln!", 3, 4), ("fox jumps", -2, 7), ("quarter pens", 5, 0)] {
+        let mut a = Surface::new(160, 40);
+        let mut b = Surface::new(160, 40);
+        a.fill(crate::Color::new(255, 255, 255, 255));
+        b.fill(crate::Color::new(255, 255, 255, 255));
+        font.draw(&mut a, text, x, y, 20.0, crate::Color::new(20, 40, 200, 255));
+        let rich =
+            RichText::new(text, Style::new().size_px(20.0).color([20.0 / 255.0, 40.0 / 255.0, 200.0 / 255.0, 1.0]));
+        set.layout(&rich, &LayoutOptions::new()).draw(&set, &mut b, x, y);
+        assert_eq!(a.as_bytes(), b.as_bytes(), "{text}");
+    }
+}
+
+#[test]
+fn glyph_cache_keys() {
+    let set = FontSet::new();
+    let bold = Synthesis { oblique: 0.0, bold: true };
+    let big = Rect { x: -100, y: -100, w: 200, h: 200 };
+    let a = set.glyph_bitmap(FaceId(0), GlyphId(5), 20.0, 0, Synthesis::default(), big);
+    let b = set.glyph_bitmap(FaceId(0), GlyphId(5), 20.0, 0, Synthesis::default(), big);
+    assert!(Arc::ptr_eq(&a, &b));
+    let c = set.glyph_bitmap(FaceId(0), GlyphId(5), 20.0, 0, bold, big);
+    assert!(!Arc::ptr_eq(&a, &c) && c.width > a.width, "bold is wider");
+    let d = set.glyph_bitmap(FaceId(0), GlyphId(5), 20.0, 1, Synthesis::default(), big);
+    assert!(!Arc::ptr_eq(&a, &d));
+    // Clones share the cache.
+    let e = set.clone().glyph_bitmap(FaceId(0), GlyphId(5), 20.0, 0, Synthesis::default(), big);
+    assert!(Arc::ptr_eq(&a, &e));
+    // UI fonts and faces of sets never share an id.
+    let f = Font::builtin();
+    assert_ne!(f.id(), set.face_uid(FaceId(0)));
+    // Above 512 px glyphs are drawn uncached, inside the clip.
+    let clip = Rect { x: -50, y: -600, w: 400, h: 300 };
+    let g = set.glyph_bitmap(FaceId(0), GlyphId(5), 2000.0, 0, Synthesis::default(), clip);
+    assert!(g.width <= 400 && g.height <= 300 && g.width > 0);
+    let h = set.glyph_bitmap(FaceId(0), GlyphId(5), 2000.0, 0, Synthesis::default(), clip);
+    assert!(!Arc::ptr_eq(&g, &h));
+}
+
+#[test]
+fn pens_round_to_quarters_and_baselines_to_pixels() {
+    let p = raster::Pen::at(10.3, 7.5);
+    assert_eq!((p.x, p.quarter, p.baseline), (10, 1, 8));
+    let n = raster::Pen::at(-0.3, -0.4);
+    assert_eq!((n.x, n.quarter, n.baseline), (-1, 3, 0));
+}
+
+#[test]
+fn decoration_shapes() {
+    use raster::{decoration_shape, DecorationShape};
+    let d = |style, kind, thickness: f32| DecorationRect {
+        line: 0,
+        kind,
+        style,
+        color: [0.0, 0.0, 0.0, 1.0],
+        x0: 1.2,
+        x1: 30.6,
+        top: 10.4,
+        thickness,
+    };
+    let rects = |s: Option<DecorationShape>| match s {
+        Some(DecorationShape::Rects(r)) => r,
+        _ => panic!("rectangles"),
+    };
+    let solid = rects(decoration_shape(&d(DecorationStyle::Solid, DecorationKind::Underline, 0.4), 0.0, 0.0, 100.0));
+    assert_eq!(solid, [Rect { x: 1, y: 10, w: 30, h: 1 }]); // at least a pixel thick
+    let double = rects(decoration_shape(&d(DecorationStyle::Double, DecorationKind::Underline, 2.0), 0.0, 0.0, 100.0));
+    assert_eq!(double.iter().map(|r| (r.y, r.h)).collect::<Vec<_>>(), [(10, 2), (14, 2)]);
+    let over = rects(decoration_shape(&d(DecorationStyle::Double, DecorationKind::Overline, 2.0), 0.0, 0.0, 100.0));
+    assert_eq!(over.iter().map(|r| r.y).collect::<Vec<_>>(), [6, 10]);
+    let through =
+        rects(decoration_shape(&d(DecorationStyle::Double, DecorationKind::LineThrough, 2.0), 0.0, 0.0, 100.0));
+    assert_eq!(through.iter().map(|r| r.y).collect::<Vec<_>>(), [8, 12]);
+    let dashed = rects(decoration_shape(&d(DecorationStyle::Dashed, DecorationKind::Underline, 2.0), 0.0, 0.0, 100.0));
+    assert_eq!(dashed.iter().map(|r| (r.x, r.w)).collect::<Vec<_>>(), [(1, 6), (11, 6), (21, 6)]);
+    for style in [DecorationStyle::Dotted, DecorationStyle::Wavy] {
+        let Some(DecorationShape::Path(p)) =
+            decoration_shape(&d(style, DecorationKind::Underline, 2.0), 5.0, 1.0, 100.0)
+        else {
+            panic!("a path");
+        };
+        let b = p.bounds().expect("bounds");
+        assert!(b.x >= 6 && b.x + b.w <= 36, "{style:?} {b:?}");
+    }
+    assert!(decoration_shape(
+        &DecorationRect { x1: 1.2, ..d(DecorationStyle::Solid, DecorationKind::Underline, 1.0) },
+        0.0,
+        0.0,
+        100.0
+    )
+    .is_none());
+    // Only what can show is built, in phase with the line's start.
+    let wide = |style| DecorationRect { x0: -1.0e7, x1: 1.0e7, ..d(style, DecorationKind::Underline, 2.0) };
+    let dashes = rects(decoration_shape(&wide(DecorationStyle::Dashed), 0.0, 0.0, 100.0));
+    assert!(dashes.len() <= 16 && dashes.iter().all(|r| (r.x as i64 + 10_000_000) % 10 == 0), "{dashes:?}");
+    let solid = rects(decoration_shape(&wide(DecorationStyle::Solid), 0.0, 0.0, 100.0));
+    assert!(solid[0].x >= -20 && solid[0].x + solid[0].w <= 120);
+    for style in [DecorationStyle::Dotted, DecorationStyle::Wavy] {
+        let Some(DecorationShape::Path(p)) = decoration_shape(&wide(style), 0.0, 0.0, 100.0) else { panic!("a path") };
+        let b = p.bounds().expect("bounds");
+        assert!(b.x >= -20 && b.x + b.w <= 120 && p.len() < 2000, "{style:?} {b:?} {}", p.len());
     }
 }
