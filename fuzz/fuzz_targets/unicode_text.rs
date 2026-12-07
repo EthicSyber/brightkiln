@@ -2,11 +2,12 @@
 //! brightkiln's Unicode segmentation on any text (bytes read as lossy UTF-8): grapheme clusters join back into the
 //! text, boundaries rise and fall on char boundaries, `next`/`prev`/`is_grapheme_boundary` agree with the
 //! iterator, and every cluster is 0 to 2 cells wide; line breaks rise, fall on char boundaries, end at the end of
-//! the text, and are mandatory after every line separator.
+//! the text, and are mandatory after every line separator; every character's script names itself back.
 use brightkiln::unicode::{
-    cluster_width, grapheme_indices, line_breaks, BreakKind, is_grapheme_boundary, next_grapheme_boundary, prev_grapheme_boundary,
-    str_width, AmbiguousWidth,
+    cluster_width, grapheme_indices, is_grapheme_boundary, line_breaks, next_grapheme_boundary, prev_grapheme_boundary,
+    str_width, AmbiguousWidth, BreakKind,
 };
+use brightkiln::unicode::{script, Script};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
@@ -47,5 +48,10 @@ fuzz_target!(|data: &[u8]| {
         assert_eq!(next_grapheme_boundary(s, i), next);
         let prev = bounds.iter().copied().rev().find(|&b| b < i).unwrap_or(0);
         assert_eq!(prev_grapheme_boundary(s, i), prev);
+    }
+    for c in s.chars().take(256) {
+        let sc = script(c);
+        assert_eq!(Script::from_code(sc.code()), Some(sc));
+        assert!(sc.opentype_tags().len() <= 2 && sc.opentype_tags().is_empty() != sc.is_explicit());
     }
 });

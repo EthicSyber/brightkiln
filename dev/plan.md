@@ -76,6 +76,28 @@ script but built once (at first use) from the same rule function the slow path r
 place (`unicode/line.rs`'s `decide`); the generator writes each code point's class (LB1 resolved, QU split by Pi
 and Pf, OP and CP by East Asian width).
 
+Piece 4's choices (agreed from 0c5d029): three sub-pieces in one chat, 4a (the style model, font sets, synthesis,
+runs, scripts), 4b (lines: wrapping, alignment, line boxes, decorations' geometry, hit testing and carets, drawing,
+the bench row) and 4c (`font::compat` removed from text layers; the UI's font set, labels that wrap with
+`set_wrap`, text areas on the new layout, `text_edit` by grapheme with UAX #29 word boundaries). The set starts
+with bk_sans only: DejaVu Sans stays test-only (bundling it would add 760 KB and its licence). Styles are CSS's,
+one field per property, with `font-stretch` added for matching; rich text is a root style and nested spans.
+Matching is CSS Fonts 4's (stretch, style, weight), fallback per grapheme cluster (the style's families, the set's
+fallback families, bk_sans; a cluster no face has is the first family's `.notdef`). Synthesized oblique is a 14°
+shear (CSS's default angle) or the angle asked; bold is FreeType's emboldening, an em over 24 (strokes and
+advances). Shaping runs split on face, synthesis, size, letter spacing and script, not on colour; kerning by the
+run's script (its OpenType tags, `dev2` before `deva`, then DFLT, then the `kern` table; Common text as
+`Face::kerning`). `text_edit`'s Backspace removes one code point of the cluster before the caret, but emoji
+sequences (ZWJ, flags, keycaps, modifiers, variation selectors) and CR LF go whole, as Chrome does; moves, Delete
+and selection go by grapheme. Bidi (UAX #9) comes with Type III's shaping (Arabic needs both); until then RTL text
+is laid out left to right in stored order, carets in logical order. C and Python with piece 6. New UCD inputs:
+`Scripts.txt`, `PropertyValueAliases.txt`, `auxiliary/WordBreakProperty.txt` and `WordBreakTest.txt` (scripts as a
+sorted range table, 1717 ranges, since 176 scripts do not fit the record's 7 free bits; Word_Break in bits 25 to
+29). 4a (done): `brightkiln::text` public with `Style`, `RichText`, `FontSet`, `Synthesis`, `FontSet::shape`;
+`unicode::Script`; `Face::kerning_for` / `kerner`; `Outline::embolden` / `oblique` / `from_segments`. DejaVu Sans
+lists only its non-Latin lookup for `grek` and `cyrl`, so Greek and Cyrillic text in it is not kerned (HarfBuzz
+reads it the same way).
+
 0.36 (consolidation) comes right after: the full documentation and library pass, platform services, and the
 tutorial's "File dialogs", ending with a review by CI tests on GitHub.
 

@@ -93,7 +93,80 @@ fn enum_orders_match_the_generator() {
     for (i, name) in tables::GCB_NAMES.iter().enumerate() {
         assert_eq!(format!("{:?}", GCB_ALL[i]).to_lowercase(), name.replace('_', "").to_lowercase());
     }
+    for (i, name) in tables::WB_NAMES.iter().enumerate() {
+        assert_eq!(format!("{:?}", WB_ALL[i]).to_lowercase(), name.replace('_', "").to_lowercase());
+    }
+    assert_eq!(tables::SCRIPT_CODES[..3], [*b"Zzzz", *b"Zyyy", *b"Zinh"]);
     assert_eq!(version(), (17, 0, 0));
+}
+
+#[test]
+fn scripts() {
+    let cases = [
+        ('A', "Latn", "Latin"),
+        ('\u{301}', "Zinh", "Inherited"),
+        (' ', "Zyyy", "Common"),
+        ('λ', "Grek", "Greek"),
+        ('Ж', "Cyrl", "Cyrillic"),
+        ('א', "Hebr", "Hebrew"),
+        ('ب', "Arab", "Arabic"),
+        ('क', "Deva", "Devanagari"),
+        ('中', "Hani", "Han"),
+        ('あ', "Hira", "Hiragana"),
+        ('ア', "Kana", "Katakana"),
+        ('한', "Hang", "Hangul"),
+        ('ກ', "Laoo", "Lao"),
+        ('\u{378}', "Zzzz", "Unknown"),
+        ('\u{10FFFF}', "Zzzz", "Unknown"),
+        ('\u{0}', "Zyyy", "Common"),
+    ];
+    for (c, code, name) in cases {
+        let s = script(c);
+        assert_eq!((s.code(), s.name()), (code, name), "{c:?}");
+        assert_eq!(Script::from_code(code), Some(s));
+    }
+    assert_eq!(script('A').opentype_tags(), [*b"latn"]);
+    assert_eq!(script('あ').opentype_tags(), [*b"kana"]);
+    assert_eq!(script('ກ').opentype_tags(), [*b"lao "]);
+    assert_eq!(script('த').opentype_tags(), [*b"tml2", *b"taml"]);
+    assert!(Script::common().opentype_tags().is_empty() && !Script::common().is_explicit());
+    assert!(script('A').is_explicit());
+    assert_eq!(Script::from_code("Xxxx"), None);
+    assert_eq!(format!("{:?}", script('A')), "Script(Latn)");
+    // Every code point's script is one the table names, and ranges are sorted.
+    assert!(tables::SCRIPT_RANGES.windows(2).all(|w| w[0] >> 8 < w[1] >> 8));
+    assert_eq!(tables::SCRIPT_RANGES[0] >> 8, 0);
+    for r in tables::SCRIPT_RANGES {
+        assert!(((r & 0xFF) as usize) < tables::SCRIPT_CODES.len());
+    }
+}
+
+#[test]
+fn word_break_property() {
+    let cases = [
+        ('a', Wb::ALetter),
+        ('5', Wb::Numeric),
+        (' ', Wb::WSegSpace),
+        ('\'', Wb::SingleQuote),
+        ('"', Wb::DoubleQuote),
+        ('.', Wb::MidNumLet),
+        (':', Wb::MidLetter),
+        (',', Wb::MidNum),
+        ('_', Wb::ExtendNumLet),
+        ('ア', Wb::Katakana),
+        ('א', Wb::HebrewLetter),
+        ('\u{301}', Wb::Extend),
+        ('\u{200D}', Wb::Zwj),
+        ('\r', Wb::Cr),
+        ('\n', Wb::Lf),
+        ('\u{85}', Wb::Newline),
+        ('\u{AD}', Wb::Format),
+        ('🇫', Wb::RegionalIndicator),
+        ('中', Wb::Other),
+    ];
+    for (c, wb) in cases {
+        assert_eq!(Props::of(c).wb(), wb, "{c:?}");
+    }
 }
 
 #[test]

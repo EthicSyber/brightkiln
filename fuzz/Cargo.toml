@@ -378,3 +378,9 @@ name = "unicode_text"
 path = "fuzz_targets/unicode_text.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "text_layout"
+path = "fuzz_targets/text_layout.rs"
+test = false
+doc = false

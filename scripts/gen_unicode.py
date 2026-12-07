@@ -10,7 +10,8 @@ only. Written (or checked), relative to the repository:
 
 - src/unicode/tables.rs: the property tables (generated; never edited by hand);
 - src/unicode/LICENSE-Unicode.txt and tests/assets/unicode/LICENSE-Unicode.txt: Unicode's license, unchanged;
-- tests/assets/unicode/GraphemeBreakTest.txt.gz and LineBreakTest.txt.gz: Unicode's test files, as test data.
+- tests/assets/unicode/GraphemeBreakTest.txt.gz, LineBreakTest.txt.gz and WordBreakTest.txt.gz: Unicode's test
+  files, as test data.
 
 Every input file must be the 17.0.0 one (its first line says so). The output is the same on every run: no dates,
 the gzip files carry no name and mtime 0. Different zlib builds compress the same text to different bytes, so
@@ -19,7 +20,8 @@ the gzip files carry no name and mtime 0. Different zlib builds compress the sam
 The tables: one 32-bit record per code point (the fields are listed in tables.rs's header), records shared, then a
 three-stage lookup: STAGE1[c >> 8] (u8) picks a block of 32 entries of STAGE2 (u16), STAGE2[.. + (c >> 3 & 31)]
 a block of 8 entries of STAGE3 (u16), STAGE3[.. + (c & 7)] the record's index in RECORDS (u32). Identical blocks
-are stored once at both levels.
+are stored once at both levels. Scripts (Scripts.txt, with their ISO 15924 codes from PropertyValueAliases.txt)
+do not fit the record: they are a sorted list of ranges, searched by binary search.
 """
 import argparse
 import gzip
@@ -41,7 +43,14 @@ INPUTS = [
     "auxiliary/GraphemeBreakProperty.txt",
     "auxiliary/GraphemeBreakTest.txt",
     "auxiliary/LineBreakTest.txt",
+    "Scripts.txt",
+    "PropertyValueAliases.txt",
+    "auxiliary/WordBreakProperty.txt",
+    "auxiliary/WordBreakTest.txt",
 ]
+
+# The test files written beside the tables, gzipped (test data only).
+TEST_FILES = ["GraphemeBreakTest.txt", "LineBreakTest.txt", "WordBreakTest.txt"]
 
 # General_Category, in the order of `GeneralCategory`'s variants (src/unicode/mod.rs).
 GC = ["Lu", "Ll", "Lt", "Lm", "Lo", "Mn", "Mc", "Me", "Nd", "Nl", "No", "Pc", "Pd", "Ps", "Pe", "Pi", "Pf", "Po",
@@ -59,6 +68,23 @@ INCB = ["None", "Linker", "Consonant", "Extend"]
 LB = ["BK", "CR", "LF", "NL", "SP", "ZW", "WJ", "GL", "BA", "BB", "B2", "HY", "HH", "CB", "CL", "CP", "CP_EA", "EX",
       "IN", "NS", "OP", "OP_EA", "QU", "QU_Pi", "QU_Pf", "IS", "NU", "PO", "PR", "SY", "AL", "HL", "ID", "EB", "EM",
       "H2", "H3", "JL", "JV", "JT", "RI", "AP", "AK", "AS", "VF", "VI", "CM", "ZWJ"]
+# Word_Break, in the order of the crate-private `Wb` (src/unicode/mod.rs).
+WB = ["Other", "CR", "LF", "Newline", "Extend", "ZWJ", "Regional_Indicator", "Format", "Katakana", "Hebrew_Letter",
+      "ALetter", "Single_Quote", "Double_Quote", "MidNumLet", "MidLetter", "MidNum", "Numeric", "ExtendNumLet",
+      "WSegSpace"]
+# Scripts that are not a script of their own: they come first, in this order, then the others by ISO 15924 code.
+SCRIPT_FIRST = ["Zzzz", "Zyyy", "Zinh"]
+# OpenType script tags where the tag is not the ISO 15924 code in lower case. Scripts with two tags give the newer
+# (v2) one first. Zzzz, Zyyy and Zinh have none: text in them takes the script of the text around it.
+OT_TAGS = {
+    "Zzzz": [], "Zyyy": [], "Zinh": [],
+    "Hira": ["kana"], "Kana": ["kana"], "Hrkt": ["kana"],
+    "Laoo": ["lao "], "Yiii": ["yi  "], "Nkoo": ["nko "], "Vaii": ["vai "],
+    "Beng": ["bng2", "beng"], "Deva": ["dev2", "deva"], "Gujr": ["gjr2", "gujr"], "Guru": ["gur2", "guru"],
+    "Knda": ["knd2", "knda"], "Mlym": ["mlm2", "mlym"], "Orya": ["ory2", "orya"], "Taml": ["tml2", "taml"],
+    "Telu": ["tel2", "telu"], "Mymr": ["mym2", "mymr"],
+}
+
 # Cell width of one code point: 0, 1, 2, or 3 for "1, or 2 where ambiguous characters are wide".
 WIDTH_AMBIGUOUS = 3
 
@@ -73,6 +99,7 @@ FIELDS = [
     ("vs", 17, 1),       # has emoji variation sequences (emoji-variation-sequences.txt)
     ("ignorable", 18, 1),  # Default_Ignorable_Code_Point
     ("lb", 19, 6),
+    ("wb", 25, 5),
 ]
 
 STAGE1_SHIFT = 8
@@ -226,6 +253,9 @@ def build(ucd):
             seq = line.split(";")[0].split()
             vs[int(seq[0], 16)] = 1
 
+    wb = fill_enum(texts["auxiliary/WordBreakProperty.txt"], WB, "Other")
+    scripts, script_ranges = script_table(texts["Scripts.txt"], texts["PropertyValueAliases.txt"])
+
     values = {}
     records = []
     per_cp = [0] * N
@@ -235,6 +265,7 @@ def build(ucd):
             "width": cell_width(c, gc[c], eaw[c], gcb[c], ignorable[c]),
             "ext_pict": ext_pict[c], "vs": vs[c], "ignorable": ignorable[c],
             "lb": line_break_class(lb_raw[c], gc[c], eaw[c]),
+            "wb": wb[c],
         }
         rec = 0
         for name, shift, width in FIELDS:
@@ -261,7 +292,39 @@ def build(ucd):
     assert len(blocks2) <= 0x100 and len(blocks3) <= 0x10000
     stage2 = [i for block in blocks2 for i in block]
     stage3 = [i for block in blocks3 for i in block]
-    return raw, texts, stage1, stage2, stage3, records
+    return raw, texts, stage1, stage2, stage3, records, scripts, script_ranges
+
+
+def script_table(scripts_txt, aliases_txt):
+    """The scripts (ISO code, long name, OpenType tags) in brightkiln's order, and the code points' scripts as
+    sorted ranges: each a u32 of `start << 8 | script index`, a range running to the next one's start."""
+    long_to_iso, names = {}, {}
+    for line in aliases_txt.split("\n"):
+        f = [x.strip() for x in line.split("#", 1)[0].split(";")]
+        if len(f) >= 3 and f[0] == "sc":
+            long_to_iso[f[2]] = f[1]
+            names[f[1]] = f[2]
+    order = SCRIPT_FIRST + sorted(c for c in names if c not in SCRIPT_FIRST)
+    assert len(order) <= 256
+    index = {c: i for i, c in enumerate(order)}
+    per_cp = [0] * N
+    missing, rows = parse_ranges(scripts_txt)
+    for a, b, f in missing + rows:
+        per_cp[a:b + 1] = [index[long_to_iso[f[0]]]] * (b - a + 1)
+    ranges = []
+    for c in range(N):
+        if c == 0 or per_cp[c] != per_cp[c - 1]:
+            ranges.append(c << 8 | per_cp[c])
+    scripts = []
+    for code in order:
+        tags = OT_TAGS.get(code, [code.lower()])
+        assert all(len(t) == 4 for t in tags) and len(tags) <= 2
+        scripts.append((code, names[code], tags))
+    return scripts, ranges
+
+
+def tag_bytes(t):
+    return "*b\"%s\"" % t if t else "[0; 4]"
 
 
 def array(name, ty, values, per_line):
@@ -272,8 +335,9 @@ def array(name, ty, values, per_line):
     return "\n".join(lines)
 
 
-def tables_rs(raw, stage1, stage2, stage3, records):
+def tables_rs(raw, stage1, stage2, stage3, records, scripts, script_ranges):
     size = len(stage1) + 2 * len(stage2) + 2 * len(stage3) + 4 * len(records)
+    script_size = 4 * len(script_ranges) + 12 * len(scripts)
     head = [
         "// Generated by scripts/gen_unicode.py from the Unicode Character Database %d.%d.%d; do not edit." % VERSION,
         "//",
@@ -292,6 +356,9 @@ def tables_rs(raw, stage1, stage2, stage3, records):
         "// Lookup: STAGE1[c >> 8] -> block of 32 in STAGE2; STAGE2[block * 32 + (c >> 3 & 31)] -> block of 8 in",
         "// STAGE3; STAGE3[block * 8 + (c & 7)] -> RECORDS. %d records, %d and %d blocks, %d bytes in all."
         % (len(records), len(stage2) >> STAGE2_BITS, len(stage3) >> STAGE3_BITS, size),
+        "// Scripts: SCRIPT_RANGES holds `start << 8 | script` sorted by start, each range running to the next one's",
+        "// start; %d ranges and %d scripts, %d bytes (without the names)." % (len(script_ranges), len(scripts),
+                                                                          script_size),
         "",
         "/// The UCD version of these tables.",
         "pub(crate) static VERSION: (u8, u8, u8) = (%d, %d, %d);" % VERSION,
@@ -311,6 +378,28 @@ def tables_rs(raw, stage1, stage2, stage3, records):
         "/// Line break class names, in `Lb`'s order.",
         "#[cfg(test)]",
         "pub(crate) static LB_NAMES: [&str; %d] = [%s];" % (len(LB), ", ".join('"%s"' % v for v in LB)),
+        "",
+        "/// Word_Break names, in `Wb`'s order.",
+        "#[cfg(test)]",
+        "pub(crate) static WB_NAMES: [&str; %d] = [%s];" % (len(WB), ", ".join('"%s"' % v for v in WB)),
+        "",
+        "/// Each script's ISO 15924 code.",
+        "pub(crate) static SCRIPT_CODES: [[u8; 4]; %d] = [" % len(scripts),
+    ] + ["    *b\"%s\"," % code for code, _, _ in scripts] + [
+        "];",
+        "",
+        "/// Each script's Unicode name.",
+        "pub(crate) static SCRIPT_NAMES: [&str; %d] = [" % len(scripts),
+    ] + ["    \"%s\"," % name for _, name, _ in scripts] + [
+        "];",
+        "",
+        "/// Each script's OpenType tags: the one to try first and an older one (zeros where there is none).",
+        "pub(crate) static SCRIPT_TAGS: [[[u8; 4]; 2]; %d] = [" % len(scripts),
+    ] + ["    [%s, %s]," % (tag_bytes(t[0] if t else None), tag_bytes(t[1] if len(t) > 1 else None))
+         for _, _, t in scripts] + [
+        "];",
+        "",
+        array("SCRIPT_RANGES", "u32", script_ranges, 12),
         "",
         array("STAGE1", "u8", stage1, 32),
         "",
@@ -337,13 +426,14 @@ def main():
     if not license_bytes.startswith(b"UNICODE LICENSE V3"):
         sys.exit("%s: not Unicode's plain-text license (it must start with UNICODE LICENSE V3)" % args.license)
 
-    raw, texts, stage1, stage2, stage3, records = build(args.ucd)
+    raw, texts, stage1, stage2, stage3, records, scripts, script_ranges = build(args.ucd)
     outputs = {
-        "src/unicode/tables.rs": tables_rs(raw, stage1, stage2, stage3, records).encode("utf-8"),
+        "src/unicode/tables.rs": tables_rs(raw, stage1, stage2, stage3, records, scripts,
+                                           script_ranges).encode("utf-8"),
         "src/unicode/LICENSE-Unicode.txt": license_bytes,
         "tests/assets/unicode/LICENSE-Unicode.txt": license_bytes,
     }
-    for name in ("GraphemeBreakTest.txt", "LineBreakTest.txt"):
+    for name in TEST_FILES:
         data = raw["auxiliary/" + name]
         outputs["tests/assets/unicode/%s.gz" % name] = gzip.compress(data, compresslevel=9, mtime=0)
 

@@ -25,12 +25,26 @@ fn tag_of(b: Bytes<'_>, at: usize) -> Option<[u8; 4]> {
     b.slice(at, 4).map(|s| [s.0[0], s.0[1], s.0[2], s.0[3]])
 }
 
+/// Which GPOS script a face's kerning is read from.
+#[derive(Clone, Copy)]
+pub(super) enum Want<'a> {
+    /// `latn`, else DFLT, else the first script listed.
+    Default,
+    /// The first of these tags the face lists, else DFLT (and no other).
+    Tags(&'a [[u8; 4]]),
+}
+
 impl Source {
-    /// The source of a face's kerning: GPOS's `kern` feature when its script (`latn`, else DFLT, else the first
-    /// script, by its default language system) lists one, else the `kern` table.
-    pub(super) fn find(data: &[u8], gpos: Option<(usize, usize)>, kern: Option<(usize, usize)>) -> Source {
+    /// The source of a face's kerning: GPOS's `kern` feature when the script wanted (by its default language
+    /// system) lists one, else the `kern` table.
+    pub(super) fn find(
+        data: &[u8],
+        gpos: Option<(usize, usize)>,
+        kern: Option<(usize, usize)>,
+        want: Want<'_>,
+    ) -> Source {
         if let Some((start, len)) = gpos {
-            let lookups = gpos_lookups(Bytes(&data[start..start + len]));
+            let lookups = gpos_lookups(Bytes(&data[start..start + len]), want);
             if !lookups.is_empty() {
                 return Source::Gpos((start, len), lookups);
             }
@@ -75,8 +89,9 @@ impl Source {
     }
 }
 
-/// GPOS's `kern` lookups: their pair adjustment subtables, in lookup order (each lookup once).
-fn gpos_lookups(g: Bytes<'_>) -> Vec<Vec<usize>> {
+/// GPOS's `kern` lookups for the script wanted: their pair adjustment subtables, in lookup order (each lookup
+/// once).
+fn gpos_lookups(g: Bytes<'_>, want: Want<'_>) -> Vec<Vec<usize>> {
     let read = || -> Option<Vec<Vec<usize>>> {
         let (scripts, features, lookups) = (g.u16(4)? as usize, g.u16(6)? as usize, g.u16(8)? as usize);
         let sl = g.from(scripts)?;
@@ -91,8 +106,11 @@ fn gpos_lookups(g: Bytes<'_>) -> Vec<Vec<usize>> {
             }
         };
         let records: Vec<([u8; 4], usize)> = (0..n).filter_map(record).collect();
-        let script =
-            [*b"latn", *b"DFLT"].iter().find_map(|want| records.iter().find(|(t, _)| t == want)).or(records.first())?;
+        let find = |tags: &[[u8; 4]]| tags.iter().find_map(|want| records.iter().find(|(t, _)| t == want));
+        let script = match want {
+            Want::Default => find(&[*b"latn", *b"DFLT"]).or(records.first())?,
+            Want::Tags(tags) => find(tags).or_else(|| find(&[*b"DFLT"]))?,
+        };
         let chosen = langsys(script.1);
         let ls = chosen?;
         let fl = g.from(features)?;

@@ -1415,3 +1415,18 @@ GitHub). None of this applies on the maintainer's Mac.
 - `cargo install cargo-deny --locked` builds here (about 5 minutes) and `cargo deny --all-features check` runs as
   CI's supply-chain job does; `cargo update -p <crate>` reaches crates.io.
 - A linker dying with signal 7 (SIGBUS) on GitHub's runners is a full disk (lld maps its output file).
+
+## Styles, font sets and shaping (0.35, 4a)
+
+- `scripts/gen_unicode.py --check` on the zip sent for 4a said "same" for every 3b output before the change: the
+  maintainer's UCD files are the 3a ones. `make_font_fixtures.py` rewrites every fixture (new `head` dates):
+  `git checkout tests/assets/fonts` and keep only the new files (`gpos_scripts.ttf`, `dejavu_<tag>.kerning.txt`).
+- Faces of other weights, widths and styles for matching tests: bk_sans with its `OS/2` weight class, width class
+  and fsSelection bits patched in memory (`rich_tests::variant`); the reader does not check table checksums.
+- Stored outputs hash `f32` bits, so they must come from IEEE operations only: `font::shear` computes `tan` from
+  series in `f64` rather than the platform's `tan`, whose last bit may differ between glibc and macOS.
+  `BK_BLESS_FONT_SYNTH=1` writes `tests/assets/fonts/ref/synth.txt` (its own switch, as 2a's).
+- A look at synthesized glyphs: dump outlines from a throwaway test and fill them with PIL (polygons XORed), as
+  `/home/claude/tools/render_synth.py` did; bold at an em over 24 looks like FreeType's synthetic bold.
+- `cargo check` in `fuzz/` builds the new `text_layout` target here; `cargo fuzz build -O` stays on the Mac.
+

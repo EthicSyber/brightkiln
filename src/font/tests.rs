@@ -406,7 +406,13 @@ fn cff_damage_never_panics() {
 /// Compares every pair of the glyphs a `.kerning.txt` file lists with the kerning fontTools read
 /// (`scripts/make_font_fixtures.py` writes them).
 fn kerning_vs_fonttools(font: &[u8], reference: &str) -> usize {
+    kerning_vs_fonttools_in(font, reference, None)
+}
+
+/// As [`kerning_vs_fonttools`], kerning as text of `script` ([`Face::kerner`]) when given.
+fn kerning_vs_fonttools_in(font: &[u8], reference: &str, script: Option<crate::unicode::Script>) -> usize {
     let f = face(font);
+    let kerner = script.map(|s| f.kerner(s));
     let text = std::fs::read_to_string(format!("{}/tests/assets/fonts/{reference}", env!("CARGO_MANIFEST_DIR")))
         .expect("reference");
     let mut lines = text.lines().filter(|l| !l.starts_with('#'));
@@ -418,12 +424,48 @@ fn kerning_vs_fonttools(font: &[u8], reference: &str) -> usize {
     }
     for &a in &glyphs {
         for &b in &glyphs {
-            let k = f.kerning(GlyphId(a), GlyphId(b));
+            let k = match &kerner {
+                Some(k) => k.kerning(GlyphId(a), GlyphId(b)),
+                None => f.kerning(GlyphId(a), GlyphId(b)),
+            };
             let w = want.get(&(a, b)).copied().unwrap_or_default();
             assert_eq!((k.left_advance, k.right_offset, k.right_advance), w, "kerning of {a} {b} in {reference}");
         }
     }
     want.len()
+}
+
+#[test]
+fn kerning_by_script() {
+    use crate::unicode::{script, Script};
+    // DejaVu Sans, as text of each script, against fontTools' reading by the same rule.
+    let code = |c| Script::from_code(c);
+    assert_eq!(kerning_vs_fonttools_in(DEJAVU, "dejavu_latn.kerning.txt", code("Latn")), 158);
+    assert_eq!(kerning_vs_fonttools_in(DEJAVU, "dejavu_grek.kerning.txt", code("Grek")), 0);
+    assert_eq!(kerning_vs_fonttools_in(DEJAVU, "dejavu_cyrl.kerning.txt", code("Cyrl")), 0);
+    // gpos_scripts.ttf: cyrl, deva and dev2 kern A B by -30, -10 and -20; no DFLT; a `kern` table gives -77.
+    let f = face(&fixture("gpos_scripts.ttf"));
+    let (a, b, c, d) = (GlyphId(1), GlyphId(2), GlyphId(3), GlyphId(4));
+    let left = |s: Script, x, y| f.kerning_for(s, x, y).left_advance;
+    assert_eq!(left(script('Ж'), a, b), -30);
+    assert_eq!(left(script('क'), a, b), -20, "dev2 before deva");
+    assert_eq!(left(script('λ'), a, b), -77, "no grek and no DFLT: the kern table");
+    assert_eq!(left(script('λ'), c, d), -5);
+    assert_eq!(left(script('Ж'), c, d), 0, "GPOS lists cyrl: the kern table is not read");
+    // Common text and `kerning` itself: latn, else DFLT, else the first script (cyrl here).
+    assert_eq!(left(Script::common(), a, b), -30);
+    assert_eq!(f.kerning(a, b).left_advance, -30);
+    // gpos_pair.ttf has DFLT and latn: Latin text gets latn's lookups, other scripts DFLT's.
+    let g = face(&fixture("gpos_pair.ttf"));
+    let (ga, gc, gd) = (GlyphId(1), GlyphId(3), GlyphId(4));
+    assert_eq!(g.kerning_for(script('A'), ga, gc), g.kerning(ga, gc));
+    assert_eq!(g.kerning_for(script('Ж'), ga, gc).left_advance, 0);
+    assert_eq!(g.kerning_for(script('Ж'), gd, ga).left_advance, -99);
+    assert_eq!(g.kerning_for(script('A'), gd, ga).left_advance, 0);
+    // A kerner is found once per script and shared.
+    let k1 = g.kerner(script('Ж'));
+    let k2 = g.kerner(script('Я'));
+    assert_eq!(k1.kerning(gd, ga), k2.kerning(gd, ga));
 }
 
 #[test]

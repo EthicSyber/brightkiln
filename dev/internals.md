@@ -1723,3 +1723,27 @@ module others will reuse.
   The iterator uses the table unless it says Context or `a` ends with ZWJ, then calls `decide` with everything
   (`decide_slow`, two elements of look-ahead). `NO_FAST_PATH` sends every boundary there in tests.
 
+## Rich text (`text/`, 0.35 4a)
+
+- `text/mod.rs` is the old `text.rs` (UI `Font`) plus the module docs ("Styles", "Font sets"); `style.rs`:
+  `Style` (all `Option`), `Style::compute(&parent) -> Computed` (decorations as an `Arc<[Decoration]>`, the
+  parent's then the span's own), `RichText` (spans checked to nest when pushed), `style_runs` (spans sorted by start,
+  outer first, then the order pushed; a stack of open spans; adjacent pieces of one `Arc` merged).
+- `set.rs`: `FontSet` (faces with weight, `FaceStyle`, stretch from the width class and a uid for caches;
+  families by name, ASCII case-insensitive; `generics`, `default_family`, `fallback`). `candidates(style)` gives
+  one matched `(FaceId, Synthesis)` per family in order (the style's, the fallback list, bk_sans);
+  `face_for_cluster` picks among them. `match_in` narrows by stretch, style, weight in that order.
+- `runs.rs`: `FontSet::shape` walks grapheme clusters with `cluster_scripts` (Common and Inherited take the script
+  before, else after), keeps the candidates per style `Arc`, and starts a run when the `RunKey` (face, synthesis,
+  size and letter spacing bits, script) changes; one `Kerner` per run. Glyph per code point (no GSUB), none for
+  controls and default ignorables, a tab as the space glyph, `.notdef` for a missing cluster.
+- `font/synth.rs`: `Outline::embolden` works on every point of each contour (control points too), moving it along
+  the bisector by FreeType's rule (miter `s / (1 + cos)`, capped at `s / sin` at sharp inner corners, none past a
+  cosine of −0.9375), orientation from the whole outline's signed area; then everything right by `s`.
+- `font/kern.rs`: `Want::Default` (latn, DFLT, first) or `Want::Tags` (the script's tags, DFLT); `Face` caches a
+  `kern::Source` per script in a `Mutex<Vec<_>>`, handed out as a `Kerner`.
+- `unicode`: `Script(u8)` indexes `SCRIPT_CODES`, `SCRIPT_NAMES`, `SCRIPT_TAGS`; `script(c)` is a binary search of
+  `SCRIPT_RANGES` (`start << 8 | index`); `Props::wb` reads bits 25 to 29.
+- Tests: `text/rich_tests.rs`, `font::tests::kerning_by_script`, `unicode::tests::{scripts, word_break_property}`;
+  fuzz `text_layout`.
+

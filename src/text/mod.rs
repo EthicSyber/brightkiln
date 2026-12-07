@@ -1,12 +1,87 @@
 #![forbid(unsafe_code)]
+//! Text: rich text styled as CSS styles it, shaped with a set of fonts, and UI text drawn onto surfaces.
+//!
+//! - [`Font`]: one TrueType/OpenType face drawing plain text onto [`Surface`]s, for the UI (see "UI text").
+//! - [`Style`] and [`RichText`]: the style model, one field per CSS property, and text with nested styled spans.
+//! - [`FontSet`]: faces grouped into families, matched as CSS matches them, with fallback per grapheme cluster,
+//!   synthesized oblique and bold, and [`FontSet::shape`], which cuts rich text into kerned runs of glyphs
+//!   ([`Shaped`]).
+//!
+//! Lines, wrapping, alignment and hit testing come with piece 0.35 4b; right-to-left text is laid out left to
+//! right in the order it is stored until bidi reordering comes (with shaping, in Type III).
+//!
+//! # Styles
+//!
+//! A [`Style`] has one optional field per property: `font-family` (a list of names and [`Generic`] families),
+//! `font-size`, `font-weight`, `font-style`, `font-stretch`, `color`, `line-height`, `letter-spacing` and
+//! `text-decoration`'s line, colour, style and thickness. [`RichText`] holds a root style and spans that nest (a
+//! tree, as elements in HTML). Each span's values are computed inside its parent's ([`Style::compute`]):
+//!
+//! | Property | Initial value | Unset |
+//! |---|---|---|
+//! | `font-family` | `sans-serif` (bk_sans) | inherited |
+//! | `font-size` | 16 px (`medium`); `Em` is a factor of the parent's | inherited |
+//! | `font-weight` | 400; `bolder` / `lighter` by CSS Fonts 4's table | inherited |
+//! | `font-style` | normal | inherited |
+//! | `font-stretch` | 100 % (50 to 200) | inherited |
+//! | `color` | opaque black | inherited |
+//! | `line-height` | normal; a number inherits as a factor, a length as pixels | inherited |
+//! | `letter-spacing` | 0; an `Em` is the span's own font size | inherited (as pixels) |
+//! | `text-decoration-*` | none, `currentcolor`, solid, auto | not inherited |
+//!
+//! Decorations are not inherited, as in CSS: a span with decoration lines draws them, in its own colour, style
+//! and thickness, across all of its text, spans inside it included; a span inside another decorated one adds its
+//! own. Values out of range are clamped (sizes 0 to 4096 px, weights 1 to 1000, oblique angles −90° to 90°);
+//! values that are not numbers fall back to the parent's (or the initial value).
+//!
+//! # Font sets
+//!
+//! A [`FontSet`] starts with bk_sans (family `bk_sans`); faces are added from bytes or as [`Face`]s, under
+//! their own family names or names of one's own. A style's families are tried in order: named families as the set
+//! names them (ASCII case-insensitively), generic families as the set maps them (`sans-serif`, `system-ui` and
+//! `ui-sans-serif` give bk_sans, the others the set's default family, bk_sans until changed, until
+//! [`FontSet::set_generic`] says otherwise), then the set's fallback families ([`FontSet::push_fallback`]), then
+//! bk_sans. In each family one face is matched by CSS Fonts 4's rules: by stretch (at or below 100 % the nearest
+//! narrower first, then the nearest wider; above 100 % the other way round), then by style (italic tries
+//! italic, oblique, normal; oblique tries oblique, italic, normal; normal tries normal, oblique, italic), then
+//! by weight (400 to 500: the lightest from the weight asked to 500, then the heaviest lighter one, then the
+//! lightest above 500; below 400 lighter first, then heavier; above 500 heavier first, then lighter).
+//!
+//! Each grapheme cluster takes the first of those faces that has a glyph for every code point of it (joiners,
+//! variation selectors and other default ignorable code points need none), else the first with its first code
+//! point. A cluster no face has is drawn with the first family's `.notdef` glyph (glyph 0), or bk_sans's when that
+//! one draws nothing.
+//!
+//! Synthesized styles ([`Synthesis`]), when the face matched lacks them: an oblique, for italic or oblique asked
+//! of an upright face, shears outlines about the baseline by 14° (CSS's default oblique angle) or the oblique
+//! angle asked, advances unchanged; a bold, for a weight of 600 or more where the face matched is 500 or lighter,
+//! moves every edge outwards by an em over 48 (strokes and advances grow by an em over 24), as FreeType's
+//! `FT_GlyphSlot_Embolden` does. Bold is applied before the shear.
+//!
+//! # UI text
+//!
 //! TrueType/OpenType text: glyphs read by brightkiln's font reader ([`font::Face`](crate::font::Face)) and drawn
 //! by its coverage rasterizer ([`imaging::path`](crate::imaging::path)), with a per-font glyph cache.
 //!
-//! Layout (where each glyph goes) is done once, by [`Font::layout`], and shared by the software renderer
+//! Layout (where each glyph goes) is done once, by `Font::layout`, and shared by the software renderer
 //! (`Font::draw`) and the GPU renderer (`Canvas::draw_text`), so both put every glyph at the same pixel. Glyphs sit
 //! at quarter-pixel horizontal positions: the pen (the sum of the advances) is rounded to the nearest quarter pixel
 //! and each glyph is drawn at that quarter, so spacing follows the font's advances to a quarter pixel. Each line's
 //! baseline is a whole pixel.
+
+#[cfg(test)]
+mod rich_tests;
+mod runs;
+mod set;
+mod style;
+
+pub use runs::{Shaped, ShapedGlyph, ShapedRun};
+pub use set::{FaceId, FaceStyle, FontSet, Synthesis};
+pub use style::{
+    Computed, ComputedLineHeight, ComputedThickness, Decoration, DecorationLine, DecorationStyle, DecorationThickness,
+    Family, FontSize, FontStyle, FontWeight, Generic, Length, LineHeight, Rgba, RichText, Span, Style, StyleRun,
+    TextError,
+};
 
 use crate::font::{Face, GlyphId};
 use crate::imaging::path::{self, Path};
@@ -98,7 +173,7 @@ impl Font {
     /// assert_eq!(&brightkiln::Font::builtin_bytes()[..4], &[0, 1, 0, 0]);
     /// ```
     pub fn builtin_bytes() -> &'static [u8] {
-        include_bytes!("../assets/fonts/bk_sans.ttf")
+        include_bytes!("../../assets/fonts/bk_sans.ttf")
     }
 
     /// Unique per loaded font; lets the GPU glyph atlas tell fonts apart.

@@ -216,7 +216,7 @@ pub mod present;
 pub mod rng;
 pub mod sprite;
 mod surface;
-mod text;
+pub mod text;
 pub mod tile_collide;
 pub mod tiles;
 pub mod timers;

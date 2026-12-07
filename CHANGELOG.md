@@ -84,6 +84,26 @@
   Windows run had other names); the Python GPU cursor test skips on builds without GPU support;
   `pin-project-lite` 0.2.17 (yanked) updated to 0.2.19; the sanitizer and coverage jobs free disk space and build
   with less debug info (their linkers died with SIGBUS on a full disk).
+- Piece 4a, styles, font sets and shaping: `brightkiln::text` (now public) gains the rich-text style model,
+  one field per CSS property (`Style`: `font-family` with generic families, `font-size`, `font-weight` with
+  `bolder` / `lighter`, `font-style`, `font-stretch`, `color`, `line-height`, `letter-spacing`, and
+  `text-decoration`'s line, colour, style and thickness), computed as CSS computes them (`Computed`: unset values
+  inherit, decorations do not but are drawn across nested spans), and `RichText` (a root style and nested spans,
+  `style_runs`); `FontSet` (bk_sans built in; faces added from bytes or `font::Face`s, by their own family names or
+  others; generic families, a default family and fallback families), matching a face per family by CSS Fonts 4's
+  rules (stretch, then style, then weight) and a face per grapheme cluster (the first that has all of it, else its
+  first character; else the first family's `.notdef`), with synthesized oblique (a 14° shear, or the oblique angle
+  asked) and bold (FreeType's emboldening, an em over 24) where the family lacks them (`Synthesis`,
+  `Outline::embolden`, `Outline::oblique`); `FontSet::shape` cuts rich text into runs of one face, size,
+  synthesis, letter spacing and script (colour changes do not cut them) and kerns within each with the run's
+  script (`Face::kerning_for` and `Face::kerner`: the script's OpenType tags, `dev2` before `deva`, then DFLT, then
+  the `kern` table). `unicode::script` and `Script` (UAX #24, from `Scripts.txt`, with ISO 15924 codes and
+  OpenType tags), and the Word_Break property in the tables for 4c (`gen_unicode.py` reads `Scripts.txt`,
+  `PropertyValueAliases.txt` and `WordBreakProperty.txt`, and stores `WordBreakTest.txt`). Synthesized outlines of
+  bk_sans, DejaVu Sans and its CFF copy checked against stored outputs (`tests/assets/fonts/ref/synth.txt`), kerning
+  by script against fontTools' reading (`gpos_scripts.ttf`, DejaVu's Latin, Greek and Cyrillic); a `text_layout`
+  fuzz target, and `font_face` and `unicode_text` cover kerning by script, synthesized outlines and scripts. Rust
+  only; nothing drawn changes yet.
 
 ## 0.34.0 (2026-12-04)
 

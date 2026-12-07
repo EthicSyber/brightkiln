@@ -1,7 +1,7 @@
-# CI fixes after 0.35 3b
-lib audio::
-lib imaging::browse
-lib gamepad::
-test particle_presets
-pytest test_editor_lab.py
-pytest test_cursor_drop.py
+# 0.35 4a: styles, font sets, synthesis, shaping, scripts, kerning by script
+lib text::
+lib font::
+lib unicode::
+doc text::
+doc font::
+doc unicode::

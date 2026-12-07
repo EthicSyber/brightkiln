@@ -59,7 +59,11 @@
 //!   glyph.
 //!
 //! - **Kerning** ([`Face::kerning`]): from GPOS when the `kern` feature of its script (`latn`, else DFLT, else
-//!   the first script listed; that script's default language system, with its required feature) lists lookups:
+//!   the first script listed; that script's default language system, with its required feature) lists lookups.
+//!   [`Face::kerning_for`] and [`Face::kerner`] take the text's script: the first of its OpenType tags the face
+//!   lists ([`Script::opentype_tags`](crate::unicode::Script::opentype_tags): `dev2` before `deva`), else DFLT,
+//!   else no GPOS script (the `kern` table then); scripts without tags of their own (Common, Inherited, Unknown)
+//!   kern as [`Face::kerning`] does. Then:
 //!   those lookups, each once and in lookup-list order, each adding its values. A lookup's pair adjustment
 //!   subtables (type 2, or type 9 extensions of it) are tried in order until one applies: format 1 when the first
 //!   glyph is covered and the pair is listed; format 2 when the first glyph is covered and both glyphs' classes are
@@ -79,14 +83,18 @@ pub(crate) mod compat;
 mod glyf;
 mod kern;
 mod read;
+mod synth;
+#[cfg(test)]
+pub(crate) use synth::shear;
 #[cfg(test)]
 pub(crate) mod stored;
 #[cfg(test)]
 mod tests;
 
+use crate::unicode::Script;
 use read::Bytes;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 /// A glyph's id within its face.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -333,7 +341,30 @@ struct Inner {
     cmap: cmap::Cmap,
     /// The `CFF ` table read for outlines (`None` without one); its errors come with each outline.
     cff: Option<Result<cff::Cff, FontError>>,
-    kerning: kern::Source,
+    kerning: Arc<kern::Source>,
+    /// Kerning by script ([`Face::kerner`]), read when first asked for.
+    script_kerning: Mutex<Vec<(Script, Arc<kern::Source>)>>,
+}
+
+/// A face's kerning for one script ([`Face::kerner`]): kerns any number of glyph pairs without looking the
+/// script's lookups up again. Cloning shares them.
+#[derive(Clone)]
+pub struct Kerner {
+    face: Face,
+    source: Arc<kern::Source>,
+}
+
+impl fmt::Debug for Kerner {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Kerner({:?})", self.face)
+    }
+}
+
+impl Kerner {
+    /// The kerning of `first` followed by `second` (see [`Face::kerning`]).
+    pub fn kerning(&self, first: GlyphId, second: GlyphId) -> Kerning {
+        self.source.kerning(&self.face.0.data, first.0, second.0)
+    }
 }
 
 /// One face of a TrueType or OpenType file (see the [module](self) documentation). Cloning shares the bytes.
@@ -543,7 +574,7 @@ impl Face {
         let cmap = cmap::Cmap::find(data, tables.cmap);
         let cff = tables.cff.map(|s| cff::Cff::read(&data[s.start..s.start + s.len]));
         let span = |s: Option<Span>| s.map(|s| (s.start, s.len));
-        let kerning = kern::Source::find(data, span(tables.gpos), span(tables.kern));
+        let kerning = Arc::new(kern::Source::find(data, span(tables.gpos), span(tables.kern), kern::Want::Default));
         Ok(Inner {
             data: data.clone(),
             index: 0,
@@ -558,6 +589,7 @@ impl Face {
             cmap,
             cff,
             kerning,
+            script_kerning: Mutex::new(Vec::new()),
         })
     }
 
@@ -733,6 +765,41 @@ impl Face {
     /// ```
     pub fn kerning(&self, first: GlyphId, second: GlyphId) -> Kerning {
         self.0.kerning.kerning(&self.0.data, first.0, second.0)
+    }
+
+    /// The kerning of `first` followed by `second` in text of `script` (see the module's "Kerning"). Text layout
+    /// uses [`Face::kerner`], which finds the script's lookups once for a run.
+    ///
+    /// ```
+    /// use brightkiln::font::{Face, Kerning};
+    /// use brightkiln::unicode::script;
+    ///
+    /// let face = Face::new(brightkiln::Font::builtin_bytes(), 0).unwrap();
+    /// let (a, v) = (face.glyph('A').unwrap(), face.glyph('V').unwrap());
+    /// assert_eq!(face.kerning_for(script('A'), a, v), Kerning::default());
+    /// ```
+    pub fn kerning_for(&self, script: Script, first: GlyphId, second: GlyphId) -> Kerning {
+        self.kerner(script).kerning(first, second)
+    }
+
+    /// The kerning of text in `script`, for many pairs (see [`Kerner`]). A script with no OpenType tags of its own
+    /// ([`Script::common()`] and the like) kerns as [`Face::kerning`] does.
+    pub fn kerner(&self, script: Script) -> Kerner {
+        let tags = script.opentype_tags();
+        let gpos = self.0.tables.gpos;
+        if tags.is_empty() || gpos.is_none() {
+            // Without GPOS, every script reads the `kern` table: the default source.
+            return Kerner { face: self.clone(), source: self.0.kerning.clone() };
+        }
+        let mut cache = self.0.script_kerning.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, s)) = cache.iter().find(|(s, _)| *s == script) {
+            return Kerner { face: self.clone(), source: s.clone() };
+        }
+        let span = |s: Option<Span>| s.map(|s| (s.start, s.len));
+        let source =
+            Arc::new(kern::Source::find(&self.0.data, span(gpos), span(self.0.tables.kern), kern::Want::Tags(tags)));
+        cache.push((script, source.clone()));
+        Kerner { face: self.clone(), source }
     }
 
     /// The face's names (see [`FaceNames`]).

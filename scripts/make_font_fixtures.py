@@ -572,15 +572,60 @@ def gpos_font():
     return fb
 
 
-def kerning_reference(font, glyphs):
+GPOS_SCRIPTS_FEA = """
+languagesystem cyrl dflt;
+languagesystem deva dflt;
+languagesystem dev2 dflt;
+lookup CYRL { pos A B -30; } CYRL;
+lookup DEVA { pos A B -10; } DEVA;
+lookup DEV2 { pos A B -20; } DEV2;
+feature kern {
+    script cyrl;
+    language dflt;
+    lookup CYRL;
+    script deva;
+    language dflt;
+    lookup DEVA;
+    script dev2;
+    language dflt;
+    lookup DEV2;
+} kern;
+"""
+
+
+def gpos_scripts_font():
+    """Kerning by script: `cyrl`, `deva` and `dev2` with their own values, no DFLT or `latn`, and a `kern` table
+    for scripts GPOS does not list."""
+    from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
+    from fontTools.ttLib import newTable
+    from fontTools.ttLib.tables._k_e_r_n import KernTable_format_0
+
+    fb = with_cmap(base_font(), [subtable(4, 3, 1, {0x41 + i: n for i, n in enumerate(NAMES[1:])})])
+    addOpenTypeFeaturesFromString(fb.font, GPOS_SCRIPTS_FEA)
+    kern = newTable("kern")
+    kern.version = 0
+    st = KernTable_format_0()
+    st.version, st.coverage, st.format = 0, 1, 0
+    st.kernTable = {("A", "B"): -77, ("C", "D"): -5}
+    kern.kernTables = [st]
+    fb.font["kern"] = kern
+    return fb
+
+
+def kerning_reference(font, glyphs, tags=None):
     """The kerning of every pair of `glyphs` (ids) by the reader's documented rules, read from fontTools' parse of
-    the tables: `{(first, second): (left_advance, right_offset, right_advance)}`, nonzero ones only."""
+    the tables: `{(first, second): (left_advance, right_offset, right_advance)}`, nonzero ones only. `tags`: a
+    script's OpenType tags (`Face::kerner`'s rule: the first listed, else DFLT), or None for `Face::kerning`'s."""
     order = font.getGlyphOrder()
     lookups = []
     gpos = font["GPOS"].table if "GPOS" in font else None
     if gpos is not None and gpos.ScriptList and gpos.FeatureList and gpos.LookupList:
         recs = gpos.ScriptList.ScriptRecord
-        pick = next((r for want in ("latn", "DFLT") for r in recs if r.ScriptTag == want), recs[0] if recs else None)
+        if tags is None:
+            pick = next((r for want in ("latn", "DFLT") for r in recs if r.ScriptTag == want),
+                        recs[0] if recs else None)
+        else:
+            pick = next((r for want in list(tags) + ["DFLT"] for r in recs if r.ScriptTag == want), None)
         ls = pick.Script.DefaultLangSys if pick is not None else None
         if ls is not None:
             idx = ([ls.ReqFeatureIndex] if ls.ReqFeatureIndex != 0xFFFF else []) + list(ls.FeatureIndex)
@@ -651,13 +696,13 @@ def kerning_reference(font, glyphs):
     return out
 
 
-def write_kerning(path, glyphs):
-    """Writes `<font>.kerning.txt`: the glyphs compared, then each nonzero pair's kerning."""
+def write_kerning(path, glyphs, tags=None, out=None):
+    """Writes `<font>.kerning.txt` (or `out`): the glyphs compared, then each nonzero pair's kerning."""
     from fontTools.ttLib import TTFont
 
     font = TTFont(path)
-    ref = kerning_reference(font, glyphs)
-    with open(path.rsplit(".", 1)[0] + ".kerning.txt", "w") as f:
+    ref = kerning_reference(font, glyphs, tags)
+    with open(out or path.rsplit(".", 1)[0] + ".kerning.txt", "w") as f:
         f.write("# Kerning by fontTools' reading (scripts/make_font_fixtures.py): glyphs, then\n")
         f.write("# first second left_advance right_offset right_advance\n")
         f.write(" ".join(map(str, glyphs)) + "\n")
@@ -692,6 +737,26 @@ def kerning_fixtures():
     print(f"dejavu kerning: {len(ref)} pairs of {len(glyphs)} glyphs", file=sys.stderr)
 
 
+def script_kerning_fixtures():
+    """Kerning by script (piece 4a): `gpos_scripts.ttf`, and DejaVu Sans's Latin, Greek and Cyrillic letters
+    kerned as text of each script (`dejavu_<tag>.kerning.txt`)."""
+    from fontTools.ttLib import TTFont
+
+    save(gpos_scripts_font(), "gpos_scripts.ttf")
+    dejavu = os.path.join("tests", "assets", "DejaVuSans.ttf")
+    font = TTFont(dejavu)
+    cmap, order = font.getBestCmap(), font.getGlyphOrder()
+    sets = {
+        "latn": list(range(0x41, 0x5B)) + list(range(0x61, 0x7B)),
+        "grek": [c for c in range(0x391, 0x3CA) if c != 0x3A2],
+        "cyrl": list(range(0x410, 0x450)),
+    }
+    for tag, chars in sets.items():
+        glyphs = sorted({order.index(cmap[c]) for c in chars if c in cmap})
+        n = write_kerning(dejavu, glyphs, [tag], os.path.join(OUT, "dejavu_%s.kerning.txt" % tag))
+        print(f"dejavu {tag} kerning: {n} pairs of {len(glyphs)} glyphs", file=sys.stderr)
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     cmap_fonts()
@@ -700,6 +765,7 @@ def main():
     save(dejavu_cff(), "dejavu_cff.otf")
     save(cid_font(), "cid.otf")
     kerning_fixtures()
+    script_kerning_fixtures()
     from fontTools.ttLib import TTFont
 
     coll = TTCollection()

@@ -10,7 +10,7 @@
 //! - **Cell widths** ([`char_width`], [`cluster_width`], [`str_width`]): the columns a terminal gives text, 0, 1
 //!   or 2 per cluster, from East Asian Width (UAX #11) and emoji presentation; [`char_width`] gives one code
 //!   point's, as `wcwidth` does.
-//! - **Properties** ([`general_category`], [`east_asian_width`]).
+//! - **Properties** ([`general_category`], [`east_asian_width`], [`script`]).
 //!
 //! Nothing allocates: the iterators borrow the text and keep a few bytes of state.
 //!
@@ -50,6 +50,8 @@
 //! The tables are written by `scripts/gen_unicode.py` from Unicode's data files; they hold data derived from the
 //! Unicode Character Database, Copyright © 1991-2026 Unicode, Inc., used under the Unicode License v3
 //! (`src/unicode/LICENSE-Unicode.txt`).
+
+use std::fmt;
 
 mod grapheme;
 mod line;
@@ -255,6 +257,140 @@ pub fn east_asian_width(c: char) -> EastAsianWidth {
     EAW_ALL[Props::of(c).eaw()]
 }
 
+/// A script (Unicode's Script property, UAX #24), such as Latin or Devanagari, with its ISO 15924 code and the
+/// OpenType tags fonts use for it. Three values are not scripts of their own: [`Script::unknown()`] (unassigned code
+/// points), [`Script::common()`] (punctuation, digits, symbols shared by scripts) and [`Script::inherited()`] (marks
+/// that take their base's script); text layout gives such characters the script of the text around them.
+///
+/// ```
+/// use brightkiln::unicode::{script, Script};
+///
+/// assert_eq!(script('A').code(), "Latn");
+/// assert_eq!(script('Ж').name(), "Cyrillic");
+/// assert_eq!(script('क').opentype_tags(), [*b"dev2", *b"deva"]);
+/// assert_eq!(script('7'), Script::common());
+/// assert_eq!(Script::from_code("Grek"), Some(script('λ')));
+/// ```
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Script(u8);
+
+impl Script {
+    /// Zzzz: unassigned code points.
+    pub const fn unknown() -> Script {
+        Script(0)
+    }
+
+    /// Zyyy: characters shared by several scripts.
+    pub const fn common() -> Script {
+        Script(1)
+    }
+
+    /// Zinh: marks that take the script of the character they follow.
+    pub const fn inherited() -> Script {
+        Script(2)
+    }
+
+    /// The script of an ISO 15924 code such as `"Latn"` (as Unicode spells it), if Unicode 17.0 has it.
+    pub fn from_code(code: &str) -> Option<Script> {
+        let i = tables::SCRIPT_CODES.iter().position(|c| c == code.as_bytes())?;
+        Some(Script(i as u8))
+    }
+
+    fn index(self) -> usize {
+        // Always below the table's length: a `Script` is only made from an index into it.
+        self.0 as usize % tables::SCRIPT_CODES.len()
+    }
+
+    /// The ISO 15924 code, such as `"Latn"`.
+    pub fn code(self) -> &'static str {
+        std::str::from_utf8(&tables::SCRIPT_CODES[self.index()]).unwrap_or("Zzzz")
+    }
+
+    /// Unicode's name, such as `"Latin"` or `"Old_Italic"`.
+    pub fn name(self) -> &'static str {
+        tables::SCRIPT_NAMES[self.index()]
+    }
+
+    /// The OpenType script tags of the script, the one to try first first: the ISO code in lower case for most
+    /// (`latn`), a newer tag then the older one for the Indic scripts that have two (`dev2`, `deva`), and a few
+    /// others (`kana` for Hiragana and Katakana, `lao `, `yi  `, `nko `, `vai `). None for [`Script::unknown()`],
+    /// [`Script::common()`] and [`Script::inherited()`].
+    pub fn opentype_tags(self) -> &'static [[u8; 4]] {
+        let tags = &tables::SCRIPT_TAGS[self.index()];
+        &tags[..tags.iter().take_while(|t| **t != [0; 4]).count()]
+    }
+
+    /// Whether this is a script of its own (not [`Script::unknown()`], [`Script::common()`] or
+    /// [`Script::inherited()`]).
+    pub fn is_explicit(self) -> bool {
+        self.0 > 2
+    }
+}
+
+impl fmt::Debug for Script {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Script({})", self.code())
+    }
+}
+
+/// A code point's script (`Scripts.txt`; Script_Extensions are not used).
+pub fn script(c: char) -> Script {
+    let c = c as u32;
+    let r = &tables::SCRIPT_RANGES;
+    // The first range starts at 0, so the point is at least 1.
+    let i = r.partition_point(|&e| e >> 8 <= c).saturating_sub(1);
+    Script((r[i] & 0xFF) as u8)
+}
+
+/// Word_Break (UAX #29), in the generator's order (`WB` in `scripts/gen_unicode.py`). Word boundaries come in
+/// piece 4c; until then only the tests read it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) enum Wb {
+    Other,
+    Cr,
+    Lf,
+    Newline,
+    Extend,
+    Zwj,
+    RegionalIndicator,
+    Format,
+    Katakana,
+    HebrewLetter,
+    ALetter,
+    SingleQuote,
+    DoubleQuote,
+    MidNumLet,
+    MidLetter,
+    MidNum,
+    Numeric,
+    ExtendNumLet,
+    WSegSpace,
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) const WB_ALL: [Wb; 19] = [
+    Wb::Other,
+    Wb::Cr,
+    Wb::Lf,
+    Wb::Newline,
+    Wb::Extend,
+    Wb::Zwj,
+    Wb::RegionalIndicator,
+    Wb::Format,
+    Wb::Katakana,
+    Wb::HebrewLetter,
+    Wb::ALetter,
+    Wb::SingleQuote,
+    Wb::DoubleQuote,
+    Wb::MidNumLet,
+    Wb::MidLetter,
+    Wb::MidNum,
+    Wb::Numeric,
+    Wb::ExtendNumLet,
+    Wb::WSegSpace,
+];
+
 /// Grapheme_Cluster_Break, in the generator's order (`GCB` in `scripts/gen_unicode.py`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Gcb {
@@ -364,6 +500,12 @@ impl Props {
     /// The line break class (LB1's resolution applied, QU, OP and CP split as `line.rs` needs).
     pub(crate) fn lb(self) -> line::Lb {
         line::LB_ALL[((self.0 >> 19) & 63) as usize % line::LB_ALL.len()]
+    }
+
+    /// Word_Break.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn wb(self) -> Wb {
+        WB_ALL[((self.0 >> 25) & 31) as usize % WB_ALL.len()]
     }
 
     /// East_Asian_Width F, W or H (UAX #14's "East Asian" set).
