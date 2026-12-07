@@ -1430,3 +1430,16 @@ GitHub). None of this applies on the maintainer's Mac.
   `/home/claude/tools/render_synth.py` did; bold at an em over 24 looks like FreeType's synthetic bold.
 - `cargo check` in `fuzz/` builds the new `text_layout` target here; `cargo fuzz build -O` stays on the Mac.
 
+## Lines (0.35, 4b1)
+
+- bk_sans's advances are whole hundredths of an em (1000 units), ascent 900, descent 250 and no line gap: at 10 px
+  layouts come out in round numbers, which makes hand-checked layout tests easy to write (compare with a small
+  tolerance all the same: `580 · 0.01` is not 5.8 in f32). DejaVu Sans kerns hyphen-T (−188 units), a pair a line
+  may wrap inside (after the hyphen), so it tests kerning taken back at a wrap.
+- A face without a table, for fallback tests: change one letter of the table's tag in the directory
+  (`layout_tests::without`); the reader takes `post` and `OS/2` as optional.
+- The randomized invariants test ran 30 000 rounds clean in a debug build (about 6 s) before being set back to
+  400; raise it the same way when changing the layout.
+- Bench on the sandbox (release without LTO, 256 KB): shaping 33 ms, layout at 600 px 52 ms (shaping included),
+  relayout at 300 px 7.7 ms.
+

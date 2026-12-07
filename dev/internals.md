@@ -1747,3 +1747,23 @@ module others will reuse.
 - Tests: `text/rich_tests.rs`, `font::tests::kerning_by_script`, `unicode::tests::{scripts, word_break_property}`;
   fuzz `text_layout`.
 
+## Lines (`text/layout.rs`, 0.35 4b1)
+
+- `Layout::new` shapes once and keeps a `Cl` per grapheme cluster (its run and glyph range, `raw` advance as shaped,
+  letter spacing, white / tab / break / separator flags) and the break opportunity before each cluster
+  (`line_breaks` offsets that are cluster boundaries; the end always mandatory). `run` (also `relayout`) does the
+  rest with the set: `find_end` walks clusters from a line's start, measuring the fit at each opportunity (the last
+  non-white cluster's end, less its letter spacing, less the kerning with the next cluster where the line would end
+  there) and recording the fit at every cluster boundary for cutting a word too long; `place` sets each cluster's
+  `x` and `w` from its line's start (tabs measured there), takes back the kerning pair across the line ends (`pair`:
+  the run's `Kerner` asked again; the next line's first glyph loses its offset and advance from it) and the letter
+  spacing of the last cluster that does not hang, and works out the visible and hanging widths. Then justification
+  (`justify` adds to `w`), alignment (`Line::x`), line boxes (`edges` per style piece, the strut), glyphs (cluster
+  `x` plus the glyphs' own advances and offsets) and decorations (style pieces grouped while they carry the same
+  `Decoration` at the same list index).
+- Cluster widths are clamped at 0 (negative letter spacing or kerning, damaged fonts), so carets never go back.
+- Hit testing works on cluster indices: `snap_down` / `snap_up` to cluster starts, `line_of` (affinity at wrap
+  points), `boundary_x`; `offset_at` returns a break cluster's start for a click past a line ending in one.
+- Tests: `text/layout_tests.rs` (by hand, with bk_sans's round advances at 10 px; `check_invariants` also run on
+  400 random texts); fuzz `text_layout`; bench `tests/text_bench.rs`.
+

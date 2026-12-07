@@ -128,7 +128,7 @@ fn decorations_propagate_but_do_not_inherit() {
             .size_px(20.0),
     );
     assert_eq!(outer.decorations.len(), 1);
-    let d = outer.decorations[0];
+    let d = outer.decorations[0].clone();
     assert_eq!(
         (d.line, d.color, d.style, d.thickness),
         (DecorationLine::underline(), [1.0, 0.0, 0.0, 1.0], DecorationStyle::Solid, ComputedThickness::Px(2.0))

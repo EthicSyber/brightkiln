@@ -98,6 +98,18 @@ sorted range table, 1717 ranges, since 176 scripts do not fit the record's 7 fre
 lists only its non-Latin lookup for `grek` and `cyrl`, so Greek and Cyrillic text in it is not kerned (HarfBuzz
 reads it the same way).
 
+4b's choices (agreed from c306096): two sub-pieces in one chat, 4b1 (lines: `FontSet::layout`, wrapping, white
+space, tabs, alignment, line boxes, decorations' geometry, hit testing, the fuzz target and the bench row) and 4b2
+(drawing: one rasterizer shared with `Font`, a glyph cache in the `FontSet` keyed by (face uid, glyph, size,
+quarter, synthesis), `Font` ids and face uids from one counter, `Layout::draw` and `Canvas::draw_layout`, goldens).
+Text ending in a mandatory break gets an empty last line (as `<textarea>`; a CSS block does not); decorations are
+placed by the decorating span's primary face (`Decoration` carries its font properties); styles around a stroke of
+thickness t: double a second stroke t away, dots t every 2t, dashes 3t with 2t gaps, a wave of period 6t and height
+3t; a selected mandatory break shows a space wide; the fuzz target checks that a caret round-trips through
+`offset_at` (the same caret; two boundaries share an x where a cluster has no width), only on lines with a height;
+`tab_size` is an option (8). 4b1 (done): `Layout`, `LayoutOptions`, `Align`, `Affinity`, `Line`, `LineEnd`,
+`PositionedGlyph`, `DecorationRect`, `DecorationKind`, `TextRect`.
+
 0.36 (consolidation) comes right after: the full documentation and library pass, platform services, and the
 tutorial's "File dialogs", ending with a review by CI tests on GitHub.
 

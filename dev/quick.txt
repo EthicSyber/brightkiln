@@ -1,7 +1,11 @@
-# 0.35 4a: styles, font sets, synthesis, shaping, scripts, kerning by script
+# 0.35 4b1: lines, wrapping, alignment, line boxes, decorations' geometry, hit testing
 lib text::
 lib font::
-lib unicode::
 doc text::
 doc font::
-doc unicode::
+bench text_bench
+fnv shape_mixed|c6402cbc6da039a9
+fnv layout_600px_mixed|7ab666c7c00bdb25
+fnv layout_justify_mixed|51954dbc669bb4a2
+fnv layout_no_width_mixed|300ef0c4d2246321
+fnv relayout_300px_mixed|eb985de0f5060b02

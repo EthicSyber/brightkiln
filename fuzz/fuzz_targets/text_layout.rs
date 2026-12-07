@@ -1,8 +1,13 @@
 #![no_main]
-//! Rich text shaped by a font set (bk_sans and DejaVu Sans) on any text and styles: the bytes give the text
-//! (lossy UTF-8) after a header of span edits. Runs cover the text in order, each glyph lies in its run on a
-//! grapheme boundary, and every advance is finite. (Piece 0.35 4b adds lines, wrapping and hit testing.)
-use brightkiln::text::{DecorationLine, FontSet, FontStyle, FontWeight, Length, LineHeight, RichText, Style};
+//! Rich text shaped and laid out by a font set (bk_sans and DejaVu Sans) on any text, styles and layout options:
+//! the bytes give the text (lossy UTF-8) after a header of span edits; the first byte also picks the width and
+//! the alignment. Runs cover the text in order, each glyph lies in its run on a grapheme boundary, and every
+//! advance is finite; lines cover the text in order, every offset hit testing gives is a grapheme boundary,
+//! carets do not go back along a line, and `offset_at` at a caret finds that caret again.
+use brightkiln::text::{
+    Affinity, Align, DecorationLine, FontSet, FontStyle, FontWeight, LayoutOptions, Length, LineEnd, LineHeight,
+    RichText, Style,
+};
 use brightkiln::unicode::is_grapheme_boundary;
 use libfuzzer_sys::fuzz_target;
 use std::sync::OnceLock;
@@ -84,4 +89,44 @@ fuzz_target!(|data: &[u8]| {
         at = s.range.end;
     }
     assert_eq!(at, text.len());
+
+    let b0 = data.first().copied().unwrap_or(0);
+    let mut options =
+        LayoutOptions::new().align([Align::Start, Align::End, Align::Center, Align::Justify][usize::from(b0 >> 3) % 4]);
+    options.width = [None, Some(0.0), Some(5.0), Some(12.5), Some(40.0), Some(100.0), Some(300.0), Some(1000.0)]
+        [usize::from(b0 >> 5)];
+    options.tab_size = [8.0, 0.0, 1.0, 4.0][usize::from(data.get(12).copied().unwrap_or(0)) % 4];
+    let layout = set().layout(&rich, &options);
+    let mut at = 0;
+    for line in layout.lines() {
+        assert_eq!(line.range.start, at);
+        at = line.range.end;
+        assert!(line.height >= 0.0 && line.width >= 0.0 && line.hanging >= 0.0);
+        assert!(line.top.is_finite() && line.baseline.is_finite() && line.x.is_finite());
+    }
+    assert_eq!(at, text.len());
+    for g in layout.glyphs() {
+        assert!(g.x.is_finite() && g.baseline.is_finite());
+    }
+    let bounds: Vec<usize> = (0..=text.len()).filter(|&i| is_grapheme_boundary(&text, i)).collect();
+    let count = layout.lines().len();
+    for (k, line) in layout.lines().iter().enumerate() {
+        let mut last = f32::NEG_INFINITY;
+        for &o in bounds.iter().filter(|&&o| line.range.contains(&o) || o == line.range.end) {
+            if o == line.range.end && line.end != LineEnd::Wrap && k + 1 < count {
+                continue; // the next line's start
+            }
+            let aff = if o == line.range.end { Affinity::Upstream } else { Affinity::Downstream };
+            let c = layout.caret(o, aff);
+            assert!(c.x >= last, "carets go back at {o}");
+            last = c.x;
+            if line.height > 0.0 {
+                let (o2, a2) = layout.offset_at(c.x, c.y + c.h * 0.5);
+                assert!(is_grapheme_boundary(&text, o2));
+                assert_eq!(layout.caret(o2, a2), c, "offset {o} found as {o2}");
+            }
+        }
+    }
+    let rects = layout.selection_rects(0..text.len());
+    assert!(rects.iter().all(|r| r.w >= 0.0 && r.h >= 0.0));
 });

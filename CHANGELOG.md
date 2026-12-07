@@ -104,6 +104,20 @@
   by script against fontTools' reading (`gpos_scripts.ttf`, DejaVu's Latin, Greek and Cyrillic); a `text_layout`
   fuzz target, and `font_face` and `unicode_text` cover kerning by script, synthesized outlines and scripts. Rust
   only; nothing drawn changes yet.
+- Piece 4b1, lines: `FontSet::layout` lays rich text out in lines (`Layout`, `LayoutOptions`: a width or none,
+  `Align` and a tab size) as CSS lays out inline text with `white-space: pre-wrap` and `overflow-wrap: anywhere`:
+  white space kept and hanging at line ends (before a mandatory break only where it does not fit), mandatory breaks
+  ending lines (text ending in one gets an empty last line), tabs to stops every 8 of the root's spaces, wrapping at
+  `unicode::line_breaks`' opportunities, words too long cut by grapheme cluster, letter spacing and kerning taken off
+  at line ends; start, end, center and justify (word separators, else between clusters; the last line and lines
+  ending in a mandatory break at the start); line boxes by CSS's inline model (half leading, the root's strut,
+  `normal` counting every face used); decorations' geometry (`DecorationRect`) from the decorating span's primary
+  face (`post` underline, `OS/2` strikeout, else defaults; `Decoration` now carries that span's family, weight, style
+  and stretch, and is no longer `Copy`); hit testing by grapheme cluster (`offset_at`, `caret` with `Affinity`,
+  `selection_rects`) and `relayout` without shaping again. `FaceInfo::strikeout`'s doc said bottom edge; it is the
+  top (as `OS/2` defines it; the value read is unchanged). Tests checked by hand, a randomized invariants test, the
+  `text_layout` fuzz target extended to lines and hit testing, and `tests/text_bench.rs` (a 256 KB mixed paragraph
+  with bk_sans and DejaVu Sans). Rust only; nothing drawn changes yet (drawing comes in 4b2).
 
 ## 0.34.0 (2026-12-04)
 

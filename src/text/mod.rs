@@ -7,8 +7,11 @@
 //!   synthesized oblique and bold, and [`FontSet::shape`], which cuts rich text into kerned runs of glyphs
 //!   ([`Shaped`]).
 //!
-//! Lines, wrapping, alignment and hit testing come with piece 0.35 4b; right-to-left text is laid out left to
-//! right in the order it is stored until bidi reordering comes (with shaping, in Type III).
+//! - [`Layout`] ([`FontSet::layout`]): shaped text broken into lines, aligned, with line boxes, decorations'
+//!   geometry and hit testing by grapheme cluster (see "Lines").
+//!
+//! Right-to-left text is laid out left to right in the order it is stored until bidi reordering comes (with
+//! shaping, in Type III).
 //!
 //! # Styles
 //!
@@ -58,6 +61,53 @@
 //! moves every edge outwards by an em over 48 (strokes and advances grow by an em over 24), as FreeType's
 //! `FT_GlyphSlot_Embolden` does. Bold is applied before the shear.
 //!
+//! # Lines
+//!
+//! [`FontSet::layout`] lays rich text out as CSS lays out a block of inline text with `white-space: pre-wrap`
+//! and `overflow-wrap: anywhere`, in [`LayoutOptions`]' width (none: no wrapping):
+//!
+//! - White space is kept. `\n` and the other mandatory breaks (CR, CR LF, NEL, VT, FF, U+2028, U+2029) end lines;
+//!   text ending in one has an empty last line (as a text editor shows it). Tabs move the pen to the next stop,
+//!   every `tab_size` (8) times the root style's space (its primary face's, with the root's letter spacing),
+//!   counted from the line's start; a stop less than half the root's `0` away is passed for the next.
+//! - Lines wrap at [`line_breaks`](crate::unicode::line_breaks)' opportunities that are grapheme cluster
+//!   boundaries, as many clusters on each line as fit. Where not even the first piece of a line fits, it is cut
+//!   after the last grapheme cluster that fits, one at least.
+//! - Spaces, tabs and other space separators (not the no-break ones) at a line's end hang: they do not count when
+//!   fitting the line nor when aligning it. Before a mandatory break (or the end) they hang only where they do not
+//!   fit.
+//! - Letter spacing goes between clusters, not after a line's last one (the last that does not hang). Kerning
+//!   between the last cluster of a line and the first of the next is taken back.
+//! - [`Align`]: start (left), end (right), center, or justify, which adds the room left on a wrapped line to its
+//!   word separators (U+0020, U+00A0, U+1361, U+10100, U+10101, U+1039F, U+1091F), or between its grapheme
+//!   clusters when it has none; the last line and lines ending in a mandatory break stay at the start. A line
+//!   too long for the width starts at the start. Without a width, the layout is as wide as its widest line and
+//!   lines align in that.
+//!
+//! Line boxes follow CSS's inline model: each style piece on a line takes its ascent and descent plus half its
+//! leading above and below. With `line-height: normal` that is the largest over its primary face (the first its
+//! families match) and every face its glyphs use, each with its own line gap as leading; with a number or a length
+//! L it is the primary face's ascent A and descent D, with (L − A − D) / 2 above and below. The line box holds
+//! those and the root style's strut (the same for the root style, on every line), lines stacking without gaps.
+//! Line heights are never negative. Ascents, descents and line gaps are the faces' [`line_metrics`].
+//!
+//! Decorations ([`Layout::decorations`]) run across the text of the span that sets them, continuous along each
+//! line (hanging white space left out), placed by that span's primary face at its font size: the underline's top
+//! at the `post` underline position (else a tenth of an em below the baseline); the overline's top at the
+//! ascent; the line-through's top at the `OS/2` strikeout position, else centred on half the x-height (`OS/2`'s,
+//! else the top of the face's `x`, else half an em). Thickness `auto` and `from-font` take the `post` underline
+//! thickness (the line-through the `OS/2` strikeout size first), else an em over 16. The styles around a stroke
+//! of thickness t: `double` adds a second stroke t past the first (below an underline, above an overline, and for
+//! a line-through the pair sits t above and below where one would be); `dotted` is round dots t across every 2t;
+//! `dashed` dashes 3t long with 2t gaps; `wavy` a wave of period 6t and height 3t centred on the stroke.
+//!
+//! Hit testing goes by grapheme cluster: [`Layout::offset_at`] finds the line by y and the nearest cluster
+//! boundary by x, [`Layout::caret`] gives a caret spanning the line box ([`Affinity`] deciding whether a wrap point
+//! ends one line or starts the next), and [`Layout::selection_rects`] one rectangle per line, covering the
+//! hanging white space and a mandatory break (a space wide) of a line the selection goes on past.
+//!
+//! [`line_metrics`]: crate::font::Face::line_metrics
+//!
 //! # UI text
 //!
 //! TrueType/OpenType text: glyphs read by brightkiln's font reader ([`font::Face`](crate::font::Face)) and drawn
@@ -69,12 +119,18 @@
 //! and each glyph is drawn at that quarter, so spacing follows the font's advances to a quarter pixel. Each line's
 //! baseline is a whole pixel.
 
+mod layout;
+#[cfg(test)]
+mod layout_tests;
 #[cfg(test)]
 mod rich_tests;
 mod runs;
 mod set;
 mod style;
 
+pub use layout::{
+    Affinity, Align, DecorationKind, DecorationRect, Layout, LayoutOptions, Line, LineEnd, PositionedGlyph, TextRect,
+};
 pub use runs::{Shaped, ShapedGlyph, ShapedRun};
 pub use set::{FaceId, FaceStyle, FontSet, Synthesis};
 pub use style::{

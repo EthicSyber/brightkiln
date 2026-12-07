@@ -440,6 +440,10 @@ impl Style {
             None => parent.line_height,
         };
         let letter_spacing = self.letter_spacing.map_or(parent.letter_spacing, |l| l.px(size));
+        let font_family = match &self.font_family {
+            Some(list) => list.as_slice().into(),
+            None => parent.font_family.clone(),
+        };
         let mut decorations = parent.decorations.clone();
         if let Some(line) = self.text_decoration_line.filter(|l| !l.is_none()) {
             let thickness = match self.text_decoration_thickness.unwrap_or_default() {
@@ -454,13 +458,13 @@ impl Style {
                 style: self.text_decoration_style.unwrap_or_default(),
                 thickness,
                 font_size: size,
+                font_family: font_family.clone(),
+                font_weight: weight,
+                font_style: style,
+                font_stretch: stretch,
             });
             decorations = list.into();
         }
-        let font_family = match &self.font_family {
-            Some(list) => list.as_slice().into(),
-            None => parent.font_family.clone(),
-        };
         Computed {
             font_family,
             font_size: size,
@@ -550,8 +554,9 @@ pub enum ComputedThickness {
     Px(f32),
 }
 
-/// One decoration a span draws across its text (and everything inside it).
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// One decoration a span draws across its text (and everything inside it). Its lines are placed by the decorating
+/// span's primary face (the first face its font properties match), at its font size.
+#[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Decoration {
     /// The lines.
@@ -564,6 +569,14 @@ pub struct Decoration {
     pub thickness: ComputedThickness,
     /// The decorating span's font size, which `Auto` thickness and the line positions follow.
     pub font_size: f32,
+    /// The decorating span's family list (for its primary face).
+    pub font_family: Arc<[Family]>,
+    /// The decorating span's weight.
+    pub font_weight: f32,
+    /// The decorating span's style.
+    pub font_style: FontStyle,
+    /// The decorating span's stretch.
+    pub font_stretch: f32,
 }
 
 /// A style's computed values: every property resolved, with the decorations of the span and the spans around it

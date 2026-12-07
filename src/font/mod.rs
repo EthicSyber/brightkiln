@@ -191,7 +191,7 @@ pub struct FaceInfo {
     pub cap_height: Option<i32>,
     /// Underline position (top edge, y up) and thickness (`post`; `None` when missing).
     pub underline: Option<(i32, i32)>,
-    /// Strikeout position (bottom edge, y up) and thickness (`OS/2`; `None` when missing).
+    /// Strikeout position (top edge, y up) and thickness (`OS/2`; `None` when missing).
     pub strikeout: Option<(i32, i32)>,
     /// The bounds of all glyphs, `[x_min, y_min, x_max, y_max]` (`head`).
     pub bounds: [i32; 4],
