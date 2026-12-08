@@ -1,5 +1,6 @@
-# 0.35 4b fix: offset_at at line box boundaries, the round-trip check where representable
+# 0.35 4b fix 2: off-surface glyphs not rasterized (slow fuzz units)
 lib text::layout_tests
 lib text::
 doc text::
 test golden
+test ui_text

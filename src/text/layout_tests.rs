@@ -678,3 +678,18 @@ fn thin_lines_far_down() {
     assert_eq!(l.offset_at(0.0, tall.top).0, tall.range.start);
     check_invariants(&l);
 }
+
+#[test]
+fn glyphs_outside_the_clip_are_not_rasterized() {
+    let set = FontSet::new();
+    let away = Rect { x: 5000, y: 5000, w: 10, h: 10 };
+    let near = Rect { x: -100, y: -100, w: 200, h: 200 };
+    let g = set.glyph_bitmap(FaceId(0), GlyphId(5), 300.0, 0, Synthesis::default(), away);
+    assert_eq!((g.width, g.height), (0, 0));
+    // Not cached as empty: drawn where it shows.
+    let h = set.glyph_bitmap(FaceId(0), GlyphId(5), 300.0, 0, Synthesis::default(), near);
+    assert!(h.width > 0);
+    // Once cached, the clip does not matter.
+    let i = set.glyph_bitmap(FaceId(0), GlyphId(5), 300.0, 0, Synthesis::default(), away);
+    assert!(Arc::ptr_eq(&h, &i));
+}

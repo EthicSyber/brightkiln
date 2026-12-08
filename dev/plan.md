@@ -112,6 +112,7 @@ lies inside its line in f32 (lines far down can be thinner than f32 resolves; fo
 `PositionedGlyph`, `DecorationRect`, `DecorationKind`, `TextRect`. 4b2 (done): `Layout::draw`,
 `Canvas::draw_layout`, `text/raster.rs` (the shared rasterizer, the set's glyph cache, decoration shapes); glyphs
 above 512 px are drawn uncached and clipped; bitmaps larger than an atlas page go through a texture of their own.
+Fixes after Mac fuzzing: `offset_at` at line box boundaries; glyphs outside the destination are not rasterized.
 
 0.36 (consolidation) comes right after: the full documentation and library pass, platform services, and the
 tutorial's "File dialogs", ending with a review by CI tests on GitHub.

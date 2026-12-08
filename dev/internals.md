@@ -1770,7 +1770,8 @@ module others will reuse.
   400 random texts); fuzz `text_layout`; bench `tests/text_bench.rs`.
 - Drawing (4b2, `text/raster.rs`): `Pen::at` rounds as `Font::layout` does; `FontSet::glyph_bitmap` serves
   `Arc<Glyph>`s from the set's `GlyphCache` (a `Mutex` behind an `Arc`, so clones share it), or rasterizes uncached,
-  clipped to the surface (`surface_clip`), above `MAX_CACHED_PX`. `decoration_shape` turns a `DecorationRect`
+  clipped to the surface (`surface_clip`), above `MAX_CACHED_PX`. A glyph not cached yet whose outline's control bounds (scaled,
+  with its quarter) miss the clip comes back empty and is not cached: off-surface glyphs cost an outline read. `decoration_shape` turns a `DecorationRect`
   into whole-pixel rectangles or an antialiased `Path`, only over the drawn width (dashes and dots keep their phase
   from the line's start); `path_coverage` fills a path for both renderers. The GPU atlas (`gpu/text.rs`) keys
   slots by `AtlasKey` (face uid, glyph, size, quarter, synthesis key), refuses bitmaps larger than a page, and

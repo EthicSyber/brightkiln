@@ -131,8 +131,9 @@ impl Pen {
 
 impl FontSet {
     /// The bitmap of a glyph of one of the set's faces at a size and quarter, with a synthesis: from the set's
-    /// cache, rasterized and cached first if missing. Sizes above [`MAX_CACHED_PX`] are rasterized each time,
-    /// inside `clip` (relative to the pen's whole pixel and the baseline).
+    /// cache, rasterized and cached first if missing, unless its outline lies wholly outside `clip` (relative to
+    /// the pen's whole pixel and the baseline; then an empty bitmap). Sizes above [`MAX_CACHED_PX`] are rasterized
+    /// each time, inside `clip`.
     pub(crate) fn glyph_bitmap(
         &self,
         face_id: super::FaceId,
@@ -153,7 +154,18 @@ impl FontSet {
         if let Some(g) = cache.map.get(&key) {
             return g.clone();
         }
-        let g = Arc::new(draw(None));
+        // A glyph that cannot reach the clip is not rasterized (nor cached): only the outline's points are read.
+        let outline = synthesis.outline(face, glyph).ok();
+        if let Some(b) = outline.as_ref().and_then(|o| o.control_bounds()) {
+            let dx = f32::from(quarter) * 0.25;
+            let (x0, x1, y0, y1) = (b[0] * scale + dx, b[2] * scale + dx, -b[3] * scale, -b[1] * scale);
+            let (cx0, cy0) = (clip.x as f32 - 1.0, clip.y as f32 - 1.0);
+            let (cx1, cy1) = (cx0 + clip.w as f32 + 2.0, cy0 + clip.h as f32 + 2.0);
+            if x1 < cx0 || x0 > cx1 || y1 < cy0 || y0 > cy1 {
+                return Arc::new(Glyph::empty());
+            }
+        }
+        let g = Arc::new(rasterize(outline, scale, size, quarter, None));
         if cache.bytes + g.coverage.len() > CACHE_BYTES {
             cache.map.clear();
             cache.bytes = 0;

@@ -132,6 +132,9 @@
 - Piece 4b fix (from fuzzing): `Layout::offset_at` takes a point on the boundary between two line boxes as in the
   lower one (a box holds its top, not its bottom); the fuzz target and tests check that a caret round-trips only
   where its middle lies inside its line in f32, since lines far down can be thinner than f32 resolves there.
+- Piece 4b fix (from fuzzing): drawing a layout no longer rasterizes glyphs that lie wholly outside what it is
+  drawn on (their outlines' bounds are checked first; nothing is cached for them). A one-line layout 150 000 px wide
+  of 500 px glyphs drew onto a 48 x 32 surface in 0.74 s, now 6 ms (release; minutes under the fuzzer).
 
 ## 0.34.0 (2026-12-04)
 

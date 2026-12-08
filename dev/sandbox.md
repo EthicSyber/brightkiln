@@ -1458,4 +1458,9 @@ GitHub). None of this applies on the maintainer's Mac.
   rounded onto the line above's bottom. Float invariants in fuzz targets need "where representable" guards; a
   height above zero is not enough. Reproducing a crash here: turn the fuzz target into a test (`fuzz_target!` into
   `pub fn run`, the asset paths from `tests/`) with the base64 input libFuzzer prints.
+- The second Mac run had no crash but two slow units (176 s and 255 s): one-line layouts about 100 000 px wide of
+  500 px glyphs, drawn onto the target's 48 x 32 surface, rasterized (and thrashed the 16 MB cache with) every
+  glyph. Replayed here as a test from the base64 libFuzzer can print (`base64 -i <unit>`), with timings around the
+  layout, the checks and the draw: 0.74 s of drawing in release, 6 ms once off-surface glyphs are skipped. Slow
+  units are worth replaying the same way as crashes.
 
