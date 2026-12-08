@@ -1454,4 +1454,8 @@ GitHub). None of this applies on the maintainer's Mac.
   `decoration_shape` builds only what lies over the surface. Keep anything per-pixel or per-repeat in drawing
   bounded by the destination, not by the layout.
 - No GPU adapter here: `layouts_match_software` (gpu_golden) skips; it runs on the Mac.
+- The first Mac fuzz run of 4b found lines 2e-6 px tall near y = 3162, where f32 steps by 2.4e-4: a caret's middle
+  rounded onto the line above's bottom. Float invariants in fuzz targets need "where representable" guards; a
+  height above zero is not enough. Reproducing a crash here: turn the fuzz target into a test (`fuzz_target!` into
+  `pub fn run`, the asset paths from `tests/`) with the base64 input libFuzzer prints.
 

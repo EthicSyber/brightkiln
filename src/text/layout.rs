@@ -879,11 +879,12 @@ impl Layout {
         (k, i)
     }
 
-    /// The text offset (a grapheme cluster boundary) nearest a point, and its affinity: the line by y (above the
-    /// first line, the first; below the last, the last), then the nearest boundary by x on that line. Past the
-    /// end of a wrapped line, that line's end ([`Affinity::Upstream`]).
+    /// The text offset (a grapheme cluster boundary) nearest a point, and its affinity: the line by y (each line
+    /// box from its top, included, to its bottom, not; above the first line, the first; below the last, the
+    /// last), then the nearest boundary by x on that line. Past the end of a wrapped line, that line's end
+    /// ([`Affinity::Upstream`]).
     pub fn offset_at(&self, x: f32, y: f32) -> (usize, Affinity) {
-        let k = self.lines.partition_point(|l| l.top + l.height < y).min(self.lines.len() - 1);
+        let k = self.lines.partition_point(|l| l.top + l.height <= y).min(self.lines.len() - 1);
         let (line, r) = (&self.lines[k], self.line_clusters[k].clone());
         for c in &self.clusters[r.clone()] {
             if c.brk || x < line.x + c.x + c.w * 0.5 {

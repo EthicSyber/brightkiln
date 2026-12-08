@@ -106,7 +106,8 @@ Text ending in a mandatory break gets an empty last line (as `<textarea>`; a CSS
 placed by the decorating span's primary face (`Decoration` carries its font properties); styles around a stroke of
 thickness t: double a second stroke t away, dots t every 2t, dashes 3t with 2t gaps, a wave of period 6t and height
 3t; a selected mandatory break shows a space wide; the fuzz target checks that a caret round-trips through
-`offset_at` (the same caret; two boundaries share an x where a cluster has no width), only on lines with a height;
+`offset_at` (the same caret; two boundaries share an x where a cluster has no width), only where the caret's middle
+lies inside its line in f32 (lines far down can be thinner than f32 resolves; found by fuzzing after 4b2);
 `tab_size` is an option (8). 4b1 (done): `Layout`, `LayoutOptions`, `Align`, `Affinity`, `Line`, `LineEnd`,
 `PositionedGlyph`, `DecorationRect`, `DecorationKind`, `TextRect`. 4b2 (done): `Layout::draw`,
 `Canvas::draw_layout`, `text/raster.rs` (the shared rasterizer, the set's glyph cache, decoration shapes); glyphs

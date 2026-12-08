@@ -129,6 +129,9 @@
   page (a damaged font's glyph near 512 px) no longer reaches the atlas (it is drawn through a texture of its own).
   A `rich_text` golden (blessed after looking at it), a GPU comparison with software (`layouts_match_software`), and
   the `text_layout` fuzz target draws each layout. The UI and text layers do not use layouts yet (4c and 6).
+- Piece 4b fix (from fuzzing): `Layout::offset_at` takes a point on the boundary between two line boxes as in the
+  lower one (a box holds its top, not its bottom); the fuzz target and tests check that a caret round-trips only
+  where its middle lies inside its line in f32, since lines far down can be thinner than f32 resolves there.
 
 ## 0.34.0 (2026-12-04)
 

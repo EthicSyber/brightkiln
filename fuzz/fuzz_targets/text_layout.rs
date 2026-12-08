@@ -121,8 +121,10 @@ fuzz_target!(|data: &[u8]| {
             let c = layout.caret(o, aff);
             assert!(c.x >= last, "carets go back at {o}");
             last = c.x;
-            if line.height > 0.0 {
-                let (o2, a2) = layout.offset_at(c.x, c.y + c.h * 0.5);
+            // Only where the line has a middle in f32 (lines far down can be thinner than f32 tells apart).
+            let mid = c.y + c.h * 0.5;
+            if c.y < mid && mid < c.y + c.h {
+                let (o2, a2) = layout.offset_at(c.x, mid);
                 assert!(is_grapheme_boundary(&text, o2));
                 assert_eq!(layout.caret(o2, a2), c, "offset {o} found as {o2}");
             }

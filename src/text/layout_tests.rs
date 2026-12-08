@@ -340,6 +340,7 @@ fn offsets_and_carets() {
     assert_eq!(l.offset_at(13.0, 5.0), (3, Affinity::Upstream)); // past the hanging space's middle
     assert_eq!(l.offset_at(12.0, 5.0), (2, Affinity::Downstream));
     assert_eq!(l.offset_at(0.0, 12.0), (3, Affinity::Downstream));
+    assert_eq!(l.offset_at(0.0, 11.5), (3, Affinity::Downstream)); // a line's top is in it, its bottom is not
     assert_eq!(l.offset_at(100.0, 100.0), (5, Affinity::Downstream));
     let up = l.caret(3, Affinity::Upstream);
     assert_eq!((up.y, up.h, up.w), (0.0, 11.5, 0.0));
@@ -457,8 +458,10 @@ pub(super) fn check_invariants(l: &Layout) {
             }
             assert!(c.x >= last, "carets go back at {o} in {text:?}");
             last = c.x;
-            if line.height > 0.0 {
-                let (o2, a2) = l.offset_at(c.x, c.y + c.h * 0.5);
+            // Only where the line has a middle in f32 (lines far down can be thinner than f32 tells apart).
+            let mid = c.y + c.h * 0.5;
+            if c.y < mid && mid < c.y + c.h {
+                let (o2, a2) = l.offset_at(c.x, mid);
                 assert!(bounds.contains(&o2));
                 assert_eq!(l.caret(o2, a2), c, "offset {o} found as {o2} in {text:?}");
             }
@@ -658,4 +661,20 @@ fn decoration_shapes() {
         let b = p.bounds().expect("bounds");
         assert!(b.x >= -20 && b.x + b.w <= 120 && p.len() < 2000, "{style:?} {b:?} {}", p.len());
     }
+}
+
+/// Lines far down can be thinner than f32 tells apart at their position (found by fuzzing): a point on the
+/// boundary between two lines is in the lower one, and the invariants hold where a line has a middle.
+#[test]
+fn thin_lines_far_down() {
+    let text = "a\n".repeat(60) + &"b\n".repeat(10);
+    let mut t = RichText::new(&text, Style::new().size_px(10.0).line_height(LineHeight::Number(2e-7)));
+    t.push_span(0..120, Style::new().line_height(LineHeight::Number(6.2))).expect("span");
+    let l = FontSet::new().layout(&t, &LayoutOptions::new().width(20.0));
+    let thin = &l.lines()[61];
+    assert!(thin.height > 0.0 && thin.top + thin.height * 0.5 == thin.top, "a line thinner than f32 resolves");
+    // A boundary between two lines belongs to the lower one.
+    let tall = &l.lines()[59];
+    assert_eq!(l.offset_at(0.0, tall.top).0, tall.range.start);
+    check_invariants(&l);
 }

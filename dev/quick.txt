@@ -1,13 +1,5 @@
-# 0.35 4b2: drawing laid-out text (Surface and GPU), the shared rasterizer and glyph cache
+# 0.35 4b fix: offset_at at line box boundaries, the round-trip check where representable
+lib text::layout_tests
 lib text::
-lib font::
 doc text::
-doc font::
 test golden
-test ui_text
-bench text_bench
-fnv shape_mixed|c6402cbc6da039a9
-fnv layout_600px_mixed|7ab666c7c00bdb25
-fnv layout_justify_mixed|51954dbc669bb4a2
-fnv layout_no_width_mixed|300ef0c4d2246321
-fnv relayout_300px_mixed|eb985de0f5060b02
