@@ -995,7 +995,7 @@ impl FontSource<'_> {
                     return Ok(t.clone());
                 }
                 let bytes = self.blobs.get(&b).ok_or_else(|| ImagingError::format(format!("blob {b} is missing")))?;
-                let t = TextFont::from_bytes(bytes, f.face)
+                let t = TextFont::from_document(bytes, f.face)
                     .map_err(|e| ImagingError::format(format!("the font of blob {b}: {}", e.message)).at(at))?;
                 self.read.insert((b, f.face), t.clone());
                 Ok(t)

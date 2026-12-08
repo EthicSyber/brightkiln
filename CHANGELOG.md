@@ -135,6 +135,25 @@
 - Piece 4b fix (from fuzzing): drawing a layout no longer rasterizes glyphs that lie wholly outside what it is
   drawn on (their outlines' bounds are checked first; nothing is cached for them). A one-line layout 150 000 px wide
   of 500 px glyphs drew onto a 48 x 32 surface in 0.74 s, now 6 ms (release; minutes under the fuzzer).
+- Piece 4c1, words, grapheme clusters in text editing, and text layers' fonts: `unicode::word_segments`,
+  `word_segment_indices`, `next_word_boundary`, `prev_word_boundary`, `is_word_boundary` and `is_word_like`, UAX #29's
+  default word boundaries from brightkiln's tables (WB3 to WB999: `don't`, `3.14`, `foo_bar` and `e.g` are one
+  word; runs of spaces one segment; ideographs one each, no dictionary), checked on every case of Unicode's
+  `WordBreakTest.txt` (1944, none skipped). Text inputs and text areas edit by grapheme cluster: Left, Right, Delete
+  and Shift-selection step over whole clusters (accented letters, emoji sequences, flags, Hangul syllables, Indic
+  conjuncts), clicks land between clusters, and Backspace removes one code point of the cluster before the caret
+  but emoji sequences (ZWJ, flags, keycaps, skin tones, tags, variation selectors) whole, as Chrome does. Word moves,
+  word deletes and double clicks use the word boundaries: white space is skipped, then one word or one run of
+  punctuation and symbols (plain ASCII sentences stop where they did; `don't`, `3.14` and `beta.gamma` are now one
+  word); dragging after a double click extends the selection by whole words, after a triple click by whole lines.
+  Text layers read their fonts with brightkiln's reader alone (line metrics, characters and advances too; the
+  crate-private `font::compat` reading them as swash did is gone): undamaged fonts draw exactly as before, the
+  reader's lenient rules for text layers load all but a few damaged files swash loaded, and a document's font the
+  reader cannot read now opens with bk_sans standing in (`TextFont::is_stand_in`; its bytes are kept and saved
+  unchanged) where the document failed to open. Stored readings of damaged fonts:
+  `tests/assets/fonts/ref/text_fonts.txt` (`BK_BLESS_FONT_TEXT=1`) replaces swash's `text_parity.txt`. The
+  `unicode_text` fuzz target covers words; `ui_events` types grapheme sequences into a text input and a text area
+  that wraps or not, and checks every selection; `unicode_bench` gains word rows. Rust only (C and Python in piece 6).
 
 ## 0.34.0 (2026-12-04)
 

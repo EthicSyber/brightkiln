@@ -4,6 +4,10 @@
 //!   [`prev_grapheme_boundary`], [`is_grapheme_boundary`]): what a reader sees as one character, by UAX #29's
 //!   extended grapheme cluster rules (with Indic conjuncts, GB9c, emoji ZWJ sequences, GB11, and flags, GB12 and
 //!   GB13). Text editing moves and deletes by these.
+//! - **Word boundaries** ([`word_segments`], [`word_segment_indices`], [`next_word_boundary`],
+//!   [`prev_word_boundary`], [`is_word_boundary`], [`is_word_like`]): words, spaces and the rest, by UAX #29's
+//!   default word boundaries (`don't`, `3.14` and `foo_bar` are one word each). Text editing moves and selects
+//!   words by these.
 //! - **Line break opportunities** ([`line_breaks`]): where text may wrap, and where it must, by UAX #14's rules
 //!   (17.0, with its pair table and the rules that look further: quotation marks, hyphens, numbers, Aksara
 //!   scripts, flags and emoji). Wrapping uses these.
@@ -60,6 +64,7 @@ mod tables;
 #[cfg(test)]
 mod tests;
 mod width;
+mod word;
 
 pub use grapheme::{
     grapheme_indices, graphemes, is_grapheme_boundary, next_grapheme_boundary, prev_grapheme_boundary, GraphemeIndices,
@@ -67,6 +72,10 @@ pub use grapheme::{
 };
 pub use line::{line_breaks, BreakKind, LineBreak, LineBreaks};
 pub use width::{char_width, cluster_width, str_width, AmbiguousWidth};
+pub use word::{
+    is_word_boundary, is_word_like, next_word_boundary, prev_word_boundary, word_segment_indices, word_segments,
+    WordSegmentIndices, WordSegments,
+};
 
 /// The version of the Unicode Character Database the tables come from: `(17, 0, 0)`.
 pub fn version() -> (u8, u8, u8) {
@@ -342,10 +351,8 @@ pub fn script(c: char) -> Script {
     Script((r[i] & 0xFF) as u8)
 }
 
-/// Word_Break (UAX #29), in the generator's order (`WB` in `scripts/gen_unicode.py`). Word boundaries come in
-/// piece 4c; until then only the tests read it.
+/// Word_Break (UAX #29), in the generator's order (`WB` in `scripts/gen_unicode.py`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) enum Wb {
     Other,
     Cr,
@@ -368,7 +375,6 @@ pub(crate) enum Wb {
     WSegSpace,
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) const WB_ALL: [Wb; 19] = [
     Wb::Other,
     Wb::Cr,
@@ -503,7 +509,6 @@ impl Props {
     }
 
     /// Word_Break.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn wb(self) -> Wb {
         WB_ALL[((self.0 >> 25) & 31) as usize % WB_ALL.len()]
     }

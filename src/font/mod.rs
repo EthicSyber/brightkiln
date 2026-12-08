@@ -79,7 +79,6 @@
 
 mod cff;
 mod cmap;
-pub(crate) mod compat;
 mod glyf;
 mod kern;
 mod read;
@@ -469,8 +468,8 @@ impl Face {
         Ok(Face(Arc::new(Inner { data, index, directory, ..inner })))
     }
 
-    /// Reads the face; `for_text` (text layers) asks only what swash's outlines asked: `maxp` may be missing, `hmtx`
-    /// cut short, the face without glyphs, and a `loca` format other than 1 is the short one.
+    /// Reads the face; `for_text` (text layers, [`Face::for_text_layers`]) asks less of damaged files: `maxp` may be
+    /// missing, `hmtx` cut short, the face without glyphs, and a `loca` format other than 1 is the short one.
     fn read(data: &Arc<[u8]>, directory: usize, for_text: bool) -> Result<Inner, FontError> {
         let b = Bytes(data);
         let cut = || FontError::damaged("the table directory is cut short");
@@ -736,10 +735,11 @@ impl Face {
         }
     }
 
-    /// Face `index` of a file for text layers: `None` when the reader cannot read it (text layers load the files
-    /// swash loaded, and draw nothing for glyphs the reader cannot read).
-    pub(crate) fn for_text_layers(data: Arc<[u8]>, index: u32) -> Option<Face> {
-        Face::open(data, index, true).ok()
+    /// Face `index` of a file for text layers, which take what they need from damaged fonts where they can:
+    /// `maxp` may be missing, `hmtx` cut short, the face without glyphs, and a `loca` format other than 1 is the
+    /// short one (text layers draw nothing for glyphs the reader cannot read).
+    pub(crate) fn for_text_layers(data: Arc<[u8]>, index: u32) -> Result<Face, FontError> {
+        Face::open(data, index, true)
     }
 
     /// A glyph's outline for text layers (glyphs bounded by `loca` or the CFF CharStrings, not `maxp`).

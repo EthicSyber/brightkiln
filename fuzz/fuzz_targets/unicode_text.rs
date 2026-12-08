@@ -2,12 +2,15 @@
 //! brightkiln's Unicode segmentation on any text (bytes read as lossy UTF-8): grapheme clusters join back into the
 //! text, boundaries rise and fall on char boundaries, `next`/`prev`/`is_grapheme_boundary` agree with the
 //! iterator, and every cluster is 0 to 2 cells wide; line breaks rise, fall on char boundaries, end at the end of
-//! the text, and are mandatory after every line separator; every character's script names itself back.
+//! the text, and are mandatory after every line separator; word segments join back into the text, and
+//! `next`/`prev`/`is_word_boundary` agree with them; every character's script names itself back.
 use brightkiln::unicode::{
     cluster_width, grapheme_indices, is_grapheme_boundary, line_breaks, next_grapheme_boundary, prev_grapheme_boundary,
     str_width, AmbiguousWidth, BreakKind,
 };
-use brightkiln::unicode::{script, Script};
+use brightkiln::unicode::{
+    is_word_boundary, is_word_like, next_word_boundary, prev_word_boundary, script, word_segment_indices, Script,
+};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
@@ -48,6 +51,24 @@ fuzz_target!(|data: &[u8]| {
         assert_eq!(next_grapheme_boundary(s, i), next);
         let prev = bounds.iter().copied().rev().find(|&b| b < i).unwrap_or(0);
         assert_eq!(prev_grapheme_boundary(s, i), prev);
+    }
+    let mut words = Vec::new();
+    let mut joined = String::new();
+    for (i, w) in word_segment_indices(s) {
+        assert!(!w.is_empty() && s.is_char_boundary(i));
+        assert!(words.last().is_none_or(|&b| b < i));
+        words.push(i);
+        joined.push_str(w);
+        let _ = is_word_like(w);
+    }
+    words.push(s.len());
+    assert_eq!(joined, s);
+    for i in 0..=s.len().min(512) {
+        assert_eq!(is_word_boundary(s, i), words.binary_search(&i).is_ok());
+        let next = words.iter().copied().find(|&b| b > i).unwrap_or(s.len());
+        assert_eq!(next_word_boundary(s, i), next);
+        let prev = words.iter().copied().rev().find(|&b| b < i).unwrap_or(0);
+        assert_eq!(prev_word_boundary(s, i), prev);
     }
     for c in s.chars().take(256) {
         let sc = script(c);

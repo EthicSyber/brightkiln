@@ -1464,3 +1464,18 @@ GitHub). None of this applies on the maintainer's Mac.
   layout, the checks and the draw: 0.74 s of drawing in release, 6 ms once off-surface glyphs are skipped. Slow
   units are worth replaying the same way as crashes.
 
+
+## Words, editing by clusters, text layers' fonts (0.35, 4c1)
+
+- A fresh sandbox's `apt-get install` fails (exit 100) until `apt-get update` has run; the libraries the default
+  features need (`libasound2-dev`, `libudev-dev`, `libx11-xcb-dev`, `libxcb1-dev`) come only after it.
+- `word.rs` passed every case of `WordBreakTest.txt` on its first run, rules written in UAX #29's order. The
+  random test's real job is `safe_start`: it checks `next_`, `prev_` and `is_word_boundary` from every offset
+  against the iterator from the start.
+- Before removing `font::compat`, a throwaway test loaded the parity test's damaged copies (`BK_FONT_ROUNDS=1500`,
+  a release build without LTO, about 3 minutes to build and under a second to run) through both readers and
+  counted refusals and readings that differ, with an env switch for the reader's strict and lenient modes: numbers
+  the maintainer chose from. Compare old and new stored records with a small Python script (the originals' hashes
+  matched `text_parity.txt`'s).
+- UI tests: double and triple clicks count only once the `Ui` has stepped since the last press, so a test's first
+  click needs `ui.step(0.0)` before it.

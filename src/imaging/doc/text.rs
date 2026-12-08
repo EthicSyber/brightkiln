@@ -7,7 +7,7 @@
 //! those pixels does. The drawing rule and the fonts are in [`TextLayer`]'s documentation.
 
 use super::{Content, Document, Layer, LayerId};
-use crate::font::{self, compat, compat::SwashFace};
+use crate::font;
 use crate::imaging::path::{rows_of, Path};
 use crate::imaging::resample::Affine;
 use crate::imaging::{Depth, ImagingError, PixelFormat, Raster, Runner};
@@ -78,10 +78,11 @@ struct Face {
     builtin: bool,
     face: u32,
     hash: u64,
-    /// The face as brightkiln's font reader reads it, for outlines (`None` when it cannot: it draws nothing).
-    reader: Option<font::Face>,
-    /// Its line metrics, characters and advances as swash read them (until piece 4).
-    sw: SwashFace,
+    /// The face as brightkiln's font reader reads it for text layers (`Face::for_text_layers`); bk_sans for a
+    /// font a document holds that the reader cannot read ([`TextFont::from_document`]).
+    reader: font::Face,
+    /// The font is drawn as bk_sans (see `reader`).
+    stand_in: bool,
     upem: f64,
     ascent: f64,
     descent: f64,
@@ -126,6 +127,26 @@ impl TextFont {
             return Err(ImagingError::limit("a font file is at most 64 MiB"));
         }
         Ok(TextFont(Arc::new(Face::load(Arc::from(data), face, false)?)))
+    }
+
+    /// The font of a document's text layer: the file's face, or, when brightkiln's reader cannot read it (a
+    /// damaged file), the file's bytes kept as they are (saved again unchanged) and drawn with bk_sans
+    /// ([`TextFont::is_stand_in`]). Files over 64 MiB are still refused.
+    pub(crate) fn from_document(data: &[u8], face: u32) -> Result<TextFont, ImagingError> {
+        match TextFont::from_bytes(data, face) {
+            Err(e) if e.kind == crate::imaging::ErrorKind::Limit => Err(e),
+            Err(_) => {
+                let reader = TextFont::builtin().0.reader.clone();
+                Ok(TextFont(Arc::new(Face::with_reader(Arc::from(data), face, false, reader, true))))
+            }
+            ok => ok,
+        }
+    }
+
+    /// Whether this font is drawn with bk_sans in its place: a document's font that brightkiln's reader cannot
+    /// read (see [`TextLayer`]'s "Fonts"). Its bytes are kept and saved as they were.
+    pub fn is_stand_in(&self) -> bool {
+        self.0.stand_in
     }
 
     /// Whether this is the built-in font.
@@ -173,42 +194,41 @@ impl fmt::Debug for TextFont {
 impl Face {
     fn load(data: Arc<[u8]>, face: u32, builtin: bool) -> Result<Face, ImagingError> {
         let bad = |why: &str| ImagingError::invalid(format!("not a usable font: {why}"));
-        // Which files load, and their metrics, characters and advances, are as swash read them until piece 4.
-        let Some(sw) = SwashFace::read(&data, face) else {
-            return Err(bad(&if face == 0 {
-                "not a TrueType or OpenType file".to_string()
-            } else {
-                format!("the file has no face {face}")
-            }));
-        };
-        let dir = compat::directory(&data, face).unwrap_or(0);
-        let table = |t: &[u8; 4]| compat::table_data(&data, dir, t);
-        let long = table(b"hhea").and_then(|h| h.get(34..36)).map_or(0, |b| u16::from_be_bytes([b[0], b[1]]));
-        if long == 0 || table(b"hmtx").is_none() {
+        let reader = font::Face::for_text_layers(data.clone(), face).map_err(|e| match e.kind() {
+            font::FontErrorKind::NoSuchFace if face > 0 => bad(&format!("the file has no face {face}")),
+            font::FontErrorKind::NotAFont => bad("not a TrueType or OpenType file"),
+            _ => bad(e.message()),
+        })?;
+        let long = reader.table(b"hhea").and_then(|h| h.get(34..36)).map_or(0, |b| u16::from_be_bytes([b[0], b[1]]));
+        if long == 0 || reader.table(b"hmtx").is_none() {
             return Err(bad("it has no horizontal metrics"));
         }
-        if table(b"glyf").is_none() && table(b"CFF ").is_none() && table(b"CFF2").is_none() {
+        if [b"glyf", b"CFF ", b"CFF2"].iter().all(|t| reader.table(t).is_none()) {
             return Err(bad("it has no outlines"));
         }
-        if !(16..=16384).contains(&sw.units_per_em) {
+        let upem = reader.units_per_em();
+        if !(16..=16384).contains(&upem) {
             return Err(bad("its size of the em is not 16 to 16384 units"));
         }
-        let hash = fnv(&data, face);
-        let reader =
-            compat::outlines_found(&data, face).then(|| font::Face::for_text_layers(data.clone(), face)).flatten();
-        Ok(Face {
+        Ok(Face::with_reader(data, face, builtin, reader, false))
+    }
+
+    /// The face of a file read by `reader` (its own, or bk_sans standing in).
+    fn with_reader(data: Arc<[u8]>, face: u32, builtin: bool, reader: font::Face, stand_in: bool) -> Face {
+        let m = reader.line_metrics();
+        Face {
             builtin,
             face,
-            hash,
+            hash: fnv(&data, face),
+            upem: f64::from(reader.units_per_em()),
+            ascent: f64::from(m.ascent),
+            descent: f64::from(m.descent),
+            gap: f64::from(m.line_gap),
             reader,
-            upem: sw.units_per_em as f64,
-            ascent: sw.ascent as f64,
-            descent: sw.descent as f64,
-            gap: sw.line_gap as f64,
-            sw,
+            stand_in,
             data,
             cache: Mutex::new(Cache::default()),
-        })
+        }
     }
 
     fn cache(&self) -> std::sync::MutexGuard<'_, Cache> {
@@ -220,8 +240,8 @@ impl Face {
         if let Some(v) = self.cache().chars.get(&ch) {
             return *v;
         }
-        let g = self.sw.glyph(&self.data, ch);
-        let v = (g, self.sw.advance(&self.data, g) as f64);
+        let g = self.reader.glyph(ch).unwrap_or(font::GlyphId(0));
+        let v = (g.0, f64::from(self.reader.advance(g)));
         let mut c = self.cache();
         if c.chars.len() >= MAX_CACHE {
             c.chars.clear();
@@ -237,8 +257,8 @@ impl Face {
         }
         let segs = self
             .reader
-            .as_ref()
-            .and_then(|r| r.outline_for_text_layers(font::GlyphId(g)).ok())
+            .outline_for_text_layers(font::GlyphId(g))
+            .ok()
             .and_then(|o| segments(o.segments()))
             .unwrap_or_default();
         let v = Arc::new(segs);
@@ -314,7 +334,10 @@ fn segments(o: &[font::Segment]) -> Option<Vec<Seg>> {
 /// [`TextFont::builtin`] is brightkiln's own font, bk_sans (printable ASCII, the arrows ← ↑ → ↓ and −; licensed as
 /// brightkiln is); [`TextFont::from_bytes`] reads a TrueType or OpenType file (one face of a collection). A font's
 /// bytes are shared by every layer and step using it. Fonts are read by brightkiln's own font reader
-/// ([`font`](crate::font)): a glyph it cannot read (in a damaged font) draws nothing.
+/// ([`font`](crate::font)), taking what text layers need from a damaged font where it can (`maxp` missing, `hmtx`
+/// cut short, glyphs bounded by `loca`): a glyph it cannot read draws nothing. A document's font that the reader
+/// cannot read at all opens with bk_sans standing in ([`TextFont::is_stand_in`]): the layer draws with bk_sans's
+/// glyphs and metrics, and the file's bytes are kept and saved unchanged.
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct TextLayer {
@@ -746,5 +769,5 @@ impl Document {
 }
 
 #[cfg(test)]
-#[path = "text_swash_parity.rs"]
-mod swash_parity;
+#[path = "text_fonts_tests.rs"]
+mod fonts_tests;

@@ -114,6 +114,29 @@ lies inside its line in f32 (lines far down can be thinner than f32 resolves; fo
 above 512 px are drawn uncached and clipped; bitmaps larger than an atlas page go through a texture of their own.
 Fixes after Mac fuzzing: `offset_at` at line box boundaries; glyphs outside the destination are not rasterized.
 
+4c's choices (agreed from c112dd5): three sub-pieces, 4c1 (UAX #29 word boundaries; `text_edit` by grapheme
+cluster and word, word deletes, drag-selecting by words after a double click and by lines after a triple; text
+layers off `font::compat`), 4c2a (the UI's `FontSet`, built once and cloned into each `Ui`, registered fonts joining
+it as families of their own with bk_sans as fallback; `DrawCmd::Layout` with a line range and one colour,
+`DrawCmd` made `#[non_exhaustive]`, `BK_UI_DRAW_LAYOUT` in C, drawn by `bk_ui_render`, its glyphs in C in piece 6;
+labels that wrap, at a fixed width or at the width the layout gives them through one bounded re-measure pass, with
+an alignment, an ellipsis or a line limit, and rich labels without links) and 4c2b (text inputs and areas on
+layouts: one `Layout` per hard line, carets with an affinity, `selection_rects`, `offset_at`, End on a wrapped row
+upstream, the composition laid out inline; text-area alignment; caret blinking and `Theme::caret_width`;
+placeholder text, kept until typing; macOS's Cmd+Left/Right by visual row and Alt+Up/Down by paragraph, if the
+editor app's shortcuts allow). Positions in the UI's API stay character offsets (converted per line, from the
+nearest known point). UI layouts use `Font`'s whole-pixel line height, or the layout's own where taller. Layouts of
+up to about 1 MB of a text area's text are cached (each line's row starts always). Labels without a width keep
+`DrawCmd::Text`, pixel for pixel. Word moves skip white space, then pass a word or a run of other segments (0.34's
+stops on plain ASCII; `don't`, `3.14`, `e.g` and `beta.gamma` are one word now). Find in text areas may follow as
+4c3 (matching rules to decide). 4c1 (done): `unicode::word_segments`, `word_segment_indices`,
+`next_word_boundary`, `prev_word_boundary`, `is_word_boundary`, `is_word_like`, every case of `WordBreakTest.txt`;
+text layers read fonts with `font::Face::for_text_layers` (the reader's lenient rules for damaged files), line
+metrics, characters and advances included. Of 10 600 damaged copies swash loaded, the reader's strict rules refused
+3 to 6% and its lenient ones 6 (agreed: lenient, and a document's font the reader cannot read at all opens with
+bk_sans standing in, its bytes kept and saved unchanged, `TextFont::is_stand_in`); copies both read differ in 3 to
+8% (the `cmap` subtable chosen, advances past a cut-short `hmtx`). The 8 test fonts read exactly as before.
+
 0.36 (consolidation) comes right after: the full documentation and library pass, platform services, and the
 tutorial's "File dialogs", ending with a review by CI tests on GitHub.
 
@@ -210,6 +233,15 @@ Carried as they were at the release; the imaging points are where the editor may
   the candidates themselves (APNG: palette lookups in `fit` and the sampled DEFLATE estimates, about a third of
   the write on the sandbox). WebP `Over` frames need the frames as given to already make the
   file say it has alpha. GIF keeps its own writer (its frames are cropped by `needs_canvases` only).
+
+## Left open from 0.35
+
+- 4c: links in text. A link is not a style (CSS puts it in `<a>`), so `Style` stays one to one with CSS. When links
+  come: a small tag on `RichText` spans that layout ignores and hit testing reports (`Layout::span_at`), shared by
+  the UI and Web Kiln. UI links (hover, the hand cursor, an event, keyboard focus inside a label, theme colours) go
+  with 0.36's library pass; `<a href>` maps onto span tags in Web Kiln I or II (0.37, 0.38).
+- 4c: the UI's text API counts characters while `Layout` counts bytes; one unit for both is for 0.36's library pass
+  (a C and Python API change).
 
 ## Left open from 0.34
 

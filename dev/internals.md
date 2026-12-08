@@ -815,8 +815,10 @@ module others will reuse.
 
 ## Text layers (`imaging/doc/text.rs`, 0.34 2d3)
 
-- `TextFont` (an `Arc<Face>`: bytes, face, FNV hash, the `font::Face` for outlines and `font::compat`'s `SwashFace`
-  for line metrics, characters and advances (0.35 1b; compat goes in piece 4), metrics in font units, and a
+- `TextFont` (an `Arc<Face>`: bytes, face, FNV hash, the `font::Face` read with `Face::for_text_layers` (lenient
+  on damaged files) for line metrics, characters, advances and outlines (0.35 4c1; 1b to 4b read the first three
+  with `font::compat` as swash did), or bk_sans's standing in for a document's font it cannot read
+  (`TextFont::from_document`, `stand_in`), metrics in font units, and a
   `Mutex<Cache>` of characters' glyphs and advances and glyphs' outlines as `Seg`s, 4096 each; a glyph the reader
   cannot read draws nothing), `TextLayer` (public settings plus a private `drawn: Option<Arc<Drawn>>`
   holding the settings it drew, the format, the raster and its corner), `TextLayout` / `TextLine`.
@@ -1717,6 +1719,13 @@ module others will reuse.
   bytes break (but CR LF) without a lookup; `cfg(test)` `FAST_STEPS` / `NO_FAST_PATH` check that path.
 - `width.rs`: the per-code-point width is computed by the script (`cell_width`); `cluster_width` adds the cluster
   rules (controls 0, ignorables only 0, at least 1, FE0E / FE0F, flags).
+- `word.rs` (4c1): elements are a code point and the Extend, Format and ZWJ after it (WB4; not after CR, LF,
+  Newline or at the start). `Walk` steps from a boundary with the element before (WB7, WB7c, WB11), the pair, the
+  element after (WB6, WB7b, WB12) and the regional indicators' parity; `joins` applies WB3 to WB999 in order (WB3c
+  and WB3d on the code points at the boundary). `safe_start` steps back to a point the rules break at whatever came
+  before and that no later rule looks back past (before Other but an Extended_Pictographic after ZWJ, before
+  WSegSpace but after one or ZWJ, around CR, LF and Newline but CR LF); a long run of letters walks back to its
+  start. No pair table: the rules are cheap and every case of `WordBreakTest.txt` passes through the one path.
 - `line.rs`: elements are a code point and its marks and ZWJs (LB9; a lone one is AL, LB10), read by `read_el`.
   `decide(&Ctx)` applies LB4 to LB31 in order; `Ctx` leaves unknown (`None`) whatever lies beyond the two elements
   (the element before `a`, the last non-space and the one before it, two elements after `b`, the RI parity, LB25's
@@ -1777,3 +1786,15 @@ module others will reuse.
   slots by `AtlasKey` (face uid, glyph, size, quarter, synthesis key), refuses bitmaps larger than a page, and
   `Canvas::blit_coverage` draws those (and decoration paths) through a one-off texture.
 
+
+## Text editing (`ui/text_edit.rs`, 0.35 4c1)
+
+- Positions stay character offsets (the public API's unit) in a `Vec<String>` of lines; grapheme and word work is
+  done on one line's `&str` in bytes and converted back by counting characters. `next_cluster` / `prev_cluster`
+  (a line break is one step), `backspace_start` (one code point, or the whole cluster when it holds a code point
+  `goes_whole` names: ZWJ, U+20E3, variation selectors, skin tones, regional indicators, tags), `col_at` snaps
+  clicks to cluster boundaries.
+- Words: `word_end` / `word_start` skip white space segments, then take one word segment or a run of other
+  segments (so ASCII sentences stop where 0.34's three character classes did); `word_right` / `word_left` cross
+  lines through them. `word_at` (double click) is the segment there, or its run of white space or of other
+  segments. `unit` keeps a double or triple click's word or line, which drag-selecting extends by whole units.

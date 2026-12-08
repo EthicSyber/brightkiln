@@ -1,6 +1,15 @@
-# 0.35 4b fix 2: off-surface glyphs not rasterized (slow fuzz units)
-lib text::layout_tests
-lib text::
-doc text::
-test golden
+# piece 0.35 4c1: word boundaries (UAX #29), text editing by grapheme cluster and word, text layers off font::compat
+lib unicode::
+lib imaging::doc::text
+lib font::
+doc unicode::
 test ui_text
+test imaging_doc_text
+test ffi_imaging_doc_text
+test imaging_doc_file
+test editor_app
+bench unicode_bench unicode_bench
+fnv graphemes_mixed|f58a57554298764a
+fnv line_breaks_mixed|0d83d837e848c786
+fnv word_segments_mixed|a78d226e35542bcf
+fnv prev_word_boundary_64k|48dce39573db0a31

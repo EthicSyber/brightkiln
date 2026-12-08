@@ -1,10 +1,11 @@
-//! Speed of `brightkiln::unicode` (grapheme clusters, cell widths, line breaks) on about 1 MB of mixed text (Latin with accents, Greek, Cyrillic, CJK, Hangul,
+//! Speed of `brightkiln::unicode` (grapheme clusters, cell widths, line breaks, word segments) on about 1 MB of mixed text (Latin with accents, Greek, Cyrillic, CJK, Hangul,
 //! Devanagari conjuncts, Arabic, emoji with skin tones, ZWJ sequences and flags, CR LF line ends):
 //! `cargo test --release --no-default-features --test unicode_bench -- --ignored --nocapture`.
 //! Each row gives the best of 5 runs (ms and MB/s) and an FNV-1a of what it computed (each boundary's offset, or
 //! each width), which must stay the same while the tables and the rules do.
 use brightkiln::unicode::{
-    cluster_width, grapheme_indices, line_breaks, prev_grapheme_boundary, str_width, AmbiguousWidth, BreakKind,
+    cluster_width, grapheme_indices, is_word_like, line_breaks, prev_grapheme_boundary, prev_word_boundary, str_width,
+    word_segment_indices, AmbiguousWidth, BreakKind,
 };
 use std::time::Instant;
 
@@ -83,6 +84,13 @@ fn unicode_bench() {
         }
         h.0
     });
+    row("word_segments_mixed", n, || {
+        let mut h = Fnv(0xcbf2_9ce4_8422_2325);
+        for (i, w) in word_segment_indices(&text) {
+            h.add(((i as u64) << 1) | u64::from(is_word_like(w)));
+        }
+        h.0
+    });
     // Walking backwards, as a cursor moving left does (the first 64 KB: each step restarts from a safe point).
     let part = &text[..text.floor_char_boundary(64 << 10)];
     row("prev_boundary_64k", part.len(), || {
@@ -90,6 +98,15 @@ fn unicode_bench() {
         let mut i = part.len();
         while i > 0 {
             i = prev_grapheme_boundary(part, i);
+            h.add(i as u64);
+        }
+        h.0
+    });
+    row("prev_word_boundary_64k", part.len(), || {
+        let mut h = Fnv(0xcbf2_9ce4_8422_2325);
+        let mut i = part.len();
+        while i > 0 {
+            i = prev_word_boundary(part, i);
             h.add(i as u64);
         }
         h.0

@@ -166,18 +166,166 @@ fn words_delete_and_select() {
     let t = area(&mut ui, "alpha  beta.gamma\ndelta", 300.0, 100.0);
     ui.set_text_selection(t, 0, 0).unwrap();
     let mut stops = Vec::new();
-    for _ in 0..6 {
+    for _ in 0..4 {
         key(&mut ui, BK_K_RIGHT, CTRL);
         stops.push(ui.caret(t).unwrap());
     }
-    assert_eq!(stops, [5, 11, 12, 17, 23, 23]);
+    // UAX #29: "beta.gamma" is one word (a full stop between letters joins them, as in "e.g").
+    assert_eq!(stops, [5, 17, 23, 23]);
     key(&mut ui, BK_K_BACKSPACE, Mods::ALT);
     assert_eq!(ui.text(t), Some("alpha  beta.gamma\n"));
     key(&mut ui, BK_K_BACKSPACE, CTRL);
-    assert_eq!(ui.text(t), Some("alpha  beta."), "the line break and the word before it");
+    assert_eq!(ui.text(t), Some("alpha  "), "the line break and the word before it");
     ui.set_text_selection(t, 0, 0).unwrap();
     key(&mut ui, BK_K_DELETE, CTRL);
-    assert_eq!(ui.text(t), Some("  beta."));
+    assert_eq!(ui.text(t), Some("  "));
+}
+
+#[test]
+fn word_moves_on_a_plain_sentence() {
+    // The stops of 0.34's word moves (spaces, word characters, runs of other characters) on plain ASCII.
+    let mut ui = Ui::new(400, 300);
+    let t = area(&mut ui, "The quick, brown fox... jumps!", 380.0, 100.0);
+    ui.set_text_selection(t, 0, 0).unwrap();
+    let mut stops = Vec::new();
+    for _ in 0..9 {
+        key(&mut ui, BK_K_RIGHT, CTRL);
+        stops.push(ui.caret(t).unwrap());
+    }
+    assert_eq!(stops, [3, 9, 10, 16, 20, 23, 29, 30, 30]);
+    stops.clear();
+    for _ in 0..9 {
+        key(&mut ui, BK_K_LEFT, Mods::ALT);
+        stops.push(ui.caret(t).unwrap());
+    }
+    assert_eq!(stops, [29, 24, 20, 17, 11, 9, 4, 0, 0]);
+}
+
+#[test]
+fn words_by_uax29() {
+    let mut ui = Ui::new(400, 300);
+    let t = area(&mut ui, "Don't pay $3.14 for foo_bar 日本 👍🏽!", 380.0, 100.0);
+    ui.set_text_selection(t, 0, 0).unwrap();
+    let mut stops = Vec::new();
+    for _ in 0..9 {
+        key(&mut ui, BK_K_RIGHT, CTRL);
+        stops.push(ui.caret(t).unwrap());
+    }
+    // Ideographs are a word each (no dictionary); an emoji and the punctuation after it are one run.
+    assert_eq!(stops, [5, 9, 11, 15, 19, 27, 29, 30, 34]);
+}
+
+/// A focused text input holding `text`.
+fn input(ui: &mut Ui, text: &str) -> WidgetId {
+    let t = ui.add_text_input(ui.root(), text).unwrap();
+    ui.set_size(t, Size::Fixed(380.0), Size::Fixed(30.0)).unwrap();
+    ui.focus(t).unwrap();
+    ui.layout();
+    t
+}
+
+#[test]
+fn moves_and_deletes_go_by_grapheme_cluster() {
+    let mut ui = Ui::new(400, 100);
+    // a, e and a combining acute, a family (three people joined by ZWJ), a flag, x: in characters 0, 1..3, 3..8,
+    // 8..10, 10.
+    let text = "ae\u{301}👨\u{200D}👩\u{200D}👧🇫🇷x";
+    let t = input(&mut ui, text);
+    ui.set_text_selection(t, 0, 0).unwrap();
+    let mut stops = Vec::new();
+    for _ in 0..6 {
+        key(&mut ui, BK_K_RIGHT, Mods::NONE);
+        stops.push(ui.caret(t).unwrap());
+    }
+    assert_eq!(stops, [1, 3, 8, 10, 11, 11]);
+    stops.clear();
+    for _ in 0..6 {
+        key(&mut ui, BK_K_LEFT, SHIFT);
+        stops.push(ui.caret(t).unwrap());
+    }
+    assert_eq!(stops, [10, 8, 3, 1, 0, 0]);
+    assert_eq!(ui.text_selection(t), Some((11, 0)), "Shift extends by clusters too");
+    // Delete takes the whole cluster after the caret.
+    ui.set_text_selection(t, 1, 1).unwrap();
+    key(&mut ui, BK_K_DELETE, Mods::NONE);
+    assert_eq!(ui.text(t), Some("a👨\u{200D}👩\u{200D}👧🇫🇷x"));
+    // Backspace: one code point, but emoji sequences whole.
+    ui.set_text_selection(t, 0, 0).unwrap();
+    key(&mut ui, BK_K_Z, CTRL);
+    key(&mut ui, BK_K_END, Mods::NONE);
+    let mut after = Vec::new();
+    for _ in 0..5 {
+        key(&mut ui, BK_K_BACKSPACE, Mods::NONE);
+        after.push(ui.text(t).unwrap().to_string());
+    }
+    assert_eq!(
+        after,
+        ["ae\u{301}👨\u{200D}👩\u{200D}👧🇫🇷", "ae\u{301}👨\u{200D}👩\u{200D}👧", "ae\u{301}", "ae", "a",]
+    );
+}
+
+#[test]
+fn backspace_takes_one_code_point_but_emoji_sequences_whole() {
+    let mut ui = Ui::new(400, 100);
+    let cases = [
+        ("\u{1100}\u{1161}\u{11A8}", "\u{1100}\u{1161}"), // Hangul jamo: the last jamo
+        ("क्षि", "क्ष"),                                    // Devanagari: the vowel sign
+        ("1\u{FE0F}\u{20E3}", ""),                        // a keycap
+        ("👍🏽", ""),                                       // a skin tone
+        ("❤\u{FE0F}", ""),                                // a variation selector
+        ("🏴\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}", ""), // a tag sequence
+        ("o\u{308}\u{301}", "o\u{308}"),                  // marks one at a time
+    ];
+    for (text, want) in cases {
+        let t = input(&mut ui, text);
+        key(&mut ui, BK_K_BACKSPACE, Mods::NONE);
+        assert_eq!(ui.text(t), Some(want), "{text:?}");
+        ui.remove(t).unwrap();
+    }
+}
+
+#[test]
+fn clicks_land_on_cluster_boundaries() {
+    let mut ui = Ui::new(400, 100);
+    let text = "a👨\u{200D}👩\u{200D}👧b";
+    let t = input(&mut ui, text);
+    let r = ui.rect(t).unwrap();
+    for i in 0..80 {
+        click(&mut ui, r.x + i, r.y + r.h / 2);
+        ui.step(1.0).unwrap();
+        let c = ui.caret(t).unwrap();
+        assert!([0, 1, 6, 7].contains(&c), "x {i}: caret {c} inside the family");
+    }
+}
+
+#[test]
+fn double_click_drags_by_words_and_triple_by_lines() {
+    let mut ui = Ui::new(400, 300);
+    let t = area(&mut ui, "one two three\nfour five", 380.0, 200.0);
+    let r = ui.rect(t).unwrap();
+    let y = r.y + 5;
+    let at = (r.x + width("one tw"), y);
+    ui.step(0.0).unwrap();
+    click(&mut ui, at.0, at.1);
+    ui.step(0.1).unwrap();
+    ui.pointer_button(1, true, at.0, at.1);
+    assert_eq!(ui.selected_text(t).as_deref(), Some("two"));
+    ui.pointer_moved(r.x + width("one two th"), y);
+    assert_eq!(ui.text_selection(t), Some((4, 13)), "the word under the pointer joins");
+    ui.pointer_moved(r.x + width("o"), y);
+    assert_eq!(ui.text_selection(t), Some((7, 0)), "going left, the first word's end is the anchor");
+    ui.pointer_button(1, false, r.x + width("o"), y);
+    // A triple click, then a drag to the next line: whole lines.
+    ui.step(1.0).unwrap();
+    click(&mut ui, at.0, at.1);
+    ui.step(0.1).unwrap();
+    click(&mut ui, at.0, at.1);
+    ui.step(0.1).unwrap();
+    ui.pointer_button(1, true, at.0, at.1);
+    assert_eq!(ui.selected_text(t).as_deref(), Some("one two three\n"));
+    ui.pointer_moved(r.x + width("fo"), y + LH);
+    assert_eq!(ui.selected_text(t).as_deref(), Some("one two three\nfour five"));
+    ui.pointer_button(1, false, r.x + width("fo"), y + LH);
 }
 
 #[test]
@@ -456,7 +604,8 @@ fn golden_image() {
 
 const KEYS: [i32; 10] =
     [BK_K_LEFT, BK_K_RIGHT, BK_K_UP, BK_K_DOWN, BK_K_HOME, BK_K_END, BK_K_BACKSPACE, BK_K_DELETE, BK_K_RETURN, BK_K_X];
-const TOKENS: [&str; 8] = ["a", "b ", "é", "\n", "日本", "  ", "word", "\r\nz"];
+const TOKENS: [&str; 12] =
+    ["a", "b ", "é", "\n", "日本", "  ", "word", "\r\nz", "e\u{301}", "👨\u{200D}👩", "🇫🇷", "don't 3.14"];
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
@@ -511,6 +660,11 @@ proptest! {
             let len = text.chars().count();
             let (a, c) = ui.text_selection(t).unwrap();
             prop_assert!(a <= len && c <= len);
+            if op == 1 && matches!(KEYS[n % KEYS.len()], BK_K_LEFT | BK_K_RIGHT) {
+                // Moves land on cluster boundaries.
+                let b = text.char_indices().nth(c).map_or(text.len(), |(b, _)| b);
+                prop_assert!(brightkiln::unicode::is_grapheme_boundary(&text, b), "{text:?} at {c}");
+            }
             prop_assert_eq!(ui.text_len(t), Some(len));
             prop_assert_eq!(ui.text_line_count(t), Some(text.matches('\n').count() + 1));
             prop_assert!(!text.chars().any(|ch| ch.is_control() && !(multi && ch == '\n')));

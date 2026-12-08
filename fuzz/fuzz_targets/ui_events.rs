@@ -11,7 +11,9 @@
 //! live widget inside the top dialog (when one is open), the grid's cursor is one of its items, its copies fit its
 //! box and are owned by it, and they pass the budget only by copies that show; the UI is drawn every few steps.
 //! 0.34 adds type-ahead text and steps of the clock (rubber bands scroll on them), movable items (a moved
-//! item's new index is within the grid) and the grid's display map.
+//! item's new index is within the grid) and the grid's display map. 0.35 adds text by grapheme clusters and words:
+//! typed emoji sequences, combining marks and flags, Backspace and Delete, a text area that wraps or not, and
+//! after every step each text widget's selection lies within its text.
 use brightkiln::actions::Mods;
 use brightkiln::keys::*;
 use brightkiln::ui::{
@@ -21,7 +23,9 @@ use brightkiln::ui::{
 use brightkiln::Surface;
 use libfuzzer_sys::fuzz_target;
 
-const KEYS: [i32; 22] = [
+const KEYS: [i32; 24] = [
+    BK_K_BACKSPACE,
+    BK_K_DELETE,
     BK_K_PAGEUP,
     BK_K_PAGEDOWN,
     BK_K_F10,
@@ -89,6 +93,8 @@ fn build() -> (Ui, Vec<WidgetId>, Vec<CommandId>, WidgetId, WidgetId) {
     ui.set_size(col, Size::Fill(1.0), Size::Fill(1.0)).unwrap();
     let bar = ui.add_menu_bar(col).unwrap();
     let input = ui.add_text_input(col, "").unwrap();
+    let area = ui.add_text_area(col, "don't 3.14\ne\u{301}👍🏽🇫🇷").unwrap();
+    ui.set_size(area, Size::Fixed(90.0), Size::Fixed(40.0)).unwrap();
     let img = ui.register_image(&Surface::new(4, 4)).unwrap();
     let port = ui.add_viewport(col, img).unwrap();
     ui.set_size(port, Size::Fill(1.0), Size::Fill(1.0)).unwrap();
@@ -100,7 +106,7 @@ fn build() -> (Ui, Vec<WidgetId>, Vec<CommandId>, WidgetId, WidgetId) {
         ui.bind_shortcut(cmds[c], Chord::parse(k).unwrap(), Scope::Global).unwrap();
     }
     ui.bind_shortcut(cmds[2], Chord::parse("a").unwrap(), Scope::Widget(port)).unwrap();
-    let mut ws = vec![col, bar, input, port];
+    let mut ws = vec![col, bar, input, port, area];
     let mut menu = |ui: &mut Ui, parent, title: &str, items: &[(&str, Option<usize>)]| {
         let m = ui.add_menu(parent, title).unwrap();
         ws.push(m);
@@ -146,7 +152,13 @@ fn build() -> (Ui, Vec<WidgetId>, Vec<CommandId>, WidgetId, WidgetId) {
     (ui, ws, cmds, dialog, grid)
 }
 
-fn check(ui: &mut Ui, grid: WidgetId, given: &[u64]) {
+fn check(ui: &mut Ui, grid: WidgetId, given: &[u64], ws: &[WidgetId]) {
+    for &w in ws {
+        if let (Some((a, c)), Some(len)) = (ui.text_selection(w), ui.text_len(w)) {
+            assert!(a <= len && c <= len, "selection {a}, {c} of {len}");
+            assert_eq!(ui.text(w).map(|t| t.chars().count()), Some(len));
+        }
+    }
     let (vw, vh) = ui.viewport();
     let open = ui.open_menus();
     for &m in &open {
@@ -225,7 +237,21 @@ fuzz_target!(|data: &[u8]| {
                 ui.pointer_wheel(0.0, b(1) as f32 - 128.0, x, y);
             }
             10 => {
-                ui.type_text(["x", "a", "A", " ", "é", "xa"][b(1) as usize % 6]);
+                let tokens = [
+                    "x",
+                    "a",
+                    "A",
+                    " ",
+                    "é",
+                    "xa",
+                    "e\u{301}",
+                    "👨\u{200D}👩",
+                    "🇫🇷",
+                    "1\u{FE0F}\u{20E3}",
+                    "\u{1100}\u{1161}",
+                    "क्षि",
+                ];
+                ui.type_text(tokens[b(1) as usize % tokens.len()]);
                 if b(2) & 1 == 0 {
                     let _ = ui.step(f32::from(b(3)) / 100.0);
                 }
@@ -306,6 +332,9 @@ fuzz_target!(|data: &[u8]| {
                     let _ = ui.set_color_picker_depth(w, if b(3) & 1 == 0 { 8 } else { 16 });
                 }
             },
+            _ if b(3) & 1 == 1 => {
+                let _ = ui.set_wrap(ws[4], b(1) & 1 == 0);
+            }
             _ => {
                 ui.set_platform(if b(1) & 1 == 0 { Platform::Mac } else { Platform::Other });
                 if b(2) & 1 == 0 {
@@ -314,7 +343,7 @@ fuzz_target!(|data: &[u8]| {
             }
         }
         ui.layout();
-        check(&mut ui, grid, &given);
+        check(&mut ui, grid, &given, &ws);
         let items = ui.view_row_count(grid).unwrap_or(0);
         while let Some(e) = ui.poll() {
             if let UiEventKind::RowMoved { index, .. } = e.kind {

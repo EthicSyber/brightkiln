@@ -14,6 +14,7 @@ use super::{contains, Content, DrawCmd, FontId, Ui, UiError, UiEvent, UiEventKin
 use crate::actions::Mods;
 use crate::surface::{Color, Rect};
 use crate::text::Font;
+use crate::unicode;
 
 /// Where copied and cut text goes and pasted text comes from ([`Ui::set_clipboard`]). The default keeps a string
 /// inside the `Ui`; an app connects the system clipboard by giving its own.
@@ -147,6 +148,9 @@ pub(super) struct TextEditor {
     caret_rect: Option<Rect>,
     /// Tab queues `Complete` instead of moving the focus (text inputs; 0.34).
     pub completes: bool,
+    /// After a double or triple click: the word or line it selected, which drag-selecting extends by words or
+    /// lines (`true`: lines).
+    unit: Option<(bool, usize, usize)>,
 }
 
 /// Byte offset of character `col` in `line` (its length past the end).
@@ -154,19 +158,81 @@ fn byte_at(line: &str, col: usize) -> usize {
     line.char_indices().nth(col).map_or(line.len(), |(b, _)| b)
 }
 
-/// Word-movement classes: spaces, word characters, other.
-fn class(c: char) -> u8 {
-    if c.is_whitespace() {
-        0
-    } else if c.is_alphanumeric() || c == '_' {
-        1
+/// What a word segment is, for word moves and double clicks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SegKind {
+    White,
+    Word,
+    Other,
+}
+
+fn seg_kind(seg: &str) -> SegKind {
+    if seg.chars().all(char::is_whitespace) {
+        SegKind::White
+    } else if unicode::is_word_like(seg) {
+        SegKind::Word
     } else {
-        2
+        SegKind::Other
     }
 }
 
+/// Code points that make Backspace remove their whole cluster: ZWJ, the keycap mark, variation selectors, skin
+/// tones, regional indicators and tags.
+fn goes_whole(c: char) -> bool {
+    matches!(c, '\u{200D}' | '\u{20E3}' | '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}'
+        | '\u{1F3FB}'..='\u{1F3FF}' | '\u{1F1E6}'..='\u{1F1FF}' | '\u{E0020}'..='\u{E007F}')
+}
+
+/// Where a word move right from byte `b` of `line` ends: white space skipped, then a word, or a run of other
+/// segments; `None` when only white space is left.
+fn word_end(line: &str, mut b: usize) -> Option<usize> {
+    while b < line.len() {
+        let e = unicode::next_word_boundary(line, b);
+        match seg_kind(&line[b..e]) {
+            SegKind::White => b = e,
+            SegKind::Word => return Some(e),
+            SegKind::Other => {
+                let mut q = e;
+                while q < line.len() {
+                    let n = unicode::next_word_boundary(line, q);
+                    if seg_kind(&line[q..n]) != SegKind::Other {
+                        break;
+                    }
+                    q = n;
+                }
+                return Some(q);
+            }
+        }
+    }
+    None
+}
+
+/// Where a word move left from byte `b` of `line` ends ([`word_end`] going left).
+fn word_start(line: &str, mut b: usize) -> Option<usize> {
+    while b > 0 {
+        let p = unicode::prev_word_boundary(line, b);
+        match seg_kind(&line[p..b]) {
+            SegKind::White => b = p,
+            SegKind::Word => return Some(p),
+            SegKind::Other => {
+                let mut q = p;
+                while q > 0 {
+                    let n = unicode::prev_word_boundary(line, q);
+                    if seg_kind(&line[n..q]) != SegKind::Other {
+                        break;
+                    }
+                    q = n;
+                }
+                return Some(q);
+            }
+        }
+    }
+    None
+}
+
 /// Where a line breaks into rows no wider than `width`: the character offsets the later rows start at. Rows break
-/// after the last space that fits (spaces hang at a row's end), or inside a word too long for a row.
+/// after the last space that fits (spaces hang at a row's end), or inside a word too long for a row (between its
+/// grapheme clusters).
 fn wrap_points(font: &mut Font, line: &str, px: f32, width: i32) -> Vec<usize> {
     let mut points = Vec::new();
     if width <= 0 || font.measure(line, px).0 <= width {
@@ -190,6 +256,12 @@ fn wrap_points(font: &mut Font, line: &str, px: f32, width: i32) -> Vec<usize> {
             }
         }
         let mut end = lo;
+        // Rows break between grapheme clusters (a cluster wider than the row gets a row of its own).
+        if !unicode::is_grapheme_boundary(line, idx[end]) {
+            let down = unicode::prev_grapheme_boundary(line, idx[end]);
+            let to = if down > idx[start] { down } else { unicode::next_grapheme_boundary(line, idx[end]) };
+            end = idx.partition_point(|&b| b < to);
+        }
         if let Some(sp) = (start + 2..=end).rev().find(|&i| chars[i - 1].is_whitespace()) {
             end = sp;
         }
@@ -233,6 +305,7 @@ impl TextEditor {
             geo: Geo { font: 0, px: 0.0, lh: 1, wrap_w: 0, view: Rect { x: 0, y: 0, w: 0, h: 0 } },
             caret_rect: None,
             completes: false,
+            unit: None,
         };
         e.set(text);
         e
@@ -416,71 +489,113 @@ impl TextEditor {
         true
     }
 
-    fn char_before(&self, pos: usize) -> Option<char> {
-        if pos == 0 || pos > self.total {
-            return None;
-        }
-        let (l, c) = self.lc(pos);
-        let line = &self.lines[l];
-        if c == 0 {
-            Some('\n')
-        } else {
-            line[..byte_at(line, c)].chars().next_back()
-        }
-    }
-
-    fn char_after(&self, pos: usize) -> Option<char> {
+    /// The position after the grapheme cluster at `pos` (a line break counts as one).
+    fn next_cluster(&self, pos: usize) -> usize {
         if pos >= self.total {
-            return None;
+            return self.total;
         }
         let (l, c) = self.lc(pos);
         let line = &self.lines[l];
-        line[byte_at(line, c)..].chars().next().or(Some('\n'))
+        let b = byte_at(line, c);
+        if b >= line.len() {
+            return pos + 1;
+        }
+        pos + line[b..unicode::next_grapheme_boundary(line, b)].chars().count()
     }
 
-    /// The end of the next word (spaces before it skipped).
-    fn word_right(&self, mut p: usize) -> usize {
-        while self.char_after(p).is_some_and(char::is_whitespace) {
-            p += 1;
+    /// The position before the grapheme cluster that ends at `pos` (a line break counts as one).
+    fn prev_cluster(&self, pos: usize) -> usize {
+        let (l, c) = self.lc(pos.min(self.total));
+        if c == 0 {
+            return pos.min(self.total).saturating_sub(1);
         }
-        if let Some(k) = self.char_after(p).map(class) {
-            while self.char_after(p).is_some_and(|c| class(c) == k) {
-                p += 1;
+        let line = &self.lines[l];
+        let b = byte_at(line, c);
+        self.starts[l] + c - line[unicode::prev_grapheme_boundary(line, b)..b].chars().count()
+    }
+
+    /// Where the text Backspace removes before `pos` starts: one code point of the cluster before it, but the whole
+    /// cluster for emoji sequences (ZWJ sequences, flags, keycaps, skin tones, tags, variation selectors), as
+    /// Chrome does; a line break.
+    fn backspace_start(&self, pos: usize) -> usize {
+        let (l, c) = self.lc(pos.min(self.total));
+        if c == 0 {
+            return pos.min(self.total).saturating_sub(1);
+        }
+        let line = &self.lines[l];
+        let b = byte_at(line, c);
+        let cluster = &line[unicode::prev_grapheme_boundary(line, b)..b];
+        if cluster.chars().any(goes_whole) {
+            self.starts[l] + c - cluster.chars().count()
+        } else {
+            self.starts[l] + c - 1
+        }
+    }
+
+    /// The end of the next word: white space skipped (across lines), then a word, or a run of other segments
+    /// (punctuation, symbols).
+    fn word_right(&self, p: usize) -> usize {
+        let (mut l, c) = self.lc(p.min(self.total));
+        let mut b = byte_at(&self.lines[l], c);
+        loop {
+            let line = &self.lines[l];
+            if let Some(e) = word_end(line, b) {
+                return self.starts[l] + line[..e].chars().count();
             }
-        }
-        p
-    }
-
-    /// The start of the previous word (spaces after it skipped).
-    fn word_left(&self, mut p: usize) -> usize {
-        while self.char_before(p).is_some_and(char::is_whitespace) {
-            p -= 1;
-        }
-        if let Some(k) = self.char_before(p).map(class) {
-            while self.char_before(p).is_some_and(|c| class(c) == k) {
-                p -= 1;
+            if l + 1 == self.lines.len() {
+                return self.total;
             }
+            (l, b) = (l + 1, 0);
         }
-        p
     }
 
-    /// The run of like characters (word, spaces or other) at a position, within its line.
+    /// The start of the previous word: [`Self::word_right`] going left.
+    fn word_left(&self, p: usize) -> usize {
+        let (mut l, c) = self.lc(p.min(self.total));
+        let mut b = byte_at(&self.lines[l], c);
+        loop {
+            let line = &self.lines[l];
+            if let Some(s) = word_start(line, b) {
+                return self.starts[l] + line[..s].chars().count();
+            }
+            if l == 0 {
+                return 0;
+            }
+            l -= 1;
+            b = self.lines[l].len();
+        }
+    }
+
+    /// The word at a position (within its line): the word segment there, or the run of white space or of other
+    /// segments it is in. At the end of a line, the one before it.
     fn word_at(&self, pos: usize) -> (usize, usize) {
-        let (l, c) = self.lc(pos);
-        let chars: Vec<char> = self.lines[l].chars().collect();
-        if chars.is_empty() {
+        let (l, c) = self.lc(pos.min(self.total));
+        let line = &self.lines[l];
+        if line.is_empty() {
             return (pos, pos);
         }
-        let i = c.min(chars.len() - 1);
-        let k = class(chars[i]);
-        let (mut a, mut b) = (i, i + 1);
-        while a > 0 && class(chars[a - 1]) == k {
-            a -= 1;
+        let b = byte_at(line, c).min(unicode::prev_grapheme_boundary(line, line.len()));
+        let mut a = if unicode::is_word_boundary(line, b) { b } else { unicode::prev_word_boundary(line, b) };
+        let mut e = unicode::next_word_boundary(line, a);
+        let kind = seg_kind(&line[a..e]);
+        if kind != SegKind::Word {
+            while a > 0 {
+                let p = unicode::prev_word_boundary(line, a);
+                if seg_kind(&line[p..a]) != kind {
+                    break;
+                }
+                a = p;
+            }
+            while e < line.len() {
+                let n = unicode::next_word_boundary(line, e);
+                if seg_kind(&line[e..n]) != kind {
+                    break;
+                }
+                e = n;
+            }
         }
-        while b < chars.len() && class(chars[b]) == k {
-            b += 1;
-        }
-        (self.starts[l] + a, self.starts[l] + b)
+        let start = self.starts[l];
+        (start + line[..a].chars().count(), start + line[..e].chars().count())
     }
 
     /// The line at a position, with its line break.
@@ -552,11 +667,14 @@ impl TextEditor {
         (self.first_row(l) + k, l, k)
     }
 
-    /// The columns of a row a caret may stop at: before the spaces a wrapped row ends with, otherwise its end.
+    /// The column a caret may stop at at the end of a row: a wrapped row's last cluster start (before the space it
+    /// ends with, or before its last cluster when a word too long was cut), otherwise its end.
     fn row_end(&self, l: usize, k: usize) -> usize {
         let (rs, re) = self.row_cols(l, k);
         if k + 1 < self.rows_in(l) && re > rs {
-            re - 1
+            let line = &self.lines[l];
+            let b = byte_at(line, re);
+            (re - line[unicode::prev_grapheme_boundary(line, b)..b].chars().count()).max(rs)
         } else {
             re
         }
@@ -604,13 +722,18 @@ impl TextEditor {
         font.measure(&line[byte_at(line, rs)..byte_at(line, col)], px).0
     }
 
-    /// The column of a row nearest to `x` (physical pixels from the row's start).
+    /// The column of a row nearest to `x` (physical pixels from the row's start), at a grapheme cluster boundary
+    /// (or the row's own ends).
     fn col_at(&self, font: &mut Font, px: f32, l: usize, (rs, re): (usize, usize), x: i32) -> usize {
         let line = &self.lines[l];
-        let b0 = byte_at(line, rs);
-        let bounds: Vec<usize> =
-            line[b0..].char_indices().map(|(i, _)| b0 + i).take(re - rs).chain([byte_at(line, re)]).collect();
-        let mut width = |i: usize| font.measure(&line[b0..bounds[i]], px).0;
+        let (b0, b1) = (byte_at(line, rs), byte_at(line, re));
+        // (byte, column) of each cluster boundary of the row.
+        let mut bounds = vec![(b0, rs)];
+        for g in unicode::graphemes(&line[b0..b1]) {
+            let (b, c) = bounds[bounds.len() - 1];
+            bounds.push((b + g.len(), c + g.chars().count()));
+        }
+        let mut width = |i: usize| font.measure(&line[b0..bounds[i].0], px).0;
         let (mut lo, mut hi) = (0, bounds.len() - 1);
         while lo < hi {
             let mid = (lo + hi) / 2;
@@ -623,7 +746,7 @@ impl TextEditor {
         if lo > 0 && x - width(lo - 1) <= width(lo) - x {
             lo -= 1;
         }
-        rs + lo
+        bounds[lo].1
     }
 
     /// The widest line measured so far after measuring the rows `first..last` and the caret's line.
@@ -1097,9 +1220,9 @@ impl Ui {
                         a
                     }
                 } else if right {
-                    e.caret + 1
+                    e.next_cluster(e.caret)
                 } else {
-                    e.caret.saturating_sub(1)
+                    e.prev_cluster(e.caret)
                 };
                 e.move_to(pos, shift);
                 false
@@ -1140,8 +1263,8 @@ impl Ui {
                         (false, _, true) => (e.starts[l], c),
                         (true, true, _) => (c, e.word_right(c)),
                         (false, true, _) => (e.word_left(c), c),
-                        (true, false, _) => (c, (c + 1).min(e.total)),
-                        (false, false, _) => (c.saturating_sub(1), c),
+                        (true, false, _) => (c, e.next_cluster(c)),
+                        (false, false, _) => (e.backspace_start(c), c),
                     }
                 };
                 e.edit(x, y, "", EditKind::Deleting, now)
@@ -1191,10 +1314,15 @@ impl Ui {
         };
         self.text_click = stepped.then_some((id, now, count, (x, y)));
         let e = self.editor_mut(id).expect("a text widget");
+        e.unit = None;
         match count {
             1 => e.move_to(pos, shift),
-            2 => e.select(e.word_at(pos)),
-            _ => e.select(e.line_at(pos)),
+            _ => {
+                let lines = count == 3;
+                let (a, b) = if lines { e.line_at(pos) } else { e.word_at(pos) };
+                e.select((a, b));
+                e.unit = Some((lines, a, b));
+            }
         }
         // No capture: a press that comes without a release (a lost window event) still goes where it lands.
         self.drag = Some(Drag::Text { widget: id });
@@ -1208,7 +1336,15 @@ impl Ui {
         }
         let pos = self.text_pos_at(id, x, y);
         let e = self.editor_mut(id).expect("a text widget");
-        if pos != e.caret {
+        if let Some((lines, a0, b0)) = e.unit.filter(|u| u.2 <= e.total) {
+            // By whole words or lines: the first one stays selected, the one under the pointer joins it.
+            let (a, b) = if lines { e.line_at(pos) } else { e.word_at(pos) };
+            let sel = if a < a0 { (b0, a) } else { (a0, b.max(b0)) };
+            if sel != (e.anchor, e.caret) {
+                e.select(sel);
+                self.edited(id, false, false);
+            }
+        } else if pos != e.caret {
             e.move_to(pos, true);
             self.edited(id, false, false);
         }

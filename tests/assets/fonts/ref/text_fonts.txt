@@ -1,0 +1,51 @@
+# What text layers' fonts read, on 8 fonts (font k as listed in src/imaging/doc/text_fonts_tests.rs)
+# and damaged copies (150 each, DejaVu Sans 30): per font, whether the original loads and which of each
+# 25 damaged copies load (a bit per copy), with an FNV-1a 64 of what the reader read from them. Written
+# with BK_BLESS_FONT_TEXT=1 in a release build (0.35, piece 4c1); the originals' records are those
+# swash's reading gave in piece 2a's text_parity.txt.
+font 0 original 1 42a96312a80f807d
+font 0 rounds 0-24 17f5f7f bd6bd8268358e4a7
+font 0 rounds 25-49 1bfbeef cdce2e412644e5e6
+font 0 rounds 50-74 0dfdfdf b2c357ff12f60e9a
+font 0 rounds 75-99 1e7efbf c814eded951289c7
+font 0 rounds 100-124 1f777b7 6b824df916381bbf
+font 0 rounds 125-149 1fffffa 157c0737d811b5f1
+font 1 original 1 2b62ebdb92950498
+font 1 rounds 0-24 1ff7f7b 06ea281cbccf1f0d
+font 2 original 1 34b63f236cd62e6c
+font 2 rounds 0-24 13f7f7f 1239acd5eccecfba
+font 3 original 1 ab9c9620e0c062f6
+font 3 rounds 0-24 17f757f 8920444c63010896
+font 3 rounds 25-49 11faf2f 9c5327c5de74b5f1
+font 3 rounds 50-74 19fdfdf 0de33f8ae04e79cd
+font 3 rounds 75-99 1edcfef 96d6b205f4639c0f
+font 3 rounds 100-124 1f7f7f7 5b59d8fdc31e095e
+font 3 rounds 125-149 1d8fbfb 573cdb2a283625d1
+font 4 original 1 cfa01778b0c820ec
+font 4 rounds 0-24 07d7fdf 2d4e42308bf9fb4b
+font 4 rounds 25-49 0ffbf97 27e57fc53fb7a3ca
+font 4 rounds 50-74 19fffdb afaf6ff9ea265ed1
+font 4 rounds 75-99 16befcb 38b9c9e471be5cfe
+font 4 rounds 100-124 1fefff7 c79cee225128e69a
+font 4 rounds 125-149 0bffbeb 323c926b88099ec2
+font 5 original 1 cfa01778b0c820ec
+font 5 rounds 0-24 14f7b7f b4bee6193dbdb6ca
+font 5 rounds 25-49 1bf9fbf 21f6c75903e3a950
+font 5 rounds 50-74 1dfdfd7 ed58f2893580610a
+font 5 rounds 75-99 1ffe7cf 51f92d54da7d237b
+font 5 rounds 100-124 1fff5fd 115338356a31cd3a
+font 5 rounds 125-149 1f2fffb 365670299c016027
+font 6 original 1 6cf89e34221ccce1
+font 6 rounds 0-24 14fd73e daf498397da7f7d1
+font 6 rounds 25-49 1bbbfb4 178aff4e557479b9
+font 6 rounds 50-74 1dfdf5f 47cb7d9ad1f59a67
+font 6 rounds 75-99 1ef4f6f 90dbb7718064e82a
+font 6 rounds 100-124 1f7f777 7b6bf215f9ed94f1
+font 6 rounds 125-149 1f9fbfb 8d8c177a8e81adb5
+font 7 original 1 05ba43f0cd82bbf6
+font 7 rounds 0-24 17f377e 7cf7004a95317821
+font 7 rounds 25-49 1e7ffbb 59fce73fc289629a
+font 7 rounds 50-74 1dfffef ad74e576ee1d9354
+font 7 rounds 75-99 1eaefef a3386658aa666195
+font 7 rounds 100-124 177fffa 99ecb9f0932da737
+font 7 rounds 125-149 06bff5b 0e94b285ff84869e

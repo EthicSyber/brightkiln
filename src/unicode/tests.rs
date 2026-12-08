@@ -571,3 +571,78 @@ fn random_texts_break_the_same_fast_and_slow() {
         assert!(fast.iter().all(|b| s.is_char_boundary(b.offset)));
     }
 }
+
+fn word_list(s: &str) -> Vec<usize> {
+    let mut out: Vec<usize> = word_segment_indices(s).map(|(i, _)| i).collect();
+    out.push(s.len());
+    out
+}
+
+/// Every check of one text against its expected word boundaries (which include 0 and the end).
+fn check_words(s: &str, want: &[usize], what: &str) {
+    assert_eq!(word_list(s), want, "{what}: {s:?}");
+    assert_eq!(word_segments(s).collect::<String>(), s);
+    for i in 0..=s.len() + 1 {
+        assert_eq!(is_word_boundary(s, i), want.contains(&i), "{what}: is_boundary {i} of {s:?}");
+        let next = want.iter().copied().find(|&b| b > i).unwrap_or(s.len());
+        assert_eq!(next_word_boundary(s, i), next, "{what}: next after {i} of {s:?}");
+        let prev = want.iter().copied().rev().find(|&b| b < i.min(s.len())).unwrap_or(0);
+        assert_eq!(prev_word_boundary(s, i), prev, "{what}: prev before {i} of {s:?}");
+    }
+}
+
+#[test]
+fn word_break_test_every_case() {
+    let text = unicode_test_file("WordBreakTest.txt");
+    assert!(text.starts_with("# WordBreakTest-17.0.0.txt"));
+    let mut cases = 0;
+    for (n, line) in text.lines().enumerate() {
+        let Some((s, want)) = parse_case(line) else { continue };
+        check_words(&s, &want, &format!("WordBreakTest.txt line {}", n + 1));
+        cases += 1;
+    }
+    assert_eq!(cases, 1944, "every case of the 17.0.0 file, none skipped");
+}
+
+/// Code points for every word rule.
+const WORD_POOL: &str = "aZé \u{3000}1٣\r\n\u{85}\u{B}\u{301}\u{200D}\u{AD}\u{FE0F}'\".:,;_アーא\u{1F1EB}\u{1F1F7}\u{1F44D}\u{1F3FD}\u{2764}中!$\t\u{E0041}ก";
+
+#[test]
+fn random_texts_have_consistent_words() {
+    let pool: Vec<char> = WORD_POOL.chars().collect();
+    let mut rng = TestRng(0x2545_F491_4F6C_DD1D);
+    for round in 0..4000 {
+        let len = rng.below(14);
+        let s: String = (0..len).map(|_| pool[rng.below(pool.len())]).collect();
+        let want = word_list(&s);
+        check_words(&s, &want, &format!("round {round}"));
+        // Word boundaries are grapheme boundaries, but where a cluster starts with a newline or an ignored code
+        // point after one (WB3a, WB4).
+        for &b in &want {
+            if !is_grapheme_boundary(&s, b) {
+                let before = s[..b].chars().next_back().map(|c| Props::of(c).wb());
+                assert!(matches!(before, Some(Wb::Cr | Wb::Lf | Wb::Newline)), "{s:?} at {b}");
+            }
+        }
+    }
+}
+
+#[test]
+fn word_segments_by_hand() {
+    fn segs(s: &str) -> Vec<&str> {
+        word_segments(s).collect()
+    }
+    assert_eq!(segs(""), Vec::<&str>::new());
+    assert_eq!(segs("foo_bar baz"), ["foo_bar", " ", "baz"]);
+    assert_eq!(segs("e.g. 1,000.5"), ["e.g", ".", " ", "1,000.5"]);
+    assert_eq!(segs("a\r\nb"), ["a", "\r\n", "b"]);
+    assert_eq!(segs("  \t"), ["  ", "\t"]);
+    assert_eq!(segs("👍🏽👨\u{200D}👩🇫🇷🇩🇪"), ["👍🏽", "👨\u{200D}👩", "🇫🇷", "🇩🇪"]);
+    assert_eq!(segs("カタカナ漢字"), ["カタカナ", "漢", "字"]);
+    assert_eq!(segs("א\"ב"), ["א\"ב"]);
+    assert!(is_word_like("_") && !is_word_like("\u{301}"));
+    // A long word: going back from its middle walks from the space before it.
+    let long = format!("x {}", "a".repeat(5000));
+    assert_eq!(prev_word_boundary(&long, 3000), 2);
+    assert_eq!(next_word_boundary(&long, 3000), long.len());
+}
