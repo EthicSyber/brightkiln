@@ -2,18 +2,22 @@
 //! redo, a clipboard hook and IME composition, and how it is laid out, drawn and driven by keys and the pointer.
 //!
 //! Positions are character offsets into the whole text (a line break counts as one character). The buffer keeps
-//! one `String` per line with cached line starts, so an edit touches only its own lines; only the lines that show
-//! are measured and drawn (with wrapping on, every line is wrapped once and the wrap points are kept until it is
-//! edited or the width changes).
+//! one `String` per line with cached line starts, so an edit touches only its own lines. Lines are laid out by the
+//! text engine, one layout per line (`text_geo.rs`): only the lines that show are laid out and drawn (with wrapping
+//! on, every line is laid out once and its row starts kept until it is edited or the width changes).
 
-use std::cell::OnceCell;
+#[path = "text_geo.rs"]
+mod geo;
+
+use geo::{Ctx, Lines, Mark};
+use std::cell::{Cell, OnceCell};
 use std::collections::VecDeque;
 
 use super::panels::{Drag, Part, PartKind, ScrollState};
 use super::{contains, Content, DrawCmd, FontId, Ui, UiError, UiEvent, UiEventKind, WidgetId, WidgetKind};
 use crate::actions::Mods;
 use crate::surface::{Color, Rect};
-use crate::text::Font;
+use crate::text::{Affinity, Align};
 use crate::unicode;
 
 /// Where copied and cut text goes and pasted text comes from ([`Ui::set_clipboard`]). The default keeps a string
@@ -102,14 +106,15 @@ struct Merge {
     caret: usize,
 }
 
-/// Layout facts, in physical pixels: the font and size the caches were made with, the line height, the wrap width
-/// and (text areas) the box the text shows through.
+/// Layout facts, in physical pixels: the font, size and line height the layouts were made with, the wrap width,
+/// the alignment and the box the text shows through.
 #[derive(Clone, Copy, Debug)]
 struct Geo {
     font: u32,
     px: f32,
     lh: i32,
     wrap_w: i32,
+    align: Align,
     view: Rect,
 }
 
@@ -139,11 +144,16 @@ pub(super) struct TextEditor {
     pub scroll: ScrollState,
     /// Scroll a text area so the caret shows at the next layout.
     reveal: bool,
-    widths: Vec<Option<i32>>,
-    wraps: Vec<Option<Vec<usize>>>,
-    /// With wrapping: the first row of each line, then the number of rows.
-    row_starts: Vec<usize>,
-    rows_dirty: bool,
+    /// The lines' layouts, widths and rows.
+    rows: Lines,
+    /// Where the caret and the anchor are in bytes of their lines (see `byte_of`).
+    marks: Cell<[Mark; 2]>,
+    /// Which side of a wrap point the caret is on.
+    affinity: Affinity,
+    /// How lines sit in a text area (or a text input) that is wider than them.
+    pub(super) align: Align,
+    /// The caret's width (physical pixels) at the last draw.
+    caret_w: i32,
     geo: Geo,
     caret_rect: Option<Rect>,
     /// Tab queues `Complete` instead of moving the focus (text inputs; 0.34).
@@ -151,11 +161,6 @@ pub(super) struct TextEditor {
     /// After a double or triple click: the word or line it selected, which drag-selecting extends by words or
     /// lines (`true`: lines).
     unit: Option<(bool, usize, usize)>,
-}
-
-/// Byte offset of character `col` in `line` (its length past the end).
-fn byte_at(line: &str, col: usize) -> usize {
-    line.char_indices().nth(col).map_or(line.len(), |(b, _)| b)
 }
 
 /// What a word segment is, for word moves and double clicks.
@@ -230,53 +235,6 @@ fn word_start(line: &str, mut b: usize) -> Option<usize> {
     None
 }
 
-/// Where a line breaks into rows no wider than `width`: the character offsets the later rows start at. Rows break
-/// after the last space that fits (spaces hang at a row's end), or inside a word too long for a row (between its
-/// grapheme clusters).
-fn wrap_points(font: &mut Font, line: &str, px: f32, width: i32) -> Vec<usize> {
-    let mut points = Vec::new();
-    if width <= 0 || font.measure(line, px).0 <= width {
-        return points;
-    }
-    let idx: Vec<usize> = line.char_indices().map(|(b, _)| b).chain([line.len()]).collect();
-    let chars: Vec<char> = line.chars().collect();
-    let n = chars.len();
-    let mut start = 0;
-    while start < n {
-        if font.measure(&line[idx[start]..], px).0 <= width {
-            break;
-        }
-        let (mut lo, mut hi) = (start + 1, n);
-        while lo < hi {
-            let mid = (lo + hi).div_ceil(2);
-            if font.measure(&line[idx[start]..idx[mid]], px).0 <= width {
-                lo = mid;
-            } else {
-                hi = mid - 1;
-            }
-        }
-        let mut end = lo;
-        // Rows break between grapheme clusters (a cluster wider than the row gets a row of its own).
-        if !unicode::is_grapheme_boundary(line, idx[end]) {
-            let down = unicode::prev_grapheme_boundary(line, idx[end]);
-            let to = if down > idx[start] { down } else { unicode::next_grapheme_boundary(line, idx[end]) };
-            end = idx.partition_point(|&b| b < to);
-        }
-        if let Some(sp) = (start + 2..=end).rev().find(|&i| chars[i - 1].is_whitespace()) {
-            end = sp;
-        }
-        while end < n && chars[end].is_whitespace() {
-            end += 1;
-        }
-        if end >= n {
-            break;
-        }
-        points.push(end);
-        start = end;
-    }
-    points
-}
-
 impl TextEditor {
     pub fn new(multi: bool, text: &str) -> Self {
         let mut e = Self {
@@ -298,11 +256,12 @@ impl TextEditor {
             hscroll: 0,
             scroll: ScrollState { axes: [true, true], ..ScrollState::default() },
             reveal: false,
-            widths: vec![None],
-            wraps: vec![None],
-            row_starts: Vec::new(),
-            rows_dirty: true,
-            geo: Geo { font: 0, px: 0.0, lh: 1, wrap_w: 0, view: Rect { x: 0, y: 0, w: 0, h: 0 } },
+            rows: Lines::new(1),
+            marks: Cell::new([Mark::default(); 2]),
+            affinity: Affinity::Downstream,
+            align: Align::Start,
+            caret_w: 1,
+            geo: Geo { font: 0, px: 0.0, lh: 1, wrap_w: 0, align: Align::Start, view: Rect { x: 0, y: 0, w: 0, h: 0 } },
             caret_rect: None,
             completes: false,
             unit: None,
@@ -331,7 +290,7 @@ impl TextEditor {
     fn clean(&self, s: &str) -> String {
         if self.multi {
             let s = s.replace("\r\n", "\n").replace('\r', "\n");
-            s.chars().filter(|&c| c == '\n' || !c.is_control()).collect()
+            s.chars().filter(|&c| c == '\n' || c == '\t' || !c.is_control()).collect()
         } else {
             s.chars().filter(|c| !c.is_control()).collect()
         }
@@ -369,15 +328,15 @@ impl TextEditor {
         let ((l0, c0), (l1, c1)) = (self.lc(a), self.lc(b));
         let (first, last) = (&self.lines[l0], &self.lines[l1]);
         if l0 == l1 {
-            return first[byte_at(first, c0)..byte_at(first, c1)].to_string();
+            return first[self.byte_of(l0, c0)..self.byte_of(l0, c1)].to_string();
         }
-        let mut out = first[byte_at(first, c0)..].to_string();
+        let mut out = first[self.byte_of(l0, c0)..].to_string();
         for line in &self.lines[l0 + 1..l1] {
             out.push('\n');
             out.push_str(line);
         }
         out.push('\n');
-        out.push_str(&last[..byte_at(last, c1)]);
+        out.push_str(&last[..self.byte_of(l1, c1)]);
         out
     }
 
@@ -385,8 +344,8 @@ impl TextEditor {
     fn raw_replace(&mut self, a: usize, b: usize, text: &str) -> String {
         let removed = self.slice(a, b);
         let ((l0, c0), (l1, c1)) = (self.lc(a), self.lc(b));
-        let head = self.lines[l0][..byte_at(&self.lines[l0], c0)].to_string();
-        let tail = self.lines[l1][byte_at(&self.lines[l1], c1)..].to_string();
+        let head = self.lines[l0][..self.byte_of(l0, c0)].to_string();
+        let tail = self.lines[l1][self.byte_of(l1, c1)..].to_string();
         let mut new: Vec<String> = text.split('\n').map(str::to_string).collect();
         new[0].insert_str(0, &head);
         new.last_mut().expect("split gives one piece or more").push_str(&tail);
@@ -395,9 +354,15 @@ impl TextEditor {
         for s in &mut self.starts[l1 + 1..] {
             *s = (*s as isize + delta) as usize;
         }
+        let end_mark = match n {
+            1 => Mark { line: l0, col: c0 + text.chars().count(), byte: head.len() + text.len() },
+            _ => {
+                let last = text.rsplit('\n').next().unwrap_or("");
+                Mark { line: l0 + n - 1, col: last.chars().count(), byte: last.len() }
+            }
+        };
         self.lines.splice(l0..=l1, new);
-        self.widths.splice(l0..=l1, std::iter::repeat_n(None, n));
-        self.wraps.splice(l0..=l1, std::iter::repeat_n(None, n));
+        self.rows.splice(l0, l1, n);
         let mut s = self.starts[l0];
         let mut add = Vec::with_capacity(n - 1);
         for line in &self.lines[l0..l0 + n - 1] {
@@ -407,7 +372,8 @@ impl TextEditor {
         self.starts.splice(l0 + 1..=l1, add);
         self.total = (self.total as isize + delta) as usize;
         self.joined = OnceCell::new();
-        self.rows_dirty = true;
+        // The end of the inserted text: where the caret usually goes next.
+        self.marks.set([end_mark; 2]);
         removed
     }
 
@@ -416,18 +382,35 @@ impl TextEditor {
     }
 
     fn move_to(&mut self, pos: usize, extend: bool) {
+        self.caret_line_change(pos);
         self.caret = pos.min(self.total);
+        self.remember(0, self.caret);
         if !extend {
             self.anchor = self.caret;
+            self.marks.set([self.marks.get()[0]; 2]);
         }
-        (self.goal, self.merge) = (None, None);
+        (self.goal, self.merge, self.affinity) = (None, None, Affinity::Downstream);
         self.reveal = true;
     }
 
     fn select(&mut self, (a, b): (usize, usize)) {
+        self.caret_line_change(b);
         (self.anchor, self.caret) = (a.min(self.total), b.min(self.total));
-        (self.goal, self.merge) = (None, None);
+        self.remember(0, self.caret);
+        self.remember(1, self.anchor);
+        (self.goal, self.merge, self.affinity) = (None, None, Affinity::Downstream);
         self.reveal = true;
+    }
+
+    /// While composing, a caret going to another line takes the composition's rows with it.
+    fn caret_line_change(&mut self, pos: usize) {
+        if self.preedit.is_some() {
+            let (from, to) = (self.lc(self.caret).0, self.lc(pos.min(self.total)).0);
+            if from != to {
+                self.rows.line_stale(from);
+                self.rows.line_stale(to);
+            }
+        }
     }
 
     /// Replace `a..b` by `text` (cleaned and limited) as an undoable edit; the caret goes after it. Whether the text
@@ -440,7 +423,7 @@ impl TextEditor {
         let before = (self.anchor, self.caret);
         let removed = self.raw_replace(a, b, &text);
         let pos = a + text.chars().count();
-        (self.anchor, self.caret, self.goal) = (pos, pos, None);
+        (self.anchor, self.caret, self.goal, self.affinity) = (pos, pos, None, Affinity::Downstream);
         self.reveal = true;
         self.redo.clear();
         let can = self.merge.is_some_and(|m| {
@@ -496,7 +479,7 @@ impl TextEditor {
         }
         let (l, c) = self.lc(pos);
         let line = &self.lines[l];
-        let b = byte_at(line, c);
+        let b = self.byte_of(l, c);
         if b >= line.len() {
             return pos + 1;
         }
@@ -510,7 +493,7 @@ impl TextEditor {
             return pos.min(self.total).saturating_sub(1);
         }
         let line = &self.lines[l];
-        let b = byte_at(line, c);
+        let b = self.byte_of(l, c);
         self.starts[l] + c - line[unicode::prev_grapheme_boundary(line, b)..b].chars().count()
     }
 
@@ -523,7 +506,7 @@ impl TextEditor {
             return pos.min(self.total).saturating_sub(1);
         }
         let line = &self.lines[l];
-        let b = byte_at(line, c);
+        let b = self.byte_of(l, c);
         let cluster = &line[unicode::prev_grapheme_boundary(line, b)..b];
         if cluster.chars().any(goes_whole) {
             self.starts[l] + c - cluster.chars().count()
@@ -536,11 +519,11 @@ impl TextEditor {
     /// (punctuation, symbols).
     fn word_right(&self, p: usize) -> usize {
         let (mut l, c) = self.lc(p.min(self.total));
-        let mut b = byte_at(&self.lines[l], c);
+        let mut b = self.byte_of(l, c);
         loop {
             let line = &self.lines[l];
             if let Some(e) = word_end(line, b) {
-                return self.starts[l] + line[..e].chars().count();
+                return self.starts[l] + self.col_of(l, e);
             }
             if l + 1 == self.lines.len() {
                 return self.total;
@@ -552,11 +535,11 @@ impl TextEditor {
     /// The start of the previous word: [`Self::word_right`] going left.
     fn word_left(&self, p: usize) -> usize {
         let (mut l, c) = self.lc(p.min(self.total));
-        let mut b = byte_at(&self.lines[l], c);
+        let mut b = self.byte_of(l, c);
         loop {
             let line = &self.lines[l];
             if let Some(s) = word_start(line, b) {
-                return self.starts[l] + line[..s].chars().count();
+                return self.starts[l] + self.col_of(l, s);
             }
             if l == 0 {
                 return 0;
@@ -574,7 +557,7 @@ impl TextEditor {
         if line.is_empty() {
             return (pos, pos);
         }
-        let b = byte_at(line, c).min(unicode::prev_grapheme_boundary(line, line.len()));
+        let b = self.byte_of(l, c).min(unicode::prev_grapheme_boundary(line, line.len()));
         let mut a = if unicode::is_word_boundary(line, b) { b } else { unicode::prev_word_boundary(line, b) };
         let mut e = unicode::next_word_boundary(line, a);
         let kind = seg_kind(&line[a..e]);
@@ -595,199 +578,13 @@ impl TextEditor {
             }
         }
         let start = self.starts[l];
-        (start + line[..a].chars().count(), start + line[..e].chars().count())
+        (start + self.col_of(l, a), start + self.col_of(l, e))
     }
 
     /// The line at a position, with its line break.
     fn line_at(&self, pos: usize) -> (usize, usize) {
         let l = self.lc(pos).0;
         (self.starts[l], (self.line_end(l) + 1).min(self.total))
-    }
-
-    // ---- rows (a line is one row unless a text area wraps it)
-
-    fn wrapping(&self) -> bool {
-        self.multi && self.wrap
-    }
-
-    fn points(&self, l: usize) -> &[usize] {
-        if self.wrapping() {
-            self.wraps[l].as_deref().unwrap_or(&[])
-        } else {
-            &[]
-        }
-    }
-
-    fn rows_in(&self, l: usize) -> usize {
-        self.points(l).len() + 1
-    }
-
-    fn rows_valid(&self) -> bool {
-        self.wrapping() && !self.rows_dirty && self.row_starts.len() == self.lines.len() + 1
-    }
-
-    fn total_rows(&self) -> usize {
-        if self.rows_valid() {
-            self.row_starts[self.lines.len()]
-        } else {
-            self.lines.len()
-        }
-    }
-
-    fn first_row(&self, l: usize) -> usize {
-        if self.rows_valid() {
-            self.row_starts[l]
-        } else {
-            l
-        }
-    }
-
-    /// (line, row within it) of a row.
-    fn line_of_row(&self, row: usize) -> (usize, usize) {
-        let last = self.lines.len() - 1;
-        if self.rows_valid() {
-            let l = self.row_starts.partition_point(|&s| s <= row).saturating_sub(1).min(last);
-            (l, (row - self.row_starts[l]).min(self.rows_in(l) - 1))
-        } else {
-            (row.min(last), 0)
-        }
-    }
-
-    /// The columns a row of a line covers.
-    fn row_cols(&self, l: usize, k: usize) -> (usize, usize) {
-        let pts = self.points(l);
-        let start = if k == 0 { 0 } else { pts[k - 1] };
-        (start, pts.get(k).copied().unwrap_or(self.line_len(l)))
-    }
-
-    /// (row, line, row within the line) of a position (at a wrap point: the later row).
-    fn pos_row(&self, pos: usize) -> (usize, usize, usize) {
-        let (l, c) = self.lc(pos);
-        let k = self.points(l).partition_point(|&p| p <= c);
-        (self.first_row(l) + k, l, k)
-    }
-
-    /// The column a caret may stop at at the end of a row: a wrapped row's last cluster start (before the space it
-    /// ends with, or before its last cluster when a word too long was cut), otherwise its end.
-    fn row_end(&self, l: usize, k: usize) -> usize {
-        let (rs, re) = self.row_cols(l, k);
-        if k + 1 < self.rows_in(l) && re > rs {
-            let line = &self.lines[l];
-            let b = byte_at(line, re);
-            (re - line[unicode::prev_grapheme_boundary(line, b)..b].chars().count()).max(rs)
-        } else {
-            re
-        }
-    }
-
-    fn set_geo(&mut self, font: u32, px: f32, lh: i32, wrap_w: i32) {
-        if font != self.geo.font || px.to_bits() != self.geo.px.to_bits() {
-            self.widths.iter_mut().for_each(|w| *w = None);
-            self.wraps.iter_mut().for_each(|w| *w = None);
-            self.rows_dirty = true;
-        } else if wrap_w != self.geo.wrap_w {
-            self.wraps.iter_mut().for_each(|w| *w = None);
-            self.rows_dirty = true;
-        }
-        (self.geo.font, self.geo.px, self.geo.lh, self.geo.wrap_w) = (font, px, lh, wrap_w);
-    }
-
-    /// Wrap the lines not wrapped yet and index the rows.
-    fn ensure(&mut self, font: &mut Font) {
-        if !self.wrapping() {
-            return;
-        }
-        let (px, w) = (self.geo.px, self.geo.wrap_w);
-        for (l, wrap) in self.wraps.iter_mut().enumerate() {
-            if wrap.is_none() {
-                *wrap = Some(wrap_points(font, &self.lines[l], px, w));
-                self.rows_dirty = true;
-            }
-        }
-        if self.rows_dirty || self.row_starts.len() != self.lines.len() + 1 {
-            self.row_starts.clear();
-            let mut s = 0;
-            for l in 0..self.lines.len() {
-                self.row_starts.push(s);
-                s += self.rows_in(l);
-            }
-            self.row_starts.push(s);
-            self.rows_dirty = false;
-        }
-    }
-
-    /// How far (physical pixels) column `col` of line `l` is from column `rs`.
-    fn x_of(&self, font: &mut Font, px: f32, l: usize, rs: usize, col: usize) -> i32 {
-        let line = &self.lines[l];
-        font.measure(&line[byte_at(line, rs)..byte_at(line, col)], px).0
-    }
-
-    /// The column of a row nearest to `x` (physical pixels from the row's start), at a grapheme cluster boundary
-    /// (or the row's own ends).
-    fn col_at(&self, font: &mut Font, px: f32, l: usize, (rs, re): (usize, usize), x: i32) -> usize {
-        let line = &self.lines[l];
-        let (b0, b1) = (byte_at(line, rs), byte_at(line, re));
-        // (byte, column) of each cluster boundary of the row.
-        let mut bounds = vec![(b0, rs)];
-        for g in unicode::graphemes(&line[b0..b1]) {
-            let (b, c) = bounds[bounds.len() - 1];
-            bounds.push((b + g.len(), c + g.chars().count()));
-        }
-        let mut width = |i: usize| font.measure(&line[b0..bounds[i].0], px).0;
-        let (mut lo, mut hi) = (0, bounds.len() - 1);
-        while lo < hi {
-            let mid = (lo + hi) / 2;
-            if width(mid) >= x {
-                hi = mid;
-            } else {
-                lo = mid + 1;
-            }
-        }
-        if lo > 0 && x - width(lo - 1) <= width(lo) - x {
-            lo -= 1;
-        }
-        bounds[lo].1
-    }
-
-    /// The widest line measured so far after measuring the rows `first..last` and the caret's line.
-    fn measured_width(&mut self, font: &mut Font, first: usize, last: usize) -> i32 {
-        let px = self.geo.px;
-        let caret_line = self.lc(self.caret).0;
-        let lines = (first..last.min(self.lines.len())).chain([caret_line]);
-        for l in lines {
-            if self.widths[l].is_none() {
-                self.widths[l] = Some(font.measure(&self.lines[l], px).0);
-            }
-        }
-        self.widths.iter().flatten().copied().max().unwrap_or(0)
-    }
-
-    /// Move the caret `delta` rows (keeping the column it aims for); past the first or last row, to the very start
-    /// or end.
-    fn vertical(&mut self, font: &mut Font, delta: isize, extend: bool) {
-        self.ensure(font);
-        let px = self.geo.px;
-        let (row, l, k) = self.pos_row(self.caret);
-        let goal = self.goal.unwrap_or_else(|| self.x_of(font, px, l, self.row_cols(l, k).0, self.caret));
-        let target = row as isize + delta;
-        let pos = if target < 0 {
-            0
-        } else if target >= self.total_rows() as isize {
-            self.total
-        } else {
-            let (tl, tk) = self.line_of_row(target as usize);
-            let cols = (self.row_cols(tl, tk).0, self.row_end(tl, tk));
-            self.starts[tl] + self.col_at(font, px, tl, cols, goal)
-        };
-        self.move_to(pos, extend);
-        self.goal = Some(goal);
-    }
-
-    /// The start or end of the caret's row.
-    fn row_edge(&mut self, font: &mut Font, end: bool) -> usize {
-        self.ensure(font);
-        let (_, l, k) = self.pos_row(self.caret);
-        self.starts[l] + if end { self.row_end(l, k) } else { self.row_cols(l, k).0 }
     }
 }
 
@@ -846,15 +643,19 @@ impl Ui {
     }
 
     /// Add a multi-line text area showing `text` ([`WidgetKind::TextArea`], styled by the theme's `text_input`).
-    /// Only the lines that show are measured and drawn, so it holds long texts. Lines scroll sideways unless
-    /// wrapping is on ([`Ui::set_wrap`]); scrollbars show as needed, and the wheel scrolls it. Its `Fit` size is the
-    /// theme's `text_input_length` by four lines; along a `Fill` axis it asks for nothing.
+    /// Lines are laid out by the text engine ([`crate::text`]), one layout per line, and only the lines that show
+    /// are laid out and drawn, so it holds long texts. Lines scroll sideways unless wrapping is on
+    /// ([`Ui::set_wrap`]: rows break where Unicode's line breaking allows, white space hanging at a row's end);
+    /// scrollbars show as needed, and the wheel scrolls it. Lines can be aligned ([`Ui::set_text_align`]). A text
+    /// area keeps tabs (set or pasted; the Tab key moves the focus), drawn to tab stops every eight spaces. Its
+    /// `Fit` size is the theme's `text_input_length` by four lines; along a `Fill` axis it asks for nothing.
     ///
     /// Editing (positions are character offsets into the whole text, a line break counting as one):
     /// typed text ([`Ui::type_text`]) replaces the selection; Enter starts a new line and Ctrl+Enter queues
     /// [`UiEventKind::Submitted`]. Arrows move the caret (Up and Down by rows, aiming at the same x), Shift with a
     /// move extends the selection, Ctrl or Alt with Left/Right moves by words, Home/End (or Super+Left/Right) go to
-    /// the row's ends, Ctrl+Home/End (or Super+Up/Down) to the text's ends, and Page Up/Down move by a page.
+    /// the row's ends (End on a wrapped row goes after the space it ends with and stays on that row), Ctrl+Home/End
+    /// (or Super+Up/Down) to the text's ends, and Page Up/Down move by a page.
     /// Backspace and Delete remove the selection or a character (with Ctrl or Alt a word, with Super up to the
     /// line's start or end). Ctrl (or Super on a Mac) with A selects everything; with C, X and V copies, cuts and
     /// pastes through the clipboard ([`Ui::set_clipboard`]); with Z undoes and with Shift+Z (or Ctrl+Y) redoes.
@@ -910,13 +711,17 @@ impl Ui {
         self.editor_mut(id).ok_or(UiError::WrongKind)
     }
 
-    /// The editor and its font together.
-    fn editor_font(&mut self, id: WidgetId) -> Option<(&mut TextEditor, &mut Font)> {
-        let Ui { nodes, fonts, .. } = self;
+    /// The editor and what laying its lines out needs.
+    fn editor_ctx(&mut self, id: WidgetId) -> Option<(&mut TextEditor, Ctx<'_>)> {
+        let n = self.node(id).ok()?;
+        let px = n.style.unwrap_or(self.theme.text_input).text_px * self.scale;
+        let font = n.font;
+        let f = &mut self.fonts[font.0 as usize - 1];
+        let (lh, ascent) = (f.measure("", px).1.max(1), f.ascent(px));
+        let Ui { nodes, set, .. } = self;
         let n = nodes.get_mut((id.0 as usize).wrapping_sub(1))?.as_mut()?;
-        let font = n.font.0 as usize - 1;
         match &mut n.content {
-            Content::Text(e) => Some((e, &mut fonts[font])),
+            Content::Text(e) => Some((e, Ctx { set, font, px, lh, ascent })),
             _ => None,
         }
     }
@@ -1043,7 +848,8 @@ impl Ui {
         }
         if e.wrap != wrap {
             e.wrap = wrap;
-            e.rows_dirty = true;
+            e.rows.rows_stale();
+            e.rows.clear_layouts();
             e.scroll.offset[0] = 0.0;
             e.reveal = true;
             self.layout_dirty = true;
@@ -1150,6 +956,7 @@ impl Ui {
         let n = clean.chars().count();
         let cursor = cursor.map(|(a, b)| (a.min(b).min(n), a.max(b).min(n)));
         e.preedit = (!clean.is_empty()).then_some((clean, cursor));
+        e.rows.line_stale(e.lc(e.caret).0);
         e.reveal = true;
         self.edited(f, false, false);
         true
@@ -1162,6 +969,7 @@ impl Ui {
         let now = self.time;
         let e = self.editor_mut(f).expect("a text widget");
         e.preedit = None;
+        e.rows.line_stale(e.lc(e.caret).0);
         let (a, b) = e.sel();
         let changed = e.edit(a, b, text, EditKind::Own, now);
         self.edited(f, changed, true);
@@ -1171,7 +979,9 @@ impl Ui {
     /// The IME dropped its composition. Returns whether a text input or text area has focus.
     pub fn ime_cancel(&mut self) -> bool {
         let Some(f) = self.focused_editor() else { return false };
-        self.editor_mut(f).expect("a text widget").preedit = None;
+        let e = self.editor_mut(f).expect("a text widget");
+        e.preedit = None;
+        e.rows.line_stale(e.lc(e.caret).0);
         self.edited(f, false, false);
         true
     }
@@ -1182,6 +992,12 @@ impl Ui {
         self.focused_editor().and_then(|f| self.editor(f)).and_then(|e| e.caret_rect)
     }
 
+    /// After a key that only moved the caret: redraw (and reveal it). Always true (the key was taken).
+    fn keyed(&mut self, id: WidgetId) -> bool {
+        self.edited(id, false, true);
+        true
+    }
+
     /// Apply an editing key to the focused text input or text area. Whether it was one.
     pub(super) fn text_key(&mut self, id: WidgetId, code: i32, mods: Mods) -> bool {
         use crate::keys::*;
@@ -1190,7 +1006,7 @@ impl Ui {
         let word = mods.contains(Mods::CTRL) || mods.contains(Mods::ALT);
         let now = self.time;
         let paste = if cmd && code == BK_K_V { self.clipboard.get() } else { None };
-        let Some((e, font)) = self.editor_font(id) else { return false };
+        let Some((e, ctx)) = self.editor_ctx(id) else { return false };
         let multi = e.multi;
         let page = if multi { (e.geo.view.h / e.geo.lh.max(1)).max(1) as isize } else { 1 };
         let mut copy = None;
@@ -1219,9 +1035,13 @@ impl Ui {
             BK_K_LEFT | BK_K_RIGHT => {
                 let right = code == BK_K_RIGHT;
                 let (a, b) = e.sel();
-                let pos = if sup {
-                    e.row_edge(font, right)
-                } else if word {
+                if sup {
+                    let (pos, aff) = e.row_edge(&ctx, right);
+                    e.move_to(pos, shift);
+                    e.affinity = aff;
+                    return self.keyed(id);
+                }
+                let pos = if word {
                     if right {
                         e.word_right(e.caret)
                     } else {
@@ -1246,22 +1066,23 @@ impl Ui {
                 if sup {
                     e.move_to(if down { e.total } else { 0 }, shift);
                 } else {
-                    e.vertical(font, if down { 1 } else { -1 }, shift);
+                    e.vertical(&ctx, if down { 1 } else { -1 }, shift);
                 }
                 false
             }
             BK_K_PAGEUP | BK_K_PAGEDOWN if multi => {
-                e.vertical(font, if code == BK_K_PAGEDOWN { page } else { -page }, shift);
+                e.vertical(&ctx, if code == BK_K_PAGEDOWN { page } else { -page }, shift);
                 false
             }
             BK_K_HOME | BK_K_END => {
                 let end = code == BK_K_END;
-                let pos = match (mods.contains(Mods::CTRL), end) {
-                    (true, true) => e.total,
-                    (true, false) => 0,
-                    (false, _) => e.row_edge(font, end),
+                let (pos, aff) = match (mods.contains(Mods::CTRL), end) {
+                    (true, true) => (e.total, Affinity::Downstream),
+                    (true, false) => (0, Affinity::Downstream),
+                    (false, _) => e.row_edge(&ctx, end),
                 };
                 e.move_to(pos, shift);
+                e.affinity = aff;
                 false
             }
             BK_K_BACKSPACE | BK_K_DELETE => {
@@ -1296,30 +1117,27 @@ impl Ui {
         true
     }
 
-    /// The text position nearest to window pixel (x, y) in a text input or text area, as of the last layout and
-    /// draw.
-    fn text_pos_at(&mut self, id: WidgetId, x: i32, y: i32) -> usize {
+    /// The text position nearest to window pixel (x, y) in a text input or text area, with its affinity, as of the
+    /// last layout and draw.
+    fn text_pos_at(&mut self, id: WidgetId, x: i32, y: i32) -> (usize, Affinity) {
         let cb = super::draw::content_box(self, id);
-        let n = self.node(id).expect("a live widget");
-        let px = n.style.unwrap_or(self.theme.text_input).text_px * self.scale;
         let s = self.scale;
-        let Some((e, font)) = self.editor_font(id) else { return 0 };
+        let Some((e, ctx)) = self.editor_ctx(id) else { return (0, Affinity::Downstream) };
         if !e.multi {
-            return e.col_at(font, px, 0, (0, e.total), x - cb.x + e.hscroll);
+            return e.pos_at(&ctx, 0, 0, (x - cb.x + e.hscroll) as f32);
         }
-        e.ensure(font);
-        let (view, lh) = (e.geo.view, e.geo.lh.max(1));
+        e.ensure_rows(&ctx);
+        let (view, lh) = (e.geo.view, ctx.lh);
         let (ox, oy) = ((e.scroll.offset[0] * s).round() as i32, (e.scroll.offset[1] * s).round() as i32);
         let row = (y - view.y + oy).div_euclid(lh).clamp(0, e.total_rows() as i32 - 1) as usize;
         let (l, k) = e.line_of_row(row);
-        let cols = (e.row_cols(l, k).0, e.row_end(l, k));
-        e.starts[l] + e.col_at(font, e.geo.px, l, cols, x - view.x + ox)
+        e.pos_at(&ctx, l, k, (x - view.x + ox) as f32)
     }
 
     /// A left press on the text of a text input or text area: place the caret (Shift: extend the selection),
     /// select a word or line on a double or triple click, and start drag-selecting.
     pub(super) fn text_press(&mut self, id: WidgetId, x: i32, y: i32) {
-        let pos = self.text_pos_at(id, x, y);
+        let (pos, aff) = self.text_pos_at(id, x, y);
         let (now, stepped, shift) = (self.time, self.stepped, self.mods.contains(Mods::SHIFT));
         let near = |p: (i32, i32)| (p.0 - x).abs() <= MULTI_CLICK_SLOP && (p.1 - y).abs() <= MULTI_CLICK_SLOP;
         let count = match self.text_click {
@@ -1330,7 +1148,10 @@ impl Ui {
         let e = self.editor_mut(id).expect("a text widget");
         e.unit = None;
         match count {
-            1 => e.move_to(pos, shift),
+            1 => {
+                e.move_to(pos, shift);
+                e.affinity = aff;
+            }
             _ => {
                 let lines = count == 3;
                 let (a, b) = if lines { e.line_at(pos) } else { e.word_at(pos) };
@@ -1348,7 +1169,7 @@ impl Ui {
         if self.editor(id).is_none() {
             return;
         }
-        let pos = self.text_pos_at(id, x, y);
+        let (pos, aff) = self.text_pos_at(id, x, y);
         let e = self.editor_mut(id).expect("a text widget");
         if let Some((lines, a0, b0)) = e.unit.filter(|u| u.2 <= e.total) {
             // By whole words or lines: the first one stays selected, the one under the pointer joins it.
@@ -1358,8 +1179,9 @@ impl Ui {
                 e.select(sel);
                 self.edited(id, false, false);
             }
-        } else if pos != e.caret {
+        } else if pos != e.caret || aff != e.affinity {
             e.move_to(pos, true);
+            e.affinity = aff;
             self.edited(id, false, false);
         }
     }
@@ -1387,30 +1209,29 @@ impl Ui {
         let n = self.node(id).expect("a live text area");
         let pad = super::layout::padding(self, n);
         let r = n.lrect;
-        let px = n.style.unwrap_or(self.theme.text_input).text_px * s;
-        let fid = n.font.0;
         let lo = [r[0] + pad.left, r[1] + pad.top];
         let hi = [(r[2] - pad.right).max(lo[0]), (r[3] - pad.bottom).max(lo[1])];
         let bw = self.theme.scrollbar_width;
         let cw = (s.round() as i32).max(1);
-        let Some((e, font)) = self.editor_font(id) else { return };
-        let lh = font.measure("", px).1.max(1);
-        let lhl = lh as f32 / s;
+        let Some((e, ctx)) = self.editor_ctx(id) else { return };
+        e.caret_w = cw;
+        let lhl = ctx.lh as f32 / s;
         let avail = [hi[0] - lo[0], hi[1] - lo[1]];
         let mut need = [false; 2];
         let mut content = [0.0f32; 2];
         for _ in 0..3 {
             let w = (avail[0] - if need[1] { bw } else { 0.0 }).max(0.0);
             let h = (avail[1] - if need[0] { bw } else { 0.0 }).max(0.0);
-            e.set_geo(fid, px, lh, ((w * s).floor() as i32 - cw).max(0));
-            e.ensure(font);
+            e.set_geo(&ctx, ((w * s).floor() as i32 - cw).max(0));
+            e.geo.view.w = ((w * s).floor() as i32).max(0);
+            e.ensure_rows(&ctx);
             content[1] = e.total_rows() as f32 * lhl;
             content[0] = if e.wrap {
                 w
             } else {
                 let first = (e.scroll.offset[1] / lhl).floor().max(0.0) as usize;
                 let last = ((e.scroll.offset[1] + h) / lhl).ceil().max(0.0) as usize + 1;
-                (e.measured_width(font, first, last) + cw) as f32 / s
+                (e.measured_width(&ctx, first, last) + cw) as f32 / s
             };
             need = [!e.wrap && content[0] > w + 0.001, content[1] > h + 0.001];
         }
@@ -1433,10 +1254,9 @@ impl Ui {
         }
         e.geo.view = super::layout::prect(s, view);
         if e.reveal {
-            let (row, l, k) = e.pos_row(e.caret);
-            let x = e.x_of(font, px, l, e.row_cols(l, k).0, e.caret) as f32 / s;
-            let pre = e.preedit.as_ref().map_or(0, |(p, _)| font.measure(p, px).0) as f32 / s;
-            let b = [x, row as f32 * lhl, x + pre + cw as f32 / s, (row + 1) as f32 * lhl];
+            let (x, row) = e.caret_at(&ctx);
+            let x = x / s;
+            let b = [x, row as f32 * lhl, x + cw as f32 / s, (row + 1) as f32 * lhl];
             let st = &mut e.scroll;
             for a in 0..2 {
                 let off = st.offset[a];
@@ -1472,136 +1292,4 @@ impl Ui {
     }
 }
 
-/// How text rows are drawn.
-struct Look<'a> {
-    px: f32,
-    fid: FontId,
-    color: Color,
-    sel_color: Color,
-    focused: bool,
-    sel: (usize, usize),
-    pre: Option<&'a (String, Option<(usize, usize)>)>,
-    cw: i32,
-    line_w: i32,
-}
-
-/// Draw one row (line `l`, columns rs..re) with its left edge at x0 and top at y, `h` tall: its selection, text,
-/// and the composition and caret if the caret is on it. The caret's rectangle, if drawn.
-#[allow(clippy::too_many_arguments)]
-fn draw_row(
-    cmds: &mut Vec<DrawCmd>,
-    font: &mut Font,
-    e: &TextEditor,
-    look: &Look,
-    l: usize,
-    (rs, re): (usize, usize),
-    x0: i32,
-    y: i32,
-    h: i32,
-) -> Option<Rect> {
-    let (px, color) = (look.px, look.color);
-    let line = &e.lines[l];
-    let base = e.starts[l];
-    let shown = &line[byte_at(line, rs)..byte_at(line, re)];
-    let (_, cl, ck) = e.pos_row(e.caret);
-    let caret_here = look.focused && cl == l && e.row_cols(l, ck).0 == rs;
-    let split = if caret_here { byte_at(shown, e.caret - base - rs) } else { 0 };
-    let x_caret = if caret_here { font.measure(&shown[..split], px).0 } else { 0 };
-    let (a, b) = look.sel;
-    if look.focused && look.pre.is_none() && a < b {
-        let (sa, sb) = (a.max(base + rs), b.min(base + re));
-        let newline = re == e.line_len(l) && l + 1 < e.lines.len() && b > base + re && a <= base + re;
-        if sa < sb || newline {
-            let xa = e.x_of(font, px, l, rs, sa.min(base + re) - base);
-            let xb = e.x_of(font, px, l, rs, sb.max(sa) - base);
-            let extra = if newline { ((px * 0.3).round() as i32).max(1) } else { 0 };
-            let r = Rect { x: x0 + xa, y, w: xb - xa + extra, h };
-            if r.w > 0 && look.sel_color.a > 0 {
-                cmds.push(DrawCmd::Rect { rect: r, color: look.sel_color });
-            }
-        }
-    }
-    let text = match look.pre {
-        Some((p, _)) if caret_here => format!("{}{}{}", &shown[..split], p, &shown[split..]),
-        _ => shown.to_string(),
-    };
-    if !text.is_empty() && color.a > 0 {
-        cmds.push(DrawCmd::Text { x: x0, y, text, px, color, font: look.fid });
-    }
-    if !caret_here {
-        return None;
-    }
-    let mut cx = x0 + x_caret;
-    if let Some((p, cursor)) = look.pre {
-        let lw = look.line_w;
-        let pw = font.measure(p, px).0;
-        if color.a > 0 {
-            cmds.push(DrawCmd::Rect { rect: Rect { x: cx, y: y + h - lw, w: pw, h: lw }, color });
-        }
-        if let Some((ca, cb)) = cursor.filter(|c| c.0 < c.1) {
-            let xa = font.measure(&p[..byte_at(p, ca)], px).0;
-            let xb = font.measure(&p[..byte_at(p, cb)], px).0;
-            if color.a > 0 {
-                let heavy = Rect { x: cx + xa, y: y + h - 2 * lw, w: xb - xa, h: 2 * lw };
-                cmds.push(DrawCmd::Rect { rect: heavy, color });
-            }
-        }
-        let end = cursor.map_or(p.chars().count(), |c| c.1);
-        cx += font.measure(&p[..byte_at(p, end)], px).0;
-    }
-    let r = Rect { x: cx, y, w: look.cw, h };
-    if color.a > 0 {
-        cmds.push(DrawCmd::Rect { rect: r, color });
-    }
-    Some(r)
-}
-
-/// Draw a text input or text area: selection, text, IME composition and caret (the last three only while it has
-/// focus), clipped to its text box.
-pub(super) fn draw(ui: &mut Ui, cmds: &mut Vec<DrawCmd>, id: WidgetId, color: Color, px: f32, fid: FontId) {
-    let cb = super::draw::content_box(ui, id);
-    let focused = ui.focus == Some(id);
-    let (s, sel_color) = (ui.scale, ui.theme.selection);
-    let cw = (s.round() as i32).max(1);
-    let Some((e, font)) = ui.editor_font(id) else { return };
-    let pre = e.preedit.clone().filter(|_| focused);
-    let look = Look { px, fid, color, sel_color, focused, sel: e.sel(), pre: pre.as_ref(), cw, line_w: cw };
-    let mut caret_rect = None;
-    if !e.multi {
-        // Scroll so the caret (and the composition) shows, and no further than the text needs.
-        let line = &e.lines[0];
-        let pre_w = pre.as_ref().map_or(0, |(p, _)| font.measure(p, px).0);
-        let (tw, th) = font.measure(line, px);
-        let caret_x = font.measure(&line[..byte_at(line, e.caret)], px).0 + pre_w;
-        let mut scroll = e.hscroll;
-        if caret_x - scroll > cb.w - cw {
-            scroll = caret_x - (cb.w - cw);
-        }
-        if caret_x < scroll {
-            scroll = caret_x;
-        }
-        scroll = scroll.min((tw + pre_w + cw - cb.w).max(0)).max(0);
-        e.hscroll = scroll;
-        let y = cb.y + (cb.h - th).div_euclid(2);
-        cmds.push(DrawCmd::PushClip(cb));
-        caret_rect = draw_row(cmds, font, e, &look, 0, (0, e.total), cb.x - scroll, y, th);
-        cmds.push(DrawCmd::PopClip);
-    } else {
-        e.ensure(font);
-        let (view, lh) = (e.geo.view, e.geo.lh.max(1));
-        let (ox, oy) = ((e.scroll.offset[0] * s).round() as i32, (e.scroll.offset[1] * s).round() as i32);
-        let rows = e.total_rows();
-        let first = (oy.div_euclid(lh).max(0) as usize).min(rows);
-        let last = ((oy + view.h + lh - 1).div_euclid(lh).max(0) as usize).min(rows);
-        cmds.push(DrawCmd::PushClip(view));
-        for r in first..last {
-            let (l, k) = e.line_of_row(r);
-            let y = view.y + r as i32 * lh - oy;
-            if let Some(c) = draw_row(cmds, font, e, &look, l, e.row_cols(l, k), view.x - ox, y, lh) {
-                caret_rect = Some(c);
-            }
-        }
-        cmds.push(DrawCmd::PopClip);
-    }
-    e.caret_rect = caret_rect;
-}
+pub(super) use geo::draw;

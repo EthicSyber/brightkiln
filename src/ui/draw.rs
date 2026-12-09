@@ -81,7 +81,8 @@ pub enum DrawCmd {
 }
 
 impl PartialEq for DrawCmd {
-    /// Layouts compare by identity (the same `Arc`), everything else by value.
+    /// By value; layouts by what they draw (text, lines, glyphs and decorations), at once when they are the same
+    /// `Arc`.
     fn eq(&self, other: &DrawCmd) -> bool {
         use DrawCmd::*;
         match (self, other) {
@@ -101,7 +102,7 @@ impl PartialEq for DrawCmd {
             (
                 Layout { x: a, y: b, layout: c, lines: d, color: e },
                 Layout { x: f, y: g, layout: h, lines: i, color: j },
-            ) => a == f && b == g && Arc::ptr_eq(c, h) && d == i && e == j,
+            ) => a == f && b == g && (Arc::ptr_eq(c, h) || c.draws_as(h)) && d == i && e == j,
             _ => false,
         }
     }
@@ -330,7 +331,7 @@ pub(super) fn build(ui: &mut Ui) {
                         }
                     }
                 }
-                _ if is_text => super::text_edit::draw(ui, &mut cmds, id, colors.text, px, font),
+                _ if is_text => super::text_edit::draw(ui, &mut cmds, id, colors.text, ui.theme.selection),
                 Content::Split(_) => split_bars(ui, &mut cmds, id, &style),
                 Content::Tabs(_) => tab_headers(ui, &mut cmds, id),
                 Content::Float(_) => float_title(ui, &mut cmds, id, &colors, &style),

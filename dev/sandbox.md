@@ -1491,3 +1491,16 @@ GitHub). None of this applies on the maintainer's Mac.
 - A second measure-and-arrange pass must leave everything as one pass does: every `arrange` sets `parts` (none
   pushes onto them), and a thumbnail grid asks for a thumbnail once while it shows (`asked`), so the extra pass adds
   no events.
+
+## Text fields on layouts (0.35, 4c2b1)
+
+- The golden check: `BRIGHTKILN_UPDATE_GOLDEN=1 BK_BLESS=1` rewrites every golden its tests touch, re-encoding
+  unchanged ones (`blit_alpha_sprite.png`, `shapes.png`): compare pixels with numpy against `git show HEAD:<file>`
+  and `git checkout` the unchanged. PIL's `ImageChops.difference(...).getbbox()` on RGBA looks at alpha only and
+  says "same" for opaque images that differ; compare channels with numpy. Crops: the 110 x 60 window with the most
+  changed pixels (summed-area table), before, after and the mask at 4x (`/home/claude/tools/crops.py`).
+- The full debug suite takes about 30 minutes here now; run the UI tests first (`--test ui --test ui_text
+  --test ui_inspector --test editor_guide`) to see what moved.
+- `editor_bench` on the sandbox (release, no LTO): typing into a 1 MB line 352 ms (378 ms wrapped), a 10 MB wrapped
+  area taking a new width 7.1 s.
+- The randomized rows test and the cache test shape a lot in a debug build (about a minute for `text_edit::geo`).

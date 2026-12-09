@@ -91,3 +91,65 @@ fn text_bench() {
         hash(&l)
     });
 }
+
+/// Text fields on layouts (0.35 4c2b1): typing into a 1 MB single line (each keystroke reshapes the line), and a
+/// wrapped text area of 10 MB (lines of about 100 bytes) taking a new width (every line laid out again, most not
+/// cached). Rows hash the caret, the row count and what is drawn.
+/// `cargo test --release --no-default-features --test text_bench -- --ignored --nocapture editor_bench`.
+#[test]
+#[ignore]
+fn editor_bench() {
+    use brightkiln::ui::{DrawCmd, Size, Ui};
+    let draw_hash = |ui: &mut Ui| {
+        let mut h = Fnv(0xcbf2_9ce4_8422_2325);
+        for c in ui.draw_list() {
+            if let DrawCmd::Layout { x, y, layout, lines, .. } = c {
+                h.add((*x as u64) << 32 | (*y as u32) as u64);
+                h.add(lines.end as u64);
+                h.add(layout.text().len() as u64);
+            }
+        }
+        h.0
+    };
+    // One line of 1 MB: a keystroke in its middle, then the frame drawn.
+    let line = paragraph(1 << 20).replace('\n', " ");
+    let mut ui = Ui::new(800, 400);
+    let t = ui.add_text_area(ui.root(), &line).unwrap();
+    ui.set_size(t, Size::Fixed(780.0), Size::Fixed(380.0)).unwrap();
+    ui.focus(t).unwrap();
+    let mid = ui.text_len(t).unwrap() / 2;
+    ui.set_text_selection(t, mid, mid).unwrap();
+    ui.draw_list();
+    row("editor_type_1mb_line", line.len(), || {
+        ui.type_text("x");
+        let h = draw_hash(&mut ui);
+        h ^ ui.caret(t).unwrap() as u64
+    });
+    // The same line wrapped: a keystroke reshapes and rows the line again.
+    ui.set_wrap(t, true).unwrap();
+    ui.draw_list();
+    row("editor_type_1mb_wrapped", line.len(), || {
+        ui.type_text("x");
+        draw_hash(&mut ui) ^ ui.caret(t).unwrap() as u64
+    });
+    // 10 MB in lines, wrapped: a new width.
+    let para = paragraph(10 << 20);
+    let mut text = String::with_capacity(para.len() + para.len() / 90);
+    for (i, ch) in para.chars().enumerate() {
+        text.push(ch);
+        if i % 90 == 89 {
+            text.push('\n');
+        }
+    }
+    let mut ui = Ui::new(800, 400);
+    let t = ui.add_text_area(ui.root(), &text).unwrap();
+    ui.set_size(t, Size::Fixed(780.0), Size::Fixed(380.0)).unwrap();
+    ui.set_wrap(t, true).unwrap();
+    ui.draw_list();
+    let mut w = 780.0;
+    row("editor_resize_10mb", text.len(), || {
+        w = if w == 780.0 { 600.0 } else { 780.0 };
+        ui.set_size(t, Size::Fixed(w), Size::Fixed(380.0)).unwrap();
+        draw_hash(&mut ui) ^ ui.scroll_content_size(t).unwrap().1 as u64
+    });
+}

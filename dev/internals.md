@@ -1831,3 +1831,28 @@ module others will reuse.
   counting through the Rust list.
 - Tests: `ui/label_tests.rs`, `text::layout_tests::drawing_lines_and_skipping_what_cannot_show`,
   `ffi_ui::tests`, `gpu_golden::layouts_match_software` (the UI case).
+
+## Text fields on layouts (`ui/text_geo.rs`, 0.35 4c2b1)
+
+- `text_geo.rs` is `text_edit`'s child module `geo` (`#[path]`), so it reaches the editor's private fields. `Lines`
+  holds each line's `(Arc<Layout>, last use)`, the bytes cached (`CACHE_TEXT`, 1 MB; eviction drops the least
+  recently used down to three quarters, never this frame's lines, and layouts made only to find rows count as never
+  used), the row arrays (`row_starts` per line, `row_offs` per row: the row's first byte in its line; `known` per
+  line) and each line's unwrapped width. `splice` follows `raw_replace` (new lines get one placeholder row, unknown);
+  `ensure_rows` rows unknown lines one by one, or all in one pass past `REBUILD_AT` (64) or after a width change.
+  Without wrapping there are no row arrays (row = line).
+- Conversions: `byte_of` / `col_of` count from the nearest of the line's ends and the two `Mark`s (caret, anchor;
+  `raw_replace` sets both to the end of the inserted text, which is where the caret goes). Grapheme and word moves
+  use them too.
+- The composition: `lay` lays the caret's line out with it inserted (cached in `Lines::composed`), `lay_byte` /
+  `line_byte` map bytes across it, and the line's rows are found from that layout (marked stale when it changes).
+- `caret_at` gives the caret's x and row (the composition's cursor end while composing); `pos_at` asks the layout's
+  `offset_at` at a row's middle; `row_edge` gives a row's start (downstream) or end (upstream unless the line's
+  last); `shift` moves lines that do not wrap for End or Center alignment (wrapping layouts align themselves).
+- Drawing (`draw_rows`): per line, its selection rectangles (the line break as `nl_w` more on the last row), one
+  `DrawCmd::Layout` for consecutive rows at the line height (else one per row), the composition's underlines from
+  `selection_rects`, then the caret. `label::baseline_fix` moves layouts down by the difference between `Font`'s
+  rounded ascent and the layout's rounded first baseline (CSS puts half the extra line height above the ascent).
+- Tests: `ui/text_geo_tests.rs` (rows, End/Home affinity, vertical moves, clicks, the composition, alignment, tabs,
+  conversions, rows through random edits against rows found from scratch, the cache budget), `tests/ui_text.rs`;
+  bench `text_bench`'s `editor_bench`.

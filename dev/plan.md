@@ -146,7 +146,7 @@ label's primary face has it, else `...` (bk_sans gains it in piece 5). The caret
 edit (benched; chunked layout left open). Placeholders take the text input style's disabled text colour. The new
 label and text-area settings come to C and Python with piece 6. Fixes folded in: C gets one `BK_UI_DRAW_LAYOUT` per
 line drawn; `DrawCmd::draw_layout` and `Ui::font_set` for renderers of your own; layouts kept on the node so the
-`Arc` stays the same between frames (`DrawCmd` equality is by identity); a wrapping label asks for its unwrapped
+`Arc` stays the same between frames (`DrawCmd` equality checks the `Arc` first, then what the layouts draw); a wrapping label asks for its unwrapped
 width (the UI's layout gives `Fit` children their fit size, so it wraps where its parent sets its width: stretched
 across a column, `Fill`, a split's pane, a fixed box); drawing finds the first glyph that can show by binary search;
 one flat row-start array in text areas (4c2b1); an upstream caret's selection clamped like the caret (4c2b1).
@@ -156,6 +156,9 @@ told (4c2b2, checked there). 4c2a (done): `Ui::font_set`, `DrawCmd::Layout`, `Dr
 `Ui::set_wrap` on labels, `set_wrap_width`, `set_text_align`, `set_text_overflow` (`TextOverflow`),
 `set_max_lines`, `is_truncated`, `add_rich_label`, `set_rich_text`, `rich_text`; `BK_UI_DRAW_LAYOUT`. Layouts made by
 the UI set `text::INHERIT` (a crate-private transparent colour) as the root's colour; drawing with a paint fills it.
+4c2b1 (done): text fields on layouts (`ui/text_geo.rs`), `set_text_align` on text fields, tabs kept in text areas,
+the baseline fix (`label::baseline_fix`), `DrawCmd` equality by what layouts draw (two separately built lists of the
+same UI compare equal, as `tests/ui.rs` checks), the `editor_bench` rows.
 
 0.36 (consolidation) comes right after: the full documentation and library pass, platform services, and the
 tutorial's "File dialogs", ending with a review by CI tests on GitHub.
@@ -262,8 +265,10 @@ Carried as they were at the release; the imaging points are where the editor may
   with 0.36's library pass; `<a href>` maps onto span tags in Web Kiln I or II (0.37, 0.38).
 - 4c: the UI's text API counts characters while `Layout` counts bytes; one unit for both is for 0.36's library pass
   (a C and Python API change).
-- 4c2: a text area reshapes a whole hard line on each edit, and a width change shapes again every line its cache
-  dropped (about a second for 10 MB on the sandbox); laying long lines out in chunks would bound both.
+- 4c2: a text area reshapes a whole hard line on each edit (a keystroke in a 1 MB line takes 0.35 s on the sandbox,
+  release), and a width change shapes again every line its cache dropped (7 s for 10 MB in lines of 90 bytes);
+  laying long lines out in chunks, and rowing only the lines near the view (estimating the others' rows), would
+  bound both.
 
 ## Left open from 0.34
 

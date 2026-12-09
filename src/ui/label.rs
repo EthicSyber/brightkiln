@@ -59,6 +59,14 @@ struct Key {
     fit: Option<(i32, i32)>,
 }
 
+/// How far (whole pixels) to move a UI layout down so its baselines fall on the pixel rows `Font` draws them on:
+/// the layout puts half the extra line height above the ascent (CSS's half-leading), which can round its
+/// baseline onto the next pixel row.
+pub(super) fn baseline_fix(font: &crate::text::Font, px: f32, layout: &Layout) -> i32 {
+    let Some(l) = layout.lines().first() else { return 0 };
+    font.ascent(px).round() as i32 - (l.baseline - l.top).round() as i32
+}
+
 /// The family name a registered font has in the UI's font set.
 pub(super) fn family_name(font: FontId) -> String {
     if font.0 == 1 {
@@ -82,7 +90,7 @@ pub(crate) fn layout_font(layout: &Layout) -> (u32, f32) {
 
 /// The root style of the UI's layouts: the widget's font, size and whole-pixel line height (so wrapped lines sit
 /// as far apart as `Font` draws them), and [`INHERIT`] as the colour (a draw command's colour fills it).
-fn ui_root(font: FontId, px: f32, lh: i32) -> Style {
+pub(super) fn ui_root(font: FontId, px: f32, lh: i32) -> Style {
     Style::new()
         .families(vec![Family::Named(family_name(font))])
         .size_px(px)
@@ -450,19 +458,33 @@ impl Ui {
         self.label(id).and_then(|l| l.wrap_width)
     }
 
-    /// How a label's lines sit in its box (or in its wrap width): [`Align::Start`] (the default), `End`, `Center`
-    /// or `Justify` (wrapped lines but the last stretched to both edges).
+    /// How a label's lines sit in its box (or in its wrap width), or a text area's or text input's lines in its
+    /// text box: [`Align::Start`] (the default), `End`, `Center` or `Justify` (wrapped lines but the last
+    /// stretched to both edges; lines that do not wrap stay at the start). A line wider than the box starts at
+    /// its start.
     ///
-    /// Errors: [`UiError::NoSuchWidget`]; [`UiError::WrongKind`] if `id` is not a label.
+    /// Errors: [`UiError::NoSuchWidget`]; [`UiError::WrongKind`] if `id` is not a label, text input or text area.
     pub fn set_text_align(&mut self, id: WidgetId, align: Align) -> Result<(), UiError> {
+        if let Content::Text(e) = &mut self.node_mut(id)?.content {
+            if e.align != align {
+                e.align = align;
+                self.layout_dirty = true;
+                self.draw_dirty = true;
+            }
+            return Ok(());
+        }
         self.label_mut(id)?.align = align;
         Ok(())
     }
 
-    /// A label's text alignment (`None` if `id` is not a label).
+    /// A label's, text input's or text area's text alignment (`None` for other widgets).
     pub fn text_align(&self, id: WidgetId) -> Option<Align> {
-        self.node(id).ok().filter(|n| matches!(n.content, Content::Label(_)))?;
-        Some(self.label(id).map_or(Align::Start, |l| l.align))
+        let n = self.node(id).ok()?;
+        match &n.content {
+            Content::Text(e) => Some(e.align),
+            Content::Label(_) => Some(self.label(id).map_or(Align::Start, |l| l.align)),
+            _ => None,
+        }
     }
 
     /// What a label does with text that does not fit: clip it (the default) or cut it with an ellipsis
@@ -618,8 +640,9 @@ pub(super) fn draw(
             let shown = shown(&ui.set, Some(&mut l), &text, font, px, lh, width, Some((cb.w.max(0), cb.h.max(0))));
             put_back(ui, id, l);
             let overflow = shown.size.0 > cb.w || shown.size.1 > cb.h;
-            let cmd =
-                DrawCmd::Layout { x: cb.x, y: cb.y, layout: shown.layout.clone(), lines: shown.lines.clone(), color };
+            let fix = baseline_fix(&ui.fonts[font.0 as usize - 1], px, &shown.layout);
+            let (layout, lines) = (shown.layout.clone(), shown.lines.clone());
+            let cmd = DrawCmd::Layout { x: cb.x, y: cb.y + fix, layout, lines, color };
             push_clipped(cmds, overflow.then_some(rect), cmd);
             overflow || shown.truncated
         }

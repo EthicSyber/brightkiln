@@ -273,6 +273,11 @@ impl Font {
         raster::rasterize(self.face.outline(GlyphId(g)).ok(), self.scale(px), px, quarter, None)
     }
 
+    /// The ascent in pixels at `px` (the baseline's distance below the top of the text `draw` draws).
+    pub(crate) fn ascent(&self, px: f32) -> f32 {
+        self.line_metrics(clamp_px(px)).0
+    }
+
     /// (ascent, line height) in pixels at `px`.
     fn line_metrics(&self, px: f32) -> (f32, f32) {
         let (m, s) = (self.face.line_metrics(), self.scale(px));

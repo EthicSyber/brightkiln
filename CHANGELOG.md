@@ -160,7 +160,7 @@
   arms for it outside brightkiln need a `_` arm) and gains `DrawCmd::Layout` (a shared `Arc<text::Layout>`, the
   lines drawn, one colour for text without its own: changing it does not reshape), drawn by `Ui::draw`, `draw_canvas`
   (the same walk over glyphs and decorations as the software renderer) and `DrawCmd::draw_layout` (for renderers of
-  your own); animations move and fade it; `DrawCmd` compares layouts by identity. Labels can wrap at a fixed width
+  your own); animations move and fade it; `DrawCmd` compares layouts by what they draw. Labels can wrap at a fixed width
   (`Ui::set_wrap_width`) or at the width the layout gives them (`Ui::set_wrap` on a label: measured again after
   arranging, then arranged once more if a height changed), align (`set_text_align`: start, end, centre, justify),
   cut with an ellipsis at a grapheme cluster boundary (`set_text_overflow`, `TextOverflow`; three full stops until
@@ -174,6 +174,21 @@
   command per line drawn (its position, text through `bk_ui_draw_text`, font and size), drawn fully by `bk_ui_draw`
   and `bk_ui_draw_canvas`; Python's `DrawCmd` kind `"layout"`. The new label settings come to C and Python with
   piece 6.
+- Piece 4c2b1, text inputs and text areas on the text engine: one `text::Layout` per hard line (an edit reshapes
+  only its own line), drawn as `DrawCmd::Layout` for the visible lines only; with wrapping, rows are the layouts'
+  lines (breaks where UAX #14 allows, white space hanging at a row's end), every line's row starts kept in one flat
+  array, and full layouts cached up to about 1 MB of a text area's text (the least recently used dropped and shaped
+  again when they show). Carets carry an affinity: End (and Super+Right) on a wrapped row goes after the space it
+  ends with and stays on that row, drawn no further than the box's edge; clicks past a row's end land there; Up and
+  Down keep their x across wrapped rows; carets, selections and clicks come from the layout's hit testing (at exact
+  advances, so carets and selection edges move by up to a pixel and some lines wrap a word earlier or later). The
+  IME composition is laid out inline (wrapping with the line) and underlined from the layout. Positions in the API
+  stay character offsets, converted per line from the nearest known point (the line's ends, the caret, the anchor).
+  Text areas and text inputs take `Ui::set_text_align` (start, end, centre; justify while wrapping), and text areas
+  keep tabs, drawn to tab stops. A layout's baselines fall on the pixel rows `Font` draws them on (CSS's
+  half-leading could round them a pixel lower; wrapped labels too). Bench rows (`text_bench`'s `editor_bench`):
+  typing into a 1 MB line, wrapped or not, and a 10 MB wrapped text area taking a new width. Goldens of text
+  fields blessed after a look (`ui`, `ui_inspector`, `ui_text`, the editor guide's screenshots).
 
 ## 0.34.0 (2026-12-04)
 

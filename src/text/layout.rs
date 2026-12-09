@@ -879,6 +879,14 @@ impl Layout {
         (k, i)
     }
 
+    /// Whether two layouts draw the same: the same text, lines, glyphs and decorations.
+    pub(crate) fn draws_as(&self, other: &Layout) -> bool {
+        self.text == other.text
+            && self.lines == other.lines
+            && self.glyphs == other.glyphs
+            && self.decorations == other.decorations
+    }
+
     /// The root's computed style.
     pub(crate) fn root_style(&self) -> &Computed {
         &self.root

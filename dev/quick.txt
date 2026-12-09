@@ -1,14 +1,16 @@
-# piece 0.35 4c2a: the UI's font set, DrawCmd::Layout, labels that wrap (fixed width, height for width), ellipsis, line limits, rich labels
+# piece 0.35 4c2b1: text inputs and text areas on layouts (rows, affinity, composition, alignment, tabs, cache)
 lib ui::
 lib text::
-lib ffi_ui::
-doc DrawCmd
-doc add_rich_label
+doc add_text_area
 test ui
 test ui_text
+test ui_inspector
 test ui_anim
-test ui_panels
 test ffi_ui
-test golden
 test editor_guide
+test editor_app
 pytest test_ui.py
+bench text_bench editor_bench
+fnv editor_type_1mb_line|1fe8362234181e8f
+fnv editor_type_1mb_wrapped|0c2123b20f8a174b
+fnv editor_resize_10mb|2c0299d70f69e991
