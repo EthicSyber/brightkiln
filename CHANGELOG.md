@@ -154,6 +154,26 @@
   `tests/assets/fonts/ref/text_fonts.txt` (`BK_BLESS_FONT_TEXT=1`) replaces swash's `text_parity.txt`. The
   `unicode_text` fuzz target covers words; `ui_events` types grapheme sequences into a text input and a text area
   that wraps or not, and checks every selection; `unicode_bench` gains word rows. Rust only (C and Python in piece 6).
+- Piece 4c2a, the UI's font set, laid-out text in the draw list, and labels that wrap: each `Ui` holds a
+  `text::FontSet` (`Ui::font_set`), cloned from one built once so every UI shares its glyph cache; a registered font
+  joins it as a family of its own, with bk_sans as the fallback. **`DrawCmd` is now `#[non_exhaustive]`** (match
+  arms for it outside brightkiln need a `_` arm) and gains `DrawCmd::Layout` (a shared `Arc<text::Layout>`, the
+  lines drawn, one colour for text without its own: changing it does not reshape), drawn by `Ui::draw`, `draw_canvas`
+  (the same walk over glyphs and decorations as the software renderer) and `DrawCmd::draw_layout` (for renderers of
+  your own); animations move and fade it; `DrawCmd` compares layouts by identity. Labels can wrap at a fixed width
+  (`Ui::set_wrap_width`) or at the width the layout gives them (`Ui::set_wrap` on a label: measured again after
+  arranging, then arranged once more if a height changed), align (`set_text_align`: start, end, centre, justify),
+  cut with an ellipsis at a grapheme cluster boundary (`set_text_overflow`, `TextOverflow`; three full stops until
+  bk_sans has U+2026), limit their lines (`set_max_lines`) and say whether all of their text showed
+  (`is_truncated`, for tooltips). Rich labels (`add_rich_label`, `set_rich_text`, `rich_text`) show a `RichText`'s
+  styles over the label's font, size and line height; spans without a colour take the theme's, spans with one keep
+  it (its alpha scaled by the theme's, so fades and dimmed states reach it). UI layouts use `Font`'s whole-pixel line
+  height, so wrapped lines sit as far apart as unwrapped ones. Labels that need none of this still draw as
+  `DrawCmd::Text`, pixel for pixel (every golden unchanged). Drawing laid-out text skips lines and glyphs that cannot
+  reach the target before looking them up (a long line is searched, not walked). C: `BK_UI_DRAW_LAYOUT`, one
+  command per line drawn (its position, text through `bk_ui_draw_text`, font and size), drawn fully by `bk_ui_draw`
+  and `bk_ui_draw_canvas`; Python's `DrawCmd` kind `"layout"`. The new label settings come to C and Python with
+  piece 6.
 
 ## 0.34.0 (2026-12-04)
 

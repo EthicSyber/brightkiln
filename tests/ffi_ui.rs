@@ -108,8 +108,34 @@ fn cev(e: UiEvent) -> BkUiEvent {
     BkUiEvent { widget: e.widget.0, kind: cevent(e.kind), data, ascending, ..Default::default() }
 }
 
-/// A Rust draw command as the C struct the API should give, plus its text.
-fn ccmd(c: &DrawCmd) -> (BkUiDrawCmd, String) {
+/// A Rust draw command as the C structs the API should give (one per line of laid-out text), plus their text.
+fn ccmd(c: &DrawCmd) -> Vec<(BkUiDrawCmd, String)> {
+    if let DrawCmd::Layout { x, y, layout, lines, color } = c {
+        // Labels here use the built-in font (id 1) at one size.
+        let px = layout.glyphs().first().map_or(0.0, |g| g.size);
+        return layout.lines()[lines.clone()]
+            .iter()
+            .map(|l| {
+                let t = &layout.text()[l.range.clone()];
+                let t = t.strip_suffix('\n').unwrap_or(t).to_string();
+                let cmd = BkUiDrawCmd {
+                    kind: BK_UI_DRAW_LAYOUT,
+                    x: (*x as f64 + l.x as f64).round() as i32,
+                    y: (*y as f64 + l.top as f64).round() as i32,
+                    px,
+                    color: color.to_u32(),
+                    font: 1,
+                    text_len: t.len(),
+                    ..BkUiDrawCmd::default()
+                };
+                (cmd, t)
+            })
+            .collect();
+    }
+    vec![ccmd1(c)]
+}
+
+fn ccmd1(c: &DrawCmd) -> (BkUiDrawCmd, String) {
     let r = |r: Rect| BkUiRect { x: r.x, y: r.y, w: r.w, h: r.h };
     let z = BkUiDrawCmd::default();
     match c {
@@ -152,6 +178,7 @@ fn ccmd(c: &DrawCmd) -> (BkUiDrawCmd, String) {
         ),
         DrawCmd::PushClip(rect) => (BkUiDrawCmd { kind: BK_UI_DRAW_PUSH_CLIP, rect: r(*rect), ..z }, String::new()),
         DrawCmd::PopClip => (BkUiDrawCmd { kind: BK_UI_DRAW_POP_CLIP, ..z }, String::new()),
+        other => panic!("no C form for {other:?}"),
     }
 }
 
@@ -166,7 +193,7 @@ fn c_draw_list(ui: *mut BkUi) -> Vec<(BkUiDrawCmd, String)> {
     cmds.into_iter()
         .enumerate()
         .map(|(i, c)| {
-            let t = if c.kind == BK_UI_DRAW_TEXT {
+            let t = if c.kind == BK_UI_DRAW_TEXT || c.kind == BK_UI_DRAW_LAYOUT {
                 let mut buf = vec![0u8; c.text_len];
                 let mut len = 0usize;
                 assert_eq!(unsafe { bk_ui_draw_text(ui, i, buf.as_mut_ptr(), buf.len(), &mut len) }, BK_OK);
@@ -409,7 +436,7 @@ fn same(ui: &mut Ui, c: *mut BkUi) -> Result<(), TestCaseError> {
             None => break,
         }
     }
-    let want: Vec<(BkUiDrawCmd, String)> = ui.draw_list().iter().map(ccmd).collect();
+    let want: Vec<(BkUiDrawCmd, String)> = ui.draw_list().iter().flat_map(ccmd).collect();
     prop_assert_eq!(c_draw_list(c), want);
     Ok(())
 }
@@ -635,7 +662,7 @@ fn the_golden_scene_through_c_draws_the_same_pixels_and_list() {
     rust.draw(&mut a);
     assert_eq!(unsafe { bk_ui_draw(c, &mut b) }, BK_OK);
     assert_eq!(a.as_bytes(), b.as_bytes());
-    let want: Vec<(BkUiDrawCmd, String)> = rust.draw_list().iter().map(ccmd).collect();
+    let want: Vec<(BkUiDrawCmd, String)> = rust.draw_list().iter().flat_map(ccmd).collect();
     assert_eq!(c_draw_list(c), want);
     assert!(
         want.iter().any(|(c, _)| c.kind == BK_UI_DRAW_IMAGE)
@@ -1231,6 +1258,38 @@ fn draw_list_calls() {
     }
 }
 
+/// A label wrapping at the width the layout gives it (`bk_ui_set_wrap`, 0.35) comes as one `BK_UI_DRAW_LAYOUT` per
+/// line, with its text, the same as the Rust list's lines.
+#[test]
+fn wrapping_labels_come_line_by_line() {
+    let text = "A label long enough to wrap onto lines";
+    let ui = new_ui(300, 200);
+    let mut rust = Ui::new(300, 200);
+    unsafe {
+        let mut col = 0;
+        assert_eq!(bk_ui_add_column(ui, BK_UI_ROOT, &mut col), BK_OK);
+        assert_eq!(bk_ui_set_size(ui, col, csize(Size::Fixed(90.0)), csize(Size::Fit)), BK_OK);
+        let mut a = 0;
+        let (p, n) = s(text);
+        assert_eq!(bk_ui_add_label(ui, col, p, n, &mut a), BK_OK);
+        assert_eq!(bk_ui_wrap(ui, a), 0);
+        assert_eq!(bk_ui_set_wrap(ui, a, 1), BK_OK);
+        assert_eq!(bk_ui_wrap(ui, a), 1);
+        let rc = rust.add_column(rust.root()).unwrap();
+        rust.set_size(rc, Size::Fixed(90.0), Size::Fit).unwrap();
+        let ra = rust.add_label(rc, text).unwrap();
+        rust.set_wrap(ra, true).unwrap();
+        let list = c_draw_list(ui);
+        let lines: Vec<&(BkUiDrawCmd, String)> = list.iter().filter(|(c, _)| c.kind == BK_UI_DRAW_LAYOUT).collect();
+        assert!(lines.len() >= 3, "{lines:?}");
+        assert_eq!(lines.iter().map(|(_, t)| t.as_str()).collect::<String>(), text);
+        assert!(lines.windows(2).all(|w| w[1].0.y > w[0].0.y), "one under another");
+        let want: Vec<(BkUiDrawCmd, String)> = rust.draw_list().iter().flat_map(ccmd).collect();
+        assert_eq!(list, want);
+        bk_ui_free(ui);
+    }
+}
+
 #[cfg(feature = "window")]
 fn ev(kind: u32, a: i32, b: i32, c: i32) -> InputEvent {
     InputEvent { kind, a, b, c, ..Default::default() }
@@ -1686,7 +1745,7 @@ fn panels_match_rust() {
             );
         }
         assert_eq!(c_poll_all(c), rust_poll_all(&mut ui));
-        let want: Vec<(BkUiDrawCmd, String)> = ui.draw_list().iter().map(ccmd).collect();
+        let want: Vec<(BkUiDrawCmd, String)> = ui.draw_list().iter().flat_map(ccmd).collect();
         assert_eq!(c_draw_list(c), want);
         assert_eq!(bk_ui_free(c), BK_OK);
     }
@@ -1797,7 +1856,7 @@ fn docking_matches_rust() {
         let (tp, tl) = s(&text);
         assert_eq!(bk_ui_set_dock_layout_text(c, dock, tp, tl, null_mut()), BK_OK);
         assert_eq!(bk_ui_dock_layout_text(c, BK_UI_ROOT, null_mut(), 0, &mut 0), BK_ERR_INVALID);
-        let want: Vec<(BkUiDrawCmd, String)> = ui.draw_list().iter().map(ccmd).collect();
+        let want: Vec<(BkUiDrawCmd, String)> = ui.draw_list().iter().flat_map(ccmd).collect();
         assert_eq!(c_draw_list(c), want);
         assert_eq!(bk_ui_free(c), BK_OK);
     }
@@ -1964,7 +2023,7 @@ fn same_view(ui: &mut Ui, c: *mut BkUi, v: u32) -> Result<(), TestCaseError> {
     let (mut ox, mut oy) = (0.0, 0.0);
     prop_assert_eq!(unsafe { bk_ui_scroll_offset(c, v, &mut ox, &mut oy) }, BK_OK);
     prop_assert_eq!((ox, oy), ui.scroll_offset(rv).unwrap());
-    let want: Vec<(BkUiDrawCmd, String)> = ui.draw_list().iter().map(ccmd).collect();
+    let want: Vec<(BkUiDrawCmd, String)> = ui.draw_list().iter().flat_map(ccmd).collect();
     prop_assert_eq!(c_draw_list(c), want);
     Ok(())
 }
@@ -2396,7 +2455,7 @@ proptest! {
         prop_assert_eq!(lines, ui.text_line_count(rt).unwrap());
         let sel = c_read(|b, cap, l| unsafe { bk_ui_selected_text(c, t, b, cap, l) }).unwrap();
         prop_assert_eq!(sel, ui.selected_text(rt).unwrap());
-        let want: Vec<(BkUiDrawCmd, String)> = ui.draw_list().iter().map(ccmd).collect();
+        let want: Vec<(BkUiDrawCmd, String)> = ui.draw_list().iter().flat_map(ccmd).collect();
         prop_assert_eq!(c_draw_list(c), want);
         prop_assert_eq!(unsafe { bk_ui_free(c) }, BK_OK);
     }
@@ -2672,7 +2731,7 @@ fn two_inspectors(o: &mut CObj) -> (Ui, *mut BkUi, WidgetId) {
 
 /// The same draw list and events (the C ones returned).
 fn same_insp(ui: &mut Ui, c: *mut BkUi) -> Vec<BkUiEvent> {
-    let want: Vec<_> = ui.draw_list().iter().map(ccmd).collect();
+    let want: Vec<_> = ui.draw_list().iter().flat_map(ccmd).collect();
     assert_eq!(c_draw_list(c), want);
     let ev = c_poll_all(c);
     assert_eq!(ev, rust_poll_all(ui));
@@ -2896,7 +2955,7 @@ fn anim_apply(ui: &mut Ui, c: *mut BkUi, ids: &[u32], op: &AnimOp) -> Result<(),
         }
         AnimOp::Step(dt) => {
             prop_assert_eq!(unsafe { bk_ui_step(c, dt) }, if ui.step(dt).is_ok() { BK_OK } else { BK_ERR_INVALID });
-            let want: Vec<_> = ui.draw_list().iter().map(ccmd).collect();
+            let want: Vec<_> = ui.draw_list().iter().flat_map(ccmd).collect();
             prop_assert_eq!(c_draw_list(c), want);
         }
     }
@@ -2971,7 +3030,7 @@ fn animation_calls() {
             ui.imm_animate(Anim::offset(0.0, 8.0, 0.2)).unwrap();
             assert_eq!(bk_ui_imm_end(c), BK_OK);
             ui.imm_end().unwrap();
-            let want: Vec<_> = ui.draw_list().iter().map(ccmd).collect();
+            let want: Vec<_> = ui.draw_list().iter().flat_map(ccmd).collect();
             assert_eq!(c_draw_list(c), want, "frame {frame}");
             assert_eq!(bk_ui_step(c, 0.1), BK_OK);
             ui.step(0.1).unwrap();

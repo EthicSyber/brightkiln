@@ -2236,6 +2236,14 @@
 #define BK_UI_DRAW_POP_CLIP 5
 
 /**
+ * One line of laid-out text (a wrapping, rich or cut label; 0.35): its text (fetch it with `bk_ui_draw_text`)
+ * with the line's top-left corner at (`x`, `y`), in `color`, laid out from font `font` at `px` pixels.
+ * `bk_ui_draw` and `bk_ui_draw_canvas` draw it fully (rich styles, justification, kerning); a renderer of your own
+ * can draw the text as a `BK_UI_DRAW_TEXT` until the glyphs come to C.
+ */
+#define BK_UI_DRAW_LAYOUT 6
+
+/**
  * `bk_ui_key` modifier bits (the bits the actions layer uses for chords; not the window's `BK_MOD_*` bits).
  */
 #define BK_UI_MOD_CTRL 1
@@ -13669,8 +13677,8 @@ int32_t bk_ui_last_draw_list(const BkUi *ui,
                              size_t *count);
 
 /**
- * The text of command `index` of the last built draw list (a `BK_UI_DRAW_TEXT`): at most `cap` bytes to `buf`, the
- * full length to `*len`.
+ * The text of command `index` of the last built draw list (a `BK_UI_DRAW_TEXT` or a `BK_UI_DRAW_LAYOUT` line): at
+ * most `cap` bytes to `buf`, the full length to `*len`.
  */
 int32_t bk_ui_draw_text(const BkUi *ui,
                         size_t index,
@@ -14234,12 +14242,15 @@ int32_t bk_ui_replace_range(BkUi *ui,
                             size_t len);
 
 /**
- * Wraps a text area's lines at its width (`wrap` not 0) or lets them run on (scrolling sideways).
+ * Wraps a text area's lines at its width (`wrap` not 0) or lets them run on (scrolling sideways); a label (0.35)
+ * wraps at the width the layout gives it, its height following its lines.
  */
-int32_t bk_ui_set_wrap(BkUi *ui, uint32_t id, int32_t wrap);
+int32_t bk_ui_set_wrap(BkUi *ui,
+                       uint32_t id,
+                       int32_t wrap);
 
 /**
- * 1 if a text area wraps its lines, else 0.
+ * 1 if a text area or a label wraps its lines, else 0.
  */
 int32_t bk_ui_wrap(const BkUi *ui, uint32_t id);
 

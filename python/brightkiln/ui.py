@@ -70,7 +70,7 @@ EASES = ("linear", "in_quad", "out_quad", "in_out_quad", "out_back", "step")
 ORIENTATIONS = ("horizontal", "vertical")
 SIDES = ("left", "right", "top", "bottom")
 SELECTION_MODES = ("none", "single", "multi")
-DRAW_KINDS = ("rect", "rect_outline", "text", "image", "push_clip", "pop_clip")
+DRAW_KINDS = ("rect", "rect_outline", "text", "image", "push_clip", "pop_clip", "layout")
 _SIZE_KINDS = ("fit", "fixed", "fill")
 # Window modifier bits (KMOD_SHIFT 1, KMOD_CTRL 2, ALT 4, SUPER 8) to the C API's BK_UI_MOD_* bits.
 _MODS = ((1, 2), (2, 1), (4, 4), (8, 8))
@@ -1513,7 +1513,8 @@ class DrawCmd:
     """One drawing step from `Ui.draw_list`, in physical pixels. `kind` says which attributes are used (the rest
     are None): ``"rect"`` (`rect`, `color`), ``"rect_outline"`` (`rect`, `thickness`, `color`, drawn inward),
     ``"text"`` (`pos` of the top-left corner, `text`, `px`, `color`, `font`), ``"image"`` (`rect`, `image`, `src`,
-    `tint`), ``"push_clip"`` (`rect`) and ``"pop_clip"``."""
+    `tint`), ``"push_clip"`` (`rect`), ``"pop_clip"`` and ``"layout"`` (0.35: one line of laid-out text, a wrapping,
+    rich or cut label's, with the same attributes as ``"text"``; `Ui.draw` draws it fully, styles included)."""
 
     __slots__ = ("kind", "rect", "color", "thickness", "pos", "text", "px", "font", "image", "src", "tint")
 
@@ -2753,11 +2754,12 @@ class Ui:
                                       len(t)))
 
     def set_wrap(self, widget, wrap):
-        """Wrap a text area's lines at its width, or let them run on (scrolling sideways; the default)."""
+        """Wrap a text area's lines at its width, or let them run on (scrolling sideways; the default). A label (0.35)
+        wraps at the width the layout gives it, its height following its lines."""
         _check(_L.bk_ui_set_wrap(self._handle, _id(widget), _bool(wrap, "wrap")))
 
     def wrap(self, widget):
-        """Whether a text area wraps its lines."""
+        """Whether a text area or a label wraps its lines."""
         return _check(_L.bk_ui_wrap(self._handle, _id(widget))) == 1
 
     def set_undo_limit(self, widget, limit):
@@ -2885,12 +2887,12 @@ class Ui:
         _check(_L.bk_ui_last_draw_list(self._handle, arr, n.value, ctypes.byref(n)))
         out = []
         for i, c in enumerate(arr[: n.value]):
-            kind = DRAW_KINDS[c.kind]
+            kind = DRAW_KINDS[c.kind] if c.kind < len(DRAW_KINDS) else "unknown"
             if kind == "rect":
                 out.append(DrawCmd(kind, rect=_rect_out(c.rect), color=_color_out(c.color)))
             elif kind == "rect_outline":
                 out.append(DrawCmd(kind, rect=_rect_out(c.rect), thickness=c.thickness, color=_color_out(c.color)))
-            elif kind == "text":
+            elif kind in ("text", "layout"):
                 text = _read_text(_L.bk_ui_draw_text, self._handle, i)
                 out.append(DrawCmd(kind, pos=(c.x, c.y), text=text, px=c.px, color=_color_out(c.color), font=c.font))
             elif kind == "image":

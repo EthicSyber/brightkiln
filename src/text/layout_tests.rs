@@ -693,3 +693,57 @@ fn glyphs_outside_the_clip_are_not_rasterized() {
     let i = set.glyph_bitmap(FaceId(0), GlyphId(5), 300.0, 0, Synthesis::default(), away);
     assert!(Arc::ptr_eq(&h, &i));
 }
+
+#[test]
+fn drawing_lines_and_skipping_what_cannot_show() {
+    // `draw_lines` over every line is `draw`; a range draws only its lines; glyphs far off the target are skipped
+    // without changing a pixel (a crop of a wide drawing).
+    let set = FontSet::new();
+    let mut t = RichText::new(&"wavy kiln text ".repeat(30), Style::new().size_px(12.0).color([0.1, 0.2, 0.6, 1.0]));
+    t.push_span(5..9, Style::new().decoration(DecorationLine::underline()).decoration_style(DecorationStyle::Wavy))
+        .unwrap();
+    t.push_span(200..260, Style::new().size_px(30.0)).unwrap();
+    let wrapped = set.layout(&t, &LayoutOptions::new().width(300.0));
+    let white = crate::Color::new(255, 255, 255, 255);
+    let (mut a, mut b) = (Surface::new(320, 400), Surface::new(320, 400));
+    a.fill(white);
+    b.fill(white);
+    wrapped.draw(&set, &mut a, 3, 4);
+    wrapped.draw_lines(&set, &mut b, 3, 4, 0..usize::MAX, None);
+    assert_eq!(a.as_bytes(), b.as_bytes());
+    let (mut c, mut d) = (Surface::new(320, 400), Surface::new(320, 400));
+    c.fill(white);
+    d.fill(white);
+    wrapped.draw_lines(&set, &mut c, 3, 4, 1..3, None);
+    assert_ne!(c.as_bytes(), d.as_bytes());
+    let top = (4.0 + wrapped.lines()[1].top) as i32 - 1;
+    assert!((0..top.max(0)).all(|y| (0..320).all(|x| c.get(x, y) == Some(white))), "nothing above line 1");
+    // One long line, drawn 1500 px to the left onto a narrow target: the same pixels as a crop of the whole.
+    let long = set.layout(&t, &LayoutOptions::new());
+    let w = long.size().0.ceil() as u32 + 8;
+    let mut whole = Surface::new(w, 48);
+    whole.fill(white);
+    long.draw(&set, &mut whole, 0, 6);
+    let mut part = Surface::new(200, 48);
+    part.fill(white);
+    long.draw(&set, &mut part, -1500, 6);
+    for y in 0..48 {
+        for x in 0..200 {
+            assert_eq!(part.get(x, y), whole.get(x + 1500, y), "({x}, {y})");
+        }
+    }
+    // A paint fills the root's inherited colour and scales the others' alpha.
+    let mut ui = RichText::new("ab", Style::new().size_px(20.0).color(super::INHERIT));
+    ui.push_span(1..2, Style::new().color([1.0, 0.0, 0.0, 1.0])).unwrap();
+    let l = set.layout(&ui, &LayoutOptions::new());
+    let mut s = Surface::new(40, 30);
+    l.draw(&set, &mut s, 0, 0);
+    assert!(s.as_bytes().chunks(4).all(|p| p[..3] == [0, 0, 0] || p[0] > 0), "INHERIT alone draws nothing");
+    let mut s = Surface::new(40, 30);
+    l.draw_lines(&set, &mut s, 0, 0, 0..1, Some(crate::Color::new(0, 0, 255, 255)));
+    let px: Vec<&[u8]> = s.as_bytes().chunks(4).filter(|p| p[3] > 0).collect();
+    assert!(px.iter().any(|p| p[2] > 0 && p[0] == 0) && px.iter().any(|p| p[0] > 0 && p[2] == 0));
+    let mut s = Surface::new(40, 30);
+    l.draw_lines(&set, &mut s, 0, 0, 0..1, Some(crate::Color::new(0, 0, 255, 0)));
+    assert!(s.as_bytes().iter().all(|&v| v == 0), "a transparent paint hides both");
+}

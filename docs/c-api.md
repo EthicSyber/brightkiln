@@ -1797,7 +1797,9 @@ int main(void) {
 - **Drawing**: `bk_ui_draw` (a `BkSurface`), `bk_ui_draw_canvas` (`BK_GPU`, a `BkGpuCanvas`: the same pixels within 2
   per channel) and `bk_ui_draw_list` (an array of `BkUiDrawCmd`, `kind` one of `BK_UI_DRAW_*`) each end the frame.
   `bk_ui_last_draw_list` copies the last built list again without ending another frame, and `bk_ui_draw_text` gives
-  a text command's text by index.
+  a text command's text by index. Laid-out text (a label that wraps, 0.35) comes as `BK_UI_DRAW_LAYOUT`, one command
+  per line with its text, position, font and size: `bk_ui_draw` and `bk_ui_draw_canvas` draw it fully, and a renderer
+  of your own can draw each line as it draws `BK_UI_DRAW_TEXT`.
 
 ```c
 #include <stdint.h>
@@ -2308,7 +2310,8 @@ into the whole text (a line break counts 1).
   &caret)`, `_set_text_selection`, `_selected_text`, `_text_len`, `_text_line_count`.
 - `bk_ui_replace_range(ui, id, start, end, s, len)` edits (undoable on its own, no event); `bk_ui_type_text` types
   into the focused one, replacing its selection. `bk_ui_set_max_chars`/`_max_chars`, `bk_ui_set_wrap` /
-  `bk_ui_wrap(ui, id)` (text areas; 1 or 0), `bk_ui_set_undo_limit` / `bk_ui_undo_limit(ui, id, &limit)` (1000 by
+  `bk_ui_wrap(ui, id)` (text areas, and labels since 0.35, which then wrap at the width the layout gives them and
+  grow to their lines; 1 or 0), `bk_ui_set_undo_limit` / `bk_ui_undo_limit(ui, id, &limit)` (1000 by
   default), `bk_ui_undo`/`_redo` (1 if there was a step, no event), `_can_undo`/`_can_redo`. Typing groups into one
   undo step until a pause of a second on `bk_ui_step`'s clock.
 - The clipboard: by default a string kept in the Ui. `bk_ui_set_clipboard(ui, &clipboard)` gives your own as a

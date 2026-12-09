@@ -1798,3 +1798,36 @@ module others will reuse.
   segments (so ASCII sentences stop where 0.34's three character classes did); `word_right` / `word_left` cross
   lines through them. `word_at` (double click) is the segment there, or its run of white space or of other
   segments. `unit` keeps a double or triple click's word or line, which drag-selecting extends by whole units.
+
+## Labels on layouts (`ui/label.rs`, 0.35 4c2a)
+
+- A label's extra settings live in `Node::label` (`Option<Box<LabelText>>`, made by the first setter); its plain text
+  stays in `Content::Label`. `needs_layout` (rich, wrapping, an ellipsis or a line limit) decides between
+  `DrawCmd::Text` (aligned by moving x, when it fits) and `DrawCmd::Layout`. `Node::cut` records what the last draw
+  left out (`is_truncated`).
+- `shown(set, label, text, font, px, lh, width, fit)` lays a label out and caches up to four results on the label,
+  keyed by font, px, line height, wrap width and the box (`fit`, kept only for an ellipsis or for aligning lines that
+  do not wrap); any setter or text change clears the cache. Measuring and drawing at the same width hit the same
+  entry, so the `Arc` drawn is the same from frame to frame.
+- The root style (`ui_root`): the family `bk_sans` or `bk-ui-font-N` (the name `register_font` added the font under),
+  the size, `line-height` as `Font`'s whole-pixel height in px, and `text::INHERIT` as the colour; a rich label's own
+  root fields go over it (`with_ui_root`). `Layout::draw_items` paints `INHERIT` in the command's colour and scales
+  other colours' alpha by it.
+- Ellipsis (`lay_out`): lines kept are the line limit, and (with an ellipsis) those fitting the box's height. Lines
+  wider than the space, and the last kept line when lines are left out, are cut (`cut_point`: the widest cluster
+  boundary where the line's text plus the ellipsis fits, white space before it trimmed); `excerpt` rebuilds the rich
+  text from the kept pieces (spans projected onto them; a span reaching a cut covers the ellipsis), which is laid out
+  again and checked (each piece one line, ending where it should, no wider than the space); an offending cut steps
+  back a cluster, up to 8 times.
+- Height for width (`layout::run`): `passes` measures and arranges; `given_widths` then gives each wrapping label the
+  content width it was arranged to (`content_box`, so the same width drawing uses), and if any label's height at it
+  differs, `passes` runs once more. The label asks for its unwrapped width (`content_size`).
+- `Layout::draw_items` is the one walk both renderers use (`draw_lines` for surfaces, `Canvas::draw_layout_lines`):
+  lines in the range, skipped when their box with the glyph reach (four of the line's largest size, what
+  rasterizing keeps around a pen) misses the target; within a line, the first glyph that can show is found by binary
+  search on pen x, and the walk stops past the right edge.
+- C (`ffi_ui.rs`): `c_cmds` expands each `DrawCmd::Layout` into one `BK_UI_DRAW_LAYOUT` per line drawn (x and y the
+  line's top-left, rounded; font and px from the root style, `layout_font`); `c_text` finds a C index's text by
+  counting through the Rust list.
+- Tests: `ui/label_tests.rs`, `text::layout_tests::drawing_lines_and_skipping_what_cannot_show`,
+  `ffi_ui::tests`, `gpu_golden::layouts_match_software` (the UI case).

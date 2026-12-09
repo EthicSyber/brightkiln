@@ -716,65 +716,57 @@ impl Canvas {
     /// as [`Layout::draw`](crate::text::Layout::draw) (glyphs through the atlas, keyed by face uid, glyph, size,
     /// quarter and synthesis; underlines and overlines first, line-throughs last).
     pub fn draw_layout(&mut self, set: &crate::text::FontSet, layout: &crate::text::Layout, x: i32, y: i32) {
-        use crate::text::{decoration_shape, surface_clip, to_color, DecorationKind, Pen, MAX_CACHED_PX};
-        let (ox, oy) = (x as f32, y as f32);
-        for under in [true, false] {
-            if !under {
-                let ctx = self.ctx.clone();
-                let mut atlas = ctx.atlas.lock().unwrap_or_else(|e| e.into_inner());
-                for g in layout.glyphs() {
-                    let pen = Pen::at(ox + g.x, oy + g.baseline);
-                    let clip = surface_clip(pen, i64::from(self.w), i64::from(self.h));
-                    let bitmap = set.glyph_bitmap(g.face_id, g.glyph, g.size, pen.quarter, g.synthesis, clip);
-                    if bitmap.width == 0 || bitmap.height == 0 {
-                        continue;
-                    }
-                    let (gx, gy) = (pen.x + i64::from(bitmap.left), pen.baseline - i64::from(bitmap.top));
-                    let color = to_color(g.color);
-                    let key = (set.face_uid(g.face_id), g.glyph.0, g.size.to_bits(), pen.quarter, g.synthesis.key());
-                    let slot = if g.size <= MAX_CACHED_PX { atlas.slot_for(&ctx, key, &bitmap) } else { None };
-                    let Some(slot) = slot else {
-                        self.blit_coverage(&bitmap.coverage, bitmap.width, gx, gy, color);
-                        continue;
-                    };
-                    let (sx0, sy0) = ((-gx).max(0), (-gy).max(0));
-                    let (sx1, sy1) =
-                        ((self.w as i64 - gx).min(bitmap.width as i64), (self.h as i64 - gy).min(bitmap.height as i64));
-                    if sx0 >= sx1 || sy0 >= sy1 {
-                        continue;
-                    }
-                    let dst = (gx + sx0, gy + sy0, gx + sx1, gy + sy1);
-                    let texel0 = (slot.x as f32 + sx0 as f32, slot.y as f32 + sy0 as f32);
-                    self.push_quad(
-                        BatchKey::Page(slot.page),
-                        Some(&slot.bind),
-                        dst,
-                        Some(texel0),
-                        to_f32(color),
-                        NO_SHAPE,
-                    );
+        self.draw_layout_lines(set, layout, x, y, 0..layout.lines().len(), None);
+    }
+
+    /// Draws `lines` of a layout as [`draw_layout`](Self::draw_layout) does, painted as the UI asks: the same walk
+    /// as the software renderer's (`Layout::draw_items`).
+    pub(crate) fn draw_layout_lines(
+        &mut self,
+        set: &crate::text::FontSet,
+        layout: &crate::text::Layout,
+        x: i32,
+        y: i32,
+        lines: std::ops::Range<usize>,
+        paint: Option<Color>,
+    ) {
+        use crate::text::{DecorationShape, DrawItem, MAX_CACHED_PX};
+        let ctx = self.ctx.clone();
+        let size = (self.w, self.h);
+        layout.draw_items(set, x, y, lines, paint, size, |item| match item {
+            DrawItem::Glyph { glyph: g, pen, bitmap, x: gx, y: gy, color } => {
+                let key = (set.face_uid(g.face_id), g.glyph.0, g.size.to_bits(), pen.quarter, g.synthesis.key());
+                let slot = if g.size <= MAX_CACHED_PX {
+                    let mut atlas = ctx.atlas.lock().unwrap_or_else(|e| e.into_inner());
+                    atlas.slot_for(&ctx, key, &bitmap)
+                } else {
+                    None
+                };
+                let Some(slot) = slot else {
+                    self.blit_coverage(&bitmap.coverage, bitmap.width, gx, gy, color);
+                    return;
+                };
+                let (sx0, sy0) = ((-gx).max(0), (-gy).max(0));
+                let (sx1, sy1) =
+                    ((self.w as i64 - gx).min(bitmap.width as i64), (self.h as i64 - gy).min(bitmap.height as i64));
+                if sx0 >= sx1 || sy0 >= sy1 {
+                    return;
+                }
+                let dst = (gx + sx0, gy + sy0, gx + sx1, gy + sy1);
+                let texel0 = (slot.x as f32 + sx0 as f32, slot.y as f32 + sy0 as f32);
+                self.push_quad(BatchKey::Page(slot.page), Some(&slot.bind), dst, Some(texel0), to_f32(color), NO_SHAPE);
+            }
+            DrawItem::Decoration(DecorationShape::Rects(rects), color) => {
+                for r in rects {
+                    self.fill_rect(r, color);
                 }
             }
-            for d in layout.decorations() {
-                if (d.kind == DecorationKind::LineThrough) == under {
-                    continue;
-                }
-                let color = to_color(d.color);
-                match decoration_shape(d, ox, oy, self.w as f32) {
-                    Some(crate::text::DecorationShape::Rects(rects)) => {
-                        for r in rects {
-                            self.fill_rect(r, color);
-                        }
-                    }
-                    Some(crate::text::DecorationShape::Path(p)) => {
-                        if let Some((r, cov)) = crate::text::path_coverage(&p, self.w, self.h) {
-                            self.blit_coverage(&cov, r.w as usize, i64::from(r.x), i64::from(r.y), color);
-                        }
-                    }
-                    None => {}
+            DrawItem::Decoration(DecorationShape::Path(p), color) => {
+                if let Some((r, cov)) = crate::text::path_coverage(&p, self.w, self.h) {
+                    self.blit_coverage(&cov, r.w as usize, i64::from(r.x), i64::from(r.y), color);
                 }
             }
-        }
+        });
     }
 
     /// Blends coverage (0-255, row-major, `w` wide) in a colour at (x, y), clipped to the canvas, through a

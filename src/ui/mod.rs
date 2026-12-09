@@ -26,6 +26,12 @@
 //! passing through to the game) report what the user changed as [`UiEventKind::Changed`] and
 //! [`UiEventKind::Submitted`] events; changes made by your own calls queue nothing.
 //!
+//! **Labels** show their text as given ([`Ui::add_label`]), or wrap at a width of their own
+//! ([`Ui::set_wrap_width`]) or at the width the layout gives them, their height following
+//! ([`Ui::set_wrap`]), align ([`Ui::set_text_align`]), cut with an ellipsis ([`Ui::set_text_overflow`]) or after
+//! some lines ([`Ui::set_max_lines`]), and show rich text ([`Ui::add_rich_label`]); those lay out through the text
+//! engine ([`crate::text`]) and draw as [`DrawCmd::Layout`].
+//!
 //! **Focus and navigation**: enabled, shown buttons, checkboxes, sliders, text inputs and viewports take focus (a click
 //! focuses; [`Ui::focus`]). Keys come in through `Ui::handle_event` or plain [`Ui::key`] and [`Ui::type_text`] calls:
 //! Tab and Shift+Tab go through the focusable widgets in tree order, the arrow keys move to the nearest one in that
@@ -348,6 +354,9 @@ mod draw;
 mod focus;
 mod imm;
 mod inspector;
+mod label;
+#[cfg(test)]
+mod label_tests;
 mod layout;
 mod menus;
 mod owned;
@@ -369,6 +378,8 @@ pub use dock::{DockLayoutError, DockSide, DockTarget};
 pub use draw::DrawCmd;
 pub use focus::UiNav;
 pub use inspector::{PropValue, Property, PropertySource};
+pub(crate) use label::layout_font;
+pub use label::TextOverflow;
 pub use menus::{CommandCheck, CommandId, Platform};
 pub use panels::Orientation;
 pub use picker::{parse_color_text, ColorMap, PickerPart};
@@ -897,10 +908,12 @@ struct Node {
     font: FontId,
     visible: bool,
     enabled: bool,
-    weight: f32,    // share of its split, as a pane
-    title: String,  // tab title, as a page
-    closable: bool, // a close mark on its tab header, as a page
+    weight: f32,                          // share of its split, as a pane
+    title: String,                        // tab title, as a page
+    closable: bool,                       // a close mark on its tab header, as a page
     fit_scale: f32, // share of the theme's length a slider or text input asks for (inspector editors)
+    label: Option<Box<label::LabelText>>, // a label's wrapping, alignment, cutting and rich text (0.35)
+    cut: bool,      // a label's text was not all shown at the last draw
     // Layout results.
     shown: bool,
     fit: [f32; 2],
@@ -926,6 +939,8 @@ impl Node {
             title: String::new(),
             closable: false,
             fit_scale: 1.0,
+            label: None,
+            cut: false,
             shown: false,
             fit: [0.0; 2],
             lrect: [0.0; 4],
@@ -988,6 +1003,8 @@ pub struct Ui {
     scale: f32,
     theme: Theme,
     fonts: Vec<Font>,
+    /// The fonts as a font set for laid-out text: bk_sans, then each registered font as a family of its own.
+    set: crate::text::FontSet,
     images: Vec<Surface>,
     #[cfg(feature = "gpu")]
     gpu_images: GpuImages,
@@ -1030,6 +1047,12 @@ pub struct Ui {
     grid_wants: Vec<(WidgetId, u64)>, // thumbnails asked for during a layout, queued after it
 }
 
+/// The font set every `Ui` starts from, built once: clones share its glyph cache.
+fn base_set() -> crate::text::FontSet {
+    static SET: std::sync::OnceLock<crate::text::FontSet> = std::sync::OnceLock::new();
+    SET.get_or_init(crate::text::FontSet::new).clone()
+}
+
 /// The first id of the images the UI owns (a colour picker's, a thumbnail grid's).
 const OWNED_BASE: u32 = 0x8000_0000;
 
@@ -1054,6 +1077,7 @@ impl Ui {
             scale: 1.0,
             theme: Theme::default(),
             fonts: vec![Font::builtin()],
+            set: base_set(),
             images: Vec::new(),
             #[cfg(feature = "gpu")]
             gpu_images: Vec::new(),
@@ -1338,6 +1362,14 @@ impl Ui {
     /// (such as line breaks; a text area keeps line breaks), keeps at most its maximum number of characters, puts the
     /// caret at the end and clears its undo history; no event is queued.
     pub fn set_text(&mut self, id: WidgetId, text: &str) -> Result<(), UiError> {
+        let n = self.node_mut(id)?;
+        if let (Content::Label(t), Some(l)) = (&n.content, n.label.as_mut()) {
+            if l.rich.is_some() || t != text {
+                l.rich = None;
+                l.clear();
+                self.layout_dirty = true;
+            }
+        }
         match &mut self.node_mut(id)?.content {
             Content::Label(t) | Content::Button(t) | Content::Checkbox(t, _) | Content::Menu(t) => {
                 if t != text {
@@ -1529,6 +1561,12 @@ impl Ui {
         Ok(())
     }
 
+    /// The UI's fonts as a font set, for drawing [`DrawCmd::Layout`] commands ([`DrawCmd::draw_layout`]): bk_sans,
+    /// then each registered font as a family of its own (with bk_sans as the fallback).
+    pub fn font_set(&self) -> &crate::text::FontSet {
+        &self.set
+    }
+
     /// The current theme.
     pub fn theme(&self) -> &Theme {
         &self.theme
@@ -1537,6 +1575,8 @@ impl Ui {
     /// Register a font for [`Ui::set_font`].
     pub fn register_font(&mut self, font: Font) -> Result<FontId, UiError> {
         check(self.fonts.len() < u32::MAX as usize - 1, "too many fonts")?;
+        let family = label::family_name(FontId(self.fonts.len() as u32 + 1));
+        self.set.add_as(font.face().clone(), &family).map_err(|_| UiError::InvalidValue("too many fonts"))?;
         self.fonts.push(font);
         Ok(FontId(self.fonts.len() as u32))
     }
@@ -1933,7 +1973,7 @@ impl Ui {
     /// Draw the UI onto `dst` (within its clip rectangle, which is left as it was). Ends the frame.
     pub fn draw(&mut self, dst: &mut Surface) {
         self.prepare();
-        draw::render_surface(&self.cmds, &mut self.fonts, &self.images, &self.owned, dst);
+        draw::render_surface(&self.cmds, &mut self.fonts, &self.set, &self.images, &self.owned, dst);
     }
 
     /// Draw the UI onto a GPU canvas: the same pixels as [`Ui::draw`], within 2 per channel. Images are uploaded to
@@ -1957,6 +1997,14 @@ impl Ui {
     #[cfg(feature = "gpu")]
     pub fn draw_canvas(&mut self, dst: &mut crate::gpu::Canvas) {
         self.prepare();
-        draw::render_canvas(&self.cmds, &mut self.fonts, &self.images, &mut self.owned, &mut self.gpu_images, dst);
+        draw::render_canvas(
+            &self.cmds,
+            &mut self.fonts,
+            &self.set,
+            &self.images,
+            &mut self.owned,
+            &mut self.gpu_images,
+            dst,
+        );
     }
 }

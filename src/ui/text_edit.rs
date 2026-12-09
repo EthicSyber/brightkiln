@@ -1024,8 +1024,19 @@ impl Ui {
         self.editor(id).and_then(|e| e.max_chars)
     }
 
-    /// Whether a text area wraps its lines at its width (off by default: lines scroll sideways). Text areas only.
+    /// Whether a text area wraps its lines at its width (off by default: lines scroll sideways), or a label wraps
+    /// at the width the layout gives it (its height then follows: height for width). Text areas and labels only.
+    ///
+    /// A wrapping label asks for its unwrapped width and wraps when its parent gives it less: stretched across a
+    /// column, along a [`Size::Fill`](super::Size::Fill) axis, in a split's pane or a box of fixed width. A `Fit`
+    /// label in a row keeps its unwrapped width. [`Ui::set_wrap_width`] wraps at a width of its own instead.
     pub fn set_wrap(&mut self, id: WidgetId, wrap: bool) -> Result<(), UiError> {
+        if self.kind(id) == Some(super::WidgetKind::Label) {
+            let l = self.label_mut(id)?;
+            l.wrap = wrap;
+            l.given_w = None;
+            return Ok(());
+        }
         let e = self.editor_or(id)?;
         if !e.multi {
             return Err(UiError::WrongKind);
@@ -1041,8 +1052,11 @@ impl Ui {
         Ok(())
     }
 
-    /// Whether a text area wraps its lines.
+    /// Whether a text area or a label wraps its lines (a label also when it has a [wrap width](Ui::set_wrap_width)).
     pub fn wrap(&self, id: WidgetId) -> Option<bool> {
+        if self.kind(id) == Some(super::WidgetKind::Label) {
+            return Some(self.label_wraps(id));
+        }
         self.editor(id).filter(|e| e.multi).map(|e| e.wrap)
     }
 

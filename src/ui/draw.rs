@@ -5,10 +5,16 @@ use super::panels::{Drag, PartKind};
 use super::{intersect, Content, FontId, ImageId, Ui, WidgetId, WidgetStyle, ROOT};
 use crate::sprite::BlitOptions;
 use crate::surface::{Color, Rect, Surface};
-use crate::text::Font;
+use crate::text::{Font, FontSet, Layout};
+use std::ops::Range;
+use std::sync::Arc;
 
 /// One drawing step, in physical pixels. Commands are drawn in order, alpha-blended.
-#[derive(Clone, Debug, PartialEq)]
+///
+/// More kinds may come (it is `#[non_exhaustive]`, since 0.35): a renderer of your own should draw what it knows
+/// and can draw the rest onto a surface with [`Ui::draw`] or, for [`DrawCmd::Layout`], [`DrawCmd::draw_layout`].
+#[derive(Clone, Debug)]
+#[non_exhaustive]
 pub enum DrawCmd {
     /// A filled rectangle.
     Rect {
@@ -56,6 +62,77 @@ pub enum DrawCmd {
     PushClip(Rect),
     /// End the limit set by the matching `PushClip`.
     PopClip,
+    /// Lines of laid-out text (wrapping labels, rich labels, labels cut with an ellipsis; text fields from 0.35
+    /// 4c2b) with the layout's top-left corner at (x, y): only `lines` are drawn. Text without a colour of its own
+    /// is drawn in `color`; text with one (a rich label's span) keeps it, its alpha scaled by `color`'s. Draw it
+    /// with [`DrawCmd::draw_layout`] and the UI's [font set](Ui::font_set).
+    Layout {
+        /// Left edge of the layout.
+        x: i32,
+        /// Top edge of the layout.
+        y: i32,
+        /// The layout (shared with the UI, which keeps it while the text and its box stay the same).
+        layout: Arc<Layout>,
+        /// The lines drawn.
+        lines: Range<usize>,
+        /// The colour of text without its own.
+        color: Color,
+    },
+}
+
+impl PartialEq for DrawCmd {
+    /// Layouts compare by identity (the same `Arc`), everything else by value.
+    fn eq(&self, other: &DrawCmd) -> bool {
+        use DrawCmd::*;
+        match (self, other) {
+            (Rect { rect: a, color: c }, Rect { rect: b, color: d }) => a == b && c == d,
+            (RectOutline { rect: a, thickness: t, color: c }, RectOutline { rect: b, thickness: u, color: d }) => {
+                a == b && t == u && c == d
+            }
+            (
+                Text { x: a, y: b, text: c, px: d, color: e, font: f },
+                Text { x: g, y: h, text: i, px: j, color: k, font: l },
+            ) => a == g && b == h && c == i && d == j && e == k && f == l,
+            (Image { rect: a, image: b, src: c, tint: d }, Image { rect: e, image: f, src: g, tint: h }) => {
+                a == e && b == f && c == g && d == h
+            }
+            (PushClip(a), PushClip(b)) => a == b,
+            (PopClip, PopClip) => true,
+            (
+                Layout { x: a, y: b, layout: c, lines: d, color: e },
+                Layout { x: f, y: g, layout: h, lines: i, color: j },
+            ) => a == f && b == g && Arc::ptr_eq(c, h) && d == i && e == j,
+            _ => false,
+        }
+    }
+}
+
+impl DrawCmd {
+    /// Draws a [`DrawCmd::Layout`] onto a surface (within its clip rectangle) as [`Ui::draw`] does, with the UI's
+    /// font set ([`Ui::font_set`]); other commands draw nothing. For renderers of your own.
+    ///
+    /// ```
+    /// use brightkiln::ui::{DrawCmd, Ui};
+    /// use brightkiln::{Color, Surface};
+    ///
+    /// let mut ui = Ui::new(120, 80);
+    /// let label = ui.add_label(ui.root(), "A label that wraps onto more lines").unwrap();
+    /// ui.set_wrap_width(label, Some(60.0)).unwrap();
+    /// let cmds = ui.draw_list().to_vec();
+    /// let mut s = Surface::new(120, 80);
+    /// for c in &cmds {
+    ///     if let DrawCmd::Layout { lines, .. } = c {
+    ///         assert!(lines.len() > 1);
+    ///         c.draw_layout(ui.font_set(), &mut s);
+    ///     }
+    /// }
+    /// assert!(s.as_bytes().iter().any(|&b| b > 0));
+    /// ```
+    pub fn draw_layout(&self, set: &FontSet, dst: &mut Surface) {
+        if let DrawCmd::Layout { x, y, layout, lines, color } = self {
+            layout.draw_lines(set, dst, *x, *y, lines.clone(), Some(*color));
+        }
+    }
 }
 
 /// The content box of a widget in physical pixels (its rectangle less its padding, every edge rounded).
@@ -174,7 +251,15 @@ pub(super) fn build(ui: &mut Ui) {
             let px = style.text_px * ui.scale;
             let centred = matches!(content, Content::Button(_));
             match content {
-                Content::Label(text) | Content::Button(text) if !text.is_empty() && colors.text.a > 0 => {
+                Content::Label(text) if !text.is_empty() && colors.text.a > 0 => {
+                    super::label::draw(ui, &mut cmds, id, text, px, font, colors.text, rect);
+                }
+                Content::Label(_) => {
+                    if let Ok(n) = ui.node_mut(id) {
+                        n.cut = false;
+                    }
+                }
+                Content::Button(text) if !text.is_empty() && colors.text.a > 0 => {
                     let cb = content_box(ui, id);
                     let (tw, th) = ui.fonts[font.0 as usize - 1].measure(&text, px);
                     // Centred in buttons; text too wide for its box starts at the left so its beginning shows.
@@ -350,6 +435,7 @@ fn font(fonts: &mut [Font], id: FontId) -> Option<&mut Font> {
 pub(super) fn render_surface(
     cmds: &[DrawCmd],
     fonts: &mut [Font],
+    set: &FontSet,
     images: &[Surface],
     owned: &[Option<super::OwnedImage>],
     dst: &mut Surface,
@@ -364,6 +450,9 @@ pub(super) fn render_surface(
                 f.draw(dst, text, *x, *y, *px, *color);
             }
         }
+        Op::Draw(DrawCmd::Layout { x, y, layout, lines, color }) => {
+            layout.draw_lines(set, dst, *x, *y, lines.clone(), Some(*color));
+        }
         Op::Draw(DrawCmd::Image { rect, image, src, tint }) => {
             if let Some(img) = super::owned::image_in(images, owned, *image) {
                 dst.blit_ex(img, rect.x as f32, rect.y as f32, &image_options(*rect, *src, *tint));
@@ -377,6 +466,7 @@ pub(super) fn render_surface(
 pub(super) fn render_canvas(
     cmds: &[DrawCmd],
     fonts: &mut [Font],
+    set: &FontSet,
     images: &[Surface],
     owned: &mut [Option<super::OwnedImage>],
     gpu_images: &mut super::GpuImages,
@@ -394,6 +484,9 @@ pub(super) fn render_canvas(
             if let Some(f) = font(fonts, *f) {
                 dst.draw_text(f, text, *x, *y, *px, *color);
             }
+        }
+        Op::Draw(DrawCmd::Layout { x, y, layout, lines, color }) => {
+            dst.draw_layout_lines(set, layout, *x, *y, lines.clone(), Some(*color));
         }
         Op::Draw(DrawCmd::Image { rect, image, src, tint }) => {
             let (img, slot) = match image.0.checked_sub(super::OWNED_BASE) {

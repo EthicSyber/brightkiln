@@ -10,6 +10,7 @@ use crate::imaging::path::{self, Path};
 use crate::surface::{Color, Surface};
 use crate::Rect;
 use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::Arc;
 
 /// One rasterized glyph: its bitmap's size and placement relative to its pen position's whole pixel and the
@@ -361,29 +362,115 @@ impl Layout {
     /// assert!((0..40).any(|x| s.get(x, 12).is_some_and(|c| c.r < 128))); // the 'H' crosses row 12
     /// ```
     pub fn draw(&self, set: &FontSet, dst: &mut Surface, x: i32, y: i32) {
+        self.draw_lines(set, dst, x, y, 0..self.lines().len(), None);
+    }
+
+    /// Draws `lines` of the layout onto a surface as [`draw`](Self::draw) does, painted as `paint` says (the UI's
+    /// colour override, which needs no reshaping).
+    pub(crate) fn draw_lines(
+        &self,
+        set: &FontSet,
+        dst: &mut Surface,
+        x: i32,
+        y: i32,
+        lines: Range<usize>,
+        paint: Option<Color>,
+    ) {
+        let size = (dst.width(), dst.height());
+        self.draw_items(set, x, y, lines, paint, size, |item| match item {
+            DrawItem::Glyph { bitmap, x, y, color, .. } => {
+                blend_coverage(dst, &bitmap.coverage, bitmap.width, x, y, color)
+            }
+            DrawItem::Decoration(shape, color) => draw_decoration(dst, shape, color),
+        });
+    }
+
+    /// What drawing `lines` of the layout with its top-left corner at (x, y) onto a `w` x `h` target takes, in
+    /// order: underlines and overlines, glyphs, line-throughs. Both renderers draw through this. Glyphs that cannot
+    /// reach the target are skipped before they are looked up (a long line is searched for its first visible
+    /// glyph, not walked).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn draw_items(
+        &self,
+        set: &FontSet,
+        x: i32,
+        y: i32,
+        lines: Range<usize>,
+        paint: Option<Color>,
+        (w, h): (u32, u32),
+        mut f: impl FnMut(DrawItem<'_>),
+    ) {
+        let lines = lines.start.min(self.lines().len())..lines.end.min(self.lines().len());
         let (ox, oy) = (x as f32, y as f32);
-        let (w, h) = (i64::from(dst.width()), i64::from(dst.height()));
-        let decorations = |under: bool, dst: &mut Surface| {
-            for d in self.decorations() {
+        let (wi, hi) = (i64::from(w), i64::from(h));
+        let decorations = |under: bool, f: &mut dyn FnMut(DrawItem<'_>)| {
+            for d in self.decorations().iter().filter(|d| lines.contains(&d.line)) {
                 if (d.kind == DecorationKind::LineThrough) != under {
-                    if let Some(shape) = decoration_shape(d, ox, oy, dst.width() as f32) {
-                        draw_decoration(dst, shape, to_color(d.color));
+                    if let Some(shape) = decoration_shape(d, ox, oy, w as f32) {
+                        f(DrawItem::Decoration(shape, painted(d.color, paint)));
                     }
                 }
             }
         };
-        decorations(true, dst);
-        for g in self.glyphs() {
-            let pen = Pen::at(ox + g.x, oy + g.baseline);
-            let clip = surface_clip(pen, w, h);
-            let bitmap = set.glyph_bitmap(g.face_id, g.glyph, g.size, pen.quarter, g.synthesis, clip);
-            if bitmap.width == 0 || bitmap.height == 0 {
+        decorations(true, &mut f);
+        let glyphs = self.glyphs();
+        for li in lines.clone() {
+            let line = &self.lines()[li];
+            let a = glyphs.partition_point(|g| g.line < li);
+            let b = a + glyphs[a..].partition_point(|g| g.line <= li);
+            let reach = self.line_glyph_reach(line) + 2.0;
+            // The line's box, with room for the tallest glyph, is above or below the target: nothing of it shows.
+            if oy + line.top + line.height + reach < 0.0 || oy + line.top - reach > h as f32 {
                 continue;
             }
-            let (gx, gy) = (pen.x + i64::from(bitmap.left), pen.baseline - i64::from(bitmap.top));
-            blend_coverage(dst, &bitmap.coverage, bitmap.width, gx, gy, to_color(g.color));
+            // Glyph pens go right along a line (up to kerning offsets, well inside the reach).
+            let first = a + glyphs[a..b].partition_point(|g| ox + g.x + 1.25 * reach < 0.0);
+            for g in &glyphs[first..b] {
+                let gx = ox + g.x;
+                if gx - 1.25 * reach > w as f32 {
+                    break;
+                }
+                let r = 4.0 * g.size + 2.0;
+                if gx + r < 0.0 {
+                    continue;
+                }
+                let pen = Pen::at(gx, oy + g.baseline);
+                let clip = surface_clip(pen, wi, hi);
+                let bitmap = set.glyph_bitmap(g.face_id, g.glyph, g.size, pen.quarter, g.synthesis, clip);
+                if bitmap.width == 0 || bitmap.height == 0 {
+                    continue;
+                }
+                let (bx, by) = (pen.x + i64::from(bitmap.left), pen.baseline - i64::from(bitmap.top));
+                f(DrawItem::Glyph { glyph: g, pen, bitmap, x: bx, y: by, color: painted(g.color, paint) });
+            }
         }
-        decorations(false, dst);
+        decorations(false, &mut f);
+    }
+}
+
+/// One thing [`Layout::draw_items`] draws: a glyph's bitmap at its top-left pixel, or a decoration's shape, each
+/// in its colour.
+#[cfg_attr(not(feature = "gpu"), allow(dead_code))] // the GPU renderer reads the glyph and pen
+pub(crate) enum DrawItem<'a> {
+    Glyph { glyph: &'a super::layout::PositionedGlyph, pen: Pen, bitmap: Arc<Glyph>, x: i64, y: i64, color: Color },
+    Decoration(DecorationShape, Color),
+}
+
+/// The colour the UI sets on the root of the layouts it makes: text and decorations still in it take the draw
+/// command's colour; any other colour (a span's own) keeps its own, its alpha scaled by the command's (so fades and
+/// dimmed states reach it too). Fully transparent, so a layout drawn without a paint shows none of it.
+pub(crate) const INHERIT: Rgba = [0.25, 0.5, 0.75, 0.0];
+
+/// A colour as painted: `c` itself without a paint; with one, as [`INHERIT`] says.
+fn painted(c: Rgba, paint: Option<Color>) -> Color {
+    match paint {
+        None => to_color(c),
+        Some(p) if c == INHERIT => p,
+        Some(p) => {
+            let mut o = to_color(c);
+            o.a = crate::sprite::mul255(u32::from(o.a), u32::from(p.a)) as u8;
+            o
+        }
     }
 }
 

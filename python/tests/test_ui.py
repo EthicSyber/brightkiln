@@ -462,6 +462,22 @@ def test_draw_list():
     assert cmds == u.draw_list()
 
 
+def test_wrapping_label_lines():
+    # A label that wraps (0.35) comes as one "layout" command per line.
+    u = ui.Ui(300, 200)
+    col = u.add_column(u.root)
+    u.set_size(col, ui.Size.fixed(90), ui.FIT)
+    label = u.add_label(col, "A label long enough to wrap onto lines")
+    u.set_wrap(label, True)
+    assert u.wrap(label)
+    lines = [c for c in u.draw_list() if c.kind == "layout"]
+    assert len(lines) >= 3
+    assert "".join(c.text for c in lines) == "A label long enough to wrap onto lines"
+    assert all(b.pos[1] > a.pos[1] for a, b in zip(lines, lines[1:]))
+    assert all(c.font == ui.BUILTIN_FONT and c.px > 0 for c in lines)
+    assert u.rect(label)[3] >= len(lines) * 10
+
+
 # ---------------------------------------------------------------- random trees
 
 

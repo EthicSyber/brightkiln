@@ -152,9 +152,9 @@ pub use style::{
 
 use crate::font::{Face, GlyphId};
 use crate::surface::{Color, Surface};
-pub(crate) use raster::Glyph;
 #[cfg(feature = "gpu")]
-pub(crate) use raster::{decoration_shape, path_coverage, surface_clip, to_color, DecorationShape, Pen, MAX_CACHED_PX};
+pub(crate) use raster::{path_coverage, DecorationShape, DrawItem, MAX_CACHED_PX};
+pub(crate) use raster::{Glyph, INHERIT};
 use std::collections::HashMap;
 
 /// A TrueType font that draws text onto surfaces (see [`Font::builtin`] for the built-in one).
@@ -229,6 +229,11 @@ impl Font {
     /// ```
     pub fn builtin_bytes() -> &'static [u8] {
         include_bytes!("../../assets/fonts/bk_sans.ttf")
+    }
+
+    /// The face it draws.
+    pub(crate) fn face(&self) -> &Face {
+        &self.face
     }
 
     /// Unique per loaded font; lets the GPU glyph atlas tell fonts apart.

@@ -1479,3 +1479,15 @@ GitHub). None of this applies on the maintainer's Mac.
   matched `text_parity.txt`'s).
 - UI tests: double and triple clicks count only once the `Ui` has stepped since the last press, so a test's first
   click needs `ui.step(0.0)` before it.
+
+## The UI's font set and labels on layouts (0.35, 4c2a)
+
+- `DrawCmd` became `#[non_exhaustive]`: matches outside the crate (`tests/ffi_ui.rs`'s `ccmd`) need a `_` arm; inside
+  the crate matches stay exhaustive, which is how every renderer and `apply_fx` got their `Layout` arm.
+- C has no wrapping setters until piece 6, so C handles cannot make a `DrawCmd::Layout` yet: the line-by-line C
+  expansion is tested inside the crate (`ffi_ui::tests`), on a Rust `Ui`.
+- A quick look at a label: dump `Surface::as_bytes()` to a file from a throwaway test and open it with PIL
+  (`Image.frombytes('RGBA', ...)`, 4x `NEAREST`); the default theme's label text is light, so use a white fill.
+- A second measure-and-arrange pass must leave everything as one pass does: every `arrange` sets `parts` (none
+  pushes onto them), and a thumbnail grid asks for a thumbnail once while it shows (`asked`), so the extra pass adds
+  no events.

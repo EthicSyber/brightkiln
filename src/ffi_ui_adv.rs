@@ -1243,13 +1243,14 @@ pub unsafe extern "C" fn bk_ui_replace_range(
     })
 }
 
-/// Wraps a text area's lines at its width (`wrap` not 0) or lets them run on (scrolling sideways).
+/// Wraps a text area's lines at its width (`wrap` not 0) or lets them run on (scrolling sideways); a label (0.35)
+/// wraps at the width the layout gives it, its height following its lines.
 #[no_mangle]
 pub unsafe extern "C" fn bk_ui_set_wrap(ui: *mut BkUi, id: u32, wrap: i32) -> i32 {
     with(ui, |u| ok(u.set_wrap(WidgetId(id), wrap != 0)))
 }
 
-/// 1 if a text area wraps its lines, else 0.
+/// 1 if a text area or a label wraps its lines, else 0.
 #[no_mangle]
 pub unsafe extern "C" fn bk_ui_wrap(ui: *const BkUi, id: u32) -> i32 {
     with(ui, |u| u.wrap(WidgetId(id)).map(yes).ok_or_else(|| missing(u, id)))

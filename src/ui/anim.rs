@@ -290,7 +290,7 @@ pub(super) fn apply_fx(cmds: &mut [super::DrawCmd], d: (i32, i32), alpha: u32) {
                 mv(rect);
                 fade(color);
             }
-            DrawCmd::Text { x, y, color, .. } => {
+            DrawCmd::Text { x, y, color, .. } | DrawCmd::Layout { x, y, color, .. } => {
                 *x = x.saturating_add(d.0);
                 *y = y.saturating_add(d.1);
                 fade(color);

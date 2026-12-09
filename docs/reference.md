@@ -3737,7 +3737,7 @@ A view's selection modes for `Ui.set_selection_mode`: ``("none", "single", "mult
 
 ### ui.DRAW_KINDS
 
-The `DrawCmd.kind` names: ``("rect", "rect_outline", "text", "image", "push_clip", "pop_clip")``.
+The `DrawCmd.kind` names: ``("rect", "rect_outline", "text", "image", "push_clip", "pop_clip", "layout")``.
 
 ### ui.NoSuchWidget
 
@@ -4597,11 +4597,12 @@ Replace characters `start` to `end` with `text` (undoable on its own; no event i
 
 ### Ui.set_wrap(widget, wrap)
 
-Wrap a text area's lines at its width, or let them run on (scrolling sideways; the default).
+Wrap a text area's lines at its width, or let them run on (scrolling sideways; the default). A label (0.35)
+wraps at the width the layout gives it, its height following its lines.
 
 ### Ui.wrap(widget)
 
-Whether a text area wraps its lines.
+Whether a text area or a label wraps its lines.
 
 ### Ui.set_undo_limit(widget, limit)
 
@@ -4959,7 +4960,8 @@ apply.
 One drawing step from `Ui.draw_list`, in physical pixels. `kind` says which attributes are used (the rest
 are None): ``"rect"`` (`rect`, `color`), ``"rect_outline"`` (`rect`, `thickness`, `color`, drawn inward),
 ``"text"`` (`pos` of the top-left corner, `text`, `px`, `color`, `font`), ``"image"`` (`rect`, `image`, `src`,
-`tint`), ``"push_clip"`` (`rect`) and ``"pop_clip"``.
+`tint`), ``"push_clip"`` (`rect`), ``"pop_clip"`` and ``"layout"`` (0.35: one line of laid-out text, a wrapping,
+rich or cut label's, with the same attributes as ``"text"``; `Ui.draw` draws it fully, styles included).
 
 ### ui.RowSource()
 

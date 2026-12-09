@@ -1302,4 +1302,26 @@ fn layouts_match_software() {
         layout.draw(&set, &mut sw, x, y);
         assert_close(name, &canvas.read_pixels().unwrap(), &sw, 2);
     }
+    // The UI's laid-out text (`DrawCmd::Layout`): several lines of a wrapping label, two drawn of more, in one
+    // colour, clipped by its box (0.35 4c2a).
+    use brightkiln::ui::{DrawCmd, Size, Ui};
+    let mut ui = Ui::new(180, 120);
+    let label = ui
+        .add_label(ui.root(), "A wrapping label in one colour, two of its lines drawn, clipped by a short box.")
+        .unwrap();
+    ui.set_wrap_width(label, Some(110.0)).unwrap();
+    ui.set_max_lines(label, Some(2)).unwrap();
+    ui.set_size(label, Size::Fit, Size::Fixed(30.0)).unwrap();
+    let cmds = ui.draw_list().to_vec();
+    assert!(cmds.iter().any(|c| matches!(c, DrawCmd::PushClip(_))));
+    assert!(cmds
+        .iter()
+        .any(|c| matches!(c, DrawCmd::Layout { lines, layout, .. } if lines.len() == 2 && layout.lines().len() > 2)));
+    let mut canvas = Canvas::new(&ctx, 180, 120).unwrap();
+    let mut sw = Surface::new(180, 120);
+    canvas.clear(BG);
+    sw.fill(BG);
+    ui.draw_canvas(&mut canvas);
+    ui.draw(&mut sw);
+    assert_close("layout_ui", &canvas.read_pixels().unwrap(), &sw, 2);
 }

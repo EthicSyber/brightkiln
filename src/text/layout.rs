@@ -879,6 +879,20 @@ impl Layout {
         (k, i)
     }
 
+    /// The root's computed style.
+    pub(crate) fn root_style(&self) -> &Computed {
+        &self.root
+    }
+
+    /// How far a glyph bitmap of `line` can reach from its pen: four of its largest size's pixels (rasterizing
+    /// keeps no more of a glyph's outline around its pen).
+    pub(crate) fn line_glyph_reach(&self, line: &Line) -> f32 {
+        let runs = &self.shaped.runs;
+        let a = runs.partition_point(|r| r.range.end <= line.range.start);
+        let size = runs[a..].iter().take_while(|r| r.range.start < line.range.end).map(|r| r.size).fold(0.0, f32::max);
+        4.0 * size.ceil()
+    }
+
     /// The text offset (a grapheme cluster boundary) nearest a point, and its affinity: the line by y (each line
     /// box from its top, included, to its bottom, not; above the first line, the first; below the last, the
     /// last), then the nearest boundary by x on that line. Past the end of a wrapped line, that line's end

@@ -79,19 +79,13 @@ pub(super) fn run(ui: &mut Ui) {
     fix_tabs(&mut ui.nodes);
     let dialogs = ui.dialogs();
     let order = preorder(&ui.nodes, &dialogs);
-    for &id in order.iter().rev() {
-        measure(ui, id);
+    passes(ui, &order);
+    // Height for width: labels that wrap at the width they were given are measured again at it, and if any height
+    // changed, measured and arranged once more (once: what still changes waits for the next layout).
+    if super::label::given_widths(ui, &order) {
+        passes(ui, &order);
     }
     let s = ui.scale;
-    let root = get_mut(&mut ui.nodes, ROOT);
-    root.lrect = [0.0, 0.0, ui.viewport.0 as f32 / s, ui.viewport.1 as f32 / s];
-    for &id in &order {
-        if matches!(get(&ui.nodes, id).content, Content::Dialog(_)) {
-            let r = ui.dialog_place(id);
-            get_mut(&mut ui.nodes, id).lrect = r;
-        }
-        arrange(ui, id);
-    }
     // Physical rectangles: every edge rounded, so widgets that share a logical edge share a physical one.
     let view =
         Rect { x: 0, y: 0, w: ui.viewport.0.min(i32::MAX as u32) as i32, h: ui.viewport.1.min(i32::MAX as u32) as i32 };
@@ -114,6 +108,23 @@ pub(super) fn run(ui: &mut Ui) {
     }
     ui.order = order;
     ui.layout_popups();
+}
+
+/// Measure (bottom-up), then arrange (top-down).
+fn passes(ui: &mut Ui, order: &[WidgetId]) {
+    for &id in order.iter().rev() {
+        measure(ui, id);
+    }
+    let s = ui.scale;
+    let root = get_mut(&mut ui.nodes, ROOT);
+    root.lrect = [0.0, 0.0, ui.viewport.0 as f32 / s, ui.viewport.1 as f32 / s];
+    for &id in order {
+        if matches!(get(&ui.nodes, id).content, Content::Dialog(_)) {
+            let r = ui.dialog_place(id);
+            get_mut(&mut ui.nodes, id).lrect = r;
+        }
+        arrange(ui, id);
+    }
 }
 
 /// The padding a node uses.
@@ -149,6 +160,7 @@ fn measure(ui: &mut Ui, id: WidgetId) {
         }
         _ => None,
     };
+    let label = super::label::content_size(ui, id);
     let n = get(&ui.nodes, id);
     let pad = padding(ui, n);
     let ks = kids(&ui.nodes, id);
@@ -164,6 +176,7 @@ fn measure(ui: &mut Ui, id: WidgetId) {
         (if fill[a] { c.props.min[a] } else { c.fit[a] }) + c.props.margin.sum(a)
     };
     let content: [f32; 2] = match &n.content {
+        Content::Label(_) if label.is_some() => label.expect("checked"),
         Content::Label(t) | Content::Button(t) => {
             let style = n.style.unwrap_or(*ui.theme.for_kind(n.content.kind()));
             let (w, h) = ui.fonts[n.font.0 as usize - 1].measure(t, style.text_px * ui.scale);

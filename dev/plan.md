@@ -137,6 +137,26 @@ metrics, characters and advances included. Of 10 600 damaged copies swash loaded
 bk_sans standing in, its bytes kept and saved unchanged, `TextFont::is_stand_in`); copies both read differ in 3 to
 8% (the `cmap` subtable chosen, advances past a cut-short `hmtx`). The 8 test fonts read exactly as before.
 
+4c2's choices (agreed from b9ca97c, with the fixes and additions folded in): three tarballs, 4c2a (font set, draw
+command, labels), 4c2b1 (text inputs and areas on layouts) and 4c2b2 (caret blink and width, placeholders, macOS
+keys, fuzzing; the 30-minute `ui_events` run gates the commit). A rich label's colour: text without its own takes
+the command's colour, text with one keeps it with its alpha scaled by the command's. The ellipsis is U+2026 where the
+label's primary face has it, else `...` (bk_sans gains it in piece 5). The caret blinks on a theme key `caret_blink`
+(seconds per phase, 0.5, 0 steady; shown for 0.5 s after typing or moving). A 1 MB line is reshaped whole on each
+edit (benched; chunked layout left open). Placeholders take the text input style's disabled text colour. The new
+label and text-area settings come to C and Python with piece 6. Fixes folded in: C gets one `BK_UI_DRAW_LAYOUT` per
+line drawn; `DrawCmd::draw_layout` and `Ui::font_set` for renderers of your own; layouts kept on the node so the
+`Arc` stays the same between frames (`DrawCmd` equality is by identity); a wrapping label asks for its unwrapped
+width (the UI's layout gives `Fit` children their fit size, so it wraps where its parent sets its width: stretched
+across a column, `Fill`, a split's pane, a fixed box); drawing finds the first glyph that can show by binary search;
+one flat row-start array in text areas (4c2b1); an upstream caret's selection clamped like the caret (4c2b1).
+Additions: `Ui::is_truncated`; triple click keeps selecting the hard line with wrapping (4c2b1); a placeholder in
+the editor app if one of its fields wants it, and blinking stopping while the window is unfocused if the `Ui` is
+told (4c2b2, checked there). 4c2a (done): `Ui::font_set`, `DrawCmd::Layout`, `DrawCmd::draw_layout`,
+`Ui::set_wrap` on labels, `set_wrap_width`, `set_text_align`, `set_text_overflow` (`TextOverflow`),
+`set_max_lines`, `is_truncated`, `add_rich_label`, `set_rich_text`, `rich_text`; `BK_UI_DRAW_LAYOUT`. Layouts made by
+the UI set `text::INHERIT` (a crate-private transparent colour) as the root's colour; drawing with a paint fills it.
+
 0.36 (consolidation) comes right after: the full documentation and library pass, platform services, and the
 tutorial's "File dialogs", ending with a review by CI tests on GitHub.
 
@@ -242,6 +262,8 @@ Carried as they were at the release; the imaging points are where the editor may
   with 0.36's library pass; `<a href>` maps onto span tags in Web Kiln I or II (0.37, 0.38).
 - 4c: the UI's text API counts characters while `Layout` counts bytes; one unit for both is for 0.36's library pass
   (a C and Python API change).
+- 4c2: a text area reshapes a whole hard line on each edit, and a width change shapes again every line its cache
+  dropped (about a second for 10 MB on the sandbox); laying long lines out in chunks would bound both.
 
 ## Left open from 0.34
 

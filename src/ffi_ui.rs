@@ -203,6 +203,11 @@ pub const BK_UI_DRAW_IMAGE: u32 = 3;
 pub const BK_UI_DRAW_PUSH_CLIP: u32 = 4;
 /// End the limit set by the matching `BK_UI_DRAW_PUSH_CLIP`.
 pub const BK_UI_DRAW_POP_CLIP: u32 = 5;
+/// One line of laid-out text (a wrapping, rich or cut label; 0.35): its text (fetch it with `bk_ui_draw_text`)
+/// with the line's top-left corner at (`x`, `y`), in `color`, laid out from font `font` at `px` pixels.
+/// `bk_ui_draw` and `bk_ui_draw_canvas` draw it fully (rich styles, justification, kerning); a renderer of your own
+/// can draw the text as a `BK_UI_DRAW_TEXT` until the glyphs come to C.
+pub const BK_UI_DRAW_LAYOUT: u32 = 6;
 
 /// `bk_ui_key` modifier bits (the bits the actions layer uses for chords; not the window's `BK_MOD_*` bits).
 pub const BK_UI_MOD_CTRL: u32 = 1;
@@ -853,7 +858,67 @@ pub(crate) fn c_event(e: crate::ui::UiEvent) -> BkUiEvent {
     BkUiEvent { widget: e.widget.0, kind: c_event_kind(e.kind), data, ascending, parent, has_parent }
 }
 
-/// A draw command as a C struct (text fetched separately).
+/// A draw list as C structs: one per command, but one per line for laid-out text.
+pub(crate) fn c_cmds(cmds: &[DrawCmd]) -> Vec<BkUiDrawCmd> {
+    let mut out = Vec::with_capacity(cmds.len());
+    for c in cmds {
+        match c {
+            DrawCmd::Layout { .. } => {
+                let mut i = 0;
+                while let Some((cmd, _)) = layout_line(c, i) {
+                    out.push(cmd);
+                    i += 1;
+                }
+            }
+            _ => out.push(c_cmd(c)),
+        }
+    }
+    out
+}
+
+/// Line `i` (of those drawn) of a `DrawCmd::Layout`, as a C struct and its text.
+fn layout_line(c: &DrawCmd, i: usize) -> Option<(BkUiDrawCmd, &str)> {
+    let DrawCmd::Layout { x, y, layout, lines, color } = c else { return None };
+    let li = lines.start.checked_add(i).filter(|&l| l < lines.end)?;
+    let line = layout.lines().get(li)?;
+    let t = &layout.text()[line.range.clone()];
+    let text = t.strip_suffix('\n').unwrap_or(t);
+    let (font, px) = crate::ui::layout_font(layout);
+    let at = |o: i32, v: f32| (o as f64 + v as f64).round().clamp(i32::MIN as f64, i32::MAX as f64) as i32;
+    let cmd = BkUiDrawCmd {
+        kind: BK_UI_DRAW_LAYOUT,
+        x: at(*x, line.x),
+        y: at(*y, line.top),
+        px,
+        color: color.to_u32(),
+        font,
+        text_len: text.len(),
+        ..BkUiDrawCmd::default()
+    };
+    Some((cmd, text))
+}
+
+/// The text of C draw command `index` (as `c_cmds` numbers them), if it is text.
+fn c_text(cmds: &[DrawCmd], index: usize) -> Result<Option<&str>, ()> {
+    let mut at = 0usize;
+    for c in cmds {
+        let n = match c {
+            DrawCmd::Layout { lines, layout, .. } => lines.end.min(layout.lines().len()).saturating_sub(lines.start),
+            _ => 1,
+        };
+        if index < at + n {
+            return Ok(match c {
+                DrawCmd::Text { text, .. } => Some(text),
+                DrawCmd::Layout { .. } => layout_line(c, index - at).map(|(_, t)| t),
+                _ => None,
+            });
+        }
+        at += n;
+    }
+    Err(())
+}
+
+/// A draw command as a C struct (text fetched separately); laid-out text goes through `c_cmds`.
 pub(crate) fn c_cmd(c: &DrawCmd) -> BkUiDrawCmd {
     let z = BkUiDrawCmd::default();
     match c {
@@ -887,6 +952,7 @@ pub(crate) fn c_cmd(c: &DrawCmd) -> BkUiDrawCmd {
         },
         DrawCmd::PushClip(r) => BkUiDrawCmd { kind: BK_UI_DRAW_PUSH_CLIP, rect: c_rect(*r), ..z },
         DrawCmd::PopClip => BkUiDrawCmd { kind: BK_UI_DRAW_POP_CLIP, ..z },
+        DrawCmd::Layout { .. } => layout_line(c, 0).map_or(BkUiDrawCmd { kind: BK_UI_DRAW_LAYOUT, ..z }, |l| l.0),
     }
 }
 
@@ -1955,7 +2021,7 @@ pub unsafe extern "C" fn bk_ui_draw_canvas(ui: *mut BkUi, dst: *mut crate::gpu::
 #[no_mangle]
 pub unsafe extern "C" fn bk_ui_draw_list(ui: *mut BkUi, arr: *mut BkUiDrawCmd, cap: usize, count: *mut usize) -> i32 {
     with(ui, |u| {
-        let cmds: Vec<BkUiDrawCmd> = u.draw_list().iter().map(c_cmd).collect();
+        let cmds = c_cmds(u.draw_list());
         list(&cmds, arr, cap, count)
     })
 }
@@ -1969,13 +2035,13 @@ pub unsafe extern "C" fn bk_ui_last_draw_list(
     count: *mut usize,
 ) -> i32 {
     with(ui, |u| {
-        let cmds: Vec<BkUiDrawCmd> = u.last_draw_list().iter().map(c_cmd).collect();
+        let cmds = c_cmds(u.last_draw_list());
         list(&cmds, arr, cap, count)
     })
 }
 
-/// The text of command `index` of the last built draw list (a `BK_UI_DRAW_TEXT`): at most `cap` bytes to `buf`, the
-/// full length to `*len`.
+/// The text of command `index` of the last built draw list (a `BK_UI_DRAW_TEXT` or a `BK_UI_DRAW_LAYOUT` line): at
+/// most `cap` bytes to `buf`, the full length to `*len`.
 #[no_mangle]
 pub unsafe extern "C" fn bk_ui_draw_text(
     ui: *const BkUi,
@@ -1986,13 +2052,46 @@ pub unsafe extern "C" fn bk_ui_draw_text(
 ) -> i32 {
     with(ui, |u| {
         out(len, "the length")?;
-        match u.last_draw_list().get(index) {
-            Some(DrawCmd::Text { text, .. }) => {
+        match c_text(u.last_draw_list(), index) {
+            Ok(Some(text)) => {
                 text_out(text, buf, cap, len);
                 Ok(BK_OK)
             }
-            Some(_) => Err(invalid(format!("draw command {index} is not text"))),
-            None => Err(invalid(format!("the draw list has no command {index}"))),
+            Ok(None) => Err(invalid(format!("draw command {index} is not text"))),
+            Err(()) => Err(invalid(format!("the draw list has no command {index}"))),
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A wrapping label's lines come to C one command each, with their text, and the commands after them keep
+    /// their texts by index (0.35 4c2a; C sets wrapping with piece 6, so this builds the list in Rust).
+    #[test]
+    fn laid_out_text_comes_line_by_line() {
+        let mut ui = Ui::new(200, 120);
+        let a = ui.add_label(ui.root(), "A label long enough to wrap onto lines\nand a hard break").unwrap();
+        ui.set_wrap_width(a, Some(90.0)).unwrap();
+        ui.add_button(ui.root(), "Go").unwrap();
+        let cmds = ui.draw_list().to_vec();
+        let c = c_cmds(&cmds);
+        let lines: Vec<(usize, &BkUiDrawCmd)> =
+            c.iter().enumerate().filter(|(_, c)| c.kind == BK_UI_DRAW_LAYOUT).collect();
+        assert!(lines.len() >= 3, "{lines:?}");
+        assert!(lines.windows(2).all(|w| w[1].1.y > w[0].1.y), "one under another");
+        let px = ui.theme().label.text_px;
+        assert!(lines.iter().all(|(_, c)| c.font == 1 && c.px == px));
+        let texts: Vec<&str> = lines.iter().map(|(i, _)| c_text(&cmds, *i).unwrap().unwrap()).collect();
+        assert_eq!(texts.concat(), "A label long enough to wrap onto linesand a hard break");
+        assert!(lines.iter().zip(&texts).all(|((_, c), t)| c.text_len == t.len()));
+        let go = c.iter().position(|c| c.kind == BK_UI_DRAW_TEXT).unwrap();
+        assert_eq!(c_text(&cmds, go), Ok(Some("Go")));
+        assert!(go > lines.last().unwrap().0);
+        if let Some(r) = c.iter().position(|c| c.kind == BK_UI_DRAW_RECT) {
+            assert_eq!(c_text(&cmds, r), Ok(None));
+        }
+        assert_eq!(c_text(&cmds, c.len()), Err(()));
+    }
 }

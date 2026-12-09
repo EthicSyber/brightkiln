@@ -1,15 +1,14 @@
-# piece 0.35 4c1: word boundaries (UAX #29), text editing by grapheme cluster and word, text layers off font::compat
-lib unicode::
-lib imaging::doc::text
-lib font::
-doc unicode::
+# piece 0.35 4c2a: the UI's font set, DrawCmd::Layout, labels that wrap (fixed width, height for width), ellipsis, line limits, rich labels
+lib ui::
+lib text::
+lib ffi_ui::
+doc DrawCmd
+doc add_rich_label
+test ui
 test ui_text
-test imaging_doc_text
-test ffi_imaging_doc_text
-test imaging_doc_file
-test editor_app
-bench unicode_bench unicode_bench
-fnv graphemes_mixed|f58a57554298764a
-fnv line_breaks_mixed|0d83d837e848c786
-fnv word_segments_mixed|a78d226e35542bcf
-fnv prev_word_boundary_64k|48dce39573db0a31
+test ui_anim
+test ui_panels
+test ffi_ui
+test golden
+test editor_guide
+pytest test_ui.py
