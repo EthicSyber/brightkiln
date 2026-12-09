@@ -1749,7 +1749,9 @@ viewport, and a removed or never-made id is `BK_ERR_INVALID` (as is a call that 
 - **Look**: `BkUiStyle` holds four `BkUiStateColors` (normal, hovered, pressed, disabled; `0xRRGGBBAA`), the default
   padding, `text_px` and `border_width`; `BkUiTheme` holds one style per kind and part (panels, splits, tabs, scroll
   boxes and scrollbars, docks, floating windows and drop targets, views, rows and column headers, menus, dialogs and
-  their title bars, colour pickers), the focus, selection and `dim` colours and the theme-wide lengths. `bk_ui_theme_default` fills one; `bk_ui_set_theme` / `bk_ui_theme(ui,
+  their title bars, colour pickers), the focus, selection and `dim` colours, the theme-wide lengths, and the text
+  caret's `caret_blink` (seconds per phase on `bk_ui_step`'s clock, 0.5; 0 steady) and `caret_width` (logical
+  pixels, 1). `bk_ui_theme_default` fills one; `bk_ui_set_theme` / `bk_ui_theme(ui,
   &theme)`, `bk_ui_set_style` (null goes back to the theme) / `bk_ui_style(ui, id, &style)` (its own style, or the
   theme's for its kind) and `_style` read and change them. `bk_ui_register_font` copies a `BkFont` (it stays yours;
   the built-in font is `BK_UI_BUILTIN_FONT`), `_set_font` picks one per widget; `bk_ui_register_image` copies a

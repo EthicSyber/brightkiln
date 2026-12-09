@@ -139,7 +139,8 @@ _TRANSITIONS = ("hover_fade", "tab_slide", "float_fade")
 class _CTheme(Structure):
     _fields_ = [(n, _CStyle) for n in _STYLE_NAMES] + [("focus", c_uint32)] + [(n, c_float) for n in _LENGTHS] + [
         ("selection", c_uint32)] + [(n, c_float) for n in _TRANSITIONS] + [("dim", c_uint32)] + [
-        ("thumbnail", _CStyle), ("placeholder", c_uint32), ("thumbnail_gap", c_float)]
+        ("thumbnail", _CStyle), ("placeholder", c_uint32), ("thumbnail_gap", c_float), ("caret_blink", c_float),
+        ("caret_width", c_float)]
 
 
 class _CNav(Structure):
@@ -1378,11 +1379,13 @@ class Theme:
     colours blend), `tab_slide` (a newly shown tab page slides in) and `float_fade` (a new floating window fades in).
     And `dim`, the colour drawn over everything under the top open dialog (transparent for none); `thumbnail`, the
     style of a thumbnail grid's items (selected ones ``pressed``), `placeholder`, what fills a grid's box until its
-    thumbnail comes (transparent for nothing), and `thumbnail_gap`, the space between a grid's items.
-    `Theme()` is the default dark theme."""
+    thumbnail comes (transparent for nothing), and `thumbnail_gap`, the space between a grid's items. Last
+    `caret_blink`, seconds per phase of a focused text field's blinking caret (0.5; 0 for steady; on `Ui.step`'s
+    clock) and `caret_width`, the caret's width in logical pixels (1). `Theme()` is the default dark theme."""
 
     __slots__ = _STYLE_NAMES + ("focus", "selection") + _LENGTHS + _TRANSITIONS + ("dim", "thumbnail", "placeholder",
-                                                                                   "thumbnail_gap")
+                                                                                   "thumbnail_gap", "caret_blink",
+                                                                                   "caret_width")
 
     def __init__(self):
         c = _CTheme()
@@ -1398,6 +1401,7 @@ class Theme:
             setattr(self, n, getattr(c, n))
         self.thumbnail = WidgetStyle._from_c(c.thumbnail)
         self.placeholder, self.thumbnail_gap = _color_out(c.placeholder), c.thumbnail_gap
+        self.caret_blink, self.caret_width = c.caret_blink, c.caret_width
 
     @staticmethod
     def _from_c(c):
@@ -1419,6 +1423,7 @@ class Theme:
             raise TypeError("Theme.thumbnail must be a WidgetStyle")
         c.thumbnail = self.thumbnail._to_c()
         c.placeholder, c.thumbnail_gap = _rgba(self.placeholder), _num(self.thumbnail_gap, "thumbnail_gap")
+        c.caret_blink, c.caret_width = _num(self.caret_blink, "caret_blink"), _num(self.caret_width, "caret_width")
         return c
 
     def to_text(self):

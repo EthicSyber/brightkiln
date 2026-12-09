@@ -177,6 +177,13 @@ pub struct Theme {
     pub placeholder: Color,
     /// The space between a thumbnail grid's items, across and down, in logical pixels (0 to 1e6).
     pub thumbnail_gap: f32,
+    /// Seconds per phase of a focused text input's or text area's blinking caret (0 to 1e6; 0: steady). The caret
+    /// shows for half a second after typing or moving, then hides and shows for this long each; it blinks on
+    /// [`Ui::step`](super::Ui::step)'s clock (a UI never stepped shows it steadily), and hides while the window is
+    /// unfocused ([`Ui::set_window_focus`](super::Ui::set_window_focus)).
+    pub caret_blink: f32,
+    /// The caret's width in logical pixels (0.25 to 64), at least one physical pixel.
+    pub caret_width: f32,
 }
 
 const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color {
@@ -461,6 +468,8 @@ impl Default for Theme {
             thumbnail,
             placeholder: rgba(44, 48, 68, 255),
             thumbnail_gap: 4.0,
+            caret_blink: 0.5,
+            caret_width: 1.0,
         }
     }
 }
@@ -517,6 +526,8 @@ impl Theme {
         ];
         check(lengths.iter().all(|&v| len_ok(v)), "control lengths and widths from 0 to 1e6")?;
         let times = [self.hover_fade, self.tab_slide, self.float_fade];
-        check(times.iter().all(|&v| len_ok(v)), "transition durations from 0 to 1e6 seconds")
+        check(times.iter().all(|&v| len_ok(v)), "transition durations from 0 to 1e6 seconds")?;
+        check(len_ok(self.caret_blink), "caret_blink from 0 to 1e6 seconds")?;
+        check((0.25..=64.0).contains(&self.caret_width), "caret_width from 0.25 to 64")
     }
 }

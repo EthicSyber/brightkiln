@@ -318,6 +318,10 @@ impl Ui {
                 BK_K_TAB if nav => {
                     self.focus_step(mods.contains(Mods::SHIFT));
                 }
+                // Alt+Up and Alt+Down (Ctrl elsewhere) go to the text's start and end.
+                BK_K_UP | BK_K_DOWN if mods.contains(Mods::ALT) || ctrl => {
+                    self.text_key(f, code, mods);
+                }
                 BK_K_UP if nav => {
                     self.focus_dir(Dir::Up);
                 }

@@ -227,6 +227,8 @@ fn apply(t: &mut Theme, name: &str, args: &[&str]) -> Result<(), String> {
         "dim" => t.dim = color_of(name, args)?,
         "placeholder" => t.placeholder = color_of(name, args)?,
         "thumbnail_gap" => t.thumbnail_gap = one(name, args)?,
+        "caret_blink" => t.caret_blink = one(name, args)?,
+        "caret_width" => t.caret_width = one(name, args)?,
         _ => {
             let parts: Vec<&str> = name.split('.').collect();
             let unknown = || format!("unknown setting \"{name}\"");
@@ -303,6 +305,8 @@ impl Theme {
         out += &format!("hover_fade = {}\n", num(self.hover_fade));
         out += &format!("tab_slide = {}\n", num(self.tab_slide));
         out += &format!("float_fade = {}\n", num(self.float_fade));
+        out += &format!("caret_blink = {}\n", num(self.caret_blink));
+        out += &format!("caret_width = {}\n", num(self.caret_width));
         out
     }
 

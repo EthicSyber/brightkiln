@@ -189,6 +189,29 @@
   half-leading could round them a pixel lower; wrapped labels too). Bench rows (`text_bench`'s `editor_bench`):
   typing into a 1 MB line, wrapped or not, and a 10 MB wrapped text area taking a new width. Goldens of text
   fields blessed after a look (`ui`, `ui_inspector`, `ui_text`, the editor guide's screenshots).
+- Piece 4c2b2, the caret, placeholders, macOS keys and big text areas: the text caret blinks on `Ui::step`'s clock
+  (theme key `caret_blink`, seconds per phase, 0.5; 0 keeps it steady): it shows for half a second after typing,
+  moving, a click or taking the focus, and a step asks for a redraw only when it shows or hides it; a `Ui` never
+  stepped shows it steadily. Its width is the theme key `caret_width` (logical pixels, 1; at least a pixel). Both are
+  theme-text keys and fields of `Theme`, and of C's `BkUiTheme` (at its end: **the header changes**) and Python's
+  `Theme`. `Ui::set_window_focus` (and `window_focus`): while the window is unfocused the caret hides and does not
+  blink; `Ui::handle_event` now takes `BK_EV_FOCUSGAINED` as well as `BK_EV_FOCUSLOST`, and the editor app tells its
+  `Ui` both (`App::focus_gained` is new). Placeholders (`Ui::set_placeholder`, `placeholder`): a text input or text
+  area shows one while empty, focused or not, in its style's disabled text colour, aligned like its text (wrapping in
+  a wrapping area), until typing or an IME composition starts; the file dialog's name and folder path fields have
+  one. Alt+Up/Down (and Ctrl+Up/Down) go to the paragraph's start or end, or the one before's start and the one
+  after's end when already there, Shift extending (a text input's whole text); Cmd+Left/Right were already by visual
+  row (now tested on wrapped rows). A wrapping text area of more than about a million characters rows only the lines
+  near what shows (the view, a margin, the caret's line, the lines a vertical move crosses) and estimates the
+  others' rows from the bytes per row seen so far: a new width lays out only the cached and nearby lines, and a line
+  above the view that becomes exact moves the scrolling by its change, so what shows stays put (the scrollbar is
+  approximate until then). Fixed: a text area with a scrollbar laid itself out at a trial width first on every
+  layout, which dropped every line's rows (each edit of a big wrapped multi-line text rowed it whole again); it now
+  starts from the scrollbars it showed. `Ui::check_text_field` (hidden, for fuzz targets) checks a field's positions,
+  selection, rows and caret hit testing; `ui_events` and `editor_app` fuzz wrapping and rich labels, wrapped areas,
+  placeholders, compositions and the window's focus with it. `editor_bench` gains blink rows and typing into the
+  10 MB area. Goldens unchanged. Two tests that list theme text's last lines (`ui_anim`, `ui_theme_text`) gain the
+  two keys. Rust only, apart from the theme struct (the other new calls come to C and Python with piece 6).
 
 ## 0.34.0 (2026-12-04)
 

@@ -292,7 +292,7 @@ fn rows_stay_right_through_edits() {
         let Ui { nodes, set, fonts, scale, theme, .. } = &mut ui;
         let px = theme.text_input.text_px * *scale;
         let f = &mut fonts[0];
-        let ctx = Ctx { set, font: FontId(1), px, lh: f.measure("", px).1, ascent: f.ascent(px) };
+        let ctx = Ctx { set, font: FontId(1), px, lh: f.measure("", px).1, ascent: f.ascent(px), scale: 1.0 };
         let Some(Some(n)) = nodes.get_mut(a.0 as usize - 1) else { panic!() };
         let crate::ui::Content::Text(e) = &mut n.content else { panic!() };
         e.ensure_rows(&ctx);
@@ -326,4 +326,467 @@ fn the_cache_keeps_to_its_budget() {
     ui.set_text_selection(a, 0, 0).unwrap();
     ui.layout();
     assert!(!layouts(&mut ui).is_empty());
+}
+
+/// Whether the caret is in the draw list (a rectangle where the last draw put it).
+fn caret_drawn(ui: &mut Ui, id: WidgetId) -> bool {
+    let r = caret(ui, id);
+    ui.draw_list().iter().any(|c| matches!(c, DrawCmd::Rect { rect, .. } if *rect == r))
+}
+
+#[test]
+fn the_caret_blinks_on_steps() {
+    let (mut ui, a) = area(TEXT, 300.0, 200.0, true);
+    assert!(caret_drawn(&mut ui, a), "time 0 shows it");
+    let steps = [(0.4, true, false), (0.2, false, true), (0.4, true, true), (0.2, true, false), (0.5, false, true)];
+    for (i, (dt, shown, flipped)) in steps.into_iter().enumerate() {
+        ui.step(dt).unwrap();
+        assert_eq!(ui.draw_dirty, flipped, "step {i}: a redraw only when the phase flips");
+        assert_eq!(caret_drawn(&mut ui, a), shown, "step {i}");
+    }
+    // Hidden at 1.7 s; typing shows it for half a second.
+    assert!(!caret_drawn(&mut ui, a));
+    ui.type_text("x");
+    assert!(caret_drawn(&mut ui, a));
+    ui.step(0.45).unwrap();
+    assert!(caret_drawn(&mut ui, a));
+    ui.step(0.1).unwrap();
+    assert!(!caret_drawn(&mut ui, a));
+    // A move shows it too, and so does a click.
+    key(&mut ui, BK_K_LEFT, Mods::NONE);
+    assert!(caret_drawn(&mut ui, a));
+    ui.step(0.6).unwrap();
+    assert!(!caret_drawn(&mut ui, a));
+    let r = caret(&mut ui, a);
+    ui.pointer_button(1, true, r.x, r.y + 2);
+    ui.pointer_button(1, false, r.x, r.y + 2);
+    assert!(caret_drawn(&mut ui, a));
+    // The rectangle for the IME is kept while hidden.
+    ui.step(0.6).unwrap();
+    assert!(!caret_drawn(&mut ui, a));
+    assert!(ui.ime_rect().is_some());
+    // Steady with caret_blink 0; a long hold is still a hold.
+    let mut t = *ui.theme();
+    t.caret_blink = 0.0;
+    ui.set_theme(t).unwrap();
+    assert!(caret_drawn(&mut ui, a));
+    for _ in 0..10 {
+        ui.step(0.37).unwrap();
+        assert!(!ui.draw_dirty);
+        assert!(caret_drawn(&mut ui, a));
+    }
+}
+
+#[test]
+fn a_newly_focused_field_shows_its_caret_first() {
+    let (mut ui, a) = area(TEXT, 300.0, 200.0, true);
+    let b = ui.add_text_input(ui.root(), "abc").unwrap();
+    ui.step(0.7).unwrap();
+    assert!(!caret_drawn(&mut ui, a));
+    ui.focus(b).unwrap();
+    assert!(caret_drawn(&mut ui, b));
+    ui.step(0.4).unwrap();
+    assert!(caret_drawn(&mut ui, b), "its hold started when it took the focus");
+    ui.step(0.2).unwrap();
+    assert!(!caret_drawn(&mut ui, b));
+}
+
+#[test]
+fn an_unfocused_window_hides_the_caret() {
+    let (mut ui, a) = area(TEXT, 300.0, 200.0, true);
+    assert!(ui.window_focus());
+    ui.set_window_focus(false);
+    assert!(ui.draw_dirty);
+    assert!(!caret_drawn(&mut ui, a), "hidden, even at time 0");
+    for _ in 0..8 {
+        ui.step(0.3).unwrap();
+        assert!(!ui.draw_dirty, "no blinking");
+        assert!(!caret_drawn(&mut ui, a));
+    }
+    ui.set_window_focus(true);
+    assert!(caret_drawn(&mut ui, a));
+    ui.step(0.45).unwrap();
+    assert!(caret_drawn(&mut ui, a), "the hold starts again");
+    ui.step(0.1).unwrap();
+    assert!(!caret_drawn(&mut ui, a));
+}
+
+#[test]
+fn the_caret_width_comes_from_the_theme() {
+    let (mut ui, a) = area("abc", 300.0, 200.0, false);
+    assert_eq!(caret(&mut ui, a).w, 1);
+    let mut t = *ui.theme();
+    t.caret_width = 3.0;
+    ui.set_theme(t).unwrap();
+    assert_eq!(caret(&mut ui, a).w, 3);
+    ui.set_scale(1.5).unwrap();
+    ui.layout();
+    assert_eq!(caret(&mut ui, a).w, 5, "3 x 1.5 rounded");
+    t.caret_width = 0.25;
+    ui.set_theme(t).unwrap();
+    assert_eq!(caret(&mut ui, a).w, 1, "at least a pixel");
+    for bad in [0.0, 0.2, 65.0, f32::NAN] {
+        t.caret_width = bad;
+        assert!(ui.set_theme(t).is_err(), "{bad}");
+    }
+    t.caret_width = 1.0;
+    for bad in [-1.0, 2e6, f32::INFINITY] {
+        t.caret_blink = bad;
+        assert!(ui.set_theme(t).is_err(), "{bad}");
+    }
+    // Theme text carries both.
+    t.caret_blink = 0.25;
+    t.caret_width = 2.5;
+    let text = t.to_text();
+    assert!(text.contains("caret_blink = 0.25\ncaret_width = 2.5\n"), "{text}");
+    assert_eq!(super::super::super::Theme::from_text(&text).unwrap(), t);
+}
+
+/// The placeholder's layout command, if drawn: (x, y, colour, text).
+fn hint(ui: &mut Ui, id: WidgetId) -> Option<(i32, i32, Color, String)> {
+    let p = ui.placeholder(id).unwrap().to_string();
+    let cmds = ui.draw_list();
+    cmds.iter().find_map(|c| match c {
+        DrawCmd::Layout { x, y, layout, color, .. } if !p.is_empty() && layout.text() == p => {
+            Some((*x, *y, *color, layout.text().to_string()))
+        }
+        _ => None,
+    })
+}
+
+#[test]
+fn placeholders_show_while_empty() {
+    let mut ui = Ui::new(400, 300);
+    let col = ui.add_column(ui.root()).unwrap();
+    let t = ui.add_text_input(col, "").unwrap();
+    let other = ui.add_text_input(col, "").unwrap();
+    ui.set_size(t, Size::Fixed(200.0), Size::Fit).unwrap();
+    assert_eq!(ui.placeholder(t), Some(""));
+    assert!(hint(&mut ui, t).is_none());
+    ui.set_placeholder(t, "Search\tthe\nfiles\u{7}").unwrap();
+    assert_eq!(ui.placeholder(t), Some("Search the files"), "one line, no control characters");
+    let disabled = ui.theme().text_input.disabled.text;
+    let (x, y, color, _) = hint(&mut ui, t).expect("shown unfocused");
+    assert_eq!(color, disabled);
+    // Where the text would be: the same position as typed text of the same words.
+    ui.focus(t).unwrap();
+    let focused = hint(&mut ui, t).expect("shown focused");
+    assert_eq!((focused.0, focused.1), (x, y));
+    assert!(caret_drawn(&mut ui, t));
+    assert_eq!(caret(&mut ui, t).x, x, "the caret at its start");
+    // A composition hides it; cancelling brings it back.
+    ui.ime_preedit("ka", None);
+    assert!(hint(&mut ui, t).is_none());
+    ui.ime_cancel();
+    assert!(hint(&mut ui, t).is_some());
+    ui.type_text("Search");
+    assert!(hint(&mut ui, t).is_none());
+    let typed = ui.draw_list().iter().find_map(|c| match c {
+        DrawCmd::Layout { x, y, layout, .. } if layout.text() == "Search" => Some((*x, *y)),
+        _ => None,
+    });
+    assert_eq!(typed, Some((x, y)), "typed text sits where the placeholder did");
+    for _ in 0..6 {
+        key(&mut ui, BK_K_BACKSPACE, Mods::NONE);
+    }
+    assert!(hint(&mut ui, t).is_some(), "empty again");
+    // Its own style's disabled colour; removed with an empty text.
+    let mut st = ui.theme().text_input;
+    st.disabled.text = Color::new(1, 2, 3, 255);
+    ui.set_style(t, Some(st)).unwrap();
+    assert_eq!(hint(&mut ui, t).unwrap().2, Color::new(1, 2, 3, 255));
+    ui.set_placeholder(t, "").unwrap();
+    assert!(hint(&mut ui, t).is_none());
+    assert!(ui.set_placeholder(col, "x").is_err());
+    assert_eq!(ui.placeholder(col), None);
+    let _ = other;
+}
+
+#[test]
+fn placeholders_align_and_wrap() {
+    // A text input aligned to the end: the placeholder ends where an empty field's caret is.
+    let mut ui = Ui::new(400, 300);
+    let t = ui.add_text_input(ui.root(), "").unwrap();
+    ui.set_size(t, Size::Fixed(200.0), Size::Fit).unwrap();
+    ui.set_padding(t, Some(Edges::ZERO)).unwrap();
+    ui.set_text_align(t, Align::End).unwrap();
+    ui.set_placeholder(t, "Name").unwrap();
+    ui.focus(t).unwrap();
+    let (x, _, _, _) = hint(&mut ui, t).unwrap();
+    let c = caret(&mut ui, t);
+    let w = ui.draw_list().iter().find_map(|cmd| match cmd {
+        DrawCmd::Layout { layout, .. } if layout.text() == "Name" => Some(layout.size().0.ceil() as i32),
+        _ => None,
+    });
+    assert_eq!(x + w.unwrap(), c.x, "ends at the caret");
+    // A wrapping text area wraps it, and the lines keep their line breaks.
+    let (mut ui, a) = area("", 120.0, 200.0, true);
+    let content = ui.scroll_content_size(a).unwrap();
+    ui.set_placeholder(a, &format!("{TEXT}\nmore")).unwrap();
+    let cmds = ui.draw_list().to_vec();
+    let lay = cmds
+        .iter()
+        .find_map(|c| match c {
+            DrawCmd::Layout { layout, lines, .. } if layout.text().ends_with("more") => {
+                Some((layout.clone(), lines.clone()))
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert!(lay.0.lines().len() > 3 && lay.1 == (0..lay.0.lines().len()), "wrapped, all lines drawn");
+    assert!(lay.0.size().0 <= 120.0);
+    ui.layout();
+    assert_eq!(ui.scroll_content_size(a).unwrap(), content, "adds nothing to scrolling");
+}
+
+#[test]
+fn paragraph_keys() {
+    let text = format!("{TEXT}\n\nsecond paragraph\n{TEXT}");
+    let (mut ui, a) = area(&text, 160.0, 400.0, true);
+    let starts = [0, TEXT.len() + 1, TEXT.len() + 2, TEXT.len() + 19];
+    let ends = [TEXT.len(), TEXT.len() + 1, TEXT.len() + 18, text.len()];
+    for alt in [Mods::ALT, Mods::CTRL] {
+        ui.set_text_selection(a, 5, 5).unwrap();
+        key(&mut ui, BK_K_DOWN, alt);
+        assert_eq!(ed(&ui, a).caret, ends[0], "the paragraph's end, past its wrapped rows");
+        assert_eq!(ed(&ui, a).affinity, Affinity::Downstream);
+        key(&mut ui, BK_K_DOWN, alt);
+        assert_eq!(ed(&ui, a).caret, ends[1], "already there: the next one's end");
+        key(&mut ui, BK_K_DOWN, alt);
+        key(&mut ui, BK_K_DOWN, alt);
+        assert_eq!(ed(&ui, a).caret, ends[3]);
+        key(&mut ui, BK_K_DOWN, alt);
+        assert_eq!(ed(&ui, a).caret, ends[3], "stays at the text's end");
+        key(&mut ui, BK_K_UP, alt);
+        assert_eq!(ed(&ui, a).caret, starts[3]);
+        key(&mut ui, BK_K_UP, alt);
+        assert_eq!(ed(&ui, a).caret, starts[2], "already there: the one before's start");
+        // Shift extends.
+        key(&mut ui, BK_K_UP, alt | Mods::SHIFT);
+        assert_eq!(ui.text_selection(a), Some((starts[2], starts[1])), "(anchor, caret)");
+        key(&mut ui, BK_K_UP, alt | Mods::SHIFT);
+        key(&mut ui, BK_K_UP, alt | Mods::SHIFT);
+        assert_eq!(ui.text_selection(a), Some((starts[2], 0)));
+        key(&mut ui, BK_K_DOWN, alt | Mods::SHIFT);
+        assert_eq!(ui.text_selection(a), Some((starts[2], ends[0])));
+    }
+    // A text input: its start and end.
+    let mut ui = Ui::new(400, 300);
+    let t = ui.add_text_input(ui.root(), "one two three").unwrap();
+    ui.focus(t).unwrap();
+    ui.set_text_selection(t, 4, 4).unwrap();
+    key(&mut ui, BK_K_UP, Mods::ALT);
+    assert_eq!(ui.caret(t), Some(0));
+    key(&mut ui, BK_K_DOWN, Mods::ALT | Mods::SHIFT);
+    assert_eq!(ui.text_selection(t), Some((0, 13)));
+    assert_eq!(ui.focused(), Some(t), "taken, not a focus move");
+}
+
+#[test]
+fn cmd_left_and_right_go_by_visual_row() {
+    let (mut ui, a) = area(TEXT, 160.0, 200.0, true);
+    let lh = ed(&ui, a).geo.lh;
+    let rows = ed(&ui, a).line_rows(0).to_vec();
+    assert!(rows.len() >= 3);
+    let top = caret(&mut ui, a).y;
+    // From the middle of the second row.
+    let mid = (rows[1] + rows[2]) as usize / 2;
+    ui.set_text_selection(a, mid, mid).unwrap();
+    key(&mut ui, BK_K_RIGHT, Mods::SUPER);
+    let e = ed(&ui, a);
+    assert_eq!((e.caret, e.affinity), (rows[2] as usize, Affinity::Upstream), "the row's end, upstream");
+    assert_eq!(caret(&mut ui, a).y, top + lh, "drawn on its row");
+    key(&mut ui, BK_K_RIGHT, Mods::SUPER);
+    assert_eq!(ed(&ui, a).caret, rows[2] as usize, "already at the row's end: stays");
+    key(&mut ui, BK_K_LEFT, Mods::SUPER);
+    let e = ed(&ui, a);
+    assert_eq!((e.caret, e.affinity), (rows[1] as usize, Affinity::Downstream), "back to the row's start");
+    assert_eq!(caret(&mut ui, a).y, top + lh);
+    key(&mut ui, BK_K_LEFT, Mods::SUPER);
+    assert_eq!(ed(&ui, a).caret, rows[1] as usize, "stays");
+    // Shift extends, keeping the anchor.
+    ui.set_text_selection(a, mid, mid).unwrap();
+    key(&mut ui, BK_K_RIGHT, Mods::SUPER | Mods::SHIFT);
+    assert_eq!(ui.text_selection(a), Some((mid, rows[2] as usize)));
+    key(&mut ui, BK_K_LEFT, Mods::SUPER | Mods::SHIFT);
+    assert_eq!(ui.text_selection(a), Some((mid, rows[1] as usize)), "(anchor, caret)");
+    // The last row's end is the line's end.
+    let last = *rows.last().unwrap() as usize;
+    ui.set_text_selection(a, last, last).unwrap();
+    key(&mut ui, BK_K_RIGHT, Mods::SUPER);
+    let e = ed(&ui, a);
+    assert_eq!((e.caret, e.affinity), (TEXT.len(), Affinity::Downstream));
+}
+
+/// Lines of varying lengths (some wrapping to many rows, some empty).
+fn many_lines(n: usize, seed: u64) -> String {
+    let mut r = seed;
+    let mut out = String::new();
+    for i in 0..n {
+        r = r.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        let words = (r >> 33) % 40;
+        for w in 0..words {
+            out += ["alpha ", "be ", "gamma ", "delta ", "épsilon ", "zeta-eta ", "θ "][((r >> (w % 50)) % 7) as usize];
+        }
+        if i + 1 < n {
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// A wrapping text area of `text` estimating rows past `above` characters (`usize::MAX`: exact).
+fn est_area(text: &str, above: usize) -> (Ui, WidgetId) {
+    ESTIMATE_ABOVE.with(|c| c.set(above));
+    let (mut ui, a) = area(text, 180.0, 120.0, true);
+    ui.layout();
+    ui.draw_list();
+    (ui, a)
+}
+
+/// The texts drawn, with their y relative to the caret's.
+fn drawn_near_caret(ui: &mut Ui, id: WidgetId) -> Vec<(i32, String)> {
+    let cy = caret(ui, id).y;
+    layouts(ui).into_iter().map(|(y, _, t)| (y - cy, t)).collect()
+}
+
+#[test]
+fn big_wrapped_areas_estimate_far_rows() {
+    let text = many_lines(400, 7);
+    let (mut est, a) = est_area(&text, 1000);
+    let (mut exact, b) = est_area(&text, usize::MAX);
+    let e = ed(&est, a);
+    assert!(e.estimating());
+    let guessed = e.rows.known.iter().filter(|k| **k == Rowed::Guess).count();
+    assert!(guessed > 300, "most lines estimated: {guessed}");
+    // What shows at the top is the same, and the near lines' rows are exact.
+    assert_eq!(layouts(&mut est), layouts(&mut exact));
+    for l in 0..20 {
+        if let Some(r) = ed(&est, a).known_rows(l) {
+            assert_eq!(r, ed(&exact, b).line_rows(l), "line {l}");
+        }
+    }
+    assert!(ed(&est, a).known_rows(2).is_some(), "the lines shown are exact");
+    // A new width: no more lines shaped than the cache and the view need.
+    ROWED.with(|c| c.set(0));
+    est.set_size(a, Size::Fixed(150.0), Size::Fixed(120.0)).unwrap();
+    est.layout();
+    est.draw_list();
+    assert!(ROWED.with(|c| c.get()) < 120, "rowed {}", ROWED.with(|c| c.get()));
+    exact.set_size(b, Size::Fixed(150.0), Size::Fixed(120.0)).unwrap();
+    exact.layout();
+    assert_eq!(layouts(&mut est), layouts(&mut exact));
+    // Moves give the same positions; what shows around the caret is the same.
+    let moves = [
+        (BK_K_PAGEDOWN, Mods::NONE),
+        (BK_K_PAGEDOWN, Mods::NONE),
+        (BK_K_DOWN, Mods::NONE),
+        (BK_K_END, Mods::NONE),
+        (BK_K_DOWN, Mods::ALT),
+        (BK_K_DOWN, Mods::SUPER),
+        (BK_K_PAGEUP, Mods::NONE),
+        (BK_K_UP, Mods::NONE),
+        (BK_K_RIGHT, Mods::SUPER),
+        (BK_K_PAGEUP, Mods::SHIFT),
+        (BK_K_UP, Mods::ALT),
+        (BK_K_HOME, Mods::CTRL),
+        (BK_K_END, Mods::CTRL),
+        (BK_K_UP, Mods::NONE),
+    ];
+    for (i, &(k, m)) in moves.iter().enumerate() {
+        key(&mut est, k, m);
+        key(&mut exact, k, m);
+        assert_eq!(est.text_selection(a), exact.text_selection(b), "move {i}");
+        assert_eq!(ed(&est, a).affinity, ed(&exact, b).affinity, "move {i}");
+        est.layout();
+        exact.layout();
+        let c = caret(&mut est, a);
+        let v = ed(&est, a).geo.view;
+        assert!(c.y >= v.y && c.y + c.h <= v.y + v.h, "move {i}: the caret shows");
+        assert_eq!(drawn_near_caret(&mut est, a), drawn_near_caret(&mut exact, b), "move {i}");
+    }
+    // Typing and deleting lines.
+    for t in ["new words here ", "\n\n", "x"] {
+        est.type_text(t);
+        exact.type_text(t);
+        est.layout();
+        exact.layout();
+        assert_eq!(drawn_near_caret(&mut est, a), drawn_near_caret(&mut exact, b), "{t:?}");
+    }
+    ESTIMATE_ABOVE.with(|c| c.set(CACHE_TEXT));
+}
+
+#[test]
+fn rows_becoming_exact_above_the_view_keep_it_still() {
+    let text = many_lines(400, 11);
+    let (mut ui, a) = est_area(&text, 1000);
+    let lh = ed(&ui, a).geo.lh as f32;
+    // Scroll to the first row of an estimated line in the middle: it stays the first line shown while the lines
+    // above it become exact.
+    let l = 200;
+    assert_eq!(ed(&ui, a).rows.known[l], Rowed::Guess);
+    let row = ed(&ui, a).first_row(l);
+    ui.set_scroll_offset(a, (0.0, row as f32 * lh)).unwrap();
+    ui.layout();
+    let first = layouts(&mut ui)[0].clone();
+    let view_y = ed(&ui, a).geo.view.y;
+    assert_eq!(first.2, ed(&ui, a).lines[l].get(..first.2.len()).unwrap_or(""), "line {l} on top");
+    assert!(first.0 <= view_y, "at the top");
+    assert!((195..200).all(|k| ed(&ui, a).rows.known[k] == Rowed::Exact), "the margin above is exact");
+    // Clicks land where they show.
+    ui.pointer_button(1, true, ed(&ui, a).geo.view.x + 2, view_y + 2);
+    ui.pointer_button(1, false, ed(&ui, a).geo.view.x + 2, view_y + 2);
+    let starts = ed(&ui, a).starts[l];
+    assert_eq!(ui.caret(a), Some(starts));
+    // Shrinking below the threshold rows everything exactly again.
+    ui.set_text(a, "short\ntext").unwrap();
+    ui.layout();
+    assert!(!ed(&ui, a).estimating());
+    assert!(ed(&ui, a).rows.known.iter().all(|k| *k == Rowed::Exact));
+    ESTIMATE_ABOVE.with(|c| c.set(CACHE_TEXT));
+}
+
+#[test]
+fn fields_stay_consistent_through_random_events() {
+    let keys = [BK_K_LEFT, BK_K_RIGHT, BK_K_UP, BK_K_DOWN, BK_K_HOME, BK_K_END, BK_K_PAGEUP, BK_K_PAGEDOWN];
+    let words = ["alpha ", "be\n", "e\u{301}", "👍🏽 ", "\t", "zeta-eta ", "\n\n", "θθθθθθθθθθθθθθθθθθθθθθθθ "];
+    for (seed, above) in [(1u64, usize::MAX), (2, 300), (3, usize::MAX), (4, 200)] {
+        ESTIMATE_ABOVE.with(|c| c.set(above));
+        let (mut ui, a) = area(&many_lines(60, seed), 150.0, 90.0, seed % 2 == 0 || above < usize::MAX);
+        let mut r = seed;
+        for i in 0..400 {
+            r = r.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            let v = (r >> 33) as usize;
+            let mods = Mods::from_bits((v >> 8) as u8 & 15).unwrap();
+            match v % 9 {
+                0..=3 => key(&mut ui, keys[(v >> 4) % keys.len()], mods),
+                4 => {
+                    ui.type_text(words[(v >> 4) % words.len()]);
+                }
+                5 => key(&mut ui, if v & 16 == 0 { BK_K_BACKSPACE } else { BK_K_DELETE }, mods),
+                6 => {
+                    let v2 = ed(&ui, a).geo.view;
+                    let (x, y) = (v2.x + ((v >> 4) % 160) as i32, v2.y + ((v >> 12) % 100) as i32);
+                    ui.pointer_button(1, true, x, y);
+                    ui.pointer_button(1, false, x, y);
+                }
+                7 => {
+                    let w = 60.0 + ((v >> 4) % 120) as f32;
+                    ui.set_size(a, Size::Fixed(w), Size::Fixed(90.0)).unwrap();
+                }
+                _ => {
+                    let _ = ui.step(((v >> 4) % 40) as f32 / 100.0);
+                    let off = ((v >> 6) % 3000) as f32;
+                    ui.set_scroll_offset(a, (0.0, off)).unwrap();
+                }
+            }
+            ui.layout();
+            ui.draw_list();
+            if let Err(e) = ui.check_text_field(a) {
+                panic!("seed {seed} step {i}: {e}");
+            }
+        }
+    }
+    assert!(ROUND_TRIPS.with(|c| c.get()) > 1000, "{}", ROUND_TRIPS.with(|c| c.get()));
+    ESTIMATE_ABOVE.with(|c| c.set(CACHE_TEXT));
 }

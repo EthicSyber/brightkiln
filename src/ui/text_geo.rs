@@ -6,6 +6,12 @@
 //! line's ends, the caret or the anchor), so editing in a very long line does not count it from its start. Every
 //! line's row starts are kept (one flat array); full layouts are cached up to [`CACHE_TEXT`] bytes of text, the
 //! least recently used dropped first and shaped again when they show.
+//!
+//! A wrapping text area of more than [`CACHE_TEXT`] characters (4c2b2) rows only the lines near what shows (the
+//! view and a margin around it, the caret's line, the lines a vertical move crosses): the others get an estimated
+//! number of rows (from the bytes per full row of the lines rowed so far), so a new width costs what the cached
+//! layouts and the view need. A line above the view that becomes exact moves the scrolling by the rows it gained or
+//! lost, so what shows stays put; the scrollbar is approximate until then.
 
 use super::*;
 use crate::text::{Affinity, Align, FontSet, Layout, LayoutOptions, RichText};
@@ -17,6 +23,40 @@ pub(super) const CACHE_TEXT: usize = 1 << 20;
 /// More lines than this without known rows are rowed in one pass over the whole text, not spliced one by one.
 const REBUILD_AT: usize = 64;
 
+/// Rows above and below the view that are rowed exactly when rows are estimated.
+const NEAR_ROWS: usize = 16;
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: estimate rows above this many characters instead of [`CACHE_TEXT`].
+    pub(super) static ESTIMATE_ABOVE: std::cell::Cell<usize> = const { std::cell::Cell::new(CACHE_TEXT) };
+    /// Tests: how many carets `check` found again through hit testing.
+    pub(super) static ROUND_TRIPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Tests: how many lines were rowed exactly (shaped or from a cached layout).
+    pub(super) static ROWED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Text areas with more characters than this estimate the rows of lines far from the view (read when a `Lines` is
+/// made).
+fn estimate_above() -> usize {
+    #[cfg(test)]
+    return ESTIMATE_ABOVE.with(|c| c.get());
+    #[cfg(not(test))]
+    CACHE_TEXT
+}
+
+/// How a line's rows are known.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Rowed {
+    /// Not at all: one placeholder row (a new or changed line).
+    #[default]
+    Fresh,
+    /// Estimated (rows far from the view in a big text area); the row starts are placeholders.
+    Guess,
+    /// From the line's layout.
+    Exact,
+}
+
 /// What laying an editor's lines out needs.
 #[derive(Clone, Copy)]
 pub(super) struct Ctx<'a> {
@@ -26,6 +66,8 @@ pub(super) struct Ctx<'a> {
     pub lh: i32,
     /// `Font`'s ascent at `px`, where its baseline sits below a row's top.
     pub ascent: f32,
+    /// Physical pixels per logical one (scrolling is in logical pixels).
+    pub scale: f32,
 }
 
 /// A line's place in the text, by bytes and characters (see [`TextEditor::byte_of`]).
@@ -46,12 +88,17 @@ pub(super) struct Lines {
     tick: u64,
     /// Uses from this tick on are this frame's: not dropped.
     frame: u64,
-    /// Wrapping: the first row of each line (one more for the end), each row's first byte in its line, and whether
-    /// a line's rows are known.
+    /// Wrapping: the first row of each line (one more for the end), each row's first byte in its line, and how a
+    /// line's rows are known; how many lines are not `Exact`, and how many are `Fresh`.
     row_starts: Vec<usize>,
     row_offs: Vec<u32>,
-    known: Vec<bool>,
+    known: Vec<Rowed>,
     unknown: usize,
+    fresh: usize,
+    /// For estimates: bytes and rows of the full rows (all but each line's last) of lines rowed exactly.
+    full: (u64, u64),
+    /// Estimate rows past this many characters ([`estimate_above`]).
+    est_above: usize,
     /// Whether the row arrays describe the lines (they are built at the first wrapping layout).
     built: bool,
     /// Each line's unwrapped width (physical pixels), once laid out.
@@ -62,7 +109,7 @@ pub(super) struct Lines {
 
 impl Lines {
     pub(super) fn new(lines: usize) -> Lines {
-        Lines { lays: vec![None; lines], widths: vec![None; lines], ..Lines::default() }
+        Lines { lays: vec![None; lines], widths: vec![None; lines], est_above: estimate_above(), ..Lines::default() }
     }
 
     /// Lines `l0..=l1` became `n` lines: their layouts, widths and rows are gone.
@@ -81,9 +128,11 @@ impl Lines {
             for s in &mut self.row_starts[l0 + n..] {
                 *s = (*s as isize + delta) as usize;
             }
-            let was = self.known[l0..=l1].iter().filter(|k| !**k).count();
-            self.known.splice(l0..=l1, std::iter::repeat_n(false, n));
+            let was = self.known[l0..=l1].iter().filter(|k| **k != Rowed::Exact).count();
+            let was_fresh = self.known[l0..=l1].iter().filter(|k| **k == Rowed::Fresh).count();
+            self.known.splice(l0..=l1, std::iter::repeat_n(Rowed::Fresh, n));
             self.unknown = self.unknown + n - was;
+            self.fresh = self.fresh + n - was_fresh;
         }
     }
 
@@ -95,7 +144,7 @@ impl Lines {
     /// Forget every layout (the font or size changed).
     fn clear(&mut self) {
         let n = self.lays.len();
-        *self = Lines { tick: self.tick, ..Lines::new(n) };
+        *self = Lines { tick: self.tick, est_above: self.est_above, ..Lines::new(n) };
     }
 
     /// Every line's rows must be found again (the width changed); cached layouts are laid out again at once.
@@ -107,9 +156,10 @@ impl Lines {
     /// Line `l`'s rows must be found again (the composition changed in it).
     pub(super) fn line_stale(&mut self, l: usize) {
         self.composed = None;
-        if self.built && self.known.get(l).copied() == Some(true) {
-            self.known[l] = false;
+        if self.built && self.known.get(l).copied() == Some(Rowed::Exact) {
+            self.known[l] = Rowed::Fresh;
             self.unknown += 1;
+            self.fresh += 1;
         }
     }
 
@@ -309,7 +359,139 @@ impl TextEditor {
         if offs.is_empty() {
             offs.push(0);
         }
+        if offs.len() > 1 {
+            self.rows.full.0 += offs[offs.len() - 1] as u64;
+            self.rows.full.1 += offs.len() as u64 - 1;
+        }
+        #[cfg(test)]
+        ROWED.with(|c| c.set(c.get() + 1));
         offs
+    }
+
+    /// Whether rows of lines far from the view are estimated.
+    pub(super) fn estimating(&self) -> bool {
+        self.wrapping() && self.total > self.rows.est_above
+    }
+
+    /// Line `l`'s estimated number of rows: its bytes over the bytes per full row seen so far (at first, half an
+    /// em per byte).
+    fn guess_rows(&self, ctx: &Ctx, l: usize) -> usize {
+        let (fb, fr) = self.rows.full;
+        let per_row =
+            if fr > 0 { fb as f64 / fr as f64 } else { self.geo.wrap_w.max(1) as f64 / (ctx.px as f64 * 0.5).max(1.0) };
+        let bytes = self.lines[l].len();
+        ((bytes as f64 / per_row.max(1.0)).ceil() as usize).clamp(1, bytes.max(1))
+    }
+
+    /// Rows for line `l` without shaping it: exact from its cached layout, else estimated.
+    fn cheap_rows(&mut self, ctx: &Ctx, l: usize) -> (Vec<u32>, Rowed) {
+        if self.rows.lays[l].is_some() {
+            (self.rows_of(ctx, l), Rowed::Exact)
+        } else {
+            (vec![0; self.guess_rows(ctx, l)], Rowed::Guess)
+        }
+    }
+
+    /// Give line `l` new rows in the row arrays.
+    fn put_rows(&mut self, l: usize, new: Vec<u32>, how: Rowed) {
+        let (r0, r1) = (self.rows.row_starts[l], self.rows.row_starts[l + 1]);
+        let delta = new.len() as isize - (r1 - r0) as isize;
+        self.rows.row_offs.splice(r0..r1, new);
+        if delta != 0 {
+            for s in &mut self.rows.row_starts[l + 1..] {
+                *s = (*s as isize + delta) as usize;
+            }
+        }
+        let old = std::mem::replace(&mut self.rows.known[l], how);
+        self.rows.unknown = self.rows.unknown + (how != Rowed::Exact) as usize - (old != Rowed::Exact) as usize;
+        self.rows.fresh = self.rows.fresh + (how == Rowed::Fresh) as usize - (old == Rowed::Fresh) as usize;
+    }
+
+    /// The view's first row (physical pixels of scrolling over the line height).
+    fn top_row(&self, ctx: &Ctx) -> usize {
+        ((self.scroll.offset[1] * ctx.scale).round() as i64 / ctx.lh.max(1) as i64).max(0) as usize
+    }
+
+    /// Row line `l` exactly (estimating): a line wholly above the view's first row moves the scrolling by the rows
+    /// it gained or lost. Whether it was not exact.
+    pub(super) fn exact_line(&mut self, ctx: &Ctx, l: usize) -> bool {
+        if !self.rows_ready() || self.rows.known[l] == Rowed::Exact {
+            return false;
+        }
+        let top_line = self.line_of_row(self.top_row(ctx)).0;
+        let before = self.line_rows(l).len();
+        let new = self.rows_of(ctx, l);
+        let delta = new.len() as f32 - before as f32;
+        self.put_rows(l, new, Rowed::Exact);
+        if l < top_line && delta != 0.0 {
+            let o = &mut self.scroll.offset[1];
+            *o = (*o + delta * ctx.lh as f32 / ctx.scale).max(0.0);
+        }
+        true
+    }
+
+    /// Row exactly every line holding rows `a..=b` (estimating), as they come out once those before are exact.
+    pub(super) fn exact_rows(&mut self, ctx: &Ctx, a: usize, b: usize) {
+        if !self.estimating() || !self.rows_ready() {
+            return;
+        }
+        loop {
+            let total = self.total_rows();
+            let (la, lb) = (self.line_of_row(a.min(total - 1)).0, self.line_of_row(b.min(total - 1)).0);
+            let mut changed = false;
+            for l in la..=lb {
+                changed |= self.exact_line(ctx, l);
+            }
+            if !changed {
+                break;
+            }
+        }
+    }
+
+    /// Estimating: rows for every line (exact from cached layouts, estimated otherwise), then exact rows for the
+    /// caret's line and the lines near the view.
+    fn ensure_estimated(&mut self, ctx: &Ctx) {
+        let n = self.lines.len();
+        if !self.rows.built || self.rows.fresh > REBUILD_AT {
+            let (mut starts, mut offs, mut known) = (Vec::with_capacity(n + 1), Vec::new(), Vec::with_capacity(n));
+            for l in 0..n {
+                starts.push(offs.len());
+                if self.rows.built && self.rows.known[l] != Rowed::Fresh {
+                    let (a, b) = (self.rows.row_starts[l], self.rows.row_starts[l + 1]);
+                    offs.extend_from_slice(&self.rows.row_offs[a..b]);
+                    known.push(self.rows.known[l]);
+                } else {
+                    let (r, how) = self.cheap_rows(ctx, l);
+                    offs.extend(r);
+                    known.push(how);
+                }
+            }
+            starts.push(offs.len());
+            let unknown = known.iter().filter(|k| **k != Rowed::Exact).count();
+            (self.rows.row_starts, self.rows.row_offs, self.rows.known) = (starts, offs, known);
+            (self.rows.unknown, self.rows.fresh, self.rows.built) = (unknown, 0, true);
+        } else if self.rows.fresh > 0 {
+            for l in 0..n {
+                if self.rows.fresh == 0 {
+                    break;
+                }
+                if self.rows.known[l] == Rowed::Fresh {
+                    let (r, how) = self.cheap_rows(ctx, l);
+                    self.put_rows(l, r, how);
+                }
+            }
+        }
+        self.exact_line(ctx, self.lc(self.caret).0);
+        let view_rows = (self.geo.view.h.max(0) / ctx.lh.max(1)) as usize + 1;
+        loop {
+            let top = self.top_row(ctx);
+            let (a, b) = (top.saturating_sub(NEAR_ROWS), top + view_rows + NEAR_ROWS);
+            let before = self.rows.unknown;
+            self.exact_rows(ctx, a, b);
+            if self.rows.unknown == before {
+                break;
+            }
+        }
     }
 
     /// With wrapping: find the rows of the lines not rowed yet.
@@ -317,12 +499,15 @@ impl TextEditor {
         if !self.wrapping() {
             return;
         }
+        if self.estimating() {
+            return self.ensure_estimated(ctx);
+        }
         let n = self.lines.len();
         if !self.rows.built || self.rows.unknown > REBUILD_AT {
             let (mut starts, mut offs) = (Vec::with_capacity(n + 1), Vec::with_capacity(n));
             for l in 0..n {
                 starts.push(offs.len());
-                if self.rows.built && self.rows.known[l] {
+                if self.rows.built && self.rows.known[l] == Rowed::Exact {
                     let (a, b) = (self.rows.row_starts[l], self.rows.row_starts[l + 1]);
                     offs.extend_from_slice(&self.rows.row_offs[a..b]);
                 } else {
@@ -332,8 +517,8 @@ impl TextEditor {
             }
             starts.push(offs.len());
             (self.rows.row_starts, self.rows.row_offs) = (starts, offs);
-            self.rows.known = vec![true; n];
-            (self.rows.unknown, self.rows.built) = (0, true);
+            self.rows.known = vec![Rowed::Exact; n];
+            (self.rows.unknown, self.rows.fresh, self.rows.built) = (0, 0, true);
             return;
         }
         if self.rows.unknown == 0 {
@@ -343,23 +528,22 @@ impl TextEditor {
             if self.rows.unknown == 0 {
                 break;
             }
-            if self.rows.known[l] {
+            if self.rows.known[l] == Rowed::Exact {
                 continue;
             }
             let new = self.rows_of(ctx, l);
-            let (r0, r1) = (self.rows.row_starts[l], self.rows.row_starts[l + 1]);
-            let delta = new.len() as isize - (r1 - r0) as isize;
-            self.rows.row_offs.splice(r0..r1, new);
-            for s in &mut self.rows.row_starts[l + 1..] {
-                *s = (*s as isize + delta) as usize;
-            }
-            self.rows.known[l] = true;
-            self.rows.unknown -= 1;
+            self.put_rows(l, new, Rowed::Exact);
         }
     }
 
     fn rows_ready(&self) -> bool {
         self.wrapping() && self.rows.built && self.rows.row_starts.len() == self.lines.len() + 1
+    }
+
+    /// Line `l`'s row starts if they are exact.
+    #[cfg(test)]
+    pub(super) fn known_rows(&self, l: usize) -> Option<Vec<u32>> {
+        (self.rows_ready() && self.rows.known[l] == Rowed::Exact).then(|| self.line_rows(l).to_vec())
     }
 
     /// Line `l`'s row starts (bytes); one row at 0 without wrapping.
@@ -464,6 +648,16 @@ impl TextEditor {
     /// end.
     pub(super) fn vertical(&mut self, ctx: &Ctx, delta: isize, extend: bool) {
         self.ensure_rows(ctx);
+        // Estimating: the rows crossed become exact first (those above move the caret's row).
+        loop {
+            let unknown = self.rows.unknown;
+            let row = self.pos_row(self.caret, self.affinity).0 as isize;
+            let t = (row + delta).clamp(0, self.total_rows() as isize - 1);
+            self.exact_rows(ctx, row.min(t) as usize, row.max(t) as usize);
+            if self.rows.unknown == unknown {
+                break;
+            }
+        }
         let (row, _, _) = self.pos_row(self.caret, self.affinity);
         let goal = match self.goal {
             Some(g) => g as f32,
@@ -514,11 +708,109 @@ impl TextEditor {
     }
 }
 
+impl TextEditor {
+    /// Check the editor's own consistency (fuzzing; see [`Ui::check_text_field`]).
+    pub(super) fn check(&mut self, ctx: &Ctx) -> Result<(), String> {
+        let n = self.lines.len();
+        if n == 0 || self.starts.len() != n || self.rows.lays.len() != n || self.rows.widths.len() != n {
+            return Err(format!("{n} lines, {} starts", self.starts.len()));
+        }
+        let mut at = 0;
+        for l in 0..n {
+            if self.starts[l] != at {
+                return Err(format!("line {l} starts at {} not {at}", self.starts[l]));
+            }
+            at += self.line_len(l) + 1;
+        }
+        if at - 1 != self.total || self.caret > self.total || self.anchor > self.total {
+            return Err(format!(
+                "total {} (counted {}), caret {}, anchor {}",
+                self.total,
+                at - 1,
+                self.caret,
+                self.anchor
+            ));
+        }
+        // Positions convert as counting from the line's start does.
+        for pos in [self.caret, self.anchor] {
+            let (l, c) = self.lc(pos);
+            if self.lines[l].len() <= 1 << 14 {
+                let b = self.byte_of(l, c);
+                let want = self.lines[l].char_indices().nth(c).map_or(self.lines[l].len(), |(b, _)| b);
+                if b != want || self.col_of(l, b) != c {
+                    return Err(format!("position {pos}: byte {b}, counted {want}"));
+                }
+            }
+        }
+        let (a, b) = self.sel();
+        if a > b || self.slice(a, b).chars().count() != b - a {
+            return Err(format!("selection {a}..{b}"));
+        }
+        if self.geo.lh != ctx.lh || self.geo.font != ctx.font.0 || self.geo.px.to_bits() != ctx.px.to_bits() {
+            return Ok(()); // not laid out with this font yet
+        }
+        self.ensure_rows(ctx);
+        if self.rows_ready() {
+            let (st, offs) = (&self.rows.row_starts, &self.rows.row_offs);
+            if st.windows(2).any(|w| w[1] <= w[0]) || st[n] != offs.len() || st[0] != 0 {
+                return Err("row starts out of order".into());
+            }
+        }
+        // The caret's row is its layout's line, and `offset_at` at the caret finds it again.
+        if self.preedit.is_some() {
+            return Ok(());
+        }
+        let (row, l, k) = self.pos_row(self.caret, self.affinity);
+        if self.first_row(l) + k != row || k >= self.line_rows(l).len() {
+            return Err(format!("row {row} of line {l} ({k})"));
+        }
+        let exact = !self.wrapping() || self.rows.known[l] == Rowed::Exact;
+        let fresh = self.rows_of_unrecorded(ctx, l);
+        if self.wrapping() && exact && fresh != self.line_rows(l) {
+            return Err(format!("line {l}'s rows {:?}, laid out {:?}", self.line_rows(l), fresh));
+        }
+        let lay = self.lay(ctx, l);
+        let bt = self.byte_of(l, self.caret - self.starts[l]);
+        if !crate::unicode::is_grapheme_boundary(&self.lines[l], bt) {
+            return Ok(());
+        }
+        let c = lay.caret(bt, self.affinity);
+        let kl = lay.lines().iter().position(|ln| (ln.top - c.y).abs() < 1e-3);
+        if exact && kl.is_some_and(|kl| kl != k) {
+            return Err(format!("caret {} on row {k}, laid out on {kl:?}", self.caret));
+        }
+        let mid = c.y + c.h * 0.5;
+        if c.y < mid && mid < c.y + c.h {
+            let (o2, a2) = lay.offset_at(c.x, mid);
+            if lay.caret(o2, a2) != c {
+                return Err(format!("caret byte {bt} ({:?}) found as {o2} ({a2:?})", self.affinity));
+            }
+            #[cfg(test)]
+            ROUND_TRIPS.with(|c| c.set(c.get() + 1));
+        }
+        Ok(())
+    }
+
+    /// Line `l`'s row starts from its layout, without counting them for estimates.
+    fn rows_of_unrecorded(&mut self, ctx: &Ctx, l: usize) -> Vec<u32> {
+        let full = self.rows.full;
+        #[cfg(test)]
+        let rowed = ROWED.with(|c| c.get());
+        let r = self.rows_of(ctx, l);
+        self.rows.full = full;
+        #[cfg(test)]
+        ROWED.with(|c| c.set(rowed));
+        r
+    }
+}
+
 /// How the editor's rows are drawn.
 struct Look {
     color: Color,
     sel_color: Color,
     focused: bool,
+    /// Whether the caret shows (it blinks, and hides in an unfocused window); its rectangle is kept either way.
+    caret: bool,
     cw: i32,
     line_w: i32,
     lh: i32,
@@ -642,23 +934,71 @@ fn draw_rows(
         cx = cx.min(look.view.x + look.view.w - look.cw);
     }
     let rect = Rect { x: cx, y: row_y(row), w: look.cw, h: lh };
-    if look.color.a > 0 {
+    if look.caret && look.color.a > 0 {
         cmds.push(DrawCmd::Rect { rect, color: look.color });
     }
     Some(rect)
 }
 
-/// Draw a text input or text area: selection, text, IME composition and caret (the last three only while it has
-/// focus), clipped to its text box.
-pub(in crate::ui) fn draw(ui: &mut Ui, cmds: &mut Vec<DrawCmd>, id: WidgetId, color: Color, sel_color: Color) {
+/// Draw an empty editor's placeholder (when it has one and nothing is being composed) in `color`.
+fn draw_placeholder(cmds: &mut Vec<DrawCmd>, e: &mut TextEditor, ctx: &Ctx, look: &Look, color: Color) {
+    if e.total > 0 || e.preedit.is_some() || e.placeholder.is_empty() || color.a == 0 {
+        return;
+    }
+    let wrap = e.wrapping().then_some(e.geo.wrap_w);
+    let key = (ctx.font.0, ctx.px.to_bits(), ctx.lh, wrap, e.align);
+    let lay = match &e.ph_lay {
+        Some((k, lay)) if *k == key => lay.clone(),
+        _ => {
+            let opts = match wrap {
+                Some(w) => LayoutOptions::new().width(w.max(0) as f32).align(e.align),
+                None => LayoutOptions::new(),
+            };
+            let lay = Arc::new(ctx.set.layout(&TextEditor::rich(ctx, &e.placeholder), &opts));
+            e.ph_lay = Some((key, lay.clone()));
+            lay
+        }
+    };
+    let lines = lay.lines();
+    let Some(first) = lines.first() else { return };
+    // Lines that do not wrap sit as an empty line's caret does (see `TextEditor::shift`).
+    let mut x = look.origin.0;
+    if wrap.is_none() && matches!(e.align, Align::End | Align::Center) {
+        let room = look.view.w - look.cw - lay.size().0.ceil().clamp(0.0, 1e9) as i32;
+        x += match (room > 0, e.align) {
+            (false, _) => 0,
+            (true, Align::End) => room,
+            (true, _) => room / 2,
+        };
+    }
+    let fix = ctx.ascent.round() as i32 - (first.baseline - first.top).round() as i32;
+    let y = look.origin.1 - first.top.round() as i32 + fix;
+    let n = lines.len();
+    cmds.push(DrawCmd::Layout { x, y, layout: lay, lines: 0..n, color });
+}
+
+/// The colours an editor is drawn in.
+pub(in crate::ui) struct Paint {
+    pub text: Color,
+    pub selection: Color,
+    /// The placeholder's.
+    pub hint: Color,
+}
+
+/// Draw a text input or text area: placeholder, selection, text, IME composition and caret (the selection, the
+/// composition and the caret only while it has focus), clipped to its text box.
+pub(in crate::ui) fn draw(ui: &mut Ui, cmds: &mut Vec<DrawCmd>, id: WidgetId, paint: Paint) {
+    let Paint { text: color, selection: sel_color, hint } = paint;
     let cb = crate::ui::draw::content_box(ui, id);
     let focused = ui.focus == Some(id);
+    let caret = focused && ui.caret_shown();
     let s = ui.scale;
-    let cw = (s.round() as i32).max(1);
+    let cw = super::caret_width(&ui.theme, s);
     let Some((e, ctx)) = ui.editor_ctx(id) else { return };
     e.caret_w = cw;
     e.rows.begin_frame();
     let nl_w = ((ctx.px * 0.3).round() as i32).max(1);
+    let mut moved = false;
     let caret_rect = if !e.multi {
         e.set_geo(&ctx, 0);
         e.geo.view = cb;
@@ -681,6 +1021,7 @@ pub(in crate::ui) fn draw(ui: &mut Ui, cmds: &mut Vec<DrawCmd>, id: WidgetId, co
             color,
             sel_color,
             focused,
+            caret,
             cw,
             line_w: cw,
             lh: th,
@@ -689,24 +1030,42 @@ pub(in crate::ui) fn draw(ui: &mut Ui, cmds: &mut Vec<DrawCmd>, id: WidgetId, co
             nl_w,
         };
         cmds.push(DrawCmd::PushClip(cb));
+        draw_placeholder(cmds, e, &ctx, &look, hint);
         let r = draw_rows(cmds, e, &ctx, &look, 0, 1);
         cmds.push(DrawCmd::PopClip);
         r
     } else {
+        let was = e.scroll.offset[1];
         e.ensure_rows(&ctx);
+        // Rows that became exact above the view moved the scrolling: the scrollbar follows at the next layout.
+        moved = e.scroll.offset[1] != was;
         let (view, lh) = (e.geo.view, ctx.lh.max(1));
         let (ox, oy) = ((e.scroll.offset[0] * s).round() as i32, (e.scroll.offset[1] * s).round() as i32);
         let rows = e.total_rows();
         let first = (oy.div_euclid(lh).max(0) as usize).min(rows);
         let last = ((oy + view.h + lh - 1).div_euclid(lh).max(0) as usize).min(rows);
-        let look =
-            Look { color, sel_color, focused, cw, line_w: cw, lh, view, origin: (view.x - ox, view.y - oy), nl_w };
+        let look = Look {
+            color,
+            sel_color,
+            focused,
+            caret,
+            cw,
+            line_w: cw,
+            lh,
+            view,
+            origin: (view.x - ox, view.y - oy),
+            nl_w,
+        };
         cmds.push(DrawCmd::PushClip(view));
+        draw_placeholder(cmds, e, &ctx, &look, hint);
         let r = draw_rows(cmds, e, &ctx, &look, first, last);
         cmds.push(DrawCmd::PopClip);
         r
     };
     e.caret_rect = caret_rect;
+    if moved {
+        ui.layout_dirty = true;
+    }
 }
 
 #[cfg(test)]

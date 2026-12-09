@@ -6499,6 +6499,14 @@ typedef struct {
    * The space between a thumbnail grid's items, in logical pixels (0 to 1e6).
    */
   float thumbnail_gap;
+  /**
+   * Seconds per phase of a focused text field's blinking caret (0 to 1e6; 0: steady), on `bk_ui_step`'s clock.
+   */
+  float caret_blink;
+  /**
+   * The caret's width in logical pixels (0.25 to 64).
+   */
+  float caret_width;
 } BkUiTheme;
 
 /**

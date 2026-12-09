@@ -262,6 +262,7 @@ impl Panel {
         ui.set_style(filler, Some(flat(ui)))?;
         let path_field = ui.add_text_input(top, "")?;
         ui.set_size(path_field, Size::Fill(1.0), Size::Fit)?;
+        ui.set_placeholder(path_field, "Folder path")?;
         ui.set_visible(path_field, false)?;
         let view_button = ui.add_button(top, "View")?;
         let split = ui.add_split(root, Orientation::Horizontal)?;

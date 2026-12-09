@@ -377,6 +377,10 @@ pub struct BkUiTheme {
     pub placeholder: u32,
     /// The space between a thumbnail grid's items, in logical pixels (0 to 1e6).
     pub thumbnail_gap: f32,
+    /// Seconds per phase of a focused text field's blinking caret (0 to 1e6; 0: steady), on `bk_ui_step`'s clock.
+    pub caret_blink: f32,
+    /// The caret's width in logical pixels (0.25 to 64).
+    pub caret_width: f32,
 }
 
 /// The actions (ids from a `BkActions`) that move focus and press widgets, for `bk_ui_handle_actions`.
@@ -670,6 +674,8 @@ fn theme(t: &BkUiTheme) -> Theme {
         hover_fade: t.hover_fade,
         tab_slide: t.tab_slide,
         float_fade: t.float_fade,
+        caret_blink: t.caret_blink,
+        caret_width: t.caret_width,
     }
 }
 
@@ -717,6 +723,8 @@ fn c_theme(t: &Theme) -> BkUiTheme {
         hover_fade: t.hover_fade,
         tab_slide: t.tab_slide,
         float_fade: t.float_fade,
+        caret_blink: t.caret_blink,
+        caret_width: t.caret_width,
     }
 }
 

@@ -118,7 +118,9 @@
 //! IME composition ([`Ui::ime_preedit`], [`Ui::ime_commit`], [`Ui::ime_rect`] for the candidate window). A text area
 //! measures and draws only the lines that show, so it holds long texts. Edits queue [`UiEventKind::Changed`]; Enter
 //! in a text input or Ctrl+Enter in a text area queues [`UiEventKind::Submitted`]. Selected text is underlaid with
-//! the theme's `selection` colour.
+//! the theme's `selection` colour. The caret blinks on [`Ui::step`]'s clock (the theme's `caret_blink` and
+//! `caret_width`) and hides while the window is unfocused ([`Ui::set_window_focus`]); an empty field shows its
+//! placeholder ([`Ui::set_placeholder`]).
 //!
 //! **Property inspectors** for editors: an inspector ([`Ui::add_inspector`]) shows the properties of a
 //! [`PropertySource`] (your data: a key, name, [`PropValue`], depth and read-only flag per row) in a name column and
@@ -308,7 +310,7 @@
 //! `disabled`; parts `background`, `border`, `text`), `STYLE.padding`, `STYLE.text_px` and `STYLE.border_width`;
 //! theme-wide are `focus`, `slider_length`, `text_input_length`, `split_width`, `scrollbar_width`, `dock_tear`,
 //! `float_border`, `dock_target`, `tree_indent`, `selection`, `dim`, `placeholder`, `thumbnail_gap`, `hover_fade`,
-//! `tab_slide` and `float_fade`. A colour is 3 or 4 whole
+//! `tab_slide`, `float_fade`, `caret_blink` and `caret_width`. A colour is 3 or 4 whole
 //! numbers from 0 to 255 (3 is opaque); other numbers are decimal (`2`, `0.5`, `1e3`). Values must be within the
 //! limits [`Theme`] and [`WidgetStyle`] list. Reading is all or nothing: a wrong line gives
 //! [`ThemeError::Parse`] with its line number (from 1). [`Theme::to_text`] writes every setting in a fixed order with
@@ -1032,6 +1034,8 @@ pub struct Ui {
     stepped: bool,
     clipboard: Box<dyn Clipboard>,
     text_click: Option<(WidgetId, f64, u8, (i32, i32))>, // the last press on text: when, which click, where
+    blink: (Option<WidgetId>, f64), // the text field the caret blinks in, and when its blinking last restarted
+    window_focus: bool,             // whether the window has the keyboard focus (`set_window_focus`)
     inspectors: std::collections::BTreeMap<WidgetId, inspector::Inspector>,
     insp_focus: Option<WidgetId>, // the inspector text input that had focus when last checked
     cursors: std::collections::BTreeMap<WidgetId, u32>, // widgets' own cursor shapes
@@ -1104,6 +1108,8 @@ impl Ui {
             stepped: false,
             clipboard: Box::new(text_edit::LocalClipboard::default()),
             text_click: None,
+            blink: (None, 0.0),
+            window_focus: true,
             inspectors: std::collections::BTreeMap::new(),
             insp_focus: None,
             cursors: std::collections::BTreeMap::new(),
@@ -1884,6 +1890,11 @@ impl Ui {
             BK_EV_FOCUSLOST => {
                 self.pointer_left();
                 self.keys_held.clear();
+                self.set_window_focus(false);
+                false
+            }
+            crate::BK_EV_FOCUSGAINED => {
+                self.set_window_focus(true);
                 false
             }
             _ => false,

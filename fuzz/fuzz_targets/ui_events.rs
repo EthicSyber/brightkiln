@@ -13,9 +13,16 @@
 //! 0.34 adds type-ahead text and steps of the clock (rubber bands scroll on them), movable items (a moved
 //! item's new index is within the grid) and the grid's display map. 0.35 adds text by grapheme clusters and words:
 //! typed emoji sequences, combining marks and flags, Backspace and Delete, a text area that wraps or not, and
-//! after every step each text widget's selection lies within its text.
+//! after every step each text widget's selection lies within its text. 4c2b2 adds wrapping labels (at a fixed width
+//! with an ellipsis and a line limit, and at the width the layout gives them), a rich label, their texts, widths
+//! and alignments changed from code, the text fields' alignment, placeholders, IME compositions, the window's focus
+//! and the caret's theme keys; after every step each text field checks itself (`Ui::check_text_field`: positions
+//! that convert as counting does, the selection in order, rows in order and matching the caret line's layout, the
+//! caret found again by hit testing).
 use brightkiln::actions::Mods;
 use brightkiln::keys::*;
+use brightkiln::text::{Align, RichText, Style};
+use brightkiln::ui::TextOverflow;
 use brightkiln::ui::{
     Buttons, Chord, ColorMap, CommandCheck, CommandId, PickerPart, Platform, RowSource, Scope, SelectionMode, Size, Ui,
     UiEventKind, ViewRow, WidgetId, WidgetKind,
@@ -86,6 +93,15 @@ impl RowSource for Items {
     }
 }
 
+const TEXTS: [&str; 6] = [
+    "",
+    "A label of several words that wraps in narrow boxes",
+    "e\u{301}👍🏽🇫🇷 don't 3.14\nsecond line\n",
+    "Averyveryverylongwordwithoutanyspacesthatcannotbreak",
+    "\t tab\u{AD}soft hy-phen",
+    "क्षि 中文字 테스트",
+];
+
 fn build() -> (Ui, Vec<WidgetId>, Vec<CommandId>, WidgetId, WidgetId) {
     let mut ui = Ui::new(320, 240);
     ui.set_platform(Platform::Other);
@@ -106,7 +122,19 @@ fn build() -> (Ui, Vec<WidgetId>, Vec<CommandId>, WidgetId, WidgetId) {
         ui.bind_shortcut(cmds[c], Chord::parse(k).unwrap(), Scope::Global).unwrap();
     }
     ui.bind_shortcut(cmds[2], Chord::parse("a").unwrap(), Scope::Widget(port)).unwrap();
-    let mut ws = vec![col, bar, input, port, area];
+    let wrap = ui.add_label(col, TEXTS[1]).unwrap();
+    ui.set_wrap(wrap, true).unwrap();
+    let fixed = ui.add_label(col, TEXTS[2]).unwrap();
+    ui.set_wrap_width(fixed, Some(70.0)).unwrap();
+    ui.set_text_overflow(fixed, TextOverflow::Ellipsis).unwrap();
+    ui.set_max_lines(fixed, Some(2)).unwrap();
+    let mut rich = RichText::new(TEXTS[1], Style::new());
+    rich.push_span(2..9, Style::new().size_px(24.0)).unwrap();
+    let rich_label = ui.add_rich_label(col, &rich).unwrap();
+    ui.set_wrap(rich_label, true).unwrap();
+    ui.set_placeholder(input, "Type here").unwrap();
+    // ws[0..5] as before; ws[5..8] the labels.
+    let mut ws = vec![col, bar, input, port, area, wrap, fixed, rich_label];
     let mut menu = |ui: &mut Ui, parent, title: &str, items: &[(&str, Option<usize>)]| {
         let m = ui.add_menu(parent, title).unwrap();
         ws.push(m);
@@ -154,6 +182,15 @@ fn build() -> (Ui, Vec<WidgetId>, Vec<CommandId>, WidgetId, WidgetId) {
 
 fn check(ui: &mut Ui, grid: WidgetId, given: &[u64], ws: &[WidgetId]) {
     for &w in ws {
+        if let Err(e) = ui.check_text_field(w) {
+            panic!("text field {w:?}: {e}");
+        }
+        let _ = ui.is_truncated(w);
+        if let Some((a, c)) = ui.text_selection(w) {
+            let (lo, hi) = (a.min(c), a.max(c));
+            let sel: String = ui.text(w).unwrap().chars().skip(lo).take(hi - lo).collect();
+            assert_eq!(ui.selected_text(w), Some(sel), "the selection is the text between its ends");
+        }
         if let (Some((a, c)), Some(len)) = (ui.text_selection(w), ui.text_len(w)) {
             assert!(a <= len && c <= len, "selection {a}, {c} of {len}");
             assert_eq!(ui.text(w).map(|t| t.chars().count()), Some(len));
@@ -222,7 +259,7 @@ fuzz_target!(|data: &[u8]| {
     for (n, op) in data.chunks(4).enumerate() {
         let b = |i: usize| op.get(i).copied().unwrap_or(0);
         let (x, y) = (b(1) as i32 * 2 - 40, b(2) as i32 * 2 - 40);
-        match b(0) % 20 {
+        match b(0) % 22 {
             0..=2 => {
                 ui.pointer_moved(x, y);
             }
@@ -332,9 +369,44 @@ fuzz_target!(|data: &[u8]| {
                     let _ = ui.set_color_picker_depth(w, if b(3) & 1 == 0 { 8 } else { 16 });
                 }
             },
-            _ if b(3) & 1 == 1 => {
-                let _ = ui.set_wrap(ws[4], b(1) & 1 == 0);
-            }
+            _ if b(3) & 1 == 1 => match b(2) % 8 {
+                0 => {
+                    let _ = ui.set_wrap(ws[4], b(1) & 1 == 0);
+                }
+                1 => {
+                    let w = ws[5 + b(1) as usize % 3];
+                    let _ = ui.set_text(w, TEXTS[(b(1) >> 2) as usize % TEXTS.len()]);
+                }
+                2 => {
+                    let w = ws[[2, 4, 5, 6, 7][b(1) as usize % 5]];
+                    let aligns = [Align::Start, Align::End, Align::Center, Align::Justify];
+                    let _ = ui.set_text_align(w, aligns[(b(1) >> 3) as usize % 4]);
+                }
+                3 => {
+                    let w = ws[[2, 4][b(1) as usize & 1]];
+                    let _ = ui.set_placeholder(w, TEXTS[(b(1) >> 1) as usize % TEXTS.len()]);
+                }
+                4 => {
+                    let w = ws[[4, 6][b(1) as usize & 1]];
+                    let _ = ui.set_size(w, Size::Fixed(f32::from(b(1) >> 1) * 3.0), Size::Fixed(f32::from(b(1)) / 2.0));
+                    let _ = ui.set_wrap_width(ws[6], Some(f32::from(b(1)) * 2.0));
+                    let _ = ui.set_max_lines(ws[6], (b(1) & 4 == 0).then_some(usize::from(b(1) >> 5)));
+                }
+                5 => {
+                    let _ = match b(1) % 3 {
+                        0 => ui.ime_preedit(["か", "kana", "e\u{301}x"][(b(1) >> 2) as usize % 3], Some((0, 1))),
+                        1 => ui.ime_commit("漢"),
+                        _ => ui.ime_cancel(),
+                    };
+                }
+                6 => ui.set_window_focus(b(1) & 1 == 0),
+                _ => {
+                    let mut t = *ui.theme();
+                    t.caret_blink = [0.0, 0.5, 0.01, 2.0][b(1) as usize % 4];
+                    t.caret_width = [1.0, 0.25, 3.5, 64.0][(b(1) >> 2) as usize % 4];
+                    let _ = ui.set_theme(t);
+                }
+            },
             _ => {
                 ui.set_platform(if b(1) & 1 == 0 { Platform::Mac } else { Platform::Other });
                 if b(2) & 1 == 0 {

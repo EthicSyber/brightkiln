@@ -2561,7 +2561,8 @@ slider_length = 140
 The names are `STYLE.STATE.PART` for colours (styles `panel`, `label`, `button`, `image`, `checkbox`, `slider`,
 `text_input`, `viewport`; states `normal`, `hovered`, `pressed`, `disabled`; parts `background`, `border`, `text`),
 `STYLE.padding`, `STYLE.text_px` and `STYLE.border_width`, and the theme-wide `focus`, `slider_length` and
-`text_input_length`. Each may appear once. Colours are whole numbers from 0 to 255; the other values are decimal
+`text_input_length` (the full list is in the Rust UI guide), among them `caret_blink` (seconds per phase of a text
+field's blinking caret, 0.5; 0 keeps it steady) and `caret_width` (logical pixels, 1). Each may appear once. Colours are whole numbers from 0 to 255; the other values are decimal
 numbers within a style's limits (`text_px` 1 to 512, `border_width` 0 to 64, lengths and padding 0 to 1e6).
 
 `ui.Theme.load(path)` and `ui.Theme.from_text(text)` read one; `theme.save(path)` and `theme.to_text()` write every

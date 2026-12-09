@@ -1856,3 +1856,37 @@ module others will reuse.
 - Tests: `ui/text_geo_tests.rs` (rows, End/Home affinity, vertical moves, clicks, the composition, alignment, tabs,
   conversions, rows through random edits against rows found from scratch, the cache budget), `tests/ui_text.rs`;
   bench `text_bench`'s `editor_bench`.
+
+## The caret, placeholders and estimated rows (`ui/text_edit.rs`, `ui/text_geo.rs`, 0.35 4c2b2)
+
+- Blinking: `Ui::blink` holds the field the caret blinks in and when its blinking restarted (`edited` restarts it
+  for the focused field, so every key, click, IME change and API move does). `caret_shown` restarts it for a field
+  that took the focus since, and is false while `window_focus` is off; after `CARET_HOLD` (0.5 s) the phases go
+  hidden, shown, and so on. `Ui::step` compares `caret_shown` before and after the clock moves and sets
+  `draw_dirty` only on a flip. Drawing keeps the caret's rectangle (`caret_rect`, for `ime_rect`) and leaves its
+  `DrawCmd::Rect` out when hidden (`Look::caret`).
+- `caret_width(theme, scale)`: `(caret_width * scale).round().max(1)`, the same as the old `scale.round().max(1)` at
+  the default width, so no golden moved.
+- Placeholders: `TextEditor::placeholder` (control characters dropped; a text input's line breaks and tabs become
+  spaces) and `ph_lay`, its layout keyed by font, size, line height, wrap width and alignment. `draw_placeholder`
+  runs before the rows while the text is empty and nothing is composed, at the text's origin with `baseline_fix`;
+  lines that do not wrap are shifted for End and Center the way `shift` places an empty line's caret.
+- Estimated rows: a line's rows are `Rowed::Fresh` (one placeholder row: new or edited), `Guess` (placeholder rows,
+  as many as `guess_rows` says) or `Exact`. Past `Lines::est_above` characters (`CACHE_TEXT`; tests lower it through
+  `ESTIMATE_ABOVE`), `ensure_rows` goes to `ensure_estimated`: rebuild (or splice) the arrays with `cheap_rows`
+  (exact from a cached layout, else a guess), then `exact_line` for the caret's line and `exact_rows` for the view
+  plus `NEAR_ROWS` on each side, until nothing changes. `exact_line` moves `scroll.offset[1]` by the rows gained or
+  lost when the line lies wholly above the view's first row. `vertical` makes the rows it crosses exact first;
+  `text_pos_at` the clicked line; `text_arrange` rows and reveals up to four times (the caret's row moves as lines
+  above it become exact). Drawing that moved the scrolling sets `layout_dirty` (the scrollbar follows next frame).
+  Code reading a guessed line's row starts would get placeholders: everything that maps rows to bytes runs on the
+  caret's line or on lines in or near the view, which are exact.
+- `text_arrange` starts its three passes from `scroll.bars` (the bars shown last), so a steady area lays out at one
+  width; starting without bars made `set_geo` see two widths each layout and mark every line's rows stale.
+- `TextEditor::check` (behind `Ui::check_text_field`): starts and total, positions converting as counting does (lines
+  up to 16 KB), the selection, the row arrays in order, the caret line's rows against its layout (when exact), the
+  caret's row against its layout line, and `offset_at` at the caret giving the same caret (where the caret is a
+  grapheme boundary and its line has an f32 middle). `rows_of_unrecorded` keeps the estimator's sums untouched.
+- Tests: `text_geo_tests.rs` (blink phases and redraws, a newly focused field, the window's focus, the caret width
+  and theme text, placeholders shown and hidden, aligned and wrapped, paragraph keys, Cmd+Left/Right on wrapped
+  rows, estimated rows against exact ones through moves and edits, the view held still, random events with `check`).

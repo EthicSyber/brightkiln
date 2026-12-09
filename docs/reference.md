@@ -4902,7 +4902,9 @@ times in seconds (0, the default, for none; they run on `Ui.step`): `hover_fade`
 grid's items: selected ones `pressed`, the one under the pointer `hovered`, the cursor's outlined in its border
 colour while the grid has focus; the padding is around the thumbnail and under the label, the text size the
 labels'), `placeholder` (what fills a grid's box until its thumbnail comes; transparent for nothing) and
-`thumbnail_gap` (the space between a grid's items, in logical pixels). `Theme()` is the default dark theme.
+`thumbnail_gap` (the space between a grid's items, in logical pixels). Last `caret_blink` (seconds per phase of a
+focused text field's blinking caret, 0.5 by default; 0 for steady; on `Ui.step`'s clock) and `caret_width` (the
+caret's width in logical pixels, 1). `Theme()` is the default dark theme.
 
 ### Theme.to_text()
 

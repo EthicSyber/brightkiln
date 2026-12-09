@@ -1504,3 +1504,31 @@ GitHub). None of this applies on the maintainer's Mac.
 - `editor_bench` on the sandbox (release, no LTO): typing into a 1 MB line 352 ms (378 ms wrapped), a 10 MB wrapped
   area taking a new width 7.1 s.
 - The randomized rows test and the cache test shape a lot in a debug build (about a minute for `text_edit::geo`).
+
+## The caret, placeholders and estimated rows (0.35, 4c2b2)
+
+- Going back a word inside a very long word (thousands of letters, no space) walks back to the word's start each
+  time (UAX #29 word boundaries are found from a safe start before the caret), about 0.1 ms per call in release on
+  the Mac: fine for editing, not something to call per glyph.
+- `text_arrange` started its scrollbar passes from no bars on every layout, so a text area showing a scrollbar was
+  laid out at a trial width first and every line's rows went stale each time. The lib UI tests went from 48 s to
+  8 s in a debug build once it started from the bars shown last; goldens did not move. A cheap sign of this kind of
+  waste: count shapings in a test (`ROWED`) across a layout that should change nothing.
+- Estimated rows are tested against the exact path with the threshold lowered per thread (`ESTIMATE_ABOVE`, read
+  when the editor is made, so two areas in one test can differ): moves, edits and what shows around the caret must
+  match; `TextEditor::check` runs after every random event. Thread-locals keep parallel tests apart.
+- `cargo fuzz build -O` was killed (SIGKILL) building the lib alone, even with one job and without ASan: its
+  single codegen unit no longer fits in 7 GB. An 8 GB swap file fixes it (`fallocate -l 8G /swapfile && chmod 600
+  /swapfile && mkswap /swapfile && swapon /swapfile`; add it to the setup job).
+- Fuzzing 4c2b2 (`cargo fuzz build -O` of `ui_events` and `editor_app` took about 7 minutes with the swap file):
+  both ran at once, so about one run a second each: `ui_events` 1 723 runs in 25 minutes, `editor_app` 1 938 in 20,
+  seeded with 12 new `text-fields-*` inputs each, no failure. Their slow units were not text: `ui_events`' (8 s
+  alone) repaints colour pickers at scale 16, `editor_app`'s (114 s alone) composites documents a fuzzed canvas
+  size made large. A few gdb backtraces of the running target (`gdb -p PID -batch -ex "thread 1" -ex bt`) find
+  such a hot spot in a minute.
+- `editor_bench` on the sandbox (release, no LTO): typing into a 1 MB line 214 ms (219 ms wrapped; hashes as on the
+  Mac), a 10 MB wrapped area taking a new width 2.8 ms (7.1 s in 4c2b1), typing into it 0.14 ms, a blink frame a
+  few microseconds. The C smoke test with `-DBK_GPU` needs a `--features gpu` release build (`test_quick.sh` builds
+  the default features, so `dev/quick.txt` gives it `-DBK_WINDOW` only).
+- The full release `cargo test` took about 2.5 hours here (compiling every test binary on 2 cores); the debug run
+  about 35 minutes.

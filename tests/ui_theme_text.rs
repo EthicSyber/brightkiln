@@ -20,14 +20,15 @@ fn default_round_trips_and_text_is_stable() {
     assert_eq!(Theme::from_text(&text).unwrap().to_text(), text);
     // 26 styles (the menus' three from 0.34, the dialogs' two from 3b2a, the colour picker's from 3b2b, the
     // thumbnail grid's from 3b3) x (12 colours + padding + text_px + border_width) + 16 theme-wide (`dim` from 3b2a,
-    // `placeholder` and `thumbnail_gap` from 3b3) + header
-    assert_eq!(text.lines().count(), 26 * 15 + 16 + 1);
+    // `placeholder` and `thumbnail_gap` from 3b3, `caret_blink` and `caret_width` from 0.35 4c2b2) + header
+    assert_eq!(text.lines().count(), 26 * 15 + 18 + 1);
     assert!(text.starts_with("brightkiln theme 1\npanel.normal.background = 0 0 0 0\n"));
     assert!(text.contains("\nbutton.padding = 12 6\n"));
     assert!(text.ends_with(
         "focus = 255 196 64\nslider_length = 120\ntext_input_length = 160\nsplit_width = 6\nscrollbar_width = 10\n\
          dock_tear = 16\nfloat_border = 4\ndock_target = 32\ntree_indent = 16\nselection = 66 120 220 128\n\
-         dim = 0 0 0 102\nplaceholder = 44 48 68\nthumbnail_gap = 4\nhover_fade = 0\ntab_slide = 0\nfloat_fade = 0\n"
+         dim = 0 0 0 102\nplaceholder = 44 48 68\nthumbnail_gap = 4\nhover_fade = 0\ntab_slide = 0\nfloat_fade = 0\n\
+         caret_blink = 0.5\ncaret_width = 1\n"
     ));
     // just the header: the default theme
     assert_eq!(Theme::from_text("  # hi\n\nbrightkiln   theme 1  # ok\n"), Ok(t));
@@ -116,14 +117,14 @@ fn length() -> impl Strategy<Value = f32> {
     prop_oneof![Just(0.0f32), Just(-0.0f32), Just(1e6f32), 0.0f32..=1e6, 0.0f32..=40.0]
 }
 
-/// Flat inputs (deeply nested tuple strategies overflow the debug-build stack): 316 colours, 116 lengths, 26 text
+/// Flat inputs (deeply nested tuple strategies overflow the debug-build stack): 316 colours, 117 lengths, 26 text
 /// sizes, 26 border widths and 26 "symmetric padding" flags.
 type Flat = (Vec<[u8; 4]>, Vec<f32>, Vec<f32>, Vec<f32>, Vec<bool>);
 
 fn flat() -> impl Strategy<Value = Flat> {
     (
         prop::collection::vec(any::<[u8; 4]>(), 316),
-        prop::collection::vec(length(), 116),
+        prop::collection::vec(length(), 117),
         prop::collection::vec(prop_oneof![Just(1.0f32), Just(512.0f32), 1.0f32..=512.0], 26),
         prop::collection::vec(prop_oneof![Just(0.0f32), 0.0f32..=64.0], 26),
         prop::collection::vec(any::<bool>(), 26),
@@ -191,6 +192,8 @@ fn build(f: &Flat) -> Theme {
         thumbnail: style(25),
         placeholder: c(315),
         thumbnail_gap: ls[115],
+        caret_blink: ls[116],
+        caret_width: bw[0].clamp(0.25, 64.0),
     }
 }
 

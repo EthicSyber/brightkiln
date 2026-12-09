@@ -934,14 +934,21 @@ impl App {
         self.ui.type_text(text)
     }
 
-    /// The window lost the keyboard focus: keys and buttons held are let go, gestures under way end.
+    /// The window lost the keyboard focus: keys and buttons held are let go, gestures under way end, and the text
+    /// caret hides ([`Ui::set_window_focus`](crate::ui::Ui::set_window_focus)).
     pub fn focus_lost(&mut self) {
         self.ui.pointer_left();
+        self.ui.set_window_focus(false);
         self.held = None;
         self.panels.nav_drag = false;
         if let Some(id) = self.active {
             self.send(id, Input::FocusLost);
         }
+    }
+
+    /// The window has the keyboard focus again: the text caret shows.
+    pub fn focus_gained(&mut self) {
+        self.ui.set_window_focus(true);
     }
 
     /// A window event: pointer, keys, text, focus, a dropped file (opened) and the close button (Quit).
@@ -981,6 +988,10 @@ impl App {
             }
             crate::BK_EV_FOCUSLOST => {
                 self.focus_lost();
+                false
+            }
+            crate::BK_EV_FOCUSGAINED => {
+                self.focus_gained();
                 false
             }
             crate::BK_EV_DROPFILE => {

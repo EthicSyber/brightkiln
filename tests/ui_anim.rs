@@ -355,7 +355,9 @@ fn theme_transitions_are_off_by_default_and_run_on_step_when_on() {
 fn theme_text_holds_the_transitions() {
     let t = Theme { hover_fade: 0.15, tab_slide: 0.25, float_fade: 0.5, ..Theme::default() };
     let text = t.to_text();
-    assert!(text.ends_with("hover_fade = 0.15\ntab_slide = 0.25\nfloat_fade = 0.5\n"));
+    assert!(
+        text.ends_with("hover_fade = 0.15\ntab_slide = 0.25\nfloat_fade = 0.5\ncaret_blink = 0.5\ncaret_width = 1\n")
+    );
     assert_eq!(Theme::from_text(&text), Ok(t));
     let mut ui = Ui::new(10, 10);
     let bad = Theme { tab_slide: -1.0, ..Theme::default() };

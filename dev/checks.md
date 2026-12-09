@@ -44,6 +44,8 @@ and ends with `QUICK OK` or what failed. Each tarball rewrites `dev/quick.txt` f
 - pip (`--break-system-packages`): `pytest numpy scipy hypothesis pillow tifffile imagecodecs scikit-image`.
 - `cargo install cargo-fuzz` (stable, used with `RUSTC_BOOTSTRAP=1`); `cargo install cbindgen --version 0.26.0
   --locked` (to `/root/.cargo/bin`; put that on PATH).
+- An 8 GB swap file (`fallocate -l 8G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile`):
+  `cargo fuzz build -O` needs more than the sandbox's 7 GB for the lib since 0.35.
 - `cargo check --no-default-features --lib --tests`.
 - For reference reading: a scratch crate outside the repo with `libwebp-sys = "0.9"` under `[dependencies]`, then
   `cargo fetch`; the vendored C sources land under `~/.cargo/registry/src/*/libwebp-sys-*/vendor/src`.

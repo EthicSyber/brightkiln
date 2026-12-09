@@ -158,7 +158,21 @@ told (4c2b2, checked there). 4c2a (done): `Ui::font_set`, `DrawCmd::Layout`, `Dr
 the UI set `text::INHERIT` (a crate-private transparent colour) as the root's colour; drawing with a paint fills it.
 4c2b1 (done): text fields on layouts (`ui/text_geo.rs`), `set_text_align` on text fields, tabs kept in text areas,
 the baseline fix (`label::baseline_fix`), `DrawCmd` equality by what layouts draw (two separately built lists of the
-same UI compare equal, as `tests/ui.rs` checks), the `editor_bench` rows.
+same UI compare equal, as `tests/ui.rs` checks), the `editor_bench` rows. 4c2b2 (done; agreed from 542dba7 with
+the recommendations): `Theme::caret_blink` and `caret_width` (theme text, C's `BkUiTheme` at its end and Python's
+`Theme` now, since theme text read through C would drop them), blinking on `Ui::step`'s clock (half a second shown
+after any change, then hidden and shown a phase each; a redraw only when it flips; time 0 shows it); the caret hidden
+while the window is unfocused, through a new `Ui::set_window_focus` (`handle_event` takes both focus events; the
+editor app tells its `Ui` from `focus_lost` and the new `focus_gained`); selections keep their colour then.
+Placeholders (`set_placeholder`, `placeholder`; in immediate style on `imm_last`) in the style's disabled text
+colour, aligned and wrapped like the text, in the file dialog's name ("File name") and path ("Folder path")
+fields. Alt+Up/Down and Ctrl+Up/Down by paragraph (a text input: its ends); Cmd+Left/Right by visual row already
+(tested). Wrapping areas past `CACHE_TEXT` characters estimate far lines' rows (`Rowed::Guess`, bytes per full row
+of the lines rowed so far), row exactly the caret's line, the view with 16 rows around it and the rows a vertical
+move crosses, and move the scrolling by what a line above the view gains or loses; below the threshold rows stay
+exact as in 4c2b1. Found on the way: `text_arrange` tried the width without scrollbars first on every layout,
+which made every line's rows stale each time (fixed by starting from the bars shown last). `Ui::check_text_field`
+(doc-hidden) for the fuzz targets.
 
 0.36 (consolidation) comes right after: the full documentation and library pass, platform services, and the
 tutorial's "File dialogs", ending with a review by CI tests on GitHub.
@@ -266,9 +280,11 @@ Carried as they were at the release; the imaging points are where the editor may
 - 4c: the UI's text API counts characters while `Layout` counts bytes; one unit for both is for 0.36's library pass
   (a C and Python API change).
 - 4c2: a text area reshapes a whole hard line on each edit (a keystroke in a 1 MB line takes 0.35 s on the sandbox,
-  release), and a width change shapes again every line its cache dropped (7 s for 10 MB in lines of 90 bytes);
-  laying long lines out in chunks, and rowing only the lines near the view (estimating the others' rows), would
-  bound both.
+  release); laying long lines out in chunks would bound it. (A width change in a big wrapped area rows only the
+  lines near the view since 4c2b2.) The estimated rows make the scrollbar approximate in areas past a million
+  characters.
+- 4c2b2: a selection keeps its colour in an unfocused window (macOS greys it): an inactive selection colour in the
+  theme is for 0.36's library pass, with `set_window_focus` and `set_placeholder` in C and Python (piece 6).
 
 ## Left open from 0.34
 

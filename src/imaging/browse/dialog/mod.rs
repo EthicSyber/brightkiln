@@ -337,6 +337,7 @@ impl FileDialog {
                 ui.add_label(bottom, "Name:")?;
                 let n = ui.add_text_input(bottom, &o.name)?;
                 ui.set_size(n, Size::Fill(1.0), Size::Fit)?;
+                ui.set_placeholder(n, "File name")?;
                 (Some(n), None)
             }
             FileDialogMode::Open => (None, None),

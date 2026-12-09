@@ -331,7 +331,14 @@ pub(super) fn build(ui: &mut Ui) {
                         }
                     }
                 }
-                _ if is_text => super::text_edit::draw(ui, &mut cmds, id, colors.text, ui.theme.selection),
+                _ if is_text => {
+                    let paint = super::text_edit::Paint {
+                        text: colors.text,
+                        selection: ui.theme.selection,
+                        hint: style.disabled.text,
+                    };
+                    super::text_edit::draw(ui, &mut cmds, id, paint)
+                }
                 Content::Split(_) => split_bars(ui, &mut cmds, id, &style),
                 Content::Tabs(_) => tab_headers(ui, &mut cmds, id),
                 Content::Float(_) => float_title(ui, &mut cmds, id, &colors, &style),

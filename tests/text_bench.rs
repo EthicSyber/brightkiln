@@ -94,7 +94,9 @@ fn text_bench() {
 
 /// Text fields on layouts (0.35 4c2b1): typing into a 1 MB single line (each keystroke reshapes the line), and a
 /// wrapped text area of 10 MB (lines of about 100 bytes) taking a new width (every line laid out again, most not
-/// cached). Rows hash the caret, the row count and what is drawn.
+/// cached). Rows hash the caret, the row count and what is drawn. 4c2b2: a caret blink (a step showing or hiding
+/// the caret, then the frame drawn) in both, and typing into the 10 MB area; the 10 MB area estimates the rows of
+/// lines far from the view, so a new width lays out only the cached lines and those near the view.
 /// `cargo test --release --no-default-features --test text_bench -- --ignored --nocapture editor_bench`.
 #[test]
 #[ignore]
@@ -111,6 +113,8 @@ fn editor_bench() {
         }
         h.0
     };
+    // With the rectangles too (the caret).
+    let rects = |ui: &mut Ui| ui.draw_list().iter().filter(|c| matches!(c, DrawCmd::Rect { .. })).count() as u64;
     // One line of 1 MB: a keystroke in its middle, then the frame drawn.
     let line = paragraph(1 << 20).replace('\n', " ");
     let mut ui = Ui::new(800, 400);
@@ -132,6 +136,11 @@ fn editor_bench() {
         ui.type_text("x");
         draw_hash(&mut ui) ^ ui.caret(t).unwrap() as u64
     });
+    // A blink: each step of half a second shows or hides the caret.
+    row("editor_blink_1mb_wrapped", line.len(), || {
+        ui.step(0.5).unwrap();
+        draw_hash(&mut ui) ^ rects(&mut ui)
+    });
     // 10 MB in lines, wrapped: a new width.
     let para = paragraph(10 << 20);
     let mut text = String::with_capacity(para.len() + para.len() / 90);
@@ -151,5 +160,17 @@ fn editor_bench() {
         w = if w == 780.0 { 600.0 } else { 780.0 };
         ui.set_size(t, Size::Fixed(w), Size::Fixed(380.0)).unwrap();
         draw_hash(&mut ui) ^ ui.scroll_content_size(t).unwrap().1 as u64
+    });
+    ui.focus(t).unwrap();
+    let mid = ui.text_len(t).unwrap() / 2;
+    ui.set_text_selection(t, mid, mid).unwrap();
+    ui.draw_list();
+    row("editor_type_10mb_wrapped", text.len(), || {
+        ui.type_text("x");
+        draw_hash(&mut ui) ^ ui.caret(t).unwrap() as u64
+    });
+    row("editor_blink_10mb_wrapped", text.len(), || {
+        ui.step(0.5).unwrap();
+        draw_hash(&mut ui) ^ rects(&mut ui)
     });
 }

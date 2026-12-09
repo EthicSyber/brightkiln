@@ -12,6 +12,7 @@ mod geo;
 use geo::{Ctx, Lines, Mark};
 use std::cell::{Cell, OnceCell};
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 use super::panels::{Drag, Part, PartKind, ScrollState};
 use super::{contains, Content, DrawCmd, FontId, Ui, UiError, UiEvent, UiEventKind, WidgetId, WidgetKind};
@@ -71,6 +72,14 @@ const MERGE_PAUSE: f64 = 1.0;
 const MULTI_CLICK: f64 = 0.5;
 /// How far (physical pixels) apart the presses of a double click may be.
 const MULTI_CLICK_SLOP: i32 = 4;
+
+/// The caret's width in physical pixels.
+pub(super) fn caret_width(theme: &super::Theme, scale: f32) -> i32 {
+    ((theme.caret_width * scale).round() as i32).max(1)
+}
+
+/// Seconds the caret shows for after typing or moving, before it blinks.
+const CARET_HOLD: f64 = 0.5;
 /// A text area's `Fit` height, in lines.
 pub(super) const AREA_FIT_LINES: f32 = 4.0;
 
@@ -161,7 +170,14 @@ pub(super) struct TextEditor {
     /// After a double or triple click: the word or line it selected, which drag-selecting extends by words or
     /// lines (`true`: lines).
     unit: Option<(bool, usize, usize)>,
+    /// Text shown while the field is empty, and its layout with what it was made for.
+    placeholder: String,
+    ph_lay: Option<(PhKey, Arc<crate::text::Layout>)>,
 }
+
+/// What a placeholder's layout was made for: font, size (bits), line height, wrap width (`None`: no wrapping),
+/// alignment.
+type PhKey = (u32, u32, i32, Option<i32>, Align);
 
 /// What a word segment is, for word moves and double clicks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -265,6 +281,8 @@ impl TextEditor {
             caret_rect: None,
             completes: false,
             unit: None,
+            placeholder: String::new(),
+            ph_lay: None,
         };
         e.set(text);
         e
@@ -517,6 +535,18 @@ impl TextEditor {
 
     /// The end of the next word: white space skipped (across lines), then a word, or a run of other segments
     /// (punctuation, symbols).
+    /// Where Alt+Up (`down` false) or Alt+Down goes: the caret's line's start or end, or the line before's start
+    /// (the line after's end) when the caret is already there.
+    fn paragraph_edge(&self, down: bool) -> usize {
+        let (l, c) = self.lc(self.caret);
+        match down {
+            false if c == 0 && l > 0 => self.starts[l - 1],
+            false => self.starts[l],
+            true if self.caret == self.line_end(l) && l + 1 < self.lines.len() => self.line_end(l + 1),
+            true => self.line_end(l),
+        }
+    }
+
     fn word_right(&self, p: usize) -> usize {
         let (mut l, c) = self.lc(p.min(self.total));
         let mut b = self.byte_of(l, c);
@@ -655,7 +685,10 @@ impl Ui {
     /// [`UiEventKind::Submitted`]. Arrows move the caret (Up and Down by rows, aiming at the same x), Shift with a
     /// move extends the selection, Ctrl or Alt with Left/Right moves by words, Home/End (or Super+Left/Right) go to
     /// the row's ends (End on a wrapped row goes after the space it ends with and stays on that row), Ctrl+Home/End
-    /// (or Super+Up/Down) to the text's ends, and Page Up/Down move by a page.
+    /// (or Super+Up/Down) to the text's ends, Alt+Up/Down (or Ctrl+Up/Down) to the paragraph's start or end (the
+    /// one before's start or the one after's end when already there; in a text input, the text's ends), and Page
+    /// Up/Down move by a page. The caret blinks while the `Ui` steps ([`Theme::caret_blink`](super::Theme::caret_blink),
+    /// [`Ui::set_window_focus`]); an empty field can show a placeholder ([`Ui::set_placeholder`]).
     /// Backspace and Delete remove the selection or a character (with Ctrl or Alt a word, with Super up to the
     /// line's start or end). Ctrl (or Super on a Mac) with A selects everything; with C, X and V copies, cuts and
     /// pastes through the clipboard ([`Ui::set_clipboard`]); with Z undoes and with Shift+Z (or Ctrl+Y) redoes.
@@ -718,10 +751,10 @@ impl Ui {
         let font = n.font;
         let f = &mut self.fonts[font.0 as usize - 1];
         let (lh, ascent) = (f.measure("", px).1.max(1), f.ascent(px));
-        let Ui { nodes, set, .. } = self;
+        let Ui { nodes, set, scale, .. } = self;
         let n = nodes.get_mut((id.0 as usize).wrapping_sub(1))?.as_mut()?;
         match &mut n.content {
-            Content::Text(e) => Some((e, Ctx { set, font, px, lh, ascent })),
+            Content::Text(e) => Some((e, Ctx { set, font, px, lh, ascent, scale: *scale })),
             _ => None,
         }
     }
@@ -730,12 +763,50 @@ impl Ui {
     /// and queue `Changed` when asked.
     fn edited(&mut self, id: WidgetId, changed: bool, notify: bool) {
         self.draw_dirty = true;
+        if self.focus == Some(id) {
+            self.blink = (Some(id), self.time); // typing or moving shows the caret
+        }
         if self.editor(id).is_some_and(|e| e.multi && (changed || e.reveal)) {
             self.layout_dirty = true;
         }
         if changed && notify {
             self.push_event(UiEvent { widget: id, kind: UiEventKind::Changed });
         }
+    }
+
+    /// Whether the focused text field's caret shows now (see [`Theme::caret_blink`](super::Theme::caret_blink)).
+    /// A field that took the focus since its blinking last restarted shows it (the next step restarts it).
+    pub(super) fn caret_shown(&mut self) -> bool {
+        let Some(f) = self.focused_editor() else { return true };
+        if !self.window_focus {
+            return false;
+        }
+        if self.blink.0 != Some(f) {
+            self.blink = (Some(f), self.time);
+            return true;
+        }
+        let (phase, t) = (self.theme.caret_blink as f64, self.time - self.blink.1);
+        if phase <= 0.0 || self.time == 0.0 || t < CARET_HOLD {
+            return true;
+        }
+        // After the hold: hidden for a phase, shown for a phase, and so on.
+        ((t - CARET_HOLD) / phase).floor() as u64 % 2 == 1
+    }
+
+    /// Tell the UI whether its window has the keyboard focus (true at first): while it does not, the focused text
+    /// field's caret is hidden and does not blink; getting it back shows the caret and restarts its blinking.
+    /// `Ui::handle_event` (feature `window`) does this for `BK_EV_FOCUSLOST` and `BK_EV_FOCUSGAINED`.
+    pub fn set_window_focus(&mut self, focused: bool) {
+        if focused != self.window_focus {
+            self.window_focus = focused;
+            self.blink = (self.focused_editor(), self.time);
+            self.draw_dirty = true;
+        }
+    }
+
+    /// Whether the UI's window has the keyboard focus, as last told ([`Ui::set_window_focus`]).
+    pub fn window_focus(&self) -> bool {
+        self.window_focus
     }
 
     /// Where a text input's or text area's caret is: a character offset into its text.
@@ -864,6 +935,45 @@ impl Ui {
             return Some(self.label_wraps(id));
         }
         self.editor(id).filter(|e| e.multi).map(|e| e.wrap)
+    }
+
+    /// Shows `text` in a text input or text area while it is empty, focused or not, until typing or an IME
+    /// composition starts: a hint of what goes there. It is drawn in the field's style's disabled text colour,
+    /// with the field's font, size and alignment (wrapping in a text area that wraps; a text input shows one line);
+    /// it is not text (no caret moves into it, nothing selects or copies it, and it adds nothing to the scrolling).
+    /// An empty `text` removes it. In immediate style, set it on [`Ui::imm_last`] after [`Ui::imm_text_input`]
+    /// (it is kept from frame to frame). [`UiError::WrongKind`] for other widgets.
+    pub fn set_placeholder(&mut self, id: WidgetId, text: &str) -> Result<(), UiError> {
+        let e = self.editor_or(id)?;
+        let multi = e.multi;
+        e.placeholder = text
+            .chars()
+            .filter_map(|c| match c {
+                '\n' if multi => Some(c),
+                '\t' | '\n' => Some(' '),
+                c if c.is_control() => None,
+                c => Some(c),
+            })
+            .collect();
+        e.ph_lay = None;
+        self.draw_dirty = true;
+        Ok(())
+    }
+
+    /// Checks a text input's or text area's inner consistency (for fuzz targets): positions within the text and
+    /// converting as counting does, the selection in order, the rows in order and matching the caret line's layout,
+    /// and the caret found again by hit testing its layout. `Ok` for other widgets.
+    #[doc(hidden)]
+    pub fn check_text_field(&mut self, id: WidgetId) -> Result<(), String> {
+        match self.editor_ctx(id) {
+            Some((e, ctx)) => e.check(&ctx),
+            None => Ok(()),
+        }
+    }
+
+    /// A text input's or text area's placeholder ([`Ui::set_placeholder`]; empty when it has none).
+    pub fn placeholder(&self, id: WidgetId) -> Option<&str> {
+        self.editor(id).map(|e| e.placeholder.as_str())
     }
 
     /// How many undo steps a text input or text area keeps (1000 by default; 0 keeps none). The oldest go first.
@@ -1061,6 +1171,14 @@ impl Ui {
                 e.move_to(pos, shift);
                 false
             }
+            BK_K_UP | BK_K_DOWN if word && !sup => {
+                // By paragraph (Alt on a Mac, Ctrl elsewhere): to the start or end of the caret's line, or of the
+                // line before or after when already there; a text input's whole text.
+                let down = code == BK_K_DOWN;
+                let pos = e.paragraph_edge(down);
+                e.move_to(pos, shift);
+                false
+            }
             BK_K_UP | BK_K_DOWN if multi => {
                 let down = code == BK_K_DOWN;
                 if sup {
@@ -1126,12 +1244,18 @@ impl Ui {
         if !e.multi {
             return e.pos_at(&ctx, 0, 0, (x - cb.x + e.hscroll) as f32);
         }
+        let was = e.scroll.offset[1];
         e.ensure_rows(&ctx);
         let (view, lh) = (e.geo.view, ctx.lh);
         let (ox, oy) = ((e.scroll.offset[0] * s).round() as i32, (e.scroll.offset[1] * s).round() as i32);
         let row = (y - view.y + oy).div_euclid(lh).clamp(0, e.total_rows() as i32 - 1) as usize;
+        e.exact_line(&ctx, e.line_of_row(row).0);
         let (l, k) = e.line_of_row(row);
-        e.pos_at(&ctx, l, k, (x - view.x + ox) as f32)
+        let r = e.pos_at(&ctx, l, k, (x - view.x + ox) as f32);
+        if e.scroll.offset[1] != was {
+            self.layout_dirty = true;
+        }
+        r
     }
 
     /// A left press on the text of a text input or text area: place the caret (Shift: extend the selection),
@@ -1212,12 +1336,14 @@ impl Ui {
         let lo = [r[0] + pad.left, r[1] + pad.top];
         let hi = [(r[2] - pad.right).max(lo[0]), (r[3] - pad.bottom).max(lo[1])];
         let bw = self.theme.scrollbar_width;
-        let cw = (s.round() as i32).max(1);
+        let cw = caret_width(&self.theme, s);
         let Some((e, ctx)) = self.editor_ctx(id) else { return };
         e.caret_w = cw;
         let lhl = ctx.lh as f32 / s;
         let avail = [hi[0] - lo[0], hi[1] - lo[1]];
-        let mut need = [false; 2];
+        // Start from the scrollbars shown last time, so a text area that keeps them lays out at one width (a trial
+        // width would drop every line's rows).
+        let mut need = e.scroll.bars;
         let mut content = [0.0f32; 2];
         for _ in 0..3 {
             let w = (avail[0] - if need[1] { bw } else { 0.0 }).max(0.0);
@@ -1253,11 +1379,25 @@ impl Ui {
             st.offset[a] = st.offset[a].min(st.max_offset(a)).max(0.0);
         }
         e.geo.view = super::layout::prect(s, view);
-        if e.reveal {
+        // Estimating rows: the lines near the view become exact (which can move the scrolling and the caret's row),
+        // so rowing and revealing go round until the caret stays put.
+        let est = e.estimating();
+        for _ in 0..if est { 4 } else { 1 } {
+            if est {
+                e.ensure_rows(&ctx);
+                content[1] = e.total_rows() as f32 * lhl;
+                let st = &mut e.scroll;
+                st.content[1] = content[1].max(vlen[1]);
+                st.offset[1] = st.offset[1].min(st.max_offset(1)).max(0.0);
+            }
+            if !e.reveal {
+                break;
+            }
             let (x, row) = e.caret_at(&ctx);
             let x = x / s;
             let b = [x, row as f32 * lhl, x + cw as f32 / s, (row + 1) as f32 * lhl];
             let st = &mut e.scroll;
+            let was = st.offset;
             for a in 0..2 {
                 let off = st.offset[a];
                 let new = if b[a] < off {
@@ -1269,8 +1409,11 @@ impl Ui {
                 };
                 st.offset[a] = new.min(st.max_offset(a)).max(0.0);
             }
-            e.reveal = false;
+            if st.offset == was {
+                break;
+            }
         }
+        e.reveal = false;
         let mut parts = Vec::new();
         for a in 0..2 {
             if !need[a] {
@@ -1292,4 +1435,4 @@ impl Ui {
     }
 }
 
-pub(super) use geo::draw;
+pub(super) use geo::{draw, Paint};
