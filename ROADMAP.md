@@ -80,7 +80,8 @@ Each version is about five pieces, agreed at its start; the order can change as 
   tutorial and the references brought up to date, and older APIs brought into line with the conventions set since
   (naming, options as text, controls, errors, paths that are not UTF-8 from C and Python), with the demos
   refreshed; and platform services, brightkiln's own small layer over each system's calls (Mac, Linux, Windows):
-  native folder watchers, the local time zone, the monitor's ICC profile and dragging files out to other apps. The
+  native folder watchers, the local time zone, the monitor's ICC profile and dragging files out to other apps; find
+  (and replace) in text areas, matching case-insensitively by Unicode's case folding (`CaseFolding.txt`). The
   tutorial gains "File dialogs" (an app's Save As... command opening a save dialog, events pumped each frame, the
   document written in the chosen format and the dialog's state kept between runs, in Rust, C and Python), written
   against 0.34's editor app; and the whole documentation pass ends with a review by CI tests on GitHub.

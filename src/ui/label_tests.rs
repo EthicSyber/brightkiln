@@ -135,8 +135,8 @@ fn ellipsis_cuts_at_a_cluster_boundary() {
     ui.set_text_overflow(a, TextOverflow::Ellipsis).unwrap();
     let l = layouts(&mut ui);
     let t = &l[0].1[0];
-    // bk_sans has no U+2026 yet: three full stops.
-    assert!(t.ends_with("...") && t.len() < 32, "{t}");
+    // bk_sans's U+2026 (three bytes of UTF-8, as three full stops were before piece 5).
+    assert!(t.ends_with('\u{2026}') && t.len() < 32, "{t}");
     assert!(!t[..t.len() - 3].ends_with(' '), "no space before the ellipsis");
     let w = ui.fonts[0].measure(t, ui.theme.label.text_px).0;
     assert!(w <= 100, "{w}");
@@ -174,7 +174,7 @@ fn line_limits() {
     ui.set_text_overflow(a, TextOverflow::Ellipsis).unwrap();
     let l = layouts(&mut ui);
     assert_eq!(l[0].0, 0..2);
-    assert!(l[0].1[1].ends_with("..."), "{:?}", l[0].1);
+    assert!(l[0].1[1].ends_with('\u{2026}'), "{:?}", l[0].1);
     assert!(l[0].1[0].starts_with("The quick"));
     assert!(ui.set_max_lines(a, Some(0)).is_err());
     // Enough lines: nothing cut.
@@ -189,7 +189,7 @@ fn line_limits() {
     ui.layout();
     let l = layouts(&mut ui);
     let last = l.last().unwrap();
-    assert_eq!(last.1, vec!["one\n".to_string(), "two...".to_string()]);
+    assert_eq!(last.1, vec!["one\n".to_string(), "two\u{2026}".to_string()]);
 }
 
 #[test]

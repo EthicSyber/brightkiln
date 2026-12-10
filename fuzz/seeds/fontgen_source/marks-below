@@ -1,0 +1,87 @@
+brightkiln font 1
+# bk_sans: brightkiln's built-in monoline geometric sans.
+# Font units, y up, baseline 0. Strokes are centre lines; see the fontgen module docs for the format.
+family bk_sans
+units 1000
+ascent 900
+descent 250
+line_gap 0
+cap_height 700
+x_height 520
+stroke 84
+copyright Copyright (c) the brightkiln contributors
+license Licensed under MIT OR Apache-2.0, like brightkiln itself.
+
+glyph c 540
+arc 290 260 198 228 48 264
+
+glyph C 710
+anchor top 390 700
+anchor bottom 390 0
+arc 390 350 298 320 45 270
+
+glyph g 575
+anchor top 285 520
+ring 285 260 193 228
+line 478 520 478 -48
+arc 285 -48 193 130 0 140
+
+glyph t 360
+line 170 0 170 650
+line 60 478 300 478
+
+glyph S 600
+arc 297 520 195 150 318 -228
+arc 297 200 205 170 270 228
+
+glyph U+0326 0
+anchor _bottom -290 0
+width 76
+line -270 -70 -310 -210
+
+glyph U+0327 0
+anchor _bottom -290 0
+width 70
+line -290 15 -290 -75
+arc -290 -130 70 55 270 200
+
+glyph U+0328 0
+anchor _ogonek -265 0
+width 70
+arc -300 -115 70 90 300 -210
+
+glyph .commaturn 0
+anchor _top -290 520
+width 76
+line -310 610 -270 750
+
+# Spacing marks.
+glyph ç 540
+use c
+use U+0327 bottom
+
+glyph Ç 710
+use C
+use U+0327 bottom
+
+glyph ģ 575
+use g
+use .commaturn top
+
+glyph ą 575
+use a
+use U+0328 ogonek
+
+glyph Ș 600
+use S
+use U+0326 bottom
+
+glyph ţ 360
+use t
+use U+0327 bottom
+
+glyph a 575
+anchor top 285 520
+anchor ogonek 478 0
+ring 285 260 193 228
+line 478 0 478 520

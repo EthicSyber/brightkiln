@@ -136,7 +136,8 @@ fn damaged_fonts_load_as_stored_or_stand_in() {
              # and damaged copies (150 each, DejaVu Sans 30): per font, whether the original loads and which of each\n\
              # 25 damaged copies load (a bit per copy), with an FNV-1a 64 of what the reader read from them. Written\n\
              # with BK_BLESS_FONT_TEXT=1 in a release build (0.35, piece 4c1); the originals' records are those\n\
-             # swash's reading gave in piece 2a's text_parity.txt.\n",
+             # swash's reading gave in piece 2a's text_parity.txt. Font 0 (bk_sans) written again in piece 5, when\n\
+             # bk_sans grew.\n",
         );
         for r in &records {
             out.push_str(r);

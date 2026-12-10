@@ -577,21 +577,22 @@ fn custom_theme() -> Theme {
     .unwrap()
 }
 
-fn compare_golden(name: &str, s: &Surface) {
+/// Compares with the stored image; a mismatch is saved to `target/golden-failures` and returned as a message.
+fn compare_golden(name: &str, s: &Surface) -> Option<String> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/golden/{name}.png"));
     if std::env::var("BRIGHTKILN_UPDATE_GOLDEN").is_ok() {
         std::fs::write(&path, imageio::encode_png(s).unwrap()).unwrap();
-        return;
+        return None;
     }
     let expected =
         imageio::decode(&std::fs::read(&path).unwrap_or_else(|_| panic!("missing {}", path.display()))).unwrap();
     match s.diff(&expected) {
-        Some((max, _)) if max <= 4 => {}
+        Some((max, _)) if max <= 4 => None,
         other => {
             let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/golden-failures");
             std::fs::create_dir_all(&out).ok();
             std::fs::write(out.join(format!("{name}.png")), imageio::encode_png(s).unwrap()).ok();
-            panic!("golden mismatch for {name}: {other:?}; actual saved to target/golden-failures");
+            Some(format!("golden mismatch for {name}: {other:?}"))
         }
     }
 }
@@ -599,10 +600,13 @@ fn compare_golden(name: &str, s: &Surface) {
 #[test]
 fn golden_menus() {
     let custom = custom_theme();
+    let mut failed = Vec::new();
     for (scale, tag) in [(1.0f32, "1"), (1.5, "1_5"), (2.0, "2")] {
-        compare_golden(&format!("ui_menus_{tag}"), &golden_shot(scale, None));
-        compare_golden(&format!("ui_menus_custom_{tag}"), &golden_shot(scale, Some(&custom)));
+        failed.extend(compare_golden(&format!("ui_menus_{tag}"), &golden_shot(scale, None)));
+        failed.extend(compare_golden(&format!("ui_menus_custom_{tag}"), &golden_shot(scale, Some(&custom))));
     }
+    // Every image is compared (and each mismatch saved) before failing.
+    assert!(failed.is_empty(), "{}; actual images saved to target/golden-failures", failed.join("; "));
 }
 
 #[test]

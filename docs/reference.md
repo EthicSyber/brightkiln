@@ -254,8 +254,8 @@ is not a valid font raises `ValueError`; a missing file raises `OSError`.
 ### Font.builtin()
 
 brightkiln's built-in font, **bk_sans**: a monoline geometric sans made in-house and licensed like brightkiln. It
-covers printable ASCII, the arrows ← ↑ → ↓ and the minus sign −; other characters show its placeholder box. Each
-call returns a fresh copy. At 16 pixels a line is 19 pixels high (`size("", 16)` is `(0, 19)`).
+covers ASCII, Latin-1, Latin Extended-A and common punctuation, arrows and symbols; other characters show its
+placeholder box. Each call returns a fresh copy. At 16 pixels a line is 19 pixels high (`size("", 16)` is `(0, 19)`).
 
 ```python
 import brightkiln as bk

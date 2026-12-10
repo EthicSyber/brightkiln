@@ -1300,7 +1300,7 @@ glyphs' bounds; a pixel of coverage `c` is the colour's codes with alpha `round(
 0.35's text engine (shaping, kerning, more scripts) will draw the same settings again, so a text layer's pixels
 change then on purpose; nothing else about it does.
 
-**Fonts.** bk_sans covers printable ASCII, the arrows ← ↑ → ↓ and −; characters it lacks draw its glyph 0. Any
+**Fonts.** bk_sans covers ASCII, Latin-1, Latin Extended-A and common punctuation, arrows and symbols; characters it lacks draw its glyph 0. Any
 TrueType or OpenType font file can be given (at most 64 MiB; it needs horizontal metrics, outlines and an em of
 16 to 16 384 units). Its bytes are shared by every layer and step using it, kept in `.bkimage` files once, and
 in scripts inline or beside them. A glyph the font cannot give (a damaged file) draws nothing.

@@ -5,7 +5,7 @@
 //! `draw::build` calls [`Ui::draw_popups`], and the input calls ask the `menu_*` functions first).
 
 use super::layout::prect;
-use super::{check, Content, DrawCmd, ImageId, Ui, UiError, UiEvent, UiEventKind, WidgetId, WidgetKind, ROOT};
+use super::{check, Content, DrawCmd, FontId, ImageId, Ui, UiError, UiEvent, UiEventKind, WidgetId, WidgetKind, ROOT};
 use crate::actions::Mods;
 use crate::keys::{
     BK_K_DOWN, BK_K_END, BK_K_ESCAPE, BK_K_F10, BK_K_F2, BK_K_HOME, BK_K_KP_ENTER, BK_K_LALT, BK_K_LEFT, BK_K_MENU,
@@ -954,6 +954,25 @@ impl Ui {
     }
 
     /// Text at a logical point, with an optional underline under character `under`.
+    /// A menu mark (check, radio dot, submenu arrow) in the built-in font, whatever the menu's font (a registered
+    /// font may lack them): its line's top-left at `at` (logical), or its middle at `at`'s x when `centre`.
+    fn mark_text_cmd(
+        &mut self,
+        cmds: &mut Vec<DrawCmd>,
+        text: &str,
+        at: [f32; 2],
+        centre: bool,
+        px: f32,
+        color: Color,
+    ) {
+        let s = self.scale;
+        let px = px * s;
+        let half = if centre { self.fonts[0].measure(text, px).0 / 2 } else { 0 };
+        let x = ((at[0] * s).round() as i64 - half as i64).clamp(-1_000_000_000, 1_000_000_000) as i32;
+        let y = (at[1] * s).round().clamp(-1e9, 1e9) as i32;
+        cmds.push(DrawCmd::Text { x, y, text: text.to_string(), px, color, font: FontId(1) });
+    }
+
     fn row_text_cmd(
         &mut self,
         cmds: &mut Vec<DrawCmd>,
@@ -1060,35 +1079,10 @@ impl Ui {
                 if let Some(cmd) = self.menu_item_command(r.item) {
                     let c = self.command_ref(cmd).expect("an item's command");
                     if c.checked && c.check != super::CommandCheck::None && colors.text.a > 0 {
-                        let box_px = px * 0.5;
-                        let cx = x + p.cols.mark + px * 0.5;
-                        let cy = (top + bottom) * 0.5;
-                        let b = prect(s, [cx - box_px * 0.5, cy - box_px * 0.5, cx + box_px * 0.5, cy + box_px * 0.5]);
-                        match c.check {
-                            super::CommandCheck::Radio(_) => {
-                                // A dot: a square with its corners cut.
-                                let cut = (b.w / 4).max(1).min(b.w / 2);
-                                if b.w > 2 * cut && b.h > 2 * cut {
-                                    cmds.push(DrawCmd::Rect {
-                                        rect: Rect { x: b.x + cut, y: b.y, w: b.w - 2 * cut, h: b.h },
-                                        color: colors.text,
-                                    });
-                                    cmds.push(DrawCmd::Rect {
-                                        rect: Rect { x: b.x, y: b.y + cut, w: cut, h: b.h - 2 * cut },
-                                        color: colors.text,
-                                    });
-                                    cmds.push(DrawCmd::Rect {
-                                        rect: Rect { x: b.x + b.w - cut, y: b.y + cut, w: cut, h: b.h - 2 * cut },
-                                        color: colors.text,
-                                    });
-                                }
-                            }
-                            _ => {
-                                if b.w > 0 && b.h > 0 {
-                                    cmds.push(DrawCmd::Rect { rect: b, color: colors.text });
-                                }
-                            }
-                        }
+                        // ✓ or ●, in bk_sans whatever the menu's font (a registered font may lack them).
+                        let mark =
+                            if matches!(c.check, super::CommandCheck::Radio(_)) { "\u{25CF}" } else { "\u{2713}" };
+                        self.mark_text_cmd(cmds, mark, [x + p.cols.mark + px * 0.5, ty], true, px, colors.text);
                     }
                 }
                 if let Some(icon) = self.menu_icon(r.item) {
@@ -1117,7 +1111,7 @@ impl Ui {
                         self.row_text_cmd(cmds, r.item, &sc, [x + p.cols.shortcut_right - w, ty], colors.text, None);
                     }
                 } else {
-                    self.row_text_cmd(cmds, r.item, "→", [x + p.cols.arrow, ty], colors.text, None);
+                    self.mark_text_cmd(cmds, "\u{2192}", [x + p.cols.arrow, ty], false, px, colors.text);
                 }
             }
             cmds.push(DrawCmd::PopClip);

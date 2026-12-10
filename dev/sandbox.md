@@ -1532,3 +1532,30 @@ GitHub). None of this applies on the maintainer's Mac.
   the default features, so `dev/quick.txt` gives it `-DBK_WINDOW` only).
 - The full release `cargo test` took about 2.5 hours here (compiling every test binary on 2 cores); the debug run
   about 35 minutes.
+
+## Composite glyphs and bk_sans's Latin (0.35, 5a)
+
+- Drawing glyphs: a throwaway example that builds `.glyphs` text into a `.ttf`, then PIL (`ImageFont.truetype`,
+  FreeType) for quick grids on guide lines (baseline, x and cap heights) at 72 to 200 px; the specimen for review is
+  drawn by brightkiln itself (a throwaway example with `Font::draw`). PIL's `getbbox` on RGBA images looks at alpha
+  only: convert to RGB before diffing goldens.
+- An arc stroke whose radius is under half its width collapses its inside onto the centre (a half disc): the small
+  tildes needed `ry` above the half width (`ry 45`, `width 60`).
+- Accents on ascender letters (ĺ) are what reach nearest the ascent: capital marks were drawn flat enough (ink 750
+  to 885) to keep ĺ at 900 with a 14-unit lift.
+- `make_font_fixtures.py bk_sans` writes only `bk_sans.fonttools.txt` (fontTools' `getCoordinates` places
+  composites with exact −1 scales); run it after any change to the glyphs, with `BRIGHTKILN_UPDATE_GOLDEN=1 cargo test
+  --test fontgen bk_sans_ttf` (twice: the first run writes the file, the second compiles it in),
+  `BK_BLESS_FONT_SYNTH=1`, `BK_BLESS_BK_SANS_REF=1` and, in a release build, `BK_BLESS_FONT_TEXT=1`; only bk_sans's
+  lines may change.
+- `ui_menus`'s goldens now compare all six images (saving each mismatch to `target/golden-failures`) before failing.
+- Fuzzing 5a (`cargo fuzz build -O` of the three font targets about 9 minutes with the 8 GB swap file; all targets
+  built): `fontgen_source` about 1000 runs/s from its seeds (`-max_len=32768`, so bk_sans's whole source fits),
+  882 000 runs in 15 minutes; `font_face` 171 000 and `font_raster` 340 000 runs in 5 minutes each with bk_sans
+  seeds; no failures.
+- The sandbox's environment restarted during the full debug test run (and the swap file was then off): long check
+  jobs went into a script whose steps record their exit codes and are skipped once passed, so a restart resumes them.
+- The Mac's 30-minute `fontgen_source` run found a glyph whose flattened points spanned 25350 to −13060: `glyf`'s
+  16-bit point steps wrapped, so the flattened twin drew differently from the composite. Points are now limited to
+  ±16383 (any two then differ by less than 32767). Its `font_face` and `font_raster` runs ended with slow units of
+  about 1000 s over a 5000-file corpus (the Mac asleep, as in 4c1, if they replay fast).

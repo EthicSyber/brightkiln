@@ -1890,3 +1890,23 @@ module others will reuse.
 - Tests: `text_geo_tests.rs` (blink phases and redraws, a newly focused field, the window's focus, the caret width
   and theme text, placeholders shown and hidden, aligned and wrapped, paragraph keys, Cmd+Left/Right on wrapped
   rows, estimated rows against exact ones through moves and edits, the view held still, random events with `check`).
+
+## fontgen's composites and bk_sans's glyphs (`fontgen/`, `assets/fonts/bk_sans.glyphs`, 0.35 5a)
+
+- `source.rs` parses `use` lines as written (`RawUse`) and resolves them at the end of `parse` (`resolve`, `place`):
+  a depth-first walk, children first, the path kept for cycle messages; each glyph's ink box and anchors are worked
+  out in `f64` (`Placed`), and each use's offset rounded once into `Use`. Errors carry the `use`'s line, so
+  `to_glyphs` and `build_ttf` never meet a bad reference from source text.
+- `ttf.rs`: glyph ids are the encoded glyphs by character, then the unencoded in source order (so adding glyphs
+  after ASCII never moves ASCII's ids). `flatten` places components as the reader does (`mul_fix` on F2Dot14 scales
+  times 4, then the integer offset; mirrored contours reversed) and is what bounding boxes, `hmtx`'s side bearings
+  and the flattened glyphs come from, so a composite's header box and lsb match its outline exactly (the reader's
+  `pp1` shift stays 0). `depths` refuses a path longer than 9 before walking it (a long chain or a cycle in
+  hand-built glyphs fails fast).
+- bk_sans's marks: lowercase marks are encoded combining characters (U+0300...) centred at x −290 with `_top −290
+  520`; capital marks are `.xxx.cap` glyphs at x 0 with `_top 0 700`; the accented letters were written by a small
+  script from Unicode's decompositions (base, then a lowercase or capital mark by the base's case or ascender, `ı`
+  and `ȷ` for i and j, the comma below for Latvian letters, `.commaturn` for ģ, ’ after ď ľ Ľ ť). Base letters
+  whose ink middle is off their bowl (a, g, C, G, J) and those taking an ogonek declare anchors.
+- Tests: `fontgen::tests` (composites by hand, the flattened twin read and drawn the same, fontTools' reading),
+  `tests/fontgen.rs` (coverage list, line limits, ASCII hash).

@@ -9716,7 +9716,7 @@ int32_t bk_blit(BkSurface *dst, const BkSurface *src, int32_t x, int32_t y);
 BkFont *bk_font_load(const uint8_t *data, size_t len);
 
 /**
- * brightkiln's built-in font (bk_sans: printable ASCII, the arrows and the minus sign) as a new font, which you
+ * brightkiln's built-in font (bk_sans: ASCII, Latin-1, Latin Extended-A and common symbols) as a new font, which you
  * release with `bk_font_free` like a loaded one. Each call gives a fresh copy with its own glyph cache. Returns null
  * only if something went badly wrong.
  */

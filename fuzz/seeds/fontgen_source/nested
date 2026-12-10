@@ -1,0 +1,72 @@
+brightkiln font 1
+# bk_sans: brightkiln's built-in monoline geometric sans.
+# Font units, y up, baseline 0. Strokes are centre lines; see the fontgen module docs for the format.
+family bk_sans
+units 1000
+ascent 900
+descent 250
+line_gap 0
+cap_height 700
+x_height 520
+stroke 84
+copyright Copyright (c) the brightkiln contributors
+license Licensed under MIT OR Apache-2.0, like brightkiln itself.
+
+glyph U+2019 240
+arc -20 600 130 120 300 100
+
+glyph U+2018 240
+use U+2019 240 1220 -1 -1
+
+glyph U+201C 390
+use U+2018
+use U+2018 150 0
+
+glyph U+201D 390
+use U+2019
+use U+2019 150 0
+
+glyph U+201E 390
+use U+201D 0 -600
+
+glyph U+201A 240
+use U+2019 0 -600
+
+glyph n 586
+line 117 0 117 520
+arc 293 288 176 200 180 180
+line 469 288 469 0
+
+glyph ŉ 786
+use U+2019
+use n 200 0
+
+glyph U+00B9 340
+width 60
+line 104.4 630 182.8 700 182.8 308
+
+glyph U+00B2 340
+width 60
+arc 166 590.8 103.6 92.4 195 206.3
+line 243.8 529.8 56.8 331.5 294.8 331.5
+
+glyph U+2044 200
+fill 300 700 385 700 -100 0 -185 0
+
+# ---- Currency, letterlike, arrows, maths.
+
+glyph U+2074 340
+width 60
+line 238.8 308 238.8 700 40 425.6 303.2 425.6
+
+# ---- Letters with marks, placed by anchors.
+
+glyph ½ 900
+use U+00B9
+use U+2044 380 0
+use U+00B2 540 -308
+
+glyph ¼ 900
+use U+00B9
+use U+2044 380 0
+use U+2074 540 -308

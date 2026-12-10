@@ -326,9 +326,11 @@ fn families_generics_and_fallback() {
     // Named families in order; unknown names skipped; case-insensitive.
     assert_eq!(faces(&set, "Nope, dejavu sans, bk_sans", "a")[0].1, dv);
     assert_eq!(faces(&set, "bk_sans, DejaVu Sans", "aЖ").iter().map(|g| g.1).collect::<Vec<_>>(), [bk, dv]);
-    // A combining mark bk_sans lacks takes its whole cluster to DejaVu.
+    // A combining mark bk_sans lacks (dot below) takes its whole cluster to DejaVu; one it has stays.
+    let e = faces(&set, "bk_sans, DejaVu Sans", "e\u{323}");
+    assert_eq!(e.iter().map(|g| (g.0, g.1)).collect::<Vec<_>>(), [('e', dv), ('\u{323}', dv)]);
     let e = faces(&set, "bk_sans, DejaVu Sans", "e\u{301}");
-    assert_eq!(e.iter().map(|g| (g.0, g.1)).collect::<Vec<_>>(), [('e', dv), ('\u{301}', dv)]);
+    assert_eq!(e.iter().map(|g| (g.0, g.1)).collect::<Vec<_>>(), [('e', bk), ('\u{301}', bk)]);
     // Generic families.
     assert_eq!(faces(&set, "serif", "a")[0].1, bk);
     assert!(set.set_generic(Generic::Serif, "dejavu sans"));

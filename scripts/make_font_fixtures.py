@@ -1,7 +1,8 @@
 """Writes the small fonts the font reader's tests use, into tests/assets/fonts/ (fontTools, test-only).
 
 Run with `python3 -I scripts/make_font_fixtures.py` from the repository root. The fonts are committed; run this
-again only to change them.
+again only to change them. `python3 -I scripts/make_font_fixtures.py bk_sans` writes only fontTools' reading of the
+built-in font (`bk_sans.fonttools.txt`, 0.35 piece 5), which `fontgen`'s tests compare with what fontgen meant to build.
 """
 
 import os
@@ -757,7 +758,67 @@ def script_kerning_fixtures():
         print(f"dejavu {tag} kerning: {n} pairs of {len(glyphs)} glyphs", file=sys.stderr)
 
 
+def fnv(data):
+    h = 0xCBF29CE484222325
+    for b in data:
+        h = ((h ^ b) * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
+    return h
+
+
+def bk_sans_reference():
+    """fontTools' reading of assets/fonts/bk_sans.ttf: one line per glyph id with its character (or -), advance, left
+    side bearing, kind (s simple, c composite, e empty), components (glyph:dx:dy:sx:sy, scales in F2Dot14) and an
+    FNV-1a 64 of its points with every component placed (x and y as i16 LE, 1 if on the curve, then each contour's
+    last point as u16 LE)."""
+    import struct
+
+    from fontTools.ttLib import TTFont
+
+    font = TTFont(os.path.join("assets", "fonts", "bk_sans.ttf"))
+    glyf, hmtx = font["glyf"], font["hmtx"]
+    chars = {}
+    for c, name in font.getBestCmap().items():
+        chars.setdefault(name, c)
+    lines = [
+        "# fontTools' reading of assets/fonts/bk_sans.ttf (scripts/make_font_fixtures.py bk_sans; 0.35 piece 5):",
+        "# glyph id, character, advance, lsb, kind (s simple, c composite, e empty), components, points' FNV-1a 64.",
+    ]
+    for gid, name in enumerate(font.getGlyphOrder()):
+        g = glyf[name]
+        adv, lsb = hmtx[name]
+        kind, comps = "e", "-"
+        if g.isComposite():
+            kind = "c"
+            parts = []
+            for c in g.components:
+                sx = sy = 16384
+                if hasattr(c, "transform"):
+                    (xx, xy), (yx, yy) = c.transform
+                    assert xy == 0 and yx == 0
+                    sx, sy = round(xx * 16384), round(yy * 16384)
+                parts.append("%d:%d:%d:%d:%d" % (font.getGlyphID(c.glyphName), c.x, c.y, sx, sy))
+            comps = ",".join(parts)
+        elif g.numberOfContours > 0:
+            kind = "s"
+        data = b""
+        if kind != "e":
+            coords, ends, flags = g.getCoordinates(glyf)
+            for (x, y), f in zip(coords, flags):
+                data += struct.pack("<hhB", int(x), int(y), f & 1)
+            for e in ends:
+                data += struct.pack("<H", e)
+        ch = "U+%04X" % chars[name] if name in chars else "-"
+        lines.append("%d %s %d %d %s %s %016x" % (gid, ch, adv, lsb, kind, comps, fnv(data)))
+    path = os.path.join(OUT, "bk_sans.fonttools.txt")
+    with open(path, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    print("wrote", path, len(lines) - 2, "glyphs", file=sys.stderr)
+
+
 def main():
+    if sys.argv[1:] == ["bk_sans"]:
+        bk_sans_reference()
+        return
     os.makedirs(OUT, exist_ok=True)
     cmap_fonts()
     save(composite_font(), "composite.ttf")
@@ -771,6 +832,7 @@ def main():
     coll = TTCollection()
     coll.fonts = [TTFont(os.path.join(OUT, "cmap4.ttf")), TTFont(os.path.join(OUT, "composite.ttf"))]
     coll.save(os.path.join(OUT, "pair.ttc"))
+    bk_sans_reference()
     print("wrote", sorted(os.listdir(OUT)), file=sys.stderr)
 
 

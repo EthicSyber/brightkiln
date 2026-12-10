@@ -1,0 +1,79 @@
+brightkiln font 1
+# bk_sans: brightkiln's built-in monoline geometric sans.
+# Font units, y up, baseline 0. Strokes are centre lines; see the fontgen module docs for the format.
+family bk_sans
+units 1000
+ascent 900
+descent 250
+line_gap 0
+cap_height 700
+x_height 520
+stroke 84
+copyright Copyright (c) the brightkiln contributors
+license Licensed under MIT OR Apache-2.0, like brightkiln itself.
+
+glyph ! 260
+line 130 700 130 230
+dot 130 50 50
+
+glyph ? 520
+arc 265 520 180 150 195 255
+line 265 370 265 230
+dot 265 50 50
+
+glyph ¡ 260
+use ! 260 520 -1 -1
+
+glyph ¿ 520
+use ? 520 520 -1 -1
+
+glyph « 520
+width 76
+line 270 440 140 260 270 80
+line 430 440 300 260 430 80
+
+glyph » 520
+use « 520 0 -1 1
+
+glyph S 600
+arc 297 520 195 150 318 -228
+arc 297 200 205 170 270 228
+
+glyph U+20B4 600
+use S 600 0 -1 1
+line 70 450 530 450
+line 70 260 530 260
+
+glyph D 710
+line 117 0 117 700
+line 117 658 340 658
+line 117 42 340 42
+arc 340 350 265 308 270 180
+
+glyph Ð 710
+use D
+line 30 350 260 350
+
+glyph U+0110 710
+use U+00D0
+
+glyph O 780
+ring 390 350 298 320
+
+glyph Ø 780
+use O
+line 120 -30 660 730
+
+glyph o 580
+ring 290 260 198 228
+
+glyph ø 580
+use o
+line 100 -40 480 560
+
+glyph U+2264 560
+line 490 600 90 410 490 220
+line 90 60 490 60
+
+glyph U+2265 560
+use U+2264 560 0 -1 1

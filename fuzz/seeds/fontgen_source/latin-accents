@@ -1,0 +1,86 @@
+brightkiln font 1
+# bk_sans: brightkiln's built-in monoline geometric sans.
+# Font units, y up, baseline 0. Strokes are centre lines; see the fontgen module docs for the format.
+family bk_sans
+units 1000
+ascent 900
+descent 250
+line_gap 0
+cap_height 700
+x_height 520
+stroke 84
+copyright Copyright (c) the brightkiln contributors
+license Licensed under MIT OR Apache-2.0, like brightkiln itself.
+
+glyph a 575
+anchor top 285 520
+anchor ogonek 478 0
+ring 285 260 193 228
+line 478 0 478 520
+
+glyph e 570
+anchor ogonek 340 0
+arc 290 260 198 228 0 -312
+line 92 260 530 260
+
+glyph o 580
+ring 290 260 198 228
+
+glyph A 680
+anchor ogonek 580 0
+fill 55.6 0 144.4 0 384.4 700 295.6 700
+fill 535.6 0 624.4 0 384.4 700 295.6 700
+line 190 220 490 220
+
+glyph O 780
+ring 390 350 298 320
+
+glyph U+0301 0
+anchor _top -290 520
+width 76
+line -330 615 -245 715
+
+glyph U+0308 0
+anchor _top -290 520
+dot -380 668 46
+dot -200 668 46
+
+glyph U+030A 0
+anchor _top -290 520
+width 46
+ring -290 680 62 55
+
+glyph .acute.cap 0
+anchor _top 0 700
+width 76
+line -45 778 40 858
+
+glyph .dieresis.cap 0
+anchor _top 0 700
+dot -95 812 45
+dot 95 812 45
+
+glyph .ring.cap 0
+anchor _top 0 700
+width 46
+ring 0 818 60 50
+
+glyph á 575
+use a
+use U+0301 top
+
+glyph ö 580
+use o
+use U+0308 top
+
+glyph Å 680
+use A
+use .ring.cap top
+
+glyph Á 680
+use A
+use .acute.cap top
+
+glyph Ö 780
+use O
+use .dieresis.cap top

@@ -25,8 +25,9 @@
 //! | `stroke N` | default stroke width | 80 |
 //! | `copyright TEXT` / `license TEXT` | stored in the font's name table | empty |
 //!
-//! Then each glyph starts with `glyph C ADVANCE`, where `C` is one character or `U+XXXX` (hex, up to `U+FFFE`), and
-//! is followed by shapes. Coordinates are font units, y up, baseline 0. Strokes are centred on the given lines and
+//! Then each glyph starts with `glyph C ADVANCE`, where `C` is one character or `U+XXXX` (hex, up to `U+FFFE`), or a
+//! name starting with `.` (`.acute.cap`) for a glyph without a character that other glyphs place; it is followed by
+//! shapes, anchors and uses. Coordinates are font units, y up, baseline 0. Strokes are centred on the given lines and
 //! end with flat (butt) caps exactly at their end points; corners of a polyline get mitred joins (bevelled when
 //! sharper than about 60 degrees). Shapes may overlap: the font is filled with the nonzero rule, so overlaps simply
 //! join.
@@ -41,6 +42,25 @@
 //! | `dot CX CY R` | filled circle |
 //! | `fill X Y X Y ...` | filled polygon, 3 or more points |
 //!
+//! A glyph can also place other glyphs (composites):
+//!
+//! | Line | Meaning |
+//! |------|---------|
+//! | `anchor NAME X Y` | a named point (1 to 32 letters, digits or `_`) other glyphs are placed by |
+//! | `use G` | draw glyph `G` (a character, `U+XXXX` or a `.name`) as part of this one, where it is |
+//! | `use G DX DY` | moved by `DX`, `DY` |
+//! | `use G DX DY S` / `use G DX DY SX SY` | scaled about the origin first (from −2 up to 2, not 0; negative mirrors), then moved |
+//! | `use G NAME [DX DY]` | placed so its anchor `_NAME` lands on anchor `NAME` of the glyph the first `use` placed, then moved |
+//!
+//! A glyph's anchors are its own `anchor` lines, else those of the glyph its first `use` places (moved with it), else
+//! two defaults wherever it has ink: `top`, above the middle of its ink at the x height (when its ink reaches no more
+//! than 60 units above it), at the cap height (likewise) or at its ink's top; and `bottom`, at the baseline under the
+//! same middle. A mark (an accent, say) declares `_top` or `_bottom` where it attaches. So `glyph é 570`, `use e`,
+//! `use U+0301 top` puts the acute over the e. Uses may name glyphs defined later; a glyph that places itself through
+//! other glyphs (a cycle), uses nested more than 8 deep, or a name or anchor that does not exist fail with the line of
+//! the `use`. A glyph made of uses alone is stored as a TrueType composite glyph (small, and drawn as its parts);
+//! one mixing uses and shapes, or with a mirrored use, is stored flattened (see [`build_ttf`]).
+//!
 //! Arcs become quadratic curves of at most 45 degrees each, which stay within a fraction of a unit of the true
 //! ellipse at font sizes. The same source always builds the same bytes.
 //!
@@ -51,12 +71,17 @@
 //! let text = "brightkiln font 1\nfamily Tiny\nstroke 90\n\
 //!             glyph o 600\nring 300 250 200 220\n\
 //!             glyph l 260\nline 130 0 130 740\n\
-//!             glyph U+0020 250\n";
+//!             glyph U+0020 250\n\
+//!             glyph U+00F6 600\nuse o\nuse .dots top\n\
+//!             glyph .dots 0\nanchor _top 0 500\ndot -100 640 50\ndot 100 640 50\n";
 //! let source = FontSource::parse(text).unwrap();
 //! let ttf = source.to_ttf().unwrap();
 //! let mut font = Font::from_bytes(&ttf).unwrap();
 //! let (w, _) = font.measure("lo", 100.0);
 //! assert_eq!(w, 86); // (260 + 600) / 1000 * 100
+//! // ö: the dots' `_top` (0, 500) onto o's default `top` (300, 500): moved by 300 across.
+//! assert_eq!(source.glyphs[3].uses[1].dx, 300);
+//! assert_eq!(font.measure("\u{f6}", 100.0).0, 60);
 //! ```
 
 mod source;
@@ -64,8 +89,8 @@ mod source;
 mod tests;
 mod ttf;
 
-pub use source::{FontSource, FontSourceError, Shape, SourceGlyph};
-pub use ttf::build_ttf;
+pub use source::{FontSource, FontSourceError, Shape, SourceGlyph, Use};
+pub use ttf::{build_ttf, flatten};
 
 /// One outline point in font units (y up). Off-curve points are quadratic control points; two off-curve points in a
 /// row imply an on-curve point halfway between them, as TrueType defines.
@@ -86,15 +111,46 @@ pub struct Contour {
     pub points: Vec<Point>,
 }
 
-/// One glyph for [`build_ttf`]: the character it draws, its advance width and its outline.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// One glyph for [`build_ttf`]: the character it draws (if any), its advance width and its outline, made of contours
+/// of its own and of other glyphs placed as components.
+///
+/// A glyph without a character is reached only as another glyph's component (the capital forms of accents, say).
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Glyph {
-    /// The character it draws.
-    pub ch: char,
+    /// The character it draws; `None` for a glyph only used as a component.
+    pub ch: Option<char>,
     /// How far the pen moves after it, in font units.
     pub advance: u16,
-    /// Its outlines.
+    /// Its own outlines.
     pub contours: Vec<Contour>,
+    /// Other glyphs drawn as part of it.
+    pub components: Vec<Component>,
+}
+
+/// Another glyph drawn as part of a [`Glyph`]: scaled (or mirrored) about the origin, then moved.
+///
+/// A point `(x, y)` of the component's glyph lands at `(x · sx + dx, y · sy + dy)`. Scales are stored as TrueType
+/// stores them (in steps of 1/16384, from −2 up to but not including 2) and applied as TrueType readers apply them,
+/// each product rounded to a whole unit.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Component {
+    /// The glyph placed: its index in the slice given to [`build_ttf`].
+    pub glyph: usize,
+    /// Moved across, in font units.
+    pub dx: i16,
+    /// Moved up, in font units.
+    pub dy: i16,
+    /// Scale across; negative mirrors.
+    pub sx: f32,
+    /// Scale up; negative mirrors.
+    pub sy: f32,
+}
+
+impl Component {
+    /// The glyph at `glyph` moved by `(dx, dy)`, unscaled.
+    pub fn at(glyph: usize, dx: i16, dy: i16) -> Component {
+        Component { glyph, dx, dy, sx: 1.0, sy: 1.0 }
+    }
 }
 
 /// Names and metrics of a font. All lengths are font units.

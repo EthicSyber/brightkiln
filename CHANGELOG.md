@@ -212,6 +212,32 @@
   placeholders, compositions and the window's focus with it. `editor_bench` gains blink rows and typing into the
   10 MB area. Goldens unchanged. Two tests that list theme text's last lines (`ui_anim`, `ui_theme_text`) gain the
   two keys. Rust only, apart from the theme struct (the other new calls come to C and Python with piece 6).
+- Piece 5a, composite glyphs and bk_sans for Latin and symbols: `fontgen`'s glyph text gains glyphs without a
+  character (`glyph .acute.cap 0`), `anchor NAME X Y` lines and `use` lines placing another glyph moved, scaled
+  (−2 to 2, negative mirrors) or by anchors (`use U+0301 top`: the mark's `_top` onto the base's `top`, with
+  defaults at the x or cap height over the ink's middle); references may come later in the file, and unknown
+  glyphs or anchors, cycles (shown as their chain) and uses nested more than 8 deep fail with the `use`'s line. A
+  glyph of uses alone is written as a TrueType composite glyph (`maxp`'s component fields set), one mixing uses and
+  strokes or with a mirrored use is flattened. **API changes:** `fontgen::Glyph` has `ch: Option<char>` and
+  `components` (`Component`, `Component::at`; `Glyph` is `Default`), `SourceGlyph` has `name`, `anchors` and `uses`
+  (`Use`), and `ch: Option<char>`; new `fontgen::flatten`, `FontSource::find`. `OS/2` lists the Unicode blocks
+  and code pages a font covers. bk_sans grows from 100 glyphs to 419 (28 KB): all of Latin-1 and Latin
+  Extended-A, Ș ș Ț ț and ȷ, 14 combining marks and 8 spacing ones, punctuation (dashes, quotes, daggers, •, …, ‰,
+  primes, ‹ ›, ⁄), the spaces U+2002 to U+200A and U+202F, superscript ¹ ² ³ ⁴, € ₴ ₹ ₽ ™, ↔ ↕, √ ∞ ≈ ≠ ≤ ≥,
+  ■ □ ▲ ▶ ▼ ◀ ○ ● ◦, ✓ ✔ ✕ ✗ and �; 194 of the glyphs are composites (accented letters from a base and one set of
+  marks, lowercase ones and flatter capital ones above 750 units; Latvian letters with a comma below, ģ with a turned
+  comma, ď ľ Ľ ť with ’). Printable ASCII keeps its glyph ids and outlines, so plain ASCII lays out and draws as
+  before. Labels' ellipsis is now U+2026; menus draw their check mark as ✓ and radio dot as ● in bk_sans whatever the
+  menu's font, and the submenu → in bk_sans too (menu goldens blessed after a look). Tests: every planned character
+  mapped and drawn (nothing else mapped), every glyph within the line's ascent and descent, ASCII hashed against the
+  old font, bk_sans read through its composites equal to its flattened twin (outlines and pixels at several sizes and
+  quarter-pixel pens), and fontgen's intent equal to fontTools' reading of the file
+  (`tests/assets/fonts/bk_sans.fonttools.txt`, `scripts/make_font_fixtures.py bk_sans`). bk_sans's stored readings
+  (`bk_sans_ttf.txt`, its `synth.txt` lines, font 0 of `text_fonts.txt`) are written again from the reader. New fuzz
+  target `fontgen_source` (glyph text built, read back, and compared with its flattened twin); `font_face` and
+  `font_raster` get bk_sans seeds. Its first run on the Mac found that a glyph whose points spanned more than 16 bits
+  (a flattened composite from 25350 to -13060) wrapped its point steps in `glyf` and drew wrong: `build_ttf` now
+  refuses points outside −16383 to 16383, own or placed (a latent fault from 0.10's fontgen for shapes near ±16384).
 
 ## 0.34.0 (2026-12-04)
 

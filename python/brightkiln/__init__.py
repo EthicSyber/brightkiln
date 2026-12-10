@@ -571,7 +571,7 @@ class Font:
 
     @classmethod
     def builtin(cls):
-        """brightkiln's built-in font, bk_sans (printable ASCII, the arrows and the minus sign): a fresh copy."""
+        """brightkiln's built-in font, bk_sans (ASCII, Latin-1, Latin Extended-A and common symbols): a fresh copy."""
         font = cls.__new__(cls)
         font._h = _L.bk_font_builtin()
         if not font._h:

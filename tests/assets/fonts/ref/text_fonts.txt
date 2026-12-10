@@ -2,14 +2,15 @@
 # and damaged copies (150 each, DejaVu Sans 30): per font, whether the original loads and which of each
 # 25 damaged copies load (a bit per copy), with an FNV-1a 64 of what the reader read from them. Written
 # with BK_BLESS_FONT_TEXT=1 in a release build (0.35, piece 4c1); the originals' records are those
-# swash's reading gave in piece 2a's text_parity.txt.
-font 0 original 1 42a96312a80f807d
-font 0 rounds 0-24 17f5f7f bd6bd8268358e4a7
-font 0 rounds 25-49 1bfbeef cdce2e412644e5e6
-font 0 rounds 50-74 0dfdfdf b2c357ff12f60e9a
-font 0 rounds 75-99 1e7efbf c814eded951289c7
-font 0 rounds 100-124 1f777b7 6b824df916381bbf
-font 0 rounds 125-149 1fffffa 157c0737d811b5f1
+# swash's reading gave in piece 2a's text_parity.txt. Font 0 (bk_sans) written again in piece 5, when
+# bk_sans grew.
+font 0 original 1 deaf1f5cc2c6223b
+font 0 rounds 0-24 17f7f7f d479c45266aa2a95
+font 0 rounds 25-49 1bfbebf 5d5794d327caddf1
+font 0 rounds 50-74 0ffffdf 3de983008d4991cd
+font 0 rounds 75-99 1e7efbf b5c577271c0610f9
+font 0 rounds 100-124 1f777b7 36896f11f0dce456
+font 0 rounds 125-149 1fbfbfb e7d04fdbbe7f0d69
 font 1 original 1 2b62ebdb92950498
 font 1 rounds 0-24 1ff7f7b 06ea281cbccf1f0d
 font 2 original 1 34b63f236cd62e6c

@@ -36,6 +36,12 @@ test = false
 doc = false
 
 [[bin]]
+name = "fontgen_source"
+path = "fuzz_targets/fontgen_source.rs"
+test = false
+doc = false
+
+[[bin]]
 name = "font_raster"
 path = "fuzz_targets/font_raster.rs"
 test = false

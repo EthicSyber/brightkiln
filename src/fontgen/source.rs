@@ -1,7 +1,9 @@
 //! The glyph text format and the stroke-to-outline geometry.
 
-use super::{build_ttf, Contour, FontInfo, Glyph, Point};
+use super::ttf::{f2dot14, MAX_DEPTH};
+use super::{build_ttf, Component, Contour, FontInfo, Glyph, Point};
 use crate::sprite::sin_cos_deg;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
 /// One shape of a glyph in the text format, in font units (y up). See the [module docs](super) for each one.
@@ -62,15 +64,37 @@ pub enum Shape {
     },
 }
 
-/// One glyph of a [`FontSource`]: its character, advance width and shapes.
+/// One glyph of a [`FontSource`]: its character (or name), advance width, shapes and the glyphs it places.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SourceGlyph {
-    /// The character it draws.
-    pub ch: char,
+    /// The character it draws; `None` for a named glyph that other glyphs place (`glyph .acute.cap 0`).
+    pub ch: Option<char>,
+    /// The name of a glyph without a character (starting with `.`); `None` for one with a character.
+    pub name: Option<String>,
     /// How far the pen moves after it, in font units.
     pub advance: u16,
     /// The strokes and fills it is made of.
     pub shapes: Vec<Shape>,
+    /// Its `anchor` lines: name, x, y.
+    pub anchors: Vec<(String, f32, f32)>,
+    /// Its `use` lines, resolved: the glyphs it places, where.
+    pub uses: Vec<Use>,
+}
+
+/// A `use` line, resolved: the glyph placed (its index in [`FontSource::glyphs`]), its scale and the offset that
+/// puts it where the line says (anchors and offsets added up, rounded to whole units).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Use {
+    /// The glyph placed: an index into [`FontSource::glyphs`].
+    pub glyph: usize,
+    /// Moved across.
+    pub dx: i16,
+    /// Moved up.
+    pub dy: i16,
+    /// Scale across (negative mirrors).
+    pub sx: f32,
+    /// Scale up (negative mirrors).
+    pub sy: f32,
 }
 
 /// A font in the glyph text format, parsed: names and metrics plus glyphs made of strokes.
@@ -79,7 +103,7 @@ pub struct SourceGlyph {
 /// use brightkiln::fontgen::{FontSource, Shape};
 ///
 /// let src = FontSource::parse("brightkiln font 1\nstroke 60\nglyph - 500\nline 50 250 450 250\n").unwrap();
-/// assert_eq!(src.glyphs[0].ch, '-');
+/// assert_eq!(src.glyphs[0].ch, Some('-'));
 /// assert_eq!(src.glyphs[0].shapes[0], Shape::Line { points: vec![(50.0, 250.0), (450.0, 250.0)], closed: false, width: 60.0 });
 /// // The bar becomes one rectangle, 60 units thick.
 /// let outline = src.glyphs[0].shapes[0].outline().unwrap();
@@ -134,6 +158,7 @@ impl FontSource {
         }
         let mut src = FontSource { info: FontInfo::default(), stroke: 80.0, glyphs: Vec::new() };
         let mut width = src.stroke;
+        let mut uses: Vec<Vec<RawUse>> = Vec::new();
         for (n, line) in lines {
             if line.is_empty() || line.starts_with('#') {
                 continue;
@@ -143,25 +168,53 @@ impl FontSource {
             if key == "glyph" {
                 let parts: Vec<&str> = rest.split_whitespace().collect();
                 if parts.len() != 2 {
-                    return Err(err(n, "glyph takes a character and an advance width"));
+                    return Err(err(n, "glyph takes a character (or a .name) and an advance width"));
                 }
-                let ch =
-                    parse_char(parts[0]).ok_or_else(|| err(n, "glyph character must be one character or U+XXXX"))?;
-                if ch as u32 > 0xFFFE {
-                    return Err(err(n, "glyph character must be at most U+FFFE"));
-                }
-                if src.glyphs.iter().any(|g| g.ch == ch) {
-                    return Err(err(n, "this character already has a glyph"));
+                let key = parse_key(parts[0]).map_err(|m| err(n, &m))?;
+                if src.glyphs.iter().any(|g| key.is(g)) {
+                    return Err(err(n, "this character or name already has a glyph"));
                 }
                 let advance =
                     parts[1].parse::<u16>().map_err(|_| err(n, "advance must be a whole number 0 to 65535"))?;
-                src.glyphs.push(SourceGlyph { ch, advance, shapes: Vec::new() });
+                let (ch, name) = match key {
+                    Key::Char(c) => (Some(c), None),
+                    Key::Name(s) => (None, Some(s)),
+                };
+                src.glyphs.push(SourceGlyph {
+                    ch,
+                    name,
+                    advance,
+                    shapes: Vec::new(),
+                    anchors: Vec::new(),
+                    uses: Vec::new(),
+                });
+                uses.push(Vec::new());
                 width = src.stroke;
                 continue;
             }
             if src.glyphs.is_empty() {
                 src.header_line(key, rest).map_err(|m| err(n, &m))?;
                 width = src.stroke;
+                continue;
+            }
+            if key == "use" {
+                let u = RawUse::parse(n, rest).map_err(|m| err(n, &m))?;
+                uses.last_mut().expect("checked above").push(u);
+                continue;
+            }
+            if key == "anchor" {
+                let g = src.glyphs.last_mut().expect("checked above");
+                let (name, rest) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+                if !anchor_name_ok(name) {
+                    return Err(err(n, "an anchor name is 1 to 32 letters, digits or '_'"));
+                }
+                if g.anchors.iter().any(|a| a.0 == name) {
+                    return Err(err(n, "this glyph already has that anchor"));
+                }
+                match numbers(rest).map_err(|m| err(n, &m))?[..] {
+                    [x, y] => g.anchors.push((name.to_string(), x, y)),
+                    _ => return Err(err(n, "anchor takes a name and 2 numbers")),
+                }
                 continue;
             }
             let nums = numbers(rest).map_err(|m| err(n, &m))?;
@@ -205,6 +258,7 @@ impl FontSource {
             shape.outline().map_err(|m| err(n, &m))?;
             src.glyphs.last_mut().expect("checked above").shapes.push(shape);
         }
+        resolve(&mut src, &uses)?;
         Ok(src)
     }
 
@@ -243,15 +297,252 @@ impl FontSource {
                 for s in &g.shapes {
                     contours.extend(s.outline()?);
                 }
-                Ok(Glyph { ch: g.ch, advance: g.advance, contours })
+                let components = g
+                    .uses
+                    .iter()
+                    .map(|u| Component { glyph: u.glyph, dx: u.dx, dy: u.dy, sx: u.sx, sy: u.sy })
+                    .collect();
+                Ok(Glyph { ch: g.ch, advance: g.advance, contours, components })
             })
             .collect()
     }
 
-    /// Build the TrueType file: [`to_glyphs`](Self::to_glyphs) then [`build_ttf`].
+    /// Build the TrueType file: [`to_glyphs`](Self::to_glyphs) then [`build_ttf`] (glyphs made of `use` lines
+    /// alone stay composite glyphs).
     pub fn to_ttf(&self) -> Result<Vec<u8>, String> {
         build_ttf(&self.info, &self.to_glyphs()?)
     }
+
+    /// The glyph for a character or a `.name` (as a `use` line names it): its index in [`glyphs`](Self::glyphs).
+    pub fn find(&self, key: &str) -> Option<usize> {
+        let key = parse_key(key).ok()?;
+        self.glyphs.iter().position(|g| key.is(g))
+    }
+}
+
+/// A glyph's key: its character, or its name.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Key {
+    Char(char),
+    Name(String),
+}
+
+impl Key {
+    fn is(&self, g: &SourceGlyph) -> bool {
+        match self {
+            Key::Char(c) => g.ch == Some(*c),
+            Key::Name(n) => g.name.as_deref() == Some(n.as_str()),
+        }
+    }
+}
+
+fn parse_key(s: &str) -> Result<Key, String> {
+    if s.len() > 1 && s.starts_with('.') {
+        let ok = s.len() <= 64 && s[1..].bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b));
+        if !ok || s == ".notdef" {
+            return Err("a glyph name is '.' then 1 to 63 letters, digits, '.', '_' or '-' (not .notdef)".to_string());
+        }
+        return Ok(Key::Name(s.to_string()));
+    }
+    let ch = parse_char(s).ok_or("a glyph is one character, U+XXXX or a .name")?;
+    if ch as u32 > 0xFFFE {
+        return Err("glyph character must be at most U+FFFE".to_string());
+    }
+    Ok(Key::Char(ch))
+}
+
+fn anchor_name_ok(s: &str) -> bool {
+    (1..=32).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+/// A `use` line as written.
+struct RawUse {
+    line: usize,
+    key: Key,
+    anchor: Option<String>,
+    dx: f32,
+    dy: f32,
+    sx: f32,
+    sy: f32,
+}
+
+impl RawUse {
+    fn parse(line: usize, rest: &str) -> Result<RawUse, String> {
+        let mut parts = rest.split_whitespace();
+        let key = parse_key(parts.next().ok_or("use takes a glyph, then an anchor or numbers")?)?;
+        let mut rest: Vec<&str> = parts.collect();
+        let anchor = match rest.first() {
+            Some(t) if t.parse::<f32>().is_err() => {
+                if !anchor_name_ok(t) {
+                    return Err("an anchor name is 1 to 32 letters, digits or '_'".to_string());
+                }
+                Some(rest.remove(0).to_string())
+            }
+            _ => None,
+        };
+        let nums = numbers(&rest.join(" "))?;
+        let (dx, dy, sx, sy) = match nums[..] {
+            [] => (0.0, 0.0, 1.0, 1.0),
+            [dx, dy] => (dx, dy, 1.0, 1.0),
+            [dx, dy, s] => (dx, dy, s, s),
+            [dx, dy, sx, sy] => (dx, dy, sx, sy),
+            _ => return Err("use takes a glyph, an anchor or not, then dx dy, dx dy s or dx dy sx sy".to_string()),
+        };
+        if f2dot14(sx).is_none() || f2dot14(sy).is_none() {
+            return Err("a scale must be from -2 to under 2, and not 0".to_string());
+        }
+        Ok(RawUse { line, key, anchor, dx, dy, sx, sy })
+    }
+}
+
+/// A glyph's ink box and anchors, in font units, once its uses are placed.
+#[derive(Clone, Default)]
+struct Placed {
+    ink: Option<[f64; 4]>,
+    anchors: BTreeMap<String, (f64, f64)>,
+}
+
+/// Resolve `use` lines: the glyphs they name (no cycles, at most [`MAX_DEPTH`] deep) and the offsets anchors give.
+fn resolve(src: &mut FontSource, raw: &[Vec<RawUse>]) -> Result<(), FontSourceError> {
+    let err = |line: usize, message: String| FontSourceError { line, message };
+    let index: HashMap<Key, usize> = src
+        .glyphs
+        .iter()
+        .enumerate()
+        .map(|(i, g)| (g.ch.map_or_else(|| Key::Name(g.name.clone().unwrap_or_default()), Key::Char), i))
+        .collect();
+    let mut targets: Vec<Vec<usize>> = Vec::with_capacity(raw.len());
+    for uses in raw {
+        let mut t = Vec::with_capacity(uses.len());
+        for u in uses {
+            let shown = match &u.key {
+                Key::Char(c) => c.to_string(),
+                Key::Name(n) => n.clone(),
+            };
+            t.push(*index.get(&u.key).ok_or_else(|| err(u.line, format!("no glyph \"{shown}\" to use")))?);
+        }
+        targets.push(t);
+    }
+    // Depth-first, children before parents; a glyph seen again on the path is a cycle.
+    let mut placed: Vec<Option<Placed>> = vec![None; src.glyphs.len()];
+    let mut path: Vec<usize> = Vec::new();
+    for root in 0..src.glyphs.len() {
+        place(src, raw, &targets, root, &mut placed, &mut path)?;
+    }
+    Ok(())
+}
+
+fn label_of(g: &SourceGlyph) -> String {
+    match (&g.ch, &g.name) {
+        (Some(c), _) => c.to_string(),
+        (None, Some(n)) => n.clone(),
+        _ => String::new(),
+    }
+}
+
+fn place(
+    src: &mut FontSource,
+    raw: &[Vec<RawUse>],
+    targets: &[Vec<usize>],
+    i: usize,
+    placed: &mut Vec<Option<Placed>>,
+    path: &mut Vec<usize>,
+) -> Result<(), FontSourceError> {
+    if placed[i].is_some() {
+        return Ok(());
+    }
+    path.push(i);
+    for (k, &t) in targets[i].iter().enumerate() {
+        let line = raw[i][k].line;
+        if let Some(at) = path.iter().position(|&p| p == t) {
+            let chain: Vec<String> =
+                path[at..].iter().chain(std::iter::once(&t)).map(|&p| label_of(&src.glyphs[p])).collect();
+            return Err(FontSourceError { line, message: format!("use cycle: {}", chain.join(" \u{2192} ")) });
+        }
+        if path.len() > MAX_DEPTH {
+            return Err(FontSourceError { line, message: format!("uses nested more than {MAX_DEPTH} deep") });
+        }
+        place(src, raw, targets, t, placed, path)?;
+    }
+    path.pop();
+
+    let (xh, ch) = (src.info.x_height as f64, src.info.cap_height as f64);
+    let g = &src.glyphs[i];
+    let mut ink: Option<[f64; 4]> = None;
+    let mut grow = |b: [f64; 4]| {
+        ink = Some(match ink {
+            None => b,
+            Some(a) => [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])],
+        })
+    };
+    for s in &g.shapes {
+        for c in s.outline().unwrap_or_default() {
+            for p in c.points {
+                grow([p.x as f64, p.y as f64, p.x as f64, p.y as f64]);
+            }
+        }
+    }
+    let mut resolved = Vec::with_capacity(targets[i].len());
+    let mut first: BTreeMap<String, (f64, f64)> = BTreeMap::new();
+    for (k, &t) in targets[i].iter().enumerate() {
+        let u = &raw[i][k];
+        let child = placed[t].clone().unwrap_or_default();
+        let (sx, sy) =
+            (f2dot14(u.sx).unwrap_or(16384) as f64 / 16384.0, f2dot14(u.sy).unwrap_or(16384) as f64 / 16384.0);
+        let (mut ox, mut oy) = (u.dx as f64, u.dy as f64);
+        if let Some(a) = &u.anchor {
+            if k == 0 {
+                return Err(FontSourceError {
+                    line: u.line,
+                    message: "an anchored use needs an earlier use to sit on".to_string(),
+                });
+            }
+            let base = first.get(a).ok_or_else(|| FontSourceError {
+                line: u.line,
+                message: format!("the first use's glyph has no anchor \"{a}\""),
+            })?;
+            let mark = child.anchors.get(&format!("_{a}")).ok_or_else(|| FontSourceError {
+                line: u.line,
+                message: format!("\"{}\" has no anchor \"_{a}\"", label_of(&src.glyphs[t])),
+            })?;
+            ox += base.0 - mark.0 * sx;
+            oy += base.1 - mark.1 * sy;
+        }
+        let (ox, oy) = (ox.round(), oy.round());
+        if !(-16384.0..=16384.0).contains(&ox) || !(-16384.0..=16384.0).contains(&oy) {
+            return Err(FontSourceError { line: u.line, message: "the use lands too far away".to_string() });
+        }
+        if let Some(b) = child.ink {
+            let (x0, x1) = (b[0] * sx + ox, b[2] * sx + ox);
+            let (y0, y1) = (b[1] * sy + oy, b[3] * sy + oy);
+            grow([x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)]);
+        }
+        if k == 0 {
+            first = child.anchors.iter().map(|(n, &(x, y))| (n.clone(), (x * sx + ox, y * sy + oy))).collect();
+        }
+        resolved.push(Use { glyph: t, dx: ox as i16, dy: oy as i16, sx: u.sx, sy: u.sy });
+    }
+    // Anchors: defaults from the ink, then the first use's, then the glyph's own lines.
+    let mut anchors = BTreeMap::new();
+    if let Some(b) = ink {
+        let top = if b[3] <= xh + 60.0 {
+            xh
+        } else if b[3] <= ch + 60.0 {
+            ch
+        } else {
+            b[3]
+        };
+        let mid = ((b[0] + b[2]) / 2.0).round();
+        anchors.insert("top".to_string(), (mid, top));
+        anchors.insert("bottom".to_string(), (mid, 0.0));
+    }
+    anchors.extend(first);
+    for (n, x, y) in &g.anchors {
+        anchors.insert(n.clone(), (*x as f64, *y as f64));
+    }
+    src.glyphs[i].uses = resolved;
+    placed[i] = Some(Placed { ink, anchors });
+    Ok(())
 }
 
 fn parse_char(s: &str) -> Option<char> {

@@ -1,0 +1,1783 @@
+brightkiln font 1
+# bk_sans: brightkiln's built-in monoline geometric sans.
+# Font units, y up, baseline 0. Strokes are centre lines; see the fontgen module docs for the format.
+family bk_sans
+units 1000
+ascent 900
+descent 250
+line_gap 0
+cap_height 700
+x_height 520
+stroke 84
+copyright Copyright (c) the brightkiln contributors
+license Licensed under MIT OR Apache-2.0, like brightkiln itself.
+
+glyph a 575
+anchor top 285 520
+anchor ogonek 478 0
+ring 285 260 193 228
+line 478 0 478 520
+
+glyph b 580
+line 117 0 117 740
+ring 310 260 193 228
+
+glyph c 540
+arc 290 260 198 228 48 264
+
+glyph d 575
+ring 285 260 193 228
+line 478 0 478 740
+
+glyph e 570
+anchor ogonek 340 0
+arc 290 260 198 228 0 -312
+line 92 260 530 260
+
+glyph f 330
+line 150 0 150 593
+arc 255 593 105 105 180 125
+line 50 478 300 478
+
+glyph g 575
+anchor top 285 520
+ring 285 260 193 228
+line 478 520 478 -48
+arc 285 -48 193 130 0 140
+
+glyph h 586
+line 117 0 117 740
+arc 293 288 176 200 180 180
+line 469 288 469 0
+
+glyph i 234
+anchor ogonek 117 0
+line 117 0 117 520
+dot 117 680 50
+
+glyph j 300
+line 190 520 190 -50
+arc 85 -50 105 118 0 125
+dot 190 680 50
+
+glyph k 560
+line 117 0 117 740
+fill 62.8 170 181.2 170 529.2 520 410.8 520
+fill 179.1 290 290.9 290 545.9 0 434.1 0
+
+glyph l 234
+line 117 0 117 740
+
+glyph m 746
+line 117 0 117 520
+arc 245 288 128 200 180 180
+line 373 288 373 0
+arc 501 288 128 200 180 180
+line 629 288 629 0
+
+glyph n 586
+line 117 0 117 520
+arc 293 288 176 200 180 180
+line 469 288 469 0
+
+glyph o 580
+ring 290 260 198 228
+
+glyph p 580
+line 117 -210 117 520
+ring 310 260 193 228
+
+glyph q 575
+ring 285 260 193 228
+line 478 -210 478 520
+
+glyph r 350
+line 117 0 117 520
+arc 267 298 150 190 180 105
+
+glyph s 500
+arc 252 382 150 106 318 -228
+arc 252 154 160 122 270 228
+
+glyph t 360
+line 170 0 170 650
+line 60 478 300 478
+
+glyph u 586
+anchor ogonek 469 0
+line 117 520 117 232
+arc 293 232 176 200 180 -180
+line 469 520 469 0
+
+glyph v 550
+fill 50.6 520 139.4 520 319.4 0 230.6 0
+fill 410.6 520 499.4 520 319.4 0 230.6 0
+
+glyph w 780
+fill 46.3 520 133.7 520 283.7 0 196.3 0
+fill 346.3 520 433.7 520 283.7 0 196.3 0
+fill 346.3 520 433.7 520 583.7 0 496.3 0
+fill 646.3 520 733.7 520 583.7 0 496.3 0
+
+glyph x 560
+fill 48.9 520 151.1 520 511.1 0 408.9 0
+fill 408.9 520 511.1 520 151.1 0 48.9 0
+
+glyph y 560
+fill 414.8 520 505.2 520 215.2 -210 124.8 -210
+fill 56.2 520 143.8 520 297.2 0 209.6 0
+
+glyph z 520
+line 80 478 440 478
+line 70 42 450 42
+fill 345.6 478 444.4 478 174.4 42 75.6 42
+
+glyph A 680
+anchor ogonek 580 0
+fill 55.6 0 144.4 0 384.4 700 295.6 700
+fill 535.6 0 624.4 0 384.4 700 295.6 700
+line 190 220 490 220
+
+glyph B 610
+line 117 0 117 700
+line 117 658 300 658
+line 117 380 315 380
+line 117 42 315 42
+arc 300 519 150 139 270 180
+arc 315 211 180 169 270 180
+
+glyph C 710
+anchor top 390 700
+anchor bottom 390 0
+arc 390 350 298 320 45 270
+
+glyph D 710
+line 117 0 117 700
+line 117 658 340 658
+line 117 42 340 42
+arc 340 350 265 308 270 180
+
+glyph E 580
+anchor ogonek 470 0
+line 117 0 117 700
+line 117 658 520 658
+line 117 360 480 360
+line 117 42 520 42
+
+glyph F 560
+line 117 0 117 700
+line 117 658 520 658
+line 117 360 480 360
+
+glyph G 780
+anchor top 390 700
+anchor bottom 390 0
+arc 390 350 298 320 315 -315
+line 430 350 730 350
+
+glyph H 680
+line 117 0 117 700
+line 563 0 563 700
+line 117 360 563 360
+
+glyph I 234
+anchor ogonek 117 0
+line 117 0 117 700
+
+glyph J 530
+anchor top 410 700
+line 410 700 410 195
+arc 245 195 165 165 0 160
+
+glyph K 640
+line 117 0 117 700
+fill 63.4 240 180.6 240 628.6 700 511.4 700
+fill 210.3 390 319.7 390 644.7 0 535.3 0
+
+glyph L 540
+line 117 0 117 700
+line 117 42 500 42
+
+glyph M 800
+line 117 0 117 700
+line 683 0 683 700
+fill 79.9 700 170.1 700 445.1 0 354.9 0
+fill 629.9 700 720.1 700 445.1 0 354.9 0
+
+glyph N 700
+line 117 0 117 700
+line 583 0 583 700
+fill 75.1 700 174.9 700 624.9 0 525.1 0
+
+glyph O 780
+ring 390 350 298 320
+
+glyph P 590
+line 117 0 117 700
+line 117 658 320 658
+line 117 330 320 330
+arc 320 494 170 164 270 180
+
+glyph Q 780
+ring 390 350 298 320
+line 510 180 748 -60
+
+glyph R 610
+line 117 0 117 700
+line 117 658 320 658
+line 117 330 320 330
+arc 320 494 170 164 270 180
+fill 279.5 330 380.5 330 600.5 0 499.5 0
+
+glyph S 600
+arc 297 520 195 150 318 -228
+arc 297 200 205 170 270 228
+
+glyph T 620
+line 310 0 310 658
+line 40 658 580 658
+
+glyph U 700
+anchor ogonek 420 0
+line 117 700 117 263
+arc 350 263 233 233 180 -180
+line 583 700 583 263
+
+glyph V 700
+fill 55.4 700 144.6 700 394.6 0 305.4 0
+fill 555.4 700 644.6 700 394.6 0 305.4 0
+
+glyph W 960
+fill 46.4 700 133.6 700 328.6 0 241.4 0
+fill 436.4 700 523.6 700 328.6 0 241.4 0
+fill 436.4 700 523.6 700 718.6 0 631.4 0
+fill 826.4 700 913.6 700 718.6 0 631.4 0
+
+glyph X 660
+fill 49.7 700 150.3 700 610.3 0 509.7 0
+fill 509.7 700 610.3 700 150.3 0 49.7 0
+
+glyph Y 680
+fill 49.9 700 150.1 700 390.1 330 289.9 330
+fill 529.9 700 630.1 700 390.1 330 289.9 330
+line 340 0 340 330
+
+glyph Z 630
+line 70 658 560 658
+line 60 42 570 42
+fill 455.7 658 554.3 658 174.3 42 75.7 42
+
+glyph 0 600
+ring 300 350 188 320
+
+glyph 1 600
+line 190 575 330 700 330 0
+
+glyph 2 600
+arc 300 505 185 165 195 206.3
+line 439 396.1 105 42 530 42
+
+glyph 3 600
+arc 300 525 180 145 200 250
+arc 300 200 200 170 270 250
+line 230 380 300 380
+
+glyph 4 600
+line 430 0 430 700 75 210 545 210
+
+glyph 5 600
+line 515 658 155 658 123.9 293.7
+arc 290 222 210 192 212 298
+
+glyph 6 600
+ring 300 230 195 200
+arc 300 230 195 440 180 125
+
+glyph 7 600
+line 70 658 525 658
+fill 459.8 700 550.2 700 270.2 0 179.8 0
+
+glyph 8 600
+ring 300 525 170 145
+ring 300 205 198 175
+
+glyph 9 600
+ring 300 470 195 200
+arc 300 470 195 440 0 125
+
+glyph U+0020 260
+
+glyph ! 260
+line 130 700 130 230
+dot 130 50 50
+
+glyph " 340
+line 110 700 110 510
+line 230 700 230 510
+
+glyph # 620
+fill 197.8 700 282.2 700 222.2 0 137.8 0
+fill 407.8 700 492.2 700 432.2 0 347.8 0
+line 70 470 570 470
+line 50 230 550 230
+
+glyph $ 580
+arc 290 525 180 145 318 -228
+arc 290 215 190 165 270 228
+line 290 780 290 -90
+
+glyph % 700
+ring 170 545 105 130
+ring 530 155 105 130
+fill 511 700 609 700 189 0 91 0
+
+glyph & 680
+ring 270 548 115 122
+arc 285 210 205 180 300 -260
+fill 157.3 430 272.7 430 677.7 0 562.3 0
+
+glyph ' 220
+line 110 700 110 510
+
+glyph ( 330
+arc 340 290 220 450 120 120
+
+glyph ) 330
+arc -10 290 220 450 300 120
+
+glyph * 460
+width 70
+line 230 700 230 420
+line 110 630 350 490
+line 350 630 110 490
+
+glyph + 560
+line 70 300 490 300
+line 280 90 280 510
+
+glyph , 240
+line 145 95 85 -130
+
+glyph - 400
+line 60 280 340 280
+
+glyph . 240
+dot 120 50 50
+
+glyph / 440
+fill 354.3 740 445.7 740 85.7 -100 -5.7 -100
+
+glyph : 240
+dot 120 50 50
+dot 120 470 50
+
+glyph ; 240
+line 145 95 85 -130
+dot 120 470 50
+
+glyph < 560
+line 490 560 90 300 490 40
+
+glyph = 560
+line 70 400 490 400
+line 70 200 490 200
+
+glyph > 560
+line 70 560 470 300 70 40
+
+glyph ? 520
+arc 265 520 180 150 195 255
+line 265 370 265 230
+dot 265 50 50
+
+glyph @ 960
+ring 480 280 150 170
+line 630 450 630 140
+arc 735 140 105 105 180 -160
+arc 480 260 400 400 10 -300
+
+glyph [ 330
+line 290 698 140 698 140 -118 290 -118
+
+glyph \ 440
+fill -5.7 740 85.7 740 445.7 -100 354.3 -100
+
+glyph ] 330
+line 40 698 190 698 190 -118 40 -118
+
+glyph ^ 560
+line 90 390 280 658 470 390
+
+glyph _ 520
+line 0 -100 520 -100
+
+glyph ` 360
+line 120 740 230 610
+
+glyph { 400
+line 330 698 220 698 220 330 130 290 220 250 220 -118 330 -118
+
+glyph | 240
+line 120 780 120 -210
+
+glyph } 400
+line 70 698 180 698 180 330 270 290 180 250 180 -118 70 -118
+
+glyph ~ 560
+arc 190 265 100 70 180 180
+arc 390 265 100 70 180 -180
+
+# Marks the binding labels use (arrows and the minus sign), after ASCII so the ASCII glyphs keep their ids.
+glyph U+2212 560
+line 70 300 490 300
+
+glyph U+2190 720
+line 110 300 640 300
+line 300 510 90 300 300 90
+
+glyph U+2191 560
+line 280 0 280 660
+line 70 470 280 680 490 470
+
+glyph U+2192 720
+line 80 300 610 300
+line 420 510 630 300 420 90
+
+glyph U+2193 560
+line 280 40 280 700
+line 70 230 280 20 490 230
+
+# ---- Marks (0.35 piece 5). Combining marks have no advance and sit left of the pen, over a lowercase letter of
+# average width (centred at x -290); composites place them by anchors: a mark's `_top` (or `_bottom`, `_ogonek`) goes
+# onto the base's `top` (`bottom`, `ogonek`). Capital forms are flatter and sit above the cap height.
+
+glyph U+0300 0
+anchor _top -290 520
+width 76
+line -335 715 -250 615
+
+glyph U+0301 0
+anchor _top -290 520
+width 76
+line -330 615 -245 715
+
+glyph U+0302 0
+anchor _top -290 520
+width 76
+line -405 610 -290 700 -175 610
+
+glyph U+0303 0
+anchor _top -290 520
+width 60
+arc -340 665 50 45 180 180
+arc -240 665 50 45 180 -180
+
+glyph U+0304 0
+anchor _top -290 520
+width 76
+line -405 665 -175 665
+
+glyph U+0306 0
+anchor _top -290 520
+width 72
+arc -290 720 100 75 180 -180
+
+glyph U+0307 0
+anchor _top -290 520
+dot -290 668 50
+
+glyph U+0308 0
+anchor _top -290 520
+dot -380 668 46
+dot -200 668 46
+
+glyph U+030A 0
+anchor _top -290 520
+width 46
+ring -290 680 62 55
+
+glyph U+030B 0
+anchor _top -290 520
+width 70
+line -380 615 -315 715
+line -265 615 -200 715
+
+glyph U+030C 0
+anchor _top -290 520
+width 76
+line -400 715 -290 630 -180 715
+
+glyph U+0326 0
+anchor _bottom -290 0
+width 76
+line -270 -70 -310 -210
+
+glyph U+0327 0
+anchor _bottom -290 0
+width 70
+line -290 15 -290 -75
+arc -290 -130 70 55 270 200
+
+glyph U+0328 0
+anchor _ogonek -265 0
+width 70
+arc -300 -115 70 90 300 -210
+
+glyph .grave.cap 0
+anchor _top 0 700
+width 76
+line -40 858 45 778
+
+glyph .acute.cap 0
+anchor _top 0 700
+width 76
+line -45 778 40 858
+
+glyph .circumflex.cap 0
+anchor _top 0 700
+width 76
+line -115 768 0 840 115 768
+
+glyph .tilde.cap 0
+anchor _top 0 700
+width 60
+arc -50 815 50 42 180 180
+arc 50 815 50 42 180 -180
+
+glyph .macron.cap 0
+anchor _top 0 700
+width 76
+line -115 812 115 812
+
+glyph .breve.cap 0
+anchor _top 0 700
+width 72
+arc 0 860 95 70 180 -180
+
+glyph .dotaccent.cap 0
+anchor _top 0 700
+dot 0 812 48
+
+glyph .dieresis.cap 0
+anchor _top 0 700
+dot -95 812 45
+dot 95 812 45
+
+glyph .ring.cap 0
+anchor _top 0 700
+width 46
+ring 0 818 60 50
+
+glyph .hungarumlaut.cap 0
+anchor _top 0 700
+width 70
+line -100 778 -40 858
+line 40 778 100 858
+
+glyph .caron.cap 0
+anchor _top 0 700
+width 76
+line -110 850 0 780 110 850
+
+# The comma turned above, for ģ (Latvian draws its cedilla so).
+glyph .commaturn 0
+anchor _top -290 520
+width 76
+line -310 610 -270 750
+
+# Spacing marks.
+glyph U+02C6 360
+use U+0302 470 0
+
+glyph U+02C7 360
+use U+030C 470 0
+
+glyph U+02D8 360
+use U+0306 470 0
+
+glyph U+02D9 360
+use U+0307 470 0
+
+glyph U+02DA 360
+use U+030A 470 0
+
+glyph U+02DB 360
+use U+0328 445 0
+
+glyph U+02DC 360
+use U+0303 470 0
+
+glyph U+02DD 360
+use U+030B 470 0
+
+# ---- Latin-1 Supplement.
+
+glyph U+00A0 260
+
+glyph ¡ 260
+use ! 260 520 -1 -1
+
+glyph ¢ 600
+arc 310 300 185 210 48 264
+line 310 620 310 -20
+
+glyph £ 600
+arc 360 535 150 150 0 -180
+line 210 535 210 42
+line 80 42 530 42
+line 90 330 390 330
+
+glyph ¤ 600
+width 70
+ring 300 330 150 150
+line 140 170 200 230
+line 460 170 400 230
+line 140 490 200 430
+line 460 490 400 430
+
+glyph ¥ 600
+use Y -40 0
+line 110 280 490 280
+line 110 140 490 140
+
+glyph ¦ 240
+line 120 780 120 330
+line 120 240 120 -210
+
+glyph § 520
+arc 260 560 130 95 318 -228
+ring 260 370 130 95
+arc 260 180 130 95 270 228
+
+glyph ¨ 360
+use U+0308 470 0
+
+glyph © 880
+width 56
+ring 440 350 316 316
+arc 440 350 150 150 45 270
+
+glyph ª 380
+width 60
+ring 190 565 95 105
+line 285 460 285 670
+line 95 375 290 375
+
+glyph « 520
+width 76
+line 270 440 140 260 270 80
+line 430 440 300 260 430 80
+
+glyph ¬ 560
+line 70 400 490 400 490 200
+
+glyph U+00AD 400
+use -
+
+glyph ® 880
+width 56
+ring 440 350 316 316
+line 340 180 340 520
+line 340 492 430 492
+line 340 340 430 340
+arc 430 416 76 76 270 180
+line 410 340 520 180
+
+glyph ¯ 360
+use U+0304 470 0
+
+glyph ° 400
+width 64
+ring 200 585 100 100
+
+glyph ± 560
+line 70 360 490 360
+line 280 150 280 570
+line 70 40 490 40
+
+glyph ´ 360
+use U+0301 470 0
+
+glyph µ 586
+line 117 -210 117 520
+arc 293 232 176 200 180 -180
+line 469 520 469 0
+
+glyph ¶ 600
+dot 240 520 180
+line 240 658 522 658
+line 340 658 340 0
+line 480 658 480 0
+
+glyph · 240
+dot 120 300 50
+
+glyph ¸ 360
+use U+0327 470 0
+
+glyph º 380
+width 60
+ring 190 565 100 110
+line 90 375 290 375
+
+glyph » 520
+use « 520 0 -1 1
+
+glyph ¼ 900
+use U+00B9
+use U+2044 380 0
+use U+2074 540 -308
+
+glyph ½ 900
+use U+00B9
+use U+2044 380 0
+use U+00B2 540 -308
+
+glyph ¾ 900
+use U+00B3
+use U+2044 380 0
+use U+2074 540 -308
+
+glyph ¿ 520
+use ? 520 520 -1 -1
+
+glyph Æ 900
+fill 55.6 0 144.4 0 524.4 700 435.6 700
+line 480 0 480 700
+line 480 658 840 658
+line 480 360 800 360
+line 480 42 840 42
+line 230 250 480 250
+
+glyph Ð 710
+use D
+line 30 350 260 350
+
+glyph × 560
+line 130 150 430 450
+line 130 450 430 150
+
+glyph Ø 780
+use O
+line 120 -30 660 730
+
+glyph Þ 590
+line 117 0 117 700
+line 117 540 320 540
+line 117 170 320 170
+arc 320 355 170 185 270 180
+
+glyph ß 600
+line 117 0 117 560
+arc 262 560 145 160 180 230
+arc 300 220 205 215 270 210
+
+glyph æ 950
+ring 285 260 193 228
+line 478 0 478 520
+arc 668 260 190 228 0 -312
+line 478 260 900 260
+
+glyph ð 580
+ring 290 250 198 228
+arc 120 250 368 480 0 -60
+line 230 590 420 680
+
+glyph ÷ 560
+line 70 300 490 300
+dot 280 500 50
+dot 280 100 50
+
+glyph ø 580
+use o
+line 100 -40 480 560
+
+glyph þ 580
+line 117 -210 117 740
+ring 310 260 193 228
+
+# ---- Latin Extended-A letters with shapes of their own (the accented ones are composites, below).
+
+glyph U+0110 710
+use U+00D0
+
+glyph U+0111 575
+use d
+line 330 620 570 620
+
+glyph Ħ 680
+use H
+line 40 540 640 540
+
+glyph ħ 586
+use h
+line 30 620 300 620
+
+glyph ı 234
+line 117 0 117 520
+
+glyph Ĳ 724
+use I
+use J 194 0
+
+glyph ĳ 534
+use i
+use j 234 0
+
+glyph ĸ 560
+line 117 0 117 520
+fill 62.8 170 181.2 170 529.2 520 410.8 520
+fill 179.1 290 290.9 290 545.9 0 434.1 0
+
+glyph Ŀ 540
+use L
+dot 330 360 50
+
+glyph ŀ 380
+use l
+dot 290 370 50
+
+glyph Ł 560
+use L 20 0
+line 40 260 270 460
+
+glyph ł 300
+use l 33 0
+line 40 300 260 480
+
+glyph ŉ 786
+use U+2019
+use n 200 0
+
+glyph Ŋ 700
+line 117 0 117 700
+fill 75.1 700 174.9 700 624.9 0 525.1 0
+line 583 700 583 -50
+arc 478 -50 105 118 0 125
+
+glyph ŋ 586
+line 117 0 117 520
+arc 293 288 176 200 180 180
+line 469 288 469 -50
+arc 364 -50 105 118 0 125
+
+glyph Œ 960
+arc 380 350 290 308 90 180
+line 380 658 910 658
+line 380 42 910 42
+line 560 0 560 700
+line 560 360 870 360
+
+glyph œ 960
+ring 290 260 198 228
+arc 670 260 198 228 0 -312
+line 472 260 910 260
+
+glyph Ŧ 620
+use T
+line 160 340 460 340
+
+glyph ŧ 360
+use t
+line 60 290 290 290
+
+glyph ſ 330
+line 150 0 150 593
+arc 255 593 105 105 180 125
+
+glyph U+0237 300
+anchor top 190 520
+line 190 520 190 -50
+arc 85 -50 105 118 0 125
+
+# ---- Punctuation and spaces.
+
+glyph U+2002 500
+
+glyph U+2003 1000
+
+glyph U+2007 600
+
+glyph U+2008 240
+
+glyph U+2009 200
+
+glyph U+200A 100
+
+glyph U+202F 200
+
+glyph U+2010 400
+use -
+
+glyph U+2011 400
+use -
+
+glyph U+2013 500
+line 40 280 460 280
+
+glyph U+2014 1000
+line 40 280 960 280
+
+# Quotes: slanted bars, ’ as the comma leans (and as ´ does), ‘ the other way (as `).
+glyph U+2019 240
+line 148 700 98 510
+
+glyph U+2018 240
+use U+2019 246 0 -1 1
+
+glyph U+201A 240
+use U+2019 -5 -605
+
+glyph U+201C 390
+use U+2018
+use U+2018 150 0
+
+glyph U+201D 390
+use U+2019
+use U+2019 150 0
+
+glyph U+201E 390
+use U+201D -5 -605
+
+glyph U+2020 560
+line 280 740 280 -150
+line 100 520 460 520
+
+glyph U+2021 560
+line 280 740 280 -150
+line 100 540 460 540
+line 100 100 460 100
+
+glyph U+2022 400
+dot 200 300 95
+
+glyph U+2026 720
+dot 120 50 50
+dot 360 50 50
+dot 600 50 50
+
+glyph U+2030 1050
+use %
+ring 880 155 105 130
+
+glyph U+2032 220
+line 130 700 80 500
+
+glyph U+2033 320
+line 120 700 70 500
+line 240 700 190 500
+
+glyph U+2039 290
+width 76
+line 210 440 80 260 210 80
+
+glyph U+203A 290
+use U+2039 290 0 -1 1
+
+glyph U+2044 200
+fill 300 700 385 700 -100 0 -185 0
+
+# ---- Currency, letterlike, arrows, maths.
+
+glyph U+20AC 600
+arc 380 350 250 320 45 270
+line 40 430 400 430
+line 40 270 380 270
+
+glyph U+20B4 600
+use S 600 0 -1 1
+line 70 450 530 450
+line 70 260 530 260
+
+glyph U+20B9 600
+line 80 658 520 658
+line 80 470 520 470
+arc 220 564 170 94 270 180
+fill 170 470 280 470 520 0 400 0
+
+glyph U+20BD 600
+line 160 0 160 700
+line 160 658 360 658
+line 160 330 360 330
+arc 360 494 170 164 270 180
+line 60 170 400 170
+
+glyph U+2122 640
+width 56
+line 70 672 290 672
+line 180 672 180 420
+line 340 420 340 700 450 520 560 700 560 420
+
+glyph U+2194 940
+line 110 300 830 300
+line 300 510 90 300 300 90
+line 640 510 850 300 640 90
+
+glyph U+2195 560
+line 280 20 280 680
+line 70 470 280 680 490 470
+line 70 230 280 20 490 230
+
+glyph U+2248 560
+arc 190 385 100 70 180 180
+arc 390 385 100 70 180 -180
+arc 190 215 100 70 180 180
+arc 390 215 100 70 180 -180
+
+glyph U+2260 560
+line 70 400 490 400
+line 70 200 490 200
+line 170 60 390 540
+
+glyph U+2264 560
+line 490 600 90 410 490 220
+line 90 60 490 60
+
+glyph U+2265 560
+use U+2264 560 0 -1 1
+
+glyph U+221E 700
+ring 230 300 140 120
+ring 470 300 140 120
+
+glyph U+221A 640
+line 40 330 120 330 260 0 480 760 610 760
+
+# ---- Shapes and marks for menus and lists.
+
+glyph U+25A0 740
+fill 100 0 640 0 640 540 100 540
+
+glyph U+25A1 740
+width 76
+loop 138 38 602 38 602 502 138 502
+
+glyph U+25B2 740
+fill 100 0 640 0 370 540
+
+glyph U+25B6 720
+fill 120 -20 120 560 600 270
+
+glyph U+25BC 740
+fill 100 540 640 540 370 0
+
+glyph U+25C0 720
+fill 600 -20 600 560 120 270
+
+glyph U+25CB 740
+width 76
+ring 370 270 232 232
+
+glyph U+25CF 740
+dot 370 270 270
+
+glyph U+25E6 400
+width 60
+ring 200 300 70 70
+
+glyph U+2713 720
+line 90 330 260 130 630 640
+
+glyph U+2714 720
+width 130
+line 90 330 260 130 630 640
+
+glyph U+2715 720
+line 130 80 590 540
+line 130 540 590 80
+
+glyph U+2717 720
+width 90
+line 150 40 590 580
+line 110 500 570 60
+
+glyph U+FFFD 900
+width 64
+loop 450 -40 840 350 450 740 60 350
+arc 450 450 110 95 195 255
+line 450 355 450 260
+dot 450 160 42
+
+# Superscript digits: the digits' strokes at 56%, a lighter stroke.
+
+glyph U+00B9 340
+width 60
+line 104.4 630 182.8 700 182.8 308
+
+glyph U+00B2 340
+width 60
+arc 166 590.8 103.6 92.4 195 206.3
+line 243.8 529.8 56.8 331.5 294.8 331.5
+
+glyph U+00B3 340
+width 60
+arc 166 602 100.8 81.2 200 250
+arc 166 420 112 95.2 270 250
+line 126.8 520.8 166 520.8
+
+glyph U+2074 340
+width 60
+line 238.8 308 238.8 700 40 425.6 303.2 425.6
+
+# ---- Letters with marks, placed by anchors.
+
+glyph À 680
+use A
+use .grave.cap top
+
+glyph Á 680
+use A
+use .acute.cap top
+
+glyph Â 680
+use A
+use .circumflex.cap top
+
+glyph Ã 680
+use A
+use .tilde.cap top
+
+glyph Ä 680
+use A
+use .dieresis.cap top
+
+glyph Å 680
+use A
+use .ring.cap top
+
+glyph Ç 710
+use C
+use U+0327 bottom
+
+glyph È 580
+use E
+use .grave.cap top
+
+glyph É 580
+use E
+use .acute.cap top
+
+glyph Ê 580
+use E
+use .circumflex.cap top
+
+glyph Ë 580
+use E
+use .dieresis.cap top
+
+glyph Ì 234
+use I
+use .grave.cap top
+
+glyph Í 234
+use I
+use .acute.cap top
+
+glyph Î 234
+use I
+use .circumflex.cap top
+
+glyph Ï 234
+use I
+use .dieresis.cap top
+
+glyph Ñ 700
+use N
+use .tilde.cap top
+
+glyph Ò 780
+use O
+use .grave.cap top
+
+glyph Ó 780
+use O
+use .acute.cap top
+
+glyph Ô 780
+use O
+use .circumflex.cap top
+
+glyph Õ 780
+use O
+use .tilde.cap top
+
+glyph Ö 780
+use O
+use .dieresis.cap top
+
+glyph Ù 700
+use U
+use .grave.cap top
+
+glyph Ú 700
+use U
+use .acute.cap top
+
+glyph Û 700
+use U
+use .circumflex.cap top
+
+glyph Ü 700
+use U
+use .dieresis.cap top
+
+glyph Ý 680
+use Y
+use .acute.cap top
+
+glyph à 575
+use a
+use U+0300 top
+
+glyph á 575
+use a
+use U+0301 top
+
+glyph â 575
+use a
+use U+0302 top
+
+glyph ã 575
+use a
+use U+0303 top
+
+glyph ä 575
+use a
+use U+0308 top
+
+glyph å 575
+use a
+use U+030A top
+
+glyph ç 540
+use c
+use U+0327 bottom
+
+glyph è 570
+use e
+use U+0300 top
+
+glyph é 570
+use e
+use U+0301 top
+
+glyph ê 570
+use e
+use U+0302 top
+
+glyph ë 570
+use e
+use U+0308 top
+
+glyph ì 234
+use ı
+use U+0300 top
+
+glyph í 234
+use ı
+use U+0301 top
+
+glyph î 234
+use ı
+use U+0302 top
+
+glyph ï 234
+use ı
+use U+0308 top
+
+glyph ñ 586
+use n
+use U+0303 top
+
+glyph ò 580
+use o
+use U+0300 top
+
+glyph ó 580
+use o
+use U+0301 top
+
+glyph ô 580
+use o
+use U+0302 top
+
+glyph õ 580
+use o
+use U+0303 top
+
+glyph ö 580
+use o
+use U+0308 top
+
+glyph ù 586
+use u
+use U+0300 top
+
+glyph ú 586
+use u
+use U+0301 top
+
+glyph û 586
+use u
+use U+0302 top
+
+glyph ü 586
+use u
+use U+0308 top
+
+glyph ý 560
+use y
+use U+0301 top
+
+glyph ÿ 560
+use y
+use U+0308 top
+
+glyph Ā 680
+use A
+use .macron.cap top
+
+glyph ā 575
+use a
+use U+0304 top
+
+glyph Ă 680
+use A
+use .breve.cap top
+
+glyph ă 575
+use a
+use U+0306 top
+
+glyph Ą 680
+use A
+use U+0328 ogonek
+
+glyph ą 575
+use a
+use U+0328 ogonek
+
+glyph Ć 710
+use C
+use .acute.cap top
+
+glyph ć 540
+use c
+use U+0301 top
+
+glyph Ĉ 710
+use C
+use .circumflex.cap top
+
+glyph ĉ 540
+use c
+use U+0302 top
+
+glyph Ċ 710
+use C
+use .dotaccent.cap top
+
+glyph ċ 540
+use c
+use U+0307 top
+
+glyph Č 710
+use C
+use .caron.cap top
+
+glyph č 540
+use c
+use U+030C top
+
+glyph Ď 710
+use D
+use .caron.cap top
+
+glyph ď 640
+use d
+use U+2019 470 0
+
+glyph Ē 580
+use E
+use .macron.cap top
+
+glyph ē 570
+use e
+use U+0304 top
+
+glyph Ĕ 580
+use E
+use .breve.cap top
+
+glyph ĕ 570
+use e
+use U+0306 top
+
+glyph Ė 580
+use E
+use .dotaccent.cap top
+
+glyph ė 570
+use e
+use U+0307 top
+
+glyph Ę 580
+use E
+use U+0328 ogonek
+
+glyph ę 570
+use e
+use U+0328 ogonek
+
+glyph Ě 580
+use E
+use .caron.cap top
+
+glyph ě 570
+use e
+use U+030C top
+
+glyph Ĝ 780
+use G
+use .circumflex.cap top
+
+glyph ĝ 575
+use g
+use U+0302 top
+
+glyph Ğ 780
+use G
+use .breve.cap top
+
+glyph ğ 575
+use g
+use U+0306 top
+
+glyph Ġ 780
+use G
+use .dotaccent.cap top
+
+glyph ġ 575
+use g
+use U+0307 top
+
+glyph Ģ 780
+use G
+use U+0326 bottom
+
+glyph ģ 575
+use g
+use .commaturn top
+
+glyph Ĥ 680
+use H
+use .circumflex.cap top
+
+glyph ĥ 586
+use h
+use .circumflex.cap top
+
+glyph Ĩ 234
+use I
+use .tilde.cap top
+
+glyph ĩ 234
+use ı
+use U+0303 top
+
+glyph Ī 234
+use I
+use .macron.cap top
+
+glyph ī 234
+use ı
+use U+0304 top
+
+glyph Ĭ 234
+use I
+use .breve.cap top
+
+glyph ĭ 234
+use ı
+use U+0306 top
+
+glyph Į 234
+use I
+use U+0328 ogonek
+
+glyph į 234
+use i
+use U+0328 ogonek
+
+glyph İ 234
+use I
+use .dotaccent.cap top
+
+glyph Ĵ 530
+use J
+use .circumflex.cap top
+
+glyph ĵ 300
+use ȷ
+use U+0302 top
+
+glyph Ķ 640
+use K
+use U+0326 bottom
+
+glyph ķ 560
+use k
+use U+0326 bottom
+
+glyph Ĺ 540
+use L
+use .acute.cap top
+
+glyph ĺ 234
+use l
+use .acute.cap top 0 14
+
+glyph Ļ 540
+use L
+use U+0326 bottom
+
+glyph ļ 234
+use l
+use U+0326 bottom
+
+glyph Ľ 540
+use L
+use U+2019 110 0
+
+glyph ľ 300
+use l
+use U+2019 110 0
+
+glyph Ń 700
+use N
+use .acute.cap top
+
+glyph ń 586
+use n
+use U+0301 top
+
+glyph Ņ 700
+use N
+use U+0326 bottom
+
+glyph ņ 586
+use n
+use U+0326 bottom
+
+glyph Ň 700
+use N
+use .caron.cap top
+
+glyph ň 586
+use n
+use U+030C top
+
+glyph Ō 780
+use O
+use .macron.cap top
+
+glyph ō 580
+use o
+use U+0304 top
+
+glyph Ŏ 780
+use O
+use .breve.cap top
+
+glyph ŏ 580
+use o
+use U+0306 top
+
+glyph Ő 780
+use O
+use .hungarumlaut.cap top
+
+glyph ő 580
+use o
+use U+030B top
+
+glyph Ŕ 610
+use R
+use .acute.cap top
+
+glyph ŕ 350
+use r
+use U+0301 top
+
+glyph Ŗ 610
+use R
+use U+0326 bottom
+
+glyph ŗ 350
+use r
+use U+0326 bottom
+
+glyph Ř 610
+use R
+use .caron.cap top
+
+glyph ř 350
+use r
+use U+030C top
+
+glyph Ś 600
+use S
+use .acute.cap top
+
+glyph ś 500
+use s
+use U+0301 top
+
+glyph Ŝ 600
+use S
+use .circumflex.cap top
+
+glyph ŝ 500
+use s
+use U+0302 top
+
+glyph Ş 600
+use S
+use U+0327 bottom
+
+glyph ş 500
+use s
+use U+0327 bottom
+
+glyph Š 600
+use S
+use .caron.cap top
+
+glyph š 500
+use s
+use U+030C top
+
+glyph Ţ 620
+use T
+use U+0327 bottom
+
+glyph ţ 360
+use t
+use U+0327 bottom
+
+glyph Ť 620
+use T
+use .caron.cap top
+
+glyph ť 400
+use t
+use U+2019 230 0
+
+glyph Ũ 700
+use U
+use .tilde.cap top
+
+glyph ũ 586
+use u
+use U+0303 top
+
+glyph Ū 700
+use U
+use .macron.cap top
+
+glyph ū 586
+use u
+use U+0304 top
+
+glyph Ŭ 700
+use U
+use .breve.cap top
+
+glyph ŭ 586
+use u
+use U+0306 top
+
+glyph Ů 700
+use U
+use .ring.cap top
+
+glyph ů 586
+use u
+use U+030A top
+
+glyph Ű 700
+use U
+use .hungarumlaut.cap top
+
+glyph ű 586
+use u
+use U+030B top
+
+glyph Ų 700
+use U
+use U+0328 ogonek
+
+glyph ų 586
+use u
+use U+0328 ogonek
+
+glyph Ŵ 960
+use W
+use .circumflex.cap top
+
+glyph ŵ 780
+use w
+use U+0302 top
+
+glyph Ŷ 680
+use Y
+use .circumflex.cap top
+
+glyph ŷ 560
+use y
+use U+0302 top
+
+glyph Ÿ 680
+use Y
+use .dieresis.cap top
+
+glyph Ź 630
+use Z
+use .acute.cap top
+
+glyph ź 520
+use z
+use U+0301 top
+
+glyph Ż 630
+use Z
+use .dotaccent.cap top
+
+glyph ż 520
+use z
+use U+0307 top
+
+glyph Ž 630
+use Z
+use .caron.cap top
+
+glyph ž 520
+use z
+use U+030C top
+
+glyph Ș 600
+use S
+use U+0326 bottom
+
+glyph ș 500
+use s
+use U+0326 bottom
+
+glyph Ț 620
+use T
+use U+0326 bottom
+
+glyph ț 360
+use t
+use U+0326 bottom
+

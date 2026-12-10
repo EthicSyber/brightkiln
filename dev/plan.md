@@ -174,6 +174,20 @@ exact as in 4c2b1. Found on the way: `text_arrange` tried the width without scro
 which made every line's rows stale each time (fixed by starting from the bars shown last). `Ui::check_text_field`
 (doc-hidden) for the fuzz targets.
 
+Piece 5's choices (agreed from 3b541bd): two sub-pieces in one chat, 5a (fontgen's composites, Latin-1, Latin
+Extended-A, marks, punctuation and symbols, menus' marks) and 5b (Greek and Cyrillic). `use` lines place a glyph
+moved, scaled or mirrored, or by anchors (`_top` onto `top`); default anchors over the ink's middle at the x or cap
+height (or the ink's top); at most 8 deep; uses alone stay composite glyphs, mixed or mirrored ones are flattened.
+Marks: one lowercase set (zero advance, left of the pen, about 590 to 760 units) and a flatter capital set (750 to
+885), ı and ȷ under lowercase marks, ’ for the caron of ď ľ Ľ ť, a comma below for Latvian and Romanian letters.
+Superscripts and ordinals drawn with a 60-unit stroke, not scaled. No kerning (a kern table with Type II, when
+fontgen writes GPOS); line metrics unchanged; every glyph within ascent 900 and descent 250; the font under 64 KB.
+Menus' check mark ✓ and radio dot ● in bk_sans whatever the menu's font (3b1 drew squares), → too. Find in text
+areas (4c3) moved to 0.36. 5a (done): 419 glyphs, 28 KB, 194 composites; ASCII unchanged (ids and outlines);
+labels' ellipsis is U+2026; quotes are slanted bars (’ as the comma, ‘ the other way); ‰ widened after a look.
+5b next: Greek (monotonic: U+0384 to U+03CE, ;) and Cyrillic (U+0400 to U+045F, Ґ ґ, №); `rich_tests`'
+"bk_sans has no Ж" moves to a Hebrew letter; the coverage list in `tests/fontgen.rs` grows.
+
 0.36 (consolidation) comes right after: the full documentation and library pass, platform services, and the
 tutorial's "File dialogs", ending with a review by CI tests on GitHub.
 
@@ -285,6 +299,10 @@ Carried as they were at the release; the imaging points are where the editor may
   characters.
 - 4c2b2: a selection keeps its colour in an unfocused window (macOS greys it): an inactive selection colour in the
   theme is for 0.36's library pass, with `set_window_focus` and `set_placeholder` in C and Python (piece 6).
+- 5a: bk_sans has no kerning (a kern table with Type II, when fontgen writes GPOS); combining marks are placed by
+  their own outlines, centred over an average lowercase letter (mark attachment comes with Type III's shaping); a
+  soft hyphen is drawn as a hyphen by fonts that show it, but layout treats it as ignorable (a hyphen at a break
+  there is for later).
 
 ## Left open from 0.34
 

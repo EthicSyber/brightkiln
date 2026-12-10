@@ -676,7 +676,7 @@ pub unsafe extern "C" fn bk_font_load(data: *const u8, len: usize) -> *mut Font 
         .unwrap_or(std::ptr::null_mut())
 }
 
-/// brightkiln's built-in font (bk_sans: printable ASCII, the arrows and the minus sign) as a new font, which you
+/// brightkiln's built-in font (bk_sans: ASCII, Latin-1, Latin Extended-A and common symbols) as a new font, which you
 /// release with `bk_font_free` like a loaded one. Each call gives a fresh copy with its own glyph cache. Returns null
 /// only if something went badly wrong.
 #[no_mangle]

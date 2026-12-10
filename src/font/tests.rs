@@ -133,7 +133,19 @@ fn dejavu_matches_swash() {
 }
 
 #[test]
-fn builtin_matches_swash() {
+fn builtin_matches_its_stored_reading() {
+    // swash's reading until bk_sans grew (0.35 piece 5); the reader's own since, checked then against fontTools
+    // (fontgen's `bk_sans_matches_fonttools_reading`) and the font's flattened twin.
+    if std::env::var_os("BK_BLESS_BK_SANS_REF").is_some() {
+        let header = [
+            "The reader's reading of bk_sans.ttf, face 0: metrics (units per em, ascent, descent, line gap, glyphs),",
+            "FNV-1a 64 of each 256 glyphs' advances and outlines, of each plane's characters' glyphs, eight sample outlines.",
+            "Swash 0.2.10's reading until 0.35 piece 5, when bk_sans grew to Latin-1, Latin Extended-A and symbols with",
+            "composite glyphs: written again from the reader with BK_BLESS_BK_SANS_REF=1 (fontgen's tests compare the font",
+            "with fontTools' reading and with its flattened twin).",
+        ];
+        super::stored::write("bk_sans_ttf.txt", &header, &our_reading(crate::Font::builtin_bytes(), 0, true));
+    }
     matches_swash("bk_sans.ttf", crate::Font::builtin_bytes(), 0, true);
 }
 

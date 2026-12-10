@@ -17,5 +17,10 @@ cargo fuzz run editor_app fuzz/corpus/editor_app fuzz/seeds/editor_app -- -detec
   kerning pairs, accents, Cyrillic and Greek, CJK, emoji sequences and flags, Devanagari, Hebrew and Arabic,
   controls and invisible characters.
 
+- `fontgen_source` (0.35 5a): glyph text: bk_sans's whole source, excerpts leaning on accents and marks below,
+  flips and mixed glyphs, nested uses, and a short source with bad uses (a cycle, a mark without its anchor).
+- `font_face`, `font_raster` (0.35 5a): bk_sans.ttf with its composites (`font_raster`'s with a first byte picking
+  13, 20.25 and 48 px).
+
 They were made by a short script from `examples/image_editor.txt`, `docs/editor.md` and editor_lab's output, with
 random bytes from a fixed seed; any input is valid, so they never go stale, only less useful.

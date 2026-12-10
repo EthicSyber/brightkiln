@@ -1,23 +1,17 @@
-# piece 0.35 4c2b2: caret blink and width, window focus, placeholders, paragraph keys, estimated rows, field checks
-lib ui::
+# piece 0.35 5a: fontgen composites (use, anchor), bk_sans Latin-1, Latin Extended-A, marks and symbols, menu marks
+lib fontgen::
+lib font::
 lib text::
-doc add_text_area
+lib ui::
+lib imaging::doc::text
+doc fontgen
+test fontgen
+test ui_menus
 test ui
 test ui_text
-test ui_inspector
-test ui_anim
-test ui_theme_text
-test ffi_ui
+test golden
 test editor_guide
-test editor_app
+test ffi_ui
+pytest test_imaging_doc_text.py
 pytest test_ui.py
-pytest test_ui_insp_anim.py
 c ui_smoke.c -DBK_WINDOW
-c ui_dialogs_smoke.c
-bench text_bench editor_bench
-fnv editor_type_1mb_line|1fe8362234181e8f
-fnv editor_type_1mb_wrapped|0c2123b20f8a174b
-fnv editor_blink_1mb_wrapped|0c2123b20f8e9784
-fnv editor_resize_10mb|952a5bedda5e84d4
-fnv editor_type_10mb_wrapped|01b5c43df18d9cf5
-fnv editor_blink_10mb_wrapped|01b5c43df1a0fd5b
