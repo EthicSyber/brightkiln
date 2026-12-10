@@ -1908,5 +1908,11 @@ module others will reuse.
   script from Unicode's decompositions (base, then a lowercase or capital mark by the base's case or ascender, `ı`
   and `ȷ` for i and j, the comma below for Latvian letters, `.commaturn` for ģ, ’ after ď ľ Ľ ť). Base letters
   whose ink middle is off their bowl (a, g, C, G, J) and those taking an ogonek declare anchors.
+- Greek and Cyrillic (5b): a letter shaped as an existing one is a single `use` of it (Α of A, Г of Γ, к of ĸ, Ё of
+  Ë), so it draws exactly as its twin; `tests/fontgen.rs`'s `TWINS` lists them, and any other two characters that
+  draw alike fail. Mirrors (`use N 700 0 -1 1`) are flattened. Capitals with tonos are `.tonos.left` and the letter
+  moved right by a round `dx` (advance + `dx`); `.tonos` and `.dialytikatonos` are lowercase marks like U+0301.
+  Diagonal strokes are `fill`s with horizontal ends whose half-width is `42 · length / height`. The glyph text was
+  written by a small script (strokes per letter, `diag` for the fills); it is not kept.
 - Tests: `fontgen::tests` (composites by hand, the flattened twin read and drawn the same, fontTools' reading),
-  `tests/fontgen.rs` (coverage list, line limits, ASCII hash).
+  `tests/fontgen.rs` (coverage list, twins, whole code pages, line limits, size under 64 KB, ASCII hash).

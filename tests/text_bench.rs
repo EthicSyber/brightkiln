@@ -1,6 +1,6 @@
 //! Speed of `brightkiln::text` layout on a long mixed paragraph (Latin with accents, Greek, Cyrillic, CJK, emoji
-//! with skin tones and ZWJ sequences, about 256 KB, no line breaks) with bk_sans and DejaVu Sans (Greek and
-//! Cyrillic fall back to DejaVu Sans until bk_sans has them; CJK and emoji show `.notdef`):
+//! with skin tones and ZWJ sequences, about 256 KB, no line breaks) with bk_sans and DejaVu Sans (bk_sans draws the
+//! Latin, Greek and Cyrillic since 0.35 5b; CJK and emoji show `.notdef`):
 //! `cargo test --release --no-default-features --test text_bench -- --ignored --nocapture`.
 //! Each row gives the best of 5 runs (ms and MB/s) and an FNV-1a of what it computed (line ranges and glyph
 //! positions' bits), which must stay the same while the layout's rules do.

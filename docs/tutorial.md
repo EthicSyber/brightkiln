@@ -14,7 +14,7 @@ They are all run by the test suite (`python/tests/test_docs.py`), so they work a
 2. Run scripts from the repository root with the Python package on the path:
    `PYTHONPATH=python python3 myscript.py` (or put your script in `python/`).
 3. The text examples use the built-in font, `bk.Font.builtin()`: bk_sans, which covers ASCII, Latin-1,
-   Latin Extended-A and common punctuation and symbols. For other characters or another look, load any TrueType or OpenType file with
+   Latin Extended-A, Greek, Cyrillic and common punctuation and symbols. For other characters or another look, load any TrueType or OpenType file with
    `bk.Font("path/to/font.ttf")`.
 
 Pixels are numbered from the **top-left** corner: `x` grows to the right and `y` grows **downwards**.

@@ -209,7 +209,8 @@ impl Font {
     }
 
     /// brightkiln's built-in font, **bk_sans**: a monoline geometric sans covering ASCII, Latin-1, Latin
-    /// Extended-A and common punctuation, arrows and symbols (accented letters are composite glyphs), made in-house with [`fontgen`](crate::fontgen) from
+    /// Extended-A, monotonic Greek, Cyrillic and common punctuation, arrows and symbols (accented letters and shared
+    /// shapes are composite glyphs), made in-house with [`fontgen`](crate::fontgen) from
     /// `assets/fonts/bk_sans.glyphs` and licensed like brightkiln (MIT OR
     /// Apache-2.0). Each call loads a fresh copy with its own glyph cache.
     ///

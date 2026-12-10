@@ -141,8 +141,8 @@ fn builtin_matches_its_stored_reading() {
             "The reader's reading of bk_sans.ttf, face 0: metrics (units per em, ascent, descent, line gap, glyphs),",
             "FNV-1a 64 of each 256 glyphs' advances and outlines, of each plane's characters' glyphs, eight sample outlines.",
             "Swash 0.2.10's reading until 0.35 piece 5, when bk_sans grew to Latin-1, Latin Extended-A and symbols with",
-            "composite glyphs: written again from the reader with BK_BLESS_BK_SANS_REF=1 (fontgen's tests compare the font",
-            "with fontTools' reading and with its flattened twin).",
+            "composite glyphs (5a), then Greek, Cyrillic and code pages' symbols (5b): written again from the reader with",
+            "BK_BLESS_BK_SANS_REF=1 (fontgen's tests compare the font with fontTools' reading and its flattened twin).",
         ];
         super::stored::write("bk_sans_ttf.txt", &header, &our_reading(crate::Font::builtin_bytes(), 0, true));
     }

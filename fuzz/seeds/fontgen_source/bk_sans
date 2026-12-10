@@ -1781,3 +1781,988 @@ glyph ț 360
 use t
 use U+0326 bottom
 
+
+# ---- Greek (0.35 piece 5b): monotonic, U+0384 to U+03CE and U+037E. Letters shaped as Latin ones place them.
+
+# Tonos: lowercase over the letter by `top`, steeper than the acute; capitals have it to their left, the
+# letter moved right and the advance widened by as much. Dialytika is the diaeresis; ΐ ΰ have both.
+
+glyph .tonos 0
+anchor _top -290 520
+width 76
+line -312 615 -268 748
+
+glyph .tonos.left 0
+width 76
+line 60 545 110 715
+
+glyph .dialytikatonos 0
+anchor _top -290 520
+dot -410 668 42
+dot -170 668 42
+width 70
+line -300 615 -280 755
+
+glyph U+0384 360
+use .tonos 470 0
+
+glyph U+0385 360
+use .dialytikatonos 470 0
+
+glyph U+0387 240
+use ·
+
+glyph U+037E 240
+use ;
+
+glyph U+037A 300
+width 70
+line 140 -40 140 -150
+arc 200 -150 60 60 180 -90
+
+glyph Α 680
+use A
+
+glyph Β 610
+use B
+
+glyph Ε 580
+use E
+
+glyph Ζ 630
+use Z
+
+glyph Η 680
+use H
+
+glyph Ι 234
+use I
+
+glyph Κ 640
+use K
+
+glyph Μ 800
+use M
+
+glyph Ν 700
+use N
+
+glyph Ο 780
+use O
+
+glyph Ρ 590
+use P
+
+glyph Τ 620
+use T
+
+glyph Υ 680
+use Y
+
+glyph Χ 660
+use X
+
+glyph Γ 540
+line 117 0 117 700
+line 117 658 520 658
+
+glyph Λ 680
+fill 295.6 700 384.4 700 144.4 0 55.6 0
+fill 295.6 700 384.4 700 624.4 0 535.6 0
+
+glyph Δ 680
+fill 295.6 700 384.4 700 144.4 0 55.6 0
+fill 295.6 700 384.4 700 624.4 0 535.6 0
+line 56 42 624 42
+
+glyph Θ 780
+use O
+line 92 350 688 350
+
+glyph Ξ 600
+line 70 658 530 658
+line 130 360 470 360
+line 70 42 530 42
+
+glyph Π 680
+line 117 0 117 700
+line 563 0 563 700
+line 117 658 563 658
+
+glyph Σ 600
+line 60 658 540 658
+line 60 42 540 42
+fill 59.7 700 160.3 700 390.3 350 289.7 350
+fill 289.7 350 390.3 350 160.3 0 59.7 0
+
+glyph Φ 800
+line 400 0 400 700
+ring 400 350 270 200
+
+glyph Ψ 760
+line 380 0 380 700
+line 100 700 100 470
+arc 380 470 280 240 180 -180
+line 660 470 660 700
+
+glyph Ω 780
+arc 390 380 290 338 65 -310
+line 60 42 290 42
+line 490 42 720 42
+
+glyph Ά 740
+use .tonos.left
+use Α 60 0
+
+glyph Έ 720
+use .tonos.left
+use Ε 140 0
+
+glyph Ή 820
+use .tonos.left
+use Η 140 0
+
+glyph Ί 380
+use .tonos.left
+use Ι 140 0
+
+glyph Ό 860
+use .tonos.left
+use Ο 80 0
+
+glyph Ύ 840
+use .tonos.left
+use Υ 160 0
+
+glyph Ώ 860
+use .tonos.left
+use Ω 80 0
+
+glyph Ϊ 234
+use Ï
+
+glyph Ϋ 680
+use Ÿ
+
+glyph α 610
+anchor top 285 520
+ring 285 260 193 228
+line 478 520 478 150
+arc 568 150 90 150 180 -90
+
+glyph β 600
+line 117 -210 117 560
+arc 262 560 145 160 180 230
+arc 300 220 205 215 270 210
+
+glyph γ 560
+fill 9.2 520 100.8 520 325.8 0 234.2 0
+fill 459.2 520 550.8 520 325.8 0 234.2 0
+line 280 20 280 -210
+
+glyph δ 580
+ring 290 250 198 228
+arc 300 600 165 140 110 225
+
+glyph ε 540
+arc 285 380 165 108 330 -240
+arc 295 152 190 120 270 -240
+
+glyph ζ 500
+line 110 698 420 698
+fill 372.3 740 467.7 740 197.7 240 102.3 240
+arc 380 250 230 230 180 -90
+arc 370 -90 130 110 270 180
+
+glyph η 586
+line 117 0 117 520
+arc 293 288 176 200 180 180
+line 469 288 469 -210
+
+glyph θ 580
+ring 290 370 190 352
+line 100 370 480 370
+
+glyph ι 234
+use ı
+
+glyph κ 560
+use ĸ
+
+glyph λ 560
+fill 72.8 740 167.2 740 547.2 0 452.8 0
+fill 250.7 390 349.3 390 109.3 0 10.7 0
+
+glyph μ 586
+use µ
+
+glyph ν 550
+use v
+
+glyph ξ 500
+line 110 698 420 698
+arc 300 570 170 115 270 -180
+arc 300 230 200 225 270 -180
+arc 300 -90 120 100 270 180
+
+glyph ο 580
+use o
+
+glyph π 620
+line 50 478 570 478
+line 170 478 170 0
+line 450 478 450 0
+
+glyph ρ 580
+ring 310 260 193 228
+line 117 260 117 -210
+
+glyph ς 540
+arc 290 260 198 228 312 -222
+arc 290 -80 140 112 270 180
+
+glyph σ 600
+ring 270 260 193 228
+line 270 478 570 478
+
+glyph τ 480
+line 50 478 430 478
+line 240 478 240 0
+
+glyph υ 586
+line 117 520 117 232
+arc 293 232 176 200 180 -180
+line 469 520 469 232
+
+glyph φ 700
+ring 350 260 255 228
+line 350 -210 350 740
+
+glyph χ 560
+fill 0.4 520 99.6 520 559.6 -210 460.4 -210
+fill 460.4 520 559.6 520 99.6 -210 0.4 -210
+
+glyph ψ 680
+line 100 520 100 270
+arc 340 270 240 230 180 -180
+line 580 520 580 270
+line 340 740 340 -210
+
+glyph ω 740
+line 100 520 100 232
+arc 235 232 135 200 180 -180
+line 370 232 370 340
+arc 505 232 135 200 180 -180
+line 640 232 640 520
+
+glyph ά 610
+use α
+use .tonos top
+
+glyph έ 540
+use ε
+use .tonos top
+
+glyph ή 586
+use η
+use .tonos top
+
+glyph ί 234
+use ι
+use .tonos top
+
+glyph ό 580
+use ο
+use .tonos top
+
+glyph ύ 586
+use υ
+use .tonos top
+
+glyph ώ 740
+use ω
+use .tonos top
+
+glyph ϊ 234
+use ï
+
+glyph ϋ 586
+use υ
+use U+0308 top
+
+glyph ΐ 234
+use ı
+use .dialytikatonos top
+
+glyph ΰ 586
+use υ
+use .dialytikatonos top
+
+# ---- Cyrillic (0.35 piece 5b): U+0400 to U+045F, Ґ ґ, and the letters of living languages from U+0492 to U+04F9.
+
+# Letters shaped as Latin or Greek ones place them; mirrored ones (И Я Э э з) are stored flattened. No
+# localized forms (Bulgarian, Serbian): those need GSUB.
+
+glyph А 680
+use A
+
+glyph В 610
+use B
+
+glyph Г 540
+use Γ
+
+glyph Е 580
+use E
+
+glyph К 640
+use K
+
+glyph М 800
+use M
+
+glyph Н 680
+use H
+
+glyph О 780
+use O
+
+glyph П 680
+use Π
+
+glyph Р 590
+use P
+
+glyph С 710
+use C
+
+glyph Т 620
+use T
+
+glyph Ф 800
+use Φ
+
+glyph Х 660
+use X
+
+glyph Ѕ 600
+use S
+
+glyph І 234
+use I
+
+glyph Ј 530
+use J
+
+glyph Ё 580
+use Ë
+
+glyph Ѐ 580
+use È
+
+glyph Ї 234
+use Ï
+
+glyph а 575
+use a
+
+glyph е 570
+use e
+
+glyph о 580
+use o
+
+glyph р 580
+use p
+
+glyph с 540
+use c
+
+glyph у 560
+use y
+
+glyph х 560
+use x
+
+glyph ѕ 500
+use s
+
+glyph і 234
+use i
+
+glyph ј 300
+use j
+
+glyph ё 570
+use ë
+
+glyph ѐ 570
+use è
+
+glyph ї 234
+use ï
+
+glyph к 560
+use ĸ
+
+glyph ф 700
+use φ
+
+glyph ћ 586
+use ħ
+
+glyph Ь 590
+line 117 0 117 700
+line 117 400 300 400
+line 117 42 300 42
+arc 300 221 180 179 270 180
+
+glyph Б 600
+line 117 0 117 700
+line 117 658 520 658
+line 117 400 300 400
+line 117 42 300 42
+arc 300 221 180 179 270 180
+
+glyph Ъ 680
+use Ь 83 0
+line 40 658 200 658
+
+glyph Ы 820
+use Ь
+use I 586 0
+
+glyph Д 740
+fill 325.7 700 414.3 700 194.3 42 105.7 42
+fill 325.7 700 414.3 700 634.3 42 545.7 42
+line 102 -170 102 42 638 42 638 -170
+
+glyph Ж 900
+line 450 0 450 700
+fill 761.4 700 878.6 700 538.6 350 421.4 350
+fill 419.7 350 540.3 350 900.3 0 779.7 0
+fill 21.4 700 138.6 700 478.6 350 361.4 350
+fill 359.7 350 480.3 350 120.3 0 -0.3 0
+
+glyph З 580
+arc 290 525 175 145 200 250
+arc 290 200 195 170 270 250
+line 220 380 290 380
+
+glyph И 700
+use N 700 0 -1 1
+
+glyph Й 700
+use И
+use .breve.cap top
+
+glyph Л 680
+line 580 0 580 700
+line 220 658 580 658
+fill 206.9 700 293.1 700 133.1 0 46.9 0
+
+glyph У 660
+fill 551 700 649 700 229 0 131 0
+fill 32 700 128 700 378 250 282 250
+
+glyph Ц 720
+line 117 0 117 700
+line 560 0 560 700
+line 117 42 620 42
+line 620 84 620 -170
+
+glyph Ч 640
+line 117 700 117 440
+arc 307 440 190 160 180 -90
+line 307 280 520 280
+line 520 0 520 700
+
+glyph Ш 860
+line 117 0 117 700
+line 430 0 430 700
+line 743 0 743 700
+line 117 42 743 42
+
+glyph Щ 900
+line 117 0 117 700
+line 430 0 430 700
+line 743 0 743 700
+line 117 42 803 42
+line 803 84 803 -170
+
+glyph Є 710
+use C
+line 92 350 400 350
+
+glyph Э 710
+use Є 710 0 -1 1
+
+glyph Ю 970
+line 117 0 117 700
+line 117 350 330 350
+ring 600 350 270 320
+
+glyph Я 610
+use R 610 0 -1 1
+
+glyph Ђ 700
+line 30 658 450 658
+line 220 0 220 700
+arc 400 300 180 160 180 180
+line 580 300 580 60
+arc 480 60 100 120 0 120
+
+glyph Ћ 700
+line 30 658 450 658
+line 220 0 220 700
+arc 400 300 180 160 180 180
+line 580 300 580 0
+
+glyph Ѓ 540
+use Γ
+use .acute.cap top
+
+glyph Ќ 640
+use K
+use .acute.cap top
+
+glyph Ѝ 700
+use И
+use .grave.cap top
+
+glyph Ў 660
+use У
+use .breve.cap top
+
+glyph Џ 680
+line 117 0 117 700
+line 563 0 563 700
+line 117 42 563 42
+line 340 42 340 -170
+
+glyph Љ 1050
+use Л
+use Ь 463 0
+
+glyph Њ 1040
+line 117 0 117 700
+line 117 400 563 400
+use Ь 446 0
+
+glyph Ґ 540
+line 117 0 117 700
+line 117 658 478 658
+line 478 616 478 860
+
+glyph ь 530
+line 117 0 117 520
+line 117 300 280 300
+line 117 42 280 42
+arc 280 171 160 129 270 180
+
+glyph ъ 590
+use ь 63 0
+line 40 478 222 478
+
+glyph ы 740
+use ь
+use ı 506 0
+
+glyph б 580
+ring 290 250 198 228
+arc 360 300 268 440 180 105
+
+glyph в 520
+line 117 0 117 520
+line 117 478 280 478
+line 117 270 300 270
+line 117 42 300 42
+arc 280 374 104 104 270 180
+arc 300 156 114 114 270 180
+
+glyph г 440
+line 117 0 117 520
+line 117 478 400 478
+
+glyph д 600
+fill 256 520 344 520 194 42 106 42
+fill 256 520 344 520 494 42 406 42
+line 102 -170 102 42 498 42 498 -170
+
+glyph ж 760
+line 380 0 380 520
+fill 628.3 520 751.7 520 471.7 260 348.3 260
+fill 345.9 260 474.1 260 774.1 0 645.9 0
+fill 8.3 520 131.7 520 411.7 260 288.3 260
+fill 285.9 260 414.1 260 114.1 0 -14.1 0
+
+glyph з 540
+use ε 540 0 -1 1
+
+glyph и 586
+fill 411 520 511 520 175 0 75 0
+line 117 0 117 520
+line 469 0 469 520
+
+glyph й 586
+use и
+use U+0306 top
+
+glyph л 560
+line 480 0 480 520
+line 190 478 480 478
+fill 166.9 520 253.1 520 133.1 0 46.9 0
+
+glyph м 700
+line 117 0 117 520
+line 583 0 583 520
+fill 75.1 520 166.9 520 395.9 0 304.1 0
+fill 533.1 520 624.9 520 395.9 0 304.1 0
+
+glyph н 586
+line 117 0 117 520
+line 469 0 469 520
+line 117 260 469 260
+
+glyph п 586
+line 117 0 117 520
+line 469 0 469 520
+line 117 478 469 478
+
+glyph т 520
+line 50 478 470 478
+line 260 0 260 478
+
+glyph ц 610
+line 117 0 117 520
+line 469 0 469 520
+line 117 42 508 42
+line 508 84 508 -170
+
+glyph ч 586
+line 117 520 117 330
+arc 297 330 180 140 180 -90
+line 297 190 469 190
+line 469 0 469 520
+
+glyph ш 780
+line 117 0 117 520
+line 390 0 390 520
+line 663 0 663 520
+line 117 42 663 42
+
+glyph щ 800
+line 117 0 117 520
+line 390 0 390 520
+line 663 0 663 520
+line 117 42 702 42
+line 702 84 702 -170
+
+glyph є 540
+use c
+line 92 260 400 260
+
+glyph э 540
+use є 540 0 -1 1
+
+glyph ю 790
+line 117 0 117 520
+line 117 260 300 260
+ring 500 260 200 228
+
+glyph я 560
+line 443 0 443 520
+line 443 478 270 478
+line 443 250 270 250
+arc 270 364 140 114 270 -180
+fill 235.1 250 344.9 250 134.9 0 25.1 0
+
+glyph ђ 586
+line 117 0 117 740
+line 30 620 300 620
+arc 293 288 176 200 180 180
+line 469 288 469 -60
+arc 380 -60 89 120 0 120
+
+glyph ѓ 440
+use г
+use U+0301 top
+
+glyph ќ 560
+use ĸ
+use U+0301 top
+
+glyph ѝ 586
+use и
+use U+0300 top
+
+glyph ў 560
+use y
+use U+0306 top
+
+glyph џ 586
+line 117 0 117 520
+line 469 0 469 520
+line 117 42 469 42
+line 293 42 293 -170
+
+glyph љ 890
+use л
+use ь 363 0
+
+glyph њ 880
+line 117 0 117 520
+line 117 300 469 300
+use ь 352 0
+
+glyph ґ 450
+line 117 0 117 520
+line 117 478 400 478
+line 400 436 400 660
+
+glyph Ғ 560
+use Γ
+line 40 360 300 360
+
+glyph ғ 460
+use г
+line 30 260 260 260
+
+glyph Җ 920
+use Ж
+line 860 42 900 42
+line 878 84 878 -170
+
+glyph җ 780
+use ж
+line 700 42 740 42
+line 718 84 718 -170
+
+glyph Ҙ 580
+use З
+use U+0327 bottom
+
+glyph ҙ 540
+use з
+use U+0327 bottom
+
+glyph Қ 680
+use K
+line 600 42 650 42
+line 628 84 628 -170
+
+glyph қ 580
+use ĸ
+line 500 42 550 42
+line 528 84 528 -170
+
+glyph Ҡ 720
+use K 83 0
+line 40 658 200 658
+
+glyph ҡ 620
+use ĸ 63 0
+line 40 478 180 478
+
+glyph Ң 700
+use H
+line 563 42 623 42
+line 623 84 623 -170
+
+glyph ң 610
+use н
+line 469 42 508 42
+line 508 84 508 -170
+
+glyph Ҫ 710
+use Ç
+
+glyph ҫ 540
+use ç
+
+glyph Ү 680
+use Y
+
+glyph ү 560
+use γ
+
+glyph Ұ 680
+use Y
+line 180 250 500 250
+
+glyph ұ 560
+use γ
+line 140 -50 420 -50
+
+glyph Ҳ 700
+use X
+line 600 42 640 42
+line 618 84 618 -170
+
+glyph ҳ 600
+use x
+line 500 42 540 42
+line 518 84 518 -170
+
+glyph Ҷ 640
+use Ч
+line 520 42 580 42
+line 580 84 580 -170
+
+glyph ҷ 586
+use ч
+line 469 42 508 42
+line 508 84 508 -170
+
+glyph Һ 640
+line 117 0 117 700
+arc 320 300 203 220 180 180
+line 523 300 523 0
+
+glyph һ 586
+use h
+
+glyph Ӏ 234
+use I
+
+glyph ӏ 234
+use I
+
+glyph Ә 780
+arc 390 350 298 320 180 -312
+line 50 350 688 350
+
+glyph ә 570
+use e 570 520 -1 -1
+
+glyph Ө 780
+use Θ
+
+glyph ө 580
+use o
+line 92 260 488 260
+
+glyph Ӑ 680
+use Ă
+
+glyph ӑ 575
+use ă
+
+glyph Ӓ 680
+use Ä
+
+glyph ӓ 575
+use ä
+
+glyph Ӗ 580
+use Ĕ
+
+glyph ӗ 570
+use ĕ
+
+glyph Ӧ 780
+use Ö
+
+glyph ӧ 580
+use ö
+
+glyph ӱ 560
+use ÿ
+
+glyph Ӱ 660
+use У
+use .dieresis.cap top
+
+glyph Ӹ 820
+use Ы
+use .dieresis.cap 410 0
+
+glyph ӹ 740
+use ы
+use U+0308 660 0
+
+glyph Ӣ 700
+use И
+use .macron.cap top
+
+glyph ӣ 586
+use и
+use U+0304 top
+
+glyph Ӯ 660
+use У
+use .macron.cap top
+
+glyph ӯ 560
+use y
+use U+0304 top
+
+glyph Ӳ 660
+use У
+use .hungarumlaut.cap top
+
+glyph ӳ 560
+use y
+use U+030B top
+
+glyph № 1000
+use N
+width 70
+ring 840 480 85 105
+line 760 230 920 230
+
+# ---- Code pages (0.35 piece 5b): what Windows-1250 to 1254 and 1257, Mac Roman, Mac Cyrillic, Mac Greek and
+
+# ISO 8859-5 and 8859-7 need beyond the above.
+
+glyph ƒ 380
+line 180 -90 180 593
+arc 285 593 105 105 180 125
+arc 75 -90 105 105 0 125
+line 80 478 330 478
+
+glyph U+2015 1000
+use U+2014
+
+glyph U+2202 580
+ring 280 230 198 210
+arc 260 260 218 470 0 -125
+
+glyph U+2206 680
+use Δ
+
+glyph U+220F 680
+use Π
+
+glyph U+2211 600
+use Σ
+
+glyph U+222B 400
+line 200 650 200 0
+arc 290 650 90 90 180 150
+arc 110 0 90 90 0 150
+
+glyph U+2126 780
+use Ω
+
+glyph U+25CA 560
+width 70
+loop 280 720 480 350 280 -20 80 350
+
+glyph U+FB01 564
+use f
+use i 330 0
+
+glyph U+FB02 564
+use f
+use l 330 0
+
+glyph U+02BC 240
+use U+2019
+
+glyph U+20AF 880
+fill 187.2 700 272.8 700 142.8 42 57.2 42
+fill 187.2 700 272.8 700 402.8 42 317.2 42
+line 56 42 404 42
+ring 650 260 170 228
+line 480 260 480 -210

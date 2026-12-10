@@ -4,13 +4,13 @@
 # with BK_BLESS_FONT_TEXT=1 in a release build (0.35, piece 4c1); the originals' records are those
 # swash's reading gave in piece 2a's text_parity.txt. Font 0 (bk_sans) written again in piece 5, when
 # bk_sans grew.
-font 0 original 1 deaf1f5cc2c6223b
-font 0 rounds 0-24 17f7f7f d479c45266aa2a95
-font 0 rounds 25-49 1bfbebf 5d5794d327caddf1
-font 0 rounds 50-74 0ffffdf 3de983008d4991cd
-font 0 rounds 75-99 1e7efbf b5c577271c0610f9
-font 0 rounds 100-124 1f777b7 36896f11f0dce456
-font 0 rounds 125-149 1fbfbfb e7d04fdbbe7f0d69
+font 0 original 1 592d7833d815f980
+font 0 rounds 0-24 17f7f7f bdc6019af748a49a
+font 0 rounds 25-49 1bfbebf 9bd34832db1a7e82
+font 0 rounds 50-74 0dfdfdf 4c74377432ccaa6e
+font 0 rounds 75-99 1e7efef efd67eddc58c0195
+font 0 rounds 100-124 1f777b7 d243cc690318e9d8
+font 0 rounds 125-149 1fbfffb 6429389a8fa13093
 font 1 original 1 2b62ebdb92950498
 font 1 rounds 0-24 1ff7f7b 06ea281cbccf1f0d
 font 2 original 1 34b63f236cd62e6c

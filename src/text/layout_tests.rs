@@ -216,14 +216,14 @@ fn line_boxes_follow_the_inline_model() {
     let mut small = rich("ab");
     small.push_span(0..2, Style::new().line_height(LineHeight::Length(Length::Px(4.0)))).expect("span");
     assert_eq!(set.layout(&small, &LayoutOptions::new()).lines()[0].height, 11.5);
-    // `normal` counts the fallback face (DejaVu Sans for Greek); a number only the primary face.
+    // `normal` counts the fallback face (DejaVu Sans for Hebrew); a number only the primary face.
     let dejavu = set.face(set.match_face("DejaVu Sans", &Computed::default()).expect("dejavu").0).expect("face");
     let m = dejavu.line_metrics();
     assert_eq!((m.ascent, m.descent, m.line_gap), (1901, 483, 0));
-    let greek = set.layout(&rich("aα"), &LayoutOptions::new());
-    assert_close!(greek.first_baseline(), 19010.0 / 2048.0);
-    assert_close!(greek.lines()[0].height, 19010.0 / 2048.0 + 2.5);
-    let fixed = RichText::new("aα", Style::new().size_px(10.0).line_height(LineHeight::Number(1.15)));
+    let hebrew = set.layout(&rich("aק"), &LayoutOptions::new());
+    assert_close!(hebrew.first_baseline(), 19010.0 / 2048.0);
+    assert_close!(hebrew.lines()[0].height, 19010.0 / 2048.0 + 2.5);
+    let fixed = RichText::new("aק", Style::new().size_px(10.0).line_height(LineHeight::Number(1.15)));
     let f = set.layout(&fixed, &LayoutOptions::new());
     assert_close!(f.first_baseline(), 9.0);
     assert_close!(f.lines()[0].height, 11.5);

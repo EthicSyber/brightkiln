@@ -73,7 +73,7 @@ fn blit_alpha_sprite() {
 }
 
 /// Rich text laid out and drawn (piece 0.35 4b2): wrapping and justification with spans of other weights, styles,
-/// colours, sizes and fonts (synthesized bold and oblique on bk_sans, Greek and Cyrillic from DejaVu Sans), the
+/// colours, sizes and fonts (synthesized bold and oblique on bk_sans, Greek and Cyrillic in bk_sans since 5b), the
 /// four alignments, the five decoration styles on each line kind, tabs, letter spacing and a mandatory break.
 fn rich_text_scene() -> Surface {
     use brightkiln::text::{

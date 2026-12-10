@@ -238,6 +238,24 @@
   `font_raster` get bk_sans seeds. Its first run on the Mac found that a glyph whose points spanned more than 16 bits
   (a flattened composite from 25350 to -13060) wrapped its point steps in `glyf` and drew wrong: `build_ttf` now
   refuses points outside −16383 to 16383, own or placed (a latent fault from 0.10's fontgen for shapes near ±16384).
+- Piece 5b, bk_sans for Greek and Cyrillic: bk_sans grows from 419 glyphs to 656 (42 KB) in the same monoline style.
+  Monotonic Greek (U+0384 to U+03CE, ; and ͺ): Α Β Ε Ζ Η Ι Κ Μ Ν Ο Ρ Τ Υ Χ, ο ι κ μ ν place the Latin o ı ĸ µ v,
+  the other letters are drawn (ς included); a steeper tonos over lowercase letters, and to the left of capitals, whose
+  advance widens by the letter's shift; dialytika is the diaeresis, ΐ ΰ have both; · and ; for the ano teleia and the
+  question mark. Cyrillic U+0400 to U+045F, Ґ ґ and №, and the letters of living languages from U+0492 to U+04F9
+  (Kazakh, Kyrgyz, Tatar, Bashkir, Tajik, Uzbek, Chuvash, Mongolian; Ӏ ӏ): letters shaped as Latin or Greek ones
+  place them (А В Е К М Н О Р С Т Х, а е о р с у х, Ѕ І Ј, Г П Ф from Γ Π Φ, к from ĸ, ћ from ħ, Ё Ї Ѐ from the
+  accented Latin), И Я Э э з are mirrored (stored flattened), Ы Љ ы љ place Ь and ь, Й Ў Ѓ Ќ Ѝ Ӣ Ӯ Ӳ Ӱ Ӹ and their
+  lowercase take the marks, Д Ц Щ Џ Җ Қ Ң Ҳ Ҷ and their lowercase have tails to −170, the rest is drawn; no
+  localized forms (no GSUB). Code pages: ƒ ― ∂ ∆ ∏ ∑ ∫ Ω ◊ ﬁ ﬂ ʼ ₯ (most placing Σ Π Δ Ω or a dash), so
+  Windows-1250 to 1254 and 1257, Mac Roman, Mac Cyrillic, Mac Greek and ISO 8859-5 and 8859-7 are covered whole;
+  `OS/2` now lists the Greek and Cyrillic blocks and code pages. ASCII keeps its glyph ids and outlines; glyphs from
+  U+2002 on and the unencoded marks get new ids. Tests: the coverage list grows, every character drawn either as
+  its listed twin (А as A, Ё as Ë, ∑ as Σ...) or unlike every other, the code pages covered whole, the font under
+  64 KB; `rich_tests`' and `layout_tests`' fallback cases move from Ж and α to Hebrew ק. bk_sans's stored readings
+  (`bk_sans.fonttools.txt`, `bk_sans_ttf.txt`, its `synth.txt` lines, font 0 of `text_fonts.txt`) are written again;
+  the `rich_text` golden's Greek and Cyrillic now draw in bk_sans (blessed after a look). The built-in font's
+  descriptions (Rust, C header, Python, guides) list Greek and Cyrillic. Piece 5 is complete.
 
 ## 0.34.0 (2026-12-04)
 

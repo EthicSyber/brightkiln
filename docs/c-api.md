@@ -79,7 +79,7 @@ int main(void) {
 
 `BkFont` draws UTF-8 text on a surface (`bk_font_draw`; on a GPU canvas `bk_gpu_font_draw`) and measures it
 (`bk_font_measure`, which gives one line's height for empty text). `bk_font_builtin` makes brightkiln's own font,
-bk_sans (ASCII, Latin-1, Latin Extended-A, and common punctuation, arrows and symbols); `bk_font_load` reads any TrueType or OpenType
+bk_sans (ASCII, Latin-1, Latin Extended-A, Greek, Cyrillic, and common punctuation, arrows and symbols); `bk_font_load` reads any TrueType or OpenType
 file from memory. Both are released with `bk_font_free`. `bk_font_builtin_data` gives the built-in font's file
 itself: the bytes belong to the library and stay valid while it is loaded, so never free them.
 

@@ -63,23 +63,46 @@ fn bk_sans_covers_printable_ascii() {
     assert!(widths.iter().all(|&w| w == widths[0]), "{widths:?}");
 }
 
-/// The characters bk_sans covers (0.35 piece 5): ASCII, Latin-1, Latin Extended-A and the marks, punctuation and
-/// symbols listed in dev/plan.md.
+/// The characters bk_sans covers (0.35 piece 5): ASCII, Latin-1, Latin Extended-A, monotonic Greek, Cyrillic (U+0400
+/// to U+045F, Ґ ґ and the letters of living languages), and the marks, punctuation and symbols listed in dev/plan.md.
 const COVERAGE: &[(u32, u32)] = &[
     (0x20, 0x7E),
     (0xA0, 0x17F),
+    (0x192, 0x192),
     (0x218, 0x21B),
     (0x237, 0x237),
+    (0x2BC, 0x2BC),
     (0x2C6, 0x2C7),
     (0x2D8, 0x2DD),
     (0x300, 0x304),
     (0x306, 0x308),
     (0x30A, 0x30C),
     (0x326, 0x328),
+    (0x37A, 0x37A),
+    (0x37E, 0x37E),
+    (0x384, 0x38A),
+    (0x38C, 0x38C),
+    (0x38E, 0x3A1),
+    (0x3A3, 0x3CE),
+    (0x400, 0x45F),
+    (0x490, 0x493),
+    (0x496, 0x49B),
+    (0x4A0, 0x4A3),
+    (0x4AA, 0x4AB),
+    (0x4AE, 0x4B3),
+    (0x4B6, 0x4B7),
+    (0x4BA, 0x4BB),
+    (0x4C0, 0x4C0),
+    (0x4CF, 0x4D3),
+    (0x4D6, 0x4D9),
+    (0x4E2, 0x4E3),
+    (0x4E6, 0x4E9),
+    (0x4EE, 0x4F3),
+    (0x4F8, 0x4F9),
     (0x2002, 0x2003),
     (0x2007, 0x200A),
     (0x2010, 0x2011),
-    (0x2013, 0x2014),
+    (0x2013, 0x2015),
     (0x2018, 0x201A),
     (0x201C, 0x201E),
     (0x2020, 0x2022),
@@ -90,14 +113,22 @@ const COVERAGE: &[(u32, u32)] = &[
     (0x2044, 0x2044),
     (0x2074, 0x2074),
     (0x20AC, 0x20AC),
+    (0x20AF, 0x20AF),
     (0x20B4, 0x20B4),
     (0x20B9, 0x20B9),
     (0x20BD, 0x20BD),
+    (0x2116, 0x2116),
     (0x2122, 0x2122),
+    (0x2126, 0x2126),
     (0x2190, 0x2195),
+    (0x2202, 0x2202),
+    (0x2206, 0x2206),
+    (0x220F, 0x220F),
+    (0x2211, 0x2211),
     (0x2212, 0x2212),
     (0x221A, 0x221A),
     (0x221E, 0x221E),
+    (0x222B, 0x222B),
     (0x2248, 0x2248),
     (0x2260, 0x2260),
     (0x2264, 0x2265),
@@ -106,11 +137,13 @@ const COVERAGE: &[(u32, u32)] = &[
     (0x25B6, 0x25B6),
     (0x25BC, 0x25BC),
     (0x25C0, 0x25C0),
+    (0x25CA, 0x25CA),
     (0x25CB, 0x25CB),
     (0x25CF, 0x25CF),
     (0x25E6, 0x25E6),
     (0x2713, 0x2715),
     (0x2717, 0x2717),
+    (0xFB01, 0xFB02),
     (0xFFFD, 0xFFFD),
 ];
 
@@ -188,6 +221,91 @@ fn bk_sans_stays_within_its_line() {
     }
     let m = face.line_metrics();
     assert_eq!((m.ascent, m.descent, m.line_gap), (900, 250, 0));
+}
+
+/// Characters drawn exactly as another one, in pairs of strings read side by side (each character with the one whose
+/// shape it reuses): Greek and Cyrillic letters shaped as Latin or Greek ones, and symbols sharing a letter's or a
+/// dash's shape.
+const TWINS: &[(&str, &str)] = &[
+    // Greek.
+    ("ΑΒΕΖΗΙΚΜΝΟΡΤΥΧΪΫικμνοϊ\u{387}\u{37E}", "ABEZHIKMNOPTYXÏŸıĸµvoï·;"),
+    // Cyrillic.
+    ("АВГЕКМНОПРСТФХЅІЈЁЀЇ", "ABΓEKMHOΠPCTΦXSIJËÈÏ"),
+    ("аеорсухѕіјёѐїкфћ", "aeopcyxsijëèïĸφħ"),
+    ("ҪҫҮүһӀӏӨӐӑӒӓӖӗӦӧӱ", "ÇçYγhIIΘĂăÄäĔĕÖöÿ"),
+    // Symbols.
+    ("\u{2015}\u{2206}\u{220F}\u{2211}\u{2126}\u{2BC}", "\u{2014}ΔΠΣΩ\u{2019}"),
+    // From 0.35 5a: the hyphens and the soft hyphen, Đ.
+    ("\u{2010}\u{2011}\u{AD}Đ", "---Ð"),
+];
+
+fn twins() -> Vec<(char, char)> {
+    let mut out = Vec::new();
+    for (a, b) in TWINS {
+        assert_eq!(a.chars().count(), b.chars().count(), "{a}");
+        out.extend(a.chars().zip(b.chars()));
+    }
+    out
+}
+
+#[test]
+fn bk_sans_letters_look_alike_only_as_planned() {
+    // Every planned character with ink draws either exactly as its twin or unlike every other one, so a Greek or
+    // Cyrillic letter that reuses a Latin shape is that shape, and no letter copied another by mistake.
+    let mut font = Font::builtin();
+    let white = Color { r: 255, g: 255, b: 255, a: 255 };
+    let twins = twins();
+    let root = |c: char| twins.iter().find(|t| t.0 == c).map_or(c, |t| t.1);
+    let mut seen: std::collections::HashMap<Vec<u8>, char> = std::collections::HashMap::new();
+    let planned = planned();
+    for &(c, twin) in &twins {
+        assert!(planned.contains(&c) && planned.contains(&twin), "{c:?} {twin:?}");
+        assert_eq!(root(twin), twin, "{twin:?} is itself a twin");
+    }
+    for ch in planned.into_iter().filter(|c| !BLANK.contains(&(*c as u32))) {
+        let mut s = Surface::new(100, 70);
+        font.draw(&mut s, &ch.to_string(), 40, 10, 40.0, white);
+        let ink = s.as_bytes().to_vec();
+        if let Some(&other) = seen.get(&ink) {
+            assert_eq!(root(ch), root(other), "U+{:04X} draws as U+{:04X}", ch as u32, other as u32);
+        } else {
+            seen.insert(ink, ch);
+        }
+    }
+    for &(c, twin) in &twins {
+        assert_eq!(font.measure(&c.to_string(), 40.0), font.measure(&twin.to_string(), 40.0), "{c:?}");
+    }
+}
+
+/// The printable characters (from U+00A0) of 8-bit code pages bk_sans covers whole; Mac Roman's Apple logo (private
+/// use) left out.
+const CODE_PAGES: &[(&str, &str)] = &[
+    ("Windows-1250", "€‚„…†‡‰Š‹ŚŤŽŹ‘’“”•–—™š›śťžź\u{A0}ˇ˘Ł¤Ą¦§¨©Ş«¬\u{AD}®Ż°±˛ł´µ¶·¸ąş»Ľ˝ľżŔÁÂĂÄĹĆÇČÉĘËĚÍÎĎĐŃŇÓÔŐÖ×ŘŮÚŰÜÝŢßŕáâăäĺćçčéęëěíîďđńňóôőö÷řůúűüýţ˙"),
+    ("Windows-1251", "ЂЃ‚ѓ„…†‡€‰Љ‹ЊЌЋЏђ‘’“”•–—™љ›њќћџ\u{A0}ЎўЈ¤Ґ¦§Ё©Є«¬\u{AD}®Ї°±Ііґµ¶·ё№є»јЅѕїАБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдежзийклмнопрстуфхцчшщъыьэюя"),
+    ("Windows-1252", "€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ\u{A0}¡¢£¤¥¦§¨©ª«¬\u{AD}®¯°±²³´µ¶·¸¹º»¼½¾¿ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖ×ØÙÚÛÜÝÞßàáâãäåæçèéêëìíîïðñòóôõö÷øùúûüýþÿ"),
+    ("Windows-1253", "€‚ƒ„…†‡‰‹‘’“”•–—™›\u{A0}΅Ά£¤¥¦§¨©«¬\u{AD}®―°±²³΄µ¶·ΈΉΊ»Ό½ΎΏΐΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩΪΫάέήίΰαβγδεζηθικλμνξοπρςστυφχψωϊϋόύώ"),
+    ("Windows-1254", "€‚ƒ„…†‡ˆ‰Š‹Œ‘’“”•–—˜™š›œŸ\u{A0}¡¢£¤¥¦§¨©ª«¬\u{AD}®¯°±²³´µ¶·¸¹º»¼½¾¿ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏĞÑÒÓÔÕÖ×ØÙÚÛÜİŞßàáâãäåæçèéêëìíîïğñòóôõö÷øùúûüışÿ"),
+    ("Windows-1257", "€‚„…†‡‰‹¨ˇ¸‘’“”•–—™›¯˛\u{A0}¢£¤¦§Ø©Ŗ«¬\u{AD}®Æ°±²³´µ¶·ø¹ŗ»¼½¾æĄĮĀĆÄÅĘĒČÉŹĖĢĶĪĻŠŃŅÓŌÕÖ×ŲŁŚŪÜŻŽßąįāćäåęēčéźėģķīļšńņóōõö÷ųłśūüżž˙"),
+    ("Mac Roman", "ÄÅÇÉÑÖÜáàâäãåçéèêëíìîïñóòôöõúùûü†°¢£§•¶ß®©™´¨≠ÆØ∞±≤≥¥µ∂∑∏π∫ªºΩæø¿¡¬√ƒ≈∆«»…\u{A0}ÀÃÕŒœ–—“”‘’÷◊ÿŸ⁄€‹›ﬁﬂ‡·‚„‰ÂÊÁËÈÍÎÏÌÓÔÒÚÛÙıˆ˜¯˘˙˚¸˝˛ˇ"),
+    ("Mac Cyrillic", "АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ†°Ґ£§•¶І®©™Ђђ≠Ѓѓ∞±≤≥іµґЈЄєЇїЉљЊњјЅ¬√ƒ≈∆«»…\u{A0}ЋћЌќѕ–—“”‘’÷„ЎўЏџ№Ёёяабвгдежзийклмнопрстуфхцчшщъыьэю€"),
+    ("Mac Greek", "Ä¹²É³ÖÜ΅àâä΄¨çéèêë£™îï•½‰ôö¦€ùûü†ΓΔΘΛΞΠß®©ΣΪ§≠°·Α±≤≥¥ΒΕΖΗΙΚΜΦΫΨΩάΝ¬ΟΡ≈Τ«»…\u{A0}ΥΧΆΈœ–―“”‘’÷ΉΊΌΎέήίόΏύαβψδεφγηιξκλμνοπώρστθωςχυζϊϋΐΰ\u{AD}"),
+    ("ISO 8859-5", "\u{A0}ЁЂЃЄЅІЇЈЉЊЋЌ\u{AD}ЎЏАБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдежзийклмнопрстуфхцчшщъыьэюя№ёђѓєѕіїјљњћќ§ўџ"),
+    ("ISO 8859-7", "\u{A0}‘’£€₯¦§¨©ͺ«¬\u{AD}―°±²³΄΅Ά·ΈΉΊ»Ό½ΎΏΐΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩΪΫάέήίΰαβγδεζηθικλμνξοπρςστυφχψωϊϋόύώ"),
+];
+
+#[test]
+fn bk_sans_covers_whole_code_pages() {
+    let face = brightkiln::font::Face::new(Font::builtin_bytes().to_vec(), 0).unwrap();
+    for (page, chars) in CODE_PAGES {
+        let missing: String = chars.chars().filter(|&c| face.glyph(c).is_none()).collect();
+        assert!(missing.is_empty(), "{page}: {missing:?}");
+    }
+}
+
+#[test]
+fn bk_sans_fits_its_budget() {
+    // The built-in font stays under 64 KB (it is in every build of the library).
+    assert!(Font::builtin_bytes().len() < 64 * 1024, "{} bytes", Font::builtin_bytes().len());
 }
 
 fn shape() -> impl Strategy<Value = String> {

@@ -321,11 +321,11 @@ fn families_generics_and_fallback() {
         shaped.runs.iter().flat_map(|r| r.glyphs.iter().map(move |g| (g.ch, r.face_id, g.glyph.0))).collect()
     };
     let bk = FaceId(0);
-    // bk_sans has no Ж: without a fallback it is bk_sans's .notdef.
-    assert_eq!(faces(&set, "bk_sans", "aЖ"), [('a', bk, 66), ('Ж', bk, 0)]);
+    // bk_sans has no Hebrew (ק): without a fallback it is bk_sans's .notdef.
+    assert_eq!(faces(&set, "bk_sans", "aק"), [('a', bk, 66), ('ק', bk, 0)]);
     // Named families in order; unknown names skipped; case-insensitive.
     assert_eq!(faces(&set, "Nope, dejavu sans, bk_sans", "a")[0].1, dv);
-    assert_eq!(faces(&set, "bk_sans, DejaVu Sans", "aЖ").iter().map(|g| g.1).collect::<Vec<_>>(), [bk, dv]);
+    assert_eq!(faces(&set, "bk_sans, DejaVu Sans", "aק").iter().map(|g| g.1).collect::<Vec<_>>(), [bk, dv]);
     // A combining mark bk_sans lacks (dot below) takes its whole cluster to DejaVu; one it has stays.
     let e = faces(&set, "bk_sans, DejaVu Sans", "e\u{323}");
     assert_eq!(e.iter().map(|g| (g.0, g.1)).collect::<Vec<_>>(), [('e', dv), ('\u{323}', dv)]);
@@ -342,7 +342,7 @@ fn families_generics_and_fallback() {
     assert_eq!(faces(&set, "sans-serif", "a")[0].1, bk, "sans-serif stays bk_sans");
     // The fallback list comes before bk_sans.
     assert!(set.push_fallback("DejaVu Sans"));
-    assert_eq!(faces(&set, "bk_sans", "aЖ").iter().map(|g| g.1).collect::<Vec<_>>(), [bk, dv]);
+    assert_eq!(faces(&set, "bk_sans", "aק").iter().map(|g| g.1).collect::<Vec<_>>(), [bk, dv]);
     // A character no face has: the first family's .notdef.
     assert_eq!(faces(&set, "DejaVu Sans", "\u{10FFFD}"), [('\u{10FFFD}', dv, 0)]);
 }

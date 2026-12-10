@@ -1,4 +1,4 @@
-# piece 0.35 5a: fontgen composites (use, anchor), bk_sans Latin-1, Latin Extended-A, marks and symbols, menu marks
+# piece 0.35 5b: bk_sans Greek, Cyrillic (with living languages' letters) and code pages' symbols
 lib fontgen::
 lib font::
 lib text::

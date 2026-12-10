@@ -185,8 +185,11 @@ fontgen writes GPOS); line metrics unchanged; every glyph within ascent 900 and 
 Menus' check mark ✓ and radio dot ● in bk_sans whatever the menu's font (3b1 drew squares), → too. Find in text
 areas (4c3) moved to 0.36. 5a (done): 419 glyphs, 28 KB, 194 composites; ASCII unchanged (ids and outlines);
 labels' ellipsis is U+2026; quotes are slanted bars (’ as the comma, ‘ the other way); ‰ widened after a look.
-5b next: Greek (monotonic: U+0384 to U+03CE, ;) and Cyrillic (U+0400 to U+045F, Ґ ґ, №); `rich_tests`'
-"bk_sans has no Ж" moves to a Hebrew letter; the coverage list in `tests/fontgen.rs` grows.
+5b (done): 656 glyphs, 42 KB; monotonic Greek with ͺ, Cyrillic U+0400 to U+045F, Ґ ґ, № and the letters of living
+languages from U+0492 to U+04F9, and ƒ ― ∂ ∆ ∏ ∑ ∫ Ω ◊ ﬁ ﬂ ʼ ₯ so 8-bit code pages are covered whole (Windows-1250
+to 1254 and 1257, Mac Roman, Cyrillic and Greek, ISO 8859-5 and 8859-7); letters shaped as Latin or Greek ones place
+them (a test lists these twins); capitals' tonos at their left with the advance widened; the fallback tests use
+Hebrew ק. Piece 5 is complete; piece 6 (text layers, C, Python, docs, demo, release) is next.
 
 0.36 (consolidation) comes right after: the full documentation and library pass, platform services, and the
 tutorial's "File dialogs", ending with a review by CI tests on GitHub.
@@ -303,6 +306,10 @@ Carried as they were at the release; the imaging points are where the editor may
   their own outlines, centred over an average lowercase letter (mark attachment comes with Type III's shaping); a
   soft hyphen is drawn as a hyphen by fonts that show it, but layout treats it as ignorable (a hyphen at a break
   there is for later).
+- 5b: bk_sans has no localized forms (Bulgarian shapes, Serbian and Macedonian italic б п т ...: GSUB, with Type
+  II), no historic Cyrillic (Ѣ Ѫ Ѧ Ѳ Ѵ, titlos) and no polytonic Greek (with Type III's mark attachment); a U+0301
+  typed after a Greek capital draws over it, not at its left (Ά itself is precomposed). Box drawing and shade blocks
+  (cp437, KOI8) are for bk_mono with the terminal (0.40, 0.41).
 
 ## Left open from 0.34
 

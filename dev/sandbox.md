@@ -1559,3 +1559,23 @@ GitHub). None of this applies on the maintainer's Mac.
   16-bit point steps wrapped, so the flattened twin drew differently from the composite. Points are now limited to
   ±16383 (any two then differ by less than 32767). Its `font_face` and `font_raster` runs ended with slow units of
   about 1000 s over a 5000-file corpus (the Mac asleep, as in 4c1, if they replay fast).
+
+## bk_sans's Greek and Cyrillic (0.35, 5b)
+
+- Quick grids: a throwaway example building the `.glyphs` text into a `.ttf`, PIL grids on guide lines at 80 to 220
+  px. FreeType (PIL) shows hairline seams where two strokes only abut (υ's stems on its arc, as u's); brightkiln's
+  rasterizer does not, so judge joins on the specimen it draws.
+- The twins test found 5a's Đ drawn as Ð; listing such pairs is what keeps an accidental copy from passing.
+- Python's codecs give the code pages' characters (`bytes([i]).decode('cp1253')`); Mac Roman's 0xF0 is U+F8FF.
+- `text_fonts.txt`'s test (`damaged_fonts_load_as_stored_or_stand_in`) needs default features: run the bless
+  with `cargo test --release --lib` (no `--no-default-features`, which filters it out silently).
+- `fontgen_source`'s bk_sans seed is now 37 KB: run it with `-max_len=65536`.
+- Disk: a debug `cargo test` of everything with full debug info filled the sandbox's disk (about 50 GB of target):
+  run it with `CARGO_PROFILE_DEV_DEBUG=line-tables-only CARGO_INCREMENTAL=0`, drop the second toolchain's clippy
+  target after use, and remove `target/debug` before the release run.
+- The release test run links each of the ~180 test binaries with fat LTO (`lto = true`), about a minute each on two
+  cores: `CARGO_PROFILE_RELEASE_LTO=false` keeps opt-level 3 and takes about 20 minutes in all. Check that only one
+  check job runs (`pgrep -fc checks.sh`): two at once rebuilt the rlib under the doc tests and starved the editor
+  demo's frame budget.
+- Fuzzing 5b (7 minutes each, `-max_len=65536`): `fontgen_source` 266 000 runs, `font_face` 208 000, `font_raster`
+  342 000, no failures. `test_ui.py` needs a library with the window feature (`xvfb-run -a`).
