@@ -14,6 +14,8 @@ const DISCARD: u32 = 2;
 const CANCEL: u32 = 3;
 /// The New dialog's.
 const CREATE: u32 = 1;
+/// The Text dialog's OK.
+const TEXT_OK: u32 = 1;
 
 /// How many warnings a message lists before "and N more".
 const SHOWN_WARNINGS: usize = 8;
@@ -525,8 +527,56 @@ impl App {
         }
     }
 
+    // ------------------------------------------------------------------ text
+
+    /// Opens the Text dialog for the text tool of a document: a text area holding `text` (a text layer's, or
+    /// empty for a new one), wrapping, with OK and Cancel. OK gives the text to the tool ([`Tools::set_text`]).
+    pub(super) fn ask_text(&mut self, id: DocId, text: &str) -> Result<(), UiError> {
+        if let Some((d, ..)) = self.text_dialog.take() {
+            let _ = self.ui.remove(d);
+        }
+        let ui = &mut self.ui;
+        let d = ui.add_dialog("Text")?;
+        let body = ui.dialog_body(d).ok_or(UiError::WrongKind)?;
+        let area = ui.add_text_area(body, text)?;
+        ui.set_wrap(area, true)?;
+        ui.set_size(area, Size::Fixed(360.0), Size::Fixed(140.0))?;
+        ui.set_placeholder(area, "Type the text")?;
+        ui.add_dialog_button(d, "OK", TEXT_OK)?;
+        ui.add_dialog_button(d, "Cancel", 2)?;
+        ui.set_dialog_cancel(d, Some(2))?;
+        self.modal_opening();
+        self.ui.open_dialog(d)?;
+        let _ = self.ui.focus(area);
+        let n = self.ui.text_len(area).unwrap_or(0);
+        let _ = self.ui.set_text_selection(area, 0, n);
+        self.text_dialog = Some((d, area, id));
+        Ok(())
+    }
+
+    /// The Text dialog's OK: the text to the document's text tool.
+    fn text_given(&mut self, area: WidgetId, id: DocId) {
+        let text = self.ui.text(area).unwrap_or("").to_string();
+        let Some(d) = self.docs.iter_mut().find(|d| d.id == id) else { return };
+        match d.tools.set_text(&mut d.hist, &mut d.view, &text) {
+            Ok(()) => d.dirty = true,
+            Err(e) => self.error("Text", &e.message),
+        }
+    }
+
     /// One of the app's own dialogs closed.
     pub(super) fn dialog_closed(&mut self, w: WidgetId, result: u32) {
+        if let Some((d, area, id)) = self.text_dialog.filter(|&(d, ..)| d == w) {
+            self.text_dialog = None;
+            if result == TEXT_OK {
+                self.text_given(area, id);
+            }
+            let _ = self.ui.remove(d);
+            if let Some(v) = self.active.and_then(|id| self.doc(id)).map(|d| d.viewport) {
+                let _ = self.ui.focus(v);
+            }
+            return;
+        }
         if let Some((d, id)) = self.asking.filter(|&(d, _)| d == w) {
             self.asking = None;
             let _ = self.ui.remove(d);

@@ -736,6 +736,67 @@ impl RichText {
         Ok(())
     }
 
+    /// Replaces the root style.
+    pub fn set_root(&mut self, root: Style) {
+        self.root = root;
+    }
+
+    /// Replaces the bytes of `range` with `text`, carrying the spans along as a rich-text editor does: spans after
+    /// the range move with the text, and a span's edges inside the range or at its start go to the end of the new
+    /// text (a start at the text's very start stays there), so text typed where a span ends joins that span (at
+    /// the text's start, the span starting there); spans left empty are dropped. Spans keep nesting.
+    /// Fails, changing nothing, for a range outside the text or not on character boundaries.
+    ///
+    /// ```
+    /// use brightkiln::text::{FontWeight, RichText, Style};
+    ///
+    /// let mut t = RichText::plain("one two");
+    /// t.push_span(0..3, Style::new().weight(FontWeight::bold())).unwrap();
+    /// t.replace_range(3..3, "ly").unwrap(); // typed at the bold span's end
+    /// assert_eq!((t.text(), t.spans()[0].range.clone()), ("onely two", 0..5));
+    /// t.replace_range(0..5, "").unwrap(); // the bold text deleted
+    /// assert!(t.spans().is_empty());
+    /// ```
+    pub fn replace_range(&mut self, range: Range<usize>, text: &str) -> Result<(), TextError> {
+        let t = &self.text;
+        if range.start > range.end || range.end > t.len() {
+            return Err(TextError::new("the range lies outside the text"));
+        }
+        if !t.is_char_boundary(range.start) || !t.is_char_boundary(range.end) {
+            return Err(TextError::new("the range does not start and end on character boundaries"));
+        }
+        let (a, b, n) = (range.start, range.end, text.len());
+        let after = |x: usize| x - (b - a) + n;
+        let start = |x: usize| {
+            if x < a || (x == a && a == 0) {
+                x
+            } else if x <= b {
+                a + n
+            } else {
+                after(x)
+            }
+        };
+        let end = |x: usize| {
+            if x < a {
+                x
+            } else if x <= b {
+                a + n
+            } else {
+                after(x)
+            }
+        };
+        self.text.replace_range(range, text);
+        let spans = std::mem::take(&mut self.spans);
+        self.spans = spans
+            .into_iter()
+            .filter_map(|s| {
+                let r = start(s.range.start)..end(s.range.end);
+                (!r.is_empty()).then_some(Span { range: r, style: s.style })
+            })
+            .collect();
+        Ok(())
+    }
+
     /// The text cut into pieces of one computed style each, in order, covering the whole text (one empty run for
     /// empty text).
     pub fn style_runs(&self) -> Vec<StyleRun> {

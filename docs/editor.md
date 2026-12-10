@@ -10,7 +10,7 @@ named steps, recorded as **session scripts** that play back onto a document; and
 canvas, made from shapes, colours and layers, that the editing tools work inside; and **painting**: the brush, the
 eraser and the clone stamp, stroked whole or point by point as the pen moves, colour picking, bucket fills, gradients
 and shapes; and the canvas's **geometry**: crops, canvas and image sizes, turns and mirrors, and layer transforms; and
-**text layers**: text of one font, size and colour in several lines, drawn from the font's outlines and kept editable;
+**text layers**: rich text (fonts, sizes, weights, colours, decorations) in lines or wrapped in a box, drawn from the fonts' outlines and kept editable;
 and **filters**: the imaging guide's filters and adjustments applied to a layer inside the selection, with **previews**
 computed on a thread of their own while the settings change; and the **canvas view**: a document shown zoomed and panned
 on a screen, drawn in the background and shown headless, in a UI viewport or on the GPU; and **guides**: lines kept in
@@ -1279,36 +1279,55 @@ int main(void) {
 
 ## Text layers
 
-A text layer holds text and its settings, not pixels: `TextLayer`'s `text` (lines break at `\n`; no other control
-character), `font` (`TextFont::builtin()`, brightkiln's own bk_sans, or `TextFont::from_bytes` of a TrueType or
-OpenType file and its face), `size` (pixels per em, 0.5 to 4096), `color` (straight RGBA, 0 to 1), `line_spacing`
-(a factor of the font's line height, 0 to 16), `align` (`Left`, `Centre`, `Right`), `placement` (an `Affine` from
-text space to the canvas) and `antialias`. Text space is in pixels, y down, its origin the alignment point at the
-top of the first line: a left-aligned line starts there, a centred one is centred on it, a right-aligned one ends
-there. The document draws a text layer whenever its settings change (and when the depth does), so it always shows
-exactly its settings' drawing, `TextLayer::drawn`; from then on it draws, clips, masks and blends as a pixel layer
-of those pixels. `TextLayer::layout` gives each line's start, width, baseline and carets, for an editor's cursor.
+A text layer holds rich text and its settings, not pixels: `TextLayer`'s `text` (a `RichText`: the text, a root
+style and nested spans, styled as CSS styles text: families, sizes, weights, italics, colours, line heights, letter
+spacing, underlines, overlines and line-throughs; lines break at `\n`, tabs go to tab stops, no other control
+character), `fonts` (the families its styles can name: `TextLayerFont`s, each a `TextFont` under a family name),
+`frame` (`Point`, or `Area { width, height }`), `align` (`Left`, `Centre`, `Right`, `Justify`), `placement` (an
+`Affine` from text space to the canvas) and `antialias`. A new layer's root style is `font-size: 32px` alone: bk_sans,
+black, `line-height: normal`; `set_size`, `set_color`, `set_line_spacing` and `set_font` change the root style, and
+`set_plain_text` replaces the text, keeping the spans where they still fit. Styles have a text form, CSS
+declarations (`Style::to_css`, `Style::from_css`), which files, scripts and the C and Python calls use.
 
-**The drawing rule.** With `s = size / units_per_em` and the font's ascent `A`, descent `D` and line gap `G`, the
-line height is `L = (A + D + G)·s·line_spacing` and line `i` has its baseline at `A·s + i·L`. Each character takes
-its glyph from the font's character map (glyph 0 when there is none) and its advance from the font (no kerning or
-shaping yet); a line's width `W` and each glyph's pen offset are its advances times `s`, added in order. A line
-starts at `0`, `−W/2` or `−W`. A glyph's outline point `(u, v)` (font units, y up) goes to
-`placement(x₀ + pen + u·s, baseline − v·s)`, and its contours are filled by brightkiln's own rasterizer with the
-nonzero rule (`path::coverage`: antialiased by the area covered, or by pixel centres). The pixels cover the
-glyphs' bounds; a pixel of coverage `c` is the colour's codes with alpha `round(A·c)` (all zero where that is 0).
-0.35's text engine (shaping, kerning, more scripts) will draw the same settings again, so a text layer's pixels
-change then on purpose; nothing else about it does.
+**Point and area text.** Point text breaks lines only at line breaks; text space's origin is the alignment point at
+the top of the first line box: a left-aligned line starts there, a centred one is centred on it, a right-aligned
+one ends there. Area text wraps at the area's width and aligns in it (justified text stretches wrapped lines to both
+edges), text space's origin at the area's top-left corner; with a height, the lines whose box ends below it are not
+drawn (`TextLayer::overflows`). The document draws a text layer whenever its settings change (and when the depth
+does), so it always shows exactly its settings' drawing, `TextLayer::drawn`; from then on it draws, clips, masks and
+blends as a pixel layer of those pixels. `TextLayer::layout` gives the text engine's `Layout` (lines, glyphs,
+decorations, hit testing and carets) and where it sits in text space, for an editor's cursor.
 
-**Fonts.** bk_sans covers ASCII, Latin-1, Latin Extended-A, Greek, Cyrillic and common punctuation, arrows and symbols; characters it lacks draw its glyph 0. Any
+**The drawing rule.** The text is laid out by brightkiln's text engine (`text::FontSet::layout`: shaping with
+kerning, fallback per grapheme cluster, synthesized bold and oblique, CSS line boxes and decorations; see
+`brightkiln::text`) with the layer's fonts and bk_sans. Each glyph's outline point `(u, v)` (font units, y up) goes
+to `placement(x + u·k, baseline − v·k)` with `k = size / units_per_em` and the glyph's pen and baseline from the
+layout; decoration lines are paths of their thickness (double, dashed, dotted and wavy as the engine draws them).
+Underlines and overlines are painted first, then the glyphs, then line-throughs; shapes of one colour are filled
+together by brightkiln's own rasterizer with the nonzero rule (`path::coverage`: antialiased by the area covered, or
+by pixel centres), and colours go over each other by source-over. A layer of one colour draws as 0.34 drew it: a
+pixel of coverage `c` is the colour's codes with alpha `round(A·c)` (all zero where that is 0).
+
+**Fonts.** bk_sans covers ASCII, Latin-1, Latin Extended-A, Greek, Cyrillic and common punctuation, arrows and
+symbols; a character none of a style's families has falls back to bk_sans, then to the first family's glyph 0. Any
 TrueType or OpenType font file can be given (at most 64 MiB; it needs horizontal metrics, outlines and an em of
-16 to 16 384 units). Its bytes are shared by every layer and step using it, kept in `.bkimage` files once, and
-in scripts inline or beside them. A glyph the font cannot give (a damaged file) draws nothing.
+16 to 16 384 units), under its own family name (`TextLayerFont::named`) or one of yours. Its bytes are shared by
+every layer and step using it, kept in `.bkimage` files once, and in scripts inline or beside them. A glyph the
+font cannot give (a damaged file) draws nothing; a document's font the reader cannot read at all draws as bk_sans,
+its bytes kept.
 
 **Editing.** `Document::set_text` (`History::set_text`, a step named `"edit text"`) replaces the text and
 settings; changing a `TextLayer` through `History::edit` is the same step. Adding a text layer is `"add text"`.
-Settings out of their ranges, and a drawing past 32 768 pixels a side or 2²⁶ in all, are refused. The history
-keeps the settings as they were (and the pixels they drew, so undoing draws nothing).
+Settings out of their ranges (styles that do not read back from their CSS, at most 4096 spans and 64 fonts, an area
+of 2²⁰ pixels a side), and a drawing past 32 768 pixels a side or 2²⁶ in all, are refused. The history keeps the
+settings as they were (and the pixels they drew, so undoing draws nothing). The text tool clicks point text and
+drags area text; the app's Text dialog edits the text, the options bar sets new layers' family, size, bold, italic,
+underline, alignment and line spacing. Styling a part of a layer's text in the app comes with 0.36.
+
+**0.34's text layers.** Files of versions 2 to 4 and 0.34's scripts held one font, a size, a colour and a line
+spacing; they read as rich text layers drawn where 0.34 drew them (the root style holding the size, colour and the
+line height as pixels, the placement moved by the half-leading 0.34 did not have). Fonts with kerning are kerned
+now, and characters the font lacks fall back to bk_sans.
 
 **What else does with a text layer.** Moves, flips, turns and affine free transforms compose into its placement and
 draw it again (sharp, never resampled); so do crops, canvas and image sizes, orientations and rotations of the
@@ -1317,30 +1336,34 @@ pixels, the selection to alpha and lifting the selection's contents refuse a tex
 `Document::rasterize` (`"rasterize"`) turns it into a pixel layer of the same pixels. Its mask paints as any mask;
 selections from its alpha, the clone stamp, colour picking and fills reading it use its pixels. OpenRaster and PSD
 files get its pixels (a warning says so); `.bkimage` keeps it as text. Undoing a step that mapped text puts its
-placement back exactly.
+placement back exactly. Converting the document's colours maps every colour its styles give.
 
 ```rust
-use brightkiln::imaging::doc::{Content, Document, History, Layer, Parts, TextAlign, TextLayer};
+use brightkiln::imaging::doc::{Content, Document, History, Layer, Parts, TextAlign, TextFrame, TextLayer};
 use brightkiln::imaging::resample::Affine;
 use brightkiln::imaging::{Depth, Orientation};
+use brightkiln::text::Style;
 
 let mut doc = Document::new(120, 60, Depth::U8).unwrap();
 let mut t = TextLayer::new("Hello,\nkiln!");
-t.size = 24.0;
-t.color = [0.9, 0.3, 0.1, 1.0];
+t.set_size(24.0);
+t.set_color([0.9, 0.3, 0.1, 1.0]);
+t.text.push_span(7..11, Style::from_css("font-weight: bold; text-decoration: underline").unwrap()).unwrap();
 t.align = TextAlign::Centre;
-t.placement = Affine::translate(60.0, 4.0); // centred on x = 60, the first line's top at y = 4
+t.placement = Affine::translate(60.0, 4.0); // centred on x = 60, the first line box's top at y = 4
 let mut h = History::new(doc.clone(), Default::default());
 let id = h.push(Layer::text("title", t)).unwrap();
-let layout = match &h.document().layer(id).unwrap().content {
+let l = match &h.document().layer(id).unwrap().content {
     Content::Text(t) => t.layout().unwrap(),
     _ => unreachable!(),
 };
-assert_eq!(layout.lines.len(), 2);
-assert!((layout.lines[0].x + layout.lines[0].width / 2.0).abs() < 1e-9); // centred on the origin
+assert_eq!(l.layout.lines().len(), 2);
+let first = &l.layout.lines()[0];
+assert!((l.offset.0 + (first.x + first.width / 2.0) as f64).abs() < 1e-4); // centred on the origin
 h.edit(id, |l| {
     if let Content::Text(t) = &mut l.content {
-        t.text = "Hello,\nbrightkiln!".into();
+        t.set_plain_text("Hello,\nbrightkiln!"); // the bold span stays on "kiln"
+        t.frame = TextFrame::Area { width: 60.0, height: None };
     }
 })
 .unwrap();
@@ -1356,7 +1379,8 @@ assert!(*h.document() == doc);
 ```
 
 From Python, `Document.add_text` takes the settings as keywords and gives the layer; `set_text` changes those
-given, `text_layout` reads the lines, and a font is given as a file's bytes or path:
+given, `text_layout` reads the lines (in text space), and a font is given as a file's bytes or path (styles,
+spans and frames from C and Python come with 0.35's piece 6b; the settings' JSON text takes them already):
 
 ```python
 from brightkiln import imaging
@@ -1367,7 +1391,7 @@ title = doc.add_text("Hello,\nkiln!", size=24, color=(0.9, 0.3, 0.1, 1), align="
                      placement=(1, 0, 60, 0, 1, 4), name="title")
 assert title.kind == "text"
 layout = doc.text_layout(title)
-assert len(layout["lines"]) == 2 and abs(layout["lines"][0]["x"] + layout["lines"][0]["width"] / 2) < 1e-9
+assert len(layout["lines"]) == 2 and abs(layout["lines"][0]["x"] + layout["lines"][0]["width"] / 2) < 1e-4
 doc.set_text(title, text="Hello,\nbrightkiln!")
 doc.flip_layer_horizontal(title)
 doc.rasterize(title)
@@ -1375,8 +1399,9 @@ assert title.kind == "pixels"
 assert [s.name for s in doc.history.steps] == ["add text", "edit text", "flip layer horizontal", "rasterize"]
 ```
 
-In C, the text and settings are JSON text, and `BkImgTextFont` gives a font file's bytes (null: the built-in
-font):
+In C, the text and settings are JSON text (`text`, `style` and `spans` with CSS declarations, `frame`, `align`,
+`placement`, `antialias`, and 0.34's `size`, `color` and `line_spacing`), and `BkImgTextFont` gives a font file's
+bytes (null: the built-in font):
 
 ```c
 #include <string.h>
@@ -1788,7 +1813,9 @@ points; its eraser end is the eraser while it is used. The pointer's path goes t
 `BrushOptions::smoothing` logical pixels long pulled by the pointer) and curves between its points, with one point
 of lag, depending on the events alone, so a recorded stroke plays back to the same pixels. A gradient stays open
 once drawn, its two ends handles to drag, until Enter (or a press elsewhere, or another tool) keeps it. The text
-tool asks the app for text (`ToolEvent::TextWanted`) and takes it with `set_text`. Options and presets have a text
+tool asks the app for text (`ToolEvent::TextWanted`: a click away from text for point text there, a drag for area
+text in the box dragged, a click on a text layer for its text) and takes it with `set_text`; the editor app asks
+with its Text dialog. Options and presets have a text
 form (`ToolSettings::to_text`); `commands` lists the commands with their shortcuts (B brush, E eraser, I
 eyedropper, G fill and gradient, T text, [ and ] the brush's size, X and D the colours, number keys the opacity,
 ...) and `install` adds them to a `Ui`.
@@ -2627,8 +2654,8 @@ A `.bkimage` file is an 8-byte signature, `89 42 4B 49 0D 0A 1A 0A`, then chunks
 
 | Chunk | Body |
 |---|---|
-| `HEAD` | first: format version (`u16`: 1, 2 when the document holds a text layer, 3 when it is drawn in linear light, 4 when it has guides), 2 zero bytes, width and height (`u32`), depth (8 or 16), 3 zero bytes |
-| `MANI` | the manifest: JSON, laid out one value per line, with `format` (`"brightkiln_image"`), `version`, the size and depth, `next_id`, `linear_light` (`true`, only in version 3), `meta` (every metadata field, its byte strings as blob numbers), `rasters` (each raster's `[width, height]`) and `layers` (the tree: each layer's `id`, `name`, `visible`, `locked`, `opacity`, `blend`, `clip`, optional `mask` and one of `pixels`, `group`, `adjustment` (the step in the pipeline text form) or `text` (its `text`, its `font`: `{"builtin": "bk_sans"}` or `{"blob": n, "face": f}`, and the settings that are not their defaults: `size`, `color`, `line_spacing`, `align`, `placement` as six numbers, `antialias`)) |
+| `HEAD` | first: format version (`u16`: 1, 3 when it is drawn in linear light, 4 when it has guides, 5 when the document holds a text layer; 0.34 wrote 2 for text layers), 2 zero bytes, width and height (`u32`), depth (8 or 16), 3 zero bytes |
+| `MANI` | the manifest: JSON, laid out one value per line, with `format` (`"brightkiln_image"`), `version`, the size and depth, `next_id`, `linear_light` (`true`, only in version 3), `meta` (every metadata field, its byte strings as blob numbers), `rasters` (each raster's `[width, height]`) and `layers` (the tree: each layer's `id`, `name`, `visible`, `locked`, `opacity`, `blend`, `clip`, optional `mask` and one of `pixels`, `group`, `adjustment` (the step in the pipeline text form) or `text` (its `text`, its `fonts`: `[{"family": name, "builtin": "bk_sans"}]` or `{"family": name, "blob": n, "face": f}`, and the settings that are not their defaults: `style` (the root style's CSS), `spans` (`[{"start", "end", "style"}]`), `frame` (`"point"` or `{"area": {"width", "height"}}`), `align`, `placement` as six numbers, `antialias`; versions 2 to 4 held one `font` and `size`, `color` and `line_spacing` instead)) |
 | `PREV` | optional: the flattened document as an 8-bit RGBA PNG, kept right after the manifest so browsers read nothing more |
 | `BLOB` | a byte string (ICC profile, EXIF, kept PNG chunks and JPEG segments, a text layer's font file, each font once): its number (`u32`), then the bytes |
 | `TILE` | one 256-pixel tile of one raster: the raster's number and the tile's (`u32`, row by row), the scheme (1), 3 zero bytes, then the tile's rows, each after a PNG filter byte, compressed with raw DEFLATE; samples are little-endian; tiles all zero are left out |
@@ -2638,8 +2665,8 @@ A `.bkimage` file is an 8-byte signature, `89 42 4B 49 0D 0A 1A 0A`, then chunks
 
 Rasters are numbered as the manifest meets them, depth first: a pixel layer's pixels (RGBA at the document's
 depth), then its mask (grey); a text layer's pixels are not stored (they are drawn again on reading). A file is
-version 1, as every brightkiln of 0.34 before text layers reads it, unless it holds a text layer (version 2) or is
-drawn in linear light (version 3) or has guides (version 4). A reader refuses a newer version, a required chunk it does not know, or a manifest
+version 1, as every brightkiln of 0.34 before text layers reads it, unless it is drawn in linear light (version 3),
+has guides (version 4) or holds a text layer (version 5, rich text; 0.34 wrote version 2, which reads as above). A reader refuses a newer version, a required chunk it does not know, or a manifest
 with keys it does not know, saying the file was made by a newer brightkiln; it skips optional chunks it does not
 know with a warning. A file whose manifest is wrong gives an error with the line, column and key.
 

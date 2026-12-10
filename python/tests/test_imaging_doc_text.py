@@ -27,13 +27,15 @@ def test_a_text_layer_is_added_drawn_and_read_back():
     assert t.kind == "text"
     assert doc.text(t) == "Hello,\nkiln"
     s = doc.text_settings(t)
-    assert s["size"] == 20 and s["align"] == "centre" and s["placement"] == [1, 0, 60, 0, 1, 4]
+    assert "font-size: 20px" in s["style"] and s["align"] == "centre" and s["placement"] == [1, 0, 60, 0, 1, 4]
     data, face, builtin = doc.text_font(t)
     assert builtin and face == 0 and data[:4] == b"\0\1\0\0"
     layout = doc.text_layout(t)
     assert len(layout["lines"]) == 2 and layout["lines"][1]["start"] == 7
     for line in layout["lines"]:
-        assert abs(line["x"] + line["width"] / 2) < 1e-9
+        assert abs(line["x"] + line["width"] / 2) < 1e-4
+        assert len(line["carets"]) == len(line["offsets"]) == line["end"] - line["start"] + 1
+    assert layout["shown"] == 2 and layout["lines"][1]["top"] > layout["lines"][0]["top"]
     box = alpha_box(doc.flatten())
     assert box is not None and box[1] >= 4 and box[0] < 60 < box[2]
     # the drawn pixels, as a pixel layer would show them
@@ -68,7 +70,7 @@ def test_files_and_scripts_keep_text():
     doc = Document.new(80, 40)
     doc.add_text("Hello", size=24, placement=(1, 0.2, 4, 0, 1, 2))
     b = doc.to_bkimage()
-    assert int.from_bytes(b[20:22], "little") == 2
+    assert int.from_bytes(b[20:22], "little") == 5
     back = imaging.load_document(b).document
     assert back.layers[0].kind == "text" and back.text(back.layers[0]) == "Hello"
     assert back == doc
@@ -92,7 +94,7 @@ def test_bad_values_fail_cleanly():
     t = doc.add_text("hi")
     g = doc.add_group("g")
     for kw in ({"size": 0}, {"size": 5000}, {"color": (2, 0, 0, 1)}, {"align": "middle"},
-               {"placement": (0, 0, 0, 0, 0, 0)}, {"text": "tab\there"}, {"line_spacing": -1}):
+               {"placement": (0, 0, 0, 0, 0, 0)}, {"text": "bell\a"}, {"line_spacing": -1}):
         with pytest.raises((imaging.ImagingError, DataError)):
             doc.set_text(t, **kw)
         with pytest.raises((imaging.ImagingError, DataError)):

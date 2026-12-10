@@ -38,7 +38,7 @@ own, the sky tilted (a parallelogram) and the near hill put in perspective (a qu
 squeezed into a quad, the selection moved and scaled; what each layer shows listed, the result saved as
 transformed.png, each step's bytes kept listed, three steps undone and one redone (redone.png), and the session
 saved as session.json and played back. Then (2d3) text layers, in OUT_FOLDER/text: a title and a skewed note added,
-edited, moved, flipped, turned with the canvas, one rasterized, saved as a version 2 text.bkimage and played back.
+edited, moved, flipped, turned with the canvas, one rasterized, saved as a version 5 text.bkimage and played back.
 Then (2e) filters, in OUT_FOLDER/filters, recorded with hashes: a soft ellipse selected, the sky blurred inside it,
 the far hill's mask smoothed, the sun sharpened and brightened (two steps as one), a preview of the near hill's
 median replaced by a newer blur's preview of the view's lower half (its progress, saved as preview.png) and
@@ -493,7 +493,7 @@ def laid_out(what, doc, layer):
 
 def texts(src, out, control, threads, lines):
     """Text layers (2d3): a title and a note added, edited, moved, flipped and turned with the canvas, one
-    rasterized, undone and redone, saved as a version 2 .bkimage, played back."""
+    rasterized, undone and redone, saved as a version 5 .bkimage, played back."""
     folder = os.path.join(out, "text")
     os.makedirs(folder, exist_ok=True)
     doc = src.copy()

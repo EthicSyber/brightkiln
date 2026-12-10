@@ -839,7 +839,7 @@ fn text_is_asked_for_placed_edited_and_moved() {
         assert!(ev.contains(&ToolEvent::LayerChosen(id)));
         assert_eq!(r.hist.document().location(id), Some((None, 1)), "above the current layer");
         let mut t = brightkiln::imaging::doc::TextLayer::new("Hi");
-        t.color = [0.0, 0.0, 1.0, 1.0];
+        t.set_color([0.0, 0.0, 1.0, 1.0]);
         t.placement = brightkiln::imaging::resample::Affine::translate(30.0, 41.0);
         r.want.insert(None, 1, Layer::text("Hi", t)).unwrap();
         r.check();
@@ -858,7 +858,7 @@ fn text_is_asked_for_placed_edited_and_moved() {
         assert!(r.events().contains(&ToolEvent::StepMade("edit text".into())));
         let wid = r.want.document().ids()[1];
         let Some(Content::Text(mut t)) = r.want.document().layer(wid).map(|l| l.content.clone()) else { panic!() };
-        t.text = "Hello".into();
+        t.set_plain_text("Hello");
         r.want.set_text(wid, t).unwrap();
         r.check();
         // a drag on it moves it
@@ -866,6 +866,22 @@ fn text_is_asked_for_placed_edited_and_moved() {
         assert_eq!(r.steps(), vec!["move"]);
         r.want.translate(wid, 20, 10, brightkiln::imaging::doc::Parts::Both).unwrap();
         r.check();
+        // a drag away from text asks for area text in the box dragged
+        r.drag((2.0, 60.0), (52.5, 90.25), N);
+        let ev = r.events();
+        assert!(
+            ev.iter().any(|e| matches!(e, ToolEvent::TextWanted { layer: None, at, .. } if *at == (2.0, 60.0))),
+            "{ev:?}"
+        );
+        r.tools.set_text(&mut r.hist, &mut r.view, "Area text that wraps").unwrap();
+        let aid = r.tools.layer().unwrap();
+        let mut a = brightkiln::imaging::doc::TextLayer::new("Area text that wraps");
+        a.set_color([0.0, 0.0, 1.0, 1.0]);
+        a.frame = brightkiln::imaging::doc::TextFrame::Area { width: 51.0, height: Some(30.0) };
+        a.placement = brightkiln::imaging::resample::Affine::translate(2.0, 60.0);
+        let Some(Content::Text(got)) = r.hist.document().layer(aid).map(|l| &l.content) else { panic!() };
+        assert_eq!(*got, a);
+        assert!(got.layout().unwrap().layout.lines().len() > 1, "it wraps");
     });
 }
 

@@ -158,3 +158,49 @@ answer file \"turned.webp\"
     assert_eq!((turned.raster.width(), turned.raster.height()), (6, 8));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The text tool (0.35 6a): a click asks for point text, a drag for area text, each answered in the Text dialog.
+#[test]
+fn the_text_tool_asks_with_the_text_dialog() {
+    use brightkiln::imaging::doc::TextFrame;
+    let dir = out("text");
+    let text = format!(
+        "{SCRIPT_HEADER}
+size 900 600
+command file.new
+set dialog.width \"160\"
+set dialog.height \"80\"
+answer 1
+command tool.text
+press left canvas 5 5
+move canvas 40 30
+release left canvas 100 40
+set dialog.text \"An area of text that wraps\"
+answer 1
+press left canvas 130 70
+release left canvas 130 70
+set dialog.text \"Hello, kiln\"
+answer 1
+command file.save
+answer file \"text.bkimage\"
+"
+    );
+    let r = run_script(&text, &opts(&dir)).unwrap();
+    assert!(!r.notes.iter().any(|n| n.contains("Text dialog")), "{:?}", r.notes);
+    let f = open_doc(dir.join("text.bkimage"), &Default::default()).unwrap();
+    let texts: Vec<_> = f
+        .document
+        .ids()
+        .into_iter()
+        .filter_map(|id| match &f.document.layer(id).unwrap().content {
+            Content::Text(t) => Some(t.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(texts.len(), 2);
+    assert_eq!(texts[0].text.text(), "An area of text that wraps");
+    assert!(matches!(texts[0].frame, TextFrame::Area { .. }), "{:?}", texts[0].frame);
+    assert_eq!(texts[1].text.text(), "Hello, kiln");
+    assert_eq!(texts[1].frame, TextFrame::Point);
+    let _ = std::fs::remove_dir_all(&dir);
+}

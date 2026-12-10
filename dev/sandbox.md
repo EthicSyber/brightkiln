@@ -1579,3 +1579,30 @@ GitHub). None of this applies on the maintainer's Mac.
   demo's frame budget.
 - Fuzzing 5b (7 minutes each, `-max_len=65536`): `fontgen_source` 266 000 runs, `font_face` 208 000, `font_raster`
   342 000, no failures. `test_ui.py` needs a library with the window feature (`xvfb-run -a`).
+
+## Rich text layers (0.35, 6a)
+
+- Files an older brightkiln wrote, for compatibility tests: `git worktree add /home/claude/base <base commit>`,
+  a throwaway example there writing the files and their flattened PNGs, run with its own `CARGO_TARGET_DIR` (about
+  12 minutes on two cores for a debug build without default features); copy the outputs into `tests/assets/`
+  and remove the worktree. `tests/assets/text_layers_034/` was made so.
+- `Style::from_css` and `to_css` round trips are checked on random styles whose numbers are any f32 bits in range:
+  Rust's `{}` for f32 is the shortest decimal that reads back, never in exponent form.
+- A text layer drawn by 0.35 against 0.34's PNG: equal to 3/255 at most, with under 2% of pixels touched (glyph
+  edges, from 32-bit layout positions), for bk_sans and the test font (neither kerns).
+- clippy: `large_enum_variant` on the manifest's `KindRec` once a text record held a `TextLayer` with its fonts (it
+  is boxed now); closures taking `&mut dyn FnMut(...) -> Result<...>` need a type alias.
+- Fuzzing 6a (`cargo fuzz build -O` of every target about 9 minutes with the swap file): `text_layer` 4 085 runs in
+  7 minutes (each input draws a layer and saves and reads a `.bkimage`), `text_style` 1.35 million in 5,
+  `decode_bkimage` 1.09 million in 5, `bkimage_roundtrip` 4 153 in 4, `session_script` 665 in 5, `editor_app` 572
+  in 10, all seeded, no failures. The check job ran them one at a time after the tests.
+- pytest needs `hypothesis` (and `scipy`, `tifffile`, `imagecodecs`, `scikit-image` for the reference tests):
+  install them with the setup job's pip line before the first run; a missing one stops `-x` at collection.
+- Two check jobs started by a `cmd && nohup job &` chain and a second start ran at once (each `cargo test` then
+  waiting on the other's lock and the log interleaved): start the job with `(setsid nohup job > log 2>&1 &)` and
+  check `ps aux | grep [c]hecks.sh` shows one.
+- A fuzz target's own checks hold memory too: `text_layer` copied a layer's pixels into bytes and then into a
+  `Vec<u32>` (three times a 2^26-pixel 16-bit layer), and libFuzzer's 2 GB limit stopped it on the Mac (with
+  ASAN's quarantine). It reads 64 rows at a time with `read_rect` now (peak 1252 MB → 328 MB on the input). An
+  input's peak memory here: run the target on it under `python3 -I` with `resource.getrusage(RUSAGE_CHILDREN)`
+  (no `/usr/bin/time` in the sandbox).

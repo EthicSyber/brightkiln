@@ -36,7 +36,7 @@ fn p3_doc(depth: Depth) -> Document {
     d.push(top).unwrap();
     d.push(Layer::adjustment("invert", Step::Invert(Default::default()))).unwrap();
     let mut t = TextLayer::new("Kiln");
-    t.color = [1.0, 0.0, 0.0, 1.0];
+    t.set_color([1.0, 0.0, 0.0, 1.0]);
     d.push(Layer::text("title", t)).unwrap();
     d
 }
@@ -85,11 +85,11 @@ fn converting_pixels_text_and_nothing_else() {
                 }
                 (Content::Text(ta), Content::Text(tb)) => {
                     let mut px: Vec<u8> =
-                        ta.color.iter().flat_map(|v| ((v * 65535.0).round() as u16).to_ne_bytes()).collect();
+                        ta.root().color.iter().flat_map(|v| ((v * 65535.0).round() as u16).to_ne_bytes()).collect();
                     t.apply_pixels(PixelFormat::RGBA16, &mut px).unwrap();
                     let want: Vec<f32> =
                         px.as_chunks::<2>().0.iter().map(|c| u16::from_ne_bytes(*c) as f32 / 65535.0).collect();
-                    assert_eq!(tb.color.to_vec(), want);
+                    assert_eq!(tb.root().color.to_vec(), want);
                     assert!(tb.drawn().is_some(), "text drawn again");
                 }
                 (x, y) => assert_eq!(x, y, "other layers unchanged"),

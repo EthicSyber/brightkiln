@@ -256,6 +256,32 @@
   (`bk_sans.fonttools.txt`, `bk_sans_ttf.txt`, its `synth.txt` lines, font 0 of `text_fonts.txt`) are written again;
   the `rich_text` golden's Greek and Cyrillic now draw in bk_sans (blessed after a look). The built-in font's
   descriptions (Rust, C header, Python, guides) list Greek and Cyrillic. Piece 5 is complete.
+- Piece 6a, rich text layers: text layers move onto the text engine. `TextLayer` holds `RichText` (a root
+  style and nested spans: families, sizes, weights, italics, colours, line heights, letter spacing, decorations),
+  `fonts` (`TextLayerFont`: a font under a family name; a family the layer lacks falls back to bk_sans per grapheme
+  cluster), a `frame` (`TextFrame::Point`, or `Area { width, height }`: wrapped at the width, aligned in it, lines
+  past the height hidden, `overflows`), `align` (`Justify` added), `placement` and `antialias`; `size`, `color`,
+  `line_spacing` and `font` become `set_size`, `set_color`, `set_line_spacing`, `set_font` and `font`, and
+  `set_plain_text` keeps spans through an edit (`RichText::set_root`, `replace_range`). Laid out by
+  `FontSet::layout` (kerning, synthesized bold and oblique, CSS line boxes), `TextLayer::layout` now gives the
+  text engine's `Layout` with its `offset` in text space and the lines `shown` (`TextLine` is gone). Drawing
+  fills each glyph's outline and each decoration (solid, double, dashed, dotted, wavy, unsnapped) through the
+  placement, underlines first and line-throughs last; one colour draws exactly as 0.34 did, several are composited
+  source-over. Styles have a text form, CSS declarations (`Style::to_css`, `from_css`, `is_valid`; strict: unknown
+  properties and values out of range are errors with their byte offset; hex, `rgb()`, `color(srgb …)` and the 148
+  named colours). `.bkimage` files with text layers are version 5 (`fonts` with family names, `style`, `spans`,
+  `frame`); versions 2 to 4 and 0.34's session scripts read as rich layers drawn where 0.34 drew them (the
+  placement moved by the half-leading 0.34 did not have; checked against files and a script 0.34 wrote, in
+  `tests/assets/text_layers_034/`). The C settings text (and so Python's) takes `style`, `spans`, `frame` and
+  `justify`, and still reads `size`, `color` and `line_spacing`, now for the root style; `bk_img_doc_text_layout`
+  gives line boxes and carets at grapheme boundaries with their offsets. The text tool drags area text (a click
+  still makes point text), the editor app answers it with a Text dialog (`dialog.text` in app scripts), and the
+  options bar gains family, bold, italic and underline. Colour conversion maps every colour of the styles. ORA and
+  PSD still get text's pixels. A line height set as 0.34's line spacing now puts half its leading above the first
+  line (CSS's line box), so such layers made from code sit lower by that half (editor_lab's title, 4 pixels).
+  Fuzz: `text_layer` rewritten (spans from fuzzed CSS, areas, two fonts, a `.bkimage`
+  round trip; it checks pixels 64 rows at a time, so a layer at the size limit stays within libFuzzer's memory),
+  `text_style` new; seeds for both.
 
 ## 0.34.0 (2026-12-04)
 

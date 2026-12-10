@@ -191,6 +191,23 @@ to 1254 and 1257, Mac Roman, Cyrillic and Greek, ISO 8859-5 and 8859-7); letters
 them (a test lists these twins); capitals' tonos at their left with the advance widened; the fallback tests use
 Hebrew ק. Piece 5 is complete; piece 6 (text layers, C, Python, docs, demo, release) is next.
 
+Piece 6's choices (agreed from 9c3a664): three tarballs, 6a (text layers on the text engine, Rust, this chat),
+6b (C and Python: font sets, styles and rich text, layouts, Unicode segmentation, `BK_UI_DRAW_LAYOUT`'s glyphs, the
+label and text-area settings, `set_window_focus` / `set_placeholder`; 6b1 C then 6b2 Python, a fresh chat) and 6c
+(the text guide with bk_sans's specimen and coverage page, the text_lab demo in Rust, C and Python, and the 0.35.0
+release, a fresh chat). Point and area text (0.34's layers read as point text); styles as CSS declaration text in
+files, scripts, C and Python, read strictly (`Style::from_css`; lenient CSS with Web Kiln); Python positions as
+`str` indices, C's as bytes; documents with text layers always written as version 5; the editor styles whole layers
+and keeps spans through edits, styling a selected range in 0.36. 6a (done): `TextLayer { text: RichText, fonts:
+Vec<TextLayerFont>, frame: TextFrame, align (+ Justify), placement, antialias }` laid out by `FontSet::layout`
+(`TextLayout` is the `Layout`, its `offset` and the lines `shown`; `TextLine` gone); several colours composited,
+decorations as paths; `.bkimage` v5 (`fonts` with families, `style`, `spans`, `frame`), versions 2 to 4 and 0.34's
+scripts read through `TextLayer::from_v4` (placement moved by the half-leading; pixels as 0.34's to a code at edges,
+checked against files 0.34 wrote); C's settings text takes the new keys and reads 0.34's `size`, `color`,
+`line_spacing` as root-style shorthands (no placement shift there: text space's origin is now the line box's top);
+the text tool drags area text, the app's Text dialog edits text, the options bar gains family, bold, italic and
+underline; fuzz `text_layer` rewritten, `text_style` new.
+
 0.36 (consolidation) comes right after: the full documentation and library pass, platform services, and the
 tutorial's "File dialogs", ending with a review by CI tests on GitHub.
 
@@ -306,6 +323,10 @@ Carried as they were at the release; the imaging points are where the editor may
   their own outlines, centred over an average lowercase letter (mark attachment comes with Type III's shaping); a
   soft hyphen is drawn as a hyphen by fonts that show it, but layout treats it as ignorable (a hyphen at a break
   there is for later).
+- 6a: rich text in the editor app is whole-layer (the root style from the options bar); styling a selection
+  needs rich text areas in the UI (0.36). A 0.34 script recorded with hashes may fail them on text steps (a code
+  here and there at glyph edges from 32-bit positions); play it `without_hashes`. Area text has no vertical
+  alignment, and its box is resized by its frame's numbers, not by handles on the canvas.
 - 5b: bk_sans has no localized forms (Bulgarian shapes, Serbian and Macedonian italic б п т ...: GSUB, with Type
   II), no historic Cyrillic (Ѣ Ѫ Ѧ Ѳ Ѵ, titlos) and no polytonic Greek (with Type III's mark attachment); a U+0301
   typed after a Greek capital draws over it, not at its left (Ά itself is precomposed). Box drawing and shade blocks

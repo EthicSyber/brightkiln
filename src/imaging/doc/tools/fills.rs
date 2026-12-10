@@ -5,10 +5,11 @@ use super::{state_of, Gesture, GradientStops, Moved, TextFor, Tool, ToolCursor, 
 use crate::actions::Mods;
 use crate::imaging::doc::{
     Command, Content, Document, Fill, Gradient, HandleKind, History, Layer, LayerId, Overlay, OverlayLine, Sample,
-    TextLayer, View,
+    TextFrame, TextLayer, TextLayerFont, View,
 };
 use crate::imaging::resample::Affine;
 use crate::imaging::{Depth, ImagingError};
+use crate::text::{DecorationLine, Family, FontStyle, FontWeight, Style};
 
 /// The gradient's line (the bounds' colour).
 const LINE: OverlayLine = OverlayLine::Solid([0, 160, 255, 255]);
@@ -372,7 +373,7 @@ impl Tools {
         let c = view.to_canvas(p.0, p.1);
         let doc = hist.document();
         let Some(id) = text_at(doc, c) else {
-            self.text_wanted(hist, None, c);
+            self.gesture = Some(Gesture::TextBox { pointer, press: p, a: c, b: c, dragged: false });
             return;
         };
         if self.layer != Some(id) {
@@ -399,12 +400,36 @@ impl Tools {
         });
     }
 
+    /// The text tool dragged away from text layers: the box follows the pointer.
+    pub(super) fn text_box_drag(&mut self, _hist: &History, view: &View, p: (f64, f64)) {
+        let threshold = self.settings.options.general.drag_threshold;
+        let c = view.to_canvas(p.0, p.1);
+        if let Some(Gesture::TextBox { press, b, dragged, .. }) = self.gesture.as_mut() {
+            if !*dragged && (p.0 - press.0).hypot(p.1 - press.1) >= threshold {
+                *dragged = true;
+            }
+            *b = c;
+        }
+    }
+
+    /// The text tool released away from text layers: point text at the press, or area text in the box dragged
+    /// (at least a pixel each way).
+    pub(super) fn text_box_up(&mut self, hist: &History, a: (f64, f64), b: (f64, f64), dragged: bool) {
+        let (x0, y0, x1, y1) = super::select::text_box(a, b);
+        if dragged && x1 - x0 >= 1.0 && y1 - y0 >= 1.0 {
+            self.text_for = Some(TextFor::NewArea((x0, y0, x1 - x0, y1 - y0)));
+            self.events.push_back(ToolEvent::TextWanted { layer: None, at: (x0, y0), text: String::new() });
+        } else {
+            self.text_wanted(hist, None, a);
+        }
+    }
+
     /// Asks the app for text: for the text layer `layer`, or a new one at canvas point `at`.
     pub(super) fn text_wanted(&mut self, hist: &History, layer: Option<LayerId>, at: (f64, f64)) {
         let text = layer
             .and_then(|id| hist.document().layer(id))
             .and_then(|l| match &l.content {
-                Content::Text(t) => Some(t.text.clone()),
+                Content::Text(t) => Some(t.text.text().to_string()),
                 _ => None,
             })
             .unwrap_or_default();
@@ -413,6 +438,47 @@ impl Tools {
             None => TextFor::New(at),
         });
         self.events.push_back(ToolEvent::TextWanted { layer, at, text });
+    }
+
+    /// A new text layer of `text` as the text tool's options and the foreground colour set it: point text with its
+    /// origin on the pixel corner nearest `at`, or area text in a box.
+    fn new_text(&self, doc: &Document, text: &str, target: TextFor) -> TextLayer {
+        let o = &self.settings.options.text;
+        let mut t = TextLayer::new(text);
+        if !o.family.is_empty() {
+            if let Some(f) = doc_font(doc, &o.family) {
+                t.fonts = vec![f];
+            }
+        }
+        let mut root = Style::new().size_px(o.size as f32).color(self.colors[0]);
+        if let Some(f) = t.fonts.first() {
+            root = root.families(vec![Family::Named(f.family.clone())]);
+        }
+        if o.bold {
+            root = root.weight(FontWeight::bold());
+        }
+        if o.italic {
+            root = root.style(FontStyle::Italic);
+        }
+        if o.underline {
+            root = root.decoration(DecorationLine::underline());
+        }
+        t.text.set_root(root);
+        if o.line_spacing != 1.0 {
+            t.set_line_spacing(o.line_spacing);
+        }
+        t.align = o.align;
+        t.antialias = o.antialias;
+        let r = |v: f64| v.clamp(-1e9, 1e9).round();
+        match target {
+            TextFor::NewArea((x, y, w, h)) => {
+                t.frame = TextFrame::Area { width: w, height: Some(h) };
+                t.placement = Affine::translate(r(x), r(y));
+            }
+            TextFor::New(at) => t.placement = Affine::translate(r(at.0), r(at.1)),
+            TextFor::Layer(_) => {}
+        }
+        t
     }
 
     /// Gives the text the last [`ToolEvent::TextWanted`] asked for: a new text layer (one step, `"add text"`; set
@@ -430,19 +496,11 @@ impl Tools {
     fn put_text(&mut self, hist: &mut History, text: &str) -> Result<(), ImagingError> {
         let Some(target) = self.text_for else { return Err(ImagingError::invalid("no text is wanted")) };
         match target {
-            TextFor::New(at) => {
+            TextFor::New(_) | TextFor::NewArea(_) => {
                 if text.is_empty() {
                     return Ok(());
                 }
-                let o = &self.settings.options.text;
-                let mut t = TextLayer::new(text);
-                t.size = o.size;
-                t.color = self.colors[0];
-                t.align = o.align;
-                t.line_spacing = o.line_spacing;
-                t.antialias = o.antialias;
-                // the origin on the pixel corner nearest the point clicked
-                t.placement = Affine::translate(at.0.clamp(-1e9, 1e9).round(), at.1.clamp(-1e9, 1e9).round());
+                let t = self.new_text(hist.document(), text, target);
                 t.check()?;
                 let name: String = text.lines().next().unwrap_or("").chars().take(32).collect();
                 let doc = hist.document();
@@ -464,11 +522,11 @@ impl Tools {
                 let Some(Content::Text(old)) = hist.document().layer(id).map(|l| &l.content) else {
                     return Err(ImagingError::invalid(format!("layer {} is not a text layer", id.0)));
                 };
-                if old.text == text {
+                if old.text.text() == text {
                     return Ok(());
                 }
                 let mut t = old.clone();
-                t.text = text.to_string();
+                t.set_plain_text(text);
                 t.check()?;
                 hist.set_text(id, t)?;
                 self.events.push_back(ToolEvent::StepMade("edit text".into()));
@@ -505,4 +563,22 @@ fn text_at(doc: &Document, c: (f64, f64)) -> Option<LayerId> {
         None
     }
     walk(doc.layers(), c)
+}
+
+/// The font of the document's text layers under `family` (ASCII case-insensitively), the first found.
+fn doc_font(doc: &Document, family: &str) -> Option<TextLayerFont> {
+    fn walk(v: &[Layer], family: &str) -> Option<TextLayerFont> {
+        for l in v {
+            if let Content::Text(t) = &l.content {
+                if let Some(f) = t.fonts.iter().find(|f| f.family.eq_ignore_ascii_case(family)) {
+                    return Some(f.clone());
+                }
+            }
+            if let Some(f) = walk(l.children(), family) {
+                return Some(f);
+            }
+        }
+        None
+    }
+    walk(doc.layers(), family)
 }

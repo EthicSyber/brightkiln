@@ -217,12 +217,12 @@ def test_the_python_demo_writes_every_file(python_files):
     xf_lines, text_lines = xf_lines[:tx], xf_lines[tx:]
     assert text_lines[:10] == ["add a title: shows 120x54 at 100,16", "add a note, skewed: shows 78x15 at 221,158",
                                "edit the title: 2 lines, 24 carets", "move the note: shows 78x15 at 215,162",
-                               "flip the title: shows 155x68 at 83,16", "turn the canvas: 200x320, 47516 bytes kept",
+                               "flip the title: shows 155x68 at 83,20", "turn the canvas: 200x320, 47516 bytes kept",
                                "rasterize the note: pixels",
                                "steps: add text, add text, edit text, move, flip layer horizontal, rotate canvas 90, "
                                "rasterize",
                                "undone twice, redone once: 6 to undo",
-                               "text.bkimage: version 2, reads back as the same document"]
+                               "text.bkimage: version 5, reads back as the same document"]
     fl = next(i for i, l in enumerate(text_lines) if l.startswith("select a soft ellipse: "))  # filters' (2e)
     text_lines, filter_lines = text_lines[:fl], text_lines[fl:]
     assert text_lines[10].endswith(" bytes, 10 entries") and text_lines[11:] == ["played back: the same document"]

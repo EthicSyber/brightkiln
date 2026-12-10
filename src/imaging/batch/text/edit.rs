@@ -1,17 +1,19 @@
 //! The text of the editing tools' options (0.34): the magic wand and colour range settings, selection ops
 //! and combines, read by session scripts and, on their own, by the C and Python calls (one JSON object each).
 
-use super::io::{text_names, Obj};
+use super::io::{payload, put_one, same_by_value, text_names, variant, Ctx, Obj, Text};
 use super::options::read_obj;
 use crate::data::DataError;
+use crate::data::{Node, Value};
 use crate::imaging::batch::Anchor;
 use crate::imaging::composite::BlendMode;
 use crate::imaging::doc::{
     check_brush, Brush, ColorRange, Combine, Fill, Gradient, GradientKind, LayerId, LayerSource, Parts, Resampling,
-    Sample, Shape, ShapeKind, Spread, StrokeTool, TextAlign, TextLayer, TextLayout, Wand,
+    Sample, Shape, ShapeKind, Spread, StrokeTool, TextAlign, TextFrame, TextLayer, TextLayout, Wand,
 };
 use crate::imaging::path::{Cap, Join, LineStyle};
 use crate::imaging::resample::{Affine, Sampler};
+use crate::text::{RichText, Style};
 
 text_names!(Combine, "combine", {
     Combine::Replace => "replace",
@@ -438,21 +440,118 @@ text_names!(TextAlign, "alignment", {
     TextAlign::Left => "left",
     TextAlign::Centre => "centre",
     TextAlign::Right => "right",
+    TextAlign::Justify => "justify",
 });
 
-/// A text layer's settings besides its text and font: `size`, `color`, `line_spacing`, `align` (`left`,
-/// `centre`, `right`), `placement` (`[a, b, c, d, e, f]`: x' = a·x + b·y + c, y' = d·x + e·y + f) and
-/// `antialias`, each optional (the value held stays).
+/// A style as CSS declaration text ([`Style::to_css`], [`Style::from_css`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Css(pub(crate) Style);
+
+impl Text for Css {
+    fn get(c: &mut Ctx<'_>, n: Node<'_>) -> Option<Css> {
+        let Some(t) = n.as_str() else {
+            c.expected(n, "a style as CSS declarations (\"font-weight: bold; color: #c00\")");
+            return None;
+        };
+        match Style::from_css(t) {
+            Ok(s) => Some(Css(s)),
+            Err(e) => {
+                c.fail(n, format!("the style: {}", e.message()));
+                None
+            }
+        }
+    }
+    fn put(&self, c: &mut Ctx<'_>) -> Option<Value> {
+        if !self.0.is_valid() {
+            c.fail_plain("a style holds values out of range (see Style::from_css)");
+            return None;
+        }
+        Some(Value::String(self.0.to_css()))
+    }
+    fn same(&self, o: &Css) -> bool {
+        self.0.to_css() == o.0.to_css()
+    }
+}
+
+/// A span of a text layer's text: its byte range and style.
+#[derive(Clone, Debug, Default)]
+struct SpanT {
+    start: u64,
+    end: u64,
+    style: Css,
+}
+
+fn span_fields(o: &mut Obj<'_, '_, '_>, v: &mut SpanT) {
+    o.req("start", &mut v.start);
+    o.req("end", &mut v.end);
+    o.req("style", &mut v.style);
+}
+
+super::io::text_struct!(SpanT, span_fields);
+
+/// The area of area text.
+#[derive(Clone, Copy, Debug, Default)]
+struct AreaT {
+    width: f64,
+    height: Option<f64>,
+}
+
+fn area_fields(o: &mut Obj<'_, '_, '_>, v: &mut AreaT) {
+    o.req("width", &mut v.width);
+    o.some("height", &mut v.height);
+}
+
+super::io::text_struct!(AreaT, area_fields);
+
+/// Point or area text: `"point"`, or `{"area": {"width": w, "height": h}}` (`height` optional).
+impl Text for TextFrame {
+    fn get(c: &mut Ctx<'_>, n: Node<'_>) -> Option<TextFrame> {
+        match variant(c, n, "frame", &["point"], &["area"])? {
+            ("point", _) => Some(TextFrame::Point),
+            (k, v) => payload::<AreaT>(c, k, v).map(|a| TextFrame::Area { width: a.width, height: a.height }),
+        }
+    }
+    fn put(&self, c: &mut Ctx<'_>) -> Option<Value> {
+        match *self {
+            TextFrame::Area { width, height } => put_one(c, "area", &AreaT { width, height }),
+            _ => Some(Value::String("point".into())),
+        }
+    }
+    fn same(&self, o: &TextFrame) -> bool {
+        same_by_value(self, o)
+    }
+}
+
+/// A text layer's settings besides its text and fonts: `style` (the root style as CSS declarations, default
+/// `font-size: 32px`), `spans` (`[{"start", "end", "style"}]`, byte ranges of the text that nest), `frame`
+/// (`"point"` or `{"area": {"width", "height"}}`), `align` (`left`, `centre`, `right`, `justify`), `placement`
+/// (`[a, b, c, d, e, f]`: x' = a·x + b·y + c, y' = d·x + e·y + f) and `antialias`, each optional (the value held
+/// stays).
 pub(crate) fn text_settings_fields(o: &mut Obj<'_, '_, '_>, v: &mut TextLayer) {
     let d = TextLayer::new("");
-    o.opt("size", &mut v.size, &d.size);
-    let z = v.size;
-    o.check("size", z.is_finite() && (0.5..=4096.0).contains(&z), "a text layer's size is 0.5 to 4096 pixels");
-    o.opt("color", &mut v.color, &d.color);
-    o.check("color", color_ok(&v.color), "a colour's samples are 0 to 1");
-    o.opt("line_spacing", &mut v.line_spacing, &d.line_spacing);
-    let l = v.line_spacing;
-    o.check("line_spacing", l.is_finite() && (0.0..=16.0).contains(&l), "a text layer's line spacing is 0 to 16");
+    let mut root = Css(v.text.root().clone());
+    o.opt("style", &mut root, &Css(d.text.root().clone()));
+    let mut spans: Vec<SpanT> = v
+        .text
+        .spans()
+        .iter()
+        .map(|s| SpanT { start: s.range.start as u64, end: s.range.end as u64, style: Css(s.style.clone()) })
+        .collect();
+    o.opt("spans", &mut spans, &Vec::new());
+    if o.reading() {
+        let mut t = RichText::new(v.text.text(), root.0);
+        let mut why = None;
+        for s in &spans {
+            let r = s.start.min(usize::MAX as u64) as usize..s.end.min(usize::MAX as u64) as usize;
+            if let Err(e) = t.push_span(r, s.style.0.clone()) {
+                why = Some(e.message().to_string());
+                break;
+            }
+        }
+        o.check("spans", why.is_none(), why.as_deref().unwrap_or(""));
+        v.text = t;
+    }
+    o.opt("frame", &mut v.frame, &d.frame);
     o.opt("align", &mut v.align, &d.align);
     let p = v.placement;
     let mut m = [p.a, p.b, p.c, p.d, p.e, p.f];
@@ -461,14 +560,49 @@ pub(crate) fn text_settings_fields(o: &mut Obj<'_, '_, '_>, v: &mut TextLayer) {
     o.opt("antialias", &mut v.antialias, &d.antialias);
 }
 
-/// A text layer's text and settings: `text` and the settings of [`text_settings_fields`], each optional.
-fn text_all_fields(o: &mut Obj<'_, '_, '_>, v: &mut TextLayer) {
-    o.opt("text", &mut v.text, &String::new());
-    text_settings_fields(o, v);
+/// 0.34's settings, read only (never written): `size` (the root's font size in pixels), `color` (its colour) and
+/// `line_spacing` (its line height as a factor of the main font's: `normal` for 1, else pixels), applied after
+/// the other settings.
+pub(crate) fn text_shorthand_fields(o: &mut Obj<'_, '_, '_>, v: &mut TextLayer) {
+    let (mut size, mut color, mut spacing) = (None::<f64>, None::<[f32; 4]>, None::<f64>);
+    o.some("size", &mut size);
+    o.some("color", &mut color);
+    o.some("line_spacing", &mut spacing);
+    if o.reading() {
+        if let Some(z) = size {
+            o.check("size", z.is_finite() && (0.5..=4096.0).contains(&z), "a text layer's size is 0.5 to 4096 pixels");
+            v.set_size(z as f32);
+        }
+        if let Some(c) = color {
+            o.check("color", color_ok(&c), "a colour's samples are 0 to 1");
+            v.set_color(c);
+        }
+        if let Some(l) = spacing {
+            o.check(
+                "line_spacing",
+                l.is_finite() && (0.0..=16.0).contains(&l),
+                "a text layer's line spacing is 0 to 16",
+            );
+            v.set_line_spacing(l);
+        }
+    }
 }
 
-/// A text layer's text and settings from option text, starting from `v` (keys left out keep its values; the font
-/// stays).
+/// A text layer's text and settings: `text`, the settings of [`text_settings_fields`] and 0.34's
+/// ([`text_shorthand_fields`]), each optional. New text without `spans` keeps the spans where they still fit
+/// ([`TextLayer::set_plain_text`]).
+fn text_all_fields(o: &mut Obj<'_, '_, '_>, v: &mut TextLayer) {
+    let mut s = v.text.text().to_string();
+    o.opt("text", &mut s, &String::new());
+    if o.reading() && s != v.text.text() {
+        v.set_plain_text(&s);
+    }
+    text_settings_fields(o, v);
+    text_shorthand_fields(o, v);
+}
+
+/// A text layer's text and settings from option text, starting from `v` (keys left out keep its values; the fonts
+/// stay).
 pub(crate) fn text_from_text(text: &str, v: TextLayer) -> Result<TextLayer, DataError> {
     read_obj(text, v, text_all_fields)
 }
@@ -483,56 +617,71 @@ pub(crate) fn text_to_text(v: &TextLayer) -> Result<String, DataError> {
 struct LineT {
     start: u64,
     end: u64,
+    top: f64,
+    height: f64,
+    baseline: f64,
     x: f64,
     width: f64,
-    baseline: f64,
+    offsets: Vec<u64>,
     carets: Vec<f64>,
 }
 
 #[derive(Clone, Debug, Default)]
 struct LayoutT {
-    ascent: f64,
-    descent: f64,
-    line_height: f64,
+    width: f64,
+    height: f64,
+    shown: u64,
     lines: Vec<LineT>,
 }
 
 fn line_fields(o: &mut Obj<'_, '_, '_>, v: &mut LineT) {
     o.req("start", &mut v.start);
     o.req("end", &mut v.end);
+    o.req("top", &mut v.top);
+    o.req("height", &mut v.height);
+    o.req("baseline", &mut v.baseline);
     o.req("x", &mut v.x);
     o.req("width", &mut v.width);
-    o.req("baseline", &mut v.baseline);
+    o.req("offsets", &mut v.offsets);
     o.req("carets", &mut v.carets);
 }
 
 fn layout_fields(o: &mut Obj<'_, '_, '_>, v: &mut LayoutT) {
-    o.req("ascent", &mut v.ascent);
-    o.req("descent", &mut v.descent);
-    o.req("line_height", &mut v.line_height);
+    o.req("width", &mut v.width);
+    o.req("height", &mut v.height);
+    o.req("shown", &mut v.shown);
     o.req("lines", &mut v.lines);
 }
 
 super::io::text_struct!(LineT, line_fields);
 super::io::text_struct!(LayoutT, layout_fields);
 
-/// A text layout as text (`{"ascent", "descent", "line_height", "lines": [{"start", "end", "x", "width", "baseline",
-/// "carets"}]}`).
+/// A text layout as text, in text space: `{"width", "height", "shown", "lines": [{"start", "end", "top",
+/// "height", "baseline", "x", "width", "offsets", "carets"}]}` (each line's bytes without its line break, its box,
+/// its first cluster's x and width, and a caret's x at each grapheme cluster boundary from its start to its end).
 pub(crate) fn layout_to_text(l: &TextLayout) -> Result<String, DataError> {
+    let (ox, oy) = l.offset;
+    let carets = crate::imaging::doc::text_line_carets(l);
+    let (w, h) = l.layout.size();
     let v = LayoutT {
-        ascent: l.ascent,
-        descent: l.descent,
-        line_height: l.line_height,
+        width: f64::from(w),
+        height: f64::from(h),
+        shown: l.shown as u64,
         lines: l
-            .lines
+            .layout
+            .lines()
             .iter()
-            .map(|n| LineT {
-                start: n.start as u64,
-                end: n.end as u64,
-                x: n.x,
-                width: n.width,
-                baseline: n.baseline,
-                carets: n.carets.clone(),
+            .zip(carets)
+            .map(|(n, c)| LineT {
+                start: c.start as u64,
+                end: c.end as u64,
+                top: oy + f64::from(n.top),
+                height: f64::from(n.height),
+                baseline: oy + f64::from(n.baseline),
+                x: ox + f64::from(n.x),
+                width: f64::from(n.width),
+                offsets: c.offsets.into_iter().map(|o| o as u64).collect(),
+                carets: c.xs,
             })
             .collect(),
     };

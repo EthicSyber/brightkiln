@@ -7655,9 +7655,11 @@ guide and the Rust documentation of `brightkiln::imaging::doc`; every result is 
   size=None, color=None, align=None, line_spacing=None, placement=None, antialias=None)` (those given change),
   `imaging.Document.set_text_font(layer, font=None, face=0)`, `imaging.Document.text(layer)`,
   `imaging.Document.text_settings(layer)` (a dict, defaults left out), `imaging.Document.text_font(layer)` (`(bytes,
-  face, built_in)`), `imaging.Document.text_layout(layer)` (a dict of `ascent`, `descent`, `line_height` and `lines`
-  with their `start`, `end`, `x`, `width`, `baseline` and `carets`) and `imaging.Document.rasterize(layer)` (a pixel
-  layer of the same pixels).
+  face, built_in)`), `imaging.Document.text_layout(layer)` (a dict of `width`, `height`, `shown` and `lines` with
+  their `start`, `end`, `top`, `height`, `baseline`, `x`, `width`, `offsets` and `carets`; 0.35) and
+  `imaging.Document.rasterize(layer)` (a pixel layer of the same pixels). Since 0.35 a text layer is rich text:
+  `text_settings` gives its `style` and `spans` (CSS declarations) and `frame`; `size`, `color` and `line_spacing`
+  set its root style.
 - Merges and groups (0.34): `imaging.Document.merge(layers, name="Merged")` (what the layers draw by themselves
   over transparency, trimmed, as one pixel layer at the topmost's place; a step "merge layers"; returns its id),
   `imaging.Document.merge_down(layer)` (with the layer below, named after it), `imaging.Document.merge_visible()`

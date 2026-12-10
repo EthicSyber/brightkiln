@@ -923,8 +923,8 @@ fn text_layers_draw_in_linear_light() {
     let mut rng = Lcg(5);
     doc.push(Layer::pixels("under", picture(&mut rng, 120, 50, Depth::U8))).unwrap();
     let mut t = TextLayer::new("Light");
-    t.size = 30.0;
-    t.color = [0.9, 0.2, 0.1, 1.0];
+    t.set_size(30.0);
+    t.set_color([0.9, 0.2, 0.1, 1.0]);
     let id = doc.push(Layer::text("t", t)).unwrap();
     doc.set_linear_light(true);
     let (drawn, x, y) = match &doc.layer(id).unwrap().content {

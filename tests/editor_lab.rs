@@ -304,12 +304,12 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
             "add a note, skewed: shows 78x15 at 221,158",
             "edit the title: 2 lines, 24 carets",
             "move the note: shows 78x15 at 215,162",
-            "flip the title: shows 155x68 at 83,16",
+            "flip the title: shows 155x68 at 83,20",
             "turn the canvas: 200x320, 47516 bytes kept",
             "rasterize the note: pixels",
             "steps: add text, add text, edit text, move, flip layer horizontal, rotate canvas 90, rasterize",
             "undone twice, redone once: 6 to undo",
-            "text.bkimage: version 2, reads back as the same document",
+            "text.bkimage: version 5, reads back as the same document",
         ]
     );
     assert!(lines[n + 88].starts_with("session.json: ") && lines[n + 88].ends_with(" bytes, 10 entries"));

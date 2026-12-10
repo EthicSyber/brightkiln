@@ -9,10 +9,11 @@ use brightkiln::font::{Face, GlyphId, Segment};
 use brightkiln::imaging::doc::{
     load, Command, Content, Document, Fill, History, Layer, LayerId, LayerSource, LoadOptions, OraOptions, Parts,
     PsdOptions, Resampling, SaveOptions, Script, SelectOp, Shape, ShapeKind, Stroke, StrokePoint, StrokeTool,
-    TextAlign, TextFont, TextLayer,
+    TextAlign, TextFont, TextFrame, TextLayer, TextLayerFont,
 };
 use brightkiln::imaging::resample::{Affine, Projective};
 use brightkiln::imaging::{Depth, ErrorKind, Orientation, Raster};
+use brightkiln::text::{DecorationLine, DecorationStyle, FontStyle, FontWeight, Style, Synthesis};
 use brightkiln::Rect;
 use doc_fix::{random_doc, test_font, Lcg};
 
@@ -88,34 +89,28 @@ struct Glyph {
     bounds: (i64, i64, i64, i64),
 }
 
-/// The glyphs of a text layer as the documented rule places them.
+/// The glyphs of a text layer as the documented rule places them: the layout's glyphs (the lines shown), each its
+/// face's outline (emboldened, then sheared, where synthesized) scaled and placed.
 fn ref_glyphs(t: &TextLayer) -> Vec<Glyph> {
-    let font = Face::new(t.font.data().to_vec(), t.font.face()).unwrap();
-    let m = font.line_metrics();
-    let (upem, a, d, g) = (font.units_per_em() as f64, m.ascent as f64, m.descent as f64, m.line_gap as f64);
-    let s = t.size / upem;
-    let lh = (a + d + g) * s * t.line_spacing;
+    let l = t.layout().unwrap();
+    let mut fonts = vec![Face::new(TextFont::builtin().data().to_vec(), 0).unwrap()];
+    for f in &t.fonts {
+        fonts.push(Face::new(f.font.data().to_vec(), f.font.face()).unwrap());
+    }
+    let (ox, oy) = l.offset;
     let mut out = Vec::new();
-    for (i, line) in t.text.split('\n').enumerate() {
-        let base = a * s + i as f64 * lh;
-        let ids: Vec<(GlyphId, f64)> = line
-            .chars()
-            .map(|c| {
-                let id = font.glyph(c).unwrap_or(GlyphId(0));
-                (id, font.advance(id) as f64)
-            })
-            .collect();
-        let width = ids.iter().fold(0.0f64, |w, (_, adv)| w + adv * s);
-        let x0 = match t.align {
-            TextAlign::Left => 0.0,
-            TextAlign::Centre => -width / 2.0,
-            _ => -width,
-        };
-        let mut pen = 0.0f64;
-        for (id, adv) in ids {
-            let gx = x0 + pen;
-            pen += adv * s;
-            let Ok(o) = font.outline(id) else { continue };
+    {
+        for g in l.layout.glyphs().iter().filter(|g| g.line < l.shown) {
+            let font = &fonts[g.face_id.0 as usize];
+            let s = g.size as f64 / font.units_per_em() as f64;
+            let Ok(mut o) = font.outline(g.glyph) else { continue };
+            if g.synthesis.bold {
+                o = o.embolden(Synthesis::bold_strength(font.units_per_em()));
+            }
+            if g.synthesis.oblique != 0.0 {
+                o = o.oblique(g.synthesis.oblique);
+            }
+            let (gx, base) = (ox + g.x as f64, oy + g.baseline as f64);
             let at = |p: &[f32; 2]| -> [f64; 2] {
                 let (x, y) = t.placement.apply(gx + p[0] as f64 * s, base - p[1] as f64 * s);
                 [x as f32 as f64, y as f32 as f64]
@@ -259,7 +254,7 @@ fn ref_draw(t: &TextLayer, depth: Depth) -> Option<Drawing> {
     }
     let top: f32 = if depth == Depth::U16 { 65535.0 } else { 255.0 };
     let code = |v: f32| (v.clamp(0.0, 1.0) * top).round() as u32;
-    let [r, g, b, a] = t.color.map(code);
+    let [r, g, b, a] = t.root().color.map(code);
     let tol = a as f64 * 1e-7 + 1e-9;
     let mut px = Vec::new();
     for y in y0..y1 {
@@ -341,6 +336,15 @@ fn placements() -> Vec<Affine> {
     ]
 }
 
+/// Spans of one colour that synthesize bold and oblique faces (the reference draws glyphs, in the root's colour).
+fn synthesized(t: &mut TextLayer, k: usize) {
+    let n = t.text.text().len();
+    if k.is_multiple_of(3) && n > 3 {
+        t.text.push_span(1..3, Style::new().weight(FontWeight::bold())).unwrap();
+        t.text.push_span(n - 2..n, Style::new().style(FontStyle::Italic)).unwrap();
+    }
+}
+
 #[test]
 fn text_draws_by_its_rule() {
     let mut cases = 0;
@@ -349,13 +353,18 @@ fn text_draws_by_its_rule() {
         for (ai, align) in [TextAlign::Left, TextAlign::Centre, TextAlign::Right].into_iter().enumerate() {
             for (pi, p) in placements().into_iter().enumerate() {
                 let mut t = TextLayer::new(["Hi, kiln!\nAx o.", "Ax.o\nW x"][fi]);
-                t.font = font.clone();
-                t.size = [17.0, 23.5, 11.0][ai];
-                t.color = [0.2, 0.6, 0.9, [1.0, 0.55][pi % 2]];
-                t.line_spacing = [1.0, 1.25][ai % 2];
+                t.set_font(font.clone());
+                t.set_size([17.0, 23.5, 11.0][ai]);
+                t.set_color([0.2, 0.6, 0.9, [1.0, 0.55][pi % 2]]);
+                t.set_line_spacing([1.0, 1.25][ai % 2]);
                 t.align = align;
                 t.placement = if align == TextAlign::Left { p } else { p.then(&Affine::translate(30.0, 0.0)) };
                 t.antialias = !(fi + ai + pi).is_multiple_of(5);
+                synthesized(&mut t, fi + ai + pi);
+                if pi == 3 {
+                    t.frame = TextFrame::Area { width: 40.0, height: Some(60.0) };
+                    t.align = [TextAlign::Left, TextAlign::Justify, TextAlign::Right][ai];
+                }
                 for depth in [Depth::U8, Depth::U16] {
                     loose += check_rule(&t, depth);
                     cases += 1;
@@ -378,10 +387,11 @@ fn cff_text_draws_by_its_rule() {
         let font = TextFont::from_bytes(&std::fs::read(format!("{dir}{file}")).unwrap(), 0).unwrap();
         for (pi, p) in placements().into_iter().enumerate().take(4) {
             let mut t = TextLayer::new(text);
-            t.font = font.clone();
-            t.size = [19.0, 9.5][fi];
+            t.set_font(font.clone());
+            t.set_size([19.0, 9.5][fi]);
             t.placement = p;
             t.antialias = pi != 2;
+            synthesized(&mut t, pi);
             loose += check_rule(&t, Depth::U8);
         }
     }
@@ -390,28 +400,150 @@ fn cff_text_draws_by_its_rule() {
 
 #[test]
 fn text_layouts_follow_the_rule() {
+    // point text, centred: each line centred on the origin
     let mut t = TextLayer::new("ab\ncde");
-    t.size = 20.0;
+    t.set_size(20.0);
     t.align = TextAlign::Centre;
-    t.line_spacing = 1.5;
+    t.set_line_spacing(1.5);
     let l = t.layout().unwrap();
-    assert_eq!(l.lines.len(), 2);
-    assert_eq!((l.lines[1].start, l.lines[1].end), (3, 6));
-    assert_eq!(l.lines[1].carets.len(), 4);
-    for line in &l.lines {
-        assert!((line.x + line.width / 2.0).abs() < 1e-12, "centred on the origin");
-        assert_eq!(*line.carets.last().unwrap(), line.x + line.width);
+    let lines = l.layout.lines();
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[1].range, 3..6);
+    for line in lines {
+        let mid = l.offset.0 + line.x as f64 + line.width as f64 / 2.0;
+        assert!(mid.abs() < 1e-4, "centred on the origin: {mid}");
     }
-    assert!((l.lines[1].baseline - l.lines[0].baseline - l.line_height).abs() < 1e-12);
-    let font = Face::new(t.font.data().to_vec(), 0).unwrap();
-    let m = font.line_metrics();
-    let s = 20.0 / font.units_per_em() as f64;
-    assert!((l.line_height - (m.ascent + m.descent + m.line_gap) as f64 * s * 1.5).abs() < 1e-9);
-    assert!((l.lines[0].baseline - m.ascent as f64 * s).abs() < 1e-9);
+    // the line height is 1.5 times bk_sans's (ascent 900, descent 250, no gap), its half-leading above the ascent
+    assert!((lines[1].top - lines[0].top - 1.5 * 23.0).abs() < 1e-3);
+    assert!((l.layout.first_baseline() - (18.0 + (34.5 - 23.0) / 2.0)).abs() < 1e-3);
+    // area text wraps in its width, aligns in it, and hides the lines past its height
+    let mut a = TextLayer::new("one two three four five six");
+    a.set_size(10.0);
+    a.frame = TextFrame::Area { width: 40.0, height: None };
+    a.align = TextAlign::Right;
+    let la = a.layout().unwrap();
+    assert!(la.layout.lines().len() > 2 && la.shown == la.layout.lines().len());
+    for line in la.layout.lines() {
+        assert!((line.x + line.width - 40.0).abs() < 1e-3, "right aligned in the area");
+    }
+    assert!(!a.overflows().unwrap());
+    a.frame = TextFrame::Area { width: 40.0, height: Some(25.0) };
+    let lb = a.layout().unwrap();
+    assert_eq!(lb.shown, 2);
+    assert!(a.overflows().unwrap());
+    let mut tall = a.clone();
+    tall.frame = TextFrame::Area { width: 40.0, height: None };
+    let (all, two) = (drawn(&tall, Depth::U8), drawn(&a, Depth::U8));
+    assert!(two.0.height() < all.0.height(), "fewer lines drawn");
     // an empty text has one empty line and draws nothing
     let (r, x, y) = drawn(&TextLayer::new(""), Depth::U8);
     assert_eq!((r.width(), r.height(), x, y), (0, 0, 0, 0));
-    assert_eq!(TextLayer::new("").layout().unwrap().lines.len(), 1);
+    assert_eq!(TextLayer::new("").layout().unwrap().layout.lines().len(), 1);
+}
+
+/// Layers of several colours and decorations: each colour drawn where it alone would be, decorations under and
+/// over the glyphs, and colours composited where they overlap.
+#[test]
+fn colours_and_decorations_paint_in_order() {
+    let mut t = TextLayer::new("AAAA    oooo");
+    t.set_size(30.0);
+    t.placement = Affine::translate(2.0, 2.0);
+    t.text.push_span(0..4, Style::new().color([1.0, 0.0, 0.0, 1.0])).unwrap();
+    t.text.push_span(8..12, Style::new().color([0.0, 0.0, 1.0, 0.5])).unwrap();
+    let (r, x, y) = drawn(&t, Depth::U8);
+    // each half alone
+    let mut red = TextLayer::new("AAAA");
+    red.set_size(30.0);
+    red.set_color([1.0, 0.0, 0.0, 1.0]);
+    red.placement = t.placement;
+    let (rr, rx, ry) = drawn(&red, Depth::U8);
+    let px = |r: &brightkiln::imaging::Raster, x: i32, y: i32, cx: i32, cy: i32| -> [u32; 4] {
+        let (u, v) = (cx - x, cy - y);
+        if u < 0 || v < 0 || u >= r.width() as i32 || v >= r.height() as i32 {
+            return [0; 4];
+        }
+        codes(r)[(v as u32 * r.width() + u as u32) as usize]
+    };
+    for cy in ry..ry + rr.height() as i32 {
+        for cx in rx..rx + rr.width() as i32 {
+            assert_eq!(px(&r, x, y, cx, cy), px(&rr, rx, ry, cx, cy), "the red part at {cx},{cy}");
+        }
+    }
+    let blue: Vec<[u32; 4]> = codes(&r).into_iter().filter(|p| p[2] > 0).collect();
+    assert!(!blue.is_empty() && blue.iter().all(|p| p[0] == 0 && p[3] <= 128));
+    // an underline under the glyphs and a line-through over them, in their own colours
+    let mut d = TextLayer::new("xxxx");
+    d.set_size(40.0);
+    d.set_color([0.0, 0.0, 0.0, 1.0]);
+    d.placement = Affine::translate(1.0, 1.0);
+    d.text
+        .push_span(0..4, Style::new().decoration(DecorationLine::line_through()).decoration_color([0.0, 1.0, 0.0, 1.0]))
+        .unwrap();
+    let (dr, _, _) = drawn(&d, Depth::U8);
+    let greens = codes(&dr).iter().filter(|p| p[1] == 255 && p[3] == 255).count();
+    assert!(greens > 40, "the line-through over the glyphs: {greens}");
+    let mut u = TextLayer::new("xxxx");
+    u.set_size(40.0);
+    u.text
+        .push_span(
+            0..4,
+            Style::new()
+                .decoration(DecorationLine::underline())
+                .decoration_style(DecorationStyle::Wavy)
+                .decoration_color([1.0, 0.0, 1.0, 1.0]),
+        )
+        .unwrap();
+    let (ur, _, _) = drawn(&u, Depth::U16);
+    assert!(codes(&ur).iter().any(|p| p[0] == 65535 && p[2] == 65535 && p[3] == 65535));
+    // 16-bit and 8-bit drawings agree to a code
+    let (a8, b16) = (codes(&drawn(&t, Depth::U8).0), codes(&drawn(&t, Depth::U16).0));
+    for (p, q) in a8.iter().zip(&b16) {
+        assert!((p[3] as f64 - q[3] as f64 / 257.0).abs() <= 1.0 + 1e-9, "{p:?} {q:?}");
+        if p[3] > 8 {
+            for k in 0..3 {
+                assert!((p[k] as f64 - q[k] as f64 / 257.0).abs() <= 2.0 + 1e-9, "{p:?} {q:?}");
+            }
+        }
+    }
+}
+
+/// 0.34's files and scripts (written at 9c3a664 by a program of that commit): versions 2, 3 and 4 read as rich
+/// text layers drawn where 0.34 drew them (bk_sans and the fixture font have no kerning: the same pixels to a code
+/// at glyph edges, from 32-bit positions), and a script of 0.34's text steps plays the same way.
+#[test]
+fn version_4_files_and_scripts_draw_where_0_34_drew_them() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/assets/text_layers_034/");
+    let read_png =
+        |name: &str| brightkiln::imaging::open(format!("{dir}{name}.png"), &Default::default()).unwrap().raster;
+    let near = |a: &brightkiln::imaging::Raster, b: &brightkiln::imaging::Raster, what: &str| {
+        assert_eq!((a.width(), a.height()), (b.width(), b.height()), "{what}");
+        let (ca, cb) = (codes(a), codes(b));
+        let top = if a.format().depth == Depth::U16 { 65535.0 } else { 255.0 };
+        let mut off = 0;
+        for (p, q) in ca.iter().zip(&cb) {
+            let d = (0..4).map(|k| (p[k] as f64 - q[k] as f64).abs() / top).fold(0.0, f64::max);
+            assert!(d <= 3.0 / 255.0 + 1e-9, "{what}: {p:?} {q:?}");
+            if d > 0.0 {
+                off += 1;
+            }
+        }
+        assert!(off * 50 < ca.len(), "{what}: {off} of {} pixels differ", ca.len());
+    };
+    for (name, version) in [("v2", 2), ("v3_16", 3), ("v4", 4)] {
+        let bytes = std::fs::read(format!("{dir}{name}.bkimage")).unwrap();
+        assert_eq!(u16::from_le_bytes([bytes[20], bytes[21]]), version);
+        let back = load(&bytes, &LoadOptions::default()).unwrap().document;
+        assert_eq!(texts(&back).len(), 4, "{name}");
+        near(&back.flatten(&Default::default()).unwrap(), &read_png(name), name);
+        // saved again: version 5, reading back equal
+        let again = back.to_bkimage(&SaveOptions::default()).unwrap();
+        assert_eq!(u16::from_le_bytes([again[20], again[21]]), 5);
+        assert_eq!(load(&again, &LoadOptions::default()).unwrap().document, back);
+    }
+    let script = Script::load(format!("{dir}session.json"), &Default::default()).unwrap();
+    let mut h = History::new(Document::new(128, 72, Depth::U8).unwrap(), Default::default());
+    script.play(&mut h, &Default::default()).unwrap();
+    near(&h.document().flatten(&Default::default()).unwrap(), &read_png("session"), "session");
 }
 
 // ------------------------------------------------------------------ everything else
@@ -668,8 +800,9 @@ fn text_steps_undo_exactly() {
         let mut h = History::new(d0.clone(), Default::default());
         let id = texts(&d0)[0];
         let mut t = text_of(&d0, id);
-        t.text.push_str("\nmore");
-        t.size += 3.5;
+        let more = format!("{}\nmore", t.text.text());
+        t.set_plain_text(&more);
+        t.set_size(t.root().font_size + 3.5);
         h.set_text(id, t.clone()).unwrap();
         assert_eq!(h.undo_name(), Some("edit text"));
         let _ = h.translate(id, 3, 5, Parts::Both);
@@ -702,14 +835,14 @@ fn text_steps_undo_exactly() {
 }
 
 #[test]
-fn bkimage_files_are_version_2_only_with_text() {
+fn bkimage_files_are_version_5_only_with_text() {
     let version = |b: &[u8]| u16::from_le_bytes([b[20], b[21]]);
     for seed in 0..16u64 {
         let depth = if seed.is_multiple_of(2) { Depth::U8 } else { Depth::U16 };
         let d = text_doc(seed + 700, depth);
         let bytes = d.to_bkimage(&SaveOptions::default()).unwrap();
         assert_eq!(&bytes[8..12], b"HEAD");
-        assert_eq!(version(&bytes), 2);
+        assert_eq!(version(&bytes), 5);
         let back = load(&bytes, &LoadOptions::default()).unwrap();
         assert_eq!(back.document, d, "seed {seed}");
         assert!(back.warnings.is_empty());
@@ -719,14 +852,14 @@ fn bkimage_files_are_version_2_only_with_text() {
         let plain = rasterized(&d);
         let pb = plain.to_bkimage(&SaveOptions::default()).unwrap();
         assert_eq!(version(&pb), 1);
-        assert!(!String::from_utf8_lossy(&pb).contains("\"version\": 2"));
+        assert!(!String::from_utf8_lossy(&pb).contains("\"version\": 5"));
         assert_eq!(load(&pb, &LoadOptions::default()).unwrap().document, plain);
     }
     // two layers of one font keep its bytes once
     let mut d = Document::new(30, 20, Depth::U8).unwrap();
     for s in ["one", "two"] {
         let mut t = TextLayer::new(s);
-        t.font = test_font();
+        t.set_font(test_font());
         d.push(Layer::text(s, t)).unwrap();
     }
     let bytes = d.to_bkimage(&SaveOptions::default()).unwrap();
@@ -742,7 +875,7 @@ fn openraster_and_psd_bake_text_into_its_pixels() {
         let mut d = Document::new(40, 30, depth).unwrap();
         let mut rng = Lcg(seed);
         let mut t = doc_fix::text_layer(&mut rng, 40, 30);
-        t.text = "Ax o".into();
+        t.set_plain_text("Ax o");
         let id = d.push(Layer::text("words", t)).unwrap();
         let ora = d.to_ora(&OraOptions::default()).unwrap();
         assert!(ora.warnings.iter().any(|w| w.message.contains("text layer")));
@@ -767,11 +900,11 @@ fn scripts_hold_text_layers_and_their_fonts() {
     let mut h = History::new(doc.clone(), Default::default());
     h.record_hashed();
     let mut t = TextLayer::new("Ax\no");
-    t.font = test_font();
+    t.set_font(test_font());
     t.placement = Affine::rotate(10.0).then(&Affine::translate(4.5, 2.0));
     let id = h.push(Layer::text("t", t.clone())).unwrap();
     let id2 = h.push(Layer::text("b", TextLayer::new("built in"))).unwrap();
-    t.size = 21.0;
+    t.set_size(21.0);
     h.set_text(id, t).unwrap();
     h.translate(id2, 2, 1, Parts::Both).unwrap();
     h.orient(Orientation::Rotate270).unwrap();
@@ -807,25 +940,38 @@ type Change = Box<dyn Fn(&mut TextLayer)>;
 fn hostile_settings_fail_cleanly() {
     let base = TextLayer::new("hi");
     let bad: Vec<Change> = vec![
-        Box::new(|t| t.size = f64::NAN),
-        Box::new(|t| t.size = 0.25),
-        Box::new(|t| t.size = 5000.0),
-        Box::new(|t| t.line_spacing = -1.0),
-        Box::new(|t| t.line_spacing = f64::INFINITY),
-        Box::new(|t| t.color = [0.0, 2.0, 0.0, 1.0]),
-        Box::new(|t| t.color = [f32::NAN, 0.0, 0.0, 1.0]),
+        Box::new(|t| t.set_size(f32::NAN)),
+        Box::new(|t| t.set_size(-1.0)),
+        Box::new(|t| t.set_line_spacing(-1.0)),
+        Box::new(|t| t.set_line_spacing(f64::INFINITY)),
+        Box::new(|t| t.set_color([0.0, 2.0, 0.0, 1.0])),
+        Box::new(|t| t.set_color([f32::NAN, 0.0, 0.0, 1.0])),
+        Box::new(|t| t.text.push_span(0..1, Style::new().color([0.0, 0.0, 9.0, 1.0])).unwrap()),
+        Box::new(|t| t.text.push_span(0..2, Style::new().weight(FontWeight::Absolute(0.0))).unwrap()),
+        Box::new(|t| {
+            for _ in 0..4097 {
+                t.text.push_span(0..1, Style::new()).unwrap();
+            }
+        }),
+        Box::new(|t| t.fonts = vec![TextLayerFont::new("", test_font())]),
+        Box::new(|t| t.fonts = vec![TextLayerFont::new("a\nb", test_font())]),
+        Box::new(|t| t.fonts = vec![TextLayerFont::named(test_font()); 65]),
+        Box::new(|t| t.frame = TextFrame::Area { width: 0.0, height: None }),
+        Box::new(|t| t.frame = TextFrame::Area { width: f64::NAN, height: None }),
+        Box::new(|t| t.frame = TextFrame::Area { width: 10.0, height: Some(-1.0) }),
+        Box::new(|t| t.frame = TextFrame::Area { width: 1e9, height: None }),
         Box::new(|t| t.placement.c = f64::NAN),
         Box::new(|t| t.placement.a = 1e40),
         Box::new(|t| t.placement = Affine::scale(0.0, 1.0)),
         Box::new(|t| t.placement = Affine::scale(1e-6, 1e-6)),
-        Box::new(|t| t.text = "tab\there".into()),
-        Box::new(|t| t.text = "cr\r\n".into()),
-        Box::new(|t| t.text = "x".repeat(70_000)),
-        Box::new(|t| t.text = "\n".repeat(5000)),
+        Box::new(|t| t.set_plain_text("bell\u{7}")),
+        Box::new(|t| t.set_plain_text("cr\r\n")),
+        Box::new(|t| t.set_plain_text(&"x".repeat(70_000))),
+        Box::new(|t| t.set_plain_text(&"\n".repeat(5000))),
         // too large to draw, too far out
         Box::new(|t| {
-            t.size = 4096.0;
-            t.text = "WWWWWWWWWWWWWWWWWWWW".into();
+            t.set_size(4096.0);
+            t.set_plain_text("WWWWWWWWWWWWWWWWWWWW");
         }),
         Box::new(|t| t.placement = Affine::translate(5e8, 0.0)),
     ];
@@ -870,8 +1016,8 @@ fn hostile_fonts_fail_cleanly() {
         }
         if let Ok(f) = TextFont::from_bytes(&b, 0) {
             let mut t = TextLayer::new("Ax.o W\nxo");
-            t.font = f;
-            t.size = 18.0;
+            t.set_font(f);
+            t.set_size(18.0);
             if d.push(Layer::text("t", t)).is_ok() {
                 drew += 1;
             }

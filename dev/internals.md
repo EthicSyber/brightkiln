@@ -813,21 +813,33 @@ module others will reuse.
   (`project.json` from `examples/resample_reference.rs`); `doc_fix::projective`, `parts`, `layer_transform` (and
   `command` and `select_op` use them); fuzz `projective_transform`.
 
-## Text layers (`imaging/doc/text.rs`, 0.34 2d3)
+## Text layers (`imaging/doc/text.rs`, 0.34 2d3; rich text 0.35 6a)
 
 - `TextFont` (an `Arc<Face>`: bytes, face, FNV hash, the `font::Face` read with `Face::for_text_layers` (lenient
-  on damaged files) for line metrics, characters, advances and outlines (0.35 4c1; 1b to 4b read the first three
-  with `font::compat` as swash did), or bk_sans's standing in for a document's font it cannot read
-  (`TextFont::from_document`, `stand_in`), metrics in font units, and a
-  `Mutex<Cache>` of characters' glyphs and advances and glyphs' outlines as `Seg`s, 4096 each; a glyph the reader
-  cannot read draws nothing), `TextLayer` (public settings plus a private `drawn: Option<Arc<Drawn>>`
-  holding the settings it drew, the format, the raster and its corner), `TextLayout` / `TextLine`.
+  on damaged files), or bk_sans's standing in for a document's font it cannot read (`TextFont::from_document`,
+  `stand_in`), metrics in font units, and a `Mutex<Cache>` of outlines as `Seg`s by (glyph, oblique bits, bold),
+  4096; a glyph the reader cannot read draws nothing; `outline_with` emboldens, then shears, as
+  `Synthesis::outline` does but through `outline_for_text_layers`). `TextLayer` (0.35 6a): `text: RichText`,
+  `fonts: Vec<TextLayerFont>` (family name, font), `frame` (`Point` / `Area`), `align` (+ `Justify`),
+  `placement`, `antialias`, plus private `drawn: Option<Arc<Drawn>>` and `set: Arc<Mutex<Option<LayerSet>>>`
+  (the `FontSet` of bk_sans and the layer's fonts, rebuilt when `fonts` differ; `faces[k]` is the `TextFont` of
+  `FaceId(k)`, bk_sans 0). `lay_out` runs `FontSet::layout` (width from an area), `TextLayout` is the `Layout`
+  with its `offset` (point text: −0, −w/2 or −w) and `shown` (lines within an area's height). Helpers keep 0.34's
+  shapes: `set_size`, `set_color`, `set_line_spacing` (normal for 1, else px of the main font), `set_font`
+  (the only font and the root's family), `font` (the main one), `set_plain_text` (`RichText::replace_range` over
+  the changed middle), `map_colors` (colour conversion), `from_v4` (0.34's settings: the placement moved by the
+  half-leading so glyphs stay put).
   `TextLayer::sync(fmt)` draws unless the drawing held is of these settings at that format: `doc::check` calls it,
   so every `insert`, `edit`, `replace`, `put_back`, `assemble` and `set_depth` keeps text drawn; the geometry
-  operations build their layer trees and call `sync_texts` before `set_canvas`. `draw`: `lay_out` (glyphs placed in
-  text space), `paths` (one `Path` per glyph through the placement, f32 as `Path` takes them, with its `bounds`),
-  then per raster tile `path::rows_of` (several paths' edges as one) over the glyphs whose bounds meet the tile, on a
-  `Runner` of all cores; empty tiles share one zero buffer per size.
+  operations build their layer trees and call `sync_texts` before `set_canvas`. `draw`: `shapes` (underlines and
+  overlines, glyphs, line-throughs: one `Path` each through the placement, f32 as `Path` takes them; decorations
+  by `decoration_path`, unsnapped, dots as four cubics), runs of one colour as paints, then per raster tile
+  `path::rows_of` per paint over the shapes whose bounds meet the tile, on a `Runner` of all cores: one paint is
+  0.34's exact rule, several are composited source-over in f64; empty tiles share one zero buffer per size.
+- `text/css.rs` (0.35 6a): `Style::to_css` / `from_css` / `is_valid` (a tokenizer of idents, strings with CSS
+  escapes, numbers with units, hashes and functions; strict values; numbers written by `{}` of f32, the shortest
+  that reads back); `RichText::set_root`, `replace_range` (span edges mapped by two monotone maps, so nesting
+  holds).
 - `Content::placed()` (pixels or a text layer's drawing) is what renders, selections from alpha, clone sources,
   picking, `extent`, `rasters` (counting tiles) and layer export read; `text::not_text` is the tools' refusal.
   `each_text`, `texts_in`, `sync_texts` walk text layers; `TextLayer::map` composes a canvas map after the
@@ -839,12 +851,17 @@ module others will reuse.
   swaps the inner record, then `put_text`s the saved ones back (exact; marks old and new extents). `account`
   counts each font's bytes once by `Arc` address, as tiles. `History::diff` turns a changed `TextLayer` into
   `SetText`.
-- Files: `.bkimage` writes `VERSION` (2) only when `texts_in` finds a text layer, else `VERSION_1`; fonts are
-  `BLOB`s (each `Arc` once, after the metadata's), `KindRec::Text(TextKindRec { layer, font: FontRec })` in
-  `batch/text/doc.rs`; reading refuses text in a version 1 manifest and reads each blob's font once
-  (`FontSource`). OpenRaster and PSD: `Baker::untext` (pass 0) turns text into pixel layers with a warning. Scripts:
-  `TextT` / `FontT` in `session.rs` (`Sources::bytes` gives a font's file), `set_text` / `rasterize`;
-  `text_settings_fields` in `batch/text/edit.rs` is shared by manifests, scripts and (2d3b) C's option text.
+- Files: `.bkimage` writes `VERSION` (5, 0.35) when `texts_in` finds a text layer, else 4 (guides), 3 (linear
+  light) or 1; fonts are `BLOB`s (each `Arc` once, after the metadata's), `KindRec::Text(TextKindRec { layer,
+  fonts: Vec<FontRec>, v4 })` in `batch/text/doc.rs` (`FontRec.family` from version 5; a record with `font` is
+  0.34's, kept as `V4Rec` and built by `FontSource::layer` with `TextLayer::from_v4` only in versions 2 to 4);
+  reading refuses text in a version 1 manifest and reads each blob's font once (`FontSource`). OpenRaster and PSD:
+  `Baker::untext` (pass 0) turns text into pixel layers with a warning. Scripts: `TextT` (`fonts` as
+  `LayerFontT { family, font: FontT }`; 0.34's form, with `font`/`size`/`color`/`line_spacing` and none of the
+  new keys, through `from_v4`) / `FontT` in `session.rs` (`Sources::bytes` gives a font's file), `set_text` /
+  `rasterize`; `text_settings_fields` in `batch/text/edit.rs` (`style` and `spans` as `Css`, `frame`, `align`,
+  `placement`, `antialias`) is shared by manifests, scripts and C's option text, which adds the read-only
+  `text_shorthand_fields` (`size`, `color`, `line_spacing`).
 - C: `src/ffi_imaging_doc_text.rs` (`BkImgTextFont`; `font_in` shares a font the document already uses; settings
   through `text_from_text` / `text_to_text` and the layout through `layout_to_text` in `batch/text/edit.rs`;
   `ffi_imaging_doc::add_layer` is crate-wide). Python: the "text layers (2d3)" part of `Document` in
@@ -852,9 +869,12 @@ module others will reuse.
 - Tests: `tests/imaging_doc_text.rs` (`ref_glyphs` / `ref_draw`: outlines from `font::Face`, swash's reading kept as
   `TEST_FONT_READING` and `tests/assets/fonts/ref/` (0.35 2a), flattened as `Path` does, each contour clipped to
   each pixel by Sutherland–Hodgman; `mapped_by` for transforms and geometry;
-  `fresh` checks a layer holds its settings' drawing); `doc_fix::text_layer` and `test_font` (a `fontgen` font of
-  2048 units with overlapping strokes); fuzz `text_layer`; `tests/ffi_imaging_doc_text.rs`,
-  `python/tests/test_imaging_doc_text.py`.
+  `fresh` checks a layer holds its settings' drawing; since 6a the reference places the layout's glyphs and
+  applies synthesis); `doc_fix::text_layer` and `test_font` (a `fontgen` font of 2048 units with overlapping
+  strokes; since 6a spans, areas and justify from a second `Lcg` seeded by the first, so the main sequence is
+  0.34's); `tests/assets/text_layers_034/` (0.34's files and a script with their flattened PNGs, written at
+  9c3a664 by a throwaway example; `version_4_files_and_scripts_draw_where_0_34_drew_them`); fuzz `text_layer`,
+  `text_style`; `tests/ffi_imaging_doc_text.rs`, `python/tests/test_imaging_doc_text.py`.
 
 ## Filters and previews (`imaging/doc/filter.rs`, 0.34 2e)
 

@@ -19593,10 +19593,13 @@ int32_t bk_img_doc_select_transform(BkImgDoc *doc,
                                     uint8_t nearest);
 
 /**
- * Adds a text layer at `new`'s place: its text and settings from `settings` (`text`, `size`, `color`, `line_spacing`,
- * `align`, `placement`, `antialias`; each optional, null with 0 for all the defaults: the built-in font at 32
- * pixels, opaque black, left aligned at the canvas's origin), in `font` (null: the built-in font). `*id` gets the
- * new layer's id. A step named `"add text"` when the history is on.
+ * Adds a text layer at `new`'s place: its text and settings from `settings` (`text`; `style`, the root style as CSS
+ * declarations; `spans`, `[{"start", "end", "style"}]` byte ranges with their styles; `frame`, `"point"` or
+ * `{"area": {"width", "height"}}`; `align`, `left`, `centre`, `right` or `justify`; `placement`; `antialias`; and,
+ * read as 0.34 wrote them, `size`, `color` and `line_spacing` for the root style; each optional, null with 0 for
+ * all the defaults: bk_sans at 32 pixels, opaque black, point text left aligned at the canvas's origin), in `font`
+ * (null: the built-in font; else the layer's one font, the root's family). `*id` gets the new layer's id. A step
+ * named `"add text"` when the history is on.
  */
 int32_t bk_img_doc_add_text(BkImgDoc *doc,
                             const BkImgNewLayer *new_,
@@ -19615,15 +19618,16 @@ int32_t bk_img_doc_set_text(BkImgDoc *doc,
                             size_t len);
 
 /**
- * Changes a text layer's font (null: the built-in one). A step named `"edit text"` when the history is on.
+ * Makes a font a text layer's only font and its root style's family (null: the built-in one, no fonts). A step named
+ * `"edit text"` when the history is on.
  */
 int32_t bk_img_doc_set_text_font(BkImgDoc *doc,
                                  uint64_t id,
                                  const BkImgTextFont *font);
 
 /**
- * A text layer's text and settings as text (`{"text": ..., "size": ...}`, settings at their defaults left out;
- * free with `bk_buffer_free`).
+ * A text layer's text and settings as text (`{"text": ..., "style": ..., "spans": ...}`, settings at their defaults
+ * left out; free with `bk_buffer_free`).
  */
 int32_t bk_img_doc_text(const BkImgDoc *doc,
                         uint64_t id,
@@ -19631,7 +19635,8 @@ int32_t bk_img_doc_text(const BkImgDoc *doc,
                         size_t *len);
 
 /**
- * A text layer's font: a copy of its file's bytes (free with `bk_buffer_free`), its face into `*face` and into
+ * A text layer's main font (the first family of its root style that one of its fonts has, else the built-in one):
+ * a copy of its file's bytes (free with `bk_buffer_free`), its face into `*face` and into
  * `*builtin` 1 for the built-in font (whose bytes are given too), else 0. `face` and `builtin` may be null.
  */
 int32_t bk_img_doc_text_font(const BkImgDoc *doc,
@@ -19642,8 +19647,10 @@ int32_t bk_img_doc_text_font(const BkImgDoc *doc,
                              uint8_t *builtin);
 
 /**
- * Where a text layer's lines go in text space, as text: `ascent`, `descent`, `line_height` and `lines` (each line's
- * `start` and `end`, byte offsets in the text, `x`, `width`, `baseline` and `carets`); free with `bk_buffer_free`.
+ * Where a text layer's lines go in text space, as text: `width`, `height`, `shown` (the lines an area's height
+ * shows) and `lines` (each line's `start` and `end`, byte offsets in the text without its line break, `top`,
+ * `height`, `baseline`, `x`, `width`, and the `offsets` of its grapheme cluster boundaries with the `carets` at
+ * them); free with `bk_buffer_free`.
  */
 int32_t bk_img_doc_text_layout(const BkImgDoc *doc,
                                uint64_t id,

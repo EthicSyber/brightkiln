@@ -223,6 +223,10 @@ impl Tools {
             Gesture::Lasso { points, dragged: true, .. } => {
                 vec![Overlay::Path { points: points.clone(), closed: true, line: ants }]
             }
+            Gesture::TextBox { a, b, dragged: true, .. } => {
+                let (x0, y0, x1, y1) = text_box(*a, *b);
+                vec![Overlay::Path { points: vec![(x0, y0), (x1, y0), (x1, y1), (x0, y1)], closed: true, line: ants }]
+            }
             Gesture::Polygon { points, hover, .. } => {
                 let mut pts = points.clone();
                 pts.extend(*hover);
@@ -247,4 +251,10 @@ impl Tools {
             _ => Vec::new(),
         }
     }
+}
+
+/// The box of a text area dragged from `a` to `b` on the canvas, on whole pixels: (x0, y0, x1, y1).
+pub(super) fn text_box(a: (f64, f64), b: (f64, f64)) -> (f64, f64, f64, f64) {
+    let r = |v: f64| v.round().clamp(-1e9, 1e9);
+    (r(a.0.min(b.0)), r(a.1.min(b.1)), r(a.0.max(b.0)), r(a.1.max(b.1)))
 }

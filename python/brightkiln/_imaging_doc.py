@@ -1109,8 +1109,8 @@ class Document:
                  line_spacing=1.0, placement=None, antialias=True, name="", parent=None, index=None):
         """Adds a text layer: `text` (lines break at "\\n"), in `font` (None: the built-in bk_sans; the bytes or the
         path of a TrueType or OpenType file, with `face` for a collection) at `size` pixels per em, `color` (RGBA,
-        0 to 1), `align` ("left", "centre", "right" about the origin, the top of the first line), `line_spacing`
-        (a factor of the font's line height), `placement` (six numbers ``(a, b, c, d, e, f)``: x' = a·x + b·y + c,
+        0 to 1), `align` ("left", "centre", "right" or "justify"; about the origin, the top of the first line
+        box), `line_spacing` (a factor of the font's line height), `placement` (six numbers ``(a, b, c, d, e, f)``: x' = a·x + b·y + c,
         y' = d·x + e·y + f, text space to canvas; None: the identity) and `antialias`. One step named "add text"."""
         n = self._place(parent, index, name)
         t = _text(_text_settings(text, size, color, align, line_spacing, placement, antialias))
@@ -1136,8 +1136,8 @@ class Document:
         return self.text_settings(layer).get("text", "")
 
     def text_settings(self, layer):
-        """A text layer's text and settings as a dict (``{"text": ..., "size": ..., ...}``; settings at their
-        defaults left out)."""
+        """A text layer's text and settings as a dict (``{"text": ..., "style": "font-size: 24px", "spans": [...],
+        ...}``; settings at their defaults left out). Styles are CSS declarations."""
         return self._json_out(_L.bk_img_doc_text, layer)
 
     def text_font(self, layer):
@@ -1151,9 +1151,10 @@ class Document:
             _L.bk_buffer_free(d, n.value)
 
     def text_layout(self, layer):
-        """Where a text layer's lines go in text space: a dict of ``ascent``, ``descent``, ``line_height`` and
-        ``lines`` (each with ``start`` and ``end``, byte offsets in the text's UTF-8, ``x``, ``width``,
-        ``baseline`` and ``carets``)."""
+        """Where a text layer's lines go in text space: a dict of ``width``, ``height``, ``shown`` (the lines an
+        area's height shows) and ``lines`` (each with ``start`` and ``end``, byte offsets in the text's UTF-8
+        without its line break, ``top``, ``height``, ``baseline``, ``x``, ``width``, and the ``offsets`` of its
+        grapheme cluster boundaries with the ``carets`` at them)."""
         return self._json_out(_L.bk_img_doc_text_layout, layer)
 
     def rasterize(self, layer):

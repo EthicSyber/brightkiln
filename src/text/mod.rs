@@ -129,6 +129,7 @@
 //! and each glyph is drawn at that quarter, so spacing follows the font's advances to a quarter pixel. Each line's
 //! baseline is a whole pixel.
 
+mod css;
 mod layout;
 #[cfg(test)]
 mod layout_tests;

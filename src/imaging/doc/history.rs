@@ -619,7 +619,7 @@ impl Rec {
             Rec::All { layers, .. } => layers.iter().for_each(|l| layer_fonts(l, out)),
             Rec::Texts { inner, texts } => {
                 inner.fonts(out);
-                out.extend(texts.iter().map(|(_, t)| t.font.shared()));
+                out.extend(texts.iter().flat_map(|(_, t)| t.fonts.iter().map(|f| f.font.shared())));
             }
             _ => {}
         }
@@ -628,7 +628,7 @@ impl Rec {
     /// The bytes counted for the record besides its tiles.
     fn overhead(&self) -> u64 {
         fn layer(l: &Layer) -> u64 {
-            let text = if let Content::Text(t) = &l.content { t.text.len() as u64 } else { 0 };
+            let text = if let Content::Text(t) = &l.content { t.text.text().len() as u64 } else { 0 };
             NODE_BYTES + l.name.len() as u64 + text + l.children().iter().map(layer).sum::<u64>()
         }
         REC_BYTES
@@ -640,7 +640,7 @@ impl Rec {
                 Rec::Guides(g) => 16 * g.len() as u64,
                 Rec::Paint { marks, .. } => 16 * marks.len() as u64,
                 Rec::Texts { inner, texts } => {
-                    inner.overhead() + texts.iter().map(|(_, t)| NODE_BYTES + t.text.len() as u64).sum::<u64>()
+                    inner.overhead() + texts.iter().map(|(_, t)| NODE_BYTES + t.text.text().len() as u64).sum::<u64>()
                 }
                 _ => 0,
             }
@@ -2510,7 +2510,7 @@ impl Document {
 /// Every font a layer's text layers use.
 fn layer_fonts<'a>(l: &'a Layer, out: &mut Vec<&'a Arc<[u8]>>) {
     if let Content::Text(t) = &l.content {
-        out.push(t.font.shared());
+        out.extend(t.fonts.iter().map(|f| f.font.shared()));
     }
     l.children().iter().for_each(|c| layer_fonts(c, out));
 }

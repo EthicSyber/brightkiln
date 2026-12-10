@@ -249,13 +249,22 @@ impl Default for GradientOptions {
     }
 }
 
-/// The text tool's options: how new text layers are set (the built-in font, the foreground colour).
+/// The text tool's options: how new text layers are set (and the foreground colour, their colour).
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct TextOptions {
+    /// The family: one of the document's text layers' font families, else (and when empty, the default) bk_sans.
+    /// At most 256 bytes, without `#` or control characters.
+    pub family: String,
     /// The size in pixels per em (default 32; 0.5 to 4096).
     pub size: f64,
-    /// Where lines start about the point clicked (default left).
+    /// Bold (`font-weight: 700`; synthesized where the family has no bold face; default false).
+    pub bold: bool,
+    /// Italic (synthesized where the family has no italic face; default false).
+    pub italic: bool,
+    /// Underlined (default false).
+    pub underline: bool,
+    /// How lines align: about the point clicked, or in the box dragged (default left).
     pub align: TextAlign,
     /// The line height as a factor of the font's (default 1; 0 to 16).
     pub line_spacing: f64,
@@ -265,7 +274,16 @@ pub struct TextOptions {
 
 impl Default for TextOptions {
     fn default() -> TextOptions {
-        TextOptions { size: 32.0, align: TextAlign::Left, line_spacing: 1.0, antialias: true }
+        TextOptions {
+            family: String::new(),
+            size: 32.0,
+            bold: false,
+            italic: false,
+            underline: false,
+            align: TextAlign::Left,
+            line_spacing: 1.0,
+            antialias: true,
+        }
     }
 }
 
@@ -508,8 +526,12 @@ fn name_of<T: Copy + PartialEq>(table: &[(T, &'static str)], v: T) -> String {
 const KINDS: [(GradientKind, &str); 2] = [(GradientKind::Linear, "linear"), (GradientKind::Radial, "radial")];
 const SPREADS: [(Spread, &str); 3] = [(Spread::Pad, "pad"), (Spread::Repeat, "repeat"), (Spread::Reflect, "reflect")];
 const STOPS: [(GradientStops, &str); 2] = [(GradientStops::ForeBack, "fg_bg"), (GradientStops::ForeClear, "fg_clear")];
-const ALIGNS: [(TextAlign, &str); 3] =
-    [(TextAlign::Left, "left"), (TextAlign::Centre, "centre"), (TextAlign::Right, "right")];
+const ALIGNS: [(TextAlign, &str); 4] = [
+    (TextAlign::Left, "left"),
+    (TextAlign::Centre, "centre"),
+    (TextAlign::Right, "right"),
+    (TextAlign::Justify, "justify"),
+];
 
 fn curve_text(c: &PressureCurve) -> String {
     let v: Vec<String> = c.points.iter().map(|p| format!("{} {}", p.0, p.1)).collect();
@@ -634,7 +656,11 @@ fn keys(o: &ToolOptions, g: &str) -> Vec<(&'static str, String)> {
             ("blend", blend_name(o.gradient.blend)),
         ],
         "text" => vec![
+            ("family", o.text.family.clone()),
             ("size", num(o.text.size)),
+            ("bold", b(o.text.bold)),
+            ("italic", b(o.text.italic)),
+            ("underline", b(o.text.underline)),
             ("align", name_of(&ALIGNS, o.text.align)),
             ("line_spacing", num(o.text.line_spacing)),
             ("antialias", b(o.text.antialias)),
@@ -759,7 +785,16 @@ fn set(o: &mut ToolOptions, g: &str, key: &str, v: &str) -> Result<(), String> {
         ("gradient", "reverse") => o.gradient.reverse = boolean(v)?,
         ("gradient", "opacity") => o.gradient.opacity = number32(v, 0.0, 1.0)?,
         ("gradient", "blend") => o.gradient.blend = blend(v)?,
+        ("text", "family") => {
+            if v.len() > 256 || v.contains('#') || v.chars().any(char::is_control) {
+                return Err("a family name is at most 256 bytes, without # or control characters".into());
+            }
+            o.text.family = v.to_string();
+        }
         ("text", "size") => o.text.size = number(v, 0.5, 4096.0)?,
+        ("text", "bold") => o.text.bold = boolean(v)?,
+        ("text", "italic") => o.text.italic = boolean(v)?,
+        ("text", "underline") => o.text.underline = boolean(v)?,
         ("text", "align") => o.text.align = pick(&ALIGNS, v, "an alignment")?,
         ("text", "line_spacing") => o.text.line_spacing = number(v, 0.0, 16.0)?,
         ("text", "antialias") => o.text.antialias = boolean(v)?,

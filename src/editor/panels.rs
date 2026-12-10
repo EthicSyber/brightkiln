@@ -249,7 +249,7 @@ impl App {
     /// `dialog.status`, `dialog.graph` and `dialog.channel`; Image Size's and Canvas Size's `dialog.width`,
     /// `dialog.height`, `dialog.keep` and `dialog.choice`, Rotate's `dialog.angle` and `dialog.choice`; the layer
     /// name's `dialog.name`; a colour dialog's `dialog.picker`; New's `dialog.width`, `dialog.height`, `dialog.resolution`, `dialog.16_bits` and
-    /// `dialog.transparent`. Scripts name widgets this way.
+    /// `dialog.transparent`; the text tool's Text dialog's `dialog.text`. Scripts name widgets this way.
     pub fn widget_named(&self, name: &str) -> Option<WidgetId> {
         if let Some(&w) = self.panels.names.get(name) {
             return Some(w);

@@ -284,6 +284,12 @@ test = false
 doc = false
 
 [[bin]]
+name = "text_style"
+path = "fuzz_targets/text_style.rs"
+test = false
+doc = false
+
+[[bin]]
 name = "filter_preview"
 path = "fuzz_targets/filter_preview.rs"
 test = false

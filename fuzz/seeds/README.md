@@ -22,5 +22,13 @@ cargo fuzz run editor_app fuzz/corpus/editor_app fuzz/seeds/editor_app -- -detec
 - `font_face`, `font_raster` (0.35 5a): bk_sans.ttf with its composites (`font_raster`'s with a first byte picking
   13, 20.25 and 48 px).
 
+- `text_layer` (0.35 6a): a 28-byte head (font kind, size, line spacing, alignment, colour, placement, frame,
+  span ranges), 64 bytes of text (a `fontgen` source when the head picks a built font) and CSS declarations
+  separated by `|` (family `Fuzzed` names the second font).
+- `text_style` (0.35 6a): a first byte, then CSS declarations (every property, escapes, colours, and bad values).
+- `decode_bkimage`, `session_script` (0.35 6a): 0.34's text-layer files (versions 2, 3 and 4) and session script
+  from `tests/assets/text_layers_034/`, and version 5 files of rich text layers (a first byte of 0 before a
+  script).
+
 They were made by a short script from `examples/image_editor.txt`, `docs/editor.md` and editor_lab's output, with
 random bytes from a fixed seed; any input is valid, so they never go stale, only less useful.

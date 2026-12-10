@@ -15,7 +15,7 @@ use crate::imaging::composite::BlendMode;
 use crate::imaging::doc::{
     give_ids, meta_of, meta_rec, ColorRange, Combine, Command, Content, HistoryLimits, Layer, LayerId, LayerMask,
     LayerSettings, LayerSource, Recorded, Script, ScriptEntry as Entry, ScriptSaveOptions, SelectOp, Stroke,
-    StrokePoint, TextFont, TextLayer, Tip, Wand,
+    StrokePoint, TextFont, TextLayer, TextLayerFont, Tip, Wand,
 };
 use crate::imaging::doc::{Fill, Filter, Gradient, GradientKind, Guide, Parts, Resampling, Shape, ShapeKind};
 use crate::imaging::resample::{Projective, Sampler};
@@ -275,7 +275,9 @@ impl Text for FontT {
     }
 }
 
-/// A text layer's text, font and settings.
+/// A text layer's text, fonts and settings: `text`, `fonts` (`[{"family", "font"}]`, each font as [`FontT`]
+/// writes it) and the settings of [`text_settings_fields`]. 0.34's form (`font`, `size`, `color`, `line_spacing`,
+/// no `fonts`, `style`, `spans` or `frame`) is read as 0.34 drew it ([`TextLayer::from_v4`]).
 #[derive(Clone, Debug)]
 struct TextT(TextLayer);
 
@@ -285,11 +287,63 @@ impl Default for TextT {
     }
 }
 
+/// A text layer's font under its family name.
+#[derive(Clone, Debug)]
+struct LayerFontT {
+    family: String,
+    font: FontT,
+}
+
+impl Default for LayerFontT {
+    fn default() -> LayerFontT {
+        LayerFontT { family: String::new(), font: FontT(TextFont::builtin()) }
+    }
+}
+
+fn layer_font_fields(o: &mut Obj<'_, '_, '_>, v: &mut LayerFontT) {
+    o.req("family", &mut v.family);
+    o.req("font", &mut v.font);
+}
+
+text_struct!(LayerFontT, layer_font_fields);
+
 fn text_fields(o: &mut Obj<'_, '_, '_>, v: &mut TextT) {
-    o.req("text", &mut v.0.text);
-    let mut font = FontT(v.0.font.clone());
-    o.opt("font", &mut font, &FontT(TextFont::builtin()));
-    v.0.font = font.0;
+    let new_keys = ["fonts", "style", "spans", "frame"];
+    let old_keys = ["font", "size", "color", "line_spacing"];
+    let old = o.reading()
+        && new_keys.iter().all(|k| o.node_of(k).is_none())
+        && old_keys.iter().any(|k| o.node_of(k).is_some());
+    if old {
+        let mut text = String::new();
+        o.req("text", &mut text);
+        let mut font = FontT(TextFont::builtin());
+        o.opt("font", &mut font, &FontT(TextFont::builtin()));
+        let (mut size, mut color, mut spacing) = (32.0f64, [0.0f32, 0.0, 0.0, 1.0], 1.0f64);
+        o.opt("size", &mut size, &32.0);
+        o.check(
+            "size",
+            size.is_finite() && (0.5..=4096.0).contains(&size),
+            "a text layer's size is 0.5 to 4096 pixels",
+        );
+        o.opt("color", &mut color, &[0.0, 0.0, 0.0, 1.0]);
+        o.check("color", color.iter().all(|c| (0.0..=1.0).contains(c)), "a colour's samples are 0 to 1");
+        o.opt("line_spacing", &mut spacing, &1.0);
+        let ok = spacing.is_finite() && (0.0..=16.0).contains(&spacing);
+        o.check("line_spacing", ok, "a text layer's line spacing is 0 to 16");
+        let mut rest = TextLayer::new("");
+        text_settings_fields(o, &mut rest);
+        v.0 = TextLayer::from_v4(&text, font.0, size, color, spacing, rest.align, rest.placement, rest.antialias);
+        return;
+    }
+    let mut text = v.0.text.text().to_string();
+    o.req("text", &mut text);
+    if o.reading() {
+        v.0.text = crate::text::RichText::new(&text, v.0.text.root().clone());
+    }
+    let mut fonts: Vec<LayerFontT> =
+        v.0.fonts.iter().map(|f| LayerFontT { family: f.family.clone(), font: FontT(f.font.clone()) }).collect();
+    o.opt("fonts", &mut fonts, &Vec::new());
+    v.0.fonts = fonts.into_iter().map(|f| TextLayerFont::new(&f.family, f.font.0)).collect();
     text_settings_fields(o, &mut v.0);
 }
 
@@ -1452,7 +1506,7 @@ impl Script {
     fn fonts(&self) -> Vec<&TextFont> {
         fn layer<'a>(l: &'a Layer, out: &mut Vec<&'a TextFont>) {
             match &l.content {
-                Content::Text(t) => out.push(&t.font),
+                Content::Text(t) => out.extend(t.fonts.iter().map(|f| &f.font)),
                 Content::Group { children, .. } => children.iter().for_each(|c| layer(c, out)),
                 _ => {}
             }
@@ -1463,7 +1517,7 @@ impl Script {
             for r in commands {
                 match &r.cmd {
                     Command::Insert { layer: l, .. } | Command::Replace { layer: l, .. } => layer(l, &mut out),
-                    Command::SetText { text, .. } => out.push(&text.font),
+                    Command::SetText { text, .. } => out.extend(text.fonts.iter().map(|f| &f.font)),
                     _ => {}
                 }
             }

@@ -10,7 +10,9 @@
 //! tile as a `TILE` holds it, scheme byte first), `GUID` (only when the document has guides, from version 4:
 //! `count[u32]`, then per guide `kind[u8]` (0 vertical, 1 horizontal) and `position[f64]`) and `END ` (last).
 
-use super::{Content, Document, Layer, LayerId, LayerMask, LoadOptions, Preview, SaveOptions, TextFont};
+use super::{
+    Content, Document, Layer, LayerId, LayerMask, LoadOptions, Preview, SaveOptions, TextFont, TextLayer, TextLayerFont,
+};
 use crate::compress::{self, crc32_update, InflateOptions};
 use crate::imaging::batch::text_doc::{
     self as rec, BackgroundRec, ChunkRec, DensityRec, FontRec, GroupRec, IccRec, KindRec, LayerRec, Manifest, MaskRec,
@@ -28,16 +30,19 @@ use std::sync::Arc;
 /// The file's first bytes.
 pub(crate) const SIGNATURE: [u8; 8] = [0x89, b'B', b'K', b'I', 0x0D, 0x0A, 0x1A, 0x0A];
 
-/// The newest format version this brightkiln reads, and the one it writes for documents with guides (0.34).
-const VERSION: u16 = 4;
+/// The newest format version this brightkiln reads, and the one it writes for documents with text layers: rich
+/// text layers (0.35).
+const VERSION: u16 = 5;
 
-/// The version of documents drawn in linear light, without guides (what every brightkiln from 4a3 reads).
+/// The version of documents with guides, without text layers (what every brightkiln from 0.34's 4a reads).
+const VERSION_4: u16 = 4;
+
+/// The version of documents drawn in linear light, without guides or text layers (what every brightkiln from 4a3
+/// reads).
 const VERSION_3: u16 = 3;
 
-/// The version of documents holding text layers, not in linear light (what every brightkiln from 2d3 reads).
-const VERSION_2: u16 = 2;
-
-/// The version of documents without text layers (what every brightkiln before 2d3 reads).
+/// The version of documents without text layers, guides or linear light (what every brightkiln reads; 0.34's text
+/// layers were version 2).
 const VERSION_1: u16 = 1;
 
 /// The manifest's `format` value.
@@ -148,17 +153,24 @@ fn layer_rec<'d>(l: &'d Layer, held: &mut Vec<Held<'d>>, blobs: &mut Vec<Vec<u8>
         Content::Group { pass_through, .. } => KindRec::Group(GroupRec { pass_through: *pass_through, layers: vec![] }),
         Content::Adjustment(s) => KindRec::Adjustment(s.clone()),
         Content::Text(t) => {
-            let font = if t.font.is_builtin() {
-                FontRec { builtin: Some("bk_sans".into()), blob: None, face: 0 }
-            } else {
-                let key = Arc::as_ptr(t.font.shared()).cast::<u8>() as usize;
-                let b = *fonts.entry(key).or_insert_with(|| {
-                    blobs.push(t.font.data().to_vec());
-                    (blobs.len() - 1) as u32
-                });
-                FontRec { builtin: None, blob: Some(b), face: t.font.face() }
-            };
-            KindRec::Text(TextKindRec { layer: t.clone(), font })
+            let recs = t
+                .fonts
+                .iter()
+                .map(|lf| {
+                    let family = Some(lf.family.clone());
+                    if lf.font.is_builtin() {
+                        FontRec { family, builtin: Some("bk_sans".into()), blob: None, face: 0 }
+                    } else {
+                        let key = Arc::as_ptr(lf.font.shared()).cast::<u8>() as usize;
+                        let b = *fonts.entry(key).or_insert_with(|| {
+                            blobs.push(lf.font.data().to_vec());
+                            (blobs.len() - 1) as u32
+                        });
+                        FontRec { family, builtin: None, blob: Some(b), face: lf.font.face() }
+                    }
+                })
+                .collect();
+            KindRec::Text(Box::new(TextKindRec { layer: t.clone(), fonts: recs, v4: None }))
         }
     };
     let mask = l.mask.as_ref().map(|m| MaskRec {
@@ -270,14 +282,14 @@ pub(crate) fn write(doc: &Document, o: &SaveOptions) -> Result<Vec<u8>, ImagingE
     let layers: Vec<LayerRec> = doc.layers.iter().map(|l| layer_rec(l, &mut held, &mut blobs, &mut fonts)).collect();
     let mut texts = Vec::new();
     super::text::texts_in(&doc.layers, &mut texts);
-    let version = if !doc.guides.is_empty() {
+    let version = if !texts.is_empty() {
         VERSION
+    } else if !doc.guides.is_empty() {
+        VERSION_4
     } else if doc.linear {
         VERSION_3
-    } else if texts.is_empty() {
-        VERSION_1
     } else {
-        VERSION_2
+        VERSION_1
     };
     let m = Manifest {
         format: FORMAT_NAME.to_string(),
@@ -852,7 +864,7 @@ pub(crate) fn read(bytes: &[u8], lo: &LoadOptions) -> Result<(Document, Vec<Imag
 
     let meta = meta_of(&m.meta, &blobs).map_err(|e| e.at(mc.at))?;
     let mut layers = Vec::with_capacity(m.layers.len());
-    let mut fonts = FontSource { blobs: &blobs, read: HashMap::new(), allowed: m.version >= 2 };
+    let mut fonts = FontSource { blobs: &blobs, read: HashMap::new(), version: m.version };
     for l in &m.layers {
         layers.push(layer_of(l, &mut rasters, &mut fonts, mc.at)?);
     }
@@ -974,17 +986,17 @@ fn claim(
     Ok(())
 }
 
-/// What reading a file's text layers needs: its blobs, the fonts read from them (by blob and face), and whether
-/// the manifest's version holds text.
+/// What reading a file's text layers needs: its blobs, the fonts read from them (by blob and face), and the
+/// manifest's version (text from 2; 0.34's records to 4, rich ones from 5).
 struct FontSource<'a> {
     blobs: &'a HashMap<u32, &'a [u8]>,
     read: HashMap<(u32, u32), TextFont>,
-    allowed: bool,
+    version: u32,
 }
 
 impl FontSource<'_> {
     fn font(&mut self, f: &FontRec, at: u64) -> Result<TextFont, ImagingError> {
-        if !self.allowed {
+        if self.version < 2 {
             return Err(ImagingError::format("a text layer in a version 1 file").at(at));
         }
         match (&f.builtin, f.blob) {
@@ -1003,6 +1015,58 @@ impl FontSource<'_> {
             _ => Err(ImagingError::format("a font is built in or a blob").at(at)),
         }
     }
+
+    /// A text layer from its record: 0.34's (versions 2 to 4) drawn where 0.34 drew it, or a rich one (from 5).
+    fn layer(&mut self, t: &TextKindRec, at: u64) -> Result<TextLayer, ImagingError> {
+        match &t.v4 {
+            Some(r) => {
+                if self.version >= 5 {
+                    return Err(
+                        ImagingError::format("a text layer of version 4 (one \"font\") in a version 5 file").at(at)
+                    );
+                }
+                if r.font.family.is_some() {
+                    return Err(ImagingError::format("a version 4 text layer's font has no family").at(at));
+                }
+                let font = self.font(&r.font, at)?;
+                let ok = r.size.is_finite() && (0.5..=4096.0).contains(&r.size);
+                let ok = ok && r.line_spacing.is_finite() && (0.0..=16.0).contains(&r.line_spacing);
+                if !ok || !r.color.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v)) {
+                    return Err(ImagingError::format(
+                        "a version 4 text layer's size, colour or line spacing is out of range",
+                    )
+                    .at(at));
+                }
+                let l = &t.layer;
+                Ok(TextLayer::from_v4(
+                    l.text.text(),
+                    font,
+                    r.size,
+                    r.color,
+                    r.line_spacing,
+                    l.align,
+                    l.placement,
+                    l.antialias,
+                ))
+            }
+            None => {
+                if self.version < 5 {
+                    return Err(
+                        ImagingError::format(format!("a rich text layer in a version {} file", self.version)).at(at)
+                    );
+                }
+                let mut layer = t.layer.clone();
+                layer.fonts = Vec::with_capacity(t.fonts.len());
+                for f in &t.fonts {
+                    let Some(family) = &f.family else {
+                        return Err(ImagingError::format("a text layer's font has no family").at(at));
+                    };
+                    layer.fonts.push(TextLayerFont::new(family, self.font(f, at)?));
+                }
+                Ok(layer)
+            }
+        }
+    }
 }
 
 fn layer_of(
@@ -1016,11 +1080,7 @@ fn layer_of(
         KindRec::Pixels(p) => Content::Pixels { raster: take(p.raster), x: p.x, y: p.y },
         KindRec::Group(g) => Content::Group { children: Vec::new(), pass_through: g.pass_through },
         KindRec::Adjustment(s) => Content::Adjustment(s.clone()),
-        KindRec::Text(t) => {
-            let mut layer = t.layer.clone();
-            layer.font = fonts.font(&t.font, at)?;
-            Content::Text(layer)
-        }
+        KindRec::Text(t) => Content::Text(fonts.layer(t, at)?),
     };
     let mask = l.mask.as_ref().map(|m| LayerMask {
         raster: take(m.raster),

@@ -551,6 +551,9 @@ enum Gesture {
     Pick { pointer: u32, background: bool },
     /// A gradient: drawn in a step held open, its ends draggable until committed or cancelled.
     Gradient(Box<fills::Grad>),
+    /// The text tool pressed away from text layers: a click asks for point text there, a drag for area text in
+    /// the box dragged (canvas corners `a` and `b`).
+    TextBox { pointer: u32, press: (f64, f64), a: (f64, f64), b: (f64, f64), dragged: bool },
 }
 
 /// What a move moves.
@@ -592,10 +595,12 @@ enum Hold {
     PenEraser,
 }
 
-/// What the text tool's field is for ([`Tools::set_text`]).
+/// What the text tool's field is for ([`Tools::set_text`]): point text at a canvas point, area text in a canvas
+/// box (x, y, width, height), or a text layer.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum TextFor {
     New((f64, f64)),
+    NewArea((f64, f64, f64, f64)),
     Layer(LayerId),
 }
 
@@ -1442,6 +1447,7 @@ impl Tools {
             }
             Gesture::Pick { .. } => self.pick_at(hist, view, p),
             Gesture::Gradient(_) => self.grad_drag(hist, view, p),
+            Gesture::TextBox { .. } => self.text_box_drag(hist, view, p),
         }
     }
 
@@ -1459,6 +1465,7 @@ impl Tools {
             Gesture::Stroke(live) => self.stroke_up(hist, view, *live),
             Gesture::Pick { .. } => {}
             Gesture::Gradient(g) => self.grad_commit(hist, *g),
+            Gesture::TextBox { a, b, dragged, .. } => self.text_box_up(hist, a, b, dragged),
         }
         if self.temp.is_some_and(|t| t.2) {
             self.end_temp(true);
@@ -1841,6 +1848,7 @@ impl Gesture {
             | Gesture::Lasso { pointer, .. }
             | Gesture::Moving { pointer, .. }
             | Gesture::Pick { pointer, .. }
+            | Gesture::TextBox { pointer, .. }
             | Gesture::Guide { pointer, .. } => Some(*pointer),
             Gesture::Stroke(l) => Some(l.pointer),
             Gesture::Polygon { .. } => None,

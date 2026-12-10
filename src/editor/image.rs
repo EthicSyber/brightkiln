@@ -322,6 +322,13 @@ impl App {
 
     /// A widget of the open dialog by name (see [`App::widget_named`]).
     pub(super) fn dialog_widget(&self, name: &str) -> Option<WidgetId> {
+        if let Some((d, area, _)) = self.text_dialog {
+            match name {
+                "dialog" => return Some(d),
+                "text" => return Some(area),
+                _ => {}
+            }
+        }
         if let Some(g) = &self.geom_dialog {
             let i = match (g.kind, name) {
                 (GeomKind::Rotate, "angle") => Some(0),

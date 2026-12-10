@@ -82,17 +82,22 @@ fn text_layers_through_c_are_the_rust_ones() {
         // Rust
         let mut r = History::new(start.clone(), Default::default());
         let mut a = TextLayer::new("Hello,\nkiln");
-        (a.size, a.align, a.color) = (21.0, TextAlign::Centre, [0.9, 0.2, 0.1, 1.0]);
+        a.set_size(21.0);
+        a.align = TextAlign::Centre;
+        a.set_color([0.9, 0.2, 0.1, 1.0]);
         a.placement = Affine::rotate(12.0).then(&Affine::translate(45.0, 3.5));
         let ra = r.insert(None, 0, Layer::text("title", a.clone())).unwrap();
         let mut b = TextLayer::new("Ax o");
-        (b.font, b.size, b.line_spacing) = (font.clone(), 17.0, 1.25);
+        b.set_font(font.clone());
+        b.set_size(17.0);
+        b.set_line_spacing(1.25);
         let rb = r.insert(None, 0, Layer::text("note", b.clone())).unwrap();
         let mut a2 = a.clone();
-        (a2.text, a2.size) = ("Hello,\nbrightkiln".into(), 18.0);
+        a2.set_plain_text("Hello,\nbrightkiln");
+        a2.set_size(18.0);
         r.set_text(ra, a2.clone()).unwrap();
         let mut a3 = a2.clone();
-        a3.font = font.clone();
+        a3.set_font(font.clone());
         r.set_text(ra, a3).unwrap();
         r.translate(rb, 4, -2, Parts::Both).unwrap();
         r.orient_layer(ra, Orientation::MirrorHorizontal, Parts::Both).unwrap();
@@ -137,7 +142,8 @@ fn text_layers_through_c_are_the_rust_ones() {
             ok(bk_img_doc_text_layout(h, ca, &mut data, &mut len));
             let layout = String::from_utf8(take(data, len)).unwrap();
             let l = t.layout().unwrap();
-            assert!(layout.contains(&format!("\"line_height\": {}", l.line_height)), "{layout}");
+            assert!(layout.contains(&format!("\"shown\": {}", l.shown)), "{layout}");
+            assert!(layout.contains(&format!("\"height\": {}", l.layout.size().1 as f64)), "{layout}");
             assert_eq!(layout.matches("\"carets\"").count(), 2);
             let mut info = std::mem::zeroed::<BkImgLayerInfo>();
             ok(bk_img_doc_layer_info(h, ca, &mut info));
@@ -195,7 +201,7 @@ fn bad_values_and_handles_fail_cleanly() {
             r#"{"align": "middle"}"#,
             r#"{"placement": [0, 0, 0, 0, 0, 0]}"#,
             r#"{"placement": [1, 0]}"#,
-            r#"{"text": "tab\there"}"#,
+            r#"{"text": "bell\u0007"}"#,
             r#"{"wrap": 3}"#,
             "not json",
         ] {

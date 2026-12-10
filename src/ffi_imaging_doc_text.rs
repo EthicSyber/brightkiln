@@ -1,9 +1,9 @@
 //! The C API for text layers (0.34): `bk_img_doc_add_text` adds one, `bk_img_doc_set_text` and
 //! `bk_img_doc_set_text_font` change its text, settings and font, `bk_img_doc_text`, `bk_img_doc_text_font` and
 //! `bk_img_doc_text_layout` read them, and `bk_img_doc_rasterize` turns it into a pixel layer, each change a step of
-//! the document's history when it is on. Text and settings are given as text (`{"text": "Hello", "size": 24,
-//! "align": "centre", "placement": [1, 0, 10, 0, 1, 5]}`), as a session script writes them; a font as its file's
-//! bytes (`BkImgTextFont`; null: the built-in bk_sans).
+//! the document's history when it is on. Text and settings are given as text (`{"text": "Hello", "style":
+//! "font-size: 24px", "align": "centre", "placement": [1, 0, 10, 0, 1, 5]}`), as a session script writes them; a
+//! font as its file's bytes (`BkImgTextFont`; null: the built-in bk_sans).
 #![allow(clippy::missing_safety_doc)]
 
 use crate::ffi_collide::out;
@@ -34,8 +34,8 @@ fn font_in(d: &Document, f: *const BkImgTextFont) -> Result<TextFont, i32> {
     let b = input(f.data, f.len, "font data")?;
     for id in d.ids() {
         if let Some(Content::Text(t)) = d.layer(id).map(|l| &l.content) {
-            if t.font.face() == f.face && t.font.data() == b {
-                return Ok(t.font.clone());
+            if let Some(lf) = t.fonts.iter().find(|lf| lf.font.face() == f.face && lf.font.data() == b) {
+                return Ok(lf.font.clone());
             }
         }
     }
@@ -60,10 +60,13 @@ fn bytes_out(b: Vec<u8>, data: *mut *mut u8, len: *mut usize) -> Result<i32, i32
     Ok(BK_OK)
 }
 
-/// Adds a text layer at `new`'s place: its text and settings from `settings` (`text`, `size`, `color`, `line_spacing`,
-/// `align`, `placement`, `antialias`; each optional, null with 0 for all the defaults: the built-in font at 32
-/// pixels, opaque black, left aligned at the canvas's origin), in `font` (null: the built-in font). `*id` gets the
-/// new layer's id. A step named `"add text"` when the history is on.
+/// Adds a text layer at `new`'s place: its text and settings from `settings` (`text`; `style`, the root style as CSS
+/// declarations; `spans`, `[{"start", "end", "style"}]` byte ranges with their styles; `frame`, `"point"` or
+/// `{"area": {"width", "height"}}`; `align`, `left`, `centre`, `right` or `justify`; `placement`; `antialias`; and,
+/// read as 0.34 wrote them, `size`, `color` and `line_spacing` for the root style; each optional, null with 0 for
+/// all the defaults: bk_sans at 32 pixels, opaque black, point text left aligned at the canvas's origin), in `font`
+/// (null: the built-in font; else the layer's one font, the root's family). `*id` gets the new layer's id. A step
+/// named `"add text"` when the history is on.
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_doc_add_text(
     doc: *mut BkImgDoc,
@@ -76,7 +79,7 @@ pub unsafe extern "C" fn bk_img_doc_add_text(
     irun(|| {
         let f = with_doc_value(doc, |d| font_in(d, font))?;
         let mut t = TextLayer::new("");
-        t.font = f;
+        t.set_font(f);
         if let Some(s) = opt_text(settings, len, "text settings")? {
             t = text_from_text(s, t).map_err(terr)?;
         }
@@ -109,19 +112,20 @@ pub unsafe extern "C" fn bk_img_doc_set_text(doc: *mut BkImgDoc, id: u64, settin
     })
 }
 
-/// Changes a text layer's font (null: the built-in one). A step named `"edit text"` when the history is on.
+/// Makes a font a text layer's only font and its root style's family (null: the built-in one, no fonts). A step named
+/// `"edit text"` when the history is on.
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_doc_set_text_font(doc: *mut BkImgDoc, id: u64, font: *const BkImgTextFont) -> i32 {
     with_hist(doc, |h| {
         let mut t = text_of(h.document(), id)?.clone();
-        t.font = font_in(h.document(), font)?;
+        t.set_font(font_in(h.document(), font)?);
         h.set_text(LayerId::from_u64(id), t).map_err(ierr)?;
         Ok(BK_OK)
     })
 }
 
-/// A text layer's text and settings as text (`{"text": ..., "size": ...}`, settings at their defaults left out;
-/// free with `bk_buffer_free`).
+/// A text layer's text and settings as text (`{"text": ..., "style": ..., "spans": ...}`, settings at their defaults
+/// left out; free with `bk_buffer_free`).
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_doc_text(doc: *const BkImgDoc, id: u64, data: *mut *mut u8, len: *mut usize) -> i32 {
     with_doc(doc, |d| {
@@ -130,7 +134,8 @@ pub unsafe extern "C" fn bk_img_doc_text(doc: *const BkImgDoc, id: u64, data: *m
     })
 }
 
-/// A text layer's font: a copy of its file's bytes (free with `bk_buffer_free`), its face into `*face` and into
+/// A text layer's main font (the first family of its root style that one of its fonts has, else the built-in one):
+/// a copy of its file's bytes (free with `bk_buffer_free`), its face into `*face` and into
 /// `*builtin` 1 for the built-in font (whose bytes are given too), else 0. `face` and `builtin` may be null.
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_doc_text_font(
@@ -142,15 +147,17 @@ pub unsafe extern "C" fn bk_img_doc_text_font(
     builtin: *mut u8,
 ) -> i32 {
     with_doc(doc, |d| {
-        let f = &text_of(d, id)?.font;
+        let f = &text_of(d, id)?.font();
         crate::ffi_collide::put(face, f.face());
         crate::ffi_collide::put(builtin, f.is_builtin() as u8);
         bytes_out(f.data().to_vec(), data, len)
     })
 }
 
-/// Where a text layer's lines go in text space, as text: `ascent`, `descent`, `line_height` and `lines` (each line's
-/// `start` and `end`, byte offsets in the text, `x`, `width`, `baseline` and `carets`); free with `bk_buffer_free`.
+/// Where a text layer's lines go in text space, as text: `width`, `height`, `shown` (the lines an area's height
+/// shows) and `lines` (each line's `start` and `end`, byte offsets in the text without its line break, `top`,
+/// `height`, `baseline`, `x`, `width`, and the `offsets` of its grapheme cluster boundaries with the `carets` at
+/// them); free with `bk_buffer_free`.
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_doc_text_layout(
     doc: *const BkImgDoc,

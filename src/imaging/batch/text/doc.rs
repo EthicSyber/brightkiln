@@ -56,25 +56,44 @@ pub(crate) enum KindRec {
     Pixels(PixelsRec),
     Group(GroupRec),
     Adjustment(Step),
-    Text(TextKindRec),
+    Text(Box<TextKindRec>),
 }
 
-/// A text layer: its settings (the font as a record) and text.
+/// A text layer: its text and settings, and its fonts as records (version 5); or, from a file of versions 2 to 4,
+/// 0.34's record (`v4`), turned into a layer once its font is read.
 #[derive(Clone, Debug)]
 pub(crate) struct TextKindRec {
     pub(crate) layer: TextLayer,
-    pub(crate) font: FontRec,
+    pub(crate) fonts: Vec<FontRec>,
+    pub(crate) v4: Option<V4Rec>,
 }
 
 impl Default for TextKindRec {
     fn default() -> Self {
-        TextKindRec { layer: TextLayer::new(""), font: FontRec::default() }
+        TextKindRec { layer: TextLayer::new(""), fonts: Vec::new(), v4: None }
     }
 }
 
-/// A text layer's font: the built-in one by name, or a `BLOB` and the face in it.
+/// A text layer of 0.34 (`.bkimage` versions 2 to 4): its one font and its settings.
+#[derive(Clone, Debug)]
+pub(crate) struct V4Rec {
+    pub(crate) font: FontRec,
+    pub(crate) size: f64,
+    pub(crate) color: [f32; 4],
+    pub(crate) line_spacing: f64,
+}
+
+impl Default for V4Rec {
+    fn default() -> Self {
+        V4Rec { font: FontRec::default(), size: 32.0, color: [0.0, 0.0, 0.0, 1.0], line_spacing: 1.0 }
+    }
+}
+
+/// A text layer's font: the built-in one by name, or a `BLOB` and the face in it; from version 5 with the family
+/// name its styles call it by.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct FontRec {
+    pub(crate) family: Option<String>,
     pub(crate) builtin: Option<String>,
     pub(crate) blob: Option<u32>,
     pub(crate) face: u32,
@@ -248,7 +267,7 @@ fn layer_fields(o: &mut Obj<'_, '_, '_>, v: &mut LayerRec) {
             Some("text") => {
                 let mut t = TextKindRec::default();
                 o.req("text", &mut t);
-                v.kind = KindRec::Text(t);
+                v.kind = KindRec::Text(Box::new(t));
             }
             Some(_) => {
                 let mut s = Step::Invert(Default::default());
@@ -262,7 +281,7 @@ fn layer_fields(o: &mut Obj<'_, '_, '_>, v: &mut LayerRec) {
             KindRec::Pixels(p) => o.put("pixels", p),
             KindRec::Group(g) => o.put("group", g),
             KindRec::Adjustment(s) => o.put("adjustment", s),
-            KindRec::Text(t) => o.put("text", t),
+            KindRec::Text(t) => o.put("text", &**t),
         }
     }
 }
@@ -274,8 +293,30 @@ fn pixels_fields(o: &mut Obj<'_, '_, '_>, v: &mut PixelsRec) {
 }
 
 fn text_kind_fields(o: &mut Obj<'_, '_, '_>, v: &mut TextKindRec) {
-    o.req("text", &mut v.layer.text);
-    o.req("font", &mut v.font);
+    let mut text = v.layer.text.text().to_string();
+    o.req("text", &mut text);
+    if o.reading() {
+        v.layer.text = crate::text::RichText::new(&text, v.layer.text.root().clone());
+        if o.node_of("font").is_some() {
+            // 0.34's record (versions 2 to 4): bkimage.rs checks the version and builds the layer
+            let mut r = V4Rec::default();
+            o.req("font", &mut r.font);
+            o.opt("size", &mut r.size, &32.0);
+            o.opt("color", &mut r.color, &[0.0, 0.0, 0.0, 1.0]);
+            o.opt("line_spacing", &mut r.line_spacing, &1.0);
+            let d = TextLayer::new("");
+            o.opt("align", &mut v.layer.align, &d.align);
+            let p = v.layer.placement;
+            let mut m = [p.a, p.b, p.c, p.d, p.e, p.f];
+            o.opt("placement", &mut m, &[1.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
+            v.layer.placement =
+                crate::imaging::resample::Affine { a: m[0], b: m[1], c: m[2], d: m[3], e: m[4], f: m[5] };
+            o.opt("antialias", &mut v.layer.antialias, &d.antialias);
+            v.v4 = Some(r);
+            return;
+        }
+    }
+    o.req("fonts", &mut v.fonts);
     super::edit::text_settings_fields(o, &mut v.layer);
 }
 
@@ -283,6 +324,7 @@ fn font_fields(o: &mut Obj<'_, '_, '_>, v: &mut FontRec) {
     if o.reading() {
         o.pick(&["builtin", "blob"], "font");
     }
+    o.some("family", &mut v.family);
     o.some("builtin", &mut v.builtin);
     o.some("blob", &mut v.blob);
     o.opt("face", &mut v.face, &0);

@@ -43,7 +43,7 @@
 //! what each layer shows listed, the result saved as `transformed.png`, each step's bytes kept listed, three steps
 //! undone and one redone (`redone.png`), and the session saved as `session.json` and played back. Then (2d3) text
 //! layers, in OUT_FOLDER/text: a title and a skewed note added, edited, moved, flipped, turned with the canvas, one
-//! rasterized, saved as a version 2 `text.bkimage` and played back. Then (2e) filters, in OUT_FOLDER/filters,
+//! rasterized, saved as a version 5 `text.bkimage` and played back. Then (2e) filters, in OUT_FOLDER/filters,
 //! recorded with hashes: a soft ellipse selected, the sky blurred inside it, the far hill's mask smoothed, the sun
 //! sharpened and brightened (two steps as one), a preview of the near hill's median replaced by a newer blur's
 //! preview of the view's lower half (its progress, saved as `preview.png`) and applied; each step's changed tiles
@@ -98,6 +98,7 @@ use brightkiln::imaging::path::{Cap, Join, LineStyle};
 use brightkiln::imaging::resample::{Affine, Projective, Sampler};
 use brightkiln::imaging::Orientation;
 use brightkiln::imaging::{self, Depth, EncodeOptions, ImageMeta, PixelFormat, Raster};
+use brightkiln::text::LineEnd;
 use brightkiln::Rect;
 use std::fs;
 use std::path::Path;
@@ -871,12 +872,25 @@ fn laid_out(what: &str, h: &History, id: LayerId) -> Result<String, String> {
         return Err(format!("{what}: not a text layer"));
     };
     let l = t.layout().map_err(|e| e.to_string())?;
-    let carets: usize = l.lines.iter().map(|n| n.carets.len()).sum();
-    Ok(format!("{what}: {} lines, {carets} carets", l.lines.len()))
+    // a caret at each grapheme cluster boundary of each line, its line break left out
+    let text = l.layout.text();
+    let carets: usize = l
+        .layout
+        .lines()
+        .iter()
+        .map(|n| {
+            let mut r = n.range.clone();
+            if n.end == LineEnd::Break {
+                r.end = brightkiln::unicode::prev_grapheme_boundary(text, r.end);
+            }
+            brightkiln::unicode::graphemes(&text[r]).count() + 1
+        })
+        .sum();
+    Ok(format!("{what}: {} lines, {carets} carets", l.layout.lines().len()))
 }
 
 /// Text layers (2d3): a title and a note added, edited, moved, flipped and turned with the canvas, one rasterized,
-/// undone and redone, saved as a version 2 `.bkimage`, played back.
+/// undone and redone, saved as a version 5 `.bkimage`, played back.
 fn texts(doc: &Document, out: &Path, threads: usize, lines: &mut Vec<String>) -> Result<(), String> {
     let e = |e: imaging::ImagingError| e.to_string();
     let dir = out.join("text");
@@ -887,18 +901,23 @@ fn texts(doc: &Document, out: &Path, threads: usize, lines: &mut Vec<String>) ->
     h.record_hashed();
     let both = Parts::Both;
     let mut title = TextLayer::new("brightkiln\neditor lab");
-    (title.size, title.color, title.align) = (28.0, [1.0, 0.95, 0.8, 1.0], TextAlign::Centre);
+    title.set_size(28.0);
+    title.set_color([1.0, 0.95, 0.8, 1.0]);
+    title.align = TextAlign::Centre;
     title.placement = Affine::translate(160.0, 12.0);
     let t = h.push(Layer::text("title", title)).map_err(e)?;
     lines.push(shows("add a title", &h, t, both)?);
     let mut note = TextLayer::new("Hills at dusk");
-    (note.size, note.color, note.align) = (14.0, [0.1, 0.1, 0.2, 0.85], TextAlign::Right);
+    note.set_size(14.0);
+    note.set_color([0.1, 0.1, 0.2, 0.85]);
+    note.align = TextAlign::Right;
     note.placement = Affine { a: 1.0, b: -0.125, c: 300.0, d: 0.0625, e: 1.0, f: 160.0 };
     let n = h.push(Layer::text("note", note)).map_err(e)?;
     lines.push(shows("add a note, skewed", &h, n, both)?);
     h.edit(t, |l| {
         if let Content::Text(t) = &mut l.content {
-            (t.text, t.line_spacing) = ("brightkiln\nimage editor".into(), 1.25);
+            t.set_plain_text("brightkiln\nimage editor");
+            t.set_line_spacing(1.25);
         }
     })
     .map_err(e)?;

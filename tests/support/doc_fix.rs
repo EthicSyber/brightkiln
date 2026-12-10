@@ -13,7 +13,7 @@ use brightkiln::imaging::composite::BlendMode;
 use brightkiln::imaging::doc::{
     Brush, ColorRange, Combine, Command, Content, Document, Fill, Filter, Gradient, GradientKind, Guide, Layer,
     LayerId, LayerMask, LayerSettings, LayerSource, Parts, Resampling, Sample, SelectOp, Shape, ShapeKind, Spread,
-    Stroke, StrokePoint, StrokeTool, TextAlign, TextFont, TextLayer, Tip, Wand,
+    Stroke, StrokePoint, StrokeTool, TextAlign, TextFont, TextFrame, TextLayer, TextLayerFont, Tip, Wand,
 };
 use brightkiln::imaging::filter::{
     AddNoise, BoxBlur, Convolve, EdgeDetect, FilterOptions, GaussianBlur, Kernel, Light, Median, MorphOp, Morphology,
@@ -25,6 +25,7 @@ use brightkiln::imaging::{
     Background, Chromaticities, ChunkPlace, ColorSpace, Density, DensityUnit, Depth, IccProfile, ImageMeta, Mode,
     Orientation, PixelFormat, Raster, RawChunk, RawSegment, RenderingIntent, TextEntry, TextKind, Timestamp,
 };
+use brightkiln::text::{DecorationLine, DecorationStyle, FontStyle, FontWeight, Style};
 use brightkiln::Rect;
 
 /// A small deterministic generator (an LCG; the same numbers on every machine).
@@ -140,17 +141,23 @@ pub fn test_font() -> TextFont {
 const TEXTS: [&str; 7] = ["Hello", "two\nlines", "Ax.o Wx", "", "  a  ", "é → 日本", "W\n\nA"];
 
 /// Random text settings for a `w` x `h` canvas: either font, sizes 6 to 40, every alignment, and placements that
-/// move (by fractions), turn, mirror, scale and skew.
+/// move (by fractions), turn, mirror, scale and skew; from 0.35 also spans (weights, italics, colours, sizes,
+/// decorations, the other font), area frames and justified text, drawn from a second generator seeded by the
+/// first's numbers so the main sequence stays as 0.34 drew it.
 pub fn text_layer(rng: &mut Lcg, w: u32, h: u32) -> TextLayer {
-    let mut t = TextLayer::new(TEXTS[rng.below(TEXTS.len() as u32) as usize]);
+    let text = TEXTS[rng.below(TEXTS.len() as u32) as usize];
+    let mut t = TextLayer::new(text);
     if rng.below(2) == 0 {
-        t.font = test_font();
+        t.set_font(test_font());
     }
-    t.size = 6.0 + rng.below(35) as f64;
-    t.color = [rng.unit(), rng.unit(), rng.unit(), if rng.below(3) == 0 { rng.unit() } else { 1.0 }];
-    t.line_spacing = [1.0, 0.8, 1.5, 0.0][rng.below(4) as usize];
+    let size = 6.0 + rng.below(35) as f32;
+    t.set_size(size);
+    t.set_color([rng.unit(), rng.unit(), rng.unit(), if rng.below(3) == 0 { rng.unit() } else { 1.0 }]);
+    t.set_line_spacing([1.0, 0.8, 1.5, 0.0][rng.below(4) as usize]);
     t.align = [TextAlign::Left, TextAlign::Centre, TextAlign::Right][rng.below(3) as usize];
     t.antialias = rng.below(5) != 0;
+    let mut r2 = Lcg(rng.0 ^ 0x9e37_79b9_7f4a_7c15);
+    rich(&mut r2, &mut t, size);
     let (x, y) = (rng.below(w * 4) as f64 / 4.0 - 5.0, rng.below(h * 4) as f64 / 4.0 - 5.0);
     let local = match rng.below(6) {
         0 | 1 => Affine::IDENTITY,
@@ -161,6 +168,45 @@ pub fn text_layer(rng: &mut Lcg, w: u32, h: u32) -> TextLayer {
     };
     t.placement = local.then(&Affine::translate(x, y));
     t
+}
+
+/// Spans, a frame and an alignment for a text layer of root size `size`.
+fn rich(r: &mut Lcg, t: &mut TextLayer, size: f32) {
+    let n = t.text.text().len() as u32;
+    for _ in 0..r.below(4) {
+        let (a, b) = (r.below(n + 1) as usize, r.below(n + 1) as usize);
+        let (a, b) = (a.min(b), a.max(b));
+        let mut st = Style::new();
+        match r.below(6) {
+            0 => st = st.weight(FontWeight::bold()),
+            1 => st = st.style(FontStyle::Italic),
+            2 => st = st.color([r.unit(), r.unit(), r.unit(), 1.0]),
+            3 => st = st.size_px(size * (0.5 + r.below(4) as f32 / 2.0)),
+            4 => {
+                let k =
+                    [DecorationStyle::Solid, DecorationStyle::Double, DecorationStyle::Dotted, DecorationStyle::Wavy];
+                st = st
+                    .decoration(DecorationLine { underline: true, overline: false, line_through: r.below(2) == 0 })
+                    .decoration_style(k[r.below(4) as usize]);
+            }
+            _ => {
+                if !t.fonts.iter().any(|f| f.family == "DocFix") {
+                    t.fonts.push(TextLayerFont::named(test_font()));
+                }
+                st = st.family("DocFix");
+            }
+        }
+        // spans that would cross another or cut a character are left out
+        let _ = t.text.push_span(a..b, st);
+    }
+    if r.below(3) == 0 {
+        let width = 20.0 + r.below(120) as f64;
+        let height = if r.below(2) == 0 { Some(10.0 + r.below(60) as f64) } else { None };
+        t.frame = TextFrame::Area { width, height };
+        if r.below(3) == 0 {
+            t.align = TextAlign::Justify;
+        }
+    }
 }
 
 const NAMES: [&str; 6] = ["p", "Sky layer", "émoji 🌄", "", "a\"quote\\and\nnewline", "日本語"];
@@ -517,8 +563,8 @@ pub fn command(rng: &mut Lcg, d: &Document) -> Command {
                     let mut t = old.clone();
                     match rng.below(4) {
                         0 => t = text_layer(rng, w, h),
-                        1 => t.text = TEXTS[rng.below(TEXTS.len() as u32) as usize].to_string(),
-                        2 => t.size = 6.0 + rng.below(35) as f64,
+                        1 => t.set_plain_text(TEXTS[rng.below(TEXTS.len() as u32) as usize]),
+                        2 => t.set_size(6.0 + rng.below(35) as f32),
                         _ => t.align = [TextAlign::Left, TextAlign::Centre, TextAlign::Right][rng.below(3) as usize],
                     }
                     Command::SetText { id, text: t }

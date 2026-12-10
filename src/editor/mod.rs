@@ -215,6 +215,8 @@ pub struct App {
     asking: Option<(WidgetId, DocId)>,
     /// The New dialog and its fields (width, height, resolution, 16 bits, transparent).
     new_dialog: Option<(WidgetId, [WidgetId; 5])>,
+    /// The Text dialog open for the text tool: the dialog, its text area, and the document asking.
+    text_dialog: Option<(WidgetId, WidgetId, DocId)>,
     closing: Option<Closing>,
     /// A Save As opened to save a document being closed.
     save_then_close: Option<DocId>,
@@ -399,6 +401,7 @@ impl App {
             places,
             asking: None,
             new_dialog: None,
+            text_dialog: None,
             closing: None,
             save_then_close: None,
             done: false,
@@ -1160,9 +1163,12 @@ impl App {
     fn tool_events(&mut self) {
         let mut notes = Vec::new();
         let mut sampled = None;
+        let mut wanted = None;
         for d in &mut self.docs {
             while let Some(ev) = d.tools.poll() {
                 match ev {
+                    // the text tool asks for text: the Text dialog (once the events are read)
+                    ToolEvent::TextWanted { text, .. } => wanted = Some((d.id, text)),
                     ToolEvent::Refused(why) => notes.push(format!("{}: {why}", d.name)),
                     ToolEvent::StepMade(_) | ToolEvent::ViewChanged | ToolEvent::GuidesChanged => d.dirty = true,
                     // the colours panel's Pick: the colour sampled becomes the foreground
@@ -1177,6 +1183,11 @@ impl App {
         self.notes.extend(notes);
         if let Some(c) = sampled {
             self.set_color(false, c);
+        }
+        if let Some((id, text)) = wanted {
+            if let Err(e) = self.ask_text(id, &text) {
+                self.notes.push(format!("the Text dialog: {e}"));
+            }
         }
         let ids: Vec<DocId> = self.docs.iter().map(|d| d.id).collect();
         for id in ids {

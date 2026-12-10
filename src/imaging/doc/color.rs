@@ -46,13 +46,13 @@ pub(crate) fn map_color(t: &Transform, c: [f32; 4]) -> [f32; 4] {
     out
 }
 
-/// Every pixel layer's raster and every text layer's colour of `s`, all the way down, through `t`.
+/// Every pixel layer's raster and every text layer's colours of `s`, all the way down, through `t`.
 fn convert_layers(s: &mut [Layer], t: &Transform, runner: &Runner) -> Result<(), ImagingError> {
     for l in s {
         match &mut l.content {
             Content::Pixels { raster, .. } => *raster = t.apply(raster, runner)?,
             Content::Group { children, .. } => convert_layers(children, t, runner)?,
-            Content::Text(tl) => tl.color = map_color(t, tl.color),
+            Content::Text(tl) => tl.map_colors(|c| map_color(t, c)),
             Content::Adjustment(_) => {}
         }
     }
