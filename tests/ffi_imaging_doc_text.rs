@@ -238,3 +238,81 @@ fn bad_values_and_handles_fail_cleanly() {
     }
     let _ = LayerId::from_u64(1);
 }
+
+/// Fonts added under family names, listed, and a layer's layout as a handle (0.35 6b1).
+#[test]
+fn fonts_by_family_and_layout_handles() {
+    let _g = serial();
+    let bytes = doc_fix::test_font().data().to_vec();
+    unsafe {
+        let mut h = null_mut();
+        ok(bk_img_doc_new(120, 60, BK_IMG_DEPTH_U8, &mut h));
+        ok(bk_img_doc_history_on(h, null()));
+        let id = add(
+            h,
+            "t",
+            r#"{"text": "Some text in WoAx", "style": "font-size: 14px", "spans": [{"start": 13, "end": 17, "style": "font-family: Test"}], "frame": {"area": {"width": 60}}, "placement": [1, 0, 5, 0, 1, 7]}"#,
+            None,
+        );
+        let f = BkImgTextFont { data: bytes.as_ptr(), len: bytes.len(), face: 0 };
+        let (fam, fl) = text("Test");
+        ok(bk_img_doc_add_text_font(h, id, fam, fl, &f));
+        assert_eq!(c_steps(h).last().map(String::as_str), Some("edit text"));
+        let mut n = 9;
+        ok(bk_img_doc_text_font_count(h, id, &mut n));
+        assert_eq!(n, 1);
+        let mut info = std::mem::zeroed::<BkImgTextFontInfo>();
+        let (mut buf, mut flen) = ([0u8; 16], 0);
+        ok(bk_img_doc_text_font_at(h, id, 0, buf.as_mut_ptr(), buf.len(), &mut flen, &mut info));
+        assert_eq!((&buf[..flen], info.face, info.stand_in), (&b"Test"[..], 0, 0));
+        assert_eq!(take(info.data, info.len), bytes);
+
+        // The layout handle is the layer's layout.
+        let mut l = null_mut();
+        let mut where_ = BkImgTextLayoutInfo::default();
+        ok(bk_img_doc_text_layout_handle(h, id, &mut l, &mut where_));
+        let doc = {
+            let file = c_bytes(h);
+            brightkiln::imaging::doc::load(&file, &Default::default()).unwrap().document
+        };
+        let Some(Content::Text(t)) = doc.layer(LayerId::from_u64(id)).map(|x| &x.content) else { panic!("text") };
+        let want = t.layout().unwrap();
+        assert_eq!((where_.offset_x, where_.offset_y, where_.shown), (want.offset.0, want.offset.1, want.shown));
+        assert_eq!(where_.placement, [1.0, 0.0, 5.0, 0.0, 1.0, 7.0]);
+        let mut count = 0;
+        ok(bk_layout_lines(l, null_mut(), 0, &mut count));
+        assert_eq!(count, want.layout.lines().len());
+        assert!(count > 1, "the area wraps");
+        let mut gl = vec![BkTextGlyph::default(); want.layout.glyphs().len()];
+        ok(bk_layout_glyphs(l, gl.as_mut_ptr(), gl.len(), &mut count));
+        assert_eq!(count, gl.len());
+        for (c, r) in gl.iter().zip(want.layout.glyphs()) {
+            assert_eq!((c.x, c.baseline, c.glyph, c.face), (r.x, r.baseline, u32::from(r.glyph.0), r.face_id.0));
+        }
+        assert!(gl.iter().any(|g| g.face == 1), "the span's family is the added font");
+        bk_layout_free(l);
+        ok(bk_img_doc_text_layout_handle(h, id, &mut l, null_mut()));
+        bk_layout_free(l);
+
+        // Errors.
+        let mut g = 0;
+        let place = BkImgNewLayer { parent: 0, index: 0, name: null(), name_len: 0 };
+        ok(bk_img_doc_add_group(h, &place, 0, &mut g));
+        assert_eq!(bk_img_doc_add_text_font(h, id, fam, 0, &f), BK_ERR_INVALID, "empty family");
+        assert_eq!(bk_img_doc_add_text_font(h, id, fam, fl, null()), BK_ERR_NULL);
+        assert_eq!(bk_img_doc_add_text_font(h, g, fam, fl, &f), BK_ERR_INVALID);
+        let junk = [0u8; 32];
+        let bad = BkImgTextFont { data: junk.as_ptr(), len: junk.len(), face: 0 };
+        assert_ne!(bk_img_doc_add_text_font(h, id, fam, fl, &bad), BK_OK);
+        assert_eq!(bk_img_doc_text_font_count(h, g, &mut n), BK_ERR_INVALID);
+        assert_eq!(bk_img_doc_text_font_count(h, id, null_mut()), BK_ERR_NULL);
+        assert_eq!(bk_img_doc_text_font_at(h, id, 1, null_mut(), 0, &mut flen, &mut info), BK_ERR_INVALID);
+        assert_eq!(bk_img_doc_text_font_at(h, id, 0, null_mut(), 0, &mut flen, null_mut()), BK_ERR_NULL);
+        assert_eq!(bk_img_doc_text_layout_handle(h, g, &mut l, null_mut()), BK_ERR_INVALID);
+        assert_eq!(bk_img_doc_text_layout_handle(h, id, null_mut(), null_mut()), BK_ERR_NULL);
+        assert_ne!(bk_img_doc_text_layout_handle(null_mut(), id, &mut l, null_mut()), BK_OK);
+        ok(bk_img_doc_text_font_count(h, id, &mut n));
+        assert_eq!(n, 1, "failed calls add nothing");
+        bk_img_doc_free(h);
+    }
+}

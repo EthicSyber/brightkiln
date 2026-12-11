@@ -1,0 +1,221 @@
+//! The C API for Unicode text (0.35 6b1, UCD 17.0): grapheme clusters, words and line breaks as byte offsets
+//! into UTF-8 text, cell widths, and a code point's script, general category and East Asian width. Text that is
+//! not UTF-8 and offsets inside a UTF-8 sequence or past the end give `BK_ERR_INVALID`.
+#![allow(clippy::missing_safety_doc)]
+
+use crate::ffi_collide::{invalid, list, out};
+use crate::ffi_text::{offset_ok, trun};
+use crate::ffi_tiles::text;
+use crate::ffi_ui::text_out;
+use crate::unicode::{self, AmbiguousWidth, BreakKind, EastAsianWidth};
+use crate::BK_OK;
+use std::os::raw::c_char;
+
+/// A word segment (UAX #29): bytes `start` to `end`, and whether it is word-like (holds a letter or a number, or a
+/// connector such as `_`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BkUnicodeSegment {
+    /// The first byte.
+    pub start: usize,
+    /// The byte after the last.
+    pub end: usize,
+    /// 1 for a word (letters, numbers, connectors), 0 for spaces, punctuation, symbols, emoji.
+    pub word_like: u32,
+    /// 0 (room for later fields).
+    pub reserved: u32,
+}
+
+/// A line break opportunity (UAX #14): a line may end before byte `offset`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BkUnicodeBreak {
+    /// The byte offset (the text's length for its end).
+    pub offset: usize,
+    /// 1 when the break must be taken (after a line or paragraph separator, and at the end of the text), else 0.
+    pub mandatory: u32,
+    /// 0 (room for later fields).
+    pub reserved: u32,
+}
+
+fn chr(cp: u32) -> Result<char, i32> {
+    char::from_u32(cp).ok_or_else(|| invalid(format!("U+{cp:04X} is not a Unicode scalar value")))
+}
+
+fn ambiguous(wide: u32) -> AmbiguousWidth {
+    if wide != 0 {
+        AmbiguousWidth::Wide
+    } else {
+        AmbiguousWidth::Narrow
+    }
+}
+
+/// The version of the Unicode data (17.0.0) to the three pointers (any may be null).
+#[no_mangle]
+pub unsafe extern "C" fn bk_unicode_version(major: *mut u32, minor: *mut u32, patch: *mut u32) -> i32 {
+    let (a, b, c) = unicode::version();
+    crate::ffi_collide::put(major, u32::from(a));
+    crate::ffi_collide::put(minor, u32::from(b));
+    crate::ffi_collide::put(patch, u32::from(c));
+    BK_OK
+}
+
+/// The grapheme cluster boundaries of UTF-8 text (`len` bytes), from 0 to `len` (just 0 for empty text): up to
+/// `cap` to `arr`, their number to `*count`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_unicode_graphemes(
+    s: *const c_char,
+    len: usize,
+    arr: *mut usize,
+    cap: usize,
+    count: *mut usize,
+) -> i32 {
+    trun(|| {
+        let t = text(s, len, "text")?;
+        let mut v: Vec<usize> = unicode::grapheme_indices(t).map(|(i, _)| i).collect();
+        v.push(t.len());
+        if t.is_empty() {
+            v.truncate(1);
+        }
+        list(&v, arr, cap, count)
+    })
+}
+
+/// The word segments of UTF-8 text (UAX #29), in order, covering it: up to `cap` to `arr`, their number to
+/// `*count`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_unicode_words(
+    s: *const c_char,
+    len: usize,
+    arr: *mut BkUnicodeSegment,
+    cap: usize,
+    count: *mut usize,
+) -> i32 {
+    trun(|| {
+        let t = text(s, len, "text")?;
+        let v: Vec<BkUnicodeSegment> = unicode::word_segment_indices(t)
+            .map(|(i, w)| BkUnicodeSegment {
+                start: i,
+                end: i + w.len(),
+                word_like: u32::from(unicode::is_word_like(w)),
+                reserved: 0,
+            })
+            .collect();
+        list(&v, arr, cap, count)
+    })
+}
+
+/// The line break opportunities of UTF-8 text (UAX #14), in order (the last at its end, mandatory; none for empty
+/// text): up to `cap` to `arr`, their number to `*count`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_unicode_line_breaks(
+    s: *const c_char,
+    len: usize,
+    arr: *mut BkUnicodeBreak,
+    cap: usize,
+    count: *mut usize,
+) -> i32 {
+    trun(|| {
+        let t = text(s, len, "text")?;
+        let v: Vec<BkUnicodeBreak> = unicode::line_breaks(t)
+            .map(|b| BkUnicodeBreak {
+                offset: b.offset,
+                mandatory: u32::from(b.kind == BreakKind::Mandatory),
+                reserved: 0,
+            })
+            .collect();
+        list(&v, arr, cap, count)
+    })
+}
+
+/// Runs a boundary search from byte offset `at` of UTF-8 text.
+fn boundary(s: *const c_char, len: usize, at: usize, to: *mut usize, f: fn(&str, usize) -> usize) -> i32 {
+    trun(|| {
+        let o = out(to, "the boundary")?;
+        let t = text(s, len, "text")?;
+        *o = f(t, offset_ok(t, at, "offset")?);
+        Ok(BK_OK)
+    })
+}
+
+/// The first grapheme cluster boundary after byte offset `at` (the text's length at or past the last), to `*to`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_unicode_next_grapheme(s: *const c_char, len: usize, at: usize, to: *mut usize) -> i32 {
+    boundary(s, len, at, to, unicode::next_grapheme_boundary)
+}
+
+/// The last grapheme cluster boundary before byte offset `at` (0 at 0), to `*to`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_unicode_prev_grapheme(s: *const c_char, len: usize, at: usize, to: *mut usize) -> i32 {
+    boundary(s, len, at, to, unicode::prev_grapheme_boundary)
+}
+
+/// The first word boundary after byte offset `at` (the text's length at or past the last), to `*to`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_unicode_next_word(s: *const c_char, len: usize, at: usize, to: *mut usize) -> i32 {
+    boundary(s, len, at, to, unicode::next_word_boundary)
+}
+
+/// The last word boundary before byte offset `at` (0 at 0), to `*to`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_unicode_prev_word(s: *const c_char, len: usize, at: usize, to: *mut usize) -> i32 {
+    boundary(s, len, at, to, unicode::prev_word_boundary)
+}
+
+/// The cells UTF-8 text takes in a terminal, each grapheme cluster 0, 1 or 2 (as terminals with mode 2027 count;
+/// the C API guide has the rules), to `*width`. Ambiguous characters are wide when `ambiguous_wide` is not 0.
+#[no_mangle]
+pub unsafe extern "C" fn bk_unicode_width(s: *const c_char, len: usize, ambiguous_wide: u32, width: *mut usize) -> i32 {
+    trun(|| {
+        let o = out(width, "the width")?;
+        *o = unicode::str_width(text(s, len, "text")?, ambiguous(ambiguous_wide));
+        Ok(BK_OK)
+    })
+}
+
+/// The cells one code point takes as `wcwidth` counts (0, 1 or 2; controls 0), to `*width`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_unicode_char_width(cp: u32, ambiguous_wide: u32, width: *mut u32) -> i32 {
+    trun(|| {
+        let o = out(width, "the width")?;
+        *o = u32::from(unicode::char_width(chr(cp)?, ambiguous(ambiguous_wide)));
+        Ok(BK_OK)
+    })
+}
+
+/// Writes a code point's property abbreviation as `bk_ui_text` gives text.
+fn abbr(cp: u32, buf: *mut u8, cap: usize, len: *mut usize, f: fn(char) -> &'static str) -> i32 {
+    trun(|| {
+        out(len, "the length")?;
+        text_out(f(chr(cp)?), buf, cap, len);
+        Ok(BK_OK)
+    })
+}
+
+/// A code point's script as its ISO 15924 code (`Latn`, `Grek`, `Zyyy` for Common, `Zinh` for Inherited, `Zzzz`
+/// for Unknown): at most `cap` bytes to `buf`, its length (4) to `*len`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_unicode_script(cp: u32, buf: *mut u8, cap: usize, len: *mut usize) -> i32 {
+    abbr(cp, buf, cap, len, |c| unicode::script(c).code())
+}
+
+/// A code point's General_Category as its two-letter abbreviation (`Lu`, `Nd`, `Zs`, `Cn` for unassigned), as
+/// `bk_unicode_script` gives text.
+#[no_mangle]
+pub unsafe extern "C" fn bk_unicode_general_category(cp: u32, buf: *mut u8, cap: usize, len: *mut usize) -> i32 {
+    abbr(cp, buf, cap, len, |c| unicode::general_category(c).abbr())
+}
+
+/// A code point's East_Asian_Width as its abbreviation (`N`, `A`, `H`, `F`, `Na` or `W`), as `bk_unicode_script`
+/// gives text.
+#[no_mangle]
+pub unsafe extern "C" fn bk_unicode_east_asian_width(cp: u32, buf: *mut u8, cap: usize, len: *mut usize) -> i32 {
+    abbr(cp, buf, cap, len, |c| match unicode::east_asian_width(c) {
+        EastAsianWidth::Neutral => "N",
+        EastAsianWidth::Ambiguous => "A",
+        EastAsianWidth::Halfwidth => "H",
+        EastAsianWidth::Fullwidth => "F",
+        EastAsianWidth::Narrow => "Na",
+        EastAsianWidth::Wide => "W",
+    })
+}

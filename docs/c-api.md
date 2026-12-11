@@ -113,6 +113,105 @@ int main(void) {
 }
 ```
 
+### Laid-out text: font sets, rich text and layouts (0.35)
+
+The text engine lays rich text out in lines: fonts matched as CSS matches them, synthesized bold and oblique,
+kerning, fallback by grapheme cluster, wrapping by Unicode's line breaking, alignment, decorations, and hit testing
+by grapheme cluster. Three handles hold it, each freed with its own `*_free` (null is ignored); a freed handle, or
+one of another kind, gives `BK_ERR_HANDLE`. Every call copies what it is given, and positions are byte offsets
+into UTF-8 text (an offset inside a UTF-8 sequence, or text that is not UTF-8, gives `BK_ERR_INVALID`).
+
+- **Styles** are CSS declaration text, read strictly: `font-family`, `font-size` (`px` or `em`), `font-weight`,
+  `font-style`, `font-stretch`, `color`, `line-height`, `letter-spacing`, `text-decoration` and its longhands
+  (`-line`, `-color`, `-style`, `-thickness`). `bk_text_css_normalize` checks a style and gives its normal form
+  (longhands in a fixed order; numbers as the shortest decimals that read back; colours as `#rrggbb[aa]` when each
+  sample is a whole number of 255ths, else `color(srgb r g b / a)`).
+- **Font sets** (`BkFontSet`): `bk_font_set_new` (holding bk_sans), `bk_font_set_clone` (glyph bitmaps shared),
+  `bk_font_set_add_bytes` (every face of a TrueType or OpenType file or collection, under a family name of your own or the
+  names its `name` table gives; consecutive face ids; nothing is added if a face fails to read), `_family_count`
+  and `_family`, `_set_generic` (a CSS generic family keyword such as `serif` or `monospace` to one of the set's
+  families), `_set_default_family` (what unset generics give) and `_push_fallback` (families tried for characters
+  a style's families lack, before bk_sans).
+- **Rich text** (`BkRichText`): `bk_rich_text_new` (text and a root style), `_clone`, `_push_span` (a byte range
+  and its style; spans nest as elements do, one with the same range as another overriding it), `_set_root`,
+  `_replace_range` (spans move with the text as in an editor: edges inside the range go to the new text's end, so
+  typing at a span's end joins it; spans left empty go), `_text`, `_root`, `_span_count` and `_span`.
+- **Layouts** (`BkLayout`, from `bk_font_set_layout(set, rich, options)`): options are text, `{"width": 200,
+  "align": "center", "tab_size": 4}` (`width` in pixels, left out for no wrapping; `align` one of `start` or
+  `left`, `end` or `right`, `center`, `justify`; tab stops every `tab_size` spaces, 8 by default). A layout owns a
+  copy of its text and its set, so both may be freed first. `bk_layout_relayout` changes the options it is given
+  and keeps the rest; `bk_layout_set_width` is the quick way to rewrap (below 0 for no wrapping).
+  `bk_layout_size`, `_first_baseline` and `_text` describe it; `_lines` (`BkTextLine`: its bytes, box, baseline,
+  `x`, `width`, hanging white space and `end_kind`, a `BK_TEXT_LINE_*`), `_glyphs` (`BkTextGlyph`) and
+  `_decorations` (`BkTextDecoration`: `kind` a `BK_TEXT_UNDERLINE`, `_OVERLINE` or `_LINE_THROUGH`, `style` a
+  `BK_TEXT_DECORATION_*`, its span, top, thickness and colour) fill arrays. Hit testing: `bk_layout_offset_at`
+  (the nearest grapheme boundary to a point, with its affinity, `BK_TEXT_UPSTREAM` past a wrapped line's end),
+  `_caret` (a rectangle one pixel wide) and `_selection_rects` (one per line). `bk_layout_draw` draws onto a
+  surface; `bk_gpu_draw_layout` (`BK_GPU`) onto a GPU canvas. Layout positions are pixels from the top-left
+  corner of the first line box.
+- **Glyphs for your own renderer**: each `BkTextGlyph` gives its face, glyph id, size, synthesis (`oblique`
+  degrees, `bold`), colour (floats 0 to 1), its cluster's byte offset and line, and its pen already rounded as
+  brightkiln rounds it: `pen_x` and `quarter` (x to the nearest quarter pixel) and `pen_y` (the baseline to the
+  nearest pixel). `bk_layout_glyph_bitmap` gives its coverage (`width * height` bytes, 0 to 255) with `left` and
+  `top`: blend the colour at `(pen_x + left, pen_y - top)`, its alpha times the coverage, and you draw what
+  `bk_layout_draw` draws. Key a cache of your own by `face_uid`, `glyph`, `size`, `quarter` and the synthesis.
+  Decorations other than solid ones are drawn around their stroke: double a second stroke a thickness away,
+  dots a thickness long every two, dashes three long with gaps of two, a wave of period six thicknesses and
+  height three.
+- The new structs end in `flags` and `reserved` fields (0 now) so later versions can add to them.
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkFontSet *set = NULL;
+  BkRichText *rich = NULL;
+  BkLayout *layout = NULL;
+  const char *text = "Hello, bold world";
+  const char *root = "font-size: 20px; color: #203040";
+  if (bk_font_set_new(&set) || bk_rich_text_new(text, strlen(text), root, strlen(root), &rich)) return 1;
+  const char *bold = "font-weight: bold; text-decoration: underline";
+  if (bk_rich_text_push_span(rich, 7, 11, bold, strlen(bold))) return 2;   /* "bold" */
+  const char *options = "{\"width\": 110}";
+  if (bk_font_set_layout(set, rich, options, strlen(options), &layout)) return 3;
+  bk_rich_text_free(rich);  /* the layout keeps its own copies */
+  bk_font_set_free(set);
+
+  BkTextLine lines[4];
+  size_t n = 0;
+  if (bk_layout_lines(layout, lines, 4, &n) || n != 2) return 4;           /* wrapped after "bold " */
+  printf("first line: bytes %zu to %zu, baseline %.1f\n", lines[0].start, lines[0].end, lines[0].baseline);
+
+  size_t at = 0;
+  uint32_t affinity = 0;
+  if (bk_layout_offset_at(layout, 1000.0f, 5.0f, &at, &affinity)) return 5;
+  if (at != lines[0].end || affinity != BK_TEXT_UPSTREAM) return 6;      /* past the first line's end */
+
+  BkSurface *s = bk_surface_new(100, 60);
+  bk_surface_fill(s, 0xffffffffu);
+  if (bk_layout_draw(layout, s, 4, 4)) return 7;
+  bk_surface_free(s);
+  bk_layout_free(layout);
+  return 0;
+}
+```
+
+### Unicode text (0.35)
+
+Unicode 17.0's rules over UTF-8 text (byte offsets; `BK_ERR_INVALID` for text that is not UTF-8, an offset inside a
+UTF-8 sequence or past the end, or a code point that is not a scalar value): `bk_unicode_graphemes` (the grapheme
+cluster boundaries from 0 to the text's length), `bk_unicode_words` (word segments, `BkUnicodeSegment`, each with
+`word_like` 1 for letters, numbers and connectors), `bk_unicode_line_breaks` (`BkUnicodeBreak`: where a line may
+end, `mandatory` 1 after line and paragraph separators and at the end), `bk_unicode_next_grapheme`, `_prev_grapheme`,
+`_next_word` and `_prev_word` (the boundaries around an offset), `bk_unicode_width` (the cells text takes in a
+terminal, grapheme clusters 0, 1 or 2 wide; ambiguous characters wide when asked) and `bk_unicode_char_width` (one
+code point as `wcwidth` counts), `bk_unicode_script` (the ISO 15924 code, `Zyyy` for Common),
+`bk_unicode_general_category` (`Lu`, `Nd`, ...), `bk_unicode_east_asian_width` (`N`, `A`, `H`, `F`, `Na`, `W`) and
+`bk_unicode_version`.
+
 ## Drawing on surfaces
 
 A `BkSurface` is an RGBA image in memory. Every drawing call takes any `int32_t` coordinates (what falls outside the
@@ -1801,7 +1900,21 @@ int main(void) {
   `bk_ui_last_draw_list` copies the last built list again without ending another frame, and `bk_ui_draw_text` gives
   a text command's text by index. Laid-out text (a label that wraps, 0.35) comes as `BK_UI_DRAW_LAYOUT`, one command
   per line with its text, position, font and size: `bk_ui_draw` and `bk_ui_draw_canvas` draw it fully, and a renderer
-  of your own can draw each line as it draws `BK_UI_DRAW_TEXT`.
+  of your own can draw each line as it draws `BK_UI_DRAW_TEXT`, or exactly: `bk_ui_draw_layout_glyphs` gives the
+  line's glyphs (`BkTextGlyph`, placed in physical pixels, their colours as drawn), `bk_ui_draw_layout_decorations`
+  its underlines and the like, and `bk_ui_glyph_bitmap` each glyph's coverage, as the text engine's layouts give
+  them (above, "Laid-out text"); `bk_ui_draw_layout_to` draws one line onto a surface. `bk_ui_font_set` gives a copy
+  of the UI's font set (bk_sans and the registered fonts) to lay text out as the UI does.
+- **Labels and text fields' text** (0.35): `bk_ui_set_wrap_width` (a label wraps at a fixed width in logical
+  pixels, 1 to 1e6; 0 stops) and `bk_ui_wrap_width`; `bk_ui_set_text_align` and `bk_ui_text_align` (labels, text
+  inputs and text areas, a `BK_TEXT_ALIGN_*`); `bk_ui_set_text_overflow` and `bk_ui_text_overflow`
+  (`BK_UI_TEXT_OVERFLOW_CLIP` or `_ELLIPSIS`, cut at a grapheme cluster with U+2026); `bk_ui_set_max_lines` and
+  `bk_ui_max_lines` (0 for all); `bk_ui_is_truncated` (1 when the last draw did not show all of a label's text);
+  rich labels from a `BkRichText`, copied: `bk_ui_add_rich_label`, `bk_ui_set_rich_text` and `bk_ui_rich_text` (a
+  new handle, or null for a plain label); `bk_ui_set_placeholder` and `bk_ui_placeholder` (a text input's or area's
+  text shown while it is empty); `bk_ui_set_window_focus` (the window lost or got the keyboard focus: the caret is
+  hidden meanwhile; `bk_ui_handle_event` does it for the focus events). The UI's text calls count characters, the
+  text engine's bytes.
 
 ```c
 #include <stdint.h>
@@ -3839,7 +3952,12 @@ The reference list (every `bk_img_` function, grouped):
   `bk_img_doc_add_text`, `bk_img_doc_set_text` (the keys given change), `bk_img_doc_set_text_font`,
   `bk_img_doc_text` (text and settings), `bk_img_doc_text_font` (the file's bytes, face and whether it is built in),
   `bk_img_doc_text_layout` (lines, their boxes, baselines and carets at grapheme boundaries in text space) and
-  `bk_img_doc_rasterize` (a pixel layer of the pixels it draws). A text layer's `BkImgLayerInfo.kind` is
+  `bk_img_doc_rasterize` (a pixel layer of the pixels it draws). More fonts for a layer's styles (0.35):
+  `bk_img_doc_add_text_font` (a font under a family name its styles' `font-family` can name),
+  `bk_img_doc_text_font_count` and `bk_img_doc_text_font_at` (each one's family, a copy of its bytes, its face and
+  whether bk_sans stands in, as `BkImgTextFontInfo`). `bk_img_doc_text_layout_handle` gives the layer laid out as a
+  `BkLayout` (above, "Laid-out text") with `BkImgTextLayoutInfo`: the layout's origin in text space, the lines shown
+  and the placement, to hit test a click on the canvas. A text layer's `BkImgLayerInfo.kind` is
   `BK_IMG_LAYER_TEXT`, with the place and size of the pixels it draws, and `bk_img_doc_layer_pixels` gives a copy
   of them.
 - Merges and groups (0.34; a step of the history each; ids as `n` `uint64_t`s, names as UTF-8 with their

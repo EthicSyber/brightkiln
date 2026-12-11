@@ -926,6 +926,27 @@ fn c_text(cmds: &[DrawCmd], index: usize) -> Result<Option<&str>, ()> {
     Err(())
 }
 
+/// The laid-out text line that C draw command `index` (as `c_cmds` numbers them) is: the command (its position,
+/// layout and colour) and the layout's line. `Err(true)` when the list has no such command, `Err(false)` when it is
+/// another kind.
+pub(crate) fn c_layout_line(cmds: &[DrawCmd], index: usize) -> Result<(&DrawCmd, usize), bool> {
+    let mut at = 0usize;
+    for c in cmds {
+        let n = match c {
+            DrawCmd::Layout { lines, layout, .. } => lines.end.min(layout.lines().len()).saturating_sub(lines.start),
+            _ => 1,
+        };
+        if index < at + n {
+            return match c {
+                DrawCmd::Layout { lines, .. } => Ok((c, lines.start + (index - at))),
+                _ => Err(false),
+            };
+        }
+        at += n;
+    }
+    Err(true)
+}
+
 /// A draw command as a C struct (text fetched separately); laid-out text goes through `c_cmds`.
 pub(crate) fn c_cmd(c: &DrawCmd) -> BkUiDrawCmd {
     let z = BkUiDrawCmd::default();

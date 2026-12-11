@@ -10,7 +10,7 @@ use crate::ffi_collide::out;
 use crate::ffi_imaging::{bad, ierr, input, irun, opt_text, terr};
 use crate::ffi_imaging_doc::{with_doc, with_hist, BkImgDoc, BkImgNewLayer};
 use crate::imaging::batch::text_edit::{layout_to_text, text_from_text, text_to_text};
-use crate::imaging::doc::{Content, Document, Layer, LayerId, TextFont, TextLayer};
+use crate::imaging::doc::{Content, Document, Layer, LayerId, TextFont, TextLayer, TextLayerFont};
 use crate::BK_OK;
 use std::os::raw::c_char;
 
@@ -177,6 +177,127 @@ pub unsafe extern "C" fn bk_img_doc_rasterize(doc: *mut BkImgDoc, id: u64) -> i3
     with_hist(doc, |h| {
         text_of(h.document(), id)?;
         h.rasterize(LayerId::from_u64(id)).map_err(ierr)?;
+        Ok(BK_OK)
+    })
+}
+
+/// One of a text layer's fonts (`bk_img_doc_text_font_at`): its file's bytes (a copy; free with `bk_buffer_free`),
+/// the face, and whether bk_sans stands in for it (a file the reader cannot read: its bytes are kept and saved
+/// unchanged).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct BkImgTextFontInfo {
+    /// The file's bytes.
+    pub data: *mut u8,
+    /// See `data`.
+    pub len: usize,
+    /// The face in the file.
+    pub face: u32,
+    /// 1 when bk_sans stands in for the font, else 0.
+    pub stand_in: u32,
+}
+
+/// Adds a font to a text layer's fonts under a family name (UTF-8, `family_len` bytes, not empty; matched ASCII
+/// case-insensitively, several fonts may share one, matched as CSS matches a family's faces), for its styles'
+/// `font-family` to name. `font` is required here. A step named `"edit text"` when the history is on.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_doc_add_text_font(
+    doc: *mut BkImgDoc,
+    id: u64,
+    family: *const c_char,
+    family_len: usize,
+    font: *const BkImgTextFont,
+) -> i32 {
+    with_hist(doc, |h| {
+        let name = crate::ffi_tiles::text(family, family_len, "family name")?;
+        if name.is_empty() {
+            return Err(bad("the family name is empty"));
+        }
+        if font.is_null() {
+            return Err(crate::ffi_collide::fail(crate::BK_ERR_NULL, "the font is null"));
+        }
+        let mut t = text_of(h.document(), id)?.clone();
+        t.fonts.push(TextLayerFont::new(name, font_in(h.document(), font)?));
+        h.set_text(LayerId::from_u64(id), t).map_err(ierr)?;
+        Ok(BK_OK)
+    })
+}
+
+/// The number of a text layer's fonts (bk_sans, always there, not counted), to `*count`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_doc_text_font_count(doc: *const BkImgDoc, id: u64, count: *mut usize) -> i32 {
+    with_doc(doc, |d| {
+        let n = text_of(d, id)?.fonts.len();
+        *out(count, "the count")? = n;
+        Ok(BK_OK)
+    })
+}
+
+/// A text layer's font `index` (in the order added): its family name as `bk_ui_text` gives text (at most `cap`
+/// bytes to `buf`, its full length to `*family_len`) and the font to `*info`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_doc_text_font_at(
+    doc: *const BkImgDoc,
+    id: u64,
+    index: usize,
+    buf: *mut u8,
+    cap: usize,
+    family_len: *mut usize,
+    info: *mut BkImgTextFontInfo,
+) -> i32 {
+    with_doc(doc, |d| {
+        out(family_len, "the family name's length")?;
+        let o = out(info, "the font")?;
+        let fonts = &text_of(d, id)?.fonts;
+        let f =
+            fonts.get(index).ok_or_else(|| bad(format!("the layer has {} fonts, not {}", fonts.len(), index + 1)))?;
+        let (mut data, mut len) = (std::ptr::null_mut(), 0usize);
+        bytes_out(f.font.data().to_vec(), &mut data, &mut len)?;
+        *o = BkImgTextFontInfo { data, len, face: f.font.face(), stand_in: u32::from(f.font.is_stand_in()) };
+        crate::ffi_ui::text_out(&f.family, buf, cap, family_len);
+        Ok(BK_OK)
+    })
+}
+
+/// Where a text layer's layout goes (`bk_img_doc_text_layout_handle`): its origin in text space, the lines shown
+/// and the layer's placement (text space to canvas: x' = a·x + b·y + c, y' = d·x + e·y + f).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BkImgTextLayoutInfo {
+    /// The layout's origin in text space (add it to the layout's positions).
+    pub offset_x: f64,
+    /// See `offset_x`.
+    pub offset_y: f64,
+    /// The lines drawn: all of them, or those that fit an area's height.
+    pub shown: usize,
+    /// The placement `[a, b, c, d, e, f]`.
+    pub placement: [f64; 6],
+}
+
+/// A text layer laid out, as a layout handle (lines, glyphs, decorations, hit testing; free with `bk_layout_free`)
+/// to `*out_layout`, and where it goes to `*info` (may be null).
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_doc_text_layout_handle(
+    doc: *const BkImgDoc,
+    id: u64,
+    out_layout: *mut *mut crate::ffi_text::BkLayout,
+    info: *mut BkImgTextLayoutInfo,
+) -> i32 {
+    with_doc(doc, |d| {
+        let o = out(out_layout, "the layout")?;
+        let t = text_of(d, id)?;
+        let (l, set) = t.layout_and_set().map_err(ierr)?;
+        let p = t.placement;
+        crate::ffi_collide::put(
+            info,
+            BkImgTextLayoutInfo {
+                offset_x: l.offset.0,
+                offset_y: l.offset.1,
+                shown: l.shown,
+                placement: [p.a, p.b, p.c, p.d, p.e, p.f],
+            },
+        );
+        *o = crate::ffi_text::new_layout(set, l.layout);
         Ok(BK_OK)
     })
 }

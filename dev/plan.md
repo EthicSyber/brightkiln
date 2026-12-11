@@ -208,6 +208,20 @@ checked against files 0.34 wrote); C's settings text takes the new keys and read
 the text tool drags area text, the app's Text dialog edits text, the options bar gains family, bold, italic and
 underline; fuzz `text_layer` rewritten, `text_style` new.
 
+6b's choices (agreed from a78c7ca, with the additions): 6b1 C then 6b2 Python in one chat. Handles of three kinds
+(font sets, rich text, layouts), each in its own table; every call copies; a layout owns its text and a copy of its
+set (glyph bitmaps shared through the set's `Arc`); styles as CSS text (`bk_text_css_normalize` for the normal form);
+byte offsets checked against character boundaries; layout options as option text with CSS's `text-align` keywords
+(`left`/`right` read as `start`/`end`), keys left out keeping their values on `relayout`; `bk_layout_set_width` for
+quick rewraps; glyph and decoration colours as floats; label wrap width 0 for none, max lines 0 for all; families
+listed by index; glyph bitmaps fetched by passing the `BkTextGlyph` (sizes above 512 px drawn each time, within
+4096 px of the pen); `flags` and `reserved` fields closing the new out-structs; `bk_gpu_draw_layout`; the layer's
+placement given with its layout handle; `general_category` and `east_asian_width` in C and Python; Python `Style`
+holding normal CSS value text with typed getters, and `py.typed`. 6b1 (done): `src/ffi_text.rs`,
+`src/ffi_unicode.rs`, `src/ffi_ui_text.rs` and the text-layer calls in `src/ffi_imaging_doc_text.rs`
+(`TextLayer::layout_and_set`, crate-private); the option text reader is `layout_options_from_text` beside the text
+layers' (`imaging/batch/text/edit.rs`). 6b2 (Python) next in this chat.
+
 0.36 (consolidation) comes right after: the full documentation and library pass, platform services, and the
 tutorial's "File dialogs", ending with a review by CI tests on GitHub.
 
@@ -318,7 +332,7 @@ Carried as they were at the release; the imaging points are where the editor may
   lines near the view since 4c2b2.) The estimated rows make the scrollbar approximate in areas past a million
   characters.
 - 4c2b2: a selection keeps its colour in an unfocused window (macOS greys it): an inactive selection colour in the
-  theme is for 0.36's library pass, with `set_window_focus` and `set_placeholder` in C and Python (piece 6).
+  theme is for 0.36's library pass (`set_window_focus` and `set_placeholder` reached C in 6b1).
 - 5a: bk_sans has no kerning (a kern table with Type II, when fontgen writes GPOS); combining marks are placed by
   their own outlines, centred over an average lowercase letter (mark attachment comes with Type III's shaping); a
   soft hyphen is drawn as a hyphen by fonts that show it, but layout treats it as ignorable (a hyphen at a break

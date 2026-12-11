@@ -153,9 +153,9 @@ pub use style::{
 
 use crate::font::{Face, GlyphId};
 use crate::surface::{Color, Surface};
+pub(crate) use raster::{painted, Glyph, Pen, INHERIT, MAX_CACHED_PX};
 #[cfg(feature = "gpu")]
-pub(crate) use raster::{path_coverage, DecorationShape, DrawItem, MAX_CACHED_PX};
-pub(crate) use raster::{Glyph, INHERIT};
+pub(crate) use raster::{path_coverage, DecorationShape, DrawItem};
 use std::collections::HashMap;
 
 /// A TrueType font that draws text onto surfaces (see [`Font::builtin`] for the built-in one).

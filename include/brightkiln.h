@@ -2549,6 +2549,102 @@
 #define BK_UI_PICKER_HEX 12
 
 /**
+ * `bk_ui_set_text_align`: lines against the start (left) edge (the default).
+ */
+#define BK_TEXT_ALIGN_START 0
+
+/**
+ * Against the end (right) edge.
+ */
+#define BK_TEXT_ALIGN_END 1
+
+/**
+ * Centred.
+ */
+#define BK_TEXT_ALIGN_CENTER 2
+
+/**
+ * Wrapped lines but the last stretched to both edges.
+ */
+#define BK_TEXT_ALIGN_JUSTIFY 3
+
+/**
+ * `bk_ui_set_text_overflow`: text that does not fit is clipped at the box's edges (the default).
+ */
+#define BK_UI_TEXT_OVERFLOW_CLIP 0
+
+/**
+ * Cut at a grapheme cluster boundary with an ellipsis after it.
+ */
+#define BK_UI_TEXT_OVERFLOW_ELLIPSIS 1
+
+/**
+ * `bk_layout_offset_at`, `bk_layout_caret`: the offset goes with the text after it (at a wrap point, the start
+ * of the next line).
+ */
+#define BK_TEXT_DOWNSTREAM 0
+
+/**
+ * The offset goes with the text before it (at a wrap point, the end of the line before).
+ */
+#define BK_TEXT_UPSTREAM 1
+
+/**
+ * `BkTextLine.end_kind`: the line wraps.
+ */
+#define BK_TEXT_LINE_WRAP 0
+
+/**
+ * The line ends at a mandatory break (its last grapheme cluster).
+ */
+#define BK_TEXT_LINE_BREAK 1
+
+/**
+ * The line ends the text.
+ */
+#define BK_TEXT_LINE_END 2
+
+/**
+ * `BkTextDecoration.kind`: below the baseline.
+ */
+#define BK_TEXT_UNDERLINE 0
+
+/**
+ * At the ascent.
+ */
+#define BK_TEXT_OVERLINE 1
+
+/**
+ * Through the middle.
+ */
+#define BK_TEXT_LINE_THROUGH 2
+
+/**
+ * `BkTextDecoration.style`: one line.
+ */
+#define BK_TEXT_DECORATION_SOLID 0
+
+/**
+ * Two lines, a thickness apart.
+ */
+#define BK_TEXT_DECORATION_DOUBLE 1
+
+/**
+ * Dots.
+ */
+#define BK_TEXT_DECORATION_DOTTED 2
+
+/**
+ * Dashes.
+ */
+#define BK_TEXT_DECORATION_DASHED 3
+
+/**
+ * A wave.
+ */
+#define BK_TEXT_DECORATION_WAVY 4
+
+/**
  * `BkEcsValue.kind` and field kinds: a bool (`i`, 0 or 1).
  */
 #define BK_ECS_FIELD_BOOL 0
@@ -4692,6 +4788,11 @@ typedef struct BkEcsWorld BkEcsWorld;
 typedef struct BkEmitter BkEmitter;
 
 /**
+ * A set of fonts that styles match faces in (bk_sans first). Free with `bk_font_set_free`.
+ */
+typedef struct BkFontSet BkFontSet;
+
+/**
  * A set of gamepads: the system's (where the platform has a backend) and the program's virtual pads.
  */
 typedef struct BkGamepads BkGamepads;
@@ -4831,6 +4932,11 @@ typedef struct BkImgTransform BkImgTransform;
  */
 typedef struct BkImgView BkImgView;
 
+/**
+ * Rich text laid out in lines, owning its text and a copy of its font set. Free with `bk_layout_free`.
+ */
+typedef struct BkLayout BkLayout;
+
 #if defined(BK_AUDIO)
 /**
  * A mixer: sounds, voices, buses, a limiter and effects. Made with `bk_mixer_new`, or taken from an output with
@@ -4848,6 +4954,11 @@ typedef struct BkParticleSet BkParticleSet;
  * A world of rigid bodies.
  */
 typedef struct BkPhysicsWorld BkPhysicsWorld;
+
+/**
+ * Text with a root style and nested spans, each style CSS declaration text. Free with `bk_rich_text_free`.
+ */
+typedef struct BkRichText BkRichText;
 
 #if defined(BK_AUDIO)
 /**
@@ -6809,6 +6920,260 @@ typedef struct {
 } BkUiPropertySource;
 
 /**
+ * One glyph, placed: in a layout's pixels (`bk_layout_glyphs`) or a draw command's physical pixels
+ * (`bk_ui_draw_layout_glyphs`). Pass it to `bk_layout_glyph_bitmap` or `bk_ui_glyph_bitmap` for its bitmap.
+ */
+typedef struct {
+  /**
+   * The face in the font set that laid it out.
+   */
+  uint32_t face;
+  /**
+   * The glyph id in the face.
+   */
+  uint32_t glyph;
+  /**
+   * A number naming the face across every font set while the program runs (key glyph caches by it).
+   */
+  uint64_t face_uid;
+  /**
+   * The font size in pixels.
+   */
+  float size;
+  /**
+   * Synthesized oblique: degrees of shear (positive leans right), 0 for none.
+   */
+  float oblique;
+  /**
+   * Synthesized bold: 1, else 0.
+   */
+  uint32_t bold;
+  /**
+   * The pen's quarter pixel right of `pen_x` (0 to 3): the bitmap to draw.
+   */
+  uint32_t quarter;
+  /**
+   * The pen's whole pixel: x rounded to the nearest quarter pixel, less `quarter / 4`.
+   */
+  int32_t pen_x;
+  /**
+   * The baseline rounded to the nearest whole pixel.
+   */
+  int32_t pen_y;
+  /**
+   * The pen position along x, unrounded.
+   */
+  float x;
+  /**
+   * The baseline, unrounded.
+   */
+  float baseline;
+  /**
+   * Where its grapheme cluster starts in the text (a byte offset).
+   */
+  size_t cluster;
+  /**
+   * The line it is on.
+   */
+  size_t line;
+  /**
+   * Its colour (red, green, blue, alpha, 0 to 1).
+   */
+  float color[4];
+  /**
+   * 0 (for later versions).
+   */
+  uint32_t flags;
+  /**
+   * 0 (room for later fields).
+   */
+  uint32_t reserved[3];
+} BkTextGlyph;
+
+/**
+ * One decoration line across a piece of one line: where the font puts it, its thickness, style and colour (solid
+ * ones are rectangles; the C API guide says how the other styles are drawn around the stroke).
+ */
+typedef struct {
+  /**
+   * The line of the layout.
+   */
+  size_t line;
+  /**
+   * A `BK_TEXT_UNDERLINE`, `_OVERLINE` or `_LINE_THROUGH`.
+   */
+  uint32_t kind;
+  /**
+   * A `BK_TEXT_DECORATION_*`.
+   */
+  uint32_t style;
+  /**
+   * Its colour (red, green, blue, alpha, 0 to 1).
+   */
+  float color[4];
+  /**
+   * Where it starts along x.
+   */
+  float x0;
+  /**
+   * Where it ends along x.
+   */
+  float x1;
+  /**
+   * The top edge of the (first) stroke.
+   */
+  float top;
+  /**
+   * The thickness of a stroke.
+   */
+  float thickness;
+  /**
+   * 0 (for later versions).
+   */
+  uint32_t flags;
+  /**
+   * 0 (room for later fields).
+   */
+  uint32_t reserved[3];
+} BkTextDecoration;
+
+/**
+ * A glyph's bitmap: `width` x `height` coverage bytes (0 to 255, row-major), its left edge `left` pixels right of
+ * the pen's whole pixel and its top edge `top` pixels above the baseline's.
+ */
+typedef struct {
+  /**
+   * Width in pixels.
+   */
+  uint32_t width;
+  /**
+   * Height in pixels.
+   */
+  uint32_t height;
+  /**
+   * Pixels from the pen's whole pixel to the left edge.
+   */
+  int32_t left;
+  /**
+   * Pixels from the baseline up to the top edge.
+   */
+  int32_t top;
+} BkTextGlyphBitmap;
+
+/**
+ * One line of a layout.
+ */
+typedef struct {
+  /**
+   * The bytes it holds (its hanging white space and its mandatory break included): from `start`...
+   */
+  size_t start;
+  /**
+   * ... to `end`.
+   */
+  size_t end;
+  /**
+   * The top of its line box.
+   */
+  float top;
+  /**
+   * Its baseline.
+   */
+  float baseline;
+  /**
+   * The height of its line box.
+   */
+  float height;
+  /**
+   * Where its first grapheme cluster starts (its alignment).
+   */
+  float x;
+  /**
+   * Its width, without the white space hanging at its end.
+   */
+  float width;
+  /**
+   * The width of the white space hanging after `width`.
+   */
+  float hanging;
+  /**
+   * How it ends: a `BK_TEXT_LINE_*`.
+   */
+  uint32_t end_kind;
+  /**
+   * 0 (for later versions).
+   */
+  uint32_t flags;
+  /**
+   * 0 (room for later fields).
+   */
+  uint32_t reserved[2];
+} BkTextLine;
+
+/**
+ * A rectangle in a layout's pixels (y down).
+ */
+typedef struct {
+  /**
+   * Left edge.
+   */
+  float x;
+  /**
+   * Top edge.
+   */
+  float y;
+  /**
+   * Width.
+   */
+  float w;
+  /**
+   * Height.
+   */
+  float h;
+} BkTextRect;
+
+/**
+ * A word segment (UAX #29): bytes `start` to `end`, and whether it is word-like (holds a letter or a number, or a
+ * connector such as `_`).
+ */
+typedef struct {
+  /**
+   * The first byte.
+   */
+  size_t start;
+  /**
+   * The byte after the last.
+   */
+  size_t end;
+  /**
+   * 1 for a word (letters, numbers, connectors), 0 for spaces, punctuation, symbols, emoji.
+   */
+  uint32_t word_like;
+  /**
+   * 0 (room for later fields).
+   */
+  uint32_t reserved;
+} BkUnicodeSegment;
+
+/**
+ * A line break opportunity (UAX #14): a line may end before byte `offset`.
+ */
+typedef struct {
+  /**
+   * The byte offset (the text's length for its end).
+   */
+  size_t offset;
+  /**
+   * 1 when the break must be taken (after a line or paragraph separator, and at the end of the text), else 0.
+   */
+  uint32_t mandatory;
+  /**
+   * 0 (room for later fields).
+   */
+  uint32_t reserved;
+} BkUnicodeBreak;
+
+/**
  * A field to register: `name_len` bytes of name and a `BK_ECS_FIELD_*` kind. An enum's option names are in
  * `options` (`options_len` bytes), separated by `\n`; other kinds take no options.
  */
@@ -8609,6 +8974,53 @@ typedef struct {
    */
   uint32_t face;
 } BkImgTextFont;
+
+/**
+ * One of a text layer's fonts (`bk_img_doc_text_font_at`): its file's bytes (a copy; free with `bk_buffer_free`),
+ * the face, and whether bk_sans stands in for it (a file the reader cannot read: its bytes are kept and saved
+ * unchanged).
+ */
+typedef struct {
+  /**
+   * The file's bytes.
+   */
+  uint8_t *data;
+  /**
+   * See `data`.
+   */
+  size_t len;
+  /**
+   * The face in the file.
+   */
+  uint32_t face;
+  /**
+   * 1 when bk_sans stands in for the font, else 0.
+   */
+  uint32_t stand_in;
+} BkImgTextFontInfo;
+
+/**
+ * Where a text layer's layout goes (`bk_img_doc_text_layout_handle`): its origin in text space, the lines shown
+ * and the layer's placement (text space to canvas: x' = a·x + b·y + c, y' = d·x + e·y + f).
+ */
+typedef struct {
+  /**
+   * The layout's origin in text space (add it to the layout's positions).
+   */
+  double offset_x;
+  /**
+   * See `offset_x`.
+   */
+  double offset_y;
+  /**
+   * The lines drawn: all of them, or those that fit an area's height.
+   */
+  size_t shown;
+  /**
+   * The placement `[a, b, c, d, e, f]`.
+   */
+  double placement[6];
+} BkImgTextLayoutInfo;
 
 /**
  * What a render cache holds and has done (`bk_img_cache_stats`).
@@ -15156,6 +15568,536 @@ int32_t bk_ui_thumbnail_rect(const BkUi *ui,
 int32_t bk_ui_grid_columns(const BkUi *ui, uint32_t grid, size_t *columns);
 
 /**
+ * The glyphs of a `BK_UI_DRAW_LAYOUT` line (command `index` of the last built draw list), placed in physical
+ * pixels with the command's position added and their colours as drawn (the command's colour, or a span's own
+ * with its alpha scaled by the command's): up to `cap` to `arr`, their number to `*count`. Draw each with the
+ * bitmap `bk_ui_glyph_bitmap` gives at (`pen_x + left`, `pen_y - top`); `bk_ui_draw` draws the same pixels.
+ */
+int32_t bk_ui_draw_layout_glyphs(const BkUi *ui,
+                                 size_t index,
+                                 BkTextGlyph *arr,
+                                 size_t cap,
+                                 size_t *count);
+
+/**
+ * The decoration lines of a `BK_UI_DRAW_LAYOUT` line (command `index`), placed and coloured as
+ * `bk_ui_draw_layout_glyphs` places glyphs: up to `cap` to `arr`, their number to `*count`.
+ */
+int32_t bk_ui_draw_layout_decorations(const BkUi *ui,
+                                      size_t index,
+                                      BkTextDecoration *arr,
+                                      size_t cap,
+                                      size_t *count);
+
+/**
+ * Draws a `BK_UI_DRAW_LAYOUT` line (command `index` of the last built draw list) onto a surface, as
+ * `bk_ui_draw` draws it (clips are the caller's).
+ */
+int32_t bk_ui_draw_layout_to(const BkUi *ui, size_t index, BkSurface *dst);
+
+/**
+ * The bitmap of a glyph of the UI's font set (as `bk_ui_draw_layout_glyphs` gives it), as `bk_layout_glyph_bitmap`
+ * gives bitmaps.
+ */
+int32_t bk_ui_glyph_bitmap(const BkUi *ui,
+                           const BkTextGlyph *glyph,
+                           uint8_t *buf,
+                           size_t cap,
+                           BkTextGlyphBitmap *info);
+
+/**
+ * A copy of the UI's font set (bk_sans and the fonts registered, each a family of its own), for laying text out
+ * as the UI does. Free with `bk_font_set_free`; changing it does not change the UI's.
+ */
+int32_t bk_ui_font_set(const BkUi *ui,
+                       BkFontSet **out_set);
+
+/**
+ * Wraps a label at a fixed width in logical pixels (1 to 1e6; its box asks for that width), or 0 to stop (it then
+ * wraps at its box's width if `bk_ui_set_wrap` is on). Lines break where Unicode's line breaking allows.
+ */
+int32_t bk_ui_set_wrap_width(BkUi *ui,
+                             uint32_t id,
+                             float width);
+
+/**
+ * A label's fixed wrap width to `*width` (0 for none).
+ */
+int32_t bk_ui_wrap_width(const BkUi *ui, uint32_t id, float *width);
+
+/**
+ * How a label's lines sit in its box (or its wrap width), or a text input's or text area's in its text box: a
+ * `BK_TEXT_ALIGN_*`. A line wider than the box starts at its start.
+ */
+int32_t bk_ui_set_text_align(BkUi *ui,
+                             uint32_t id,
+                             uint32_t align);
+
+/**
+ * A label's, text input's or text area's text alignment (a `BK_TEXT_ALIGN_*`) to `*align`.
+ */
+int32_t bk_ui_text_align(const BkUi *ui, uint32_t id, uint32_t *align);
+
+/**
+ * What a label does with text that does not fit: a `BK_UI_TEXT_OVERFLOW_*`.
+ */
+int32_t bk_ui_set_text_overflow(BkUi *ui, uint32_t id, uint32_t overflow);
+
+/**
+ * A label's overflow setting (a `BK_UI_TEXT_OVERFLOW_*`) to `*overflow`.
+ */
+int32_t bk_ui_text_overflow(const BkUi *ui, uint32_t id, uint32_t *overflow);
+
+/**
+ * Shows at most `lines` lines of a label (its box asks for no more), or all with 0. With an ellipsis overflow
+ * the last line shown ends in one when lines are left out.
+ */
+int32_t bk_ui_set_max_lines(BkUi *ui,
+                            uint32_t id,
+                            size_t lines);
+
+/**
+ * A label's line limit to `*lines` (0 for none).
+ */
+int32_t bk_ui_max_lines(const BkUi *ui, uint32_t id, size_t *lines);
+
+/**
+ * 1 if a label's text was not all shown at the last draw (cut with an ellipsis, lines left out, or clipped by its
+ * box), else 0 (also for other widgets).
+ */
+int32_t bk_ui_is_truncated(const BkUi *ui,
+                           uint32_t id);
+
+/**
+ * Adds a label showing rich text (copied): its spans' styles over the label's font, the theme's text size and
+ * colour (text without a colour of its own takes the theme's) and line height. `bk_ui_text` gives its plain text,
+ * and `bk_ui_set_text` makes it plain again.
+ */
+int32_t bk_ui_add_rich_label(BkUi *ui,
+                             uint32_t parent,
+                             const BkRichText *rich,
+                             uint32_t *id);
+
+/**
+ * Shows rich text (copied) in a label.
+ */
+int32_t bk_ui_set_rich_text(BkUi *ui, uint32_t id, const BkRichText *rich);
+
+/**
+ * A copy of a rich label's rich text as a new handle to `*out_rich` (free with `bk_rich_text_free`), or null for a
+ * plain label.
+ */
+int32_t bk_ui_rich_text(const BkUi *ui,
+                        uint32_t id,
+                        BkRichText **out_rich);
+
+/**
+ * Sets a text input's or text area's placeholder: text shown, in the style's disabled text colour, while the field
+ * is empty (until typing; empty for none).
+ */
+int32_t bk_ui_set_placeholder(BkUi *ui,
+                              uint32_t id,
+                              const char *s,
+                              size_t len);
+
+/**
+ * A text input's or text area's placeholder, as `bk_ui_text` gives text (empty for none).
+ */
+int32_t bk_ui_placeholder(const BkUi *ui, uint32_t id, uint8_t *buf, size_t cap, size_t *len);
+
+/**
+ * Tells the UI whether its window has the keyboard focus (`focused` not 0; true at first): while it does not, the
+ * focused text field's caret is hidden and does not blink. `bk_ui_handle_event` does this for the focus events.
+ */
+int32_t bk_ui_set_window_focus(BkUi *ui,
+                               int32_t focused);
+
+/**
+ * Checks a style's CSS declaration text (`font-size: 24px; color: #c00`; read strictly) and writes its normal
+ * form (longhands, in a fixed order, numbers and colours as the C API guide says; empty for no declarations): at
+ * most `cap` bytes to `buf`, its full length to `*out_len`. `BK_ERR_INVALID` with the reason for text that does
+ * not read.
+ */
+int32_t bk_text_css_normalize(const char *css,
+                              size_t len,
+                              uint8_t *buf,
+                              size_t cap,
+                              size_t *out_len);
+
+/**
+ * Makes a font set holding bk_sans (family `bk_sans`, which the generic families give until set otherwise).
+ * Free with `bk_font_set_free`.
+ */
+int32_t bk_font_set_new(BkFontSet **out_set);
+
+/**
+ * A copy of a font set (its fonts and settings; glyph bitmaps are shared). Free with `bk_font_set_free`.
+ */
+int32_t bk_font_set_clone(const BkFontSet *set,
+                          BkFontSet **out_set);
+
+/**
+ * Frees a font set (null is ignored; layouts made from it keep their own copy).
+ */
+void bk_font_set_free(BkFontSet *set);
+
+/**
+ * Adds every face of a TrueType or OpenType file (`len` bytes at `data`, copied; one face for `.ttf` and `.otf`,
+ * each of a collection's): under `family` (UTF-8, `family_len` bytes, not empty; matched ASCII
+ * case-insensitively) when given, else each under the family its `name` table gives. The faces get consecutive
+ * ids: the first to `*first`, their number to `*count` (either may be null). Nothing is added if any face fails
+ * to read (`BK_ERR_DECODE`) or the set would pass 65 536 faces (`BK_ERR_LIMIT`).
+ */
+int32_t bk_font_set_add_bytes(BkFontSet *set,
+                              const uint8_t *data,
+                              size_t len,
+                              const char *family,
+                              size_t family_len,
+                              uint32_t *first,
+                              uint32_t *count);
+
+/**
+ * The number of families in a set, to `*count` (bk_sans included).
+ */
+int32_t bk_font_set_family_count(const BkFontSet *set, size_t *count);
+
+/**
+ * Family `index` of a set's (in the order first added; bk_sans is 0), as text: at most `cap` bytes to `buf`, its
+ * full length to `*len`.
+ */
+int32_t bk_font_set_family(const BkFontSet *set,
+                           size_t index,
+                           uint8_t *buf,
+                           size_t cap,
+                           size_t *len);
+
+/**
+ * Makes a CSS generic family (`serif`, `sans-serif`, `monospace`, `cursive`, `fantasy`, `system-ui`, `ui-serif`,
+ * `ui-sans-serif`, `ui-monospace`, `ui-rounded`, `math`, `emoji`, `fangsong`; UTF-8, `generic_len` bytes) give one
+ * of the set's families. `BK_ERR_INVALID` for an unknown keyword or family.
+ */
+int32_t bk_font_set_set_generic(BkFontSet *set,
+                                const char *generic,
+                                size_t generic_len,
+                                const char *family,
+                                size_t family_len);
+
+/**
+ * Makes one of the set's families the default: what the generic families give when not set (bk_sans until then).
+ */
+int32_t bk_font_set_set_default_family(BkFontSet *set,
+                                       const char *family,
+                                       size_t family_len);
+
+/**
+ * Adds one of the set's families to its fallback list: tried, in the order added, for characters none of a
+ * style's families has, before bk_sans.
+ */
+int32_t bk_font_set_push_fallback(BkFontSet *set,
+                                  const char *family,
+                                  size_t family_len);
+
+/**
+ * Makes rich text of `text` (UTF-8, `len` bytes) with a root style (CSS declaration text; null with 0 for none:
+ * the set's default family at 16 pixels, opaque black). Free with `bk_rich_text_free`.
+ */
+int32_t bk_rich_text_new(const char *text_ptr,
+                         size_t len,
+                         const char *root_css,
+                         size_t root_len,
+                         BkRichText **out_rich);
+
+/**
+ * A copy of rich text. Free with `bk_rich_text_free`.
+ */
+int32_t bk_rich_text_clone(const BkRichText *rich, BkRichText **out_rich);
+
+/**
+ * Frees rich text (null is ignored).
+ */
+void bk_rich_text_free(BkRichText *rich);
+
+/**
+ * Adds a span: bytes `start` to `end` (on character boundaries) styled by CSS declaration text. Spans nest: a new
+ * one lies apart from, inside or around each one there (`BK_ERR_INVALID` if it crosses one's edge); one with the
+ * same range as one there is inside it, overriding it.
+ */
+int32_t bk_rich_text_push_span(BkRichText *rich,
+                               size_t start,
+                               size_t end,
+                               const char *css,
+                               size_t len);
+
+/**
+ * Replaces the root style (CSS declaration text).
+ */
+int32_t bk_rich_text_set_root(BkRichText *rich, const char *css, size_t len);
+
+/**
+ * Replaces bytes `start` to `end` (on character boundaries) with `text` (UTF-8, `len` bytes), carrying the spans
+ * along as an editor does (the C API guide has the rules); spans left empty are dropped.
+ */
+int32_t bk_rich_text_replace_range(BkRichText *rich,
+                                   size_t start,
+                                   size_t end,
+                                   const char *text_ptr,
+                                   size_t len);
+
+/**
+ * The text: at most `cap` bytes to `buf`, its full length to `*len`.
+ */
+int32_t bk_rich_text_text(const BkRichText *rich, uint8_t *buf, size_t cap, size_t *len);
+
+/**
+ * The root style as CSS declaration text (its normal form), as `bk_rich_text_text` gives text.
+ */
+int32_t bk_rich_text_root(const BkRichText *rich, uint8_t *buf, size_t cap, size_t *len);
+
+/**
+ * The number of spans, to `*count`.
+ */
+int32_t bk_rich_text_span_count(const BkRichText *rich, size_t *count);
+
+/**
+ * Span `index` (in the order added): its bytes to `*start` and `*end` (either may be null), its style as CSS
+ * declaration text (normal form) as `bk_rich_text_text` gives text.
+ */
+int32_t bk_rich_text_span(const BkRichText *rich,
+                          size_t index,
+                          size_t *start,
+                          size_t *end,
+                          uint8_t *buf,
+                          size_t cap,
+                          size_t *len);
+
+/**
+ * Lays rich text out in lines with a font set's faces: `options` is options text (`{"width": 200, "align":
+ * "center", "tab_size": 4}`; `width` in pixels, left out for no wrapping; `align` one of `start` (`left`), `end`
+ * (`right`), `center`, `justify`; `tab_size` in spaces, 8 by default; null with 0 for the defaults). The layout
+ * owns a copy of the text and the set. Free with `bk_layout_free`.
+ */
+int32_t bk_font_set_layout(const BkFontSet *set,
+                           const BkRichText *rich,
+                           const char *options,
+                           size_t len,
+                           BkLayout **out_layout);
+
+/**
+ * Frees a layout (null is ignored).
+ */
+void bk_layout_free(BkLayout *layout);
+
+/**
+ * Lays the text out again with options changed: the keys `options` gives change, the others stay.
+ */
+int32_t bk_layout_relayout(BkLayout *layout, const char *options, size_t len);
+
+/**
+ * Lays the text out again at another width, other options unchanged: `width` in pixels (0 to 1e9), or below 0
+ * for no wrapping. `BK_ERR_INVALID` for NaN or past 1e9.
+ */
+int32_t bk_layout_set_width(BkLayout *layout,
+                            float width);
+
+/**
+ * The text laid out: at most `cap` bytes to `buf`, its full length to `*len`.
+ */
+int32_t bk_layout_text(const BkLayout *layout, uint8_t *buf, size_t cap, size_t *len);
+
+/**
+ * The layout's width (its widest line, hanging white space left out) and height (its line boxes), in pixels;
+ * either pointer may be null.
+ */
+int32_t bk_layout_size(const BkLayout *layout,
+                       float *width,
+                       float *height);
+
+/**
+ * The first line's baseline, in pixels from the top.
+ */
+int32_t bk_layout_first_baseline(const BkLayout *layout, float *baseline);
+
+/**
+ * The lines (at least one): up to `cap` to `arr`, their number to `*count`.
+ */
+int32_t bk_layout_lines(const BkLayout *layout, BkTextLine *arr, size_t cap, size_t *count);
+
+/**
+ * The glyphs, placed, in line order: up to `cap` to `arr`, their number to `*count`.
+ */
+int32_t bk_layout_glyphs(const BkLayout *layout, BkTextGlyph *arr, size_t cap, size_t *count);
+
+/**
+ * The decoration lines (underlines, overlines, line-throughs): up to `cap` to `arr`, their number to `*count`.
+ */
+int32_t bk_layout_decorations(const BkLayout *layout,
+                              BkTextDecoration *arr,
+                              size_t cap,
+                              size_t *count);
+
+/**
+ * The grapheme cluster boundary nearest a point (pixels from the top-left corner): its byte offset to `*offset`
+ * and its affinity (`BK_TEXT_UPSTREAM` past a wrapped line's end) to `*affinity` (may be null). `BK_ERR_INVALID`
+ * for NaN.
+ */
+int32_t bk_layout_offset_at(const BkLayout *layout,
+                            float x,
+                            float y,
+                            size_t *offset,
+                            uint32_t *affinity);
+
+/**
+ * The caret at a byte offset (on a character boundary; inside a grapheme cluster it goes to the cluster's start)
+ * with an affinity: a rectangle one pixel wide, its line box's height.
+ */
+int32_t bk_layout_caret(const BkLayout *layout,
+                        size_t offset,
+                        uint32_t affinity,
+                        BkTextRect *rect);
+
+/**
+ * The rectangles a selection of bytes `start` to `end` (on character boundaries) covers, one per line: up to
+ * `cap` to `arr`, their number to `*count`.
+ */
+int32_t bk_layout_selection_rects(const BkLayout *layout,
+                                  size_t start,
+                                  size_t end,
+                                  BkTextRect *arr,
+                                  size_t cap,
+                                  size_t *count);
+
+/**
+ * Draws the layout onto a surface with its top-left corner at (x, y): underlines and overlines, glyphs,
+ * line-throughs, each in its colour.
+ */
+int32_t bk_layout_draw(const BkLayout *layout,
+                       BkSurface *dst,
+                       int32_t x,
+                       int32_t y);
+
+/**
+ * The bitmap of one of the layout's glyphs (or any glyph of its set's faces, as `BkTextGlyph` gives it): its size
+ * and placement to `*info`, its `width * height` coverage bytes to `buf` (at most `cap`; call with 0 first for the
+ * size). Bitmaps up to 512 pixels come from the set's cache; larger ones are drawn each time, within 4096 pixels
+ * of the pen. `BK_ERR_INVALID` for a face not in the set, a size outside 0 to 4096, a quarter past 3, an oblique
+ * angle of 90 degrees or more, or a bold past 1.
+ */
+int32_t bk_layout_glyph_bitmap(const BkLayout *layout,
+                               const BkTextGlyph *glyph,
+                               uint8_t *buf,
+                               size_t cap,
+                               BkTextGlyphBitmap *info);
+
+#if defined(BK_GPU)
+/**
+ * Draws a layout onto a GPU canvas with its top-left corner at (x, y), as `bk_layout_draw` draws it.
+ */
+int32_t bk_gpu_draw_layout(BkGpuCanvas *c,
+                           const BkLayout *layout,
+                           int32_t x,
+                           int32_t y);
+#endif
+
+/**
+ * The version of the Unicode data (17.0.0) to the three pointers (any may be null).
+ */
+int32_t bk_unicode_version(uint32_t *major, uint32_t *minor, uint32_t *patch);
+
+/**
+ * The grapheme cluster boundaries of UTF-8 text (`len` bytes), from 0 to `len` (just 0 for empty text): up to
+ * `cap` to `arr`, their number to `*count`.
+ */
+int32_t bk_unicode_graphemes(const char *s,
+                             size_t len,
+                             size_t *arr,
+                             size_t cap,
+                             size_t *count);
+
+/**
+ * The word segments of UTF-8 text (UAX #29), in order, covering it: up to `cap` to `arr`, their number to
+ * `*count`.
+ */
+int32_t bk_unicode_words(const char *s,
+                         size_t len,
+                         BkUnicodeSegment *arr,
+                         size_t cap,
+                         size_t *count);
+
+/**
+ * The line break opportunities of UTF-8 text (UAX #14), in order (the last at its end, mandatory; none for empty
+ * text): up to `cap` to `arr`, their number to `*count`.
+ */
+int32_t bk_unicode_line_breaks(const char *s,
+                               size_t len,
+                               BkUnicodeBreak *arr,
+                               size_t cap,
+                               size_t *count);
+
+/**
+ * The first grapheme cluster boundary after byte offset `at` (the text's length at or past the last), to `*to`.
+ */
+int32_t bk_unicode_next_grapheme(const char *s,
+                                 size_t len,
+                                 size_t at,
+                                 size_t *to);
+
+/**
+ * The last grapheme cluster boundary before byte offset `at` (0 at 0), to `*to`.
+ */
+int32_t bk_unicode_prev_grapheme(const char *s, size_t len, size_t at, size_t *to);
+
+/**
+ * The first word boundary after byte offset `at` (the text's length at or past the last), to `*to`.
+ */
+int32_t bk_unicode_next_word(const char *s, size_t len, size_t at, size_t *to);
+
+/**
+ * The last word boundary before byte offset `at` (0 at 0), to `*to`.
+ */
+int32_t bk_unicode_prev_word(const char *s, size_t len, size_t at, size_t *to);
+
+/**
+ * The cells UTF-8 text takes in a terminal, each grapheme cluster 0, 1 or 2 (as terminals with mode 2027 count;
+ * the C API guide has the rules), to `*width`. Ambiguous characters are wide when `ambiguous_wide` is not 0.
+ */
+int32_t bk_unicode_width(const char *s,
+                         size_t len,
+                         uint32_t ambiguous_wide,
+                         size_t *width);
+
+/**
+ * The cells one code point takes as `wcwidth` counts (0, 1 or 2; controls 0), to `*width`.
+ */
+int32_t bk_unicode_char_width(uint32_t cp, uint32_t ambiguous_wide, uint32_t *width);
+
+/**
+ * A code point's script as its ISO 15924 code (`Latn`, `Grek`, `Zyyy` for Common, `Zinh` for Inherited, `Zzzz`
+ * for Unknown): at most `cap` bytes to `buf`, its length (4) to `*len`.
+ */
+int32_t bk_unicode_script(uint32_t cp,
+                          uint8_t *buf,
+                          size_t cap,
+                          size_t *len);
+
+/**
+ * A code point's General_Category as its two-letter abbreviation (`Lu`, `Nd`, `Zs`, `Cn` for unassigned), as
+ * `bk_unicode_script` gives text.
+ */
+int32_t bk_unicode_general_category(uint32_t cp,
+                                    uint8_t *buf,
+                                    size_t cap,
+                                    size_t *len);
+
+/**
+ * A code point's East_Asian_Width as its abbreviation (`N`, `A`, `H`, `F`, `Na` or `W`), as `bk_unicode_script`
+ * gives text.
+ */
+int32_t bk_unicode_east_asian_width(uint32_t cp,
+                                    uint8_t *buf,
+                                    size_t cap,
+                                    size_t *len);
+
+/**
  * Makes an empty world (with the built-in components and events). Free with `bk_ecs_world_free`.
  */
 int32_t bk_ecs_world_new(BkEcsWorld **out_world);
@@ -19662,6 +20604,43 @@ int32_t bk_img_doc_text_layout(const BkImgDoc *doc,
  */
 int32_t bk_img_doc_rasterize(BkImgDoc *doc,
                              uint64_t id);
+
+/**
+ * Adds a font to a text layer's fonts under a family name (UTF-8, `family_len` bytes, not empty; matched ASCII
+ * case-insensitively, several fonts may share one, matched as CSS matches a family's faces), for its styles'
+ * `font-family` to name. `font` is required here. A step named `"edit text"` when the history is on.
+ */
+int32_t bk_img_doc_add_text_font(BkImgDoc *doc,
+                                 uint64_t id,
+                                 const char *family,
+                                 size_t family_len,
+                                 const BkImgTextFont *font);
+
+/**
+ * The number of a text layer's fonts (bk_sans, always there, not counted), to `*count`.
+ */
+int32_t bk_img_doc_text_font_count(const BkImgDoc *doc, uint64_t id, size_t *count);
+
+/**
+ * A text layer's font `index` (in the order added): its family name as `bk_ui_text` gives text (at most `cap`
+ * bytes to `buf`, its full length to `*family_len`) and the font to `*info`.
+ */
+int32_t bk_img_doc_text_font_at(const BkImgDoc *doc,
+                                uint64_t id,
+                                size_t index,
+                                uint8_t *buf,
+                                size_t cap,
+                                size_t *family_len,
+                                BkImgTextFontInfo *info);
+
+/**
+ * A text layer laid out, as a layout handle (lines, glyphs, decorations, hit testing; free with `bk_layout_free`)
+ * to `*out_layout`, and where it goes to `*info` (may be null).
+ */
+int32_t bk_img_doc_text_layout_handle(const BkImgDoc *doc,
+                                      uint64_t id,
+                                      BkLayout **out_layout,
+                                      BkImgTextLayoutInfo *info);
 
 /**
  * Applies the pipeline's steps to layer `id`'s pixels (its mask with `mask` not 0) inside the selection, as one

@@ -699,6 +699,14 @@ impl TextLayer {
         Ok(self.lay_out(&self.layer_set()))
     }
 
+    /// The text laid out with the font set it was laid out with (checks the settings first; the C API's layout
+    /// handles own both).
+    pub(crate) fn layout_and_set(&self) -> Result<(TextLayout, FontSet), ImagingError> {
+        self.check()?;
+        let s = self.layer_set();
+        Ok((self.lay_out(&s), s.set))
+    }
+
     /// Whether an area's height leaves lines out (checks the settings first).
     pub fn overflows(&self) -> Result<bool, ImagingError> {
         let l = self.layout()?;

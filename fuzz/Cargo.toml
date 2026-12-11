@@ -396,3 +396,9 @@ name = "text_layout"
 path = "fuzz_targets/text_layout.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "text_ffi_calls"
+path = "fuzz_targets/text_ffi_calls.rs"
+test = false
+doc = false

@@ -462,7 +462,7 @@ pub(crate) enum DrawItem<'a> {
 pub(crate) const INHERIT: Rgba = [0.25, 0.5, 0.75, 0.0];
 
 /// A colour as painted: `c` itself without a paint; with one, as [`INHERIT`] says.
-fn painted(c: Rgba, paint: Option<Color>) -> Color {
+pub(crate) fn painted(c: Rgba, paint: Option<Color>) -> Color {
     match paint {
         None => to_color(c),
         Some(p) if c == INHERIT => p,

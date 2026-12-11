@@ -13,7 +13,7 @@ use crate::imaging::doc::{
 };
 use crate::imaging::path::{Cap, Join, LineStyle};
 use crate::imaging::resample::{Affine, Sampler};
-use crate::text::{RichText, Style};
+use crate::text::{Align, LayoutOptions, RichText, Style};
 
 text_names!(Combine, "combine", {
     Combine::Replace => "replace",
@@ -686,4 +686,54 @@ pub(crate) fn layout_to_text(l: &TextLayout) -> Result<String, DataError> {
             .collect(),
     };
     super::doc::write_obj(&v, layout_fields)
+}
+
+/// A text engine layout's options (the C API's options text, 0.35 6b1): `width` (pixels lines wrap at, 0 to 1e9;
+/// left out for no wrapping), `align` (CSS's `text-align` keywords: `start` or `left`, `end` or `right`, `center`,
+/// `justify`) and `tab_size` (spaces, 0 to 1000), each optional, starting from `v` (keys left out keep its values).
+fn layout_options_fields(o: &mut Obj<'_, '_, '_>, v: &mut LayoutOptions) {
+    let mut width = v.width.map(f64::from);
+    if o.reading() && o.node_of("width").is_none() {
+        o.know(&["width"]); // left out: kept
+    } else {
+        o.some("width", &mut width);
+    }
+    let mut align = match v.align {
+        Align::Start => "start",
+        Align::End => "end",
+        Align::Center => "center",
+        Align::Justify => "justify",
+    }
+    .to_string();
+    o.opt("align", &mut align, &"start".to_string());
+    let mut tab = f64::from(v.tab_size);
+    o.opt("tab_size", &mut tab, &8.0);
+    if o.reading() {
+        let a = match align.as_str() {
+            "start" | "left" => Some(Align::Start),
+            "end" | "right" => Some(Align::End),
+            "center" => Some(Align::Center),
+            "justify" => Some(Align::Justify),
+            _ => None,
+        };
+        o.check(
+            "width",
+            width.is_none_or(|w| w.is_finite() && (0.0..=1e9).contains(&w)),
+            "a layout's width is 0 to 1e9 pixels",
+        );
+        o.check("align", a.is_some(), "a layout's align is start, end, left, right, center or justify");
+        o.check(
+            "tab_size",
+            tab.is_finite() && (0.0..=1000.0).contains(&tab),
+            "a layout's tab_size is 0 to 1000 spaces",
+        );
+        v.width = width.map(|w| w as f32);
+        v.align = a.unwrap_or_default();
+        v.tab_size = tab as f32;
+    }
+}
+
+/// Layout options from option text, starting from `v` (keys left out keep its values).
+pub(crate) fn layout_options_from_text(text: &str, v: LayoutOptions) -> Result<LayoutOptions, DataError> {
+    read_obj(text, v, layout_options_fields)
 }

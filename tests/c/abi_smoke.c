@@ -128,6 +128,13 @@ int main(void){
     if (bk_animation_update(NULL, 1.0) != BK_ERR_NULL || bk_animation_frame(NULL) != 0) return 73;
     printf("sprite sheets and animations ok\n");
   }
+  /* The text engine's structs (0.35): sizes fixed on 64-bit targets, as tests/ffi_text.rs checks from Rust. */
+  if (sizeof(void *) == 8) {
+    if (sizeof(BkTextRect) != 16 || sizeof(BkTextLine) != 56 || sizeof(BkTextGlyph) != 96) return 80;
+    if (sizeof(BkTextDecoration) != 64 || sizeof(BkTextGlyphBitmap) != 16) return 81;
+    if (sizeof(BkUnicodeSegment) != 24 || sizeof(BkUnicodeBreak) != 16) return 82;
+    printf("text struct sizes ok\n");
+  }
   printf("C ABI ok: center=%08x roundtrip=%08x png=%zu bytes\n", px, px2, n);
   return px == 0xff0000ffu && px2 == px ? 0 : 6;
 }

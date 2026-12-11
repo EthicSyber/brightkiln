@@ -1606,3 +1606,24 @@ GitHub). None of this applies on the maintainer's Mac.
   ASAN's quarantine). It reads 64 rows at a time with `read_rect` now (peak 1252 MB → 328 MB on the input). An
   input's peak memory here: run the target on it under `python3 -I` with `resource.getrusage(RUSAGE_CHILDREN)`
   (no `/usr/bin/time` in the sandbox).
+
+## The text engine from C (0.35, 6b1)
+
+- The C API's own glyph drawing is checked by drawing `bk_layout_glyphs`' bitmaps with `Surface::set` (coverage
+  times alpha through the same rounding `div255` does) against `bk_layout_draw`, in Rust (`tests/ffi_text.rs`), for
+  UI lines (`tests/ffi_ui_text.rs`) and in C (`tests/c/text_smoke.c` with `bk_surface_set_pixel`): equal pixels.
+- `ffi_gpu`'s functions are not re-exported at the crate root (`mod ffi_gpu` without `pub use`): Rust tests of a C
+  call taking a canvas build the canvas with `gpu::Canvas` and pass `&mut canvas`.
+- Option text's `Obj::some` clears its value when the key is left out: for options where "left out" means "keep"
+  (`bk_layout_relayout`), check `node_of(key)` first and only `know` the key.
+- `scripts/check_c_docs.py` counts `_suffix` names after the last full `bk_*` name; a backticked `bk_sans` in the
+  same paragraph is such a name and breaks the chain (write the functions out in full there).
+- A Rust test's `s(&format!(...))` or `s(&x.to_css())` hands C a pointer into a temporary dropped at the end of the
+  statement: bind the string first.
+- Doc text edited after `scripts/gen_header.sh` makes `check_header.sh` fail on the comment alone: regenerate last.
+- Checks for 6b1: every test in debug (`line-tables-only`) and release (LTO off), clippy in four configurations on
+  1.97 and 1.91, rustdoc, rustfmt, the header and C docs checks, the C smoke tests, pytest (reference tests,
+  `test_docs.py`, `test_ui.py`, `test_imaging_doc_text.py`) all passed. A release library built with default
+  features has no GPU symbols: `ui_smoke.c` links with `-DBK_WINDOW` only there (as `dev/quick.txt` now has it).
+- Fuzzing 6b1 (`cargo fuzz build -O` of every target about 10 minutes with the swap file): `text_ffi_calls` 797 000
+  runs in 15 minutes from its 14 seeds (3589 corpus files), no failures.

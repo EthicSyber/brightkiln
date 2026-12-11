@@ -282,6 +282,26 @@
   Fuzz: `text_layer` rewritten (spans from fuzzed CSS, areas, two fonts, a `.bkimage`
   round trip; it checks pixels 64 rows at a time, so a layer at the size limit stays within libFuzzer's memory),
   `text_style` new; seeds for both.
+- Piece 6b1, the text engine from C: font sets (`BkFontSet`: `bk_font_set_new`, `_clone`, `_free`, `_add_bytes`
+  under a family name or the file's own, `_family_count`, `_family`, `_set_generic`, `_set_default_family`,
+  `_push_fallback`), rich text (`BkRichText`: `bk_rich_text_new` with a root style, `_clone`, `_push_span`,
+  `_set_root`, `_replace_range`, `_text`, `_root`, `_span_count`, `_span`, `_free`) and layouts (`BkLayout` from
+  `bk_font_set_layout` with options text, `{"width", "align", "tab_size"}`; owning its text and a copy of its set:
+  `_relayout`, `_set_width`, `_text`, `_size`, `_first_baseline`, `_lines`, `_glyphs`, `_decorations`, `_offset_at`,
+  `_caret`, `_selection_rects`, `_draw`, `_glyph_bitmap`, `bk_gpu_draw_layout`, `_free`), styles as CSS text
+  everywhere (`bk_text_css_normalize`), positions as byte offsets. Glyphs (`BkTextGlyph`) carry their pens rounded as
+  brightkiln rounds them, so a renderer of one's own drawing their bitmaps gives the same pixels; the new structs end
+  in `flags` and `reserved` fields for later versions (sizes checked from Rust and C). Unicode text: `bk_unicode_*`
+  grapheme boundaries, word segments, line breaks, next and previous boundaries, widths, script, general category,
+  East Asian width and version (invalid UTF-8 refused). The UI: `BK_UI_DRAW_LAYOUT` lines' glyphs, decorations,
+  glyph bitmaps and drawing (`bk_ui_draw_layout_glyphs`, `_decorations`, `_to`, `bk_ui_glyph_bitmap`),
+  `bk_ui_font_set`, labels' `set_wrap_width`, `set_text_align` (also text inputs and areas), `set_text_overflow`,
+  `set_max_lines`, `is_truncated`, rich labels (`bk_ui_add_rich_label`, `set_rich_text`, `rich_text`),
+  `set_placeholder`, `placeholder` and `set_window_focus`. Text layers: `bk_img_doc_add_text_font` (a font under a
+  family name), `text_font_count`, `text_font_at`, and `text_layout_handle` (the layer's layout as a `BkLayout` with
+  its origin, lines shown and placement). The C API guide's "Laid-out text" and "Unicode text"; `tests/ffi_text.rs`,
+  `tests/ffi_ui_text.rs`, `tests/c/text_smoke.c`. Fuzz: `text_ffi_calls` new (the calls driven by bytes against Rust,
+  options text and CSS from the input), seeded.
 
 ## 0.34.0 (2026-12-04)
 
