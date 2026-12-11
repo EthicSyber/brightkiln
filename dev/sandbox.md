@@ -1658,3 +1658,17 @@ GitHub). None of this applies on the maintainer's Mac.
   configurations on 1.97 and 1.91. `test_docs.py`'s link check failed on the guide's links to the demo files that
   6c2 adds; the links come with 6c2.
 
+## The text_lab demo (0.35, 6c2)
+
+- The demo was written and compared outside the repo while 6c1's checks ran (a scratch crate depending on the repo
+  by path, its own `CARGO_TARGET_DIR`): a new example in `examples/` would have joined the running `cargo test`.
+- Byte-identical text across languages: print lengths as integers of thousandths computed in doubles
+  (`floor(v * 1000 + 0.5)`; Python's `round` is half-even, Rust's `round` half away, C's needs libm), colour channels
+  the same way, and positions as UTF-8 byte offsets (Python converts its `str` indices). Rust's `{:?}` escapes
+  differ from anything Python prints: list code points instead. The C demo avoids libm (`floor_of`), since the
+  test compiles it without `-lm`.
+- The three agreed on the first run once that was so; DejaVu Sans changes only the serif span, the text layers
+  (`Brand`) and the summary (the other sections use characters bk_sans has).
+- Checks for 6c2 (one job, 47 minutes, on top of 6c1's build): the whole pytest 9.5 minutes (`test_text_lab.py`
+  builds the Rust demo in debug without default features), debug tests 28, release 5, clippy seconds each.
+

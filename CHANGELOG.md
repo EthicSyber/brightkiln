@@ -328,6 +328,18 @@
   pen rounded as the renderers round it) and `FontSet::glyph_bitmap` (`GlyphBitmap`, from the set's cache). The C
   API guide, the Python reference and the image editor guide link to the guide (the editor guide's note that
   styles, spans and frames come to Python later is gone).
+- Piece 6c2, the text_lab demo: `examples/text_lab.rs`, `examples/text_lab.c` and `python/text_lab.py` lay rich
+  text out and draw it with no window, and write the same files byte for byte: one paragraph showing every style
+  property (`styles.png`, each span's normal CSS in `styles.txt`), a paragraph at two widths in four alignments
+  with every line's box (`wrap/`), the nearest caret to points and a selection (`hit/`), glyphs drawn by the demo's
+  own renderer from their bitmaps, checked equal to the engine's drawing (`glyphs/`), Unicode's clusters, words,
+  breaks, widths and properties on a mixed sample (`unicode.txt`), UI labels that wrap, centre, cut with an
+  ellipsis and show rich text, a placeholder and a wrapped text area (`ui/`), and a document with a point and an
+  area text layer saved, opened again and flattened (`layers/`). `--font FILE` adds a font's faces as the `serif`
+  family and the fallback, and the text layers' `Brand` family (bk_sans otherwise). Positions are printed as UTF-8
+  byte offsets and lengths as thousandths of a pixel rounded half up, so the three print the same digits.
+  `python/tests/test_text_lab.py` compares the three, with bk_sans alone and with DejaVu Sans, and checks which
+  files the font changes; `tests/text_lab.rs` runs the Rust one. The text guide links to it.
 
 ## 0.34.0 (2026-12-04)
 

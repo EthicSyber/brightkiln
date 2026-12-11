@@ -1,7 +1,5 @@
-# piece 0.35 6c1: the text guide (docs/text.md), its pictures and coverage table, Rust glyph pens and bitmaps
-doc TextGuide
-doc glyph_bitmap
+# piece 0.35 6c2: the text_lab demo in Rust, C and Python
+test text_lab
 test text_guide
-lib text::
+pytest test_text_lab.py
 pytest test_docs.py
-pytest test_text.py

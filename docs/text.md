@@ -14,7 +14,10 @@ Rust code, so the same text and styles give the same lines, glyphs and pixels fr
 This guide explains how the parts fit together, with each idea shown from Rust, C and Python. Every type and option
 is in the Rust documentation of `brightkiln::text` (`cargo doc --open`), which also gives the exact rules (how faces
 are matched, how lines are built); [the C API's section](c-api.md#laid-out-text-font-sets-rich-text-and-layouts-035)
-names every call and struct, and the [Python reference](reference.md#text) every Python name.
+names every call and struct, and the [Python reference](reference.md#text) every Python name. The text_lab demo is a
+complete program in each language ([Rust](../examples/text_lab.rs), [C](../examples/text_lab.c),
+[Python](../python/text_lab.py)): styles, wrapping and alignment, hit testing, its own glyph renderer, Unicode's
+rules, UI labels and text layers, and the three write the same files byte for byte.
 
 Every example below is run by the test suite: the Rust ones as doctests, the C ones compiled against the built
 library, the Python ones in a temporary folder.

@@ -234,7 +234,9 @@ adding a family of one's own (tested with DejaVu Sans); no GPU section and no wi
 day 6c3 is delivered. 6c1 (done): `docs/text.md` (`TextGuide` doctests), `tests/text_guide.rs` (the specimen and
 decorations pictures, the coverage table between markers in the guide, `BK_BLESS=1`); Rust gained
 `PositionedGlyph::pen_at` and `FontSet::glyph_bitmap` (the crate-private one is now `glyph_bitmap_at`), which the
-guide's own-renderer example needed.
+guide's own-renderer example needed. 6c2 (done): `examples/text_lab.rs`, `.c`, `python/text_lab.py`, `tests/text_lab.rs`,
+`python/tests/test_text_lab.py`; positions printed as UTF-8 byte offsets, lengths as thousandths rounded half up
+(`floor(v * 1000 + 0.5)` in doubles), so the three print the same digits.
 
 0.36 (consolidation) comes right after: the full documentation and library pass, platform services, and the
 tutorial's "File dialogs", ending with a review by CI tests on GitHub.
@@ -355,6 +357,10 @@ Carried as they were at the release; the imaging points are where the editor may
   needs rich text areas in the UI (0.36). A 0.34 script recorded with hashes may fail them on text steps (a code
   here and there at glyph edges from 32-bit positions); play it `without_hashes`. Area text has no vertical
   alignment, and its box is resized by its frame's numbers, not by handles on the canvas.
+- 6c1: Rust lacked glyph bitmaps and pens that C and Python had (the C API was built on crate-private functions;
+  `FontSet::glyph_bitmap` and `PositionedGlyph::pen_at` added). 0.36's library pass should check Rust against C and
+  Python for any other call only the C API reaches; `unicode::EastAsianWidth` has no abbreviation method in Rust
+  (`"W"`, `"Na"`, as C and Python give it; text_lab matches on it).
 - 5b: bk_sans has no localized forms (Bulgarian shapes, Serbian and Macedonian italic б п т ...: GSUB, with Type
   II), no historic Cyrillic (Ѣ Ѫ Ѧ Ѳ Ѵ, titlos) and no polytonic Greek (with Type III's mark attachment); a U+0301
   typed after a Greek capital draws over it, not at its left (Ά itself is precomposed). Box drawing and shade blocks
