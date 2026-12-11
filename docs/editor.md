@@ -1380,7 +1380,7 @@ assert!(*h.document() == doc);
 
 From Python, `Document.add_text` takes the settings as keywords and gives the layer; `set_text` changes those
 given, `text_layout` reads the lines (in text space), and a font is given as a file's bytes or path (styles,
-spans and frames from C and Python come with 0.35's piece 6b; the settings' JSON text takes them already):
+spans and frames are keywords too, and [the text guide](text.md#text-layers) shows them):
 
 ```python
 from brightkiln import imaging

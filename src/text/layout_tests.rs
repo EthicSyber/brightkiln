@@ -577,24 +577,24 @@ fn glyph_cache_keys() {
     let set = FontSet::new();
     let bold = Synthesis { oblique: 0.0, bold: true };
     let big = Rect { x: -100, y: -100, w: 200, h: 200 };
-    let a = set.glyph_bitmap(FaceId(0), GlyphId(5), 20.0, 0, Synthesis::default(), big);
-    let b = set.glyph_bitmap(FaceId(0), GlyphId(5), 20.0, 0, Synthesis::default(), big);
+    let a = set.glyph_bitmap_at(FaceId(0), GlyphId(5), 20.0, 0, Synthesis::default(), big);
+    let b = set.glyph_bitmap_at(FaceId(0), GlyphId(5), 20.0, 0, Synthesis::default(), big);
     assert!(Arc::ptr_eq(&a, &b));
-    let c = set.glyph_bitmap(FaceId(0), GlyphId(5), 20.0, 0, bold, big);
+    let c = set.glyph_bitmap_at(FaceId(0), GlyphId(5), 20.0, 0, bold, big);
     assert!(!Arc::ptr_eq(&a, &c) && c.width > a.width, "bold is wider");
-    let d = set.glyph_bitmap(FaceId(0), GlyphId(5), 20.0, 1, Synthesis::default(), big);
+    let d = set.glyph_bitmap_at(FaceId(0), GlyphId(5), 20.0, 1, Synthesis::default(), big);
     assert!(!Arc::ptr_eq(&a, &d));
     // Clones share the cache.
-    let e = set.clone().glyph_bitmap(FaceId(0), GlyphId(5), 20.0, 0, Synthesis::default(), big);
+    let e = set.clone().glyph_bitmap_at(FaceId(0), GlyphId(5), 20.0, 0, Synthesis::default(), big);
     assert!(Arc::ptr_eq(&a, &e));
     // UI fonts and faces of sets never share an id.
     let f = Font::builtin();
     assert_ne!(f.id(), set.face_uid(FaceId(0)));
     // Above 512 px glyphs are drawn uncached, inside the clip.
     let clip = Rect { x: -50, y: -600, w: 400, h: 300 };
-    let g = set.glyph_bitmap(FaceId(0), GlyphId(5), 2000.0, 0, Synthesis::default(), clip);
+    let g = set.glyph_bitmap_at(FaceId(0), GlyphId(5), 2000.0, 0, Synthesis::default(), clip);
     assert!(g.width <= 400 && g.height <= 300 && g.width > 0);
-    let h = set.glyph_bitmap(FaceId(0), GlyphId(5), 2000.0, 0, Synthesis::default(), clip);
+    let h = set.glyph_bitmap_at(FaceId(0), GlyphId(5), 2000.0, 0, Synthesis::default(), clip);
     assert!(!Arc::ptr_eq(&g, &h));
 }
 
@@ -684,13 +684,13 @@ fn glyphs_outside_the_clip_are_not_rasterized() {
     let set = FontSet::new();
     let away = Rect { x: 5000, y: 5000, w: 10, h: 10 };
     let near = Rect { x: -100, y: -100, w: 200, h: 200 };
-    let g = set.glyph_bitmap(FaceId(0), GlyphId(5), 300.0, 0, Synthesis::default(), away);
+    let g = set.glyph_bitmap_at(FaceId(0), GlyphId(5), 300.0, 0, Synthesis::default(), away);
     assert_eq!((g.width, g.height), (0, 0));
     // Not cached as empty: drawn where it shows.
-    let h = set.glyph_bitmap(FaceId(0), GlyphId(5), 300.0, 0, Synthesis::default(), near);
+    let h = set.glyph_bitmap_at(FaceId(0), GlyphId(5), 300.0, 0, Synthesis::default(), near);
     assert!(h.width > 0);
     // Once cached, the clip does not matter.
-    let i = set.glyph_bitmap(FaceId(0), GlyphId(5), 300.0, 0, Synthesis::default(), away);
+    let i = set.glyph_bitmap_at(FaceId(0), GlyphId(5), 300.0, 0, Synthesis::default(), away);
     assert!(Arc::ptr_eq(&h, &i));
 }
 

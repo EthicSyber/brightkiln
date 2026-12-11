@@ -228,6 +228,14 @@ hand Python the label's text by index); `Document.add_text`'s `size`, `color` an
 so `style` is not overridden. `Document.text_layout` (0.34's dict) still counts bytes. Piece 6c (guide, text_lab
 demo, 0.35.0 release) next, in a fresh chat.
 
+6c's choices (agreed from 767ae4f): three tarballs in one chat, 6c1 (the guide), 6c2 (text_lab), 6c3 (the
+release); text_lab writes files with no window, as image_lab, the three languages byte for byte, with `--font PATH`
+adding a family of one's own (tested with DejaVu Sans); no GPU section and no window mode; the CHANGELOG dated the
+day 6c3 is delivered. 6c1 (done): `docs/text.md` (`TextGuide` doctests), `tests/text_guide.rs` (the specimen and
+decorations pictures, the coverage table between markers in the guide, `BK_BLESS=1`); Rust gained
+`PositionedGlyph::pen_at` and `FontSet::glyph_bitmap` (the crate-private one is now `glyph_bitmap_at`), which the
+guide's own-renderer example needed.
+
 0.36 (consolidation) comes right after: the full documentation and library pass, platform services, and the
 tutorial's "File dialogs", ending with a review by CI tests on GitHub.
 

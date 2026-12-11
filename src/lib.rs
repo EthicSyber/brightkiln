@@ -118,6 +118,11 @@ struct ImagingGuide;
 #[doc = include_str!("../docs/editor.md")]
 #[allow(dead_code)]
 struct EditorGuide;
+// And the text guide's.
+#[cfg(doctest)]
+#[doc = include_str!("../docs/text.md")]
+#[allow(dead_code)]
+struct TextGuide;
 // And the compression guide's.
 #[cfg(doctest)]
 #[doc = include_str!("../docs/compress.md")]

@@ -2,7 +2,7 @@
 //! filled by `imaging::path`'s coverage rasterizer at a quarter-pixel offset, a cache of them by face, and the
 //! software drawing of laid-out text and its decorations.
 
-use super::layout::{DecorationKind, DecorationRect, Layout};
+use super::layout::{DecorationKind, DecorationRect, Layout, PositionedGlyph};
 use super::set::{FontSet, Synthesis};
 use super::style::{DecorationStyle, Rgba};
 use crate::font::{GlyphId, Outline};
@@ -130,12 +130,92 @@ impl Pen {
     }
 }
 
+/// Where a glyph of a [`Layout`] is drawn, rounded as brightkiln's renderers round it
+/// ([`PositionedGlyph::pen_at`]): the pen's x to the nearest quarter pixel (`x` the whole pixel, `quarter` the
+/// quarters past it, 0 to 3) and the baseline to the nearest whole pixel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct GlyphPen {
+    /// The pen's whole pixel: its x rounded to the nearest quarter pixel, less `quarter / 4`.
+    pub x: i64,
+    /// The quarter pixels past `x` (0 to 3): the bitmap to draw ([`FontSet::glyph_bitmap`]).
+    pub quarter: u8,
+    /// The baseline's pixel row.
+    pub baseline: i64,
+}
+
+impl PositionedGlyph {
+    /// The glyph's pen with the layout's top-left corner at (x, y), as [`Layout::draw`] rounds it: draw its
+    /// [`FontSet::glyph_bitmap`] at (`pen.x + left`, `pen.baseline - top`).
+    pub fn pen_at(&self, x: f32, y: f32) -> GlyphPen {
+        let p = Pen::at(x + self.x, y + self.baseline);
+        GlyphPen { x: p.x, quarter: p.quarter, baseline: p.baseline }
+    }
+}
+
+/// A glyph's coverage, as [`Layout::draw`] draws it ([`FontSet::glyph_bitmap`]): `width` x `height` bytes, 0 to
+/// 255, row by row, placed `left` pixels right of the pen's whole pixel and `top` pixels above the baseline.
+/// Blending the glyph's colour, its alpha times the coverage (`(a·c + 128 + ((a·c + 128) >> 8)) >> 8`), draws the
+/// same pixels. Shared with the set's cache: cloning it copies no pixels.
+#[derive(Clone, Debug)]
+pub struct GlyphBitmap(Arc<Glyph>);
+
+impl GlyphBitmap {
+    /// Its width in pixels.
+    pub fn width(&self) -> usize {
+        self.0.width
+    }
+
+    /// Its height in pixels.
+    pub fn height(&self) -> usize {
+        self.0.height
+    }
+
+    /// Pixels from the pen's whole pixel to its left edge.
+    pub fn left(&self) -> i32 {
+        self.0.left
+    }
+
+    /// Pixels from the baseline up to its top edge.
+    pub fn top(&self) -> i32 {
+        self.0.top
+    }
+
+    /// Its coverage, `width * height` bytes.
+    pub fn coverage(&self) -> &[u8] {
+        &self.0.coverage
+    }
+}
+
+impl FontSet {
+    /// The bitmap of a glyph of a layout this set laid out, at a pen's quarter ([`PositionedGlyph::pen_at`]):
+    /// from the set's cache of glyph bitmaps (rasterized and cached first if missing). Glyphs above 512 px are not
+    /// cached, and their bitmaps hold only what lies within 4096 pixels of the pen. A glyph of a face the set lacks
+    /// is empty.
+    ///
+    /// ```
+    /// use brightkiln::text::{FontSet, LayoutOptions, RichText, Style};
+    ///
+    /// let set = FontSet::new();
+    /// let layout = set.layout(&RichText::new("Hi", Style::new().size_px(20.0)), &LayoutOptions::new());
+    /// let g = &layout.glyphs()[0];
+    /// let pen = g.pen_at(2.0, 2.0);
+    /// let b = set.glyph_bitmap(g, pen.quarter);
+    /// assert_eq!(b.coverage().len(), b.width() * b.height());
+    /// assert!(b.top() > 0); // 'H' stands on the baseline
+    /// ```
+    pub fn glyph_bitmap(&self, glyph: &PositionedGlyph, quarter: u8) -> GlyphBitmap {
+        let reach = if glyph.size > MAX_CACHED_PX { 4096 } else { i32::MAX / 4 };
+        let clip = Rect { x: -reach, y: -reach, w: 2 * reach, h: 2 * reach };
+        GlyphBitmap(self.glyph_bitmap_at(glyph.face_id, glyph.glyph, glyph.size, quarter.min(3), glyph.synthesis, clip))
+    }
+}
+
 impl FontSet {
     /// The bitmap of a glyph of one of the set's faces at a size and quarter, with a synthesis: from the set's
     /// cache, rasterized and cached first if missing, unless its outline lies wholly outside `clip` (relative to
     /// the pen's whole pixel and the baseline; then an empty bitmap). Sizes above [`MAX_CACHED_PX`] are rasterized
     /// each time, inside `clip`.
-    pub(crate) fn glyph_bitmap(
+    pub(crate) fn glyph_bitmap_at(
         &self,
         face_id: super::FaceId,
         glyph: GlyphId,
@@ -436,7 +516,7 @@ impl Layout {
                 }
                 let pen = Pen::at(gx, oy + g.baseline);
                 let clip = surface_clip(pen, wi, hi);
-                let bitmap = set.glyph_bitmap(g.face_id, g.glyph, g.size, pen.quarter, g.synthesis, clip);
+                let bitmap = set.glyph_bitmap_at(g.face_id, g.glyph, g.size, pen.quarter, g.synthesis, clip);
                 if bitmap.width == 0 || bitmap.height == 0 {
                     continue;
                 }

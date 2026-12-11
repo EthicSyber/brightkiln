@@ -301,7 +301,8 @@ Draw `text` onto a new transparent `Surface` just large enough to hold it, and r
 
 `brightkiln.text` (0.35) is the text engine: font sets, styles as CSS, rich text and layouts (Rust's
 `brightkiln::text`, the C API's `bk_font_set_*`, `bk_rich_text_*` and `bk_layout_*`). Positions are `str` indices;
-text with lone surrogates raises `ValueError`. Handles are freed when collected, or at once with `close()`.
+text with lone surrogates raises `ValueError`. Handles are freed when collected, or at once with `close()`. [The text
+guide](text.md) explains the engine with examples in Python, Rust and C.
 
 ```python
 from brightkiln import text

@@ -318,6 +318,16 @@
   `py.typed`. Tests: `test_text.py`, `test_unicode.py` (every case of the three UCD break test files, as the Rust
   tests run them), `test_ui_text.py` and additions to `test_imaging_doc_text.py`; the reference gains `text` and
   `unicode`.
+- Piece 6c1, the text guide: `docs/text.md`, the text engine from Rust, C and Python side by side (font sets and
+  matching, styles as CSS and their normal form, rich text and editing it, layouts, hit testing and affinity,
+  drawing, drawing your own glyphs, Unicode text, UI labels and text fields, text layers, bk_sans, errors and
+  limits), every example run (Rust as doctests, `TextGuide`; C and Python by `test_docs.py`); bk_sans's specimen
+  and decoration styles as pictures (`docs/images/text/`) and its coverage by Unicode block as a table, checked
+  against what `tests/text_guide.rs` draws and against the font's `cmap` (`BK_BLESS=1` writes both). Rust gains
+  what C and Python had for drawing glyphs with a renderer of one's own: `PositionedGlyph::pen_at` (`GlyphPen`: the
+  pen rounded as the renderers round it) and `FontSet::glyph_bitmap` (`GlyphBitmap`, from the set's cache). The C
+  API guide, the Python reference and the image editor guide link to the guide (the editor guide's note that
+  styles, spans and frames come to Python later is gone).
 
 ## 0.34.0 (2026-12-04)
 

@@ -438,7 +438,7 @@ pub(crate) fn glyph_bitmap_out(
     let syn = Synthesis { oblique: g.oblique, bold: g.bold == 1 };
     let reach = if g.size > MAX_CACHED_PX { 4096 } else { i32::MAX / 4 };
     let clip = Rect { x: -reach, y: -reach, w: 2 * reach, h: 2 * reach };
-    let b = set.glyph_bitmap(face, GlyphId(glyph), g.size, g.quarter as u8, syn, clip);
+    let b = set.glyph_bitmap_at(face, GlyphId(glyph), g.size, g.quarter as u8, syn, clip);
     *info = BkTextGlyphBitmap { width: b.width as u32, height: b.height as u32, left: b.left, top: b.top };
     let n = b.coverage.len().min(cap);
     if n > 0 {

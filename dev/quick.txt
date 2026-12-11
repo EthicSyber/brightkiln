@@ -1,9 +1,7 @@
-# piece 0.35 6b2: the text engine from Python (brightkiln.text, brightkiln.unicode, ui and imaging text additions)
-test ffi_text
-test ffi_ui_text
-pytest test_text.py
-pytest test_unicode.py
-pytest test_ui_text.py
-pytest test_imaging_doc_text.py
-pytest test_ui.py
+# piece 0.35 6c1: the text guide (docs/text.md), its pictures and coverage table, Rust glyph pens and bitmaps
+doc TextGuide
+doc glyph_bitmap
+test text_guide
+lib text::
 pytest test_docs.py
+pytest test_text.py

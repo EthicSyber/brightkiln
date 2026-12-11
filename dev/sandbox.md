@@ -1639,3 +1639,22 @@ GitHub). None of this applies on the maintainer's Mac.
   shorthands), so with `style` they must be left out (None defaults now).
 - The whole pytest suite under `xvfb-run -a`: 1166 passed once `python-xlib` was installed (the window and input
   tests import `Xlib`; add it to the setup job's pip line).
+
+## The text guide (0.35, 6c1)
+
+- The guide's examples found a gap: Rust had no public glyph bitmaps (C and Python had them since 6b). Writing every
+  section in all three languages is the check that each language can do what the guide says.
+- `text-decoration: underline wavy` normalizes with `text-decoration-thickness: auto`: the shorthand sets every
+  longhand it has (`currentcolor` is left out as the initial colour). `replace_range` over a whole span removes it
+  and moves an edge at the range's start to the new text's end; show editing with an insertion at a span's end.
+- `test_docs.py -k text.md` runs the guide's C and Python blocks in about a second against `target/release`;
+  the Rust blocks with `cargo test --no-default-features --doc TextGuide` (about four minutes from cold here).
+- `tests/text_guide.rs` checks `docs/images/text/*.png` byte for byte and the coverage table between its markers in
+  `docs/text.md`; `BK_BLESS=1` writes both. The table lists every block bk_sans maps a character in, and fails on a
+  character outside its block list (add the block when a font piece adds one).
+- Checks for 6c1 (one job, about 65 minutes): fmt, the header and C docs, rustdoc, the release library, the whole
+  pytest under `xvfb-run -a` (10.5 minutes; its reference tests build release examples without default features),
+  every test in debug (28 minutes) and release (LTO off, its own target folder, 13 minutes), clippy in four
+  configurations on 1.97 and 1.91. `test_docs.py`'s link check failed on the guide's links to the demo files that
+  6c2 adds; the links come with 6c2.
+

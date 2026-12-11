@@ -117,7 +117,7 @@ int main(void) {
 
 The text engine lays rich text out in lines: fonts matched as CSS matches them, synthesized bold and oblique,
 kerning, fallback by grapheme cluster, wrapping by Unicode's line breaking, alignment, decorations, and hit testing
-by grapheme cluster. Three handles hold it, each freed with its own `*_free` (null is ignored); a freed handle, or
+by grapheme cluster ([the text guide](text.md) shows each part from C, Rust and Python). Three handles hold it, each freed with its own `*_free` (null is ignored); a freed handle, or
 one of another kind, gives `BK_ERR_HANDLE`. Every call copies what it is given, and positions are byte offsets
 into UTF-8 text (an offset inside a UTF-8 sequence, or text that is not UTF-8, gives `BK_ERR_INVALID`).
 

@@ -143,6 +143,7 @@ mod style;
 pub use layout::{
     Affinity, Align, DecorationKind, DecorationRect, Layout, LayoutOptions, Line, LineEnd, PositionedGlyph, TextRect,
 };
+pub use raster::{GlyphBitmap, GlyphPen};
 pub use runs::{Shaped, ShapedGlyph, ShapedRun};
 pub use set::{FaceId, FaceStyle, FontSet, Synthesis};
 pub use style::{
