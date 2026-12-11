@@ -21,7 +21,7 @@ import sys
 import pytest
 
 import brightkiln as bk
-from brightkiln import actions, audio, browse, camera, collide, compress, data, ecs, editor, gamepad, gpu, imaging, particles, tiles, ui
+from brightkiln import actions, audio, browse, camera, collide, compress, data, ecs, editor, gamepad, gpu, imaging, particles, text, tiles, ui, unicode
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 DOCS = os.path.join(ROOT, "docs")
@@ -164,6 +164,8 @@ PUBLIC = [
     ("imaging.Document", imaging.Document), ("imaging.Layer", imaging.Layer), ("imaging.Renderer", imaging.Renderer),
     ("imaging.View", imaging.View), ("imaging.Profile", imaging.Profile), ("imaging.Transform", imaging.Transform),
     ("imaging.Curve", imaging.Curve),
+    ("text.Style", text.Style), ("text.RichText", text.RichText), ("text.FontSet", text.FontSet),
+    ("text.Layout", text.Layout),
 ]
 # The shape kinds share Shape's methods (described once, under Shape.*): only what each adds needs its own heading.
 COLLIDE_SHAPES = [("Rect", collide.Rect), ("Circle", collide.Circle), ("Segment", collide.Segment),
@@ -244,6 +246,8 @@ def test_the_reference_describes_every_public_name():
     # imaging: every exported name (classes, records, functions, presets) and PixelFormat's own properties
     missing += [f"imaging.{n}" for n in imaging.__all__ if f"imaging.{n}" not in reference]
     missing += [f"browse.{n}" for n in browse.__all__ if f"browse.{n}" not in reference]
+    missing += [f"text.{n}" for n in text.__all__ if f"text.{n}" not in reference]
+    missing += [f"unicode.{n}" for n in unicode.__all__ if f"unicode.{n}" not in reference]
     missing += [f"editor.{n}" for n in editor.__all__ if f"editor.{n}" not in reference]
     for cls in (browse.Folder, browse.Infos, browse.Thumbnailer, browse.DiskCache, browse.FileDialog, browse.Browser):
         missing += [f"browse.{cls.__name__}.{n}" for n in public_members(cls)

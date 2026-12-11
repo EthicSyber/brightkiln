@@ -8,6 +8,7 @@ Contents, in the tutorial's order:
 
 - [Conventions](#conventions) and [BrightkilnError](#brightkilnerror)
 - Pictures: [Surface](#surface), [draw](#draw), [image](#image), [Font](#font)
+- Text: [text](#text), [unicode](#unicode)
 - Windows and input: [display](#display), [Window (software)](#window-software),
   [Window modes and monitors](#window-modes-and-monitors), [event](#event), [Event](#event-1), [key](#key),
   [mouse](#mouse)
@@ -295,6 +296,145 @@ its placeholder glyph.
 ### Font.render(text, size, color=(255, 255, 255))
 
 Draw `text` onto a new transparent `Surface` just large enough to hold it, and return it.
+
+## text
+
+`brightkiln.text` (0.35) is the text engine: font sets, styles as CSS, rich text and layouts (Rust's
+`brightkiln::text`, the C API's `bk_font_set_*`, `bk_rich_text_*` and `bk_layout_*`). Positions are `str` indices;
+text with lone surrogates raises `ValueError`. Handles are freed when collected, or at once with `close()`.
+
+```python
+from brightkiln import text
+
+fonts = text.FontSet()
+rich = text.RichText("Hello, bold world", text.Style(font_size=20))
+rich.push_span(7, 11, text.Style(font_weight="bold", text_decoration_line="underline"))
+layout = fonts.layout(rich, width=110)
+assert [(l.start, l.end) for l in layout.lines()] == [(0, 12), (12, 17)]
+assert layout.offset_at(1000, 5) == (12, text.Affinity.UPSTREAM)
+```
+
+### text.TextError
+
+A `ValueError`: a style that does not read as CSS, a span crossing another, a family the set lacks.
+
+### text.Style(**properties)
+
+A text style, immutable: CSS declarations for `font-family`, `font-size`, `font-weight`, `font-style`,
+`font-stretch`, `color`, `line-height`, `letter-spacing` and `text-decoration` with its longhands, each set or left
+to inherit. Keywords are the property names with `_` (`font_size=24`, `text_decoration="underline wavy"`); a value
+is CSS text, or a number (pixels for `font_size`, `letter_spacing`, `text_decoration_thickness`; a weight; a
+`line_height` factor; a `font_stretch` percentage), `(r, g, b[, a])` floats for colours, or a list of names for
+`font_family`. Values read back as normal CSS text (`Style(font_size=24).font_size == "24px"`); equal styles compare
+and hash equal. `TextError` for values the engine refuses.
+
+### text.Style.from_css(css)
+
+A style from CSS declaration text, read strictly.
+
+### text.Style.to_css()
+
+The normal CSS text: longhands in a fixed order, numbers as the shortest decimals that read back, colours as
+`#rrggbb[aa]` or `color(srgb r g b / a)`; `""` for no declarations.
+
+### text.Style.get(prop)
+
+A property's normal CSS value (`"font-size"` or `"font_size"`), or None.
+
+### text.Style.replace(**properties)
+
+A copy with the longhands given changed (None removes one).
+
+### text.Style.size_px
+
+The font size in pixels (None when unset or relative). Also `text.Style.weight` (a number, None for unset,
+`bolder`, `lighter`), `text.Style.color` (`(r, g, b, a)` floats, or None) and `text.Style.families` (the family
+names, or None).
+
+### text.Span
+
+A rich text span: `start`, `end` (str indices) and `style`.
+
+### text.RichText(text="", style=None)
+
+Text with a root style (a `Style`, CSS text or None: the default family at 16 pixels, black) and spans that nest.
+`text.RichText.text`, `text.RichText.root` and `text.RichText.spans` read it; `text.RichText.set_root(style)`
+replaces the root style; `text.RichText.push_span(start, end, style)` adds a span (apart from, inside or around each
+one there; the same range as another overrides it); `text.RichText.replace_range(start, end, text)` edits the text,
+spans carried along as an editor carries them; `text.RichText.copy()` (also `copy.copy`); `text.RichText.close()`.
+
+### text.FontSet()
+
+Fonts styles match faces in (bk_sans to start). `text.FontSet.add(font, family=None)` adds every face of a font
+file's bytes or path, under `family` or the file's own names, and returns their ids (`ValueError`, nothing added,
+for a file that does not read); `text.FontSet.families`; `text.FontSet.set_generic(generic, family)` (a CSS generic
+keyword such as `"serif"`), `text.FontSet.set_default_family(family)`, `text.FontSet.push_fallback(family)`;
+`text.FontSet.copy()`; `text.FontSet.close()`.
+
+### text.FontSet.layout(text, width=None, align=Align.START, tab_size=8, style=None)
+
+Lays a `RichText` (or a str in `style`) out in lines: wrapped at `width` pixels (None: only at line breaks),
+aligned, tab stops every `tab_size` spaces. The layout owns copies of the text and the set.
+
+### text.Align
+
+`START`, `END`, `CENTER`, `JUSTIFY` (also given as `"start"`, `"left"`, `"end"`, `"right"`, `"center"`,
+`"justify"`).
+
+### text.Affinity
+
+`DOWNSTREAM` or `UPSTREAM`: at a wrap point, the next line's start or the line before's end.
+
+### text.Layout
+
+Rich text laid out. `text.Layout.text`; `text.Layout.size` (`(width, height)`); `text.Layout.first_baseline`;
+`text.Layout.lines()` (`Line` values); `text.Layout.glyphs()` (`Glyph` values); `text.Layout.decorations()`
+(`Decoration` values); `text.Layout.offset_at(x, y)` (`(index, Affinity)`, the nearest grapheme boundary);
+`text.Layout.caret(index, affinity=Affinity.DOWNSTREAM)` (a `Rect` one pixel wide);
+`text.Layout.selection_rects(start, end)` (one `Rect` per line); `text.Layout.relayout(*, width, align, tab_size)`
+(those given change; `width=None` for no wrapping); `text.Layout.set_width(width)`; `text.Layout.draw(target, x=0,
+y=0)` (onto a `Surface` or a `gpu.Canvas`); `text.Layout.glyph_bitmap(glyph)` (a `GlyphBitmap`);
+`text.Layout.close()`. Positions are pixels from the top-left corner of the first line box.
+
+### text.Line
+
+A line: `start`, `end`, `top`, `baseline`, `height`, `x`, `width`, `hanging` (the white space hanging after `width`)
+and `ends` (`"wrap"`, `"break"` or `"end"`).
+
+### text.Glyph
+
+A glyph placed: `face`, `glyph`, `face_uid` (key caches by it), `size`, synthesized `oblique` and `bold`, its pen
+(`x`, `baseline`, and rounded as brightkiln rounds them: `pen_x` plus `quarter` quarter pixels, `pen_y`), its
+`cluster` index, its `line` and `color`.
+
+### text.GlyphBitmap
+
+A glyph's coverage: `width` x `height` bytes (`coverage`, 0 to 255), drawn at `(pen_x + left, pen_y - top)`: blend
+the glyph's colour with its alpha times the coverage and you draw what `Layout.draw` draws.
+
+### text.Decoration
+
+An underline, overline or line-through: `line`, `kind`, `style` (`"solid"`, `"double"`, `"dotted"`, `"dashed"`,
+`"wavy"`), `color`, `x0`, `x1`, `top`, `thickness`.
+
+### text.Rect
+
+`x`, `y`, `w`, `h` in a layout's pixels.
+
+## unicode
+
+`brightkiln.unicode` (0.35): Unicode 17.0's rules over `str` indices (`bk_unicode_*` in C). `ValueError` for lone
+surrogates and indices outside the text.
+
+- `unicode.graphemes(s)` (the grapheme clusters) and `unicode.grapheme_boundaries(s)` (from 0 to `len(s)`).
+- `unicode.words(s)`: the word segments, covering `s`, as `(segment, word_like)`.
+- `unicode.line_breaks(s)`: `(index, mandatory)` where a line may end.
+- `unicode.next_grapheme_boundary(s, i)`, `unicode.prev_grapheme_boundary(s, i)`, `unicode.next_word_boundary(s, i)`,
+  `unicode.prev_word_boundary(s, i)`.
+- `unicode.width(s, ambiguous_wide=False)`: terminal cells, each grapheme cluster 0, 1 or 2;
+  `unicode.char_width(c, ambiguous_wide=False)`: one character as `wcwidth` counts.
+- `unicode.script(c)` (ISO 15924: `"Latn"`, `"Zyyy"`), `unicode.general_category(c)` (`"Lu"`),
+  `unicode.east_asian_width(c)` (`"W"`, `"Na"`, ...), and `unicode.VERSION` (`(17, 0, 0)`).
 
 ## display
 
@@ -3739,6 +3879,14 @@ A view's selection modes for `Ui.set_selection_mode`: ``("none", "single", "mult
 
 The `DrawCmd.kind` names: ``("rect", "rect_outline", "text", "image", "push_clip", "pop_clip", "layout")``.
 
+### ui.TEXT_ALIGNS
+
+`Ui.set_text_align`'s names: ``("start", "end", "center", "justify")`` (0.35).
+
+### ui.TEXT_OVERFLOWS
+
+`Ui.set_text_overflow`'s names: ``("clip", "ellipsis")`` (0.35).
+
 ### ui.NoSuchWidget
 
 Raised (a ``ValueError``) for a widget id that is not live.
@@ -4603,6 +4751,52 @@ wraps at the width the layout gives it, its height following its lines.
 ### Ui.wrap(widget)
 
 Whether a text area or a label wraps its lines.
+
+### Ui.set_wrap_width(widget, width)
+
+Wrap a label at a fixed width in logical pixels (1 to 1e6), or None to stop (0.35). `Ui.wrap_width(widget)` gives
+it (None for none).
+
+### Ui.set_text_align(widget, align)
+
+How a label's, text input's or text area's lines sit in their box: one of `ui.TEXT_ALIGNS` (0.35).
+`Ui.text_align(widget)` gives it.
+
+### Ui.set_text_overflow(widget, overflow)
+
+`"clip"` (the default) or `"ellipsis"`, one of `ui.TEXT_OVERFLOWS`, for a label's text that does not fit (0.35).
+`Ui.text_overflow(widget)` gives it.
+
+### Ui.set_max_lines(widget, lines)
+
+Show at most `lines` lines of a label, or None for all (0.35). `Ui.max_lines(widget)` gives it.
+
+### Ui.is_truncated(widget)
+
+Whether a label's text was not all shown at the last draw (0.35).
+
+### Ui.add_rich_label(parent, rich)
+
+Add a label showing a `text.RichText` (copied; 0.35). `Ui.set_rich_text(widget, rich)` shows one in a label and
+`Ui.rich_text(widget)` gives a copy (None for a plain label).
+
+### Ui.set_placeholder(widget, text)
+
+A text input's or text area's text shown while it is empty (0.35). `Ui.placeholder(widget)` gives it.
+
+### Ui.set_window_focus(focused)
+
+Whether the window has the keyboard focus: while it does not, the caret is hidden (0.35).
+
+### Ui.font_set()
+
+A copy of the UI's `text.FontSet` (0.35).
+
+### Ui.draw_layout_glyphs(index)
+
+The glyphs (`text.Glyph`) of the `"layout"` command at `index` of the last `draw_list`, placed in physical pixels,
+coloured as drawn (0.35); `Ui.glyph_bitmap(glyph)` gives each one's `text.GlyphBitmap`,
+`Ui.draw_layout_decorations(index)` the line's decorations and `Ui.draw_layout_to(index, surface)` draws the line.
 
 ### Ui.set_undo_limit(widget, limit)
 
@@ -7648,18 +7842,25 @@ guide and the Rust documentation of `brightkiln::imaging::doc`; every result is 
   `imaging.Document.transform_selected(layer, projective, sampler="lanczos3", mask=False)` (the selected part
   lifted, mapped and composited over what is left, the selection with it), `imaging.Document.move_selection(dx,
   dy)` and `imaging.Document.transform_selection(projective, nearest=False)` (the selection itself).
-- Text layers (0.34; each change a step): `imaging.Document.add_text(text="", font=None, face=0, size=32.0,
-  color=(0, 0, 0, 1), align="left", line_spacing=1.0, placement=None, antialias=True, name="", parent=None,
-  index=None)` (a `Layer` of kind `"text"`; `font` None for the built-in bk_sans, or a font file's bytes or path;
+- Text layers (0.34; each change a step): `imaging.Document.add_text(text="", font=None, face=0, size=None,
+  color=None, align="left", line_spacing=None, placement=None, antialias=True, name="", parent=None, index=None,
+  style=None, spans=None, frame=None)` (a `Layer` of kind `"text"`; `font` None for the built-in bk_sans, or a font file's bytes or path;
   `placement` six numbers `(a, b, c, d, e, f)`, text space to canvas), `imaging.Document.set_text(layer, text=None,
-  size=None, color=None, align=None, line_spacing=None, placement=None, antialias=None)` (those given change),
+  size=None, color=None, align=None, line_spacing=None, placement=None, antialias=None, style=None, spans=None,
+  frame=None)` (those given change),
   `imaging.Document.set_text_font(layer, font=None, face=0)`, `imaging.Document.text(layer)`,
   `imaging.Document.text_settings(layer)` (a dict, defaults left out), `imaging.Document.text_font(layer)` (`(bytes,
   face, built_in)`), `imaging.Document.text_layout(layer)` (a dict of `width`, `height`, `shown` and `lines` with
   their `start`, `end`, `top`, `height`, `baseline`, `x`, `width`, `offsets` and `carets`; 0.35) and
   `imaging.Document.rasterize(layer)` (a pixel layer of the same pixels). Since 0.35 a text layer is rich text:
-  `text_settings` gives its `style` and `spans` (CSS declarations) and `frame`; `size`, `color` and `line_spacing`
-  set its root style.
+  `text_settings` gives its `style` and `spans` (CSS declarations; spans' `start` and `end` as str indices) and
+  `frame`; `size`, `color` and `line_spacing` (None by default since 0.35) set its root style. `add_text` and
+  `set_text` take `style` (a `text.Style` or CSS text), `spans` (`(start, end, style)` tuples or `text.Span` values
+  in str indices) and `frame` (`"point"` or `(width, height)`, height None for no limit).
+  `imaging.Document.add_text_font(layer, family, font, face=0)` adds a font under a family name its styles can
+  name, `imaging.Document.text_fonts(layer)` lists them (`imaging.TextFontInfo`: `family`, `data`, `face`,
+  `stand_in`), and `imaging.Document.text_layout_object(layer)` gives an `imaging.TextLayoutInfo` (`layout`, a
+  `text.Layout`; its `offset` in text space; the lines `shown`; the `placement`).
 - Merges and groups (0.34): `imaging.Document.merge(layers, name="Merged")` (what the layers draw by themselves
   over transparency, trimmed, as one pixel layer at the topmost's place; a step "merge layers"; returns its id),
   `imaging.Document.merge_down(layer)` (with the layer below, named after it), `imaging.Document.merge_visible()`

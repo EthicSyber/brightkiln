@@ -205,6 +205,24 @@ class _TextFont(Structure):
     _fields_ = [("data", c_void_p), ("len", c_size_t), ("face", c_uint32)]
 
 
+class _TextFontInfo(Structure):
+    _fields_ = [("data", POINTER(c_uint8)), ("len", c_size_t), ("face", c_uint32), ("stand_in", c_uint32)]
+
+
+class _TextLayoutInfo(Structure):
+    _fields_ = [("offset_x", ctypes.c_double), ("offset_y", ctypes.c_double), ("shown", c_size_t),
+                ("placement", ctypes.c_double * 6)]
+
+
+TextFontInfo = _namedtuple("TextFontInfo", "family data face stand_in")
+TextFontInfo.__doc__ = """One of a text layer's fonts (`Document.text_fonts`): its `family` name, its file's `data`, its
+`face`, and `stand_in`: whether bk_sans stands in for it (a file the reader cannot read; its bytes are kept)."""
+TextLayoutInfo = _namedtuple("TextLayoutInfo", "layout offset shown placement")
+TextLayoutInfo.__doc__ = """A text layer laid out (`Document.text_layout_object`): its `text.Layout`, the layout's
+`offset` (x, y) in text space (add it to the layout's positions), the lines `shown` and the layer's `placement`
+``(a, b, c, d, e, f)``, text space to canvas."""
+
+
 for _n, _a in {
     "bk_img_doc_add_text": [_P, _N, _B, _S, POINTER(_TextFont), _PQ],
     "bk_img_doc_set_text": [_P, c_uint64, _B, _S],
@@ -213,6 +231,10 @@ for _n, _a in {
     "bk_img_doc_text_font": [_P, c_uint64, POINTER(POINTER(c_uint8)), _PS, POINTER(c_uint32), POINTER(c_uint8)],
     "bk_img_doc_text_layout": [_P, c_uint64, POINTER(POINTER(c_uint8)), _PS],
     "bk_img_doc_rasterize": [_P, c_uint64],
+    "bk_img_doc_add_text_font": [_P, c_uint64, _B, _S, POINTER(_TextFont)],
+    "bk_img_doc_text_font_count": [_P, c_uint64, _PS],
+    "bk_img_doc_text_font_at": [_P, c_uint64, _S, c_void_p, _S, _PS, POINTER(_TextFontInfo)],
+    "bk_img_doc_text_layout_handle": [_P, c_uint64, POINTER(c_void_p), POINTER(_TextLayoutInfo)],
 }.items():
     _fn = getattr(_L, _n)
     _fn.restype, _fn.argtypes = c_int32, _a
@@ -231,8 +253,63 @@ def _font(font, face):
     return ctypes.byref(_TextFont(ctypes.cast(buf, c_void_p), len(b), int(face))), buf
 
 
-def _text_settings(text, size, color, align, line_spacing, placement, antialias):
-    """A text layer's settings as the C calls read them (None: left out)."""
+def _style_css(style, what):
+    if style is None:
+        return None
+    from .text import Style
+    if isinstance(style, Style):
+        return style.to_css()
+    if isinstance(style, str):
+        return style
+    raise TypeError(f"{what} is a text.Style, CSS text or None")
+
+
+def _byte_index(text, i, what):
+    """A str index of `text` as a byte offset in its UTF-8."""
+    if isinstance(i, bool) or not isinstance(i, int):
+        raise TypeError(f"{what} must be an int")
+    if not 0 <= i <= len(text):
+        raise ValueError(f"{what} {i} is outside the text (0 to {len(text)})")
+    return len(text[:i].encode("utf-8"))
+
+
+def _char_index(text, b):
+    """A byte offset in `text`'s UTF-8 as a str index."""
+    return len(text.encode("utf-8")[:b].decode("utf-8", "ignore"))
+
+
+def _spans_out(text, spans):
+    """Spans (``(start, end, style)`` or `text.Span` values, str indices) as the settings' byte ranges."""
+    out = []
+    for sp in spans:
+        if hasattr(sp, "start") and hasattr(sp, "style"):
+            start, end, style = sp.start, sp.end, sp.style
+        else:
+            start, end, style = sp
+        out.append({"start": _byte_index(text, start, "a span's start"), "end": _byte_index(text, end, "a span's end"),
+                    "style": _style_css(style, "a span's style") or ""})
+    return out
+
+
+def _frame(frame):
+    """A frame setting: "point", ``(width, height)`` (height None for no limit) or ``{"width": .., "height": ..}``."""
+    if frame is None:
+        return None
+    if frame == "point":
+        return "point"
+    if isinstance(frame, dict):
+        return {"area": dict(frame)}
+    w, h = frame
+    area = {"width": float(w)}
+    if h is not None:
+        area["height"] = float(h)
+    return {"area": area}
+
+
+def _text_settings(text, size, color, align, line_spacing, placement, antialias, style=None, spans=None,
+                   frame=None, current_text=""):
+    """A text layer's settings as the C calls read them (None: left out); span positions are str indices of `text`
+    (else of `current_text`)."""
     s = {"text": text, "size": size, "line_spacing": line_spacing, "align": align, "antialias": antialias}
     s = {k: v for k, v in s.items() if v is not None}
     if color is not None:
@@ -246,6 +323,14 @@ def _text_settings(text, size, color, align, line_spacing, placement, antialias)
         s["size"] = float(s["size"])
     if "line_spacing" in s:
         s["line_spacing"] = float(s["line_spacing"])
+    css = _style_css(style, "style")
+    if css is not None:
+        s["style"] = css
+    if spans is not None:
+        s["spans"] = _spans_out(text if text is not None else current_text, spans)
+    f = _frame(frame)
+    if f is not None:
+        s["frame"] = f
     return s
 
 
@@ -1105,25 +1190,34 @@ class Document:
 
     # ------------------------------------------------------------------ text layers (2d3)
 
-    def add_text(self, text="", font=None, face=0, size=32.0, color=(0.0, 0.0, 0.0, 1.0), align="left",
-                 line_spacing=1.0, placement=None, antialias=True, name="", parent=None, index=None):
+    def add_text(self, text="", font=None, face=0, size=None, color=None, align="left", line_spacing=None,
+                 placement=None, antialias=True, name="", parent=None, index=None, style=None, spans=None,
+                 frame=None):
         """Adds a text layer: `text` (lines break at "\\n"), in `font` (None: the built-in bk_sans; the bytes or the
-        path of a TrueType or OpenType file, with `face` for a collection) at `size` pixels per em, `color` (RGBA,
-        0 to 1), `align` ("left", "centre", "right" or "justify"; about the origin, the top of the first line
-        box), `line_spacing` (a factor of the font's line height), `placement` (six numbers ``(a, b, c, d, e, f)``: x' = a·x + b·y + c,
-        y' = d·x + e·y + f, text space to canvas; None: the identity) and `antialias`. One step named "add text"."""
+        path of a TrueType or OpenType file, with `face` for a collection), `style` (0.35: the root style, a
+        `text.Style` or CSS declarations; None for bk_sans at 32 pixels, opaque black), `spans` (0.35: ``(start,
+        end, style)`` tuples or `text.Span` values in str indices, nesting), `frame` (0.35: ``"point"``, the default,
+        or an area ``(width, height)``, height None for no limit: wrapped at the width, lines past the height
+        hidden), `align` ("left", "centre", "right" or "justify"; point text about the origin, the top of the first
+        line box), `placement` (six numbers ``(a, b, c, d, e, f)``: x' = a·x + b·y + c, y' = d·x + e·y + f, text
+        space to canvas; None: the identity) and `antialias`. 0.34's `size` (pixels per em), `color` (RGBA, 0 to 1)
+        and `line_spacing` (a factor of the font's line height) still set the root style when given, over `style`.
+        One step named "add text"."""
         n = self._place(parent, index, name)
-        t = _text(_text_settings(text, size, color, align, line_spacing, placement, antialias))
+        t = _text(_text_settings(text, size, color, align, line_spacing, placement, antialias, style, spans, frame))
         f, _keep = _font(font, face)
         id_ = c_uint64()
         _check(_L.bk_img_doc_add_text(self._handle, ctypes.byref(n), t, len(t), f, ctypes.byref(id_)))
         return Layer(self, id_.value)
 
     def set_text(self, layer, text=None, size=None, color=None, align=None, line_spacing=None, placement=None,
-                 antialias=None):
-        """Changes a text layer's text and settings: those given change, the others stay. One step named
-        "edit text" (none when nothing changes)."""
-        t = _text(_text_settings(text, size, color, align, line_spacing, placement, antialias))
+                 antialias=None, style=None, spans=None, frame=None):
+        """Changes a text layer's text and settings: those given change, the others stay (new text without `spans`
+        keeps the spans where they still fit; `spans` in str indices of the new text, else of the layer's). One step
+        named "edit text" (none when nothing changes)."""
+        current = self.text(layer) if spans is not None and text is None else ""
+        t = _text(_text_settings(text, size, color, align, line_spacing, placement, antialias, style, spans, frame,
+                                 current))
         _check(_L.bk_img_doc_set_text(self._handle, _layer_id(layer), t, len(t)))
 
     def set_text_font(self, layer, font=None, face=0):
@@ -1137,8 +1231,54 @@ class Document:
 
     def text_settings(self, layer):
         """A text layer's text and settings as a dict (``{"text": ..., "style": "font-size: 24px", "spans": [...],
-        ...}``; settings at their defaults left out). Styles are CSS declarations."""
-        return self._json_out(_L.bk_img_doc_text, layer)
+        ...}``; settings at their defaults left out). Styles are CSS declarations; spans' ``start`` and ``end`` are
+        str indices of the text."""
+        d = self._json_out(_L.bk_img_doc_text, layer)
+        t = d.get("text", "")
+        for sp in d.get("spans", []):
+            sp["start"], sp["end"] = _char_index(t, sp["start"]), _char_index(t, sp["end"])
+        return d
+
+    def add_text_font(self, layer, family, font, face=0):
+        """Adds a font to a text layer's fonts under a family name (matched ASCII case-insensitively; several may
+        share one), for its styles' ``font-family`` to name: the bytes or path of a TrueType or OpenType file, with
+        `face` for a collection. One step named "edit text"."""
+        if not isinstance(family, str):
+            raise TypeError("family is a str")
+        fam = family.encode("utf-8")
+        if font is None:
+            raise TypeError("font is the bytes or the path of a font file")
+        f, _keep = _font(font, face)
+        _check(_L.bk_img_doc_add_text_font(self._handle, _layer_id(layer), fam, len(fam), f))
+
+    def text_fonts(self, layer):
+        """A text layer's fonts (bk_sans, always there, left out), in the order added, as `TextFontInfo` values."""
+        id_ = _layer_id(layer)
+        n = c_size_t()
+        _check(_L.bk_img_doc_text_font_count(self._handle, id_, ctypes.byref(n)))
+        out = []
+        for i in range(n.value):
+            info, flen = _TextFontInfo(), c_size_t()
+            _check(_L.bk_img_doc_text_font_at(self._handle, id_, i, None, 0, ctypes.byref(flen), ctypes.byref(info)))
+            _L.bk_buffer_free(info.data, info.len)
+            buf = ctypes.create_string_buffer(max(flen.value, 1))
+            _check(_L.bk_img_doc_text_font_at(self._handle, id_, i, buf, flen.value, ctypes.byref(flen),
+                                              ctypes.byref(info)))
+            try:
+                data = ctypes.string_at(info.data, info.len)
+            finally:
+                _L.bk_buffer_free(info.data, info.len)
+            out.append(TextFontInfo(buf.raw[:flen.value].decode("utf-8"), data, info.face, bool(info.stand_in)))
+        return out
+
+    def text_layout_object(self, layer):
+        """A text layer laid out as a `text.Layout` (lines, glyphs, decorations, hit testing in str indices) with where
+        it goes, as a `TextLayoutInfo`."""
+        from .text import Layout
+        h, info = c_void_p(), _TextLayoutInfo()
+        _check(_L.bk_img_doc_text_layout_handle(self._handle, _layer_id(layer), ctypes.byref(h), ctypes.byref(info)))
+        return TextLayoutInfo(Layout._adopt(h.value), (info.offset_x, info.offset_y), info.shown,
+                              tuple(info.placement))
 
     def text_font(self, layer):
         """A text layer's font: ``(bytes of its file, face, built in)``."""

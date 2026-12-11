@@ -38,6 +38,7 @@ from . import _cursor_shape
 from . import Font as _Font
 from . import actions as _actions
 from . import gpu as _gpu
+from . import text as _textmod
 
 ROOT = 1
 BUILTIN_FONT = 1
@@ -71,6 +72,9 @@ ORIENTATIONS = ("horizontal", "vertical")
 SIDES = ("left", "right", "top", "bottom")
 SELECTION_MODES = ("none", "single", "multi")
 DRAW_KINDS = ("rect", "rect_outline", "text", "image", "push_clip", "pop_clip", "layout")
+# Text alignments (`Ui.set_text_align`) and overflows (`Ui.set_text_overflow`), 0.35.
+TEXT_ALIGNS = ("start", "end", "center", "justify")
+TEXT_OVERFLOWS = ("clip", "ellipsis")
 _SIZE_KINDS = ("fit", "fixed", "fill")
 # Window modifier bits (KMOD_SHIFT 1, KMOD_CTRL 2, ALT 4, SUPER 8) to the C API's BK_UI_MOD_* bits.
 _MODS = ((1, 2), (2, 1), (4, 4), (8, 8))
@@ -399,6 +403,26 @@ _sig = {
     "bk_ui_ime_commit": [_P] + _TEXT,
     "bk_ui_ime_cancel": [_P],
     "bk_ui_ime_rect": [_P, POINTER(_CRect)],
+    "bk_ui_set_wrap_width": [_P, _W, c_float],
+    "bk_ui_wrap_width": [_P, _W, POINTER(c_float)],
+    "bk_ui_set_text_align": [_P, _W, c_uint32],
+    "bk_ui_text_align": [_P, _W, POINTER(c_uint32)],
+    "bk_ui_set_text_overflow": [_P, _W, c_uint32],
+    "bk_ui_text_overflow": [_P, _W, POINTER(c_uint32)],
+    "bk_ui_set_max_lines": [_P, _W, c_size_t],
+    "bk_ui_max_lines": [_P, _W, POINTER(c_size_t)],
+    "bk_ui_is_truncated": [_P, _W],
+    "bk_ui_add_rich_label": [_P, _W, _P, POINTER(_W)],
+    "bk_ui_set_rich_text": [_P, _W, _P],
+    "bk_ui_rich_text": [_P, _W, POINTER(_P)],
+    "bk_ui_set_placeholder": [_P, _W] + _TEXT,
+    "bk_ui_placeholder": [_P, _W, c_void_p, c_size_t, POINTER(c_size_t)],
+    "bk_ui_set_window_focus": [_P, c_int32],
+    "bk_ui_font_set": [_P, POINTER(_P)],
+    "bk_ui_draw_layout_glyphs": [_P, c_size_t, POINTER(_textmod._CGlyph), c_size_t, POINTER(c_size_t)],
+    "bk_ui_draw_layout_decorations": [_P, c_size_t, POINTER(_textmod._CDecoration), c_size_t, POINTER(c_size_t)],
+    "bk_ui_draw_layout_to": [_P, c_size_t, _P],
+    "bk_ui_glyph_bitmap": [_P, POINTER(_textmod._CGlyph), c_void_p, c_size_t, POINTER(_textmod._CBitmap)],
 }
 for _n, _a in _sig.items():
     _fn = getattr(_L, _n)
@@ -2766,6 +2790,137 @@ class Ui:
     def wrap(self, widget):
         """Whether a text area or a label wraps its lines."""
         return _check(_L.bk_ui_wrap(self._handle, _id(widget))) == 1
+
+    # ---- labels' and text fields' text, and laid-out lines (0.35)
+
+    def set_wrap_width(self, widget, width):
+        """Wrap a label at a fixed width in logical pixels (1 to 1e6; its box asks for that width), or None to stop
+        (it then wraps at its box's width if `set_wrap` is on). Lines break where Unicode's line breaking allows."""
+        if width is None:
+            w = 0.0
+        else:
+            w = _num(width, "width")
+            if w == 0.0:
+                raise ValueError("a wrap width is 1 to 1e6 logical pixels (None for none)")
+        _check(_L.bk_ui_set_wrap_width(self._handle, _id(widget), w))
+
+    def wrap_width(self, widget):
+        """A label's fixed wrap width, or None."""
+        out = c_float()
+        _check(_L.bk_ui_wrap_width(self._handle, _id(widget), ctypes.byref(out)))
+        return out.value or None
+
+    def set_text_align(self, widget, align):
+        """How a label's lines sit in its box (or its wrap width), or a text input's or text area's in its text box:
+        one of `TEXT_ALIGNS` (``"start"``, the default, ``"end"``, ``"center"``, ``"justify"``: wrapped lines but the
+        last stretched to both edges). A line wider than the box starts at its start."""
+        if align not in TEXT_ALIGNS:
+            raise ValueError(f"a text alignment is one of {', '.join(TEXT_ALIGNS)}, not {align!r}")
+        _check(_L.bk_ui_set_text_align(self._handle, _id(widget), TEXT_ALIGNS.index(align)))
+
+    def text_align(self, widget):
+        """A label's, text input's or text area's text alignment (one of `TEXT_ALIGNS`)."""
+        out = c_uint32()
+        _check(_L.bk_ui_text_align(self._handle, _id(widget), ctypes.byref(out)))
+        return TEXT_ALIGNS[out.value]
+
+    def set_text_overflow(self, widget, overflow):
+        """What a label does with text that does not fit: ``"clip"`` it at the box's edges (the default) or cut it
+        with an ``"ellipsis"`` (at a grapheme cluster, U+2026 after it)."""
+        if overflow not in TEXT_OVERFLOWS:
+            raise ValueError(f"a text overflow is one of {', '.join(TEXT_OVERFLOWS)}, not {overflow!r}")
+        _check(_L.bk_ui_set_text_overflow(self._handle, _id(widget), TEXT_OVERFLOWS.index(overflow)))
+
+    def text_overflow(self, widget):
+        """A label's overflow setting (``"clip"`` or ``"ellipsis"``)."""
+        out = c_uint32()
+        _check(_L.bk_ui_text_overflow(self._handle, _id(widget), ctypes.byref(out)))
+        return TEXT_OVERFLOWS[out.value]
+
+    def set_max_lines(self, widget, lines):
+        """Show at most `lines` lines of a label (its box asks for no more), or None for all. With an ellipsis the
+        last line shown ends in one when lines are left out."""
+        if lines is not None and (isinstance(lines, bool) or not isinstance(lines, int)):
+            raise TypeError("lines is an int or None")
+        if lines is not None and lines < 1:
+            raise ValueError("a label shows at least one line (None for all)")
+        _check(_L.bk_ui_set_max_lines(self._handle, _id(widget), 0 if lines is None else lines))
+
+    def max_lines(self, widget):
+        """A label's line limit, or None."""
+        out = c_size_t()
+        _check(_L.bk_ui_max_lines(self._handle, _id(widget), ctypes.byref(out)))
+        return out.value or None
+
+    def is_truncated(self, widget):
+        """Whether a label's text was not all shown at the last draw: cut with an ellipsis, lines left out, or
+        clipped by its box (to show the whole text another way, a tooltip say). False for other widgets."""
+        return _check(_L.bk_ui_is_truncated(self._handle, _id(widget))) == 1
+
+    def add_rich_label(self, parent, rich):
+        """Add a label showing rich text (a `text.RichText`, copied): its spans' styles over the label's font, the
+        theme's text size and colour (text without a colour of its own takes the theme's) and line height. `text`
+        gives its plain text, and `set_text` makes it plain again."""
+        if not isinstance(rich, _textmod.RichText):
+            raise TypeError("add_rich_label takes a text.RichText")
+        return self._add(_L.bk_ui_add_rich_label, parent, rich._live())
+
+    def set_rich_text(self, widget, rich):
+        """Show rich text (a `text.RichText`, copied) in a label."""
+        if not isinstance(rich, _textmod.RichText):
+            raise TypeError("set_rich_text takes a text.RichText")
+        _check(_L.bk_ui_set_rich_text(self._handle, _id(widget), rich._live()))
+
+    def rich_text(self, widget):
+        """A copy of a rich label's `text.RichText`, or None for a plain label."""
+        out = _P()
+        _check(_L.bk_ui_rich_text(self._handle, _id(widget), ctypes.byref(out)))
+        return _textmod.RichText._adopt(out.value) if out.value else None
+
+    def set_placeholder(self, widget, text):
+        """A text input's or text area's placeholder: text shown, in the style's disabled text colour, while the
+        field is empty (until typing; ``""`` for none)."""
+        b = _text(text)
+        _check(_L.bk_ui_set_placeholder(self._handle, _id(widget), b, len(b)))
+
+    def placeholder(self, widget):
+        """A text input's or text area's placeholder (``""`` for none)."""
+        return _read_text(_L.bk_ui_placeholder, self._handle, _id(widget))
+
+    def set_window_focus(self, focused):
+        """Tell the UI whether its window has the keyboard focus (True at first): while it does not, the focused text
+        field's caret is hidden and does not blink. `handle_event` does this for the window's focus events."""
+        _check(_L.bk_ui_set_window_focus(self._handle, _bool(focused, "focused")))
+
+    def font_set(self):
+        """A copy of the UI's `text.FontSet` (bk_sans and the registered fonts), to lay text out as the UI does."""
+        out = _P()
+        _check(_L.bk_ui_font_set(self._handle, ctypes.byref(out)))
+        return _textmod.FontSet._adopt(out.value)
+
+    def draw_layout_glyphs(self, index):
+        """The glyphs of a ``"layout"`` command (its `index` in the last `draw_list`), as `text.Glyph` values placed
+        in physical pixels, their colours as drawn; draw each with `glyph_bitmap` at ``(pen_x + left, pen_y - top)``
+        and you draw what `draw` draws. Their `cluster` is a byte offset in the label's text."""
+        return [_textmod._glyph(g, None)
+                for g in _textmod._read_list(_L.bk_ui_draw_layout_glyphs, _textmod._CGlyph, self._handle, index)]
+
+    def draw_layout_decorations(self, index):
+        """The underlines, overlines and line-throughs of a ``"layout"`` command, as `text.Decoration` values."""
+        return [_textmod._decoration(d) for d in
+                _textmod._read_list(_L.bk_ui_draw_layout_decorations, _textmod._CDecoration, self._handle, index)]
+
+    def draw_layout_to(self, index, surface):
+        """Draw a ``"layout"`` command's line onto a `Surface`, as `draw` draws it."""
+        if not isinstance(surface, Surface):
+            raise TypeError("draw_layout_to takes a Surface")
+        _check(_L.bk_ui_draw_layout_to(self._handle, index, surface._handle))
+
+    def glyph_bitmap(self, glyph):
+        """A glyph's bitmap (from `draw_layout_glyphs`), as a `text.GlyphBitmap`."""
+        if not isinstance(glyph, _textmod.Glyph):
+            raise TypeError("glyph_bitmap takes a text.Glyph")
+        return _textmod._bitmap(_L.bk_ui_glyph_bitmap, self._handle, glyph._c(None))
 
     def set_undo_limit(self, widget, limit):
         """How many undo steps a text input or text area keeps (1000 by default; 0 keeps none)."""

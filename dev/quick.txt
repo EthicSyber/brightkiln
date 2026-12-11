@@ -1,16 +1,9 @@
-# piece 0.35 6b1: the text engine from C (font sets, rich text, layouts, Unicode text, the UI's text, text layers' fonts and layouts)
-lib ffi_ui::
-lib imaging::batch
-doc ImagingGuide
+# piece 0.35 6b2: the text engine from Python (brightkiln.text, brightkiln.unicode, ui and imaging text additions)
 test ffi_text
 test ffi_ui_text
-test ffi_imaging_doc_text
-test ffi_ui
-test ui_text
-test imaging_doc_text
-c text_smoke.c
-c abi_smoke.c
-c ui_smoke.c -DBK_WINDOW
-pytest test_docs.py
-pytest test_ui.py
+pytest test_text.py
+pytest test_unicode.py
+pytest test_ui_text.py
 pytest test_imaging_doc_text.py
+pytest test_ui.py
+pytest test_docs.py

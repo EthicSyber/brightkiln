@@ -1627,3 +1627,15 @@ GitHub). None of this applies on the maintainer's Mac.
   features has no GPU symbols: `ui_smoke.c` links with `-DBK_WINDOW` only there (as `dev/quick.txt` now has it).
 - Fuzzing 6b1 (`cargo fuzz build -O` of every target about 10 minutes with the swap file): `text_ffi_calls` 797 000
   runs in 15 minutes from its 14 seeds (3589 corpus files), no failures.
+
+## The text engine from Python (0.35, 6b2)
+
+- mypy (`pip install --break-system-packages mypy`; `python3 -m mypy --ignore-missing-imports
+  --follow-imports=silent brightkiln/text.py brightkiln/unicode.py` from `python/`) checks the typed modules alone;
+  attributes set on `__slots__` classes need class-level annotations, and a `__getattr__` typed `Optional[str]`
+  makes mypy read every unannotated attribute through it.
+- `test_docs.py`'s reference check walks `PUBLIC` and the modules' `__all__`: new modules go into both.
+- 0.34's `Document.add_text` sent `size`, `color` and `line_spacing` always; they are applied after `style` (as 0.34
+  shorthands), so with `style` they must be left out (None defaults now).
+- The whole pytest suite under `xvfb-run -a`: 1166 passed once `python-xlib` was installed (the window and input
+  tests import `Xlib`; add it to the setup job's pip line).

@@ -220,7 +220,13 @@ placement given with its layout handle; `general_category` and `east_asian_width
 holding normal CSS value text with typed getters, and `py.typed`. 6b1 (done): `src/ffi_text.rs`,
 `src/ffi_unicode.rs`, `src/ffi_ui_text.rs` and the text-layer calls in `src/ffi_imaging_doc_text.rs`
 (`TextLayer::layout_and_set`, crate-private); the option text reader is `layout_options_from_text` beside the text
-layers' (`imaging/batch/text/edit.rs`). 6b2 (Python) next in this chat.
+layers' (`imaging/batch/text/edit.rs`). 6b2 (done): `python/brightkiln/text.py` and `unicode.py` (inline hints,
+mypy-clean; `py.typed` for the package), positions converted per text through a table of byte offsets (none for
+ASCII); `Style` keeps the normal CSS text and its declarations, so `style.font_size` reads `"24px"` and `size_px`,
+`weight`, `color`, `families` give numbers; the UI's glyphs keep their `cluster` as a byte offset (the UI does not
+hand Python the label's text by index); `Document.add_text`'s `size`, `color` and `line_spacing` default to None
+so `style` is not overridden. `Document.text_layout` (0.34's dict) still counts bytes. Piece 6c (guide, text_lab
+demo, 0.35.0 release) next, in a fresh chat.
 
 0.36 (consolidation) comes right after: the full documentation and library pass, platform services, and the
 tutorial's "File dialogs", ending with a review by CI tests on GitHub.

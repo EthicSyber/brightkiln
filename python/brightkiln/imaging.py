@@ -2724,13 +2724,14 @@ from ._imaging_doc import (BLEND_MODES, Document, FilterPreview, HistoryInfo, Hi
                            LayerFile, LayerMask, LiveStroke, LoadedDocument, OraFile, PsdFile, Renderer, Script,
                            load_document, open_document, read_preview, View, RenderCache, CacheStats,
                            VIEW_DEFAULTS, CACHE_DEFAULT_BUDGET, Tools, ToolEvent, TOOLS, TOOL_CURSORS,
-                           TOOL_EVENT_KINDS, RULER_UNITS, RulerMark, TransformNumbers)
+                           TOOL_EVENT_KINDS, RULER_UNITS, RulerMark, TransformNumbers, TextFontInfo,
+                           TextLayoutInfo)
 
 __all__ += ["Document", "Layer", "LayerMask", "Renderer", "BLEND_MODES", "LayerFile", "LoadedDocument",
             "OraFile", "PsdFile", "load_document", "open_document", "read_preview", "HistoryInfo", "HistoryStep", "Script",
             "LiveStroke", "FilterPreview", "View", "RenderCache", "CacheStats", "VIEW_DEFAULTS", "Tools", "ToolEvent",
             "TOOLS", "TOOL_CURSORS", "TOOL_EVENT_KINDS", "RULER_UNITS", "RulerMark", "TransformNumbers",
-            "CACHE_DEFAULT_BUDGET"]
+            "CACHE_DEFAULT_BUDGET", "TextFontInfo", "TextLayoutInfo"]
 
 # Colour management (0.34): in its own file, imported here.
 from ._imaging_color import (Curve, Profile, ProfileHeader, Transform, profile_header, SRGB_PRIMARIES,  # noqa: E402

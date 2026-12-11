@@ -107,3 +107,46 @@ def test_bad_values_fail_cleanly():
         with pytest.raises(imaging.ImagingError):
             f()
     assert doc.text(t) == "hi" and len(doc.layers) == 2
+
+
+DEJAVU = os.path.join(HERE, "..", "..", "tests", "assets", "DejaVuSans.ttf")
+
+
+def test_rich_text_layers_with_styles_spans_frames_and_fonts():
+    """0.35: styles, spans in str indices, area frames, fonts by family and the layout as a `text.Layout`."""
+    from brightkiln import text
+
+    doc = Document.new(160, 80)
+    t = doc.add_text("Ünïcode text in DejaVu that wraps", style=text.Style(font_size=14, color=(0.1, 0.2, 0.3)),
+                     spans=[(0, 7, "font-weight: bold"), text.Span(16, 22, text.Style(font_family="DejaVu"))],
+                     frame=(80, None), placement=(1, 0, 5, 0, 1, 7))
+    s = doc.text_settings(t)
+    assert s["style"] == "font-size: 14px; color: color(srgb 0.1 0.2 0.3)" and s["frame"] == {"area": {"width": 80}}
+    assert [(sp["start"], sp["end"]) for sp in s["spans"]] == [(0, 7), (16, 22)]
+    doc.add_text_font(t, "DejaVu", DEJAVU)
+    fonts = doc.text_fonts(t)
+    assert [(f.family, f.face, f.stand_in) for f in fonts] == [("DejaVu", 0, False)]
+    assert fonts[0].data == open(DEJAVU, "rb").read()
+    info = doc.text_layout_object(t)
+    assert info.placement == (1, 0, 5, 0, 1, 7) and info.offset == (0, 0)
+    lines = info.layout.lines()
+    assert len(lines) > 1 and info.shown == len(lines) and lines[-1].end == len(doc.text(t))
+    assert any(g.face == 1 for g in info.layout.glyphs()), "the span's family is the added font"
+    assert info.layout.offset_at(0, 0)[0] == 0
+    # spans given with new text count in it; without text, in the layer's
+    doc.set_text(t, spans=[(1, 3, "font-style: italic")])
+    assert [(sp["start"], sp["end"]) for sp in doc.text_settings(t)["spans"]] == [(1, 3)]
+    doc.set_text(t, text="ÄÄ new", spans=[(0, 2, "font-weight: bold")])
+    assert doc.text_settings(t)["spans"] == [{"start": 0, "end": 2, "style": "font-weight: 700"}]
+    doc.set_text(t, frame="point", style="font-size: 20px")
+    s = doc.text_settings(t)
+    assert "frame" not in s and s["style"] == "font-size: 20px"
+    with pytest.raises(ValueError, match="outside"):
+        doc.set_text(t, spans=[(0, 99, "")])
+    with pytest.raises(TypeError):
+        doc.add_text_font(t, 3, DEJAVU)
+    with pytest.raises(ValueError):
+        doc.add_text_font(t, "", DEJAVU)
+    with pytest.raises(ValueError):
+        doc.add_text_font(t, "Junk", b"\0" * 32)
+    assert len(doc.text_fonts(t)) == 1

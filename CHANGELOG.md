@@ -302,6 +302,22 @@
   its origin, lines shown and placement). The C API guide's "Laid-out text" and "Unicode text"; `tests/ffi_text.rs`,
   `tests/ffi_ui_text.rs`, `tests/c/text_smoke.c`. Fuzz: `text_ffi_calls` new (the calls driven by bytes against Rust,
   options text and CSS from the input), seeded.
+- Piece 6b2, the text engine from Python: `brightkiln.text` (`FontSet`, `Style` with CSS property keywords and typed
+  getters, `size_px`, `weight`, `color`, `families`, to and from normal CSS text, `RichText` with `Span`s, `Layout`
+  with `Line`, `Glyph`, `GlyphBitmap`, `Decoration` and `Rect` records, `Align`, `Affinity`, `TextError`) and
+  `brightkiln.unicode` (grapheme clusters and boundaries, words, line breaks, next and previous boundaries, widths,
+  script, general category, East Asian width, `VERSION`), positions as `str` indices converted to and from the C
+  API's byte offsets (ASCII text as is), lone surrogates refused. `ui.Ui` gains `set_wrap_width`, `set_text_align`
+  (`ui.TEXT_ALIGNS`), `set_text_overflow` (`ui.TEXT_OVERFLOWS`), `set_max_lines`, `is_truncated`, rich labels
+  (`add_rich_label`, `set_rich_text`, `rich_text`), `set_placeholder`, `set_window_focus`, `font_set`, and the
+  `"layout"` lines' `draw_layout_glyphs`, `draw_layout_decorations`, `draw_layout_to` and `glyph_bitmap`.
+  `imaging.Document.add_text` and `set_text` take `style`, `spans` (str indices) and `frame`, their 0.34 `size`,
+  `color` and `line_spacing` default to None (the layer's own defaults, the same pixels); `text_settings` gives span
+  positions as str indices; `add_text_font`, `text_fonts` (`imaging.TextFontInfo`) and `text_layout_object`
+  (`imaging.TextLayoutInfo`, with a `text.Layout`). Inline type hints in `text` and `unicode` (mypy-clean) and
+  `py.typed`. Tests: `test_text.py`, `test_unicode.py` (every case of the three UCD break test files, as the Rust
+  tests run them), `test_ui_text.py` and additions to `test_imaging_doc_text.py`; the reference gains `text` and
+  `unicode`.
 
 ## 0.34.0 (2026-12-04)
 
