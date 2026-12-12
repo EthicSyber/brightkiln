@@ -543,7 +543,7 @@ fn text_inputs_place_the_caret_and_scroll_to_it() {
 fn text_parts_opt(cmds: &[DrawCmd]) -> (Rect, i32, Option<Rect>) {
     let i = cmds.iter().rposition(|c| matches!(c, DrawCmd::PushClip(_))).unwrap();
     let DrawCmd::PushClip(clip) = cmds[i] else { unreachable!() };
-    // Text fields draw through the text engine since 0.35 4c2b1.
+    // Text fields draw through the text engine since 0.35.
     let x = match &cmds[i + 1] {
         DrawCmd::Text { x, .. } | DrawCmd::Layout { x, .. } => *x,
         _ => panic!("{cmds:?}"),

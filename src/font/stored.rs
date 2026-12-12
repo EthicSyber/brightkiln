@@ -1,8 +1,8 @@
-//! Stored reference outputs (0.35, piece 2): what swash 0.2.10 read from the test fonts, written while swash was a
-//! dependency (piece 2a, with `BK_BLESS_FONT_REFS=1`) and kept as small text files in `tests/assets/fonts/ref/`, so
+//! Stored reference outputs (0.35): what swash 0.2.10 read from the test fonts, written while swash was a
+//! dependency (with `BK_BLESS_FONT_REFS=1`) and kept as small text files in `tests/assets/fonts/ref/`, so
 //! that the font reader is still compared with it now that swash is gone. Nothing writes them any more: a stored file
 //! changes only when its font does, and its header must then say it is the reader's reading (as `bk_sans_ttf.txt`'s
-//! does since bk_sans grew in piece 5; `BK_BLESS_BK_SANS_REF=1` writes that one file).
+//! does since bk_sans grew; `BK_BLESS_BK_SANS_REF=1` writes that one file).
 //!
 //! A file is comment lines (`#`) and then one record per line. Records are FNV-1a 64 hashes over blocks of glyphs,
 //! characters or damaged copies, with full segment lists for a few sample glyphs (to see what changed).

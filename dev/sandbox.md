@@ -1672,3 +1672,21 @@ GitHub). None of this applies on the maintainer's Mac.
 - Checks for 6c2 (one job, 47 minutes, on top of 6c1's build): the whole pytest 9.5 minutes (`test_text_lab.py`
   builds the Rust demo in debug without default features), debug tests 28, release 5, clippy seconds each.
 
+## The 0.35.0 release (6c3)
+
+- Labels out of the sources: a regular expression over tracked `.rs`, `.c`, `.h`, `.py`, `.sh`, `.md`, `.toml` and
+  `.txt` files (not `dev/`, the CHANGELOG, `assets/`, `tests/assets/` or the fontgen seeds) for `0.35 piece 5b`,
+  `0.35 6b1`, `(0.35, piece 2)`, `(piece 0.35 4a)` and the like, then the bare `piece N` ones by hand. Three strings
+  are written into or compared with stored files' headers (`make_font_fixtures.py`'s bk_sans header,
+  `font/tests.rs`'s bk_sans reading, `text_fonts_tests.rs`'s header): they keep their labels with the files.
+- The CHANGELOG's bullets were regrouped by a script keyed on each bullet's label (a bullet without one stops it),
+  `Piece 4b fix (from fuzzing)` read as `Fixed (from fuzzing)`, and phrases like "until piece 4" replaced from a
+  list (each must be found, or the script says so). Reflowing a bullet with a long line: only those without code
+  spans ending in a space (`CFF `).
+- `fuzz/Cargo.lock` holds brightkiln's version too: bump it with the others.
+- The version bump rebuilds everything, and the old test binaries and incremental folders stay: the disk ran down to
+  1 GB during the debug tests. Before a release's check job, remove `target/debug/incremental` and the test
+  binaries older than the job (or the whole target folders); the release, clippy and 1.91 folders then fit.
+- Checks for 6c3 (one job, 66 minutes): pytest 1196 passed, debug 28 minutes, release (from scratch) 14, clippy
+  about a minute each.
+

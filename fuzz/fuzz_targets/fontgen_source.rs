@@ -1,5 +1,5 @@
 #![no_main]
-//! fontgen on any glyph text (0.35, piece 5): parsing (with `use` and `anchor` lines), building the font, and reading
+//! fontgen on any glyph text (0.35): parsing (with `use` and `anchor` lines), building the font, and reading
 //! it back. A source that parses and builds must give a font the reader takes, whose glyphs read the same as the
 //! font built from the flattened glyphs (composites placed as the reader places them), and which draws. No panics.
 use brightkiln::font::{Face, GlyphId};

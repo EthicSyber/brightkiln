@@ -239,7 +239,7 @@ fn bad_values_and_handles_fail_cleanly() {
     let _ = LayerId::from_u64(1);
 }
 
-/// Fonts added under family names, listed, and a layer's layout as a handle (0.35 6b1).
+/// Fonts added under family names, listed, and a layer's layout as a handle (0.35).
 #[test]
 fn fonts_by_family_and_layout_handles() {
     let _g = serial();

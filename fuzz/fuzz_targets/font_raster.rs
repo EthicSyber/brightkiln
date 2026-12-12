@@ -1,5 +1,5 @@
 #![no_main]
-//! The UI's `Font` on any bytes (0.35, piece 2): glyphs read by brightkiln's font reader and drawn by its coverage
+//! The UI's `Font` on any bytes (0.35): glyphs read by brightkiln's font reader and drawn by its coverage
 //! rasterizer, measured and drawn at several sizes and every quarter-pixel position, in the software renderer. The
 //! first byte picks the size; the rest is the font file. No panics are allowed anywhere (the code is all
 //! brightkiln's own).

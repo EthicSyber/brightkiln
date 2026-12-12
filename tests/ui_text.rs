@@ -48,7 +48,7 @@ fn click(ui: &mut Ui, x: i32, y: i32) {
     ui.pointer_button(1, false, x, y);
 }
 
-/// The text drawn: each plain text command, and each line drawn of laid-out text (text fields since 0.35 4c2b1).
+/// The text drawn: each plain text command, and each line drawn of laid-out text (text fields since 0.35).
 fn texts(cmds: &[DrawCmd]) -> Vec<String> {
     cmds.iter()
         .flat_map(|c| match c {
@@ -532,7 +532,7 @@ fn ime_composition_shows_but_is_not_text() {
         DrawCmd::Text { x, .. } | DrawCmd::Layout { x, .. } => Some(*x),
         _ => None,
     });
-    // Within a pixel of `Font`'s rounded-up widths: layouts place carets at exact advances (0.35 4c2b1).
+    // Within a pixel of `Font`'s rounded-up widths: layouts place carets at exact advances (0.35).
     let want = base.unwrap() + width("a") + width("に");
     assert!((caret.x - want).abs() <= 1, "the caret at the cursor's end: {} vs {want}", caret.x);
     ui.ime_cancel();

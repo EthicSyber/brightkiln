@@ -415,7 +415,7 @@ macro_rules! surf {
 /// The library's version as `0x00MMmmpp` (major, minor, patch).
 #[no_mangle]
 pub extern "C" fn bk_version() -> u32 {
-    0x0000_2200
+    0x0000_2300
 }
 
 // ------------------------------------------------------------------ surfaces

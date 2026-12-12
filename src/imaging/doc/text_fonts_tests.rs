@@ -1,8 +1,8 @@
 //! Text layers' fonts on 8 fonts and many damaged copies of them: what loads, what each loaded copy reads (line
 //! metrics, characters' glyphs and advances, outlines), kept as stored outputs (`tests/assets/fonts/ref/
 //! text_fonts.txt`, written with `BK_BLESS_FONT_TEXT=1` in a release build), and that a document's font the
-//! reader cannot read opens with bk_sans standing in. Until 0.35 piece 4c these copies were compared with swash's
-//! reading (piece 2a's `text_parity.txt`); the originals read the same as then.
+//! reader cannot read opens with bk_sans standing in. Until text layers left swash (0.35) these copies were compared
+//! with its reading (`text_parity.txt`); the originals read the same as then.
 
 use super::*;
 use crate::font::stored::Fnv;

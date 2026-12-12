@@ -1,4 +1,4 @@
-//! The C API for the text engine (0.35 6b1): font sets (`BkFontSet`), rich text (`BkRichText`) and layouts
+//! The C API for the text engine (0.35): font sets (`BkFontSet`), rich text (`BkRichText`) and layouts
 //! (`BkLayout`), styles as CSS declaration text, positions as byte offsets into UTF-8 text.
 //!
 //! Handles live in tables of their own kind, as the UI's do: a freed handle, one never made or one of another kind

@@ -1,4 +1,4 @@
-//! Labels on the text engine (0.35 4c2a): wrapping at a fixed width or at the width the layout gives (height for
+//! Labels on the text engine (0.35): wrapping at a fixed width or at the width the layout gives (height for
 //! width), alignment, an ellipsis or a line limit, and rich labels. Labels that need none of it keep
 //! [`DrawCmd::Text`](super::DrawCmd::Text), drawn by [`Font`](crate::text::Font) as before.
 

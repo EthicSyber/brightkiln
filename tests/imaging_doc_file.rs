@@ -279,7 +279,7 @@ fn newer_and_unknown_parts() {
     let e = load(&join(&extra)).unwrap_err();
     assert!(e.message.contains("newer brightkiln (chunk XTRA)"), "{e}");
     // a newer header or manifest version (2 is a document holding text layers, 2d3; 3 one in linear light, 4a3;
-    // 4 one with guides, 5a1; 5 one holding rich text layers, 0.35 6a)
+    // 4 one with guides, 5a1; 5 one holding rich text layers, 0.35)
     let mut v6 = cs.clone();
     v6[0].2[0] = 6;
     assert!(load(&join(&v6)).unwrap_err().message.contains("newer brightkiln (version 6)"));

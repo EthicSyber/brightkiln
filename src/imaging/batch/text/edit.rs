@@ -688,7 +688,7 @@ pub(crate) fn layout_to_text(l: &TextLayout) -> Result<String, DataError> {
     super::doc::write_obj(&v, layout_fields)
 }
 
-/// A text engine layout's options (the C API's options text, 0.35 6b1): `width` (pixels lines wrap at, 0 to 1e9;
+/// A text engine layout's options (the C API's options text, 0.35): `width` (pixels lines wrap at, 0 to 1e9;
 /// left out for no wrapping), `align` (CSS's `text-align` keywords: `start` or `left`, `end` or `right`, `center`,
 /// `justify`) and `tab_size` (spaces, 0 to 1000), each optional, starting from `v` (keys left out keep its values).
 fn layout_options_fields(o: &mut Obj<'_, '_, '_>, v: &mut LayoutOptions) {

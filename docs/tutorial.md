@@ -123,8 +123,31 @@ font.draw(card, "two\nlines", (width - 60, 20), 16)         # "\n" starts a new 
 bk.image.save(card, "text.png")
 ```
 
-Text uses straight rendering: no kerning or complex shaping yet. Characters the font does not have show the
-font's placeholder glyph.
+`Font` draws one font, in one size and colour, with no kerning: the quick way to put a score or a label on screen.
+Characters the font does not have show the font's placeholder glyph.
+
+For more, `brightkiln.text` is the text engine: rich text styled with CSS (several fonts, weights, colours and
+decorations in one paragraph), fallback to other fonts for missing characters, kerning, wrapping at a width,
+alignment, and finding the character under the mouse:
+
+```python
+import brightkiln as bk
+from brightkiln import text
+
+fonts = text.FontSet()
+story = text.RichText("Score: 42. The kiln is hot, keep going!", "font-size: 18px; color: #f0aa3c")
+story.push_span(7, 9, text.Style(font_weight="bold", text_decoration="underline"))
+layout = fonts.layout(story, width=150, align="center")     # wrapped at 150 pixels, lines centred
+card = bk.Surface((170, 80))
+card.fill((16, 18, 28))
+layout.draw(card, 10, 10)
+index, _ = layout.offset_at(40, 5)                           # the character boundary nearest a point
+print(len(layout.lines()), story.text[index:index + 5])
+bk.image.save(card, "story.png")
+```
+
+The [text guide](text.md) has the rest: font sets and matching, styles, hit testing and carets, Unicode's rules, and
+the UI's and the image editor's text.
 
 ## 5. Opening a window
 

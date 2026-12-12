@@ -2,7 +2,7 @@
 
 Run with `python3 -I scripts/make_font_fixtures.py` from the repository root. The fonts are committed; run this
 again only to change them. `python3 -I scripts/make_font_fixtures.py bk_sans` writes only fontTools' reading of the
-built-in font (`bk_sans.fonttools.txt`, 0.35 piece 5), which `fontgen`'s tests compare with what fontgen meant to build.
+built-in font (`bk_sans.fonttools.txt`, 0.35), which `fontgen`'s tests compare with what fontgen meant to build.
 """
 
 import os
@@ -191,7 +191,7 @@ def metrics_font():
     return fb
 
 
-# CFF fixtures (0.35, 1b). Charstrings are encoded here, byte by byte, so that every operator the reader runs can be
+# CFF fixtures (0.35). Charstrings are encoded here, byte by byte, so that every operator the reader runs can be
 # written (fontTools' compiler checks operands, and knows no `seac`).
 
 T2_OPS = {
@@ -496,7 +496,7 @@ def cid_font():
     return fb
 
 
-# Kerning fixtures (0.35, 1c), and the kerning fontTools reads in them (the reference for the reader's tests).
+# Kerning fixtures (0.35), and the kerning fontTools reads in them (the reference for the reader's tests).
 
 
 def kern_fonts():
@@ -739,7 +739,7 @@ def kerning_fixtures():
 
 
 def script_kerning_fixtures():
-    """Kerning by script (piece 4a): `gpos_scripts.ttf`, and DejaVu Sans's Latin, Greek and Cyrillic letters
+    """Kerning by script (0.35): `gpos_scripts.ttf`, and DejaVu Sans's Latin, Greek and Cyrillic letters
     kerned as text of each script (`dejavu_<tag>.kerning.txt`)."""
     from fontTools.ttLib import TTFont
 

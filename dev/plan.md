@@ -6,6 +6,10 @@ it did.
 0.34.0 (image editor) is released and tagged v0.34.0; its pieces are in the CHANGELOG's 0.34.0 section, grouped by
 area, and its open points are below.
 
+0.35.0 (Type I) is released with 6c3: version 0.35.0, the CHANGELOG's 0.35.0 section grouped by area, the README,
+ROADMAP and tutorial brought up to date; tagged v0.35.0 once `scripts/test_all.sh` passes. Its open points are under
+"Left open from 0.35"; 0.36 (consolidation) starts from the tag.
+
 ## Pieces
 
 Agreed from 56d770e (the roadmap commit after v0.34.0). 0.35 is brightkiln's own text engine (ROADMAP), in six
@@ -236,7 +240,11 @@ decorations pictures, the coverage table between markers in the guide, `BK_BLESS
 `PositionedGlyph::pen_at` and `FontSet::glyph_bitmap` (the crate-private one is now `glyph_bitmap_at`), which the
 guide's own-renderer example needed. 6c2 (done): `examples/text_lab.rs`, `.c`, `python/text_lab.py`, `tests/text_lab.rs`,
 `python/tests/test_text_lab.py`; positions printed as UTF-8 byte offsets, lengths as thousandths rounded half up
-(`floor(v * 1000 + 0.5)` in doubles), so the three print the same digits.
+(`floor(v * 1000 + 0.5)` in doubles), so the three print the same digits. 6c3 (done): version 0.35.0 (`bk_version()` 0x002300,
+`fuzz/Cargo.lock` too), the CHANGELOG regrouped by area (`### The font reader and rasterizer` to `### The guide, the
+demo, the release and the roadmap`) with the labels inside bullets rewritten, the labels taken out of comments and API
+docs (stored test data and the strings that match them keep theirs), README (a Text bullet and section, the guide,
+three test rows, the limits), ROADMAP (0.35.0 done), and a tutorial paragraph on `brightkiln.text`.
 
 0.36 (consolidation) comes right after: the full documentation and library pass, platform services, and the
 tutorial's "File dialogs", ending with a review by CI tests on GitHub.

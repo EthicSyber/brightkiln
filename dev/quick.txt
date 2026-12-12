@@ -1,5 +1,8 @@
-# piece 0.35 6c2: the text_lab demo in Rust, C and Python
-test text_lab
+# piece 0.35 6c3: the 0.35.0 release (version, CHANGELOG, README, ROADMAP, tutorial, labels out of comments)
+test ffi
+test fontgen
 test text_guide
-pytest test_text_lab.py
+lib font::
+lib imaging::doc::text_fonts
+pytest test_core.py
 pytest test_docs.py

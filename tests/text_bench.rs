@@ -1,6 +1,6 @@
 //! Speed of `brightkiln::text` layout on a long mixed paragraph (Latin with accents, Greek, Cyrillic, CJK, emoji
 //! with skin tones and ZWJ sequences, about 256 KB, no line breaks) with bk_sans and DejaVu Sans (bk_sans draws the
-//! Latin, Greek and Cyrillic since 0.35 5b; CJK and emoji show `.notdef`):
+//! Latin, Greek and Cyrillic since 0.35; CJK and emoji show `.notdef`):
 //! `cargo test --release --no-default-features --test text_bench -- --ignored --nocapture`.
 //! Each row gives the best of 5 runs (ms and MB/s) and an FNV-1a of what it computed (line ranges and glyph
 //! positions' bits), which must stay the same while the layout's rules do.
@@ -92,7 +92,7 @@ fn text_bench() {
     });
 }
 
-/// Text fields on layouts (0.35 4c2b1): typing into a 1 MB single line (each keystroke reshapes the line), and a
+/// Text fields on layouts (0.35): typing into a 1 MB single line (each keystroke reshapes the line), and a
 /// wrapped text area of 10 MB (lines of about 100 bytes) taking a new width (every line laid out again, most not
 /// cached). Rows hash the caret, the row count and what is drawn. 4c2b2: a caret blink (a step showing or hiding
 /// the caret, then the frame drawn) in both, and typing into the 10 MB area; the 10 MB area estimates the rows of

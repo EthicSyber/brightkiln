@@ -159,7 +159,7 @@ answer file \"turned.webp\"
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The text tool (0.35 6a): a click asks for point text, a drag for area text, each answered in the Text dialog.
+/// The text tool (0.35): a click asks for point text, a drag for area text, each answered in the Text dialog.
 #[test]
 fn the_text_tool_asks_with_the_text_dialog() {
     use brightkiln::imaging::doc::TextFrame;

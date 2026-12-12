@@ -2097,7 +2097,7 @@ mod tests {
     use super::*;
 
     /// A wrapping label's lines come to C one command each, with their text, and the commands after them keep
-    /// their texts by index (0.35 4c2a; C sets wrapping with piece 6, so this builds the list in Rust).
+    /// their texts by index (0.35; written before C could set wrapping, so this builds the list in Rust).
     #[test]
     fn laid_out_text_comes_line_by_line() {
         let mut ui = Ui::new(200, 120);

@@ -1,4 +1,4 @@
-//! Tests of lines, alignment, line boxes, decorations and hit testing (piece 0.35 4b1). Widths are bk_sans's
+//! Tests of lines, alignment, line boxes, decorations and hit testing (0.35). Widths are bk_sans's
 //! advances (1000 units an em) at 10 px unless said: 'a' 5.75, 'b' 5.8, 'c' 5.4, 'd' 5.75, 'i' 2.34, 'm' 7.46,
 //! 'x' 5.6, '0' 6.0, ' ' 2.6; ascent 9, descent 2.5, no line gap; underline −100 / 50, strikeout 285 / 50.
 

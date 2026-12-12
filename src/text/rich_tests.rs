@@ -1,4 +1,4 @@
-//! Tests of the style model, font sets, synthesized faces and shaping (piece 0.35 4a).
+//! Tests of the style model, font sets, synthesized faces and shaping (0.35).
 
 use super::*;
 use crate::font::{GlyphId, Outline, Segment};

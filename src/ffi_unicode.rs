@@ -1,4 +1,4 @@
-//! The C API for Unicode text (0.35 6b1, UCD 17.0): grapheme clusters, words and line breaks as byte offsets
+//! The C API for Unicode text (0.35, UCD 17.0): grapheme clusters, words and line breaks as byte offsets
 //! into UTF-8 text, cell widths, and a code point's script, general category and East Asian width. Text that is
 //! not UTF-8 and offsets inside a UTF-8 sequence or past the end give `BK_ERR_INVALID`.
 #![allow(clippy::missing_safety_doc)]

@@ -1,4 +1,4 @@
-//! The C API for the UI's text (0.35 6b1): the glyphs and decorations of `BK_UI_DRAW_LAYOUT` lines for renderers
+//! The C API for the UI's text (0.35): the glyphs and decorations of `BK_UI_DRAW_LAYOUT` lines for renderers
 //! of one's own, the UI's font set, labels that wrap, align, cut with an ellipsis or keep to a number of lines, rich
 //! labels, text-field alignment, placeholders and the window's focus. Positions in the UI's text calls stay
 //! character offsets (layouts and rich text count bytes).

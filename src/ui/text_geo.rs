@@ -1,4 +1,4 @@
-//! Text inputs and text areas on the text engine (0.35 4c2b1): one [`Layout`] per hard line (an edit reshapes only
+//! Text inputs and text areas on the text engine (0.35): one [`Layout`] per hard line (an edit reshapes only
 //! its own), rows that are the layouts' lines, carets with an affinity, selections, clicks and vertical moves
 //! through the layout's hit testing, the IME composition laid out inline, and only the visible lines drawn.
 //!

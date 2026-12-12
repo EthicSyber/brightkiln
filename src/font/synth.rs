@@ -1,5 +1,5 @@
 //! Synthesized styles: an outline emboldened (its contours moved outwards) or sheared into an oblique, for text
-//! that asks for bold or italic where the font set has no such face (piece 0.35 4a).
+//! that asks for bold or italic where the font set has no such face (0.35).
 
 use super::{Outline, Segment};
 

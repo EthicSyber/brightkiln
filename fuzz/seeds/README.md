@@ -17,16 +17,16 @@ cargo fuzz run editor_app fuzz/corpus/editor_app fuzz/seeds/editor_app -- -detec
   kerning pairs, accents, Cyrillic and Greek, CJK, emoji sequences and flags, Devanagari, Hebrew and Arabic,
   controls and invisible characters.
 
-- `fontgen_source` (0.35 5a): glyph text: bk_sans's whole source, excerpts leaning on accents and marks below,
+- `fontgen_source` (0.35): glyph text: bk_sans's whole source, excerpts leaning on accents and marks below,
   flips and mixed glyphs, nested uses, and a short source with bad uses (a cycle, a mark without its anchor).
-- `font_face`, `font_raster` (0.35 5a): bk_sans.ttf with its composites (`font_raster`'s with a first byte picking
+- `font_face`, `font_raster` (0.35): bk_sans.ttf with its composites (`font_raster`'s with a first byte picking
   13, 20.25 and 48 px).
 
-- `text_layer` (0.35 6a): a 28-byte head (font kind, size, line spacing, alignment, colour, placement, frame,
+- `text_layer` (0.35): a 28-byte head (font kind, size, line spacing, alignment, colour, placement, frame,
   span ranges), 64 bytes of text (a `fontgen` source when the head picks a built font) and CSS declarations
   separated by `|` (family `Fuzzed` names the second font).
-- `text_style` (0.35 6a): a first byte, then CSS declarations (every property, escapes, colours, and bad values).
-- `decode_bkimage`, `session_script` (0.35 6a): 0.34's text-layer files (versions 2, 3 and 4) and session script
+- `text_style` (0.35): a first byte, then CSS declarations (every property, escapes, colours, and bad values).
+- `decode_bkimage`, `session_script` (0.35): 0.34's text-layer files (versions 2, 3 and 4) and session script
   from `tests/assets/text_layers_034/`, and version 5 files of rich text layers (a first byte of 0 before a
   script).
 

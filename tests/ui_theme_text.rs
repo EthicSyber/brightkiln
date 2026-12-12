@@ -20,7 +20,7 @@ fn default_round_trips_and_text_is_stable() {
     assert_eq!(Theme::from_text(&text).unwrap().to_text(), text);
     // 26 styles (the menus' three from 0.34, the dialogs' two from 3b2a, the colour picker's from 3b2b, the
     // thumbnail grid's from 3b3) x (12 colours + padding + text_px + border_width) + 16 theme-wide (`dim` from 3b2a,
-    // `placeholder` and `thumbnail_gap` from 3b3, `caret_blink` and `caret_width` from 0.35 4c2b2) + header
+    // `placeholder` and `thumbnail_gap` from 3b3, `caret_blink` and `caret_width` from 0.35) + header
     assert_eq!(text.lines().count(), 26 * 15 + 18 + 1);
     assert!(text.starts_with("brightkiln theme 1\npanel.normal.background = 0 0 0 0\n"));
     assert!(text.contains("\nbutton.padding = 12 6\n"));

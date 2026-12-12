@@ -1,4 +1,4 @@
-//! The text engine's C API against the Rust one (0.35 6b1): font sets, rich text, layouts and Unicode text
+//! The text engine's C API against the Rust one (0.35): font sets, rich text, layouts and Unicode text
 //! through `bk_font_set_*`, `bk_rich_text_*`, `bk_layout_*` and `bk_unicode_*` give what Rust gives; glyphs drawn
 //! from their bitmaps give the pixels `bk_layout_draw` gives; every call checks its handles, pointers, offsets and
 //! values; and layouts outlive what they were made from.

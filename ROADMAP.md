@@ -65,17 +65,19 @@ docs and a demo.
   linear light) and the image browser (folders, thumbnails, open and save dialogs); 5 the app (a dock of panels,
   documents in tabs, rulers and guides, every menu), its demo in the three languages, scripted with no window, a
   guide chapter and a tutorial chapter.
+- **0.35.0, Type I** (done): brightkiln's own text engine. 1 a TrueType/OpenType reader (`glyf` and CFF outlines,
+  collections, kerning from GPOS and `kern`); 2 glyphs on brightkiln's own coverage rasterizer at quarter-pixel
+  positions, the outside font library removed; 3 Unicode 17.0's tables: grapheme clusters, words, line breaks, cell
+  widths, scripts; 4 rich text styled one property to one CSS property, font sets matched as CSS matches them with
+  synthesized bold and oblique, layouts (wrapping, alignment, CSS line boxes, decorations, hit testing) drawn alike
+  by the software and GPU renderers, and the UI's labels and text fields on it; 5 bk_sans grown to Latin, Greek,
+  Cyrillic and symbols with composite glyphs from fontgen; 6 rich text layers in the image editor, the whole engine
+  from C and Python, a guide and the text_lab demo in the three languages.
 
 ## Next, in order
 
 Each version is about five pieces, agreed at its start; the order can change as needs show up.
 
-- **0.35.0, Type I**: brightkiln's own text engine: an in-house TrueType/OpenType reader and rasterizer replacing the
-  outside one, kerning, line breaking and wrapping, rich text (runs of fonts, sizes, colours and styles), and the same
-  pixels on the software and GPU renderers; bk_sans gains accented Latin, Greek, Cyrillic and symbols. Its rich-text
-  style model (font, size, weight, style, colour, decoration) maps one to one onto CSS properties, so Web Kiln II's
-  computed values and Web Kiln III's rendering plug straight in, and UI rich text can later take a small HTML subset
-  as markup. Grapheme clusters (UAX #29) and East Asian cell widths (UAX #11) come with it, for 0.40's terminal.
 - **0.36.0, consolidation**: a pass over the whole library after the editor and the text engine: every guide, the
   tutorial and the references brought up to date, and older APIs brought into line with the conventions set since
   (naming, options as text, controls, errors, paths that are not UTF-8 from C and Python), with the demos

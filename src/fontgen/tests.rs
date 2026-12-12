@@ -237,7 +237,7 @@ fn build_ttf_checks_its_input() {
     assert!(Font::from_bytes(&build_ttf(&info, &[]).unwrap()).is_ok());
 }
 
-// ---- Composites (0.35 piece 5).
+// ---- Composites (0.35).
 
 fn bk_sans() -> FontSource {
     FontSource::parse(include_str!("../../assets/fonts/bk_sans.glyphs")).unwrap()
@@ -348,7 +348,7 @@ fn build_ttf_checks_components() {
     let tiny = Component { sx: 0.00001, ..bad };
     assert!(err(&[dot.clone(), using('b', vec![tiny])]).contains("scale"));
     assert!(err(&[dot.clone(), using('b', vec![Component::at(0, 16380, 0)])]).contains("coordinate range"));
-    // Points must stay within ±16383 so each step between them fits 16 bits (the fuzzer's find, 0.35 5a: a flattened
+    // Points must stay within ±16383 so each step between them fits 16 bits (the fuzzer's find, 0.35: a flattened
     // glyph from 25350 to -13060 wrapped its step and drew wrong); the widest glyph allowed still reads back.
     let far = Glyph {
         ch: Some('z'),

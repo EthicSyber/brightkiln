@@ -1,25 +1,34 @@
 # Changelog
-## 0.35.0 (in progress)
+## 0.35.0 (2026-12-11)
 
-- Roadmap update, from v0.34.0: the terminal comes after numerics, as 0.40 (Terminal I: a low-level terminal layer
-  like curses and blessed and more, and the UI toolkit in a cell mode drawing to a terminal with the same code and app
-  scripts) and 0.41 (Terminal II: an embedded terminal emulator with a pseudo-terminal as a widget, bringing bk_mono's
-  regular weight); every later version moves up by two (Type II 0.43, compression, encryption and signatures 0.51,
-  Type III 0.58, Web Kiln III and IV 0.60 and 0.61). Type I (0.35) gains grapheme clusters and cell widths for the
-  terminal. A mobile dev kit (I to III: iOS/iPadOS, Android, touch UI and editor) goes last under "Then" and stays
-  last. dev/plan.md: the reorder, 0.35's new point, and two stale version numbers fixed (zip methods and encryption
-  for 0.51, video thumbnails for 0.55).
-- Piece 1a, the font reader: `brightkiln::font`, brightkiln's own reader of TrueType and OpenType files (`Face`,
+Type I. brightkiln gains its own text engine, in place of the outside font library it used: a TrueType and
+OpenType reader (`glyf` and CFF outlines, collections, kerning from GPOS and `kern`) and a rasterizer drawing glyphs
+at quarter-pixel positions; Unicode 17.0's grapheme clusters, words, line breaks and terminal cell widths from
+brightkiln's own tables, checked on every case of Unicode's test files; rich text styled one field per CSS property
+(styles written as CSS declarations wherever they are text), font sets matched as CSS matches them with fallback per
+grapheme cluster and synthesized bold and oblique, and layouts that wrap, align, kern, place decorations and answer
+hit tests by grapheme cluster, drawn alike by the software and GPU renderers or by a renderer of one's own. The UI's
+labels (wrapping, alignment, ellipses, rich text) and text fields (editing by grapheme cluster and word, wrapped
+rows, a blinking caret, placeholders) are laid out by it, as are the image editor's text layers (rich text, point
+and area text, fonts of one's own). bk_sans grows from ASCII to Latin, Greek, Cyrillic and symbols, with composite
+glyphs from fontgen. All of it from Rust (`brightkiln::font`, `brightkiln::text`, `brightkiln::unicode`), C
+(`bk_font_set_*`, `bk_rich_text_*`, `bk_layout_*`, `bk_unicode_*`) and Python (`brightkiln.text`,
+`brightkiln.unicode`) with the same results, with a guide for the three languages (`docs/text.md`) and the text_lab
+demo in each.
+
+### The font reader and rasterizer
+
+- The font reader: `brightkiln::font`, brightkiln's own reader of TrueType and OpenType files (`Face`,
   `face_count`): `.ttf`, `.otf` and collections; `head`, `hhea`, `maxp`, `hmtx`, `name`, `OS/2` and `post`
   (`LineMetrics`, `FaceInfo`, `FaceNames`); characters through `cmap` formats 0, 4, 6, 12 and 13, and variation
   sequences through format 14 (`Face::glyph`, `variant_glyph`, `for_each_mapping`); `glyf` outlines with composite
   glyphs (`Face::outline`, `Outline`, `Segment`), built and placed as FreeType builds and places them unhinted, so
   they match swash's outlines exactly (checked on every glyph of DejaVu Sans, bk_sans and the fixtures, and every
   character's glyph); limits on points, contours and nested components, errors (`FontError`) and never a panic
-  on damaged files. Rust only for now; nothing uses it yet (text layers move to it in 1b, `Font` in piece 2).
+  on damaged files. Text layers and the UI's `Font` move onto it below.
   Fixtures from `scripts/make_font_fixtures.py` (fontTools, test-only) in `tests/assets/fonts/`; a `font_face`
-  fuzz target. dev/plan.md: 0.35's agreed pieces.
-- Piece 1b, CFF outlines and text layers on the font reader: `Face::outline` reads `CFF ` outlines: Type 2
+  fuzz target.
+- CFF outlines and text layers on the font reader: `Face::outline` reads `CFF ` outlines: Type 2
   charstrings, local and global subroutines, CID-keyed fonts (FDArray, FDSelect formats 0, 3 and 4), `seac`
   (explicit and through `endchar`), the flex operators and Type 1 flex, hints skipped, with limits on operands (513),
   nesting (10) and work, built as FreeType builds them unhinted (whole font units, font matrices) so that they match
@@ -27,26 +36,26 @@
   found as FreeType-compatible readers find them (a binary search of a sorted directory), and damaged TrueType
   glyphs read as they read them (a component cut short ends the glyph, contour ends past its end give no points,
   components are checked first). Text layers read their fonts with brightkiln's reader instead of swash (outlines,
-  plus a crate-private `font::compat` reading line metrics, characters and advances as swash did until piece 4):
+  plus a crate-private `font::compat` reading line metrics, characters and advances as swash did until the layout came):
   every drawing stays byte for byte the same, every file swash loaded still loads, and a test compares both readers
   on thousands of damaged fonts. Fixtures from `scripts/make_font_fixtures.py`: `dejavu_cff.otf` (DejaVu Sans,
   2600 glyphs, converted with subroutines and `seac`) and `cid.otf` (every operator); a `font_cff` fuzz target.
-- Piece 1c, kerning: `Face::kerning` gives a glyph pair's `Kerning` (the first glyph's advance, the second's offset
+- Kerning: `Face::kerning` gives a glyph pair's `Kerning` (the first glyph's advance, the second's offset
   and advance, in font units) from GPOS pair adjustment (lookup type 2, formats 1 and 2, through extension lookups)
   of the `kern` feature of `latn` (else DFLT, else the first script), or else from the `kern` table (format 0,
   Microsoft and Apple headers, the override bit). Checked against fontTools' reading on every pair of glyphs of three
   fixtures (`kern0.ttf`, `kern_apple.ttf`, `gpos_pair.ttf`, with the expected values in `.kerning.txt` files beside
-  them) and of DejaVu Sans's printable ASCII and Latin-1 letters (988 kerned pairs). Not applied to layout yet
-  (piece 4). The `font_face` fuzz target also kerns glyph pairs.
-- Piece 2a, swash's readings stored: the tests comparing the font reader with swash now compare it with stored
-  reference outputs written from swash (`tests/assets/fonts/ref/`, 20 KB of text, `BK_BLESS_FONT_REFS=1` writes them
-  while swash is a dependency): per font, the line metrics, an FNV-1a 64 of each 256 glyphs' advances and outlines, of
-  each Unicode plane's characters' glyphs and eight sample outlines (`font::tests`, 8 fonts); the damaged CFF copies
-  as one hash per 100 rounds (`damaged_cff_matches_swash`); text layers' fonts and their damaged copies as which
-  copies swash loaded and a hash per 25 (`text_swash_parity.rs`). Each test still checks swash too until piece 2b
-  removes it. The text layers' slow reference (`tests/imaging_doc_text.rs`) reads its fonts with `font::Face`, its
-  test font's reading kept as a hash checked against swash. Nothing drawn changes.
-- Piece 2b, UI text on brightkiln's rasterizer, swash removed: `Font` reads its file with `font::Face` (first face,
+  them) and of DejaVu Sans's printable ASCII and Latin-1 letters (988 kerned pairs). Applied in layout
+  (below). The `font_face` fuzz target also kerns glyph pairs.
+- Swash's readings stored: the tests comparing the font reader with swash now compare it with stored reference outputs
+  written from swash (`tests/assets/fonts/ref/`, 20 KB of text, `BK_BLESS_FONT_REFS=1` writes them while swash is a
+  dependency): per font, the line metrics, an FNV-1a 64 of each 256 glyphs' advances and outlines, of each Unicode
+  plane's characters' glyphs and eight sample outlines (`font::tests`, 8 fonts); the damaged CFF copies as one hash
+  per 100 rounds (`damaged_cff_matches_swash`); text layers' fonts and their damaged copies as which copies swash
+  loaded and a hash per 25 (`text_swash_parity.rs`). Each test checked swash too until it was removed. The text
+  layers' slow reference (`tests/imaging_doc_text.rs`) reads its fonts with `font::Face`, its test font's reading kept
+  as a hash checked against swash. Nothing drawn changes.
+- UI text on brightkiln's rasterizer, swash removed: `Font` reads its file with `font::Face` (first face,
   Unicode `cmap` subtables first) and draws glyphs with `imaging::path`'s coverage rasterizer (antialiased, nonzero,
   the outline scaled and filled, `round(coverage · 255)`). Glyphs sit at quarter-pixel horizontal positions: the pen
   is rounded to the nearest quarter pixel and each glyph is drawn at its quarter, each line's baseline on a whole
@@ -54,21 +63,24 @@
   cache and the GPU atlas are keyed by glyph id, size and quarter (characters sharing a glyph share its bitmap);
   `Font`'s cache starts over past 16 MB instead of 4096 glyphs. `measure` adds advances without rasterizing. No
   `catch_unwind` around fonts any more: the reader and rasterizer are brightkiln's own and fuzzed. swash leaves
-  `[dependencies]` and `[dev-dependencies]`; the swash comparisons check the stored outputs of 2a only; text layers
+  `[dependencies]` and `[dev-dependencies]`; the swash comparisons check the stored outputs only; text layers
   draw byte for byte as before. The `load_font` fuzz target becomes `font_raster` (sizes from 1 to 512 px and every
   quarter on damaged fonts).
-- Piece 3a, Unicode tables and grapheme clusters: `brightkiln::unicode`, from brightkiln's own tables of the Unicode
-  Character Database 17.0.0 (`src/unicode/tables.rs`, 33.5 KB of data in a three-stage lookup, written by
+
+### Unicode text
+
+- Unicode tables and grapheme clusters: `brightkiln::unicode`, from brightkiln's own tables of the Unicode Character
+  Database 17.0.0 (`src/unicode/tables.rs`, 33.5 KB of data in a three-stage lookup, written by
   `scripts/gen_unicode.py` from Unicode's files with Python's standard library, `--check` comparing): extended
   grapheme clusters by UAX #29 (`graphemes`, `grapheme_indices`, `next_grapheme_boundary`, `prev_grapheme_boundary`,
   `is_grapheme_boundary`; Indic conjuncts, emoji ZWJ sequences and flags), checked on every case of Unicode's
   `GraphemeBreakTest.txt` (766, none skipped); terminal cell widths per code point (`char_width`, as `wcwidth`) and
   per cluster (`cluster_width`, `str_width`: 0, 1 or 2, emoji presentation by U+FE0E and U+FE0F, flags 2,
-  `AmbiguousWidth` narrow or wide); `general_category` and `east_asian_width`. Nothing allocates; nothing uses it yet
-  (piece 4 does), Rust only (C and Python with piece 6). Unicode's license beside the tables and the test files
-  (gzipped, in `tests/assets/unicode/`), and Cargo.toml's license is now `(MIT OR Apache-2.0) AND Unicode-3.0`. A
-  `unicode_text` fuzz target and a `unicode_bench` test (clusters, widths, moving back by clusters).
-- Piece 3b, line breaking: `unicode::line_breaks` gives a text's line break opportunities by UAX #14 17.0
+  `AmbiguousWidth` narrow or wide); `general_category` and `east_asian_width`. Nothing allocates. Unicode's license
+  beside the tables and the test files (gzipped, in `tests/assets/unicode/`), and Cargo.toml's license is now `(MIT OR
+  Apache-2.0) AND Unicode-3.0`. A `unicode_text` fuzz target and a `unicode_bench` test (clusters, widths, moving back
+  by clusters).
+- Line breaking: `unicode::line_breaks` gives a text's line break opportunities by UAX #14 17.0
   (`LineBreak`: the offset and `BreakKind::Mandatory` or `Allowed`; the end of the text is mandatory), every rule
   from LB4 to LB31 with 17.0's additions (the unambiguous hyphen HH in LB20a and LB21a, LB20a for Hebrew letters,
   besides 15.1 and 16.0's quotation marks, LB15c and LB15d, East Asian quotes, numbers by LB25's expression and
@@ -77,34 +89,29 @@
   most boundaries; random texts break the same through the table and through the rules alone. No breaks inside
   Thai, Lao, Khmer and Myanmar runs (they need a dictionary). The tables gain the line break classes (36.3 KB).
   The `unicode_text` fuzz target and the `unicode_bench` test cover breaks too.
-- CI fixes: clippy 1.100's `needless_range_loop` (which now looks through struct fields) in the MP3 side info and
-  scale factors, Vorbis's FFT and output interleaving, and a particle test; XInput's `ERROR_DEVICE_NOT_CONNECTED`
-  compiled only where the fake XInput uses it (Windows test builds had it unused); the thumbnail cache names a
-  picture by its path with `/` on Windows too, so its file names are the same everywhere (the editor_lab demo's
-  Windows run had other names); the Python GPU cursor test skips on builds without GPU support;
-  `pin-project-lite` 0.2.17 (yanked) updated to 0.2.19; the sanitizer and coverage jobs free disk space and build
-  with less debug info (their linkers died with SIGBUS on a full disk).
-- Piece 4a, styles, font sets and shaping: `brightkiln::text` (now public) gains the rich-text style model,
-  one field per CSS property (`Style`: `font-family` with generic families, `font-size`, `font-weight` with
-  `bolder` / `lighter`, `font-style`, `font-stretch`, `color`, `line-height`, `letter-spacing`, and
-  `text-decoration`'s line, colour, style and thickness), computed as CSS computes them (`Computed`: unset values
-  inherit, decorations do not but are drawn across nested spans), and `RichText` (a root style and nested spans,
-  `style_runs`); `FontSet` (bk_sans built in; faces added from bytes or `font::Face`s, by their own family names or
-  others; generic families, a default family and fallback families), matching a face per family by CSS Fonts 4's
-  rules (stretch, then style, then weight) and a face per grapheme cluster (the first that has all of it, else its
-  first character; else the first family's `.notdef`), with synthesized oblique (a 14° shear, or the oblique angle
-  asked) and bold (FreeType's emboldening, an em over 24) where the family lacks them (`Synthesis`,
-  `Outline::embolden`, `Outline::oblique`); `FontSet::shape` cuts rich text into runs of one face, size,
-  synthesis, letter spacing and script (colour changes do not cut them) and kerns within each with the run's
-  script (`Face::kerning_for` and `Face::kerner`: the script's OpenType tags, `dev2` before `deva`, then DFLT, then
-  the `kern` table). `unicode::script` and `Script` (UAX #24, from `Scripts.txt`, with ISO 15924 codes and
-  OpenType tags), and the Word_Break property in the tables for 4c (`gen_unicode.py` reads `Scripts.txt`,
+
+### Styles, font sets and layouts
+
+- Styles, font sets and shaping: `brightkiln::text` (now public) gains the rich-text style model, one field per CSS
+  property (`Style`: `font-family` with generic families, `font-size`, `font-weight` with `bolder` / `lighter`,
+  `font-style`, `font-stretch`, `color`, `line-height`, `letter-spacing`, and `text-decoration`'s line, colour, style
+  and thickness), computed as CSS computes them (`Computed`: unset values inherit, decorations do not but are drawn
+  across nested spans), and `RichText` (a root style and nested spans, `style_runs`); `FontSet` (bk_sans built in;
+  faces added from bytes or `font::Face`s, by their own family names or others; generic families, a default family and
+  fallback families), matching a face per family by CSS Fonts 4's rules (stretch, then style, then weight) and a face
+  per grapheme cluster (the first that has all of it, else its first character; else the first family's `.notdef`),
+  with synthesized oblique (a 14° shear, or the oblique angle asked) and bold (FreeType's emboldening, an em over 24)
+  where the family lacks them (`Synthesis`, `Outline::embolden`, `Outline::oblique`); `FontSet::shape` cuts rich text
+  into runs of one face, size, synthesis, letter spacing and script (colour changes do not cut them) and kerns within
+  each with the run's script (`Face::kerning_for` and `Face::kerner`: the script's OpenType tags, `dev2` before
+  `deva`, then DFLT, then the `kern` table). `unicode::script` and `Script` (UAX #24, from `Scripts.txt`, with ISO
+  15924 codes and OpenType tags), and the Word_Break property in the tables (`gen_unicode.py` reads `Scripts.txt`,
   `PropertyValueAliases.txt` and `WordBreakProperty.txt`, and stores `WordBreakTest.txt`). Synthesized outlines of
   bk_sans, DejaVu Sans and its CFF copy checked against stored outputs (`tests/assets/fonts/ref/synth.txt`), kerning
-  by script against fontTools' reading (`gpos_scripts.ttf`, DejaVu's Latin, Greek and Cyrillic); a `text_layout`
-  fuzz target, and `font_face` and `unicode_text` cover kerning by script, synthesized outlines and scripts. Rust
-  only; nothing drawn changes yet.
-- Piece 4b1, lines: `FontSet::layout` lays rich text out in lines (`Layout`, `LayoutOptions`: a width or none,
+  by script against fontTools' reading (`gpos_scripts.ttf`, DejaVu's Latin, Greek and Cyrillic); a `text_layout` fuzz
+  target, and `font_face` and `unicode_text` cover kerning by script, synthesized outlines and scripts. Nothing drawn
+  changes.
+- Lines: `FontSet::layout` lays rich text out in lines (`Layout`, `LayoutOptions`: a width or none,
   `Align` and a tab size) as CSS lays out inline text with `white-space: pre-wrap` and `overflow-wrap: anywhere`:
   white space kept and hanging at line ends (before a mandatory break only where it does not fit), mandatory breaks
   ending lines (text ending in one gets an empty last line), tabs to stops every 8 of the root's spaces, wrapping at
@@ -117,8 +124,8 @@
   `selection_rects`) and `relayout` without shaping again. `FaceInfo::strikeout`'s doc said bottom edge; it is the
   top (as `OS/2` defines it; the value read is unchanged). Tests checked by hand, a randomized invariants test, the
   `text_layout` fuzz target extended to lines and hit testing, and `tests/text_bench.rs` (a 256 KB mixed paragraph
-  with bk_sans and DejaVu Sans). Rust only; nothing drawn changes yet (drawing comes in 4b2).
-- Piece 4b2, drawing laid-out text: `Layout::draw` onto a `Surface` and `Canvas::draw_layout` on the GPU (the same
+  with bk_sans and DejaVu Sans). Nothing drawn changes.
+- Drawing laid-out text: `Layout::draw` onto a `Surface` and `Canvas::draw_layout` on the GPU (the same
   pixels), with the set that laid it out: underlines and overlines, then the glyphs (pens to quarter pixels,
   baselines to whole pixels, synthesized bold and oblique outlines), then line-throughs; decoration strokes at least
   a pixel thick, solid, double and dashed snapped to whole pixels, dotted and wavy antialiased, built only over what
@@ -128,14 +135,17 @@
   one counter; glyphs above 512 px drawn uncached, only where they show. Fixed: a glyph bitmap larger than an atlas
   page (a damaged font's glyph near 512 px) no longer reaches the atlas (it is drawn through a texture of its own).
   A `rich_text` golden (blessed after looking at it), a GPU comparison with software (`layouts_match_software`), and
-  the `text_layout` fuzz target draws each layout. The UI and text layers do not use layouts yet (4c and 6).
-- Piece 4b fix (from fuzzing): `Layout::offset_at` takes a point on the boundary between two line boxes as in the
+  the `text_layout` fuzz target draws each layout.
+- Fixed (from fuzzing): `Layout::offset_at` takes a point on the boundary between two line boxes as in the
   lower one (a box holds its top, not its bottom); the fuzz target and tests check that a caret round-trips only
   where its middle lies inside its line in f32, since lines far down can be thinner than f32 resolves there.
-- Piece 4b fix (from fuzzing): drawing a layout no longer rasterizes glyphs that lie wholly outside what it is
+- Fixed (from fuzzing): drawing a layout no longer rasterizes glyphs that lie wholly outside what it is
   drawn on (their outlines' bounds are checked first; nothing is cached for them). A one-line layout 150 000 px wide
   of 500 px glyphs drew onto a 48 x 32 surface in 0.74 s, now 6 ms (release; minutes under the fuzzer).
-- Piece 4c1, words, grapheme clusters in text editing, and text layers' fonts: `unicode::word_segments`,
+
+### The UI's text
+
+- Words, grapheme clusters in text editing, and text layers' fonts: `unicode::word_segments`,
   `word_segment_indices`, `next_word_boundary`, `prev_word_boundary`, `is_word_boundary` and `is_word_like`, UAX #29's
   default word boundaries from brightkiln's tables (WB3 to WB999: `don't`, `3.14`, `foo_bar` and `e.g` are one
   word; runs of spaces one segment; ideographs one each, no dictionary), checked on every case of Unicode's
@@ -153,8 +163,8 @@
   unchanged) where the document failed to open. Stored readings of damaged fonts:
   `tests/assets/fonts/ref/text_fonts.txt` (`BK_BLESS_FONT_TEXT=1`) replaces swash's `text_parity.txt`. The
   `unicode_text` fuzz target covers words; `ui_events` types grapheme sequences into a text input and a text area
-  that wraps or not, and checks every selection; `unicode_bench` gains word rows. Rust only (C and Python in piece 6).
-- Piece 4c2a, the UI's font set, laid-out text in the draw list, and labels that wrap: each `Ui` holds a
+  that wraps or not, and checks every selection; `unicode_bench` gains word rows.
+- The UI's font set, laid-out text in the draw list, and labels that wrap: each `Ui` holds a
   `text::FontSet` (`Ui::font_set`), cloned from one built once so every UI shares its glyph cache; a registered font
   joins it as a family of its own, with bk_sans as the fallback. **`DrawCmd` is now `#[non_exhaustive]`** (match
   arms for it outside brightkiln need a `_` arm) and gains `DrawCmd::Layout` (a shared `Arc<text::Layout>`, the
@@ -172,9 +182,8 @@
   `DrawCmd::Text`, pixel for pixel (every golden unchanged). Drawing laid-out text skips lines and glyphs that cannot
   reach the target before looking them up (a long line is searched, not walked). C: `BK_UI_DRAW_LAYOUT`, one
   command per line drawn (its position, text through `bk_ui_draw_text`, font and size), drawn fully by `bk_ui_draw`
-  and `bk_ui_draw_canvas`; Python's `DrawCmd` kind `"layout"`. The new label settings come to C and Python with
-  piece 6.
-- Piece 4c2b1, text inputs and text areas on the text engine: one `text::Layout` per hard line (an edit reshapes
+  and `bk_ui_draw_canvas`; Python's `DrawCmd` kind `"layout"`.
+- Text inputs and text areas on the text engine: one `text::Layout` per hard line (an edit reshapes
   only its own line), drawn as `DrawCmd::Layout` for the visible lines only; with wrapping, rows are the layouts'
   lines (breaks where UAX #14 allows, white space hanging at a row's end), every line's row starts kept in one flat
   array, and full layouts cached up to about 1 MB of a text area's text (the least recently used dropped and shaped
@@ -189,7 +198,7 @@
   half-leading could round them a pixel lower; wrapped labels too). Bench rows (`text_bench`'s `editor_bench`):
   typing into a 1 MB line, wrapped or not, and a 10 MB wrapped text area taking a new width. Goldens of text
   fields blessed after a look (`ui`, `ui_inspector`, `ui_text`, the editor guide's screenshots).
-- Piece 4c2b2, the caret, placeholders, macOS keys and big text areas: the text caret blinks on `Ui::step`'s clock
+- The caret, placeholders, macOS keys and big text areas: the text caret blinks on `Ui::step`'s clock
   (theme key `caret_blink`, seconds per phase, 0.5; 0 keeps it steady): it shows for half a second after typing,
   moving, a click or taking the focus, and a step asks for a redraw only when it shows or hides it; a `Ui` never
   stepped shows it steadily. Its width is the theme key `caret_width` (logical pixels, 1; at least a pixel). Both are
@@ -211,8 +220,11 @@
   selection, rows and caret hit testing; `ui_events` and `editor_app` fuzz wrapping and rich labels, wrapped areas,
   placeholders, compositions and the window's focus with it. `editor_bench` gains blink rows and typing into the
   10 MB area. Goldens unchanged. Two tests that list theme text's last lines (`ui_anim`, `ui_theme_text`) gain the
-  two keys. Rust only, apart from the theme struct (the other new calls come to C and Python with piece 6).
-- Piece 5a, composite glyphs and bk_sans for Latin and symbols: `fontgen`'s glyph text gains glyphs without a
+  two keys.
+
+### bk_sans and fontgen
+
+- Composite glyphs and bk_sans for Latin and symbols: `fontgen`'s glyph text gains glyphs without a
   character (`glyph .acute.cap 0`), `anchor NAME X Y` lines and `use` lines placing another glyph moved, scaled
   (−2 to 2, negative mirrors) or by anchors (`use U+0301 top`: the mark's `_top` onto the base's `top`, with
   defaults at the x or cap height over the ink's middle); references may come later in the file, and unknown
@@ -238,7 +250,7 @@
   `font_raster` get bk_sans seeds. Its first run on the Mac found that a glyph whose points spanned more than 16 bits
   (a flattened composite from 25350 to -13060) wrapped its point steps in `glyf` and drew wrong: `build_ttf` now
   refuses points outside −16383 to 16383, own or placed (a latent fault from 0.10's fontgen for shapes near ±16384).
-- Piece 5b, bk_sans for Greek and Cyrillic: bk_sans grows from 419 glyphs to 656 (42 KB) in the same monoline style.
+- bk_sans for Greek and Cyrillic: bk_sans grows from 419 glyphs to 656 (42 KB) in the same monoline style.
   Monotonic Greek (U+0384 to U+03CE, ; and ͺ): Α Β Ε Ζ Η Ι Κ Μ Ν Ο Ρ Τ Υ Χ, ο ι κ μ ν place the Latin o ı ĸ µ v,
   the other letters are drawn (ς included); a steeper tonos over lowercase letters, and to the left of capitals, whose
   advance widens by the letter's shift; dialytika is the diaeresis, ΐ ΰ have both; · and ; for the ano teleia and the
@@ -255,8 +267,11 @@
   64 KB; `rich_tests`' and `layout_tests`' fallback cases move from Ж and α to Hebrew ק. bk_sans's stored readings
   (`bk_sans.fonttools.txt`, `bk_sans_ttf.txt`, its `synth.txt` lines, font 0 of `text_fonts.txt`) are written again;
   the `rich_text` golden's Greek and Cyrillic now draw in bk_sans (blessed after a look). The built-in font's
-  descriptions (Rust, C header, Python, guides) list Greek and Cyrillic. Piece 5 is complete.
-- Piece 6a, rich text layers: text layers move onto the text engine. `TextLayer` holds `RichText` (a root
+  descriptions (Rust, C header, Python, guides) list Greek and Cyrillic.
+
+### Text layers
+
+- Rich text layers: text layers move onto the text engine. `TextLayer` holds `RichText` (a root
   style and nested spans: families, sizes, weights, italics, colours, line heights, letter spacing, decorations),
   `fonts` (`TextLayerFont`: a font under a family name; a family the layer lacks falls back to bk_sans per grapheme
   cluster), a `frame` (`TextFrame::Point`, or `Area { width, height }`: wrapped at the width, aligned in it, lines
@@ -282,7 +297,10 @@
   Fuzz: `text_layer` rewritten (spans from fuzzed CSS, areas, two fonts, a `.bkimage`
   round trip; it checks pixels 64 rows at a time, so a layer at the size limit stays within libFuzzer's memory),
   `text_style` new; seeds for both.
-- Piece 6b1, the text engine from C: font sets (`BkFontSet`: `bk_font_set_new`, `_clone`, `_free`, `_add_bytes`
+
+### C and Python
+
+- The text engine from C: font sets (`BkFontSet`: `bk_font_set_new`, `_clone`, `_free`, `_add_bytes`
   under a family name or the file's own, `_family_count`, `_family`, `_set_generic`, `_set_default_family`,
   `_push_fallback`), rich text (`BkRichText`: `bk_rich_text_new` with a root style, `_clone`, `_push_span`,
   `_set_root`, `_replace_range`, `_text`, `_root`, `_span_count`, `_span`, `_free`) and layouts (`BkLayout` from
@@ -302,7 +320,7 @@
   its origin, lines shown and placement). The C API guide's "Laid-out text" and "Unicode text"; `tests/ffi_text.rs`,
   `tests/ffi_ui_text.rs`, `tests/c/text_smoke.c`. Fuzz: `text_ffi_calls` new (the calls driven by bytes against Rust,
   options text and CSS from the input), seeded.
-- Piece 6b2, the text engine from Python: `brightkiln.text` (`FontSet`, `Style` with CSS property keywords and typed
+- The text engine from Python: `brightkiln.text` (`FontSet`, `Style` with CSS property keywords and typed
   getters, `size_px`, `weight`, `color`, `families`, to and from normal CSS text, `RichText` with `Span`s, `Layout`
   with `Line`, `Glyph`, `GlyphBitmap`, `Decoration` and `Rect` records, `Align`, `Affinity`, `TextError`) and
   `brightkiln.unicode` (grapheme clusters and boundaries, words, line breaks, next and previous boundaries, widths,
@@ -318,7 +336,10 @@
   `py.typed`. Tests: `test_text.py`, `test_unicode.py` (every case of the three UCD break test files, as the Rust
   tests run them), `test_ui_text.py` and additions to `test_imaging_doc_text.py`; the reference gains `text` and
   `unicode`.
-- Piece 6c1, the text guide: `docs/text.md`, the text engine from Rust, C and Python side by side (font sets and
+
+### The guide, the demo, the release and the roadmap
+
+- The text guide: `docs/text.md`, the text engine from Rust, C and Python side by side (font sets and
   matching, styles as CSS and their normal form, rich text and editing it, layouts, hit testing and affinity,
   drawing, drawing your own glyphs, Unicode text, UI labels and text fields, text layers, bk_sans, errors and
   limits), every example run (Rust as doctests, `TextGuide`; C and Python by `test_docs.py`); bk_sans's specimen
@@ -328,7 +349,7 @@
   pen rounded as the renderers round it) and `FontSet::glyph_bitmap` (`GlyphBitmap`, from the set's cache). The C
   API guide, the Python reference and the image editor guide link to the guide (the editor guide's note that
   styles, spans and frames come to Python later is gone).
-- Piece 6c2, the text_lab demo: `examples/text_lab.rs`, `examples/text_lab.c` and `python/text_lab.py` lay rich
+- The text_lab demo: `examples/text_lab.rs`, `examples/text_lab.c` and `python/text_lab.py` lay rich
   text out and draw it with no window, and write the same files byte for byte: one paragraph showing every style
   property (`styles.png`, each span's normal CSS in `styles.txt`), a paragraph at two widths in four alignments
   with every line's box (`wrap/`), the nearest caret to points and a selection (`hit/`), glyphs drawn by the demo's
@@ -340,6 +361,23 @@
   byte offsets and lengths as thousandths of a pixel rounded half up, so the three print the same digits.
   `python/tests/test_text_lab.py` compares the three, with bk_sans alone and with DejaVu Sans, and checks which
   files the font changes; `tests/text_lab.rs` runs the Rust one. The text guide links to it.
+- The release: version 0.35.0 (`bk_version()` 0x002300); README (the text engine: what is in, a section with an
+  example, the guide, the tests, the limits); ROADMAP (0.35.0 done); the tutorial's text chapter points to the text
+  engine and the guide; the user-facing docs, API docs and comments without the development plan's labels.
+- Roadmap update, from v0.34.0: the terminal comes after numerics, as 0.40 (Terminal I: a low-level terminal layer
+  like curses and blessed and more, and the UI toolkit in a cell mode drawing to a terminal with the same code and app
+  scripts) and 0.41 (Terminal II: an embedded terminal emulator with a pseudo-terminal as a widget, bringing bk_mono's
+  regular weight); every later version moves up by two (Type II 0.43, compression, encryption and signatures 0.51,
+  Type III 0.58, Web Kiln III and IV 0.60 and 0.61). Type I (0.35) gains grapheme clusters and cell widths for the
+  terminal. A mobile dev kit (I to III: iOS/iPadOS, Android, touch UI and editor) goes last under "Then" and stays
+  last.
+- CI fixes: clippy 1.100's `needless_range_loop` (which now looks through struct fields) in the MP3 side info and
+  scale factors, Vorbis's FFT and output interleaving, and a particle test; XInput's `ERROR_DEVICE_NOT_CONNECTED`
+  compiled only where the fake XInput uses it (Windows test builds had it unused); the thumbnail cache names a
+  picture by its path with `/` on Windows too, so its file names are the same everywhere (the editor_lab demo's
+  Windows run had other names); the Python GPU cursor test skips on builds without GPU support;
+  `pin-project-lite` 0.2.17 (yanked) updated to 0.2.19; the sanitizer and coverage jobs free disk space and build
+  with less debug info (their linkers died with SIGBUS on a full disk).
 
 ## 0.34.0 (2026-12-04)
 

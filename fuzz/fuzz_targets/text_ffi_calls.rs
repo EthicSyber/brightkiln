@@ -1,5 +1,5 @@
 #![no_main]
-//! The text engine's C API driven by bytes (0.35 6b1): each byte picks a call (rich text made, edited, cloned and
+//! The text engine's C API driven by bytes (0.35): each byte picks a call (rich text made, edited, cloned and
 //! freed; layouts made with options text, laid out again, hit tested and drawn; glyph bitmaps with altered glyphs;
 //! CSS normalized; Unicode calls; fonts added under fuzzed family names) on a small pool of handles, with arguments
 //! from the next bytes. Nothing may panic; rich text must stay what the same edits give in Rust, CSS and Unicode

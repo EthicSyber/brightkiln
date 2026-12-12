@@ -1,4 +1,4 @@
-//! The UI's text through C (0.35 6b1): `BK_UI_DRAW_LAYOUT` lines' glyphs and decorations are those of the Rust
+//! The UI's text through C (0.35): `BK_UI_DRAW_LAYOUT` lines' glyphs and decorations are those of the Rust
 //! draw list, drawn from their bitmaps they give the pixels `bk_ui_draw_layout_to` gives; label settings, rich
 //! labels, placeholders and the window's focus act as in Rust; every call checks its handle, ids and values.
 

@@ -60,7 +60,7 @@ fn reading_hash(f: &Face) -> u64 {
 }
 
 /// doc_fix's test font as the reader reads it, the same as swash 0.2.10 read it (checked while swash was a
-/// dependency, 0.35 piece 2a). The built-in font and the CFF fixtures are compared with swash's stored readings by
+/// dependency, 0.35). The built-in font and the CFF fixtures are compared with swash's stored readings by
 /// `font::tests`.
 const TEST_FONT_READING: u64 = 0x4958_b629_635f_88f3;
 
@@ -376,7 +376,7 @@ fn text_draws_by_its_rule() {
     assert!(loose < 50, "{loose} pixels a code away");
 }
 
-/// Fonts with CFF outlines (0.35, 1b): DejaVu Sans converted, and a CID-keyed one with two font matrices.
+/// Fonts with CFF outlines (0.35): DejaVu Sans converted, and a CID-keyed one with two font matrices.
 #[test]
 fn cff_text_draws_by_its_rule() {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/assets/fonts/");

@@ -1270,7 +1270,7 @@ fn a_resized_canvas_keeps_its_top_left_pixels_like_a_surface() {
     assert_eq!((c.width(), c.height()), (16, 12), "unchanged after a failed resize");
 }
 
-/// Laid-out rich text (piece 0.35 4b2): `Canvas::draw_layout` puts the same pixels as `Layout::draw`, through the
+/// Laid-out rich text (0.35): `Canvas::draw_layout` puts the same pixels as `Layout::draw`, through the
 /// atlas (synthesized faces keyed apart), the decorations (rectangles and paths), and glyphs too large for the
 /// atlas (drawn through a texture of their own).
 #[test]
@@ -1303,7 +1303,7 @@ fn layouts_match_software() {
         assert_close(name, &canvas.read_pixels().unwrap(), &sw, 2);
     }
     // The UI's laid-out text (`DrawCmd::Layout`): several lines of a wrapping label, two drawn of more, in one
-    // colour, clipped by its box (0.35 4c2a).
+    // colour, clipped by its box (0.35).
     use brightkiln::ui::{DrawCmd, Size, Ui};
     let mut ui = Ui::new(180, 120);
     let label = ui

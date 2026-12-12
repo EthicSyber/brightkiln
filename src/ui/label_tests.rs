@@ -1,4 +1,4 @@
-//! Labels on the text engine (0.35 4c2a).
+//! Labels on the text engine (0.35).
 
 use super::*;
 use crate::text::{Align, FontWeight, RichText, Style};
@@ -135,7 +135,7 @@ fn ellipsis_cuts_at_a_cluster_boundary() {
     ui.set_text_overflow(a, TextOverflow::Ellipsis).unwrap();
     let l = layouts(&mut ui);
     let t = &l[0].1[0];
-    // bk_sans's U+2026 (three bytes of UTF-8, as three full stops were before piece 5).
+    // bk_sans's U+2026 (three bytes of UTF-8, as three full stops were before bk_sans had it).
     assert!(t.ends_with('\u{2026}') && t.len() < 32, "{t}");
     assert!(!t[..t.len() - 3].ends_with(' '), "no space before the ellipsis");
     let w = ui.fonts[0].measure(t, ui.theme.label.text_px).0;

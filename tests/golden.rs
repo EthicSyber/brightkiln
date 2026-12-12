@@ -72,7 +72,7 @@ fn blit_alpha_sprite() {
     check("blit_alpha_sprite", &bg, 0);
 }
 
-/// Rich text laid out and drawn (piece 0.35 4b2): wrapping and justification with spans of other weights, styles,
+/// Rich text laid out and drawn (0.35): wrapping and justification with spans of other weights, styles,
 /// colours, sizes and fonts (synthesized bold and oblique on bk_sans, Greek and Cyrillic in bk_sans since 5b), the
 /// four alignments, the five decoration styles on each line kind, tabs, letter spacing and a mandatory break.
 fn rich_text_scene() -> Surface {

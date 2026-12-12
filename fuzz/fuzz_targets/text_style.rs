@@ -1,5 +1,5 @@
 #![no_main]
-//! Styles as CSS text (0.35, 6a): `Style::from_css` on fuzzed text fails cleanly or gives a style whose CSS reads
+//! Styles as CSS text (0.35): `Style::from_css` on fuzzed text fails cleanly or gives a style whose CSS reads
 //! back as itself; rich text edited at fuzzed ranges keeps its spans nested inside the text.
 use brightkiln::text::{RichText, Style};
 use libfuzzer_sys::fuzz_target;

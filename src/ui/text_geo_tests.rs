@@ -1,4 +1,4 @@
-//! Text inputs and areas on layouts (0.35 4c2b1).
+//! Text inputs and areas on layouts (0.35).
 
 use super::super::super::{Edges, Size, Ui, WidgetId};
 use super::*;

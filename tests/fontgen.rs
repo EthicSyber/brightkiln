@@ -63,7 +63,7 @@ fn bk_sans_covers_printable_ascii() {
     assert!(widths.iter().all(|&w| w == widths[0]), "{widths:?}");
 }
 
-/// The characters bk_sans covers (0.35 piece 5): ASCII, Latin-1, Latin Extended-A, monotonic Greek, Cyrillic (U+0400
+/// The characters bk_sans covers (0.35): ASCII, Latin-1, Latin Extended-A, monotonic Greek, Cyrillic (U+0400
 /// to U+045F, Ґ ґ and the letters of living languages), and the marks, punctuation and symbols listed in dev/plan.md.
 const COVERAGE: &[(u32, u32)] = &[
     (0x20, 0x7E),
@@ -194,7 +194,7 @@ fn bk_sans_draws_every_planned_character() {
 #[test]
 fn bk_sans_ascii_is_as_before_piece_5() {
     // Advances, side bearings and outlines of printable ASCII, hashed (FNV-1a 64 of their debug text): the value the
-    // font of 0.35 piece 4 gave, so text in plain ASCII lays out and draws exactly as it did.
+    // font gave before it grew past ASCII (0.35), so text in plain ASCII lays out and draws exactly as it did.
     let face = brightkiln::font::Face::new(Font::builtin_bytes().to_vec(), 0).unwrap();
     let mut h = 0xcbf2_9ce4_8422_2325u64;
     for c in ' '..='~' {
@@ -235,7 +235,7 @@ const TWINS: &[(&str, &str)] = &[
     ("ҪҫҮүһӀӏӨӐӑӒӓӖӗӦӧӱ", "ÇçYγhIIΘĂăÄäĔĕÖöÿ"),
     // Symbols.
     ("\u{2015}\u{2206}\u{220F}\u{2211}\u{2126}\u{2BC}", "\u{2014}ΔΠΣΩ\u{2019}"),
-    // From 0.35 5a: the hyphens and the soft hyphen, Đ.
+    // From 0.35: the hyphens and the soft hyphen, Đ.
     ("\u{2010}\u{2011}\u{AD}Đ", "---Ð"),
 ];
 

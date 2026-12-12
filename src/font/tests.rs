@@ -121,7 +121,7 @@ fn our_reading(data: &[u8], index: u32, chars: bool) -> Vec<String> {
 }
 
 /// Every glyph's outline and advance, the line metrics and (when `chars`) every character's glyph match swash's,
-/// as stored in `tests/assets/fonts/ref/<name>.txt` (written while swash was a dependency, 0.35 piece 2a).
+/// as stored in `tests/assets/fonts/ref/<name>.txt` (written while swash was a dependency, 0.35).
 fn matches_swash(name: &str, data: &[u8], index: u32, chars: bool) {
     let file = format!("{}.txt", name.replace(['.', ' '], "_"));
     super::stored::check(&file, "the reader", &our_reading(data, index, chars));
@@ -134,7 +134,7 @@ fn dejavu_matches_swash() {
 
 #[test]
 fn builtin_matches_its_stored_reading() {
-    // swash's reading until bk_sans grew (0.35 piece 5); the reader's own since, checked then against fontTools
+    // swash's reading until bk_sans grew (0.35); the reader's own since, checked then against fontTools
     // (fontgen's `bk_sans_matches_fonttools_reading`) and the font's flattened twin.
     if std::env::var_os("BK_BLESS_BK_SANS_REF").is_some() {
         let header = [
@@ -344,7 +344,7 @@ fn cff_operators_and_limits() {
 }
 
 /// Bytes changed at random inside a font's `CFF ` table: our outlines still match swash's, errors included, as
-/// stored in `tests/assets/fonts/ref/damaged_cff.txt` (written while swash was a dependency, 0.35 piece 2a): per font,
+/// stored in `tests/assets/fonts/ref/damaged_cff.txt` (written while swash was a dependency, 0.35): per font,
 /// one hash per 100 rounds of the outlines compared, and each (round, glyph) where swash panicked (not compared).
 #[test]
 fn damaged_cff_matches_swash() {

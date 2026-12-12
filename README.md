@@ -15,6 +15,11 @@ What is in today:
   callback loop that keeps drawing while a window is dragged; timers; gamepads with rumble; input actions that
   players can rebind.
 - **2D game systems**: collision and rigid-body physics, a camera, tile maps, particles.
+- **Text**: brightkiln's own text engine: its own TrueType and OpenType reader and rasterizer, rich text styled as
+  CSS styles it, fonts matched and synthesized as CSS matches them, kerning, wrapping by Unicode's line breaking,
+  alignment, decorations, hit testing for carets and selections, the same pixels on the software and GPU renderers;
+  Unicode 17.0's grapheme clusters, words, line breaks and terminal cell widths; bk_sans, a built-in font for Latin,
+  Greek and Cyrillic.
 - **UI**: brightkiln's own GUI toolkit, for game menus and HUDs as well as docked tool panels with lists, trees,
   tables, text editing, inspectors, menus and shortcuts.
 - **Entities**: an ECS with systems, events, a transform hierarchy, prefabs, and syncs to physics, particles and
@@ -30,7 +35,7 @@ What is in today:
 - **Sound**: decoding WAV, AIFF, CAF, FLAC, Ogg Vorbis and MP3, synthesis, a mixer with buses and effects,
   streaming, a soundboard, and output on macOS, Linux and Windows.
 
-A text engine, web documents, 3D, animation, modeling, video and more come next: see the [roadmap](ROADMAP.md).
+Web documents, numerics, a terminal, 3D, animation, modeling, video and more come next: see the [roadmap](ROADMAP.md).
 
 ## Quick start
 
@@ -330,6 +335,40 @@ The same from Rust (`brightkiln::particles`, `brightkiln::rng`) and C (`bk_emitt
 `bk_rng_*`). Try `python3 python/particles_demo.py`. See the [tutorial](docs/tutorial.md#15-particles), the
 [Python reference](docs/reference.md#particles) and the [C API](docs/c-api.md#particles).
 
+## Text
+
+The text engine lays out rich text: a root style and nested spans, each style one field per CSS property
+(`font-family`, `font-size`, `font-weight`, `font-style`, `font-stretch`, `color`, `line-height`,
+`letter-spacing`, `text-decoration`), written as CSS declarations wherever they are text. A font set holds bk_sans
+and any TrueType or OpenType fonts you add, matched per grapheme cluster with fallback, and synthesizes bold and
+oblique where a family lacks them. Layouts wrap where Unicode allows, align (start, end, centre, justify), kern,
+place decorations from the fonts' own metrics, and answer hit tests by grapheme cluster (the nearest caret to a
+point, carets with affinity at wrap points, selection rectangles). They draw onto a `Surface` or a GPU `Canvas`, or
+give their glyphs' bitmaps to a renderer of your own. The UI's labels and text fields and the image editor's text
+layers are laid out by the same engine.
+
+```python
+from brightkiln import image, text
+import brightkiln as bk
+
+fonts = text.FontSet()                                   # bk_sans; fonts.add("MyFont.ttf") for more
+rich = text.RichText("Hello, bold world", "font-size: 20px; color: #203040")
+rich.push_span(7, 11, text.Style(font_weight="bold", text_decoration="underline wavy"))
+layout = fonts.layout(rich, width=110, align="center")
+print([(line.start, line.end) for line in layout.lines()])   # [(0, 12), (12, 17)]
+print(layout.offset_at(1000, 5))                             # the caret past the first line's end
+s = bk.Surface((120, 60))
+s.fill((255, 255, 255))
+layout.draw(s, 4, 4)
+image.save(s, "hello.png")
+```
+
+The same from Rust (`brightkiln::text`, `brightkiln::unicode`) and C (`bk_font_set_*`, `bk_rich_text_*`,
+`bk_layout_*`, `bk_unicode_*`). Try `python3 python/text_lab.py out` (styles, wrapping, hit testing, a renderer of
+its own, Unicode's rules, UI labels and text layers; also in Rust and C). See the [text guide](docs/text.md), the
+[Python reference](docs/reference.md#text) and the
+[C API](docs/c-api.md#laid-out-text-font-sets-rich-text-and-layouts-035).
+
 ## UI
 
 brightkiln has its own GUI toolkit, drawn by brightkiln itself: a retained tree of widgets (labels, buttons, images,
@@ -339,7 +378,8 @@ actions); themes and per-widget styles (also as text files); any font; a scale f
 per widget; and an immediate-style helper (`if im.button("Play"):`) for panels rebuilt from game state each frame.
 For tools and editors it has splits, tabs and scroll boxes, docking with floating windows and saved layouts,
 virtualized lists, trees and tables fed from your own data, text areas with selection, undo, the clipboard and IME
-input, property inspectors, widget animation, and menu bars, context menus and keyboard shortcuts running shared
+input (wrapping, alignment and placeholders), labels that wrap, cut with an ellipsis and show rich text, property
+inspectors, widget animation, and menu bars, context menus and keyboard shortcuts running shared
 commands (saved as text for user settings). It draws on a `Surface`, a GPU `Canvas`, or through your own
 renderer from its draw list.
 
@@ -530,6 +570,9 @@ See the [editor guide](docs/editor.md), the [tutorial](docs/tutorial.md#21-an-im
   painting, geometry, text layers, filters and previews, the canvas view, the tool controller, guides, colour
   management, the image browser and the app itself (its menus, panels, settings and app scripts), from Rust, C and
   Python side by side, with examples that the tests run.
+- [Text](docs/text.md): font sets, styles as CSS, rich text, layouts, hit testing, drawing (with a renderer of
+  your own too), Unicode text, UI labels and text layers, and bk_sans's coverage, from Rust, C and Python side by
+  side, with examples that the tests run.
 - [Compression](docs/compress.md): DEFLATE in its three wrappers and zip archives read and written (ZIP64, UTF-8
   names, hostile archives refused), from Rust, C and Python side by side, with examples that the tests run.
 - [Audio](docs/audio.md): reading audio files, the `AudioBuffer`, synthesis, analysis, resampling, the mixer and its
@@ -611,7 +654,11 @@ Run everything available locally: `sh scripts/test_all.sh`
 | GPU window | window opens, presents and reopens (smoke test); the captured X screen matches the software renderer at 1:1, 2x, downscaled and odd sizes | `tests/gpu_window.rs`, `python/tests/test_gpu_screen.py` |
 | Screen pixels | real X-screen readback after `flip()` at 1:1, 2x and downscaled window sizes (Linux/Xvfb) | `python/tests/test_screen.py` |
 | Windows and displays | follow sizes and scale math, size limits, window and vsync modes, video-mode sorting (unit); C display and GPU display smoke tests (follow, modes, monitors, several windows, one `run()` for all, cursors, drops, fast mode changes); several windows polled and run, routing, close buttons, GPU context sharing, cursors, real XDND drops, held mode changes, the window demo and its tour (Linux/Xvfb) | `src/window_size.rs`, `src/display.rs`, `src/cursor.rs`, `tests/c/display_smoke.c`, `tests/c/gpu_display_smoke.c`, `python/tests/test_window.py`, `test_run_many.py`, `test_cursor_drop.py`, `test_mode_change.py`, `test_window_demo.py` |
-| Fuzzing (CI, nightly) | libFuzzer on image decode (every format, animations, probing), image round trips (PNG, JPEG, WebP, TIFF, animations), batch documents, imaging option text and C call sequences, audio decode (every format), font load, draw ops, and JSON, XML, CSV and binary data reading; documents (`.bkimage`, OpenRaster, PSD, zip, ICC profiles), session scripts, text layers, strokes, previews, the canvas view, the tools, UI events, the browser and the editor app | `fuzz/` |
+| Fuzzing (CI, nightly) | libFuzzer on image decode (every format, animations, probing), image round trips (PNG, JPEG, WebP, TIFF, animations), batch documents, imaging option text and C call sequences, audio decode (every format), fonts (faces, CFF, rasterizing, fontgen's glyph text), Unicode
+text, text layout, styles as CSS, text layers and the text C API, draw ops, and JSON, XML, CSV and binary data reading; documents (`.bkimage`, OpenRaster, PSD, zip, ICC profiles), session scripts, text layers, strokes, previews, the canvas view, the tools, UI events, the browser and the editor app | `fuzz/` |
+| Font reader | TrueType and OpenType (CFF, CID-keyed, collections) read as FreeType reads them unhinted, against stored readings of every glyph and character of the test fonts; kerning against fontTools; damaged fonts by the thousand; synthesized bold and oblique outlines | `src/font/tests.rs`, `src/imaging/doc/text_fonts_tests.rs`, `tests/fontgen.rs`, `tests/assets/fonts/` |
+| Unicode | every case of Unicode 17.0's `GraphemeBreakTest.txt`, `WordBreakTest.txt` and `LineBreakTest.txt`, from Rust, C and Python; cell widths, scripts and properties | `src/unicode/tests.rs`, `tests/ffi_text.rs`, `python/tests/test_unicode.py` |
+| Text engine | styles and their CSS (round trips, strict reading), font matching, shaping and kerning by script, lines, alignment, line boxes, decorations, hit testing (by hand and randomized invariants), drawing on both renderers, a renderer of one's own giving the same pixels; UI labels and text fields on layouts; rich text layers and 0.34's files; the same from C and Python; the guide's pictures and bk_sans's coverage; the text_lab demo in Rust, C and Python writing the same files | `src/text/*_tests.rs`, `tests/text_*.rs`, `tests/ui_text.rs`, `tests/ffi_text.rs`, `tests/ffi_ui_text.rs`, `tests/c/text_smoke.c`, `python/tests/test_text.py`, `test_ui_text.py`, `test_text_lab.py`, `tests/text_lab.rs` |
 | Miri / ASan / coverage / cargo-deny | see `.github/workflows/ci.yml` | CI |
 
 `cargo run --release --no-default-features --example bench` prints software-renderer timings,
@@ -653,8 +700,11 @@ why Cargo.toml's license is `(MIT OR Apache-2.0) AND Unicode-3.0`.
 - Render to texture (`Canvas::to_image`, `bk.gpu.Canvas.to_image`) makes a new GPU image on each call, a snapshot of
   the canvas; there is no image that follows a canvas live. It is GPU only: on the software side, a `Surface` is
   already an image.
-- Text (software and GPU) has no kerning, subpixel positioning or complex shaping. The built-in font covers printable
-  ASCII, four arrows and the minus sign; load a TrueType font for anything else.
+- Text: right-to-left text is laid out left to right in stored order, and there is no GSUB (ligatures, localized
+  forms, Arabic and Indic shaping), no mark attachment, no vertical text and no hyphenation; Thai, Lao, Khmer and
+  Myanmar break only at spaces (these come with Type II and III). bk_sans has one weight (bold and italic are
+  synthesized) and no kerning yet, and covers Latin, Greek, Cyrillic and common symbols; add a font for the rest.
+  The UI's text calls count characters while layouts count bytes (one unit for both in 0.36).
 - Bodies in the physics world do not rotate.
 - A world of any hierarchy depth saves and loads (world text and every data format, flat or with prefabs) without
   recursion. Indented output (world text, pretty JSON and XML) grows with the square of the depth, though: for
@@ -679,9 +729,9 @@ why Cargo.toml's license is `(MIT OR Apache-2.0) AND Unicode-3.0`.
   options are set through a batch document; paths are UTF-8; the C demo is POSIX only. Colour management applies
   ICC matrix/TRC (RGB) and grey TRC profiles; other kinds (lookup tables, CMYK, Lab) are kept, not applied.
 - Image editor: the app's window is drawn by the software renderer (no GPU path yet), and its toolbox is text
-  buttons; text layers use one font (bk_sans) at a size and colour, until 0.35's text engine; folders are watched by
-  reading them again, and the dates are UTC unless the app gives an offset, until 0.36's platform services. Files
-  are not watched for changes while open. See the guide's limits in each chapter.
+  buttons; the app styles a text layer whole (a part of it only from code) until 0.36's rich text areas; folders are
+  watched by reading them again, and the dates are UTC unless the app gives an offset, until 0.36's platform
+  services. Files are not watched for changes while open. See the guide's limits in each chapter.
 - The callback loop never uses timer-based waiting: macOS may not fire timers while a window is held, so it always polls and
   paces frames by sleeping after each one.
 - On macOS, borderless fullscreen is the instant kind on the current desktop (menu bar and dock hidden), not a
