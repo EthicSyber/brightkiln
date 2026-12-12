@@ -84,6 +84,13 @@ fn extra(ui: &mut Ui) -> Option<[WidgetId; 5]> {
     Some([col, wrap, fixed, rich, area])
 }
 
+/// The one folder the app's file dialogs may show (clicks can make and rename folders there): never the user's.
+fn files() -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("bk_fuzz_editor_files_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&d);
+    d
+}
+
 fn app() -> App {
     let o = AppOptions {
         width: 480,
@@ -91,6 +98,7 @@ fn app() -> App {
         platform: Platform::Other,
         threads: 1,
         system_places: Some(Vec::new()),
+        files_root: Some(files()),
         ..Default::default()
     };
     App::new(o).expect("an app")
@@ -114,6 +122,7 @@ fuzz_target!(|data: &[u8]| {
         let mut o = ScriptOptions { out, max_frames: 30, ..Default::default() };
         o.app.threads = 1;
         o.app.system_places = Some(Vec::new());
+        o.app.files_root = Some(files());
         let _ = run_script(&script, &o);
         return;
     }

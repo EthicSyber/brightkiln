@@ -77,8 +77,9 @@ follow (listed in the CHANGELOG's migration notes), everything else keeps old co
   lookup on hot calls (blits, drawing a layout) is measured with the bench before and after; a call where it shows
   keeps a per-handle fast path.
 - `bk_gpu_window_image_new` has no `_free`: its images are freed with `bk_gpu_image_free` (documented).
-- Out parameters named `out_*`: 124 handle out-parameters are named after the thing (`doc`, `raster`, `reader`,
-  ...), 107 of them in imaging. Renamed in the Rust sources and the header (no change for callers).
+- Out parameters named `out_*`: 97 handle out-parameters (`Bk*` pointers to pointers) were named after the thing
+  (`doc`, `raster`, `reader`, ...). Renamed in the Rust sources and the header (no change for callers; done in
+  1b1, all areas). Byte buffers given out (`uint8_t **data` with `len`) keep their names.
 
 ### Paths and names
 
@@ -117,10 +118,13 @@ follow (listed in the CHANGELOG's migration notes), everything else keeps old co
   and emitter configs. The game layer's structs (`BkBlitOptions`, `BkTileBodyOptions`, `BkWindowOptions`) stay
   structs (passed per draw or once; text would add parsing per draw), each gaining a `_from_text` that fills the
   struct once (`bk_blit_options_from_text`, ...; Python `.from_text`) for settings files.
-- Controls: `BkImgControl` is imaging's. Long calls elsewhere (`bk_audio_decode_file`, zip reading and writing,
-  `bk_data_load`, `bk_compress_*` on big inputs, `bk_ecs_world_load`) take none. `BkControl` becomes the name
-  (`BkImgControl` a deprecated alias) and those calls gain a `_ctl` form taking one (cancel and progress); Rust's
-  `imaging::Control` moves to `brightkiln::Control` (re-exported where it was).
+- Controls: `BkImgControl` is imaging's (in Rust an `imaging::Runner`: threads and a cancel flag; progress counts
+  are a batch run's only). Long calls elsewhere (`bk_audio_decode_file`, zip reading and writing, `bk_data_load`,
+  `bk_compress_*` on big inputs, `bk_ecs_world_load`) take none. `BkControl` becomes the name (`BkImgControl` and
+  `bk_img_control_*` `#define` aliases in a header trailer) and those calls gain a `_ctl` form taking one
+  (cancel); Rust re-exports `Runner` as `brightkiln::Runner` and gains `_on(..., &Runner)` forms; Python's
+  `Control` moves to the package root (`imaging.Control` an alias) and the calls gain `control=`. (1b2; audio in
+  1c.)
 
 ### Rust against C and Python
 
@@ -145,14 +149,27 @@ are counted as called): the typed getters and setters of the built-in ECS compon
 `_circle`, `bk_ecs_field_index`, `bk_ecs_event_field_index`: Python reaches them through `get_field` by number;
 typed properties added, as `transform` has), `bk_img_report_item_output_bytes`, `bk_tile_body_options_default`,
 `bk_window_options` / `_check` (Python builds its own defaults: taken from C instead). C-only by design, listed in
-the script: `bk_blit_options_init` (Python builds the struct), `bk_key_count` / `bk_key_info` (`keys.py` is
-generated from the same table by `scripts/gen_keys.py`).
+the script's `C_ONLY`: `bk_blit_options_init` (Python builds the struct), `bk_key_count` / `bk_key_info` (`keys.py`
+is generated from the same table by `scripts/gen_keys.py`), `bk_img_report_item_output_bytes` (Python takes every
+output's bytes when it makes a `Report`).
 
 ### Checks the piece adds
 
 1a adds `scripts/audit_api.py`, which prints this report. With 1c, `--check` makes it exit non-zero when a new C call breaks the conventions above (a fallible call without a
 status, a `_new` without a `_free`, a handle out-parameter not named `out_*`, a C call Python does not name unless
 listed as C-only in the script), and `tests/api_conventions.rs` runs it, so later pieces keep to them.
+
+## 1b1: done
+
+Paths in and out as the system's bytes (C: `ffi_path`; Python: `brightkiln._paths`), `out_*` names, Python errors
+under `BrightkilnError`, Rust's missing calls public. What stays: paths inside JSON documents (batch, pipeline and
+script documents, `{"file": ...}` inputs) are text, so UTF-8 only; a batch output template cannot name a file after
+an input whose name is not UTF-8 (the item fails, saying so); the window, audio, UI, tile, particle and ECS paths
+are 1c's.
+
+Also in 1b1: the browser's name dialogs act in the folder they were asked in (a fix), and `BrowserOptions::root` /
+`AppOptions::files_root` keep a browser to one folder; the fuzz targets use them. Left for 1c: `files_root` from C
+and Python (`BkEditorOptions` gains it with the editor's other option changes).
 
 ## How pieces go (from 0.33)
 
@@ -192,8 +209,8 @@ Carried as they were at the release; the imaging points are where the editor may
   ctypes callbacks in `imaging._HELD` until it calls `release`; `on_item` gets each `Item` with the counts of its
   outputs and warnings (the report has the lists); memory outputs' bytes are moved into `Output.data` when the
   `Report` is made.
-- image_lab (6b): the C demo is POSIX only (`mkdir`, `opendir`); `EncodeOptions::with_threads` is crate-private,
-  so the Rust demo sets each format's `threads` itself (`threaded`). The demos are run by the tests, not by
+- image_lab (6b): the C demo is POSIX only (`mkdir`, `opendir`). (`EncodeOptions::with_threads` is public since
+  0.36 1b1, and the Rust demo uses it.) The demos are run by the tests, not by
   `scripts/test_all.sh` on their own (`test_image_lab.py` builds and runs the C one).
 - Docs (6a): batch documents are the only way to set a batch's `output_format`, `existing` and `open` options
   from C and Python (no setters; inputs in memory are added after `bk_img_batch_from_text` / `Batch.from_text`).

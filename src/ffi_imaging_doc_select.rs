@@ -58,12 +58,12 @@ fn points_in(p: *const f32, count: usize) -> Result<Vec<[f32; 2]>, i32> {
         .collect())
 }
 
-/// A copy of the selection as a new grey raster handle at the document's depth into `*raster`, or null when
+/// A copy of the selection as a new grey raster handle at the document's depth into `*out_raster`, or null when
 /// nothing is selected.
 #[no_mangle]
-pub unsafe extern "C" fn bk_img_doc_selection(doc: *const BkImgDoc, raster: *mut *mut BkImgRaster) -> i32 {
+pub unsafe extern "C" fn bk_img_doc_selection(doc: *const BkImgDoc, out_raster: *mut *mut BkImgRaster) -> i32 {
     with_hist(doc as *mut BkImgDoc, |h| {
-        let o = out(raster, "the selection")?;
+        let o = out(out_raster, "the selection")?;
         *o = match h.document().selection() {
             Some(s) => new_raster(s.clone()),
             None => std::ptr::null_mut(),

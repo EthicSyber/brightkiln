@@ -101,7 +101,11 @@ fuzz_target!(|data: &[u8]| {
         unsafe {
             match b.get() % 11 {
                 0 => {
-                    let t = if b.get() & 1 == 0 { TEXTS[b.get() as usize % TEXTS.len()].as_bytes().to_vec() } else { b.chunk().to_vec() };
+                    let t = if b.get() & 1 == 0 {
+                        TEXTS[b.get() as usize % TEXTS.len()].as_bytes().to_vec()
+                    } else {
+                        b.chunk().to_vec()
+                    };
                     let css = bytes_or(&mut b, CSS);
                     let (tp, tl) = ptr(&t);
                     let (cp, cl) = ptr(&css);
@@ -253,7 +257,9 @@ fuzz_target!(|data: &[u8]| {
                                 assert_eq!(nx, BK_ERR_INVALID);
                             }
                         }
-                        Err(_) => assert_eq!((g, w, lb, nx), (BK_ERR_INVALID, BK_ERR_INVALID, BK_ERR_INVALID, BK_ERR_INVALID)),
+                        Err(_) => {
+                            assert_eq!((g, w, lb, nx), (BK_ERR_INVALID, BK_ERR_INVALID, BK_ERR_INVALID, BK_ERR_INVALID))
+                        }
                     }
                     let cp = u32::from_le_bytes([b.get(), b.get(), b.get() & 0x1f, 0]);
                     let mut cw = 0;

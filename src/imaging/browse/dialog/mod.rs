@@ -33,9 +33,14 @@ pub enum BrowserView {
 /// How a browser (the dialogs' and the panel's) starts and works.
 #[derive(Clone)]
 pub struct BrowserOptions {
-    /// The folder shown first (default: the home folder, else the current one). A dialog opened again shows the
-    /// folder it was left in.
+    /// The folder shown first (default: [`root`](BrowserOptions::root) when given, else the home folder, else the
+    /// current one). A dialog opened again shows the folder it was left in.
     pub folder: Option<PathBuf>,
+    /// A folder the browser keeps to (default none): it never shows a folder outside it (going up stops there; a
+    /// place, a typed path or a state outside it is refused with a message), so new folders, renamed entries and
+    /// the save dialog's files are all inside it. Folders are compared after links are followed. For an app that
+    /// works in one folder, and for tests and fuzzing.
+    pub root: Option<PathBuf>,
     /// List or grid (default list).
     pub view: BrowserView,
     /// The order (default by name, folders first).
@@ -68,6 +73,7 @@ impl Default for BrowserOptions {
     fn default() -> BrowserOptions {
         BrowserOptions {
             folder: None,
+            root: None,
             view: BrowserView::List,
             sort: Sort::default(),
             hidden: false,
@@ -424,17 +430,7 @@ impl FileDialog {
     pub fn open(&mut self, ui: &mut Ui) -> Result<(), UiError> {
         if !self.opened_once || self.panel.folder().as_os_str().is_empty() {
             self.opened_once = true;
-            let start = self.start.clone().or_else(|| {
-                crate::imaging::browse::places()
-                    .into_iter()
-                    .find(|p| p.kind == crate::imaging::browse::PlaceKind::Home)
-                    .map(|p| p.path)
-            });
-            let start = start.or_else(|| std::env::current_dir().ok()).unwrap_or_default();
-            if self.panel.go(ui, &start, true).is_err() {
-                let cwd = std::env::current_dir().unwrap_or_default();
-                let _ = self.panel.go(ui, &cwd, true);
-            }
+            self.panel.start(ui, self.start.as_deref());
         } else {
             self.panel.reload(ui);
         }
@@ -633,6 +629,11 @@ impl FileDialog {
             let _ = self.choose_format(ui, format);
         }
         let folder = typed.parent().map(Path::to_path_buf).unwrap_or_default();
+        if folder.is_dir() && !self.panel.allows(&folder) {
+            let msg = format!("\"{}\" is outside the folder this dialog keeps to.", folder.display());
+            let _ = ui.message_dialog("Cannot save", &msg);
+            return None;
+        }
         if !folder.is_dir() {
             let msg = format!("There is no folder \"{}\".", folder.display());
             let _ = ui.message_dialog("Cannot save", &msg);

@@ -7,7 +7,7 @@ use crate::ffi_collide::{invalid, list, out};
 use crate::ffi_text::{offset_ok, trun};
 use crate::ffi_tiles::text;
 use crate::ffi_ui::text_out;
-use crate::unicode::{self, AmbiguousWidth, BreakKind, EastAsianWidth};
+use crate::unicode::{self, AmbiguousWidth, BreakKind};
 use crate::BK_OK;
 use std::os::raw::c_char;
 
@@ -210,12 +210,5 @@ pub unsafe extern "C" fn bk_unicode_general_category(cp: u32, buf: *mut u8, cap:
 /// gives text.
 #[no_mangle]
 pub unsafe extern "C" fn bk_unicode_east_asian_width(cp: u32, buf: *mut u8, cap: usize, len: *mut usize) -> i32 {
-    abbr(cp, buf, cap, len, |c| match unicode::east_asian_width(c) {
-        EastAsianWidth::Neutral => "N",
-        EastAsianWidth::Ambiguous => "A",
-        EastAsianWidth::Halfwidth => "H",
-        EastAsianWidth::Fullwidth => "F",
-        EastAsianWidth::Narrow => "Na",
-        EastAsianWidth::Wide => "W",
-    })
+    abbr(cp, buf, cap, len, |c| unicode::east_asian_width(c).abbr())
 }

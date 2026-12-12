@@ -26,7 +26,7 @@ use brightkiln::imaging::resample::Affine;
 use brightkiln::imaging::{self, Depth, EncodeOptions, ImageMeta};
 use brightkiln::text::{Affinity, Align, FontSet, Generic, Layout, LayoutOptions, LineEnd, RichText, Style};
 use brightkiln::ui::{TextOverflow, Ui};
-use brightkiln::unicode::{self, AmbiguousWidth, BreakKind, EastAsianWidth};
+use brightkiln::unicode::{self, AmbiguousWidth, BreakKind};
 use brightkiln::{Color, Font, Rect, Surface};
 use std::fs;
 use std::path::Path;
@@ -292,18 +292,6 @@ fn glyphs(out: &Path, set: &FontSet, lines: &mut Vec<String>) -> Result<(), Stri
     Ok(())
 }
 
-/// East_Asian_Width as its abbreviation, as C and Python give it.
-fn eaw(w: EastAsianWidth) -> &'static str {
-    match w {
-        EastAsianWidth::Neutral => "N",
-        EastAsianWidth::Ambiguous => "A",
-        EastAsianWidth::Halfwidth => "H",
-        EastAsianWidth::Fullwidth => "F",
-        EastAsianWidth::Narrow => "Na",
-        EastAsianWidth::Wide => "W",
-    }
-}
-
 const SAMPLE: &str = "e\u{301}👍🏽 日本語 don't 3.14 Ж\tend";
 
 /// Unicode's rules on a mixed sample: clusters, words, breaks, widths and each character's properties.
@@ -326,7 +314,7 @@ fn unicode_rules(out: &Path, lines: &mut Vec<String>) -> Result<(), String> {
             c as u32,
             unicode::script(c).code(),
             unicode::general_category(c).abbr(),
-            eaw(unicode::east_asian_width(c)),
+            unicode::east_asian_width(c).abbr(),
             unicode::char_width(c, AmbiguousWidth::Narrow)
         );
     }

@@ -8,7 +8,8 @@ fuzz_target!(|data: &[u8]| {
         // anything that decodes is valid audio, and survives being written as a float WAV and read back unchanged
         assert!(audio.channels() >= 1 && audio.channels() <= brightkiln::audio::BK_AUDIO_MAX_CHANNELS);
         assert!(audio.samples().iter().all(|s| s.is_finite()));
-        let wav = brightkiln::audio::wav::encode_wav(&audio, brightkiln::audio::wav::WavFormat::Float32).expect("encode");
+        let wav =
+            brightkiln::audio::wav::encode_wav(&audio, brightkiln::audio::wav::WavFormat::Float32).expect("encode");
         assert_eq!(brightkiln::audio::decode::decode(&wav).expect("redecode"), audio);
     }
 });

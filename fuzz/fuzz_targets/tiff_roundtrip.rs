@@ -56,7 +56,8 @@ fn options(b: &[u8]) -> EncodeOptions {
         threads: 1 + (g(6) >> 3) as usize % 3,
         jpeg: JpegOptions {
             quality: 1 + g(7) % 100,
-            subsampling: [Subsampling::S444, Subsampling::S422, Subsampling::S420, Subsampling::S411][g(5) as usize % 4],
+            subsampling: [Subsampling::S444, Subsampling::S422, Subsampling::S420, Subsampling::S411]
+                [g(5) as usize % 4],
             color: [None, None, Some(JpegColor::Rgb), Some(JpegColor::Grey), Some(JpegColor::Cmyk)][g(1) as usize % 5],
             optimize: g(7) & 0x80 == 0,
             alpha: if g(4) & 0x80 == 0 { AlphaFill::default() } else { AlphaFill::Ignore },
@@ -72,7 +73,10 @@ fn check_jpeg(r: &Raster, meta: &ImageMeta, o: &EncodeOptions) {
         Err(e) => {
             assert_eq!(e.kind, ErrorKind::Invalid, "{e}");
             // a predictor, or tiles not a whole number of MCUs wide
-            assert!(o.predictor.is_some_and(|p| p != Predictor::None) || matches!(o.layout, EncodeLayout::Tiles { .. }), "{e}");
+            assert!(
+                o.predictor.is_some_and(|p| p != Predictor::None) || matches!(o.layout, EncodeLayout::Tiles { .. }),
+                "{e}"
+            );
             return;
         }
     };

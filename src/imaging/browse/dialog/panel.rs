@@ -129,7 +129,9 @@ struct Cmds {
 /// What a name dialog asks for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Purpose {
-    NewFolder,
+    /// A new folder in the folder shown when it was asked for.
+    NewFolder(PathBuf),
+    /// The entry at this path renamed, in its own folder.
     Rename(PathBuf),
 }
 
@@ -166,6 +168,9 @@ pub(crate) struct Panel {
     places: Arc<Mutex<PlaceList>>,
     pub user: UserPlaces,
     system: Vec<Place>,
+    /// The folder the panel keeps to (`BrowserOptions::root`) as given (shown first), and with links followed
+    /// (what folders are checked against).
+    root: Option<(PathBuf, PathBuf)>,
     listing: Option<Listing>,
     watcher: Option<Watcher>,
     infos: Infos,
@@ -421,6 +426,7 @@ impl Panel {
             places: place_list,
             user: o.places.clone(),
             system: o.system_places.clone().unwrap_or_else(crate::imaging::browse::places),
+            root: o.root.as_ref().map(|r| (r.clone(), std::fs::canonicalize(r).unwrap_or_else(|_| r.clone()))),
             listing: None,
             watcher: None,
             infos,
@@ -491,9 +497,44 @@ impl Panel {
         self.reload(ui);
     }
 
+    /// Shows the first folder: `folder`, else the root, else the home folder, else the current one; the root (or
+    /// the current folder) when that cannot be read.
+    pub(crate) fn start(&mut self, ui: &mut Ui, folder: Option<&Path>) {
+        let home = || {
+            crate::imaging::browse::places()
+                .into_iter()
+                .find(|p| p.kind == crate::imaging::browse::PlaceKind::Home)
+                .map(|p| p.path)
+        };
+        let cwd = std::env::current_dir().unwrap_or_default();
+        let root = self.root.as_ref().map(|(given, _)| given.clone());
+        let start = folder.map(Path::to_path_buf).or_else(|| root.clone()).or_else(home);
+        let start = start.unwrap_or_else(|| cwd.clone());
+        if self.go(ui, &start, true).is_err() {
+            let fallback = root.unwrap_or(cwd);
+            let _ = self.go(ui, &fallback, true);
+        }
+    }
+
+    /// Whether the panel may show `folder` (always, without a root; else when it is the root or inside it, links
+    /// followed).
+    pub(crate) fn allows(&self, folder: &Path) -> bool {
+        match &self.root {
+            None => true,
+            Some((_, r)) => std::fs::canonicalize(folder).is_ok_and(|f| f.starts_with(r)),
+        }
+    }
+
     /// Goes into `folder` (relative to the one shown, `~` for home); `history`: a new step of back and forward.
+    /// A folder outside the root is an error.
     pub fn go(&mut self, ui: &mut Ui, folder: &Path, history: bool) -> Result<(), ImagingError> {
         let path = self.resolve(folder);
+        if !self.allows(&path) {
+            return Err(ImagingError::invalid(format!(
+                "\"{}\" is outside the folder this browser keeps to",
+                path.display()
+            )));
+        }
         let listing = Listing::read(&path, &self.list_options())?;
         if history {
             self.history.truncate(if self.history.is_empty() { 0 } else { self.at + 1 });
@@ -1281,7 +1322,8 @@ impl Panel {
             .map(|i| if i == 1 { "New folder".to_string() } else { format!("New folder {i}") })
             .find(|n| !here.join(n).exists())
             .unwrap_or_else(|| "New folder".into());
-        self.ask_name(ui, "New folder", &name, Purpose::NewFolder);
+        let here = self.folder().to_path_buf();
+        self.ask_name(ui, "New folder", &name, Purpose::NewFolder(here));
     }
 
     /// Rename (F2, the entries' menu): asks for a new name for the entry under the cursor.
@@ -1305,10 +1347,14 @@ impl Panel {
             let _ = ui.message_dialog("Cannot use that name", why);
             return;
         }
-        let target = self.folder().join(&name);
+        // The folder the name was asked in, not the one shown now: the browser may have moved since.
+        let target = match &a.purpose {
+            Purpose::NewFolder(dir) => dir.join(&name),
+            Purpose::Rename(from) => from.parent().unwrap_or(Path::new("")).join(&name),
+        };
         let done = match &a.purpose {
-            Purpose::NewFolder if target.exists() => Err(format!("\"{name}\" exists already.")),
-            Purpose::NewFolder => std::fs::create_dir(&target).map_err(|e| e.to_string()),
+            Purpose::NewFolder(_) if target.exists() => Err(format!("\"{name}\" exists already.")),
+            Purpose::NewFolder(_) => std::fs::create_dir(&target).map_err(|e| e.to_string()),
             Purpose::Rename(from) if *from == target => Ok(()),
             Purpose::Rename(_) if target.exists() => Err(format!("\"{name}\" exists already.")),
             Purpose::Rename(from) => {

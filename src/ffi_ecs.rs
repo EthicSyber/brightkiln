@@ -2119,12 +2119,12 @@ pub unsafe extern "C" fn bk_ecs_ctx_ticks(ctx: *mut BkEcsSystemCtx, last_run: *m
     })
 }
 
-/// Writes the system's commands to `*cmds`: applied after it returns, usable only while it runs, never freed.
+/// Writes the system's commands to `*out_cmds`: applied after it returns, usable only while it runs, never freed.
 #[no_mangle]
-pub unsafe extern "C" fn bk_ecs_ctx_commands(ctx: *mut BkEcsSystemCtx, cmds: *mut *mut BkEcsCommands) -> i32 {
+pub unsafe extern "C" fn bk_ecs_ctx_commands(ctx: *mut BkEcsSystemCtx, out_cmds: *mut *mut BkEcsCommands) -> i32 {
     run(|| {
         let h = ctx as usize;
-        let o = out(cmds, "the commands")?;
+        let o = out(out_cmds, "the commands")?;
         if h == 0 {
             return Err(fail(BK_ERR_NULL, "the system context is null"));
         }

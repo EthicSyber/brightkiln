@@ -87,8 +87,8 @@ pub use convert::ConvertOptions;
 pub use dither::{DiffusionKernel, Dither};
 pub use edge::{grow, Edge};
 pub use file::{
-    decode, decode_animated, encode, encode_animated, open, open_animated, save, save_animated, EncodeOptions, Format,
-    OpenOptions, Opened, OpenedAnimation,
+    decode, decode_animated, encode, encode_animated, open, open_animated, save, save_animated, write_atomic,
+    EncodeOptions, Format, OpenOptions, Opened, OpenedAnimation,
 };
 pub use layout::FrameLayout;
 pub use math::{linear_to_srgb, srgb_to_linear};

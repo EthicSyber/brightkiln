@@ -165,7 +165,7 @@ pub unsafe extern "C" fn bk_img_doc_load(
     })
 }
 
-/// Reads the file at `path` (UTF-8) as `bk_img_doc_load` does; a file that cannot be read is `BK_ERR_IO`.
+/// Reads the file at `path` (the system's bytes) as `bk_img_doc_load` does; a file that cannot be read is `BK_ERR_IO`.
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_doc_open(
     path: *const c_char,
@@ -190,10 +190,10 @@ pub unsafe extern "C" fn bk_img_doc_open(
 pub unsafe extern "C" fn bk_img_doc_from_image(
     raster: *const BkImgRaster,
     meta: *const BkImgMeta,
-    doc: *mut *mut BkImgDoc,
+    out_doc: *mut *mut BkImgDoc,
 ) -> i32 {
     irun(|| {
-        let o = out(doc, "the new document")?;
+        let o = out(out_doc, "the new document")?;
         let r = self::raster(raster)?;
         let m = meta_or_default(meta)?;
         let d = Document::from_image(&r, m).map_err(ierr)?;
@@ -220,7 +220,7 @@ pub unsafe extern "C" fn bk_img_doc_to_bkimage(
     })
 }
 
-/// Writes the document as a `.bkimage` file at `path` (UTF-8; written beside it, then renamed onto it).
+/// Writes the document as a `.bkimage` file at `path` (the system's bytes; written beside it, then renamed onto it).
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_doc_save(
     doc: *const BkImgDoc,
@@ -260,7 +260,7 @@ pub unsafe extern "C" fn bk_img_doc_to_ora(
     })
 }
 
-/// Writes the document as an OpenRaster file at `path` (UTF-8; written beside it, then renamed onto it), with
+/// Writes the document as an OpenRaster file at `path` (the system's bytes; written beside it, then renamed onto it), with
 /// options and warnings as `bk_img_doc_to_ora`.
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_doc_save_ora(
@@ -303,7 +303,7 @@ pub unsafe extern "C" fn bk_img_doc_to_psd(
     })
 }
 
-/// Writes the document as a PSD file at `path` (UTF-8; written beside it, then renamed onto it), with options and
+/// Writes the document as a PSD file at `path` (the system's bytes; written beside it, then renamed onto it), with options and
 /// warnings as `bk_img_doc_to_psd`.
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_doc_save_psd(
@@ -324,7 +324,7 @@ pub unsafe extern "C" fn bk_img_doc_save_psd(
     })
 }
 
-/// The preview of a `.bkimage` file in memory as a new 8-bit RGBA raster in `*raster` (null when the file has
+/// The preview of a `.bkimage` file in memory as a new 8-bit RGBA raster in `*out_raster` (null when the file has
 /// none), reading nothing else of the file. Options as `bk_img_decode`'s (the limits).
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_doc_read_preview(
@@ -332,10 +332,10 @@ pub unsafe extern "C" fn bk_img_doc_read_preview(
     len: usize,
     options: *const c_char,
     options_len: usize,
-    raster: *mut *mut BkImgRaster,
+    out_raster: *mut *mut BkImgRaster,
 ) -> i32 {
     irun(|| {
-        let o = out(raster, "the raster")?;
+        let o = out(out_raster, "the raster")?;
         let d = input(data, len, "data")?;
         let opts = crate::ffi_imaging::open_text(options, options_len)?;
         *o = match doc::read_preview(d, &opts).map_err(ierr)? {
@@ -371,7 +371,7 @@ pub unsafe extern "C" fn bk_img_doc_export(
     })
 }
 
-/// Exports as `bk_img_doc_export` into the file at `path` (UTF-8); empty options take the format and its
+/// Exports as `bk_img_doc_export` into the file at `path` (the system's bytes); empty options take the format and its
 /// defaults from the path's extension.
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_doc_export_to(
@@ -407,10 +407,10 @@ pub unsafe extern "C" fn bk_img_doc_export_layers(
     options: *const c_char,
     options_len: usize,
     control: *const BkImgControl,
-    files: *mut *mut BkImgLayerFiles,
+    out_files: *mut *mut BkImgLayerFiles,
 ) -> i32 {
     irun(|| {
-        let of = out(files, "the files")?;
+        let of = out(out_files, "the files")?;
         let o = layer_opts(options, options_len, control)?;
         let d = self::doc(doc)?;
         let fs = d.export_layers(&o).map_err(ierr)?;
@@ -427,7 +427,7 @@ pub unsafe extern "C" fn bk_img_doc_export_layers(
     })
 }
 
-/// Writes each layer to its own file in the folder `dir` (UTF-8; made if missing, files of the same names
+/// Writes each layer to its own file in the folder `dir` (the system's bytes; made if missing, files of the same names
 /// replaced), as `bk_img_doc_export_layers` makes them; `*count` (null: not wanted) gets how many.
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_doc_export_layers_to(

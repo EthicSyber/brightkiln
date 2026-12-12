@@ -522,8 +522,16 @@ impl EncodeOptions {
         }
     }
 
-    /// The same options with `threads` threads for encoders that use them (the bytes are the same with any count).
-    pub(crate) fn with_threads(&self, threads: usize) -> EncodeOptions {
+    /// The same options with `threads` threads for the encoders that use them (JPEG, TIFF, WebP, and GIF's
+    /// quantizing; the others are unchanged). The bytes written are the same with any count; 0 is one per core.
+    ///
+    /// ```
+    /// use brightkiln::imaging::{jpeg, EncodeOptions};
+    /// let o = EncodeOptions::Jpeg(jpeg::EncodeOptions::default()).with_threads(4);
+    /// assert!(matches!(&o, EncodeOptions::Jpeg(j) if j.threads == 4));
+    /// assert_eq!(EncodeOptions::Qoi.with_threads(4), EncodeOptions::Qoi);
+    /// ```
+    pub fn with_threads(&self, threads: usize) -> EncodeOptions {
         let mut o = self.clone();
         match &mut o {
             EncodeOptions::Jpeg(j) => j.threads = threads,
@@ -650,7 +658,25 @@ pub fn save(path: impl AsRef<Path>, r: &Raster, meta: &ImageMeta, opts: &EncodeO
     write_file(path.as_ref(), &bytes)
 }
 
-/// Writes `bytes` to `path` through a temporary file in the same folder.
+/// Writes `bytes` to the file at `path` as every brightkiln writer does: into a temporary file beside it, then
+/// renamed onto it, so a reader never sees half a file and a failed write leaves the old file as it was.
+///
+/// ```
+/// use brightkiln::imaging;
+/// let dir = std::env::temp_dir().join(format!("bk_write_atomic_doc_{}", std::process::id()));
+/// std::fs::create_dir_all(&dir).unwrap();
+/// let path = dir.join("notes.txt");
+/// imaging::write_atomic(&path, b"first").unwrap();
+/// imaging::write_atomic(&path, b"second").unwrap();
+/// assert_eq!(std::fs::read(&path).unwrap(), b"second");
+/// assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+/// std::fs::remove_dir_all(&dir).unwrap();
+/// ```
+pub fn write_atomic(path: impl AsRef<Path>, bytes: &[u8]) -> Result<(), ImagingError> {
+    write_file(path.as_ref(), bytes)
+}
+
+/// Writes `bytes` to `path` through a temporary file in the same folder ([`write_atomic`]).
 pub(crate) fn write_file(path: &Path, bytes: &[u8]) -> Result<(), ImagingError> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNTER: AtomicU64 = AtomicU64::new(0);

@@ -4,6 +4,7 @@ and the bucket, checked with hashlib); places and dates; a save dialog driven th
 picks the format, an existing file asks first); the browser panel's events; bad arguments."""
 import hashlib
 import os
+import pathlib
 import time
 
 import pytest
@@ -238,6 +239,12 @@ def test_the_browser_panel(pics):
     assert b.folder == sub and b.state()["view"] == "grid"
     b.go("..")
     assert b.folder == pics
+    # A root keeps it inside: going above it is refused, the folder kept.
+    kept = browse.Browser(ui.Ui(600, 400), ui.ROOT, root=pathlib.Path(sub), watch_ms=0, system_places=[])
+    assert kept.folder == sub
+    with pytest.raises(im.ImagingError, match="outside the folder"):
+        kept.go("..")
+    assert kept.folder == sub
     other = ui.Ui(10, 10)
     with pytest.raises(TypeError):
         b.handle("clicked")

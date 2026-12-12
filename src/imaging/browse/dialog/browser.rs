@@ -48,16 +48,7 @@ impl Browser {
     /// twenty unnamed commands to the `Ui`; its shortcuts work while the focus is inside it.
     pub fn new(ui: &mut Ui, parent: WidgetId, o: BrowserOptions) -> Result<Browser, UiError> {
         let mut panel = Panel::new(ui, parent, None, &o)?;
-        let start = o.folder.clone().or_else(|| {
-            crate::imaging::browse::places()
-                .into_iter()
-                .find(|p| p.kind == crate::imaging::browse::PlaceKind::Home)
-                .map(|p| p.path)
-        });
-        let start = start.or_else(|| std::env::current_dir().ok()).unwrap_or_default();
-        if panel.go(ui, &start, true).is_err() {
-            let _ = panel.go(ui, &std::env::current_dir().unwrap_or_default(), true);
-        }
+        panel.start(ui, o.folder.as_deref());
         let last = panel.folder().to_path_buf();
         Ok(Browser { panel, last })
     }

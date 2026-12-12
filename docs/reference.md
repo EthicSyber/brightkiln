@@ -43,7 +43,13 @@ import brightkiln as bk
 - **Clipping.** Drawing outside a surface is not an error; the outside part is simply not drawn.
 - **Targets.** Wherever a function takes a *target* it accepts a `Surface` or a `gpu.Canvas`.
 - **Errors.** Problems reported by the native library raise `BrightkilnError` (a `RuntimeError`), with the
-  library's explanation in the message.
+  library's explanation in the message. Each module's own errors subclass it (`imaging.ImagingError`,
+  `data.DataError`, `compress.CompressError`, `text.TextError`, `ecs.WorldTextError`); those about bad input are
+  also `ValueError`s.
+- **Paths.** A path is a `str`, `bytes` or any path-like object (`pathlib.Path`), passed to the library as the
+  system's bytes (`os.fsencode`), so a file name that is not UTF-8 works where the file system has one (Linux;
+  macOS's take UTF-8 names only), as `os.listdir` gives it; paths the library gives back are `str` (`os.fsdecode`) and name the same file. Paths inside JSON
+  (batch documents, scripts) are text.
 - **Threads and windows.** Open windows on the main thread. Any number can be open at once, software and GPU
   alike, each with its own events (see [Window (software)](#window-software)).
 

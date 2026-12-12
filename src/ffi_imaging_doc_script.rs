@@ -4,7 +4,7 @@
 
 use crate::ffi_collide::{lock, out, put, yes};
 use crate::ffi_ecs::{add, find, table, Table};
-use crate::ffi_imaging::{bad, ctl, free_keep, irun, opt_text, path_arg, terr, BkImgControl};
+use crate::ffi_imaging::{bad, ctl, free_keep, irun, opt_path, opt_text, path_arg, terr, BkImgControl};
 use crate::ffi_imaging_doc::{new_doc, with_hist, BkImgDoc};
 use crate::imaging::batch::LoadOptions;
 use crate::imaging::doc::{PlayOptions, Script, ScriptSaveOptions};
@@ -62,15 +62,15 @@ pub unsafe extern "C" fn bk_img_doc_recording(doc: *const BkImgDoc) -> i32 {
 /// Stops recording and gives the script as a new handle (a step still open is left out). Fails when the
 /// document is not recording.
 #[no_mangle]
-pub unsafe extern "C" fn bk_img_doc_record_take(doc: *mut BkImgDoc, script: *mut *mut BkImgScript) -> i32 {
+pub unsafe extern "C" fn bk_img_doc_record_take(doc: *mut BkImgDoc, out_script: *mut *mut BkImgScript) -> i32 {
     with_hist(doc, |d| {
-        out(script, "the new script")?;
+        out(out_script, "the new script")?;
         let s = d.take_script().ok_or_else(|| bad("the document is not recording"))?;
-        new_script(s, script)
+        new_script(s, out_script)
     })
 }
 
-/// Reads a script from JSON text (`len` bytes); pictures given as files are read from `base` (UTF-8, `base_len`
+/// Reads a script from JSON text (`len` bytes); pictures given as files are read from `base` (the system's bytes, `base_len`
 /// bytes; null with 0: the current folder). Text errors carry their line, column and path
 /// (`bk_data_error_position`).
 #[no_mangle]
@@ -79,24 +79,24 @@ pub unsafe extern "C" fn bk_img_script_from_text(
     len: usize,
     base: *const c_char,
     base_len: usize,
-    script: *mut *mut BkImgScript,
+    out_script: *mut *mut BkImgScript,
 ) -> i32 {
     irun(|| {
-        out(script, "the new script")?;
+        out(out_script, "the new script")?;
         let t = opt_text(text, len, "script text")?.ok_or_else(|| bad("the script text is empty"))?;
         let o =
-            LoadOptions { base: opt_text(base, base_len, "base folder")?.unwrap_or("").into(), ..Default::default() };
-        new_script(Script::from_text(t, &o).map_err(terr)?, script)
+            LoadOptions { base: opt_path(base, base_len, "base folder")?.unwrap_or_default(), ..Default::default() };
+        new_script(Script::from_text(t, &o).map_err(terr)?, out_script)
     })
 }
 
 /// Reads a script from a file (JSON or the binary form; pictures given as files are read from its folder).
 #[no_mangle]
-pub unsafe extern "C" fn bk_img_script_load(path: *const c_char, len: usize, script: *mut *mut BkImgScript) -> i32 {
+pub unsafe extern "C" fn bk_img_script_load(path: *const c_char, len: usize, out_script: *mut *mut BkImgScript) -> i32 {
     irun(|| {
-        out(script, "the new script")?;
+        out(out_script, "the new script")?;
         let p = path_arg(path, len)?;
-        new_script(Script::load(&p, &LoadOptions::default()).map_err(terr)?, script)
+        new_script(Script::load(&p, &LoadOptions::default()).map_err(terr)?, out_script)
     })
 }
 
@@ -192,9 +192,9 @@ pub unsafe extern "C" fn bk_img_script_info(
 
 /// A new empty document of the script's canvas (its history off).
 #[no_mangle]
-pub unsafe extern "C" fn bk_img_script_new_document(script: *const BkImgScript, doc: *mut *mut BkImgDoc) -> i32 {
+pub unsafe extern "C" fn bk_img_script_new_document(script: *const BkImgScript, out_doc: *mut *mut BkImgDoc) -> i32 {
     irun(|| {
-        let o = out(doc, "the new document")?;
+        let o = out(out_doc, "the new document")?;
         let d = self::script(script)?.new_document().map_err(crate::ffi_imaging::ierr)?;
         *o = new_doc(d);
         Ok(BK_OK)

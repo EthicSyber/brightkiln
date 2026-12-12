@@ -9077,7 +9077,7 @@ typedef struct {
  */
 typedef struct {
   /**
-   * The settings folder (UTF-8, `settings_len` bytes; null with 0: none, nothing is written; for scripts, a
+   * The settings folder (`settings_len` bytes, the system's; null with 0: none, nothing is written; for scripts, a
    * `settings` folder inside the output folder).
    */
   const char *settings;
@@ -9106,7 +9106,7 @@ typedef struct {
    */
   float scale;
   /**
-   * Scripts: the output folder (UTF-8, `out_len` bytes; made if missing): screenshots, files answered to file
+   * Scripts: the output folder (`out_len` bytes, the system's; made if missing): screenshots, files answered to file
    * dialogs and the settings folder go there.
    */
   const char *out;
@@ -16829,10 +16829,10 @@ int32_t bk_ecs_ctx_ticks(BkEcsSystemCtx *ctx,
                          uint64_t *this_run);
 
 /**
- * Writes the system's commands to `*cmds`: applied after it returns, usable only while it runs, never freed.
+ * Writes the system's commands to `*out_cmds`: applied after it returns, usable only while it runs, never freed.
  */
 int32_t bk_ecs_ctx_commands(BkEcsSystemCtx *ctx,
-                            BkEcsCommands **cmds);
+                            BkEcsCommands **out_cmds);
 
 /**
  * Lists the sequence numbers of the events of kind `kind` sent since this system last read them (each one once,
@@ -17307,7 +17307,7 @@ int32_t bk_data_error_text(uint8_t *buf,
 /**
  * Makes a document whose root is null. Free with `bk_data_doc_free`.
  */
-int32_t bk_data_doc_new(BkDataDoc **doc);
+int32_t bk_data_doc_new(BkDataDoc **out_doc);
 
 /**
  * Frees the handle (null is fine).
@@ -17327,17 +17327,17 @@ int32_t bk_data_parse(uint32_t format,
                       const uint8_t *bytes,
                       size_t len,
                       const BkDataOptions *opts,
-                      BkDataDoc **doc);
+                      BkDataDoc **out_doc);
 
 /**
- * Reads the file at `path` (`path_len` bytes of UTF-8) in `format` into a new document. A file that cannot be
+ * Reads the file at `path` (`path_len` bytes, the system's) in `format` into a new document. A file that cannot be
  * read gives `BK_ERR_IO`.
  */
 int32_t bk_data_load(uint32_t format,
                      const char *path,
                      size_t path_len,
                      const BkDataOptions *opts,
-                     BkDataDoc **doc);
+                     BkDataDoc **out_doc);
 
 /**
  * Writes the subtree at `node` in `format`: up to `cap` bytes to `buf` (not zero-terminated) and the full length
@@ -17619,7 +17619,7 @@ int32_t bk_data_add_copy(BkDataDoc *doc,
  */
 int32_t bk_data_reader_new(uint32_t format,
                            const BkDataOptions *opts,
-                           BkDataReader **reader);
+                           BkDataReader **out_reader);
 
 /**
  * Frees the handle (null is fine).
@@ -17655,13 +17655,13 @@ int32_t bk_data_reader_next(BkDataReader *reader,
                             BkDataEvent *event);
 
 /**
- * The next whole document: `BK_DATA_EVENT` with a new document in `*doc` (free it with `bk_data_doc_free`),
+ * The next whole document: `BK_DATA_EVENT` with a new document in `*out_doc` (free it with `bk_data_doc_free`),
  * `BK_DATA_NEED_MORE` or `BK_DATA_END`. One document per top-level value (JSON Lines, several binary values; in
  * XML each top-level node, whitespace between them skipped) and, for CSV, one per row (an array, or an object
  * with `csv.header`). A reader gives either events or documents, not both.
  */
 int32_t bk_data_reader_next_document(BkDataReader *reader,
-                                     BkDataDoc **doc);
+                                     BkDataDoc **out_doc);
 
 /**
  * Writes the last event's text (up to `cap` bytes, full length to `*len`).
@@ -17697,7 +17697,7 @@ int32_t bk_data_reader_attr_value(const BkDataReader *reader,
  */
 int32_t bk_data_writer_new(uint32_t format,
                            const BkDataOptions *opts,
-                           BkDataWriter **writer);
+                           BkDataWriter **out_writer);
 
 /**
  * Makes a streaming writer of `format` that writes to the file at `path` (created or replaced).
@@ -17706,7 +17706,7 @@ int32_t bk_data_writer_new_file(uint32_t format,
                                 const char *path,
                                 size_t path_len,
                                 const BkDataOptions *opts,
-                                BkDataWriter **writer);
+                                BkDataWriter **out_writer);
 
 /**
  * Makes a JSON Lines writer (one compact value per line, any number of values): to the file at `path`, or to
@@ -17715,7 +17715,7 @@ int32_t bk_data_writer_new_file(uint32_t format,
 int32_t bk_data_writer_new_lines(const char *path,
                                  size_t path_len,
                                  const BkDataOptions *opts,
-                                 BkDataWriter **writer);
+                                 BkDataWriter **out_writer);
 
 /**
  * Makes a binary-form writer of several values (any number): to the file at `path`, or to memory when `path`
@@ -17724,7 +17724,7 @@ int32_t bk_data_writer_new_lines(const char *path,
 int32_t bk_data_writer_new_multiple(const char *path,
                                     size_t path_len,
                                     const BkDataOptions *opts,
-                                    BkDataWriter **writer);
+                                    BkDataWriter **out_writer);
 
 /**
  * Frees the handle (null is fine). A file writer not finished leaves its file incomplete.
@@ -17784,7 +17784,7 @@ int32_t bk_data_writer_take(BkDataWriter *writer,
 /**
  * Makes an empty entity map. Free with `bk_ecs_entity_map_free`.
  */
-int32_t bk_ecs_entity_map_new(BkEcsEntityMap **map);
+int32_t bk_ecs_entity_map_new(BkEcsEntityMap **out_map);
 
 /**
  * Frees the handle (null is fine).
@@ -17888,7 +17888,7 @@ int32_t bk_ecs_world_write_data(const BkEcsWorld *world,
                                 size_t *len);
 
 /**
- * Writes the world in `format` to the file at `path` (`path_len` bytes of UTF-8), replacing it: `BK_ERR_IO` if
+ * Writes the world in `format` to the file at `path` (`path_len` bytes, the system's), replacing it: `BK_ERR_IO` if
  * that fails.
  */
 int32_t bk_ecs_world_save_data(const BkEcsWorld *world,
@@ -17991,17 +17991,17 @@ int32_t bk_zip_reader_from_bytes(const uint8_t *data,
                                  size_t len,
                                  const char *options,
                                  size_t options_len,
-                                 BkZipReader **reader);
+                                 BkZipReader **out_reader);
 
 /**
- * Opens the archive at `path` (UTF-8); its entries' data is read from the file when asked for. Options as
+ * Opens the archive at `path` (the system's bytes); its entries' data is read from the file when asked for. Options as
  * `bk_zip_reader_from_bytes`'s.
  */
 int32_t bk_zip_reader_open(const char *path,
                            size_t path_len,
                            const char *options,
                            size_t options_len,
-                           BkZipReader **reader);
+                           BkZipReader **out_reader);
 
 /**
  * The archive as a whole.
@@ -18053,7 +18053,7 @@ size_t bk_zip_reader_live_handles(void);
 /**
  * A new archive written in memory.
  */
-int32_t bk_zip_writer_new(BkZipWriter **writer);
+int32_t bk_zip_writer_new(BkZipWriter **out_writer);
 
 /**
  * Adds an entry named `name` (UTF-8, unique) holding `len` bytes at `data`. Options as `EntryOptions` text
@@ -18099,9 +18099,11 @@ int32_t bk_zip_writer_set_comment(const BkZipWriter *writer, const uint8_t *data
 int32_t bk_zip_writer_finish(const BkZipWriter *writer, uint8_t **data, size_t *len);
 
 /**
- * Finishes the archive and writes it at `path` (UTF-8; written beside it, then renamed onto it).
+ * Finishes the archive and writes it at `path` (the system's bytes; written beside it, then renamed onto it).
  */
-int32_t bk_zip_writer_save(const BkZipWriter *writer, const char *path, size_t path_len);
+int32_t bk_zip_writer_save(const BkZipWriter *writer,
+                           const char *path,
+                           size_t path_len);
 
 /**
  * Frees the writer (null is fine), finished or not.
@@ -18233,7 +18235,7 @@ int32_t bk_img_format_can_animate(uint32_t format);
 /**
  * Makes a control handle: all cores (threads 0), not cancelled. Free with `bk_img_control_free`.
  */
-int32_t bk_img_control_new(BkImgControl **control);
+int32_t bk_img_control_new(BkImgControl **out_control);
 
 /**
  * Frees the handle (null is fine). A call already running with it keeps its own reference to the cancel flag.
@@ -18278,7 +18280,7 @@ int32_t bk_img_control_cancelled(const BkImgControl *control);
 int32_t bk_img_raster_new(uint32_t w,
                           uint32_t h,
                           const BkImgPixelFormat *format,
-                          BkImgRaster **raster);
+                          BkImgRaster **out_raster);
 
 /**
  * Makes a `w` x `h` raster in `format` from pixels in that format: row `i` starts at byte `i * stride` of `data`
@@ -18291,12 +18293,12 @@ int32_t bk_img_raster_from_bytes(uint32_t w,
                                  const uint8_t *data,
                                  size_t len,
                                  size_t stride,
-                                 BkImgRaster **raster);
+                                 BkImgRaster **out_raster);
 
 /**
  * A new handle to a copy of the raster (cheap: the copies share their tiles until one is changed).
  */
-int32_t bk_img_raster_clone(const BkImgRaster *src, BkImgRaster **raster);
+int32_t bk_img_raster_clone(const BkImgRaster *src, BkImgRaster **out_raster);
 
 /**
  * Frees the handle (null is fine).
@@ -18393,7 +18395,7 @@ int32_t bk_img_raster_convert(const BkImgRaster *raster,
                               const char *options,
                               size_t options_len,
                               const BkImgControl *control,
-                              BkImgRaster **result);
+                              BkImgRaster **out_result);
 
 /**
  * 1 if two rasters are equal (size, format, palette and every byte of every pixel), 0 if not.
@@ -18403,7 +18405,7 @@ int32_t bk_img_raster_equal(const BkImgRaster *a, const BkImgRaster *b);
 /**
  * A new raster holding a copy of a software surface (8-bit sRGB RGBA).
  */
-int32_t bk_img_raster_from_surface(const BkSurface *surface, BkImgRaster **raster);
+int32_t bk_img_raster_from_surface(const BkSurface *surface, BkImgRaster **out_raster);
 
 /**
  * A new software surface (free with `bk_surface_free`) of the raster converted to 8-bit sRGB RGBA, with
@@ -18412,17 +18414,17 @@ int32_t bk_img_raster_from_surface(const BkSurface *surface, BkImgRaster **raste
 int32_t bk_img_raster_to_surface(const BkImgRaster *raster,
                                  const char *options,
                                  size_t options_len,
-                                 BkSurface **surface);
+                                 BkSurface **out_surface);
 
 /**
  * Makes empty metadata (orientation normal, nothing else). Free with `bk_img_meta_free`.
  */
-int32_t bk_img_meta_new(BkImgMeta **meta);
+int32_t bk_img_meta_new(BkImgMeta **out_meta);
 
 /**
  * A new handle to a copy of the metadata.
  */
-int32_t bk_img_meta_clone(const BkImgMeta *src, BkImgMeta **meta);
+int32_t bk_img_meta_clone(const BkImgMeta *src, BkImgMeta **out_meta);
 
 /**
  * Frees the handle (null is fine).
@@ -18498,7 +18500,7 @@ int32_t bk_img_decode(const uint8_t *data,
                       BkImgDecoded *result);
 
 /**
- * Reads and decodes the file at `path` (UTF-8) as `bk_img_decode`; a file that cannot be read is `BK_ERR_IO`.
+ * Reads and decodes the file at `path` (the system's bytes) as `bk_img_decode`; a file that cannot be read is `BK_ERR_IO`.
  */
 int32_t bk_img_open(const char *path,
                     size_t path_len,
@@ -18521,7 +18523,7 @@ int32_t bk_img_encode(const BkImgRaster *raster,
                       size_t *len);
 
 /**
- * Encodes as `bk_img_encode` and writes the file at `path` (UTF-8); empty options take the format and its
+ * Encodes as `bk_img_encode` and writes the file at `path` (the system's bytes); empty options take the format and its
  * defaults from the path's extension.
  */
 int32_t bk_img_save(const char *path,
@@ -18545,7 +18547,7 @@ int32_t bk_img_probe(const uint8_t *data,
  */
 int32_t bk_img_anim_new(uint32_t w,
                         uint32_t h,
-                        BkImgAnim **anim);
+                        BkImgAnim **out_anim);
 
 /**
  * Makes an animation of one frame: a copy of the raster filling the canvas, played once, with a copy of the
@@ -18553,7 +18555,7 @@ int32_t bk_img_anim_new(uint32_t w,
  */
 int32_t bk_img_anim_from_raster(const BkImgRaster *raster,
                                 const BkImgMeta *meta,
-                                BkImgAnim **anim);
+                                BkImgAnim **out_anim);
 
 /**
  * Makes an animation from whole pictures of one size and format, shown for `delays[i]` (`BkImgFrame`'s
@@ -18564,12 +18566,12 @@ int32_t bk_img_anim_from_canvases(const BkImgRaster *const *rasters,
                                   const BkImgFrame *delays,
                                   size_t count,
                                   uint8_t crop,
-                                  BkImgAnim **anim);
+                                  BkImgAnim **out_anim);
 
 /**
  * A new handle to a copy of the animation (cheap: frames share their tiles).
  */
-int32_t bk_img_anim_clone(const BkImgAnim *src, BkImgAnim **anim);
+int32_t bk_img_anim_clone(const BkImgAnim *src, BkImgAnim **out_anim);
 
 /**
  * Frees the handle (null is fine).
@@ -18600,12 +18602,12 @@ int32_t bk_img_anim_set_info(BkImgAnim *anim,
                              const BkImgAnimInfo *info);
 
 /**
- * Frame `index`: its fields into `*frame` and, when `raster` is not null, a new handle to a copy of its pixels.
+ * Frame `index`: its fields into `*frame` and, when `out_raster` is not null, a new handle to a copy of its pixels.
  */
 int32_t bk_img_anim_frame(const BkImgAnim *anim,
                           size_t index,
                           BkImgFrame *frame,
-                          BkImgRaster **raster);
+                          BkImgRaster **out_raster);
 
 /**
  * Sets frame `index`'s fields from `*frame` and, when `raster` is not null, its pixels to a copy of that raster.
@@ -18630,11 +18632,11 @@ int32_t bk_img_anim_insert_frame(BkImgAnim *anim,
 int32_t bk_img_anim_remove_frame(BkImgAnim *anim, size_t index);
 
 /**
- * The still image for readers that do not animate: 1 with a new handle to a copy in `*raster`, 0 when there is
+ * The still image for readers that do not animate: 1 with a new handle to a copy in `*out_raster`, 0 when there is
  * none.
  */
 int32_t bk_img_anim_still(const BkImgAnim *anim,
-                          BkImgRaster **raster);
+                          BkImgRaster **out_raster);
 
 /**
  * Sets the still image to a copy of `raster`; null removes it.
@@ -18644,7 +18646,7 @@ int32_t bk_img_anim_set_still(BkImgAnim *anim, const BkImgRaster *raster);
 /**
  * A new metadata handle holding a copy of the animation's metadata.
  */
-int32_t bk_img_anim_meta(const BkImgAnim *anim, BkImgMeta **meta);
+int32_t bk_img_anim_meta(const BkImgAnim *anim, BkImgMeta **out_meta);
 
 /**
  * Sets the animation's metadata to a copy of `meta` (null: empty metadata).
@@ -18667,10 +18669,10 @@ int32_t bk_img_anim_compose(const BkImgAnim *anim,
                             const char *options,
                             size_t options_len,
                             const BkImgControl *control,
-                            BkImgRaster **raster);
+                            BkImgRaster **out_raster);
 
 /**
- * Every canvas, one per frame in order, as new raster handles into `rasters` (room for `cap`; `*count` is set to
+ * Every canvas, one per frame in order, as new raster handles into `out_rasters` (room for `cap`; `*count` is set to
  * the frame count first, and a `cap` below it is `BK_ERR_INVALID` before any work). The control's cancel flag is
  * checked before each canvas; on an error no handle is left behind.
  */
@@ -18678,7 +18680,7 @@ int32_t bk_img_anim_canvases(const BkImgAnim *anim,
                              const char *options,
                              size_t options_len,
                              const BkImgControl *control,
-                             BkImgRaster **rasters,
+                             BkImgRaster **out_rasters,
                              size_t cap,
                              size_t *count);
 
@@ -18694,7 +18696,7 @@ int32_t bk_img_decode_animated(const uint8_t *data,
                                BkImgDecodedAnim *result);
 
 /**
- * Reads and decodes the file at `path` (UTF-8) as `bk_img_decode_animated`.
+ * Reads and decodes the file at `path` (the system's bytes) as `bk_img_decode_animated`.
  */
 int32_t bk_img_open_animated(const char *path,
                              size_t path_len,
@@ -18715,7 +18717,7 @@ int32_t bk_img_encode_animated(const BkImgAnim *anim,
                                size_t *len);
 
 /**
- * Encodes as `bk_img_encode_animated` and writes the file at `path` (UTF-8); empty options take the format from
+ * Encodes as `bk_img_encode_animated` and writes the file at `path` (the system's bytes); empty options take the format from
  * the extension.
  */
 int32_t bk_img_save_animated(const char *path,
@@ -18860,7 +18862,7 @@ int32_t bk_img_meta_remove_segment(BkImgMeta *meta, size_t index);
 /**
  * Makes an empty set of sources. Free with `bk_img_sources_free`.
  */
-int32_t bk_img_sources_new(BkImgSources **sources);
+int32_t bk_img_sources_new(BkImgSources **out_sources);
 
 /**
  * Frees the handle (null is fine). Steps and pipelines read with it keep their own copies of its pictures.
@@ -18944,11 +18946,11 @@ int32_t bk_img_apply(const BkImgRaster *raster,
 /**
  * A lossless quarter turn, half turn or mirror: `orientation` is the EXIF value (1 normal, 2 mirrored
  * horizontally, 3 turned 180°, 4 mirrored vertically, 5 transposed, 6 turned 90° clockwise, 7 transversed,
- * 8 turned 270°). The result is a new raster in `*result`.
+ * 8 turned 270°). The result is a new raster in `*out_result`.
  */
 int32_t bk_img_orient(const BkImgRaster *raster,
                       uint32_t orientation,
-                      BkImgRaster **result);
+                      BkImgRaster **out_result);
 
 /**
  * Turns the raster as its metadata's orientation says (null metadata: normal) and gives the turned raster and
@@ -18962,20 +18964,20 @@ int32_t bk_img_auto_orient(const BkImgRaster *raster,
 /**
  * Blends `src` over `dst` (the same size) with a blend mode: options as text, `{"mode": "multiply"}` (`mode`:
  * `"normal"` by default, or any blend mode of the overlay step; `light`, `dither`), on the control's threads,
- * its cancel flag checked while it runs. The result is a new raster in `*result`.
+ * its cancel flag checked while it runs. The result is a new raster in `*out_result`.
  */
 int32_t bk_img_blend(const BkImgRaster *dst,
                      const BkImgRaster *src,
                      const char *options,
                      size_t options_len,
                      const BkImgControl *control,
-                     BkImgRaster **result);
+                     BkImgRaster **out_result);
 
 /**
  * Composites `src` onto `dst` (any sizes): options as text with the overlay step's compositing keys (`x`, `y`,
  * `op`, `blend`, `opacity`, `mask`, `luma_weights`, `light`, `dither`; `{"op": "over", "x": 4, "mask": {"image":
  * "m"}}`), the mask's image taken by name from `sources` (null: none), on the control's threads, its cancel flag
- * checked while it runs. The result, the destination's size, is a new raster in `*result`.
+ * checked while it runs. The result, the destination's size, is a new raster in `*out_result`.
  */
 int32_t bk_img_composite(const BkImgRaster *dst,
                          const BkImgRaster *src,
@@ -18983,17 +18985,17 @@ int32_t bk_img_composite(const BkImgRaster *dst,
                          size_t options_len,
                          const BkImgSources *sources,
                          const BkImgControl *control,
-                         BkImgRaster **result);
+                         BkImgRaster **out_result);
 
 /**
  * Counts the raster's stored values: options as text (`bins` 4096 and `range` `[0, 1]` for float images,
- * `skip_transparent`, `luma`), on the control's threads. The counts are a new histogram handle in `*result`.
+ * `skip_transparent`, `luma`), on the control's threads. The counts are a new histogram handle in `*out_result`.
  */
 int32_t bk_img_histogram(const BkImgRaster *raster,
                          const char *options,
                          size_t options_len,
                          const BkImgControl *control,
-                         BkImgHistogram **result);
+                         BkImgHistogram **out_result);
 
 /**
  * Frees the handle (null is fine).
@@ -19051,17 +19053,17 @@ int32_t bk_img_auto_contrast_settings(const BkImgRaster *raster,
                                       size_t *len);
 
 /**
- * Edge detection with the detect_edges step's options as text (`operator`, `scale`, `direction`, `edge`,
- * `light`, `dither`), on the control's threads: the edge strength is a new raster in `*magnitude` and, when the
- * options ask for `"direction": true`, the gradient direction (radians, grey floats) in `*direction` (null
- * otherwise; `direction` itself may be null when not wanted).
+ * Edge detection with the detect_edges step's options as text (`operator`, `scale`, `out_direction`, `edge`,
+ * `light`, `dither`), on the control's threads: the edge strength is a new raster in `*out_magnitude` and, when the
+ * options ask for `"direction": true`, the gradient direction (radians, grey floats) in `*out_direction` (null
+ * otherwise; `out_direction` itself may be null when not wanted).
  */
 int32_t bk_img_edges(const BkImgRaster *raster,
                      const char *options,
                      size_t options_len,
                      const BkImgControl *control,
-                     BkImgRaster **magnitude,
-                     BkImgRaster **direction);
+                     BkImgRaster **out_magnitude,
+                     BkImgRaster **out_direction);
 
 /**
  * Chooses one palette for `count` rasters together (the frames of an animation; one raster: the quantize step's
@@ -19106,7 +19108,7 @@ int32_t bk_img_set_error(uint32_t kind,
 /**
  * Makes an empty pipeline. Free with `bk_img_pipeline_free`.
  */
-int32_t bk_img_pipeline_new(BkImgPipeline **pipeline);
+int32_t bk_img_pipeline_new(BkImgPipeline **out_pipeline);
 
 /**
  * Reads a `brightkiln_pipeline` document from JSON text; relative paths are joined to `base` (empty: the current
@@ -19118,7 +19120,7 @@ int32_t bk_img_pipeline_from_text(const char *text,
                                   const char *base,
                                   size_t base_len,
                                   const BkImgSources *sources,
-                                  BkImgPipeline **pipeline);
+                                  BkImgPipeline **out_pipeline);
 
 /**
  * Reads a `brightkiln_pipeline` document from a file (JSON, or the binary form), relative paths taken from its
@@ -19127,7 +19129,7 @@ int32_t bk_img_pipeline_from_text(const char *text,
 int32_t bk_img_pipeline_load(const char *path,
                              size_t path_len,
                              const BkImgSources *sources,
-                             BkImgPipeline **pipeline);
+                             BkImgPipeline **out_pipeline);
 
 /**
  * The pipeline as a `brightkiln_pipeline` document in JSON text, paths inside `base` written relative to it, in
@@ -19147,7 +19149,7 @@ int32_t bk_img_pipeline_save(const BkImgPipeline *pipeline, const char *path, si
 /**
  * A copy (custom steps shared, pictures' tiles shared).
  */
-int32_t bk_img_pipeline_clone(const BkImgPipeline *src, BkImgPipeline **pipeline);
+int32_t bk_img_pipeline_clone(const BkImgPipeline *src, BkImgPipeline **out_pipeline);
 
 /**
  * Frees the handle (null is fine). Batches given the pipeline keep their own copies.
@@ -19223,20 +19225,20 @@ int32_t bk_img_pipeline_apply(const BkImgPipeline *pipeline,
 /**
  * Runs every step on an animation's composed canvases and rebuilds its frames (apply options as for
  * `bk_img_pipeline_apply`; `compose` sets how the canvases are made). The result is a new animation in
- * `*result`.
+ * `*out_result`.
  */
 int32_t bk_img_pipeline_apply_animated(const BkImgPipeline *pipeline,
                                        const BkImgAnim *anim,
                                        const char *options,
                                        size_t options_len,
                                        const BkImgControl *control,
-                                       BkImgAnim **result);
+                                       BkImgAnim **out_result);
 
 /**
  * Makes a batch with no inputs, a copy of `pipeline`'s steps (null: none), a memory output and the defaults.
  */
 int32_t bk_img_batch_new(const BkImgPipeline *pipeline,
-                         BkImgBatch **batch);
+                         BkImgBatch **out_batch);
 
 /**
  * Reads a `brightkiln_batch` document from JSON text, relative paths joined to `base`, step pictures from
@@ -19247,7 +19249,7 @@ int32_t bk_img_batch_from_text(const char *text,
                                const char *base,
                                size_t base_len,
                                const BkImgSources *sources,
-                               BkImgBatch **batch);
+                               BkImgBatch **out_batch);
 
 /**
  * Reads a `brightkiln_batch` document from a file, relative paths from its folder.
@@ -19255,7 +19257,7 @@ int32_t bk_img_batch_from_text(const char *text,
 int32_t bk_img_batch_load(const char *path,
                           size_t path_len,
                           const BkImgSources *sources,
-                          BkImgBatch **batch);
+                          BkImgBatch **out_batch);
 
 /**
  * The batch as a `brightkiln_batch` document (as `bk_img_pipeline_to_text`); inputs in memory are errors.
@@ -19274,7 +19276,7 @@ int32_t bk_img_batch_save(const BkImgBatch *batch, const char *path, size_t len)
 /**
  * A copy (inputs in memory share their pixels).
  */
-int32_t bk_img_batch_clone(const BkImgBatch *src, BkImgBatch **batch);
+int32_t bk_img_batch_clone(const BkImgBatch *src, BkImgBatch **out_batch);
 
 /**
  * Frees the handle (null is fine).
@@ -19289,7 +19291,7 @@ size_t bk_img_batch_live_handles(void);
 /**
  * A copy of the batch's pipeline, as a new pipeline handle.
  */
-int32_t bk_img_batch_pipeline(const BkImgBatch *batch, BkImgPipeline **pipeline);
+int32_t bk_img_batch_pipeline(const BkImgBatch *batch, BkImgPipeline **out_pipeline);
 
 /**
  * Gives the batch a copy of `pipeline` (custom steps shared).
@@ -19358,7 +19360,7 @@ int32_t bk_img_batch_set_output(BkImgBatch *batch,
  * not written) and its progress counts (`bk_img_control_progress`) can be read from any thread while it goes.
  * `on_item` (may be null) is called with each item's result, in item order, on this thread; a non-zero return
  * cancels the run (it sets the control's flag, or the run's own flag with no control). The report is a new handle
- * in `*report`; the run's own problems are in it, so this returns `BK_OK` whenever a report is made.
+ * in `*out_report`; the run's own problems are in it, so this returns `BK_OK` whenever a report is made.
  */
 int32_t bk_img_batch_run(const BkImgBatch *batch,
                          const char *options,
@@ -19366,7 +19368,7 @@ int32_t bk_img_batch_run(const BkImgBatch *batch,
                          const BkImgControl *control,
                          BkImgOnItem on_item,
                          void *user,
-                         BkImgReport **report);
+                         BkImgReport **out_report);
 
 /**
  * Frees the handle (null is fine).
@@ -19482,14 +19484,14 @@ int32_t bk_img_control_progress(const BkImgControl *control, BkImgProgress *prog
  * Makes an empty `w` x `h` document at `depth` (`BK_IMG_DEPTH_U8` or `BK_IMG_DEPTH_U16`). Free with
  * `bk_img_doc_free`.
  */
-int32_t bk_img_doc_new(uint32_t w, uint32_t h, uint32_t depth, BkImgDoc **doc);
+int32_t bk_img_doc_new(uint32_t w, uint32_t h, uint32_t depth, BkImgDoc **out_doc);
 
 /**
  * Makes a copy of a document as it is now (cheap: its rasters share their tiles), with its history off. Free
  * with `bk_img_doc_free`.
  */
 int32_t bk_img_doc_clone(const BkImgDoc *src,
-                         BkImgDoc **doc);
+                         BkImgDoc **out_doc);
 
 /**
  * Frees the handle (null is fine).
@@ -19520,7 +19522,7 @@ int32_t bk_img_doc_set_depth(BkImgDoc *doc, uint32_t depth);
 /**
  * A copy of the document's metadata, as a new handle (free with `bk_img_meta_free`).
  */
-int32_t bk_img_doc_meta(const BkImgDoc *doc, BkImgMeta **meta);
+int32_t bk_img_doc_meta(const BkImgDoc *doc, BkImgMeta **out_meta);
 
 /**
  * Replaces the document's metadata with a copy of `meta` (null: empty metadata).
@@ -19632,7 +19634,7 @@ int32_t bk_img_doc_layer_set_name(BkImgDoc *doc, uint64_t id, const char *name, 
  */
 int32_t bk_img_doc_layer_pixels(const BkImgDoc *doc,
                                 uint64_t id,
-                                BkImgRaster **raster);
+                                BkImgRaster **out_raster);
 
 /**
  * Replaces a pixel layer's raster with a copy of `raster` (converted to the document's format).
@@ -19662,13 +19664,13 @@ int32_t bk_img_doc_layer_step(const BkImgDoc *doc, uint64_t id, uint8_t **data, 
 int32_t bk_img_doc_layer_set_step(BkImgDoc *doc, uint64_t id, const char *text, size_t len);
 
 /**
- * A layer's mask: where it is into `*mask`, and a copy of its raster as a new handle into `*raster` (null:
+ * A layer's mask: where it is into `*mask`, and a copy of its raster as a new handle into `*out_raster` (null:
  * not wanted). Fails for a layer without a mask.
  */
 int32_t bk_img_doc_layer_mask(const BkImgDoc *doc,
                               uint64_t id,
                               BkImgLayerMask *mask,
-                              BkImgRaster **raster);
+                              BkImgRaster **out_raster);
 
 /**
  * Gives a layer a mask: a copy of `raster` (converted to grey at the document's depth) placed and applied as
@@ -19691,12 +19693,14 @@ int32_t bk_img_doc_layer_remove_mask(BkImgDoc *doc, uint64_t id);
 int32_t bk_img_doc_render(const BkImgDoc *doc,
                           const BkImgRect *rect,
                           const BkImgControl *control,
-                          BkImgRaster **raster);
+                          BkImgRaster **out_raster);
 
 /**
  * Draws the whole canvas (`bk_img_doc_render` with a null rectangle).
  */
-int32_t bk_img_doc_flatten(const BkImgDoc *doc, const BkImgControl *control, BkImgRaster **raster);
+int32_t bk_img_doc_flatten(const BkImgDoc *doc,
+                           const BkImgControl *control,
+                           BkImgRaster **out_raster);
 
 /**
  * The stamp of the document's latest change (a number from a counter of the whole process).
@@ -19795,7 +19799,7 @@ int32_t bk_img_doc_step_cancel(BkImgDoc *doc);
 /**
  * Makes a renderer holding no tiles. Free with `bk_img_renderer_free`.
  */
-int32_t bk_img_renderer_new(BkImgRenderer **renderer);
+int32_t bk_img_renderer_new(BkImgRenderer **out_renderer);
 
 /**
  * Frees the handle (null is fine).
@@ -19815,7 +19819,7 @@ int32_t bk_img_renderer_render(BkImgRenderer *renderer,
                                const BkImgDoc *doc,
                                const BkImgRect *rect,
                                const BkImgControl *control,
-                               BkImgRaster **raster);
+                               BkImgRaster **out_raster);
 
 /**
  * Forgets every tile the renderer kept.
@@ -19843,7 +19847,7 @@ int32_t bk_img_doc_load(const uint8_t *data,
                         BkImgLoaded *result);
 
 /**
- * Reads the file at `path` (UTF-8) as `bk_img_doc_load` does; a file that cannot be read is `BK_ERR_IO`.
+ * Reads the file at `path` (the system's bytes) as `bk_img_doc_load` does; a file that cannot be read is `BK_ERR_IO`.
  */
 int32_t bk_img_doc_open(const char *path,
                         size_t path_len,
@@ -19858,7 +19862,7 @@ int32_t bk_img_doc_open(const char *path,
  */
 int32_t bk_img_doc_from_image(const BkImgRaster *raster,
                               const BkImgMeta *meta,
-                              BkImgDoc **doc);
+                              BkImgDoc **out_doc);
 
 /**
  * The document as a `.bkimage` file, with options as `SaveOptions` text (`preview`: `"none"`, `"full"` or a
@@ -19872,7 +19876,7 @@ int32_t bk_img_doc_to_bkimage(const BkImgDoc *doc,
                               size_t *len);
 
 /**
- * Writes the document as a `.bkimage` file at `path` (UTF-8; written beside it, then renamed onto it).
+ * Writes the document as a `.bkimage` file at `path` (the system's bytes; written beside it, then renamed onto it).
  */
 int32_t bk_img_doc_save(const BkImgDoc *doc,
                         const char *path,
@@ -19894,7 +19898,7 @@ int32_t bk_img_doc_to_ora(const BkImgDoc *doc,
                           size_t *len);
 
 /**
- * Writes the document as an OpenRaster file at `path` (UTF-8; written beside it, then renamed onto it), with
+ * Writes the document as an OpenRaster file at `path` (the system's bytes; written beside it, then renamed onto it), with
  * options and warnings as `bk_img_doc_to_ora`.
  */
 int32_t bk_img_doc_save_ora(const BkImgDoc *doc,
@@ -19918,7 +19922,7 @@ int32_t bk_img_doc_to_psd(const BkImgDoc *doc,
                           size_t *len);
 
 /**
- * Writes the document as a PSD file at `path` (UTF-8; written beside it, then renamed onto it), with options and
+ * Writes the document as a PSD file at `path` (the system's bytes; written beside it, then renamed onto it), with options and
  * warnings as `bk_img_doc_to_psd`.
  */
 int32_t bk_img_doc_save_psd(const BkImgDoc *doc,
@@ -19929,14 +19933,14 @@ int32_t bk_img_doc_save_psd(const BkImgDoc *doc,
                             const BkImgControl *control);
 
 /**
- * The preview of a `.bkimage` file in memory as a new 8-bit RGBA raster in `*raster` (null when the file has
+ * The preview of a `.bkimage` file in memory as a new 8-bit RGBA raster in `*out_raster` (null when the file has
  * none), reading nothing else of the file. Options as `bk_img_decode`'s (the limits).
  */
 int32_t bk_img_doc_read_preview(const uint8_t *data,
                                 size_t len,
                                 const char *options,
                                 size_t options_len,
-                                BkImgRaster **raster);
+                                BkImgRaster **out_raster);
 
 /**
  * The document flattened and encoded, with options as `ExportOptions` text: `format` (an encoding text,
@@ -19951,7 +19955,7 @@ int32_t bk_img_doc_export(const BkImgDoc *doc,
                           size_t *len);
 
 /**
- * Exports as `bk_img_doc_export` into the file at `path` (UTF-8); empty options take the format and its
+ * Exports as `bk_img_doc_export` into the file at `path` (the system's bytes); empty options take the format and its
  * defaults from the path's extension.
  */
 int32_t bk_img_doc_export_to(const BkImgDoc *doc,
@@ -19970,10 +19974,10 @@ int32_t bk_img_doc_export_layers(const BkImgDoc *doc,
                                  const char *options,
                                  size_t options_len,
                                  const BkImgControl *control,
-                                 BkImgLayerFiles **files);
+                                 BkImgLayerFiles **out_files);
 
 /**
- * Writes each layer to its own file in the folder `dir` (UTF-8; made if missing, files of the same names
+ * Writes each layer to its own file in the folder `dir` (the system's bytes; made if missing, files of the same names
  * replaced), as `bk_img_doc_export_layers` makes them; `*count` (null: not wanted) gets how many.
  */
 int32_t bk_img_doc_export_layers_to(const BkImgDoc *doc,
@@ -20132,10 +20136,10 @@ int32_t bk_img_doc_recording(const BkImgDoc *doc);
  * document is not recording.
  */
 int32_t bk_img_doc_record_take(BkImgDoc *doc,
-                               BkImgScript **script);
+                               BkImgScript **out_script);
 
 /**
- * Reads a script from JSON text (`len` bytes); pictures given as files are read from `base` (UTF-8, `base_len`
+ * Reads a script from JSON text (`len` bytes); pictures given as files are read from `base` (the system's bytes, `base_len`
  * bytes; null with 0: the current folder). Text errors carry their line, column and path
  * (`bk_data_error_position`).
  */
@@ -20143,14 +20147,14 @@ int32_t bk_img_script_from_text(const char *text,
                                 size_t len,
                                 const char *base,
                                 size_t base_len,
-                                BkImgScript **script);
+                                BkImgScript **out_script);
 
 /**
  * Reads a script from a file (JSON or the binary form; pictures given as files are read from its folder).
  */
 int32_t bk_img_script_load(const char *path,
                            size_t len,
-                           BkImgScript **script);
+                           BkImgScript **out_script);
 
 /**
  * The script as JSON text, every picture inline (free with `bk_buffer_free`).
@@ -20199,7 +20203,7 @@ int32_t bk_img_script_info(const BkImgScript *script,
 /**
  * A new empty document of the script's canvas (its history off).
  */
-int32_t bk_img_script_new_document(const BkImgScript *script, BkImgDoc **doc);
+int32_t bk_img_script_new_document(const BkImgScript *script, BkImgDoc **out_doc);
 
 /**
  * Frees the handle (null is fine).
@@ -20278,11 +20282,11 @@ int32_t bk_img_doc_rotate(BkImgDoc *doc,
                           size_t len);
 
 /**
- * A copy of the selection as a new grey raster handle at the document's depth into `*raster`, or null when
+ * A copy of the selection as a new grey raster handle at the document's depth into `*out_raster`, or null when
  * nothing is selected.
  */
 int32_t bk_img_doc_selection(const BkImgDoc *doc,
-                             BkImgRaster **raster);
+                             BkImgRaster **out_raster);
 
 /**
  * The stamp of the selection's latest change into `*stamp` (a change of the selection marks no canvas tiles).
@@ -20665,7 +20669,7 @@ int32_t bk_img_doc_preview(BkImgDoc *doc,
                            uint8_t mask,
                            const BkImgPipeline *pipeline,
                            const BkImgRect *region,
-                           BkImgPreview **preview);
+                           BkImgPreview **out_preview);
 
 /**
  * Canvas tiles done (`done`) of the tiles to do (`total`, 0 until the thread has counted them). Either pointer
@@ -20711,7 +20715,7 @@ int32_t bk_img_preview_render(const BkImgPreview *preview,
                               const BkImgDoc *doc,
                               const BkImgRect *rect,
                               const BkImgControl *control,
-                              BkImgRaster **raster);
+                              BkImgRaster **out_raster);
 
 /**
  * Makes a finished preview its filter's step on document `doc` (as `bk_img_doc_filter`, computing only the tiles
@@ -20739,7 +20743,7 @@ size_t bk_img_preview_live_handles(void);
 int32_t bk_img_view_new(uint32_t width,
                         uint32_t height,
                         double scale,
-                        BkImgView **view);
+                        BkImgView **out_view);
 
 /**
  * Frees a view (null is fine): its drawing is stopped, and the call waits for its thread.
@@ -20955,7 +20959,7 @@ int32_t bk_img_view_set_ants_phase(BkImgView *view, uint8_t phase);
 /**
  * A new handle on the cache the view draws through. Free it with `bk_img_cache_free`.
  */
-int32_t bk_img_view_cache(const BkImgView *view, BkImgCache **cache);
+int32_t bk_img_view_cache(const BkImgView *view, BkImgCache **out_cache);
 
 /**
  * Draws through `cache` from now on (`bk_img_doc_cache`'s, say, so the document's tools and the view share tiles).
@@ -21011,14 +21015,14 @@ int32_t bk_img_view_error(BkImgView *view);
  */
 int32_t bk_img_view_render(BkImgView *view,
                            const BkImgDoc *doc,
-                           BkImgRaster **raster);
+                           BkImgRaster **out_raster);
 
 /**
  * The view's pixels as they are now, into a new RGBA8 raster of its physical size: exact when the state is
  * `BK_IMG_VIEW_CURRENT`, else with older chunks or the background where chunks are missing.
  */
 int32_t bk_img_view_pixels(BkImgView *view,
-                           BkImgRaster **raster);
+                           BkImgRaster **out_raster);
 
 /**
  * Draws the view into surface `out` (resized to the view's size), as `bk_img_view_pixels`.
@@ -21048,7 +21052,7 @@ int32_t bk_img_view_draw_gpu(BkImgView *view,
  * default the others start with). Free with `bk_img_cache_free`.
  */
 int32_t bk_img_cache_new(uint64_t budget,
-                         BkImgCache **cache);
+                         BkImgCache **out_cache);
 
 /**
  * Frees the handle (null is fine); the cache lives on while a document, renderer or view still draws through it.
@@ -21091,7 +21095,7 @@ int32_t bk_img_cache_same(const BkImgCache *a, const BkImgCache *b, int32_t *sam
  * A clone of the document (`bk_img_doc_clone`) gets a cache of its own. Free with `bk_img_cache_free`.
  */
 int32_t bk_img_doc_cache(const BkImgDoc *doc,
-                         BkImgCache **cache);
+                         BkImgCache **out_cache);
 
 /**
  * Makes the document's tools read the merged image through `cache` from now on (their results never depend on it).
@@ -21119,7 +21123,7 @@ int32_t bk_img_doc_level_size(const BkImgDoc *doc,
  * it). Free with `bk_img_renderer_free`.
  */
 int32_t bk_img_renderer_new_cached(const BkImgCache *cache,
-                                   BkImgRenderer **renderer);
+                                   BkImgRenderer **out_renderer);
 
 /**
  * Draws a rectangle (null: all of it) of level `level` of the document's tile pyramid, in that level's pixels, into
@@ -21132,7 +21136,7 @@ int32_t bk_img_renderer_render_level(BkImgRenderer *renderer,
                                      uint32_t level,
                                      const BkImgRect *rect,
                                      const BkImgControl *control,
-                                     BkImgRaster **raster);
+                                     BkImgRaster **out_raster);
 
 /**
  * Fills `o` with the defaults: no settings folder, threads 0, the native platform, 1280 x 800 at scale 1.
@@ -21151,7 +21155,7 @@ int32_t bk_editor_run_script(const char *script,
 
 /**
  * Opens the editor in a window (the `window` feature; `BK_ERR_UNSUPPORTED` without it) and runs it until it quits,
- * then writes its settings into the options' settings folder; `paths` (`n` UTF-8 paths, each `lens[i]` bytes) are
+ * then writes its settings into the options' settings folder; `paths` (`n` paths, each `lens[i]` bytes) are
  * opened at start. The window opens at the size the settings remember. Must be called on the main thread.
  */
 int32_t bk_editor_run(const BkEditorOptions *opts,
@@ -21218,7 +21222,7 @@ int32_t bk_img_doc_ungroup(BkImgDoc *doc, uint64_t id);
  * Makes a controller: the move tool, default options, no current layer, black on white, the native platform. Free
  * with `bk_img_tools_free`.
  */
-int32_t bk_img_tools_new(BkImgTools **tools);
+int32_t bk_img_tools_new(BkImgTools **out_tools);
 
 /**
  * Frees a controller (null is fine). A gesture under way is left as it is (finish or cancel it first).
@@ -21498,18 +21502,18 @@ int32_t bk_img_view_ruler_marks(const BkImgView *view,
                                 size_t *count);
 
 /**
- * Reads an ICC profile of `len` bytes (version 2 or 4, RGB matrix/TRC or grey TRC) into `*profile`. Other kinds
+ * Reads an ICC profile of `len` bytes (version 2 or 4, RGB matrix/TRC or grey TRC) into `*out_profile`. Other kinds
  * (lookup tables, CMYK, Lab, device links, ...) fail with `BK_IMG_ERR_FORMAT`, saying which; any bytes are safe
  * to give.
  */
 int32_t bk_img_profile_parse(const uint8_t *data,
                              size_t len,
-                             BkImgProfile **profile);
+                             BkImgProfile **out_profile);
 
 /**
  * A built-in profile by name: `"srgb"`, `"linear_srgb"` or `"display_p3"`.
  */
-int32_t bk_img_profile_builtin(const char *name, size_t len, BkImgProfile **profile);
+int32_t bk_img_profile_builtin(const char *name, size_t len, BkImgProfile **out_profile);
 
 /**
  * An RGB profile from chromaticities and one curve for the three channels, named `name` (UTF-8, may be empty),
@@ -21520,7 +21524,7 @@ int32_t bk_img_profile_rgb(const BkImgPrimaries *primaries,
                            const BkImgCurve *curve,
                            const char *name,
                            size_t name_len,
-                           BkImgProfile **profile);
+                           BkImgProfile **out_profile);
 
 /**
  * A grey profile with this curve, named `name`.
@@ -21528,15 +21532,15 @@ int32_t bk_img_profile_rgb(const BkImgPrimaries *primaries,
 int32_t bk_img_profile_grey(const BkImgCurve *curve,
                             const char *name,
                             size_t name_len,
-                            BkImgProfile **profile);
+                            BkImgProfile **out_profile);
 
 /**
  * The profile an image's metadata gives (its ICC profile; else the sRGB chunk; else gamma and chromaticities):
- * 1 with it in `*profile`, 0 when the metadata gives none (`*profile` null; most software then takes sRGB).
+ * 1 with it in `*out_profile`, 0 when the metadata gives none (`*out_profile` null; most software then takes sRGB).
  * Fails for an ICC profile `bk_img_profile_parse` refuses.
  */
 int32_t bk_img_profile_from_meta(const BkImgMeta *meta,
-                                 BkImgProfile **profile);
+                                 BkImgProfile **out_profile);
 
 /**
  * Frees a profile (transforms, documents and views using it keep their own).
@@ -21587,11 +21591,11 @@ int32_t bk_img_icc_header(const uint8_t *data,
                           size_t *name_len);
 
 /**
- * The transform from `src` to `dst` into `*transform`.
+ * The transform from `src` to `dst` into `*out_transform`.
  */
 int32_t bk_img_transform_new(const BkImgProfile *src,
                              const BkImgProfile *dst,
-                             BkImgTransform **transform);
+                             BkImgTransform **out_transform);
 
 /**
  * Frees a transform.
@@ -21610,7 +21614,7 @@ int32_t bk_img_transform_is_identity(const BkImgTransform *transform);
 int32_t bk_img_transform_apply(const BkImgTransform *transform,
                                const BkImgRaster *img,
                                const BkImgControl *control,
-                               BkImgRaster **result);
+                               BkImgRaster **out_result);
 
 /**
  * Transforms `len` bytes of packed pixels of format `fmt` in place. The mode must stay as it is (RGB or RGBA
@@ -21622,11 +21626,11 @@ int32_t bk_img_transform_apply_pixels(const BkImgTransform *transform,
                                       size_t len);
 
 /**
- * The document's working profile (its metadata's; sRGB when none) into `*profile`. Fails, changing nothing,
+ * The document's working profile (its metadata's; sRGB when none) into `*out_profile`. Fails, changing nothing,
  * for a profile in the metadata that brightkiln does not apply.
  */
 int32_t bk_img_doc_profile(const BkImgDoc *doc,
-                           BkImgProfile **profile);
+                           BkImgProfile **out_profile);
 
 /**
  * Assigns a profile (null: none, so sRGB): the colours the pixels mean change, their values do not. A step
@@ -21664,9 +21668,10 @@ int32_t bk_img_view_set_display_profile(BkImgView *view,
                                         const BkImgProfile *profile);
 
 /**
- * The view's display profile: 1 with it in `*profile`, 0 when it has none (`*profile` null).
+ * The view's display profile: 1 with it in `*out_profile`, 0 when it has none (`*out_profile` null).
  */
-int32_t bk_img_view_display_profile(const BkImgView *view, BkImgProfile **profile);
+int32_t bk_img_view_display_profile(const BkImgView *view,
+                                    BkImgProfile **out_profile);
 
 /**
  * The 8-bit RGBA a swatch of a document colour should show in this view: `codes` (four codes at the document's
@@ -21703,7 +21708,7 @@ int32_t bk_img_folder_open(const char *path,
                            const char *options,
                            size_t options_len,
                            uint64_t watch_ms,
-                           BkImgFolder **folder);
+                           BkImgFolder **out_folder);
 
 /**
  * Frees a folder handle (its watching stops).
@@ -21802,7 +21807,7 @@ int32_t bk_img_file_info(const char *path, size_t len, BkImgFileInfo *info);
 /**
  * Worker threads for file details (`threads` 0: one per core, at most 4).
  */
-int32_t bk_img_infos_new(size_t threads, BkImgInfos **infos);
+int32_t bk_img_infos_new(size_t threads, BkImgInfos **out_infos);
 
 /**
  * Frees the details' workers (a file being read finishes on its own).
@@ -21851,7 +21856,7 @@ int32_t bk_img_infos_wait(const BkImgInfos *infos,
 
 /**
  * A file's thumbnail at `side` physical pixels, made now on this thread (no caches): a new 8-bit sRGB RGBA raster
- * in `*thumb`, how it was made in `*info` (may be null). `options` as `bk_img_thumbnailer_new`'s (only how
+ * in `*out_thumb`, how it was made in `*info` (may be null). `options` as `bk_img_thumbnailer_new`'s (only how
  * thumbnails are made counts; null for the defaults).
  */
 int32_t bk_img_thumbnail(const char *path,
@@ -21859,7 +21864,7 @@ int32_t bk_img_thumbnail(const char *path,
                          uint32_t side,
                          const char *options,
                          size_t options_len,
-                         BkImgRaster **thumb,
+                         BkImgRaster **out_thumb,
                          BkImgThumbInfo *info);
 
 /**
@@ -21870,7 +21875,7 @@ int32_t bk_img_folder_thumbnail(const char *path,
                                 uint32_t side,
                                 const char *options,
                                 size_t options_len,
-                                BkImgRaster **thumb,
+                                BkImgRaster **out_thumb,
                                 BkImgThumbInfo *info);
 
 /**
@@ -21880,7 +21885,7 @@ int32_t bk_img_folder_thumbnail(const char *path,
  */
 int32_t bk_img_thumbnailer_new(const char *options,
                                size_t options_len,
-                               BkImgThumbnailer **thumbnailer);
+                               BkImgThumbnailer **out_thumbnailer);
 
 /**
  * Frees a thumbnailer handle (dialogs and panels given it keep theirs).
@@ -21905,12 +21910,12 @@ int32_t bk_img_thumbnailer_request(BkImgThumbnailer *thumbnailer,
 int32_t bk_img_thumbnailer_cancel(BkImgThumbnailer *thumbnailer, uint64_t key, int32_t all);
 
 /**
- * Takes the next answer: 1 with `*key` and, when `*status` is `BK_OK`, a new raster in `*thumb` and how it was made
+ * Takes the next answer: 1 with `*key` and, when `*status` is `BK_OK`, a new raster in `*out_thumb` and how it was made
  * in `*info` (else the error's code, its message from `bk_img_thumbnailer_error`); 0 when none has come.
  */
 int32_t bk_img_thumbnailer_poll(BkImgThumbnailer *thumbnailer,
                                 uint64_t *key,
-                                BkImgRaster **thumb,
+                                BkImgRaster **out_thumb,
                                 BkImgThumbInfo *info,
                                 int32_t *status);
 
@@ -21948,7 +21953,7 @@ int32_t bk_img_thumbnailer_forget(BkImgThumbnailer *thumbnailer, const char *pat
 int32_t bk_img_disk_cache_new(const char *dir,
                               size_t len,
                               uint64_t max_bytes,
-                              BkImgDiskCache **cache);
+                              BkImgDiskCache **out_cache);
 
 /**
  * Frees a disk cache handle (its files stay).
@@ -21982,7 +21987,7 @@ int32_t bk_img_disk_cache_get(const BkImgDiskCache *cache,
                               const char *path,
                               size_t len,
                               uint32_t bucket,
-                              BkImgRaster **thumb);
+                              BkImgRaster **out_thumb);
 
 /**
  * Keeps a picture's thumbnail (an 8-bit RGBA raster) at `bucket`, stamped with the file's size and date now.
@@ -22037,7 +22042,7 @@ int32_t bk_img_file_dialog_new(BkUi *ui,
                                size_t options_len,
                                const BkImgThumbnailer *thumbnailer,
                                const BkImgTransform *display,
-                               BkImgFileDialog **dialog);
+                               BkImgFileDialog **out_dialog);
 
 /**
  * Frees a dialog handle (closing it; its widgets stay in the UI, unused).
@@ -22185,7 +22190,7 @@ int32_t bk_img_browser_new(BkUi *ui,
                            size_t options_len,
                            const BkImgThumbnailer *thumbnailer,
                            const BkImgTransform *display,
-                           BkImgBrowser **browser);
+                           BkImgBrowser **out_browser);
 
 /**
  * Frees a browser handle (its widgets stay in the UI, unused).

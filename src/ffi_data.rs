@@ -17,6 +17,7 @@ use std::cell::RefCell;
 use std::io::{BufWriter, Write};
 use std::os::raw::c_char;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 /// JSON text (RFC 8259); with `multiple` in the options, JSON Lines.
@@ -674,10 +675,21 @@ fn attr_at<'a>(e: &Node<'a>, index: usize) -> Result<(&'a str, &'a str), i32> {
     e.attrs().nth(index).ok_or_else(|| invalid(format!("no attribute {index} (the element has {n})")))
 }
 
-fn read_file(path: *const c_char, len: usize) -> Result<(String, Vec<u8>), i32> {
-    let p = text(path, len, "path")?.to_string();
-    let bytes = std::fs::read(&p).map_err(|e| fail(BK_ERR_IO, format!("could not read {p}: {e}")))?;
-    Ok((p, bytes))
+/// A path argument: the system's bytes (see `ffi_path`).
+fn path_in(p: *const c_char, len: usize) -> Result<PathBuf, i32> {
+    // SAFETY: the caller promises `len` readable bytes at a non-null `p`.
+    unsafe { crate::ffi_path::path_in(p, len) }.map_err(|e| {
+        if e.is_null() {
+            fail(BK_ERR_NULL, e.message("path"))
+        } else {
+            invalid(e.message("path"))
+        }
+    })
+}
+
+fn read_file(path: *const c_char, len: usize) -> Result<Vec<u8>, i32> {
+    let p = path_in(path, len)?;
+    std::fs::read(&p).map_err(|e| fail(BK_ERR_IO, format!("could not read {}: {e}", p.display())))
 }
 
 fn parse(format: u32, bytes: &[u8], o: &ReadOptions) -> Result<Document, DataError> {
@@ -749,9 +761,9 @@ pub unsafe extern "C" fn bk_data_error_text(buf: *mut u8, cap: usize, len: *mut 
 
 /// Makes a document whose root is null. Free with `bk_data_doc_free`.
 #[no_mangle]
-pub unsafe extern "C" fn bk_data_doc_new(doc: *mut *mut BkDataDoc) -> i32 {
+pub unsafe extern "C" fn bk_data_doc_new(out_doc: *mut *mut BkDataDoc) -> i32 {
     drun(|| {
-        let o = out(doc, "the new document")?;
+        let o = out(out_doc, "the new document")?;
         *o = add(&DOCS, Document::new()) as *mut BkDataDoc;
         Ok(BK_OK)
     })
@@ -780,10 +792,10 @@ pub unsafe extern "C" fn bk_data_parse(
     bytes: *const u8,
     len: usize,
     opts: *const BkDataOptions,
-    doc: *mut *mut BkDataDoc,
+    out_doc: *mut *mut BkDataDoc,
 ) -> i32 {
     drun(|| {
-        let o = out(doc, "the new document")?;
+        let o = out(out_doc, "the new document")?;
         let f = format_arg(format)?;
         let (r, _) = options(opts)?;
         let b = raw(bytes as *const c_char, len, "input")?;
@@ -793,7 +805,7 @@ pub unsafe extern "C" fn bk_data_parse(
     })
 }
 
-/// Reads the file at `path` (`path_len` bytes of UTF-8) in `format` into a new document. A file that cannot be
+/// Reads the file at `path` (`path_len` bytes, the system's) in `format` into a new document. A file that cannot be
 /// read gives `BK_ERR_IO`.
 #[no_mangle]
 pub unsafe extern "C" fn bk_data_load(
@@ -801,13 +813,13 @@ pub unsafe extern "C" fn bk_data_load(
     path: *const c_char,
     path_len: usize,
     opts: *const BkDataOptions,
-    doc: *mut *mut BkDataDoc,
+    out_doc: *mut *mut BkDataDoc,
 ) -> i32 {
     drun(|| {
-        let o = out(doc, "the new document")?;
+        let o = out(out_doc, "the new document")?;
         let f = format_arg(format)?;
         let (r, _) = options(opts)?;
-        let (_, b) = read_file(path, path_len)?;
+        let b = read_file(path, path_len)?;
         let d = parse(f, &b, &r).map_err(decode)?;
         *o = add(&DOCS, d) as *mut BkDataDoc;
         Ok(BK_OK)
@@ -850,10 +862,10 @@ pub unsafe extern "C" fn bk_data_save(
     with_doc(doc, |d| {
         let f = format_arg(format)?;
         let (_, w) = options(opts)?;
-        let p = text(path, path_len, "path")?;
+        let p = path_in(path, path_len)?;
         let id = node(d, node_id)?.id();
         let v = write_to(d, id, f, &w)?;
-        std::fs::write(p, v).map_err(|e| fail(BK_ERR_IO, format!("could not write {p}: {e}")))?;
+        std::fs::write(&p, v).map_err(|e| fail(BK_ERR_IO, format!("could not write {}: {e}", p.display())))?;
         Ok(BK_OK)
     })
 }
@@ -1640,10 +1652,10 @@ fn with_reader(r: *const BkDataReader, f: impl FnOnce(&mut CReader) -> Result<i3
 pub unsafe extern "C" fn bk_data_reader_new(
     format: u32,
     opts: *const BkDataOptions,
-    reader: *mut *mut BkDataReader,
+    out_reader: *mut *mut BkDataReader,
 ) -> i32 {
     drun(|| {
-        let o = out(reader, "the new reader")?;
+        let o = out(out_reader, "the new reader")?;
         let f = format_arg(format)?;
         let (r, _) = options(opts)?;
         *o = add(&READERS, CReader::new(f, &r)) as *mut BkDataReader;
@@ -1709,14 +1721,14 @@ pub unsafe extern "C" fn bk_data_reader_next(reader: *mut BkDataReader, event: *
     })
 }
 
-/// The next whole document: `BK_DATA_EVENT` with a new document in `*doc` (free it with `bk_data_doc_free`),
+/// The next whole document: `BK_DATA_EVENT` with a new document in `*out_doc` (free it with `bk_data_doc_free`),
 /// `BK_DATA_NEED_MORE` or `BK_DATA_END`. One document per top-level value (JSON Lines, several binary values; in
 /// XML each top-level node, whitespace between them skipped) and, for CSV, one per row (an array, or an object
 /// with `csv.header`). A reader gives either events or documents, not both.
 #[no_mangle]
-pub unsafe extern "C" fn bk_data_reader_next_document(reader: *mut BkDataReader, doc: *mut *mut BkDataDoc) -> i32 {
+pub unsafe extern "C" fn bk_data_reader_next_document(reader: *mut BkDataReader, out_doc: *mut *mut BkDataDoc) -> i32 {
     with_reader(reader, |r| {
-        let o = out(doc, "the new document")?;
+        let o = out(out_doc, "the new document")?;
         let (step, d) = r.next_document()?;
         if let Some(d) = d {
             *o = add(&DOCS, d) as *mut BkDataDoc;
@@ -1874,9 +1886,9 @@ fn new_writer(
         let (_, wo) = options(opts)?;
         let (sink, mem) = match path {
             Some((p, n)) => {
-                let p = text(p, n, "path")?;
-                let file =
-                    std::fs::File::create(p).map_err(|e| fail(BK_ERR_IO, format!("could not create {p}: {e}")))?;
+                let p = path_in(p, n)?;
+                let file = std::fs::File::create(&p)
+                    .map_err(|e| fail(BK_ERR_IO, format!("could not create {}: {e}", p.display())))?;
                 (Sink::File(BufWriter::new(file)), None)
             }
             None => {
@@ -1908,9 +1920,9 @@ fn path_arg(path: *const c_char, len: usize) -> Option<(*const c_char, usize)> {
 pub unsafe extern "C" fn bk_data_writer_new(
     format: u32,
     opts: *const BkDataOptions,
-    writer: *mut *mut BkDataWriter,
+    out_writer: *mut *mut BkDataWriter,
 ) -> i32 {
-    new_writer(format, Flavour::Plain, None, opts, writer)
+    new_writer(format, Flavour::Plain, None, opts, out_writer)
 }
 
 /// Makes a streaming writer of `format` that writes to the file at `path` (created or replaced).
@@ -1920,12 +1932,12 @@ pub unsafe extern "C" fn bk_data_writer_new_file(
     path: *const c_char,
     path_len: usize,
     opts: *const BkDataOptions,
-    writer: *mut *mut BkDataWriter,
+    out_writer: *mut *mut BkDataWriter,
 ) -> i32 {
     if path.is_null() {
         return drun(|| Err(fail(BK_ERR_NULL, "the path is null")));
     }
-    new_writer(format, Flavour::Plain, Some((path, path_len)), opts, writer)
+    new_writer(format, Flavour::Plain, Some((path, path_len)), opts, out_writer)
 }
 
 /// Makes a JSON Lines writer (one compact value per line, any number of values): to the file at `path`, or to
@@ -1935,9 +1947,9 @@ pub unsafe extern "C" fn bk_data_writer_new_lines(
     path: *const c_char,
     path_len: usize,
     opts: *const BkDataOptions,
-    writer: *mut *mut BkDataWriter,
+    out_writer: *mut *mut BkDataWriter,
 ) -> i32 {
-    new_writer(BK_DATA_JSON, Flavour::Lines, path_arg(path, path_len), opts, writer)
+    new_writer(BK_DATA_JSON, Flavour::Lines, path_arg(path, path_len), opts, out_writer)
 }
 
 /// Makes a binary-form writer of several values (any number): to the file at `path`, or to memory when `path`
@@ -1947,9 +1959,9 @@ pub unsafe extern "C" fn bk_data_writer_new_multiple(
     path: *const c_char,
     path_len: usize,
     opts: *const BkDataOptions,
-    writer: *mut *mut BkDataWriter,
+    out_writer: *mut *mut BkDataWriter,
 ) -> i32 {
-    new_writer(BK_DATA_BINARY, Flavour::Multiple, path_arg(path, path_len), opts, writer)
+    new_writer(BK_DATA_BINARY, Flavour::Multiple, path_arg(path, path_len), opts, out_writer)
 }
 
 /// Frees the handle (null is fine). A file writer not finished leaves its file incomplete.
@@ -2131,9 +2143,9 @@ fn with_map(m: *const BkEcsEntityMap, f: impl FnOnce(&mut EntityMap) -> Result<i
 
 /// Makes an empty entity map. Free with `bk_ecs_entity_map_free`.
 #[no_mangle]
-pub unsafe extern "C" fn bk_ecs_entity_map_new(map: *mut *mut BkEcsEntityMap) -> i32 {
+pub unsafe extern "C" fn bk_ecs_entity_map_new(out_map: *mut *mut BkEcsEntityMap) -> i32 {
     drun(|| {
-        let o = out(map, "the new entity map")?;
+        let o = out(out_map, "the new entity map")?;
         *o = add(&MAPS, EntityMap::new()) as *mut BkEcsEntityMap;
         Ok(BK_OK)
     })
@@ -2402,7 +2414,7 @@ pub unsafe extern "C" fn bk_ecs_world_write_data(
     })
 }
 
-/// Writes the world in `format` to the file at `path` (`path_len` bytes of UTF-8), replacing it: `BK_ERR_IO` if
+/// Writes the world in `format` to the file at `path` (`path_len` bytes, the system's), replacing it: `BK_ERR_IO` if
 /// that fails.
 #[no_mangle]
 pub unsafe extern "C" fn bk_ecs_world_save_data(
@@ -2418,10 +2430,10 @@ pub unsafe extern "C" fn bk_ecs_world_save_data(
         let f = world_format(format, "written as")?;
         let flat = flag(flat, "flat")?;
         let (_, wo) = options(opts)?;
-        let p = text(path, path_len, "path")?;
+        let p = path_in(path, path_len)?;
         let d = world_doc(w, f, flat)?;
         let v = write_to(&d, d.root(), f, &wo)?;
-        std::fs::write(p, v).map_err(|e| fail(BK_ERR_IO, format!("could not write {p}: {e}")))?;
+        std::fs::write(&p, v).map_err(|e| fail(BK_ERR_IO, format!("could not write {}: {e}", p.display())))?;
         Ok(BK_OK)
     })
 }
@@ -2497,7 +2509,7 @@ pub unsafe extern "C" fn bk_ecs_world_load_data_file(
         let f = world_format(format, "read from")?;
         let r = if read_opts.is_null() { crate::ecs::World::read_options() } else { options(read_opts)?.0 };
         let mo = map_opts(map_opts_p, MapOptions::strict())?;
-        let (_, b) = read_file(path, path_len)?;
+        let b = read_file(path, path_len)?;
         let d = parse(f, &b, &r).map_err(decode)?;
         world_load(w, &d, d.root(), &mo, roots, cap, count)
     })

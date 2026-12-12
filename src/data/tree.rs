@@ -545,7 +545,17 @@ impl Document {
     /// Makes node `dst` a copy of node `src` of `from` (everything under it, attributes and positions included),
     /// replacing what it held; `dst` keeps its id and its place. No recursion, so any depth is fine. To copy within
     /// one document, copy into a scratch document first.
-    pub(crate) fn graft(&mut self, dst: NodeId, from: &Document, src: NodeId) -> Result<(), DataError> {
+    ///
+    /// ```
+    /// use brightkiln::data::{Document, WriteOptions};
+    /// let from = Document::parse_json(r#"{"a": {"b": [1, 2]}}"#).unwrap();
+    /// let mut doc = Document::parse_json(r#"{"x": null, "y": 3}"#).unwrap();
+    /// let src = from.node(from.root()).unwrap().get("a").unwrap().id();
+    /// let dst = doc.node(doc.root()).unwrap().get("x").unwrap().id();
+    /// doc.graft(dst, &from, src).unwrap();
+    /// assert_eq!(doc.to_json(doc.root(), &WriteOptions::compact()).unwrap(), r#"{"x":{"b":[1,2]},"y":3}"#);
+    /// ```
+    pub fn graft(&mut self, dst: NodeId, from: &Document, src: NodeId) -> Result<(), DataError> {
         let (Some(top), true) = (from.slot(src), self.contains(dst)) else {
             return Err(DataError::plain(NO_NODE));
         };

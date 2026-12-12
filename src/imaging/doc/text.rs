@@ -699,9 +699,17 @@ impl TextLayer {
         Ok(self.lay_out(&self.layer_set()))
     }
 
-    /// The text laid out with the font set it was laid out with (checks the settings first; the C API's layout
-    /// handles own both).
-    pub(crate) fn layout_and_set(&self) -> Result<(TextLayout, FontSet), ImagingError> {
+    /// The text laid out, with the font set it was laid out with (checks the settings first): the set bk_sans and
+    /// the layer's [`fonts`](TextLayer::fonts) make, which a layout's glyphs are drawn and measured with
+    /// ([`FontSet::glyph_bitmap`], [`Layout::draw`](crate::text::Layout::draw)).
+    ///
+    /// ```
+    /// use brightkiln::imaging::doc::TextLayer;
+    /// let (laid, set) = TextLayer::new("Kiln").layout_and_fonts().unwrap();
+    /// assert_eq!(laid.layout.lines().len(), 1);
+    /// assert!(set.families().contains(&"bk_sans"));
+    /// ```
+    pub fn layout_and_fonts(&self) -> Result<(TextLayout, FontSet), ImagingError> {
         self.check()?;
         let s = self.layer_set();
         Ok((self.lay_out(&s), s.set))

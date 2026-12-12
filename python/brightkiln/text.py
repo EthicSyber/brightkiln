@@ -125,7 +125,7 @@ if _GPU_DRAW is not None:
 _ERR_INVALID, _ERR_DECODE, _ERR_LIMIT = -4, -5, -11
 
 
-class TextError(ValueError):
+class TextError(BrightkilnError, ValueError):
     """A style that does not read as CSS, a span that crosses another, a range outside the text."""
 
 

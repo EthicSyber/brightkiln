@@ -5,8 +5,8 @@
 //! raster's own samples where they hold them unchanged; arithmetic-coded files decode to the pixels of their
 //! Huffman-coded twins. JPEG files that decode are written again too.
 use brightkiln::imaging::jpeg::{
-    self, AlphaFill, Coding, DecodeOptions, EncodeOptions, JpegColor, Lossless, QuantTables, Restart, Scan,
-    ScanScript, Subsampling,
+    self, AlphaFill, Coding, DecodeOptions, EncodeOptions, JpegColor, Lossless, QuantTables, Restart, Scan, ScanScript,
+    Subsampling,
 };
 use brightkiln::imaging::{ColorSpace, Depth, ImageMeta, Limits, Mode, PixelFormat, Raster};
 use libfuzzer_sys::fuzz_target;

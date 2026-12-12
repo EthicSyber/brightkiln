@@ -5,7 +5,7 @@
 //! - as a file's bytes: `bk_img_file_info` and `bk_img_thumbnail` agree with Rust's on success and failure;
 //! - as a script of calls on a dialog and a panel over a small folder (keys, typed text, clicks, going about, state
 //!   text, choices, events from the UI given back), with stale handles and the wrong `BkUi` refused. Every handle is
-//!   freed.
+//!   freed. Both browsers keep to the fuzzing folder (`root`): it is checked after every step.
 use brightkiln::imaging::browse::{
     self, BrowserOptions, FileDialogOptions, ListOptions, ThumbOptions, ThumbnailerOptions,
 };
@@ -137,18 +137,36 @@ unsafe fn drain(ui: *mut BkUi, d: *mut BkImgFileDialog, b: *mut BkImgBrowser) {
     assert!(bk_img_browser_update(b, ui) >= 0);
 }
 
+/// The dialog and the panel never leave the fuzzing folder: both are made with it as their `root`, so `..`,
+/// Backspace, the path bar and the crumbs stop there, and the folders they make and rename are inside it. A fuzzer
+/// must never touch anything outside its own folder.
+unsafe fn inside(d: *mut BkImgFileDialog, b: *mut BkImgBrowser) {
+    let mut buf = vec![0u8; 4096];
+    let mut len = 0;
+    assert_eq!(bk_img_file_dialog_folder(d, buf.as_mut_ptr(), buf.len(), &mut len), BK_OK);
+    kept(&buf[..len.min(buf.len())]);
+    assert_eq!(bk_img_browser_folder(b, buf.as_mut_ptr(), buf.len(), &mut len), BK_OK);
+    kept(&buf[..len.min(buf.len())]);
+}
+
+fn kept(folder: &[u8]) {
+    let f = std::path::Path::new(std::str::from_utf8(folder).unwrap());
+    let f = std::fs::canonicalize(f).unwrap_or_else(|_| f.to_path_buf());
+    assert!(f.starts_with(dir()), "the browser left its root: {}", f.display());
+}
+
 unsafe fn script(data: &[u8]) {
     let root = dir().to_str().unwrap();
     let mut ui = null_mut();
     assert_eq!(bk_ui_new(900, 600, &mut ui), BK_OK);
     let save = data.first().is_some_and(|b| b & 1 == 1);
     let o = format!(
-        r#"{{"mode": "{}", "browser": {{"folder": "{root}", "watch_ms": 0, "system_places": []}}}}"#,
+        r#"{{"mode": "{}", "browser": {{"folder": "{root}", "root": "{root}", "watch_ms": 0, "system_places": []}}}}"#,
         if save { "save" } else { "open" }
     );
     let mut d = null_mut();
     assert_eq!(bk_img_file_dialog_new(ui, o.as_ptr() as *const c_char, o.len(), null(), null(), &mut d), BK_OK);
-    let bo = format!(r#"{{"folder": "{root}", "watch_ms": 0, "system_places": [], "view": "grid"}}"#);
+    let bo = format!(r#"{{"folder": "{root}", "root": "{root}", "watch_ms": 0, "system_places": [], "view": "grid"}}"#);
     let mut panel = 0;
     assert_eq!(bk_ui_add_column(ui, BK_UI_ROOT, &mut panel), BK_OK);
     let mut b = null_mut();
@@ -220,6 +238,7 @@ unsafe fn script(data: &[u8]) {
             }
         }
         drain(ui, d, b);
+        inside(d, b);
     }
     // the wrong BkUi and freed handles are refused
     let mut other = null_mut();

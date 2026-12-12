@@ -172,9 +172,9 @@ fn rect_of(p: *const BkImgRect) -> Result<Option<Rect>, i32> {
 /// `scale` (0.25 to 16): at 100%, the canvas's corner at the view's, with a render cache of its own and the default
 /// settings. Free with `bk_img_view_free`.
 #[no_mangle]
-pub unsafe extern "C" fn bk_img_view_new(width: u32, height: u32, scale: f64, view: *mut *mut BkImgView) -> i32 {
+pub unsafe extern "C" fn bk_img_view_new(width: u32, height: u32, scale: f64, out_view: *mut *mut BkImgView) -> i32 {
     irun(|| {
-        let o = out(view, "the new view")?;
+        let o = out(out_view, "the new view")?;
         let v = View::new(width, height, scale).map_err(ierr)?;
         *o = add(&VIEWS, v) as *mut BkImgView;
         Ok(BK_OK)
@@ -559,8 +559,8 @@ pub unsafe extern "C" fn bk_img_view_set_ants_phase(view: *mut BkImgView, phase:
 
 /// A new handle on the cache the view draws through. Free it with `bk_img_cache_free`.
 #[no_mangle]
-pub unsafe extern "C" fn bk_img_view_cache(view: *const BkImgView, cache: *mut *mut BkImgCache) -> i32 {
-    with_view(view, |v| new_cache(v.cache().clone(), cache))
+pub unsafe extern "C" fn bk_img_view_cache(view: *const BkImgView, out_cache: *mut *mut BkImgCache) -> i32 {
+    with_view(view, |v| new_cache(v.cache().clone(), out_cache))
 }
 
 /// Draws through `cache` from now on (`bk_img_doc_cache`'s, say, so the document's tools and the view share tiles).
@@ -650,10 +650,10 @@ pub unsafe extern "C" fn bk_img_view_error(view: *mut BkImgView) -> i32 {
 pub unsafe extern "C" fn bk_img_view_render(
     view: *mut BkImgView,
     doc: *const BkImgDoc,
-    raster: *mut *mut BkImgRaster,
+    out_raster: *mut *mut BkImgRaster,
 ) -> i32 {
     irun(|| {
-        let o = out(raster, "the new raster")?;
+        let o = out(out_raster, "the new raster")?;
         let d = self::doc(doc)?;
         {
             let s = find(&VIEWS, view as usize, "view")?;
@@ -678,8 +678,8 @@ pub unsafe extern "C" fn bk_img_view_render(
 /// The view's pixels as they are now, into a new RGBA8 raster of its physical size: exact when the state is
 /// `BK_IMG_VIEW_CURRENT`, else with older chunks or the background where chunks are missing.
 #[no_mangle]
-pub unsafe extern "C" fn bk_img_view_pixels(view: *mut BkImgView, raster: *mut *mut BkImgRaster) -> i32 {
-    with_view(view, |v| raster_out(v, raster))
+pub unsafe extern "C" fn bk_img_view_pixels(view: *mut BkImgView, out_raster: *mut *mut BkImgRaster) -> i32 {
+    with_view(view, |v| raster_out(v, out_raster))
 }
 
 /// Draws the view into surface `out` (resized to the view's size), as `bk_img_view_pixels`.
@@ -733,8 +733,8 @@ pub unsafe extern "C" fn bk_img_view_draw_gpu(
 /// Makes an empty render cache keeping at most `budget` bytes of pixels (`BK_IMG_CACHE_DEFAULT_BUDGET` is the
 /// default the others start with). Free with `bk_img_cache_free`.
 #[no_mangle]
-pub unsafe extern "C" fn bk_img_cache_new(budget: u64, cache: *mut *mut BkImgCache) -> i32 {
-    irun(|| new_cache(RenderCache::new(budget), cache))
+pub unsafe extern "C" fn bk_img_cache_new(budget: u64, out_cache: *mut *mut BkImgCache) -> i32 {
+    irun(|| new_cache(RenderCache::new(budget), out_cache))
 }
 
 /// Frees the handle (null is fine); the cache lives on while a document, renderer or view still draws through it.
@@ -816,8 +816,8 @@ pub unsafe extern "C" fn bk_img_cache_same(a: *const BkImgCache, b: *const BkImg
 /// fills sampling the merged image, the clone stamp, picking): give it to a view or a renderer to share its tiles.
 /// A clone of the document (`bk_img_doc_clone`) gets a cache of its own. Free with `bk_img_cache_free`.
 #[no_mangle]
-pub unsafe extern "C" fn bk_img_doc_cache(doc: *const BkImgDoc, cache: *mut *mut BkImgCache) -> i32 {
-    with_hist(doc, |h| new_cache(h.render_cache().clone(), cache))
+pub unsafe extern "C" fn bk_img_doc_cache(doc: *const BkImgDoc, out_cache: *mut *mut BkImgCache) -> i32 {
+    with_hist(doc, |h| new_cache(h.render_cache().clone(), out_cache))
 }
 
 /// Makes the document's tools read the merged image through `cache` from now on (their results never depend on it).
@@ -868,10 +868,10 @@ pub unsafe extern "C" fn bk_img_doc_level_size(
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_renderer_new_cached(
     cache: *const BkImgCache,
-    renderer: *mut *mut BkImgRenderer,
+    out_renderer: *mut *mut BkImgRenderer,
 ) -> i32 {
     irun(|| {
-        let o = out(renderer, "the new renderer")?;
+        let o = out(out_renderer, "the new renderer")?;
         let c = self::cache(cache)?;
         *o = add(&RENDERERS, Renderer::with_cache(c)) as *mut BkImgRenderer;
         Ok(BK_OK)
@@ -889,10 +889,10 @@ pub unsafe extern "C" fn bk_img_renderer_render_level(
     level: u32,
     rect: *const BkImgRect,
     control: *const BkImgControl,
-    raster: *mut *mut BkImgRaster,
+    out_raster: *mut *mut BkImgRaster,
 ) -> i32 {
     irun(|| {
-        let o = out(raster, "the new raster")?;
+        let o = out(out_raster, "the new raster")?;
         let d = self::doc(doc)?;
         let (lw, lh) =
             Renderer::level_size(&d, level).ok_or_else(|| bad(format!("the pyramid has no level {level}")))?;

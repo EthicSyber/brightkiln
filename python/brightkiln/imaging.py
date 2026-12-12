@@ -33,6 +33,7 @@ from ctypes import POINTER, Structure, c_char_p, c_float, c_int32, c_size_t, c_u
 from ctypes import c_void_p
 
 from . import BrightkilnError, Surface, _L, _last_error
+from ._paths import fsopt as _fsopt, fspath as _fspath, fsstr as _fsstr
 from .data import DataError, _err_text
 
 __all__ = [
@@ -308,7 +309,10 @@ def _uint(v, name, bits=32):
 
 
 def _json_value(v):
-    """Objects that stand for a JSON value in option text (a colour `Profile` as ``{"icc": base64}``)."""
+    """Objects that stand for a JSON value in option text (a colour `Profile` as ``{"icc": base64}``, a path-like
+    object as its str)."""
+    if hasattr(v, "__fspath__"):
+        return _os.fsdecode(v)
     to = getattr(v, "_json", None)
     if to is None:
         raise TypeError(f"{type(v).__name__} is not a JSON value")
@@ -1272,7 +1276,7 @@ def decode(data, control=None, **options):
 
 def open(path, control=None, **options):  # noqa: A001 - mirrors the Rust imaging::open
     """Reads and decodes the file at `path` (options as `decode`)."""
-    b = _os.fsdecode(path).encode("utf-8")
+    b = _fspath(path)
     t = _text(options) if options else b""
     out = _Decoded()
     _check(_L.bk_img_open(b, len(b), t, len(t), _ctl(control), ctypes.byref(out)))
@@ -1312,7 +1316,7 @@ def save(path, raster, meta=None, format=None, control=None, **options):
         if format is None:
             raise ValueError(f"cannot tell the format of {p!r} from its extension: give format=")
     t = _encode_text(format, options) if format is not None else b""
-    b = p.encode("utf-8")
+    b = _fspath(path)
     _check(_L.bk_img_save(b, len(b), raster._handle, _meta(meta), t, len(t), _ctl(control)))
 
 
@@ -1638,7 +1642,7 @@ def decode_animated(data, control=None, **options):
 
 def open_animated(path, control=None, **options):
     """Reads and decodes the file at `path` as `decode_animated`."""
-    b = _os.fsdecode(path).encode("utf-8")
+    b = _fspath(path)
     t = _text(options) if options else b""
     out = _DecodedAnim()
     _check(_L.bk_img_open_animated(b, len(b), t, len(t), _ctl(control), ctypes.byref(out)))
@@ -1669,7 +1673,7 @@ def save_animated(path, anim, format=None, control=None, **options):
         if format is None:
             raise ValueError(f"cannot tell the format of {p!r} from its extension: give format=")
     t = _encode_text(format, options) if format is not None else b""
-    b = p.encode("utf-8")
+    b = _fspath(path)
     _check(_L.bk_img_save_animated(b, len(b), anim._h, t, len(t), _ctl(control)))
 
 
@@ -2339,7 +2343,7 @@ class Pipeline:
         `pictures` (a dict of name to Raster or bytes) are taken for the names the steps give before files are
         read."""
         t = text.encode("utf-8") if isinstance(text, str) else bytes(text)
-        b = _str_arg(base, "base")
+        b = _fsopt(base, "base")
         src = _pictures(pictures)
         h = c_void_p()
         try:
@@ -2352,7 +2356,7 @@ class Pipeline:
     @classmethod
     def load(cls, path, pictures=None):
         """A pipeline read from a file (JSON or the binary form), relative paths taken from its folder."""
-        p = _str_arg(path, "path")
+        p = _fspath(path)
         src = _pictures(pictures)
         h = c_void_p()
         try:
@@ -2365,12 +2369,12 @@ class Pipeline:
     def to_text(self, base=""):
         """The `brightkiln_pipeline` document as JSON text, paths inside `base` relative to it (pictures given as
         Rasters are written as their names, ``"@0"``, ...). Custom steps have no text form."""
-        b = _str_arg(base, "base")
+        b = _fsopt(base, "base")
         return _bytes_out(_L.bk_img_pipeline_to_text, self._h, b, len(b)).decode("utf-8")
 
     def save(self, path):
         """Writes `to_text` to a file, paths relative to its folder."""
-        p = _str_arg(path, "path")
+        p = _fspath(path)
         _check(_L.bk_img_pipeline_save(self._h, p, len(p)))
 
     def copy(self):
@@ -2462,6 +2466,10 @@ def _text_at(p, n):
     return ctypes.string_at(p, n).decode("utf-8", "replace") if p else None
 
 
+def _path_at(p, n):
+    return _fsstr(ctypes.string_at(p, n)) if p else None
+
+
 Item = _namedtuple("Item", "index name status skip error error_kind format step frame outputs warnings path")
 Item.__doc__ = """One item of a batch run: `index`, `name`, `status` (``"done"``, ``"planned"``, ``"processed"``,
 ``"skipped"``, ``"failed"``, ``"not_run"``), `skip` (``"exists"``, ``"up_to_date"`` or None), `error` and `error_kind`
@@ -2522,11 +2530,11 @@ class Report:
                 o = _Output()
                 _check(_L.bk_img_report_item_output(handle, i, k, ctypes.byref(o)))
                 data = _bytes_out(_L.bk_img_report_take_output_bytes, handle, i, k) if o.has_bytes else None
-                outs.append(Output(_text_at(o.name, o.name_len), _text_at(o.path, o.path_len),
+                outs.append(Output(_text_at(o.name, o.name_len), _path_at(o.path, o.path_len),
                                    Format._all[o.format - 1], o.width, o.height, None if o.frame < 0 else o.frame,
                                    o.size, data))
             ws = [_out(_L.bk_img_report_item_warning, handle, i, w).decode() for w in range(it.warnings)]
-            path = _out(_L.bk_img_report_item_path, handle, i).decode() or None
+            path = _fsstr(_out(_L.bk_img_report_item_path, handle, i)) or None
             items.append(_item(it, outs, ws, path))
         self.items = items
         return self
@@ -2541,12 +2549,12 @@ class Report:
 
     def to_text(self, base=""):
         """The `brightkiln_report` document as JSON text, paths inside `base` relative to it."""
-        b = _str_arg(base, "base")
+        b = _fsopt(base, "base")
         return _bytes_out(_L.bk_img_report_to_text, self._h, b, len(b)).decode("utf-8")
 
     def save(self, path):
         """Writes `to_text` to a file, paths relative to its folder."""
-        p = _str_arg(path, "path")
+        p = _fspath(path)
         _check(_L.bk_img_report_save(self._h, p, len(p)))
 
 
@@ -2581,7 +2589,7 @@ class Batch:
     def from_text(cls, text, base="", pictures=None):
         """A batch read from a `brightkiln_batch` document's JSON text (as `Pipeline.from_text`)."""
         t = text.encode("utf-8") if isinstance(text, str) else bytes(text)
-        b = _str_arg(base, "base")
+        b = _fsopt(base, "base")
         src = _pictures(pictures)
         h = c_void_p()
         try:
@@ -2594,7 +2602,7 @@ class Batch:
     @classmethod
     def load(cls, path, pictures=None):
         """A batch read from a file, relative paths taken from its folder."""
-        p = _str_arg(path, "path")
+        p = _fspath(path)
         src = _pictures(pictures)
         h = c_void_p()
         try:
@@ -2606,12 +2614,12 @@ class Batch:
 
     def to_text(self, base=""):
         """The `brightkiln_batch` document as JSON text (inputs in memory have none: an error)."""
-        b = _str_arg(base, "base")
+        b = _fsopt(base, "base")
         return _bytes_out(_L.bk_img_batch_to_text, self._h, b, len(b)).decode("utf-8")
 
     def save(self, path):
         """Writes `to_text` to a file, paths relative to its folder."""
-        p = _str_arg(path, "path")
+        p = _fspath(path)
         _check(_L.bk_img_batch_save(self._h, p, len(p)))
 
     def copy(self):
@@ -2644,7 +2652,7 @@ class Batch:
         """Adds an input: a path (str or path-like: a file), a dict as the batch document writes inputs
         (``{"folder": {"path": "in"}}``), bytes (a file's contents, `name` needed), a `Raster` (with `meta`, `name`
         needed) or an `Animation` (`name` needed). Relative paths are joined to `base`."""
-        b = _str_arg(base, "base")
+        b = _fsopt(base, "base")
         if isinstance(source, (str, _os.PathLike)):
             source = {"file": _os.fspath(source)}
         if isinstance(source, dict):
@@ -2674,7 +2682,7 @@ class Batch:
     def set_output(self, output, base=""):
         """Sets where the results go: ``"memory"`` or ``{"folder": {...}}`` (relative paths joined to `base`)."""
         t = _text(output)
-        b = _str_arg(base, "base")
+        b = _fsopt(base, "base")
         _check(_L.bk_img_batch_set_output(self._h, t, len(t), b, len(b)))
 
     def run(self, control=None, on_item=None, **options):

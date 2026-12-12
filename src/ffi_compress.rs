@@ -355,17 +355,17 @@ pub unsafe extern "C" fn bk_zip_reader_from_bytes(
     len: usize,
     options: *const c_char,
     options_len: usize,
-    reader: *mut *mut BkZipReader,
+    out_reader: *mut *mut BkZipReader,
 ) -> i32 {
     zrun(|| {
         let b = input(data, len, "archive")?.to_vec();
         let limits = limits_arg(options, options_len)?;
         let src: Box<dyn Src> = Box::new(Cursor::new(b));
-        adopt(ZipReader::new(src, &limits).map_err(cerr)?, reader)
+        adopt(ZipReader::new(src, &limits).map_err(cerr)?, out_reader)
     })
 }
 
-/// Opens the archive at `path` (UTF-8); its entries' data is read from the file when asked for. Options as
+/// Opens the archive at `path` (the system's bytes); its entries' data is read from the file when asked for. Options as
 /// `bk_zip_reader_from_bytes`'s.
 #[no_mangle]
 pub unsafe extern "C" fn bk_zip_reader_open(
@@ -373,7 +373,7 @@ pub unsafe extern "C" fn bk_zip_reader_open(
     path_len: usize,
     options: *const c_char,
     options_len: usize,
-    reader: *mut *mut BkZipReader,
+    out_reader: *mut *mut BkZipReader,
 ) -> i32 {
     zrun(|| {
         let p = path_arg(path, path_len)?;
@@ -381,7 +381,7 @@ pub unsafe extern "C" fn bk_zip_reader_open(
         let f = std::fs::File::open(&p)
             .map_err(|e| cerr(CompressError::new(ErrorKind::Io, 0, format!("cannot open {}: {e}", p.display()))))?;
         let src: Box<dyn Src> = Box::new(std::io::BufReader::new(f));
-        adopt(ZipReader::new(src, &limits).map_err(cerr)?, reader)
+        adopt(ZipReader::new(src, &limits).map_err(cerr)?, out_reader)
     })
 }
 
@@ -523,9 +523,9 @@ pub extern "C" fn bk_zip_reader_live_handles() -> usize {
 
 /// A new archive written in memory.
 #[no_mangle]
-pub unsafe extern "C" fn bk_zip_writer_new(writer: *mut *mut BkZipWriter) -> i32 {
+pub unsafe extern "C" fn bk_zip_writer_new(out_writer: *mut *mut BkZipWriter) -> i32 {
     zrun(|| {
-        let o = out(writer, "the writer")?;
+        let o = out(out_writer, "the writer")?;
         *o = add(&WRITERS, Some(ZipWriter::new(Vec::new()))) as *mut BkZipWriter;
         Ok(BK_OK)
     })
@@ -634,7 +634,7 @@ pub unsafe extern "C" fn bk_zip_writer_finish(writer: *const BkZipWriter, data: 
     })
 }
 
-/// Finishes the archive and writes it at `path` (UTF-8; written beside it, then renamed onto it).
+/// Finishes the archive and writes it at `path` (the system's bytes; written beside it, then renamed onto it).
 #[no_mangle]
 pub unsafe extern "C" fn bk_zip_writer_save(writer: *const BkZipWriter, path: *const c_char, path_len: usize) -> i32 {
     zrun(|| {

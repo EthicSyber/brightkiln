@@ -15,6 +15,7 @@ from collections import namedtuple as _namedtuple
 from ctypes import POINTER, Structure, c_char_p, c_int32, c_int64, c_size_t, c_uint32, c_uint64, c_void_p
 
 from . import _L
+from ._paths import fspath as _fspath, fsstr as _fsstr
 from . import ui as _ui
 from .imaging import (Cancelled, Format, FormatError, ImagingError, ImagingIOError, InvalidError, LimitError,
                       Raster, _check, _out, _text)
@@ -216,16 +217,11 @@ DialogParts.__doc__ = """A file dialog's widgets (ids; None for those its mode h
 
 
 def _path(p, what="path"):
-    if isinstance(p, (str, bytes)) or hasattr(p, "__fspath__"):
-        b = os.fsencode(p)
-        if not b:
-            raise ValueError(f"the {what} is empty")
-        return b
-    raise TypeError(f"a {what} is a str, bytes or path-like, not {type(p).__name__}")
+    return _fspath(p, what)
 
 
 def _str(b):
-    return os.fsdecode(b)
+    return _fsstr(b)
 
 
 def _opts(options):
@@ -749,7 +745,9 @@ class FileDialog(_OnUi):
 
 class Browser(_OnUi):
     """The browser as a panel filling `parent` on a `ui.Ui`: `Browser(ui, parent, view="grid")`. Options
-    (keywords): `folder`, `view` (``"list"`` or ``"grid"``), `sort`, `descending`, `folders_first`, `hidden`,
+    (keywords): `folder`, `root` (a folder it keeps to: going above it, or a place or path outside it, is refused,
+    so folders are made and renamed only inside it), `view` (``"list"`` or ``"grid"``), `sort`, `descending`,
+    `folders_first`, `hidden`,
     `filter`, `multiple`, `places` (``{"bookmarks", "recent", "max_recent"}``), `system_places` (a list of
     ``{"name", "path", "kind"}``; left out: the system's), `utc_offset`, `thumbnail_size`, `watch_ms`.
     `thumbnailer` and `display` as `FileDialog`'s. Give it every event (`handle`: a `BrowserEvent` or None) and

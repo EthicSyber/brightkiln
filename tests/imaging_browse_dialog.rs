@@ -692,6 +692,101 @@ fn new_folders_and_renaming() {
 }
 
 #[test]
+fn names_stay_in_the_folder_they_were_asked_in() {
+    // The browser can move while a name dialog is open (the path bar, Backspace, a script): the new folder or the
+    // renamed entry stays where it was asked for, never moved into the folder shown when OK is pressed.
+    let dir = temp("names_moved");
+    let (mut ui, mut d) = dialog(true, &dir, |_| {});
+    let t = d.parts().browser.table;
+    select(&mut ui, &mut d, &dir, &["beach.qoi"]);
+    ui.focus(t).unwrap();
+    press(&mut ui, BK_K_F2, Mods::NONE);
+    flush(&mut ui, &mut d);
+    let nd = d.name_dialog().unwrap();
+    let field = ui.children(ui.dialog_body(nd).unwrap()).unwrap()[0];
+    d.go(&mut ui, dir.join("Holiday")).unwrap();
+    flush(&mut ui, &mut d);
+    ui.set_text(field, "sea.qoi").unwrap();
+    ui.focus(field).unwrap();
+    press(&mut ui, BK_K_RETURN, Mods::NONE);
+    flush(&mut ui, &mut d);
+    assert!(dir.join("sea.qoi").is_file() && !dir.join("beach.qoi").exists());
+    assert!(!dir.join("Holiday/sea.qoi").exists());
+    d.go(&mut ui, &dir).unwrap();
+    flush(&mut ui, &mut d);
+    click(&mut ui, d.parts().new_folder.unwrap());
+    flush(&mut ui, &mut d);
+    let nd = d.name_dialog().unwrap();
+    let field = ui.children(ui.dialog_body(nd).unwrap()).unwrap()[0];
+    d.go(&mut ui, dir.join("Holiday")).unwrap();
+    flush(&mut ui, &mut d);
+    ui.set_text(field, "Made here").unwrap();
+    ui.focus(field).unwrap();
+    press(&mut ui, BK_K_RETURN, Mods::NONE);
+    flush(&mut ui, &mut d);
+    assert!(dir.join("Made here").is_dir() && !dir.join("Holiday/Made here").exists());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_root_keeps_the_dialog_inside_it() {
+    let real = temp("root");
+    // The root is shown as given, even when its path goes through a link (macOS's temporary folders are under
+    // /var, a link to /private/var); a link in the sandbox's own folder checks that on Linux too.
+    #[cfg(unix)]
+    let (dir, inner) = {
+        let link = std::env::temp_dir().join(format!("bk_dialog_root_link_{}", std::process::id()));
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        (link.clone(), link.join("Holiday"))
+    };
+    #[cfg(not(unix))]
+    let (dir, inner) = (real.clone(), real.join("Holiday"));
+    let (mut ui, mut d) = dialog(true, &dir, |o| {
+        o.browser.folder = None;
+        o.browser.root = Some(inner.clone());
+    });
+    // It starts at the root; going up, `..` and a place outside it are refused, the folder kept.
+    assert_eq!(d.folder(), inner);
+    let p = d.parts().browser;
+    ui.focus(p.table).unwrap();
+    press(&mut ui, BK_K_BACKSPACE, Mods::NONE);
+    pump(&mut ui, &mut d);
+    assert_eq!(d.folder(), inner);
+    let e = d.go(&mut ui, "..").unwrap_err();
+    assert!(e.message.contains("outside the folder this browser keeps to"), "{}", e.message);
+    assert!(d.go(&mut ui, &dir).is_err());
+    assert_eq!(d.folder(), inner);
+    // A link inside it to a folder outside is outside too.
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&dir, inner.join("out")).unwrap();
+        assert!(d.go(&mut ui, "out").is_err());
+        assert_eq!(d.folder(), inner);
+    }
+    // A save typed into a folder outside is refused with a message; inside, it saves.
+    let n = d.parts().name.unwrap();
+    ui.set_text(n, "../escape.png").unwrap();
+    ui.focus(n).unwrap();
+    press(&mut ui, BK_K_RETURN, Mods::NONE);
+    assert!(pump(&mut ui, &mut d).is_none());
+    let top = *ui.dialogs().last().unwrap();
+    ui.close_dialog(top, Answer::Ok.code()).unwrap();
+    ui.set_text(n, "kept.png").unwrap();
+    ui.focus(n).unwrap();
+    press(&mut ui, BK_K_RETURN, Mods::NONE);
+    let (path, _) = saved(pump(&mut ui, &mut d));
+    assert_eq!(path, inner.join("kept.png"));
+    // The options' text keeps the root.
+    let o = brightkiln::imaging::browse::BrowserOptions { root: Some(inner.clone()), ..Default::default() };
+    let t = o.to_text().unwrap();
+    assert_eq!(brightkiln::imaging::browse::BrowserOptions::from_text(&t).unwrap().root, Some(inner));
+    std::fs::remove_dir_all(&real).unwrap();
+    #[cfg(unix)]
+    std::fs::remove_file(&dir).unwrap();
+}
+
+#[test]
 fn tab_completes_a_typed_path() {
     let dir = temp("complete");
     for n in ["photo1.png", "Photo2.png"] {

@@ -34,6 +34,7 @@ from ctypes import c_void_p
 from fractions import Fraction as _Fraction
 
 from . import BrightkilnError, _L, _last_error
+from ._paths import fspath as _fspath
 
 _INVALID, _DECODE, _IO = -4, -5, -9
 _ERR_NAMES = {-1: "null handle", -2: "internal panic", -4: "invalid argument", -5: "decode error",
@@ -161,7 +162,7 @@ del _n, _a, _fn
 
 # ------------------------------------------------------------------ errors
 
-class DataError(ValueError):
+class DataError(BrightkilnError, ValueError):
     """Data that could not be read, written or mapped. `line` and `column` (1-based; 0 when unknown) or `offset` (a
     byte offset, for the binary form) say where, `path` names the field when mapping (``players[2].hp``, else ''),
     and `message` says why; ``str(e)`` has all of it, as ``line 3, column 14: players[2].hp: msg``."""
@@ -214,11 +215,7 @@ def _text_arg(s, name):
 
 
 def _path(p):
-    try:
-        p = _os.fspath(p)
-    except TypeError:
-        raise TypeError(f"path must be a str or path-like, not {type(p).__name__}") from None
-    return p.encode("utf-8") if isinstance(p, str) else p
+    return _fspath(p)
 
 
 def _input(src):
@@ -241,9 +238,10 @@ def _format(f):
 def _format_for(path, format):
     if format is not None:
         return _format(format)
-    ext = _os.path.splitext(_os.fspath(path))[1].lower()
+    name = _os.fsdecode(path)
+    ext = _os.path.splitext(name)[1].lower()
     if ext not in _EXTENSIONS:
-        raise ValueError(f"cannot tell the format of {_os.fspath(path)!r} from its name: pass format=")
+        raise ValueError(f"cannot tell the format of {name!r} from its name: pass format=")
     return _FORMATS[_EXTENSIONS[ext]]
 
 

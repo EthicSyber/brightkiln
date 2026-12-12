@@ -6,6 +6,30 @@
   `_free` calls without one, out-parameters not named `out_*`, paths, options, controls, C calls Python never makes
   and crate-private Rust the C API reaches), and `dev/plan.md` holds the inventory checked by hand and agreed, which
   1b and 1c carry out. No library changes.
+- 0.36 1b1: paths, names, errors and Rust's missing calls, for imaging, documents, the browser, data and zip. Paths
+  through the C API are the system's bytes in and out (`src/ffi_path.rs`): on Unix any bytes but NUL, so a file
+  name that is not UTF-8 opens, saves and comes back from a report as it is (where the file system takes one:
+  Linux's do, macOS's refuse it as "Illegal byte sequence"); on Windows UTF-8 with WTF-8's form for
+  unpaired surrogates; an empty path, a NUL inside and a null pointer are refused with their own messages. Python
+  takes `str`, `bytes` or any path-like for every such path and gives paths back as `str` (`os.fsencode` /
+  `os.fsdecode`), where some calls encoded `str` as UTF-8 and failed on names `os.listdir` gives. The 97 handle
+  out-parameters of the C API are named `out_*` (the header only). Python's `CompressError`, `DataError`,
+  `TextError` and `ecs.WorldTextError` are `BrightkilnError`s too (still `ValueError`s). Rust gains what only C
+  reached: `Raster::convert_on`, `Runner::with_threads`, `EncodeOptions::with_threads` (image_lab uses it),
+  `data::Document::graft`, `TextLayer::layout_and_fonts`, `imaging::browse::places_to_text`,
+  `imaging::write_atomic` and `EastAsianWidth::abbr` (text_lab uses it). Fixed: `bk_editor_run` with a path count
+  whose array size overflows gave `BK_ERR_PANIC`, now `BK_ERR_INVALID`.
+- Fixed (from fuzzing): the browser's rename and new-folder dialogs made the change in the folder shown when OK
+  was pressed, not the one they were asked in: a rename asked for, then the browser moved (`..`, the path bar, a
+  crumb), then OK, moved the entry into the new folder under its new name. Both now act in the folder they were
+  asked in (a rename in its entry's own folder). Found when `browse_ffi_calls`, run on random seeds, wandered out
+  of its folder and renamed and made folders across the sandbox's `/home`.
+- 0.36 1b1: a root for the file dialogs and the browser panel: `BrowserOptions::root` (`"root"` in the options'
+  text, so C and Python too) keeps a browser inside one folder: it starts there, going above it and places, typed
+  paths, links and states outside it are refused with a message, and the save dialog refuses a typed path whose
+  folder is outside. `AppOptions::files_root` gives the editor app's dialogs one. The `browse_ffi_calls` and
+  `editor_app` fuzz targets keep their browsers to their own temporary folders with it, `browse_ffi_calls`
+  checking after every step that they stayed there. Python option text takes path-like values as their `str`.
 
 ## 0.35.0 (2026-12-11)
 

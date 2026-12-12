@@ -326,15 +326,21 @@ impl Raster {
         self.convert_on(fmt, opts, &Runner::new(opts.threads))
     }
 
-    /// [`Raster::convert`] on `run`'s threads (`opts.threads` is not used), stopping with
-    /// [`ImagingError::cancelled`] when its cancel flag is set: between tiles, or between rows for error
-    /// diffusion. The result is the same as [`Raster::convert`]'s.
-    pub(crate) fn convert_on(
-        &self,
-        fmt: PixelFormat,
-        opts: &ConvertOptions,
-        run: &Runner,
-    ) -> Result<Raster, ImagingError> {
+    /// [`Raster::convert`] on `run`'s threads (`opts.threads` is not used), stopping with an error of kind
+    /// [`ErrorKind::Cancelled`](super::ErrorKind::Cancelled) when its cancel flag is set: between tiles, or between
+    /// rows for error diffusion. The result is the same as [`Raster::convert`]'s.
+    ///
+    /// ```
+    /// use brightkiln::imaging::{ConvertOptions, ErrorKind, PixelFormat, Raster, Runner};
+    /// use std::sync::{atomic::AtomicBool, Arc};
+    /// let img = Raster::new(64, 64, PixelFormat::RGBA8).unwrap();
+    /// let opts = ConvertOptions::default();
+    /// let grey = img.convert_on(PixelFormat::GREY8, &opts, &Runner::new(2)).unwrap();
+    /// assert_eq!(grey, img.convert(PixelFormat::GREY8, &opts).unwrap());
+    /// let stop = Runner::new(2).with_cancel(Arc::new(AtomicBool::new(true)));
+    /// assert_eq!(img.convert_on(PixelFormat::GREY8, &opts, &stop).unwrap_err().kind, ErrorKind::Cancelled);
+    /// ```
+    pub fn convert_on(&self, fmt: PixelFormat, opts: &ConvertOptions, run: &Runner) -> Result<Raster, ImagingError> {
         fmt.validate()?;
         if fmt == self.fmt && (fmt.mode != Mode::Indexed || opts.palette.is_none()) {
             return Ok(self.clone());

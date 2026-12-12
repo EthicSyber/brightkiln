@@ -85,6 +85,10 @@ pub struct AppOptions {
     pub thumbnail_cache: Option<PathBuf>,
     /// The local time's offset from UTC in seconds, for the dialogs' dates (default 0).
     pub utc_offset: i32,
+    /// A folder the file dialogs keep to and start in (default `None`: anywhere; see
+    /// [`BrowserOptions::root`](crate::imaging::browse::BrowserOptions::root)): for an app working in one folder,
+    /// and for tests and fuzzing, so that clicks never make or rename folders elsewhere.
+    pub files_root: Option<PathBuf>,
 }
 
 impl Default for AppOptions {
@@ -99,6 +103,7 @@ impl Default for AppOptions {
             system_places: None,
             thumbnail_cache: None,
             utc_offset: 0,
+            files_root: None,
         }
     }
 }
@@ -364,6 +369,7 @@ impl App {
             system_places: o.system_places.clone(),
             thumbnailer: Some(thumbs.clone()),
             utc_offset: o.utc_offset,
+            root: o.files_root.clone(),
             ..Default::default()
         };
         let all = SaveFormat::all();

@@ -535,9 +535,9 @@ fn colour_in(p: *const f32) -> Option<[f32; 4]> {
 /// Makes a controller: the move tool, default options, no current layer, black on white, the native platform. Free
 /// with `bk_img_tools_free`.
 #[no_mangle]
-pub unsafe extern "C" fn bk_img_tools_new(tools: *mut *mut BkImgTools) -> i32 {
+pub unsafe extern "C" fn bk_img_tools_new(out_tools: *mut *mut BkImgTools) -> i32 {
     irun(|| {
-        let o = out(tools, "the new controller")?;
+        let o = out(out_tools, "the new controller")?;
         *o = add(&TOOLS, Held { tools: Tools::new(), text: Vec::new() }) as *mut BkImgTools;
         Ok(BK_OK)
     })

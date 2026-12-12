@@ -298,7 +298,7 @@ for _n in ("bk_ecs_world_live_handles", "bk_ecs_schedule_live_handles", "bk_ecs_
     getattr(_L, _n).restype, getattr(_L, _n).argtypes = c_size_t, []
 
 
-class WorldTextError(ValueError):
+class WorldTextError(BrightkilnError, ValueError):
     """World text that could not be read: `line` and `column` (1-based, in characters; column 0 when unknown) and
     `message` say where and why; ``str(e)`` is ``line 3, column 9: msg`` (``line 3: msg`` without a column)."""
 

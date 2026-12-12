@@ -246,6 +246,27 @@ pub enum EastAsianWidth {
     Wide,
 }
 
+impl EastAsianWidth {
+    /// Unicode's short name: `"N"`, `"A"`, `"H"`, `"F"`, `"Na"` or `"W"` (what C and Python give).
+    ///
+    /// ```
+    /// use brightkiln::unicode::{east_asian_width, EastAsianWidth};
+    /// assert_eq!(east_asian_width('中').abbr(), "W");
+    /// assert_eq!(east_asian_width('a').abbr(), "Na");
+    /// assert_eq!(EastAsianWidth::Ambiguous.abbr(), "A");
+    /// ```
+    pub fn abbr(self) -> &'static str {
+        match self {
+            EastAsianWidth::Neutral => "N",
+            EastAsianWidth::Ambiguous => "A",
+            EastAsianWidth::Halfwidth => "H",
+            EastAsianWidth::Fullwidth => "F",
+            EastAsianWidth::Narrow => "Na",
+            EastAsianWidth::Wide => "W",
+        }
+    }
+}
+
 const EAW_ALL: [EastAsianWidth; 6] = [
     EastAsianWidth::Neutral,
     EastAsianWidth::Ambiguous,

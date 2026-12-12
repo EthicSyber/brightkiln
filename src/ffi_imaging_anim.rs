@@ -299,9 +299,9 @@ fn str_arg(p: *const c_char, len: usize, what: &str) -> Result<String, i32> {
 
 /// Makes an animation with a `w` x `h` canvas, no frames yet, playing forever. Free with `bk_img_anim_free`.
 #[no_mangle]
-pub unsafe extern "C" fn bk_img_anim_new(w: u32, h: u32, anim: *mut *mut BkImgAnim) -> i32 {
+pub unsafe extern "C" fn bk_img_anim_new(w: u32, h: u32, out_anim: *mut *mut BkImgAnim) -> i32 {
     irun(|| {
-        *out(anim, "the new animation")? = new_anim(AnimatedRaster::new(w, h));
+        *out(out_anim, "the new animation")? = new_anim(AnimatedRaster::new(w, h));
         Ok(BK_OK)
     })
 }
@@ -312,10 +312,10 @@ pub unsafe extern "C" fn bk_img_anim_new(w: u32, h: u32, anim: *mut *mut BkImgAn
 pub unsafe extern "C" fn bk_img_anim_from_raster(
     raster: *const BkImgRaster,
     meta: *const BkImgMeta,
-    anim: *mut *mut BkImgAnim,
+    out_anim: *mut *mut BkImgAnim,
 ) -> i32 {
     irun(|| {
-        let o = out(anim, "the new animation")?;
+        let o = out(out_anim, "the new animation")?;
         let r = self::raster(raster)?;
         let m = meta_or_default(meta)?;
         *o = new_anim(AnimatedRaster::still_image(r, m));
@@ -332,10 +332,10 @@ pub unsafe extern "C" fn bk_img_anim_from_canvases(
     delays: *const BkImgFrame,
     count: usize,
     crop: u8,
-    anim: *mut *mut BkImgAnim,
+    out_anim: *mut *mut BkImgAnim,
 ) -> i32 {
     irun(|| {
-        let o = out(anim, "the new animation")?;
+        let o = out(out_anim, "the new animation")?;
         if count > 0 && (rasters.is_null() || delays.is_null()) {
             return Err(fail(BK_ERR_NULL, "the pictures or delays are null"));
         }
@@ -357,9 +357,9 @@ pub unsafe extern "C" fn bk_img_anim_from_canvases(
 
 /// A new handle to a copy of the animation (cheap: frames share their tiles).
 #[no_mangle]
-pub unsafe extern "C" fn bk_img_anim_clone(src: *const BkImgAnim, anim: *mut *mut BkImgAnim) -> i32 {
+pub unsafe extern "C" fn bk_img_anim_clone(src: *const BkImgAnim, out_anim: *mut *mut BkImgAnim) -> i32 {
     irun(|| {
-        let o = out(anim, "the new animation")?;
+        let o = out(out_anim, "the new animation")?;
         let a = self::anim(src)?;
         *o = new_anim(a);
         Ok(BK_OK)
@@ -424,20 +424,20 @@ pub unsafe extern "C" fn bk_img_anim_set_info(anim: *mut BkImgAnim, info: *const
     })
 }
 
-/// Frame `index`: its fields into `*frame` and, when `raster` is not null, a new handle to a copy of its pixels.
+/// Frame `index`: its fields into `*frame` and, when `out_raster` is not null, a new handle to a copy of its pixels.
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_anim_frame(
     anim: *const BkImgAnim,
     index: usize,
     frame: *mut BkImgFrame,
-    raster: *mut *mut BkImgRaster,
+    out_raster: *mut *mut BkImgRaster,
 ) -> i32 {
     with_anim(anim, |a| {
         let f = &a.frames[index_in(index, a.frames.len(), "frame")?];
         put(frame, frame_c(f));
-        if !raster.is_null() {
+        if !out_raster.is_null() {
             // SAFETY: checked non-null; the caller promises it is writable.
-            unsafe { *raster = new_raster(f.raster.clone()) };
+            unsafe { *out_raster = new_raster(f.raster.clone()) };
         }
         Ok(BK_OK)
     })
@@ -492,12 +492,12 @@ pub unsafe extern "C" fn bk_img_anim_remove_frame(anim: *mut BkImgAnim, index: u
     })
 }
 
-/// The still image for readers that do not animate: 1 with a new handle to a copy in `*raster`, 0 when there is
+/// The still image for readers that do not animate: 1 with a new handle to a copy in `*out_raster`, 0 when there is
 /// none.
 #[no_mangle]
-pub unsafe extern "C" fn bk_img_anim_still(anim: *const BkImgAnim, raster: *mut *mut BkImgRaster) -> i32 {
+pub unsafe extern "C" fn bk_img_anim_still(anim: *const BkImgAnim, out_raster: *mut *mut BkImgRaster) -> i32 {
     with_anim(anim, |a| {
-        let o = out(raster, "the raster")?;
+        let o = out(out_raster, "the raster")?;
         match &a.still {
             Some(r) => {
                 *o = new_raster(r.clone());
@@ -524,9 +524,9 @@ pub unsafe extern "C" fn bk_img_anim_set_still(anim: *mut BkImgAnim, raster: *co
 
 /// A new metadata handle holding a copy of the animation's metadata.
 #[no_mangle]
-pub unsafe extern "C" fn bk_img_anim_meta(anim: *const BkImgAnim, meta: *mut *mut BkImgMeta) -> i32 {
+pub unsafe extern "C" fn bk_img_anim_meta(anim: *const BkImgAnim, out_meta: *mut *mut BkImgMeta) -> i32 {
     with_anim(anim, |a| {
-        *out(meta, "the new metadata")? = new_meta(a.meta.clone());
+        *out(out_meta, "the new metadata")? = new_meta(a.meta.clone());
         Ok(BK_OK)
     })
 }
@@ -563,10 +563,10 @@ pub unsafe extern "C" fn bk_img_anim_compose(
     options: *const c_char,
     options_len: usize,
     control: *const BkImgControl,
-    raster: *mut *mut BkImgRaster,
+    out_raster: *mut *mut BkImgRaster,
 ) -> i32 {
     irun(|| {
-        let o = out(raster, "the new raster")?;
+        let o = out(out_raster, "the new raster")?;
         let a = self::anim(anim)?;
         let opts = compose_text(options, options_len)?;
         ctl(control)?;
@@ -576,7 +576,7 @@ pub unsafe extern "C" fn bk_img_anim_compose(
     })
 }
 
-/// Every canvas, one per frame in order, as new raster handles into `rasters` (room for `cap`; `*count` is set to
+/// Every canvas, one per frame in order, as new raster handles into `out_rasters` (room for `cap`; `*count` is set to
 /// the frame count first, and a `cap` below it is `BK_ERR_INVALID` before any work). The control's cancel flag is
 /// checked before each canvas; on an error no handle is left behind.
 #[no_mangle]
@@ -585,7 +585,7 @@ pub unsafe extern "C" fn bk_img_anim_canvases(
     options: *const c_char,
     options_len: usize,
     control: *const BkImgControl,
-    rasters: *mut *mut BkImgRaster,
+    out_rasters: *mut *mut BkImgRaster,
     cap: usize,
     count: *mut usize,
 ) -> i32 {
@@ -598,7 +598,7 @@ pub unsafe extern "C" fn bk_img_anim_canvases(
         if cap < n {
             return Err(bad(format!("room for {cap} canvases, the animation has {n} frames")));
         }
-        if n > 0 && rasters.is_null() {
+        if n > 0 && out_rasters.is_null() {
             return Err(fail(BK_ERR_NULL, "the raster array is null"));
         }
         let mut got = Vec::with_capacity(n);
@@ -610,7 +610,7 @@ pub unsafe extern "C" fn bk_img_anim_canvases(
         }
         for (i, r) in got.into_iter().enumerate() {
             // SAFETY: the caller promises room for `cap` >= `n` handles.
-            unsafe { *rasters.add(i) = new_raster(r) };
+            unsafe { *out_rasters.add(i) = new_raster(r) };
         }
         Ok(BK_OK)
     })
@@ -637,7 +637,7 @@ pub unsafe extern "C" fn bk_img_decode_animated(
     })
 }
 
-/// Reads and decodes the file at `path` (UTF-8) as `bk_img_decode_animated`.
+/// Reads and decodes the file at `path` (the system's bytes) as `bk_img_decode_animated`.
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_open_animated(
     path: *const c_char,
@@ -679,7 +679,7 @@ pub unsafe extern "C" fn bk_img_encode_animated(
     })
 }
 
-/// Encodes as `bk_img_encode_animated` and writes the file at `path` (UTF-8); empty options take the format from
+/// Encodes as `bk_img_encode_animated` and writes the file at `path` (the system's bytes); empty options take the format from
 /// the extension.
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_save_animated(

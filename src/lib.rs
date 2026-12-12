@@ -169,6 +169,7 @@ mod ffi_ui_text;
 pub use ffi_ui_text::*;
 mod ffi_text;
 pub use ffi_text::*;
+mod ffi_path;
 mod ffi_unicode;
 pub use ffi_unicode::*;
 mod ffi_ecs;

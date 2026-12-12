@@ -1706,3 +1706,32 @@ GitHub). None of this applies on the maintainer's Mac.
   `scripts/check_*_decls.sh`: the pattern for 0.36's platform services.
 - `test_docs.py` imports every module, `audio` included: it needs the release library built with default features
   (a `--no-default-features` build fails its collection with "built without audio support").
+
+## Paths as bytes, out_* names (0.36, 1b1)
+
+- `/home/claude/jobs/rename_outs.py`-style renames: change the parameter in the signature, then only identifier
+  uses in the body (skip strings, comments, `.field`, `path::`, and `name:` field keys), then let the compiler find
+  the rest; all 97 compiled at the first try. The audit reads the header, so regenerate it before re-running.
+- `scripts/check_header.sh` passes only after `scripts/gen_header.sh` when doc comments of C calls change
+  (cbindgen copies them); run `cargo fmt` first, as it rewraps signatures cbindgen reads.
+- Python's `os.fsencode` on Windows is UTF-8 with `surrogatepass`: the WTF-8 `ffi_path` reads there, so Python
+  needs no Windows branch. `_os.fsdecode(path).encode("utf-8")` (the old pattern) raised `UnicodeEncodeError` on a
+  name holding a surrogate escape.
+- Batch inputs reach C as JSON (`{"file": path}`), so a name that is not UTF-8 cannot be one; a folder input lists
+  such names, and `Template` refuses them ("the file name of ... is not UTF-8").
+- `browse_ffi_calls` on random seeds (no `fuzz/seeds/browse_ffi_calls`) went up from its temporary folder with
+  `..` and clicks, made "New folder"s and renamed folders across `/home` (the repo's `docs`, `dev`, `examples`,
+  `fuzz`, `assets` and the jobs folder among them, under names like `o.` and `w.pg`): the files were whole, only
+  moved, and came back from the moved folders and git. Since then the browsers in fuzz targets have a `root`, and
+  fuzz binaries run here with the system read-only except `/tmp`: `unshare -m bash -c 'for d in /home /root /etc
+  /usr /var /opt; do mount --bind -o ro $d $d; done; exec fuzz/target/x86_64-unknown-linux-gnu/release/<target>
+  /tmp/fz/<target> <seeds> -max_total_time=300 -artifact_prefix=/tmp/fz/art-<target>/'` (build first with
+  `cargo fuzz build -O`; running the binary needs no cargo).
+- The swap file was off after the session came back (`swapon --show` empty though the setup step was done):
+  check it before `cargo fuzz build -O`, else the build is killed for memory.
+- macOS (APFS, HFS+) refuses file names that are not UTF-8 (`EILSEQ`, "Illegal byte sequence", os error 92):
+  the 1b1 path tests first try such a name in a temporary folder and fall back to UTF-8 names that are not ASCII.
+  Linux's file systems take any bytes, so the sandbox runs the raw-byte form.
+- A browser's root is checked with links followed but shown as given: macOS's temporary folders are under `/var`,
+  a link to `/private/var`, and showing the followed form failed `a_root_keeps_the_dialog_inside_it` there. The
+  test now goes through a link of its own, so Linux checks it too.

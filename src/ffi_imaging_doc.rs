@@ -309,9 +309,9 @@ fn render_opts(control: *const BkImgControl) -> Result<RenderOptions, i32> {
 /// Makes an empty `w` x `h` document at `depth` (`BK_IMG_DEPTH_U8` or `BK_IMG_DEPTH_U16`). Free with
 /// `bk_img_doc_free`.
 #[no_mangle]
-pub unsafe extern "C" fn bk_img_doc_new(w: u32, h: u32, depth: u32, doc: *mut *mut BkImgDoc) -> i32 {
+pub unsafe extern "C" fn bk_img_doc_new(w: u32, h: u32, depth: u32, out_doc: *mut *mut BkImgDoc) -> i32 {
     irun(|| {
-        let o = out(doc, "the new document")?;
+        let o = out(out_doc, "the new document")?;
         let d = Document::new(w, h, depth_in(depth)?).map_err(ierr)?;
         *o = new_doc(d);
         Ok(BK_OK)
@@ -321,9 +321,9 @@ pub unsafe extern "C" fn bk_img_doc_new(w: u32, h: u32, depth: u32, doc: *mut *m
 /// Makes a copy of a document as it is now (cheap: its rasters share their tiles), with its history off. Free
 /// with `bk_img_doc_free`.
 #[no_mangle]
-pub unsafe extern "C" fn bk_img_doc_clone(src: *const BkImgDoc, doc: *mut *mut BkImgDoc) -> i32 {
+pub unsafe extern "C" fn bk_img_doc_clone(src: *const BkImgDoc, out_doc: *mut *mut BkImgDoc) -> i32 {
     irun(|| {
-        let o = out(doc, "the new document")?;
+        let o = out(out_doc, "the new document")?;
         let d = self::doc(src)?;
         *o = new_doc(d);
         Ok(BK_OK)
@@ -376,9 +376,9 @@ pub unsafe extern "C" fn bk_img_doc_set_depth(doc: *mut BkImgDoc, depth: u32) ->
 
 /// A copy of the document's metadata, as a new handle (free with `bk_img_meta_free`).
 #[no_mangle]
-pub unsafe extern "C" fn bk_img_doc_meta(doc: *const BkImgDoc, meta: *mut *mut BkImgMeta) -> i32 {
+pub unsafe extern "C" fn bk_img_doc_meta(doc: *const BkImgDoc, out_meta: *mut *mut BkImgMeta) -> i32 {
     with_doc(doc, |d| {
-        *out(meta, "the new metadata")? = new_meta(d.meta().clone());
+        *out(out_meta, "the new metadata")? = new_meta(d.meta().clone());
         Ok(BK_OK)
     })
 }
@@ -609,9 +609,13 @@ pub unsafe extern "C" fn bk_img_doc_layer_set_name(
 
 /// A copy of a pixel layer's raster, or of the pixels a text layer draws (its tiles shared), as a new handle.
 #[no_mangle]
-pub unsafe extern "C" fn bk_img_doc_layer_pixels(doc: *const BkImgDoc, id: u64, raster: *mut *mut BkImgRaster) -> i32 {
+pub unsafe extern "C" fn bk_img_doc_layer_pixels(
+    doc: *const BkImgDoc,
+    id: u64,
+    out_raster: *mut *mut BkImgRaster,
+) -> i32 {
     with_doc(doc, |d| match layer_of(d, id)?.content.placed() {
-        Some((r, _, _)) => new_render(r.clone(), raster),
+        Some((r, _, _)) => new_render(r.clone(), out_raster),
         None => Err(bad(format!("layer {id} holds no pixels"))),
     })
 }
@@ -699,20 +703,20 @@ pub unsafe extern "C" fn bk_img_doc_layer_set_step(
     })
 }
 
-/// A layer's mask: where it is into `*mask`, and a copy of its raster as a new handle into `*raster` (null:
+/// A layer's mask: where it is into `*mask`, and a copy of its raster as a new handle into `*out_raster` (null:
 /// not wanted). Fails for a layer without a mask.
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_doc_layer_mask(
     doc: *const BkImgDoc,
     id: u64,
     mask: *mut BkImgLayerMask,
-    raster: *mut *mut BkImgRaster,
+    out_raster: *mut *mut BkImgRaster,
 ) -> i32 {
     with_doc(doc, |d| {
         let m = layer_of(d, id)?.mask.as_ref().ok_or_else(|| bad(format!("layer {id} has no mask")))?;
         put(mask, BkImgLayerMask { x: m.x, y: m.y, reveal_outside: m.reveal_outside as u8, enabled: m.enabled as u8 });
-        if !raster.is_null() {
-            new_render(m.raster.clone(), raster)?;
+        if !out_raster.is_null() {
+            new_render(m.raster.clone(), out_raster)?;
         }
         Ok(BK_OK)
     })
@@ -760,13 +764,13 @@ pub unsafe extern "C" fn bk_img_doc_render(
     doc: *const BkImgDoc,
     rect: *const BkImgRect,
     control: *const BkImgControl,
-    raster: *mut *mut BkImgRaster,
+    out_raster: *mut *mut BkImgRaster,
 ) -> i32 {
     irun(|| {
         let d = self::doc(doc)?;
         let o = render_opts(control)?;
         let rc = rect_in(rect, d.width(), d.height())?;
-        new_render(d.render(rc, &o).map_err(ierr)?, raster)
+        new_render(d.render(rc, &o).map_err(ierr)?, out_raster)
     })
 }
 
@@ -775,9 +779,9 @@ pub unsafe extern "C" fn bk_img_doc_render(
 pub unsafe extern "C" fn bk_img_doc_flatten(
     doc: *const BkImgDoc,
     control: *const BkImgControl,
-    raster: *mut *mut BkImgRaster,
+    out_raster: *mut *mut BkImgRaster,
 ) -> i32 {
-    unsafe { bk_img_doc_render(doc, std::ptr::null(), control, raster) }
+    unsafe { bk_img_doc_render(doc, std::ptr::null(), control, out_raster) }
 }
 
 /// The stamp of the document's latest change (a number from a counter of the whole process).
@@ -964,9 +968,9 @@ pub unsafe extern "C" fn bk_img_doc_step_cancel(doc: *mut BkImgDoc) -> i32 {
 
 /// Makes a renderer holding no tiles. Free with `bk_img_renderer_free`.
 #[no_mangle]
-pub unsafe extern "C" fn bk_img_renderer_new(renderer: *mut *mut BkImgRenderer) -> i32 {
+pub unsafe extern "C" fn bk_img_renderer_new(out_renderer: *mut *mut BkImgRenderer) -> i32 {
     irun(|| {
-        *out(renderer, "the new renderer")? = add(&RENDERERS, Renderer::new()) as *mut BkImgRenderer;
+        *out(out_renderer, "the new renderer")? = add(&RENDERERS, Renderer::new()) as *mut BkImgRenderer;
         Ok(BK_OK)
     })
 }
@@ -994,7 +998,7 @@ pub unsafe extern "C" fn bk_img_renderer_render(
     doc: *const BkImgDoc,
     rect: *const BkImgRect,
     control: *const BkImgControl,
-    raster: *mut *mut BkImgRaster,
+    out_raster: *mut *mut BkImgRaster,
 ) -> i32 {
     irun(|| {
         let d = self::doc(doc)?;
@@ -1002,7 +1006,7 @@ pub unsafe extern "C" fn bk_img_renderer_render(
         let rc = rect_in(rect, d.width(), d.height())?;
         let s = find(&RENDERERS, renderer as usize, "renderer")?;
         let r = lock(&s).render(&d, rc, &o).map_err(ierr)?;
-        new_render(r, raster)
+        new_render(r, out_raster)
     })
 }
 

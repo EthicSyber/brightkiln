@@ -10,6 +10,7 @@ from contextlib import contextmanager as _contextmanager
 from ctypes import POINTER, Structure, c_char_p, c_float, c_int32, c_size_t, c_uint8, c_uint32, c_uint64, c_void_p
 
 from . import _L
+from ._paths import fsopt as _fsopt, fspath as _fspath
 from .data import DataError
 from .imaging import (ImagingError, GREY8, RGBA8, Format, Meta, Pipeline, Projective, Raster, _buffer, _bytes_out, _check, _ctl,
                       _decoded_warnings, _doubles, _encode_text, _fmt, _meta, _out, _PixFmt, _Rect, _rect, _text,
@@ -1361,7 +1362,7 @@ class Document:
 
     def save(self, path, control=None, **options):
         """Writes the document to `path` as a ``.bkimage`` file (options as `to_bkimage`)."""
-        b = _os.fsdecode(path).encode("utf-8")
+        b = _fspath(path)
         t = _text(options) if options else b""
         _check(_L.bk_img_doc_save(self._handle, b, len(b), t, len(t), _ctl(control)))
 
@@ -1376,7 +1377,7 @@ class Document:
 
     def save_ora(self, path, control=None, **options):
         """Writes the document to `path` as an OpenRaster file (as `to_ora`) and returns the warnings."""
-        b = _os.fsdecode(path).encode("utf-8")
+        b = _fspath(path)
         t = _text(options) if options else b""
         _check(_L.bk_img_doc_save_ora(self._handle, b, len(b), t, len(t), _ctl(control)))
         return _decoded_warnings()
@@ -1392,7 +1393,7 @@ class Document:
 
     def save_psd(self, path, control=None, **options):
         """Writes the document to `path` as a PSD file (as `to_psd`) and returns the warnings."""
-        b = _os.fsdecode(path).encode("utf-8")
+        b = _fspath(path)
         t = _text(options) if options else b""
         _check(_L.bk_img_doc_save_psd(self._handle, b, len(b), t, len(t), _ctl(control)))
         return _decoded_warnings()
@@ -1408,7 +1409,7 @@ class Document:
 
     def export_to(self, path, format=None, background=None, control=None, profile=None, **options):
         """Exports as `export` into the file at `path`; with no `format`, it comes from the path's extension."""
-        b = _os.fsdecode(path).encode("utf-8")
+        b = _fspath(path)
         if format is None and not options and background is None and profile is None:
             t = b""
         else:
@@ -1445,7 +1446,7 @@ class Document:
                          hidden=True, control=None, profile=None, **options):
         """Writes `export_layers`' files into `folder` (made if missing; files of the same names are replaced)
         and returns how many it wrote."""
-        b = _os.fsdecode(folder).encode("utf-8")
+        b = _fspath(folder, "folder")
         t = _layers_text(format, background, names, trim, groups, hidden, options, profile)
         n = c_size_t()
         _check(_L.bk_img_doc_export_layers_to(self._handle, b, len(b), t, len(t), _ctl(control), ctypes.byref(n)))
@@ -1727,7 +1728,7 @@ class Script:
         """Reads a script from JSON text; pictures given as files are read from the folder `base` (None: the
         current folder). Errors are `brightkiln.data.DataError`s with their line, column and path."""
         t = text.encode("utf-8") if isinstance(text, str) else bytes(text)
-        b = _os.fsdecode(base).encode("utf-8") if base is not None else b""
+        b = _fsopt(base, "base")
         h = c_void_p()
         _check(_L.bk_img_script_from_text(t, len(t), b or None, len(b), ctypes.byref(h)))
         return cls._adopt(h.value)
@@ -1735,7 +1736,7 @@ class Script:
     @classmethod
     def load(cls, path):
         """Reads a script from a file (JSON or the binary form; pictures given as files from its folder)."""
-        b = _os.fsdecode(path).encode("utf-8")
+        b = _fspath(path)
         h = c_void_p()
         _check(_L.bk_img_script_load(b, len(b), ctypes.byref(h)))
         return cls._adopt(h.value)
@@ -1747,7 +1748,7 @@ class Script:
     def save(self, path, files=False):
         """Writes the script to `path` as JSON: pictures inline, or with `files` each in ``pixels/NNNN.png``
         beside it."""
-        b = _os.fsdecode(path).encode("utf-8")
+        b = _fspath(path)
         _check(_L.bk_img_script_save(self._h, b, len(b), 1 if files else 0))
 
     def play(self, doc, control=None):
@@ -1986,7 +1987,7 @@ def load_document(data, control=None, **options):
 
 def open_document(path, control=None, **options):
     """Reads the file at `path` as `load_document` does."""
-    b = _os.fsdecode(path).encode("utf-8")
+    b = _fspath(path)
     t = _text(options) if options else b""
     out = _Loaded()
     _check(_L.bk_img_doc_open(b, len(b), t, len(t), _ctl(control), ctypes.byref(out)))

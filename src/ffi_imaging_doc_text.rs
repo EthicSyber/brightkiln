@@ -286,7 +286,7 @@ pub unsafe extern "C" fn bk_img_doc_text_layout_handle(
     with_doc(doc, |d| {
         let o = out(out_layout, "the layout")?;
         let t = text_of(d, id)?;
-        let (l, set) = t.layout_and_set().map_err(ierr)?;
+        let (l, set) = t.layout_and_fonts().map_err(ierr)?;
         let p = t.placement;
         crate::ffi_collide::put(
             info,

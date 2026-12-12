@@ -86,9 +86,9 @@ fn name_arg(name: *const c_char, len: usize) -> Result<String, i32> {
 
 /// Makes an empty set of sources. Free with `bk_img_sources_free`.
 #[no_mangle]
-pub unsafe extern "C" fn bk_img_sources_new(sources: *mut *mut BkImgSources) -> i32 {
+pub unsafe extern "C" fn bk_img_sources_new(out_sources: *mut *mut BkImgSources) -> i32 {
     irun(|| {
-        *out(sources, "the new sources")? = add(&SOURCES, Sources::default()) as *mut BkImgSources;
+        *out(out_sources, "the new sources")? = add(&SOURCES, Sources::default()) as *mut BkImgSources;
         Ok(BK_OK)
     })
 }
@@ -238,15 +238,15 @@ pub(crate) fn image_out(o: &mut BkImgImage, r: Raster, m: ImageMeta) {
 
 /// A lossless quarter turn, half turn or mirror: `orientation` is the EXIF value (1 normal, 2 mirrored
 /// horizontally, 3 turned 180°, 4 mirrored vertically, 5 transposed, 6 turned 90° clockwise, 7 transversed,
-/// 8 turned 270°). The result is a new raster in `*result`.
+/// 8 turned 270°). The result is a new raster in `*out_result`.
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_orient(
     raster: *const BkImgRaster,
     orientation: u32,
-    result: *mut *mut BkImgRaster,
+    out_result: *mut *mut BkImgRaster,
 ) -> i32 {
     irun(|| {
-        let o = out(result, "the result")?;
+        let o = out(out_result, "the result")?;
         let or = u16::try_from(orientation)
             .ok()
             .and_then(Orientation::from_exif)

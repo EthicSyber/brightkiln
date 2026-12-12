@@ -216,14 +216,14 @@ fn name_in<'a>(p: *const c_char, len: usize) -> Result<&'a str, i32> {
 
 // ------------------------------------------------------------------ profiles
 
-/// Reads an ICC profile of `len` bytes (version 2 or 4, RGB matrix/TRC or grey TRC) into `*profile`. Other kinds
+/// Reads an ICC profile of `len` bytes (version 2 or 4, RGB matrix/TRC or grey TRC) into `*out_profile`. Other kinds
 /// (lookup tables, CMYK, Lab, device links, ...) fail with `BK_IMG_ERR_FORMAT`, saying which; any bytes are safe
 /// to give.
 #[no_mangle]
-pub unsafe extern "C" fn bk_img_profile_parse(data: *const u8, len: usize, profile: *mut *mut BkImgProfile) -> i32 {
+pub unsafe extern "C" fn bk_img_profile_parse(data: *const u8, len: usize, out_profile: *mut *mut BkImgProfile) -> i32 {
     irun(|| {
         let b = input(data, len, "profile data")?;
-        new_profile(Profile::parse(b).map_err(ierr)?, profile)
+        new_profile(Profile::parse(b).map_err(ierr)?, out_profile)
     })
 }
 
@@ -232,7 +232,7 @@ pub unsafe extern "C" fn bk_img_profile_parse(data: *const u8, len: usize, profi
 pub unsafe extern "C" fn bk_img_profile_builtin(
     name: *const c_char,
     len: usize,
-    profile: *mut *mut BkImgProfile,
+    out_profile: *mut *mut BkImgProfile,
 ) -> i32 {
     irun(|| {
         let n = opt_text(name, len, "profile name")?.ok_or_else(|| bad("a built-in profile needs a name"))?;
@@ -242,7 +242,7 @@ pub unsafe extern "C" fn bk_img_profile_builtin(
             "display_p3" => Profile::display_p3(),
             _ => return Err(bad(format!("no built-in profile \"{n}\" (srgb, linear_srgb, display_p3)"))),
         };
-        new_profile(p, profile)
+        new_profile(p, out_profile)
     })
 }
 
@@ -255,14 +255,14 @@ pub unsafe extern "C" fn bk_img_profile_rgb(
     curve: *const BkImgCurve,
     name: *const c_char,
     name_len: usize,
-    profile: *mut *mut BkImgProfile,
+    out_profile: *mut *mut BkImgProfile,
 ) -> i32 {
     irun(|| {
         // SAFETY: the caller promises a non-null pointer is valid for reads.
         let p = (unsafe { primaries.as_ref() })
             .ok_or_else(|| crate::ffi_collide::fail(crate::BK_ERR_NULL, "the primaries are null"))?;
         let pr = Primaries { white: p.white, red: p.red, green: p.green, blue: p.blue };
-        new_profile(Profile::rgb(&pr, curve_in(curve)?, name_in(name, name_len)?).map_err(ierr)?, profile)
+        new_profile(Profile::rgb(&pr, curve_in(curve)?, name_in(name, name_len)?).map_err(ierr)?, out_profile)
     })
 }
 
@@ -272,22 +272,22 @@ pub unsafe extern "C" fn bk_img_profile_grey(
     curve: *const BkImgCurve,
     name: *const c_char,
     name_len: usize,
-    profile: *mut *mut BkImgProfile,
+    out_profile: *mut *mut BkImgProfile,
 ) -> i32 {
-    irun(|| new_profile(Profile::grey(curve_in(curve)?, name_in(name, name_len)?).map_err(ierr)?, profile))
+    irun(|| new_profile(Profile::grey(curve_in(curve)?, name_in(name, name_len)?).map_err(ierr)?, out_profile))
 }
 
 /// The profile an image's metadata gives (its ICC profile; else the sRGB chunk; else gamma and chromaticities):
-/// 1 with it in `*profile`, 0 when the metadata gives none (`*profile` null; most software then takes sRGB).
+/// 1 with it in `*out_profile`, 0 when the metadata gives none (`*out_profile` null; most software then takes sRGB).
 /// Fails for an ICC profile `bk_img_profile_parse` refuses.
 #[no_mangle]
-pub unsafe extern "C" fn bk_img_profile_from_meta(meta: *const BkImgMeta, profile: *mut *mut BkImgProfile) -> i32 {
+pub unsafe extern "C" fn bk_img_profile_from_meta(meta: *const BkImgMeta, out_profile: *mut *mut BkImgProfile) -> i32 {
     irun(|| {
         let m = meta_or_default(meta)?;
         match Profile::from_meta(&m).map_err(ierr)? {
-            Some(p) => new_profile(p, profile).map(|_| 1),
+            Some(p) => new_profile(p, out_profile).map(|_| 1),
             None => {
-                *out(profile, "the profile")? = std::ptr::null_mut();
+                *out(out_profile, "the profile")? = std::ptr::null_mut();
                 Ok(0)
             }
         }
@@ -427,16 +427,16 @@ pub unsafe extern "C" fn bk_img_icc_header(
 
 // ------------------------------------------------------------------ transforms
 
-/// The transform from `src` to `dst` into `*transform`.
+/// The transform from `src` to `dst` into `*out_transform`.
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_transform_new(
     src: *const BkImgProfile,
     dst: *const BkImgProfile,
-    transform: *mut *mut BkImgTransform,
+    out_transform: *mut *mut BkImgTransform,
 ) -> i32 {
     irun(|| {
         let t = Transform::new(&profile_of(src)?, &profile_of(dst)?).map_err(ierr)?;
-        *out(transform, "the new transform")? = add(&TRANSFORMS, t) as *mut BkImgTransform;
+        *out(out_transform, "the new transform")? = add(&TRANSFORMS, t) as *mut BkImgTransform;
         Ok(BK_OK)
     })
 }
@@ -472,7 +472,7 @@ pub unsafe extern "C" fn bk_img_transform_apply(
     transform: *const BkImgTransform,
     img: *const BkImgRaster,
     control: *const BkImgControl,
-    result: *mut *mut BkImgRaster,
+    out_result: *mut *mut BkImgRaster,
 ) -> i32 {
     irun(|| {
         let t = transform_of(transform)?;
@@ -483,7 +483,7 @@ pub unsafe extern "C" fn bk_img_transform_apply(
             runner = runner.with_cancel(c);
         }
         let o = t.apply(&r, &runner).map_err(ierr)?;
-        *out(result, "the result")? = new_raster(o);
+        *out(out_result, "the result")? = new_raster(o);
         Ok(BK_OK)
     })
 }
@@ -508,11 +508,11 @@ pub unsafe extern "C" fn bk_img_transform_apply_pixels(
 
 // ------------------------------------------------------------------ documents
 
-/// The document's working profile (its metadata's; sRGB when none) into `*profile`. Fails, changing nothing,
+/// The document's working profile (its metadata's; sRGB when none) into `*out_profile`. Fails, changing nothing,
 /// for a profile in the metadata that brightkiln does not apply.
 #[no_mangle]
-pub unsafe extern "C" fn bk_img_doc_profile(doc: *const BkImgDoc, profile: *mut *mut BkImgProfile) -> i32 {
-    with_doc(doc, |d| new_profile(d.profile().map_err(ierr)?, profile))
+pub unsafe extern "C" fn bk_img_doc_profile(doc: *const BkImgDoc, out_profile: *mut *mut BkImgProfile) -> i32 {
+    with_doc(doc, |d| new_profile(d.profile().map_err(ierr)?, out_profile))
 }
 
 /// Assigns a profile (null: none, so sRGB): the colours the pixels mean change, their values do not. A step
@@ -586,19 +586,19 @@ pub unsafe extern "C" fn bk_img_view_set_display_profile(
     })
 }
 
-/// The view's display profile: 1 with it in `*profile`, 0 when it has none (`*profile` null).
+/// The view's display profile: 1 with it in `*out_profile`, 0 when it has none (`*out_profile` null).
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_view_display_profile(
     view: *const crate::ffi_imaging_doc_view::BkImgView,
-    profile: *mut *mut BkImgProfile,
+    out_profile: *mut *mut BkImgProfile,
 ) -> i32 {
     irun(|| {
         let s = find(&VIEWS, view as usize, "view")?;
         let p = lock(&s).display_profile().cloned();
         match p {
-            Some(p) => new_profile(p, profile).map(|_| 1),
+            Some(p) => new_profile(p, out_profile).map(|_| 1),
             None => {
-                *out(profile, "the profile")? = std::ptr::null_mut();
+                *out(out_profile, "the profile")? = std::ptr::null_mut();
                 Ok(0)
             }
         }

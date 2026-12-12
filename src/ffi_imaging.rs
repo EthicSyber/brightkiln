@@ -392,11 +392,30 @@ pub(crate) fn opt_text<'a>(p: *const c_char, len: usize, what: &str) -> Result<O
     std::str::from_utf8(b).map(Some).map_err(|_| bad(format!("the {what} is not UTF-8")))
 }
 
+/// A path argument: the system's bytes (see `ffi_path`).
 pub(crate) fn path_arg(p: *const c_char, len: usize) -> Result<PathBuf, i32> {
-    match opt_text(p, len, "path")? {
-        Some(s) => Ok(PathBuf::from(s)),
-        None => Err(bad("the path is empty")),
+    named_path(p, len, "path")
+}
+
+/// A path argument named `what` in its error.
+pub(crate) fn named_path(p: *const c_char, len: usize, what: &str) -> Result<PathBuf, i32> {
+    // SAFETY: the caller promises `len` readable bytes at a non-null `p`.
+    unsafe { crate::ffi_path::path_in(p, len) }.map_err(|e| {
+        let m = e.message(what);
+        if e.is_null() {
+            fail(BK_ERR_NULL, m)
+        } else {
+            bad(m)
+        }
+    })
+}
+
+/// An optional path argument (null or empty is `None`).
+pub(crate) fn opt_path(p: *const c_char, len: usize, what: &str) -> Result<Option<PathBuf>, i32> {
+    if len == 0 {
+        return Ok(None);
     }
+    named_path(p, len, what).map(Some)
 }
 
 /// Copies `b` into `buf` (at most `cap` bytes) and writes its full length to `*len`.
@@ -966,9 +985,9 @@ pub extern "C" fn bk_img_format_can_animate(format: u32) -> i32 {
 
 /// Makes a control handle: all cores (threads 0), not cancelled. Free with `bk_img_control_free`.
 #[no_mangle]
-pub unsafe extern "C" fn bk_img_control_new(control: *mut *mut BkImgControl) -> i32 {
+pub unsafe extern "C" fn bk_img_control_new(out_control: *mut *mut BkImgControl) -> i32 {
     irun(|| {
-        let o = out(control, "the new control")?;
+        let o = out(out_control, "the new control")?;
         let c = Control {
             threads: 0,
             cancel: Arc::new(AtomicBool::new(false)),
@@ -1046,10 +1065,10 @@ pub unsafe extern "C" fn bk_img_raster_new(
     w: u32,
     h: u32,
     format: *const BkImgPixelFormat,
-    raster: *mut *mut BkImgRaster,
+    out_raster: *mut *mut BkImgRaster,
 ) -> i32 {
     irun(|| {
-        let o = out(raster, "the new raster")?;
+        let o = out(out_raster, "the new raster")?;
         let f = pixel_format(format)?;
         *o = new_raster(Raster::new(w, h, f).map_err(ierr)?);
         Ok(BK_OK)
@@ -1067,10 +1086,10 @@ pub unsafe extern "C" fn bk_img_raster_from_bytes(
     data: *const u8,
     len: usize,
     stride: usize,
-    raster: *mut *mut BkImgRaster,
+    out_raster: *mut *mut BkImgRaster,
 ) -> i32 {
     irun(|| {
-        let o = out(raster, "the new raster")?;
+        let o = out(out_raster, "the new raster")?;
         let f = pixel_format(format)?;
         let d = input(data, len, "pixel data")?;
         let row = w as usize * f.bytes_per_pixel();
@@ -1097,9 +1116,9 @@ pub unsafe extern "C" fn bk_img_raster_from_bytes(
 
 /// A new handle to a copy of the raster (cheap: the copies share their tiles until one is changed).
 #[no_mangle]
-pub unsafe extern "C" fn bk_img_raster_clone(src: *const BkImgRaster, raster: *mut *mut BkImgRaster) -> i32 {
+pub unsafe extern "C" fn bk_img_raster_clone(src: *const BkImgRaster, out_raster: *mut *mut BkImgRaster) -> i32 {
     irun(|| {
-        let o = out(raster, "the new raster")?;
+        let o = out(out_raster, "the new raster")?;
         let r = self::raster(src)?;
         *o = new_raster(r);
         Ok(BK_OK)
@@ -1273,10 +1292,10 @@ pub unsafe extern "C" fn bk_img_raster_convert(
     options: *const c_char,
     options_len: usize,
     control: *const BkImgControl,
-    result: *mut *mut BkImgRaster,
+    out_result: *mut *mut BkImgRaster,
 ) -> i32 {
     irun(|| {
-        let o = out(result, "the new raster")?;
+        let o = out(out_result, "the new raster")?;
         let r = self::raster(raster)?;
         let f = pixel_format(format)?;
         let mut opts = convert_text(options, options_len)?;
@@ -1303,9 +1322,9 @@ pub unsafe extern "C" fn bk_img_raster_equal(a: *const BkImgRaster, b: *const Bk
 
 /// A new raster holding a copy of a software surface (8-bit sRGB RGBA).
 #[no_mangle]
-pub unsafe extern "C" fn bk_img_raster_from_surface(surface: *const Surface, raster: *mut *mut BkImgRaster) -> i32 {
+pub unsafe extern "C" fn bk_img_raster_from_surface(surface: *const Surface, out_raster: *mut *mut BkImgRaster) -> i32 {
     irun(|| {
-        let o = out(raster, "the new raster")?;
+        let o = out(out_raster, "the new raster")?;
         // SAFETY: the caller promises a non-null pointer is a live surface.
         let s = unsafe { surface.as_ref() }.ok_or_else(|| fail(BK_ERR_NULL, "the surface is null"))?;
         *o = new_raster(Raster::from_surface(s).map_err(ierr)?);
@@ -1320,10 +1339,10 @@ pub unsafe extern "C" fn bk_img_raster_to_surface(
     raster: *const BkImgRaster,
     options: *const c_char,
     options_len: usize,
-    surface: *mut *mut Surface,
+    out_surface: *mut *mut Surface,
 ) -> i32 {
     irun(|| {
-        let o = out(surface, "the new surface")?;
+        let o = out(out_surface, "the new surface")?;
         let r = self::raster(raster)?;
         let opts = convert_text(options, options_len)?;
         *o = Box::into_raw(Box::new(r.to_surface(&opts).map_err(ierr)?));
@@ -1335,18 +1354,18 @@ pub unsafe extern "C" fn bk_img_raster_to_surface(
 
 /// Makes empty metadata (orientation normal, nothing else). Free with `bk_img_meta_free`.
 #[no_mangle]
-pub unsafe extern "C" fn bk_img_meta_new(meta: *mut *mut BkImgMeta) -> i32 {
+pub unsafe extern "C" fn bk_img_meta_new(out_meta: *mut *mut BkImgMeta) -> i32 {
     irun(|| {
-        *out(meta, "the new metadata")? = new_meta(ImageMeta::default());
+        *out(out_meta, "the new metadata")? = new_meta(ImageMeta::default());
         Ok(BK_OK)
     })
 }
 
 /// A new handle to a copy of the metadata.
 #[no_mangle]
-pub unsafe extern "C" fn bk_img_meta_clone(src: *const BkImgMeta, meta: *mut *mut BkImgMeta) -> i32 {
+pub unsafe extern "C" fn bk_img_meta_clone(src: *const BkImgMeta, out_meta: *mut *mut BkImgMeta) -> i32 {
     irun(|| {
-        let o = out(meta, "the new metadata")?;
+        let o = out(out_meta, "the new metadata")?;
         if src.is_null() {
             return Err(fail(BK_ERR_NULL, "the metadata handle is null"));
         }
@@ -1508,7 +1527,7 @@ pub unsafe extern "C" fn bk_img_decode(
     })
 }
 
-/// Reads and decodes the file at `path` (UTF-8) as `bk_img_decode`; a file that cannot be read is `BK_ERR_IO`.
+/// Reads and decodes the file at `path` (the system's bytes) as `bk_img_decode`; a file that cannot be read is `BK_ERR_IO`.
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_open(
     path: *const c_char,
@@ -1557,7 +1576,7 @@ pub unsafe extern "C" fn bk_img_encode(
     })
 }
 
-/// Encodes as `bk_img_encode` and writes the file at `path` (UTF-8); empty options take the format and its
+/// Encodes as `bk_img_encode` and writes the file at `path` (the system's bytes); empty options take the format and its
 /// defaults from the path's extension.
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_save(

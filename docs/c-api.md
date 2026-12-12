@@ -35,6 +35,13 @@ The GPU and window functions sit behind `#if defined(BK_GPU)` and `#if defined(B
   `BK_ERR_HANDLE` rather than a crash, and freeing one twice is an error. Each area has `*_live_handles()` calls
   counting those not yet freed, for finding leaks. Surfaces, fonts, images, animations, sheets, GPU objects and
   windows are plain pointers: use them only while they are alive.
+- **Paths** are the system's bytes, with their length (`path`, `path_len`), in and out: on Unix any bytes but NUL
+  (a name that is not UTF-8 goes through as it is, where the file system takes one: Linux's do, macOS's take
+  UTF-8 only and refuse others with an I/O error), on Windows UTF-8, with WTF-8's three-byte form for an unpaired
+  surrogate. A path the library gives back (a browser's selection, a report's
+  items) can be passed back as it came. An empty path, or one holding a NUL byte, is `BK_ERR_INVALID`; a null
+  pointer with a length is `BK_ERR_NULL`. Paths inside JSON or other text documents (batch documents, scripts)
+  are text, so UTF-8.
 - **Constructors return a handle or `NULL`** (for example `bk_surface_new`); check for `NULL`.
 - **Ownership.** You own what a constructor returns and release it with the matching `*_free` or `*_close`.
   Buffers the library allocates (such as encoded PNG data) are released with `bk_buffer_free`, never with

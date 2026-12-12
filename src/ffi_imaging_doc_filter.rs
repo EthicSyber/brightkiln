@@ -95,10 +95,10 @@ pub unsafe extern "C" fn bk_img_doc_preview(
     mask: u8,
     pipeline: *const BkImgPipeline,
     region: *const BkImgRect,
-    preview: *mut *mut BkImgPreview,
+    out_preview: *mut *mut BkImgPreview,
 ) -> i32 {
     with_hist(doc, |h| {
-        let o = out(preview, "the new preview")?;
+        let o = out(out_preview, "the new preview")?;
         let f = filter_of(id, mask, pipeline)?;
         let r = region_in(region)?;
         let p = h.preview(f, r).map_err(ierr)?;
@@ -177,10 +177,10 @@ pub unsafe extern "C" fn bk_img_preview_render(
     doc: *const BkImgDoc,
     rect: *const BkImgRect,
     control: *const BkImgControl,
-    raster: *mut *mut BkImgRaster,
+    out_raster: *mut *mut BkImgRaster,
 ) -> i32 {
     irun(|| {
-        let o = out(raster, "the new raster")?;
+        let o = out(out_raster, "the new raster")?;
         let p = self::preview(preview)?;
         let d = self::doc(doc)?;
         let shown = p.document(&d).map_err(ierr)?;

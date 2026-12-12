@@ -220,7 +220,14 @@ fn place_fields(o: &mut Obj<'_, '_, '_>, v: &mut PlaceRec) {
 /// Places as one line of JSON: an array of `name`, `path` and `kind` (`"home"`, `"desktop"`, `"documents"`,
 /// `"downloads"`, `"pictures"`, `"volume"`, `"root"`, `"bookmark"`, `"recent"`): what C and Python read
 /// [`places`](crate::imaging::browse::places) as.
-pub(crate) fn places_text(places: &[Place]) -> Result<String, DataError> {
+///
+/// ```
+/// use brightkiln::imaging::browse::{places_to_text, Place, PlaceKind};
+/// let home = Place { name: "Home".into(), path: "/home/ada".into(), kind: PlaceKind::Home };
+/// let text = places_to_text(&[home]).unwrap();
+/// assert_eq!(text, r#"[{"name": "Home", "path": "/home/ada", "kind": "home"}]"#);
+/// ```
+pub fn places_text(places: &[Place]) -> Result<String, DataError> {
     #[derive(Clone, Default)]
     struct All(Vec<PlaceRec>);
     fn fields(o: &mut Obj<'_, '_, '_>, v: &mut All) {
@@ -451,6 +458,7 @@ impl ThumbnailerOptions {
 #[derive(Clone, Debug, PartialEq)]
 struct BrowserRec {
     folder: Option<PathBuf>,
+    root: Option<PathBuf>,
     view: BrowserView,
     sort: SortKey,
     descending: bool,
@@ -497,6 +505,7 @@ impl BrowserRec {
     fn of(o: &BrowserOptions) -> BrowserRec {
         BrowserRec {
             folder: o.folder.clone(),
+            root: o.root.clone(),
             view: o.view,
             sort: o.sort.key,
             descending: o.sort.descending,
@@ -517,6 +526,7 @@ impl BrowserRec {
     fn options(self) -> BrowserOptions {
         BrowserOptions {
             folder: self.folder,
+            root: self.root,
             view: self.view,
             sort: Sort { key: self.sort, descending: self.descending, folders_first: self.folders_first },
             hidden: self.hidden,
@@ -538,6 +548,7 @@ impl BrowserRec {
 fn browser_fields(o: &mut Obj<'_, '_, '_>, v: &mut BrowserRec) {
     let d = BrowserRec::default();
     o.some("folder", &mut v.folder);
+    o.some("root", &mut v.root);
     o.opt("view", &mut v.view, &d.view);
     o.opt("sort", &mut v.sort, &d.sort);
     o.opt("descending", &mut v.descending, &d.descending);
@@ -558,7 +569,7 @@ text_struct!(BrowserRec, browser_fields);
 
 impl BrowserOptions {
     /// Reads a browser's options from JSON text (for C and Python; the thumbnailer and the display map are given
-    /// apart): `folder`, `view` (`"list"`, `"grid"`), `sort` (as [`BrowserState::from_text`]), `descending`,
+    /// apart): `folder`, `root` (the folder it keeps to), `view` (`"list"`, `"grid"`), `sort` (as [`BrowserState::from_text`]), `descending`,
     /// `folders_first`, `hidden`, `filter` (as [`ListOptions::from_text`]), `multiple`, `places` (as
     /// [`UserPlaces::from_text`]), `system_places` (an array of `name`, `path`, `kind`), `utc_offset` (seconds),
     /// `thumbnail_size` and `watch_ms` (milliseconds; 0: no watching thread).
@@ -567,6 +578,8 @@ impl BrowserOptions {
     /// use brightkiln::imaging::browse::{BrowserOptions, BrowserView};
     /// let o = BrowserOptions::from_text(r#"{"folder": "/photos", "view": "grid", "watch_ms": 0}"#).unwrap();
     /// assert_eq!((o.view, o.watch_interval.as_millis()), (BrowserView::Grid, 0));
+    /// let kept = BrowserOptions::from_text(r#"{"root": "/photos"}"#).unwrap();
+    /// assert_eq!(kept.root.as_deref(), Some(std::path::Path::new("/photos")));
     /// assert_eq!(BrowserOptions::default().to_text().unwrap(), "{}");
     /// ```
     pub fn from_text(text: &str) -> Result<BrowserOptions, DataError> {

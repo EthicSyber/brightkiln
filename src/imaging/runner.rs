@@ -69,8 +69,15 @@ impl Runner {
         self.with_threads(1)
     }
 
-    /// The same runner on `n` threads (at least 1; keeping its cancel flag).
-    pub(crate) fn with_threads(&self, n: usize) -> Runner {
+    /// The same runner on `n` threads (at least 1; keeping its cancel flag): for a call that takes a runner when
+    /// its options already say how many threads to use.
+    ///
+    /// ```
+    /// use brightkiln::imaging::Runner;
+    /// assert_eq!(Runner::new(0).with_threads(3).threads(), 3);
+    /// assert_eq!(Runner::new(4).with_threads(0).threads(), 1);
+    /// ```
+    pub fn with_threads(&self, n: usize) -> Runner {
         Runner { threads: n.max(1), cancel: self.cancel.clone() }
     }
 

@@ -3,7 +3,7 @@
 
 use crate::editor::{AppOptions, ScriptOptions};
 use crate::ffi_collide::out;
-use crate::ffi_imaging::{bad, ierr, input, irun, opt_text};
+use crate::ffi_imaging::{bad, ierr, input, irun, named_path, opt_path, opt_text};
 use crate::ffi_imaging_doc::{with_hist, BkImgDoc};
 use crate::imaging::doc::LayerId;
 use crate::ui::Platform;
@@ -22,7 +22,7 @@ pub const BK_EDITOR_PLATFORM_OTHER: u32 = 2;
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct BkEditorOptions {
-    /// The settings folder (UTF-8, `settings_len` bytes; null with 0: none, nothing is written; for scripts, a
+    /// The settings folder (`settings_len` bytes, the system's; null with 0: none, nothing is written; for scripts, a
     /// `settings` folder inside the output folder).
     pub settings: *const c_char,
     /// See `settings`.
@@ -37,7 +37,7 @@ pub struct BkEditorOptions {
     pub height: u32,
     /// See `width`.
     pub scale: f32,
-    /// Scripts: the output folder (UTF-8, `out_len` bytes; made if missing): screenshots, files answered to file
+    /// Scripts: the output folder (`out_len` bytes, the system's; made if missing): screenshots, files answered to file
     /// dialogs and the settings folder go there.
     pub out: *const c_char,
     /// See `out`.
@@ -85,7 +85,7 @@ fn app_options(o: *const BkEditorOptions) -> Result<AppOptions, i32> {
     let mut a = AppOptions::default();
     // SAFETY: the caller promises a valid options struct or null.
     let Some(o) = (unsafe { o.as_ref() }) else { return Ok(a) };
-    a.settings = opt_text(o.settings, o.settings_len, "settings folder")?.map(PathBuf::from);
+    a.settings = opt_path(o.settings, o.settings_len, "settings folder")?;
     a.threads = o.threads as usize;
     a.platform = match o.platform {
         BK_EDITOR_PLATFORM_NATIVE => Platform::native(),
@@ -118,10 +118,10 @@ pub unsafe extern "C" fn bk_editor_run_script(
             .map_err(|_| bad("the script is not UTF-8"))?;
         // SAFETY: the caller promises a valid options struct or null.
         let o = unsafe { opts.as_ref() }.ok_or_else(|| bad("a script needs its options (the output folder)"))?;
-        let out_dir = opt_text(o.out, o.out_len, "output folder")?.ok_or_else(|| bad("the output folder is empty"))?;
-        let base = opt_text(o.base, o.base_len, "base folder")?.map(PathBuf::from).unwrap_or_default();
+        let out_dir = named_path(o.out, o.out_len, "output folder")?;
+        let base = opt_path(o.base, o.base_len, "base folder")?.unwrap_or_default();
         let app = app_options(opts)?;
-        let o = ScriptOptions { app, out: PathBuf::from(out_dir), base, ..Default::default() };
+        let o = ScriptOptions { app, out: out_dir, base, ..Default::default() };
         let r = crate::editor::run_script(text, &o).map_err(ierr)?;
         if !report.is_null() {
             *report = BkEditorReport { lines: r.lines, screenshots: r.screenshots.len(), quit: i32::from(r.quit) };
@@ -131,7 +131,7 @@ pub unsafe extern "C" fn bk_editor_run_script(
 }
 
 /// Opens the editor in a window (the `window` feature; `BK_ERR_UNSUPPORTED` without it) and runs it until it quits,
-/// then writes its settings into the options' settings folder; `paths` (`n` UTF-8 paths, each `lens[i]` bytes) are
+/// then writes its settings into the options' settings folder; `paths` (`n` paths, each `lens[i]` bytes) are
 /// opened at start. The window opens at the size the settings remember. Must be called on the main thread.
 #[no_mangle]
 pub unsafe extern "C" fn bk_editor_run(
@@ -144,15 +144,15 @@ pub unsafe extern "C" fn bk_editor_run(
         let app = app_options(opts)?;
         let mut open = Vec::with_capacity(n.min(1024));
         if n > 0 {
-            let ps = input(paths as *const u8, n * std::mem::size_of::<*const c_char>(), "paths")?;
-            let ls = input(lens as *const u8, n * std::mem::size_of::<usize>(), "lengths")?;
+            let bytes = n.checked_mul(std::mem::size_of::<usize>()).ok_or_else(|| bad("too many paths"))?;
+            let ps = input(paths as *const u8, bytes, "paths")?;
+            let ls = input(lens as *const u8, bytes, "lengths")?;
             for i in 0..n {
                 let p = ps.as_ptr() as *const *const c_char;
                 let l = ls.as_ptr() as *const usize;
                 // SAFETY: both arrays hold `n` items (checked as bytes above).
                 let (p, l) = unsafe { (*p.add(i), *l.add(i)) };
-                let s = opt_text(p, l, "path")?.ok_or_else(|| bad("a path is empty"))?;
-                open.push(PathBuf::from(s));
+                open.push(named_path(p, l, "path")?);
             }
         }
         run_window(app, &open)

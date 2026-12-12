@@ -124,7 +124,7 @@ fn palette_out(p: &[[u8; 4]], colors: *mut u8, count: *mut usize) -> Result<i32,
 
 /// Blends `src` over `dst` (the same size) with a blend mode: options as text, `{"mode": "multiply"}` (`mode`:
 /// `"normal"` by default, or any blend mode of the overlay step; `light`, `dither`), on the control's threads,
-/// its cancel flag checked while it runs. The result is a new raster in `*result`.
+/// its cancel flag checked while it runs. The result is a new raster in `*out_result`.
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_blend(
     dst: *const BkImgRaster,
@@ -132,10 +132,10 @@ pub unsafe extern "C" fn bk_img_blend(
     options: *const c_char,
     options_len: usize,
     control: *const BkImgControl,
-    result: *mut *mut BkImgRaster,
+    out_result: *mut *mut BkImgRaster,
 ) -> i32 {
     irun(|| {
-        let o = out(result, "the result")?;
+        let o = out(out_result, "the result")?;
         let (d, s) = (raster(dst)?, raster(src)?);
         let b = topt::blend_from_text(text(options, options_len)?).map_err(terr)?;
         let (threads, cancel) = ctl(control)?;
@@ -148,7 +148,7 @@ pub unsafe extern "C" fn bk_img_blend(
 /// Composites `src` onto `dst` (any sizes): options as text with the overlay step's compositing keys (`x`, `y`,
 /// `op`, `blend`, `opacity`, `mask`, `luma_weights`, `light`, `dither`; `{"op": "over", "x": 4, "mask": {"image":
 /// "m"}}`), the mask's image taken by name from `sources` (null: none), on the control's threads, its cancel flag
-/// checked while it runs. The result, the destination's size, is a new raster in `*result`.
+/// checked while it runs. The result, the destination's size, is a new raster in `*out_result`.
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_composite(
     dst: *const BkImgRaster,
@@ -157,10 +157,10 @@ pub unsafe extern "C" fn bk_img_composite(
     options_len: usize,
     sources: *const BkImgSources,
     control: *const BkImgControl,
-    result: *mut *mut BkImgRaster,
+    out_result: *mut *mut BkImgRaster,
 ) -> i32 {
     irun(|| {
-        let o = out(result, "the result")?;
+        let o = out(out_result, "the result")?;
         let (d, s) = (raster(dst)?, raster(src)?);
         let mut srcs = self::sources(sources)?;
         let c = topt::composite_from_text(text(options, options_len)?, &mut srcs).map_err(terr)?;
@@ -174,17 +174,17 @@ pub unsafe extern "C" fn bk_img_composite(
 // ------------------------------------------------------------------ histograms and settings
 
 /// Counts the raster's stored values: options as text (`bins` 4096 and `range` `[0, 1]` for float images,
-/// `skip_transparent`, `luma`), on the control's threads. The counts are a new histogram handle in `*result`.
+/// `skip_transparent`, `luma`), on the control's threads. The counts are a new histogram handle in `*out_result`.
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_histogram(
     raster: *const BkImgRaster,
     options: *const c_char,
     options_len: usize,
     control: *const BkImgControl,
-    result: *mut *mut BkImgHistogram,
+    out_result: *mut *mut BkImgHistogram,
 ) -> i32 {
     irun(|| {
-        let o = out(result, "the result")?;
+        let o = out(out_result, "the result")?;
         let r = self::raster(raster)?;
         let h = topt::histogram_from_text(text(options, options_len)?).map_err(terr)?;
         let (threads, cancel) = ctl(control)?;
@@ -316,29 +316,29 @@ pub unsafe extern "C" fn bk_img_auto_contrast_settings(
 
 // ------------------------------------------------------------------ edges
 
-/// Edge detection with the detect_edges step's options as text (`operator`, `scale`, `direction`, `edge`,
-/// `light`, `dither`), on the control's threads: the edge strength is a new raster in `*magnitude` and, when the
-/// options ask for `"direction": true`, the gradient direction (radians, grey floats) in `*direction` (null
-/// otherwise; `direction` itself may be null when not wanted).
+/// Edge detection with the detect_edges step's options as text (`operator`, `scale`, `out_direction`, `edge`,
+/// `light`, `dither`), on the control's threads: the edge strength is a new raster in `*out_magnitude` and, when the
+/// options ask for `"direction": true`, the gradient direction (radians, grey floats) in `*out_direction` (null
+/// otherwise; `out_direction` itself may be null when not wanted).
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_edges(
     raster: *const BkImgRaster,
     options: *const c_char,
     options_len: usize,
     control: *const BkImgControl,
-    magnitude: *mut *mut BkImgRaster,
-    direction: *mut *mut BkImgRaster,
+    out_magnitude: *mut *mut BkImgRaster,
+    out_direction: *mut *mut BkImgRaster,
 ) -> i32 {
     irun(|| {
-        let om = out(magnitude, "the magnitude")?;
+        let om = out(out_magnitude, "the magnitude")?;
         let r = self::raster(raster)?;
         let e = topt::edges_from_text(text(options, options_len)?).map_err(terr)?;
         let (threads, cancel) = ctl(control)?;
         let e = EdgeDetect { base: filter::FilterOptions { threads, cancel, ..e.base }, ..e };
         let got = filter::detect_edges(&r, &e).map_err(ierr)?;
         *om = new_raster(got.magnitude);
-        if !direction.is_null() {
-            put(direction, got.direction.map_or(std::ptr::null_mut(), new_raster));
+        if !out_direction.is_null() {
+            put(out_direction, got.direction.map_or(std::ptr::null_mut(), new_raster));
         }
         Ok(BK_OK)
     })

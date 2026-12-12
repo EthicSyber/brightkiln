@@ -108,19 +108,6 @@ fn mode_name(f: PixelFormat) -> String {
     format!("{m} {}", format!("{:?}", f.depth).to_lowercase())
 }
 
-/// The options with `threads` threads, for the encoders that use them (the bytes are the same with any count; C and
-/// Python take the threads from their control).
-fn threaded(mut o: EncodeOptions, threads: usize) -> EncodeOptions {
-    match &mut o {
-        EncodeOptions::Jpeg(j) => j.threads = threads,
-        EncodeOptions::Tiff(t) => t.threads = threads,
-        EncodeOptions::WebP(w) => w.threads = threads,
-        EncodeOptions::Gif(g) => g.quantize.threads = threads,
-        _ => {}
-    }
-    o
-}
-
 /// Writes a file, saying which when it fails.
 fn write(path: &Path, data: &[u8]) -> Result<(), String> {
     fs::write(path, data).map_err(|e| format!("{}: {e}", path.display()))
@@ -128,7 +115,7 @@ fn write(path: &Path, data: &[u8]) -> Result<(), String> {
 
 /// Saves a raster in the format its file name says, with that format's defaults.
 fn save(path: &Path, r: &Raster, meta: &ImageMeta, threads: usize) -> Result<(), String> {
-    let o = threaded(EncodeOptions::for_path(path).map_err(|e| e.to_string())?, threads);
+    let o = EncodeOptions::for_path(path).map_err(|e| e.to_string())?.with_threads(threads);
     imaging::save(path, r, meta, &o).map_err(|e| format!("{}: {e}", path.display()))
 }
 
@@ -151,7 +138,7 @@ pub fn run(out: &Path, threads: usize) -> Result<Vec<String>, String> {
 
     // 2. every format, written and read back
     for (name, o) in codecs() {
-        let data = imaging::encode(&pic, &meta, &threaded(o, threads)).map_err(e)?;
+        let data = imaging::encode(&pic, &meta, &o.with_threads(threads)).map_err(e)?;
         write(&out.join("codecs").join(name), &data)?;
         let back = imaging::decode(&data, &open).map_err(e)?;
         let p = imaging::probe(&data).map_err(e)?;
@@ -179,7 +166,7 @@ pub fn run(out: &Path, threads: usize) -> Result<Vec<String>, String> {
         ("moving.webp", EncodeOptions::WebP(Default::default())),
     ];
     for (name, o) in animated {
-        let data = imaging::encode_animated(&anim, &threaded(o, threads)).map_err(e)?;
+        let data = imaging::encode_animated(&anim, &o.with_threads(threads)).map_err(e)?;
         write(&out.join("anim").join(name), &data)?;
         let back = imaging::decode_animated(&data, &open).map_err(e)?;
         let last = back.animation.compose_frame(5, &ComposeOptions::default()).map_err(e)?;

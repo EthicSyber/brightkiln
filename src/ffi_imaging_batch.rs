@@ -219,7 +219,7 @@ pub type BkImgOnItem = Option<unsafe extern "C" fn(user: *mut c_void, item: *con
 struct Held {
     report: Report,
     errors: Vec<Option<String>>,
-    paths: Vec<Vec<Option<String>>>,
+    paths: Vec<Vec<Option<Vec<u8>>>>,
 }
 
 static PIPES: Mutex<Option<Table<Pipeline>>> = Mutex::new(None);
@@ -268,7 +268,7 @@ fn with_report<T>(h: *const BkImgReport, f: impl FnOnce(&mut Held) -> Result<T, 
 }
 
 fn base_arg(p: *const c_char, len: usize) -> Result<PathBuf, i32> {
-    Ok(opt_text(p, len, "base folder")?.map(PathBuf::from).unwrap_or_default())
+    Ok(crate::ffi_imaging::opt_path(p, len, "base folder")?.unwrap_or_default())
 }
 
 fn text_arg<'a>(p: *const c_char, len: usize, what: &str) -> Result<&'a str, i32> {
@@ -348,7 +348,7 @@ fn hold(report: Report) -> Held {
     let paths = report
         .items
         .iter()
-        .map(|i| i.outputs.iter().map(|o| o.path.as_ref().map(|p| p.to_string_lossy().into_owned())).collect())
+        .map(|i| i.outputs.iter().map(|o| o.path.as_deref().map(crate::ffi_path::path_out)).collect())
         .collect();
     Held { report, errors, paths }
 }
@@ -435,9 +435,9 @@ pub unsafe extern "C" fn bk_img_set_error(kind: u32, message: *const c_char, len
 
 /// Makes an empty pipeline. Free with `bk_img_pipeline_free`.
 #[no_mangle]
-pub unsafe extern "C" fn bk_img_pipeline_new(pipeline: *mut *mut BkImgPipeline) -> i32 {
+pub unsafe extern "C" fn bk_img_pipeline_new(out_pipeline: *mut *mut BkImgPipeline) -> i32 {
     irun(|| {
-        *out(pipeline, "the new pipeline")? = add(&PIPES, Pipeline::new()) as *mut BkImgPipeline;
+        *out(out_pipeline, "the new pipeline")? = add(&PIPES, Pipeline::new()) as *mut BkImgPipeline;
         Ok(BK_OK)
     })
 }
@@ -452,10 +452,10 @@ pub unsafe extern "C" fn bk_img_pipeline_from_text(
     base: *const c_char,
     base_len: usize,
     sources: *const BkImgSources,
-    pipeline: *mut *mut BkImgPipeline,
+    out_pipeline: *mut *mut BkImgPipeline,
 ) -> i32 {
     irun(|| {
-        let o = out(pipeline, "the new pipeline")?;
+        let o = out(out_pipeline, "the new pipeline")?;
         let t = text_arg(text, text_len, "pipeline text")?;
         let lo = LoadOptions { base: base_arg(base, base_len)?, ..LoadOptions::default() };
         let p = Pipeline::from_text_in(t, &lo, self::sources(sources)?).map_err(terr)?;
@@ -471,10 +471,10 @@ pub unsafe extern "C" fn bk_img_pipeline_load(
     path: *const c_char,
     path_len: usize,
     sources: *const BkImgSources,
-    pipeline: *mut *mut BkImgPipeline,
+    out_pipeline: *mut *mut BkImgPipeline,
 ) -> i32 {
     irun(|| {
-        let o = out(pipeline, "the new pipeline")?;
+        let o = out(out_pipeline, "the new pipeline")?;
         let p = path_arg(path, path_len)?;
         let p = Pipeline::load_in(&p, &LoadOptions::default(), self::sources(sources)?).map_err(terr)?;
         *o = add(&PIPES, p) as *mut BkImgPipeline;
@@ -511,9 +511,12 @@ pub unsafe extern "C" fn bk_img_pipeline_save(pipeline: *const BkImgPipeline, pa
 
 /// A copy (custom steps shared, pictures' tiles shared).
 #[no_mangle]
-pub unsafe extern "C" fn bk_img_pipeline_clone(src: *const BkImgPipeline, pipeline: *mut *mut BkImgPipeline) -> i32 {
+pub unsafe extern "C" fn bk_img_pipeline_clone(
+    src: *const BkImgPipeline,
+    out_pipeline: *mut *mut BkImgPipeline,
+) -> i32 {
     irun(|| {
-        let o = out(pipeline, "the new pipeline")?;
+        let o = out(out_pipeline, "the new pipeline")?;
         *o = add(&PIPES, pipe(src)?) as *mut BkImgPipeline;
         Ok(BK_OK)
     })
@@ -684,7 +687,7 @@ pub unsafe extern "C" fn bk_img_pipeline_apply(
 
 /// Runs every step on an animation's composed canvases and rebuilds its frames (apply options as for
 /// `bk_img_pipeline_apply`; `compose` sets how the canvases are made). The result is a new animation in
-/// `*result`.
+/// `*out_result`.
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_pipeline_apply_animated(
     pipeline: *const BkImgPipeline,
@@ -692,10 +695,10 @@ pub unsafe extern "C" fn bk_img_pipeline_apply_animated(
     options: *const c_char,
     options_len: usize,
     control: *const BkImgControl,
-    result: *mut *mut BkImgAnim,
+    out_result: *mut *mut BkImgAnim,
 ) -> i32 {
     irun(|| {
-        let o = out(result, "the result")?;
+        let o = out(out_result, "the result")?;
         let p = pipe(pipeline)?;
         let a = self::anim(anim)?;
         let ao = apply_opts(options, options_len, control)?;
@@ -708,9 +711,9 @@ pub unsafe extern "C" fn bk_img_pipeline_apply_animated(
 
 /// Makes a batch with no inputs, a copy of `pipeline`'s steps (null: none), a memory output and the defaults.
 #[no_mangle]
-pub unsafe extern "C" fn bk_img_batch_new(pipeline: *const BkImgPipeline, batch: *mut *mut BkImgBatch) -> i32 {
+pub unsafe extern "C" fn bk_img_batch_new(pipeline: *const BkImgPipeline, out_batch: *mut *mut BkImgBatch) -> i32 {
     irun(|| {
-        let o = out(batch, "the new batch")?;
+        let o = out(out_batch, "the new batch")?;
         let p = if pipeline.is_null() { Pipeline::new() } else { pipe(pipeline)? };
         *o = add(&BATCHES, Batch::new(p, Output::Memory)) as *mut BkImgBatch;
         Ok(BK_OK)
@@ -726,10 +729,10 @@ pub unsafe extern "C" fn bk_img_batch_from_text(
     base: *const c_char,
     base_len: usize,
     sources: *const BkImgSources,
-    batch: *mut *mut BkImgBatch,
+    out_batch: *mut *mut BkImgBatch,
 ) -> i32 {
     irun(|| {
-        let o = out(batch, "the new batch")?;
+        let o = out(out_batch, "the new batch")?;
         let t = text_arg(text, text_len, "batch text")?;
         let lo = LoadOptions { base: base_arg(base, base_len)?, ..LoadOptions::default() };
         let b = Batch::from_text_in(t, &lo, self::sources(sources)?).map_err(terr)?;
@@ -744,10 +747,10 @@ pub unsafe extern "C" fn bk_img_batch_load(
     path: *const c_char,
     path_len: usize,
     sources: *const BkImgSources,
-    batch: *mut *mut BkImgBatch,
+    out_batch: *mut *mut BkImgBatch,
 ) -> i32 {
     irun(|| {
-        let o = out(batch, "the new batch")?;
+        let o = out(out_batch, "the new batch")?;
         let p = path_arg(path, path_len)?;
         let b = Batch::load_in(&p, &LoadOptions::default(), self::sources(sources)?).map_err(terr)?;
         *o = add(&BATCHES, b) as *mut BkImgBatch;
@@ -782,9 +785,9 @@ pub unsafe extern "C" fn bk_img_batch_save(batch: *const BkImgBatch, path: *cons
 
 /// A copy (inputs in memory share their pixels).
 #[no_mangle]
-pub unsafe extern "C" fn bk_img_batch_clone(src: *const BkImgBatch, batch: *mut *mut BkImgBatch) -> i32 {
+pub unsafe extern "C" fn bk_img_batch_clone(src: *const BkImgBatch, out_batch: *mut *mut BkImgBatch) -> i32 {
     irun(|| {
-        let o = out(batch, "the new batch")?;
+        let o = out(out_batch, "the new batch")?;
         *o = add(&BATCHES, self::batch(src)?) as *mut BkImgBatch;
         Ok(BK_OK)
     })
@@ -807,9 +810,9 @@ pub extern "C" fn bk_img_batch_live_handles() -> usize {
 
 /// A copy of the batch's pipeline, as a new pipeline handle.
 #[no_mangle]
-pub unsafe extern "C" fn bk_img_batch_pipeline(batch: *const BkImgBatch, pipeline: *mut *mut BkImgPipeline) -> i32 {
+pub unsafe extern "C" fn bk_img_batch_pipeline(batch: *const BkImgBatch, out_pipeline: *mut *mut BkImgPipeline) -> i32 {
     irun(|| {
-        let o = out(pipeline, "the pipeline")?;
+        let o = out(out_pipeline, "the pipeline")?;
         *o = add(&PIPES, self::batch(batch)?.pipeline) as *mut BkImgPipeline;
         Ok(BK_OK)
     })
@@ -951,7 +954,7 @@ impl User {
 /// not written) and its progress counts (`bk_img_control_progress`) can be read from any thread while it goes.
 /// `on_item` (may be null) is called with each item's result, in item order, on this thread; a non-zero return
 /// cancels the run (it sets the control's flag, or the run's own flag with no control). The report is a new handle
-/// in `*report`; the run's own problems are in it, so this returns `BK_OK` whenever a report is made.
+/// in `*out_report`; the run's own problems are in it, so this returns `BK_OK` whenever a report is made.
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_batch_run(
     batch: *const BkImgBatch,
@@ -960,10 +963,10 @@ pub unsafe extern "C" fn bk_img_batch_run(
     control: *const BkImgControl,
     on_item: BkImgOnItem,
     user: *mut c_void,
-    report: *mut *mut BkImgReport,
+    out_report: *mut *mut BkImgReport,
 ) -> i32 {
     irun(|| {
-        let o = out(report, "the report")?;
+        let o = out(out_report, "the report")?;
         let b = self::batch(batch)?;
         let mut ro = match opt_text(options, options_len, "run options")? {
             Some(t) => RunOptions::from_text(t).map_err(terr)?,
@@ -1121,9 +1124,9 @@ pub unsafe extern "C" fn bk_img_report_item_path(
 ) -> i32 {
     irun(|| {
         let t = with_report(report, |h| {
-            Ok(item_ref(h, index)?.path.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())
+            Ok(item_ref(h, index)?.path.as_deref().map(crate::ffi_path::path_out).unwrap_or_default())
         })?;
-        copy_out(t.as_bytes(), buf, cap, len);
+        copy_out(&t, buf, cap, len);
         Ok(BK_OK)
     })
 }
@@ -1174,8 +1177,8 @@ pub unsafe extern "C" fn bk_img_report_item_output(
                 has_bytes: x.bytes.is_some() as u8,
                 name: x.name.as_ref().map_or(std::ptr::null(), |n| n.as_ptr()),
                 name_len: x.name.as_ref().map_or(0, String::len),
-                path: path.map_or(std::ptr::null(), str::as_ptr),
-                path_len: path.map_or(0, str::len),
+                path: path.map_or(std::ptr::null(), <[u8]>::as_ptr),
+                path_len: path.map_or(0, <[u8]>::len),
             })
         })?;
         Ok(BK_OK)

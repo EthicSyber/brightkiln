@@ -33,8 +33,8 @@ for n, (ret, ps) in sorted(funcs.items()):
         pn = p.split()[-1].lstrip("*")
         pt = p[: p.rfind(pn)].strip()
         if re.search(r"path|file|dir|folder", pn) and "char" in pt and "out" not in pn:
-            out["paths taken as char* (UTF-8 today)"].append(f"{n}({pn})")
-        if pt.endswith("**") and not pn.startswith("out"):
+            out["paths taken as char* (the system's bytes)"].append(f"{n}({pn})")
+        if pt.endswith("**") and "Bk" in pt and not pn.startswith("out"):
             out["handle out-parameters not named out_*"].append(f"{n}({pn})")
     if n.endswith("_free") and ret != "void":
         out["_free returning a status"].append(n)
@@ -74,7 +74,14 @@ for d, _, fs in os.walk(os.path.join(root, "python/brightkiln")):
             py += open(os.path.join(d, f)).read()
 prefixes = set(re.findall(r'["\'](bk_\w+_)["\']', py))
 quoted = set(re.findall(r'["\'](\w+)["\']', py))
+# C calls Python does without on purpose: it builds the struct itself, generates its key table from the same source,
+# or takes every output's bytes when it makes a report.
+C_ONLY = {"bk_blit_options_init", "bk_key_count", "bk_key_info", "bk_img_report_item_output_bytes"}
+
+
 def named(n):
+    if n in C_ONLY:
+        return True
     if n in py:
         return True
     return any(n.startswith(p) and n[len(p):] in quoted for p in prefixes)

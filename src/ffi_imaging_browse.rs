@@ -4,17 +4,15 @@
 //! places (`bk_img_places`), dates (`bk_img_format_time`), and the open and save dialogs and the browser panel on a
 //! `BkUi` (`bk_img_file_dialog_*`, `bk_img_browser_*`).
 //!
-//! Paths go in and out as bytes: UTF-8, or on Unix any bytes the system takes (a name that is not UTF-8 is given as
-//! it is). Options are JSON text, as everywhere in the imaging API. Answers from worker threads are polled one at a
+//! Paths go in and out as the system's bytes, as everywhere in the C API: on Unix any bytes but NUL (a name that is
+//! not UTF-8 is given as it is), on Windows UTF-8 with WTF-8's form for unpaired surrogates. Options are JSON text, as everywhere in the imaging API. Answers from worker threads are polled one at a
 //! time (no callbacks). The dialogs and the panel take the `BkUi` they were made on with every call, and the UI's
 //! events through `bk_img_file_dialog_handle` / `bk_img_browser_handle`.
 #![allow(clippy::missing_safety_doc)]
 
 use crate::ffi_collide::{lock, out, put};
 use crate::ffi_ecs::{add, find, Table};
-use crate::ffi_imaging::{
-    bad, copy_out, format_num, free_keep, ierr, input, irun, new_raster, opt_text, raster, BkImgRaster,
-};
+use crate::ffi_imaging::{bad, copy_out, format_num, free_keep, ierr, irun, new_raster, opt_text, raster, BkImgRaster};
 use crate::ffi_imaging_color::transform_map;
 use crate::ffi_ui::{rust_event, BkUi, BkUiEvent};
 use crate::imaging::browse::{
@@ -329,38 +327,18 @@ static DISKS: Mutex<Option<Table<DiskCache>>> = Mutex::new(None);
 static DIALOGS: Mutex<Option<Table<DialogH>>> = Mutex::new(None);
 static BROWSERS: Mutex<Option<Table<BrowserH>>> = Mutex::new(None);
 
-/// A path given as bytes (UTF-8; on Unix any bytes).
+/// A path given as the system's bytes (see `ffi_path`).
 fn path_in(p: *const c_char, len: usize, what: &str) -> Result<PathBuf, i32> {
-    let b = input(p as *const u8, len, what)?;
-    if b.is_empty() {
-        return Err(bad(format!("the {what} is empty")));
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::ffi::OsStrExt;
-        Ok(PathBuf::from(std::ffi::OsStr::from_bytes(b)))
-    }
-    #[cfg(not(unix))]
-    {
-        std::str::from_utf8(b).map(PathBuf::from).map_err(|_| bad(format!("the {what} is not UTF-8")))
-    }
+    crate::ffi_imaging::named_path(p, len, what)
 }
 
-/// A path's bytes as given out (on Unix the system's bytes; elsewhere UTF-8, unpaired surrogates replaced).
+/// A path's bytes as given out (see `ffi_path`).
 fn path_bytes(p: &Path) -> Vec<u8> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::ffi::OsStrExt;
-        p.as_os_str().as_bytes().to_vec()
-    }
-    #[cfg(not(unix))]
-    {
-        p.to_string_lossy().into_owned().into_bytes()
-    }
+    crate::ffi_path::path_out(p)
 }
 
 fn name_bytes(n: &OsString) -> Vec<u8> {
-    path_bytes(Path::new(n))
+    crate::ffi_path::os_out(n)
 }
 
 fn priority(p: u32) -> Result<Priority, i32> {
@@ -509,7 +487,7 @@ pub unsafe extern "C" fn bk_img_folder_open(
     options: *const c_char,
     options_len: usize,
     watch_ms: u64,
-    folder: *mut *mut BkImgFolder,
+    out_folder: *mut *mut BkImgFolder,
 ) -> i32 {
     irun(|| {
         let p = path_in(path, len, "folder path")?;
@@ -520,7 +498,7 @@ pub unsafe extern "C" fn bk_img_folder_open(
         let listing = Listing::read(&p, &o).map_err(ierr)?;
         let watcher = Watcher::new(&listing, Duration::from_millis(watch_ms));
         let h = FolderH { listing, watcher, dims: HashMap::new(), last: Applied::default() };
-        *out(folder, "the new folder")? = add(&FOLDERS, h) as *mut BkImgFolder;
+        *out(out_folder, "the new folder")? = add(&FOLDERS, h) as *mut BkImgFolder;
         Ok(BK_OK)
     })
 }
@@ -743,11 +721,11 @@ pub unsafe extern "C" fn bk_img_file_info(path: *const c_char, len: usize, info:
 
 /// Worker threads for file details (`threads` 0: one per core, at most 4).
 #[no_mangle]
-pub unsafe extern "C" fn bk_img_infos_new(threads: usize, infos: *mut *mut BkImgInfos) -> i32 {
+pub unsafe extern "C" fn bk_img_infos_new(threads: usize, out_infos: *mut *mut BkImgInfos) -> i32 {
     irun(|| {
         let i = Infos::new(threads, InfoOptions::default()).map_err(ierr)?;
         let h = InfosH { infos: i, error: String::new(), queue: VecDeque::new() };
-        *out(infos, "the new infos")? = add(&INFOS, h) as *mut BkImgInfos;
+        *out(out_infos, "the new infos")? = add(&INFOS, h) as *mut BkImgInfos;
         Ok(BK_OK)
     })
 }
@@ -868,7 +846,7 @@ fn error_code(e: &ImagingError) -> i32 {
 // ------------------------------------------------------------------ thumbnails
 
 /// A file's thumbnail at `side` physical pixels, made now on this thread (no caches): a new 8-bit sRGB RGBA raster
-/// in `*thumb`, how it was made in `*info` (may be null). `options` as `bk_img_thumbnailer_new`'s (only how
+/// in `*out_thumb`, how it was made in `*info` (may be null). `options` as `bk_img_thumbnailer_new`'s (only how
 /// thumbnails are made counts; null for the defaults).
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_thumbnail(
@@ -877,7 +855,7 @@ pub unsafe extern "C" fn bk_img_thumbnail(
     side: u32,
     options: *const c_char,
     options_len: usize,
-    thumb: *mut *mut BkImgRaster,
+    out_thumb: *mut *mut BkImgRaster,
     info: *mut BkImgThumbInfo,
 ) -> i32 {
     irun(|| {
@@ -885,7 +863,7 @@ pub unsafe extern "C" fn bk_img_thumbnail(
         let o = thumb_options(options, options_len)?.thumb;
         let t = browse::thumbnail(&p, side, &o).map_err(ierr)?;
         put(info, thumb_c(&t));
-        *out(thumb, "the new thumbnail")? = new_raster(t.raster);
+        *out(out_thumb, "the new thumbnail")? = new_raster(t.raster);
         Ok(BK_OK)
     })
 }
@@ -898,7 +876,7 @@ pub unsafe extern "C" fn bk_img_folder_thumbnail(
     side: u32,
     options: *const c_char,
     options_len: usize,
-    thumb: *mut *mut BkImgRaster,
+    out_thumb: *mut *mut BkImgRaster,
     info: *mut BkImgThumbInfo,
 ) -> i32 {
     irun(|| {
@@ -906,7 +884,7 @@ pub unsafe extern "C" fn bk_img_folder_thumbnail(
         let o: ThumbOptions = thumb_options(options, options_len)?.thumb;
         let t = browse::folder_thumbnail(&p, side, &o).map_err(ierr)?;
         put(info, thumb_c(&t));
-        *out(thumb, "the new thumbnail")? = new_raster(t.raster);
+        *out(out_thumb, "the new thumbnail")? = new_raster(t.raster);
         Ok(BK_OK)
     })
 }
@@ -925,13 +903,13 @@ fn thumb_options(p: *const c_char, len: usize) -> Result<ThumbnailerOptions, i32
 pub unsafe extern "C" fn bk_img_thumbnailer_new(
     options: *const c_char,
     options_len: usize,
-    thumbnailer: *mut *mut BkImgThumbnailer,
+    out_thumbnailer: *mut *mut BkImgThumbnailer,
 ) -> i32 {
     irun(|| {
         let o = thumb_options(options, options_len)?;
         let t = Thumbnailer::new(o).map_err(ierr)?;
         let h = ThumbsH { t: Arc::new(t), error: String::new(), asked: HashSet::new(), queue: VecDeque::new() };
-        *out(thumbnailer, "the new thumbnailer")? = add(&THUMBS, h) as *mut BkImgThumbnailer;
+        *out(out_thumbnailer, "the new thumbnailer")? = add(&THUMBS, h) as *mut BkImgThumbnailer;
         Ok(BK_OK)
     })
 }
@@ -994,13 +972,13 @@ pub unsafe extern "C" fn bk_img_thumbnailer_cancel(thumbnailer: *mut BkImgThumbn
     })
 }
 
-/// Takes the next answer: 1 with `*key` and, when `*status` is `BK_OK`, a new raster in `*thumb` and how it was made
+/// Takes the next answer: 1 with `*key` and, when `*status` is `BK_OK`, a new raster in `*out_thumb` and how it was made
 /// in `*info` (else the error's code, its message from `bk_img_thumbnailer_error`); 0 when none has come.
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_thumbnailer_poll(
     thumbnailer: *mut BkImgThumbnailer,
     key: *mut u64,
-    thumb: *mut *mut BkImgRaster,
+    out_thumb: *mut *mut BkImgRaster,
     info: *mut BkImgThumbInfo,
     status: *mut i32,
 ) -> i32 {
@@ -1019,8 +997,8 @@ pub unsafe extern "C" fn bk_img_thumbnailer_poll(
         match r {
             Ok(x) => {
                 put(info, thumb_c(&x));
-                if !thumb.is_null() {
-                    put(thumb, new_raster(x.raster));
+                if !out_thumb.is_null() {
+                    put(out_thumb, new_raster(x.raster));
                 }
                 put(status, BK_OK);
             }
@@ -1089,11 +1067,11 @@ pub unsafe extern "C" fn bk_img_disk_cache_new(
     dir: *const c_char,
     len: usize,
     max_bytes: u64,
-    cache: *mut *mut BkImgDiskCache,
+    out_cache: *mut *mut BkImgDiskCache,
 ) -> i32 {
     irun(|| {
         let d = DiskCache::new(path_in(dir, len, "folder")?, max_bytes).map_err(ierr)?;
-        *out(cache, "the new cache")? = add(&DISKS, d) as *mut BkImgDiskCache;
+        *out(out_cache, "the new cache")? = add(&DISKS, d) as *mut BkImgDiskCache;
         Ok(BK_OK)
     })
 }
@@ -1153,14 +1131,14 @@ pub unsafe extern "C" fn bk_img_disk_cache_get(
     path: *const c_char,
     len: usize,
     bucket: u32,
-    thumb: *mut *mut BkImgRaster,
+    out_thumb: *mut *mut BkImgRaster,
 ) -> i32 {
     with_disk(cache, |d| {
         let p = path_in(path, len, "path")?;
         let Ok(stamp) = Stamp::read(&p) else { return Ok(0) };
         match d.get(&p, stamp, bucket) {
             Some(r) => {
-                *out(thumb, "the thumbnail")? = new_raster(r);
+                *out(out_thumb, "the thumbnail")? = new_raster(r);
                 Ok(1)
             }
             None => Ok(0),
@@ -1300,7 +1278,7 @@ pub unsafe extern "C" fn bk_img_file_dialog_new(
     options_len: usize,
     thumbnailer: *const BkImgThumbnailer,
     display: *const crate::ffi_imaging_color::BkImgTransform,
-    dialog: *mut *mut BkImgFileDialog,
+    out_dialog: *mut *mut BkImgFileDialog,
 ) -> i32 {
     let o = (|| -> Result<FileDialogOptions, i32> {
         let mut o = match text_in(options, options_len, "dialog options")? {
@@ -1318,7 +1296,7 @@ pub unsafe extern "C" fn bk_img_file_dialog_new(
     crate::ffi_ui::with(ui, |u| {
         let d = FileDialog::new(u, o).map_err(ui_err)?;
         let h = DialogH { d, ui: ui as usize, result: None };
-        *out(dialog, "the new dialog")? = add(&DIALOGS, h) as *mut BkImgFileDialog;
+        *out(out_dialog, "the new dialog")? = add(&DIALOGS, h) as *mut BkImgFileDialog;
         Ok(BK_OK)
     })
 }
@@ -1646,7 +1624,7 @@ pub unsafe extern "C" fn bk_img_browser_new(
     options_len: usize,
     thumbnailer: *const BkImgThumbnailer,
     display: *const crate::ffi_imaging_color::BkImgTransform,
-    browser: *mut *mut BkImgBrowser,
+    out_browser: *mut *mut BkImgBrowser,
 ) -> i32 {
     let o = (|| -> Result<BrowserOptions, i32> {
         let mut o = match text_in(options, options_len, "browser options")? {
@@ -1664,7 +1642,7 @@ pub unsafe extern "C" fn bk_img_browser_new(
     crate::ffi_ui::with(ui, |u| {
         let p = crate::ffi_ui::live(u, parent).map_err(|_| bad(format!("no widget {parent}")))?;
         let b = Browser::new(u, p, o).map_err(ui_err)?;
-        *out(browser, "the new browser")? =
+        *out(out_browser, "the new browser")? =
             add(&BROWSERS, BrowserH { b, ui: ui as usize, event: None }) as *mut BkImgBrowser;
         Ok(BK_OK)
     })

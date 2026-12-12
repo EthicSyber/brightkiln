@@ -30,6 +30,7 @@ from collections import namedtuple as _namedtuple
 from ctypes import POINTER, Structure, c_char_p, c_int32, c_int64, c_size_t, c_uint8, c_uint32, c_uint64, c_void_p
 
 from . import BrightkilnError, _L, _last_error
+from ._paths import fspath as _fspath
 
 _P, _S, _B = c_void_p, c_size_t, c_char_p
 _PP, _PS, _PB = POINTER(c_void_p), POINTER(c_size_t), POINTER(POINTER(c_uint8))
@@ -88,7 +89,7 @@ _KINDS = {1: "format", 2: "checksum", 3: "truncated", 4: "limit", 5: "dictionary
 _METHODS = {0: "stored", 8: "deflated"}
 
 
-class CompressError(ValueError):
+class CompressError(BrightkilnError, ValueError):
     """Compressed data or an archive that cannot be read (or written as asked): ``kind`` is ``"format"``,
     ``"checksum"``, ``"truncated"``, ``"limit"``, ``"dictionary"`` or ``"unsupported"``; ``offset`` the byte where
     the problem was found."""
@@ -243,7 +244,7 @@ class ZipReader:
         t = _limits(max_entries, max_entry_size, max_total)
         h = c_void_p()
         if isinstance(source, (str, _os.PathLike)):
-            b = _os.fsdecode(source).encode("utf-8")
+            b = _fspath(source)
             _check(_L.bk_zip_reader_open(b, len(b), t, len(t), ctypes.byref(h)))
         else:
             p, n, keep = _buffer(source, "source")
@@ -406,7 +407,7 @@ class ZipWriter:
 
     def save(self, path):
         """Ends the archive and writes it at `path` (beside it first, then renamed onto it)."""
-        b = _os.fsdecode(path).encode("utf-8")
+        b = _fspath(path)
         _check(_L.bk_zip_writer_save(self._live(), b, len(b)))
         self._free()
 
