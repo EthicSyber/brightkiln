@@ -180,7 +180,17 @@ fuzz_target!(|data: &[u8]| {
                 a.key(k, b(3) & 1 == 0, false, mods);
             }
             5 => {
-                let s: String = c[1..].iter().map(|&v| char::from(b'0' + v % 10)).collect();
+                // In a dialog, numbers of up to 3 digits: the New dialog's width and height typed as 6 digits made
+                // an 8000-pixel picture that took 16 s and 250 MB to make under the fuzzer, and an input making
+                // and flattening such pictures ran out of the fuzzer's 2 GB. Other fields take any text.
+                let ui = a.ui();
+                let in_dialog = !ui.dialogs().is_empty();
+                let room = ui.focused().filter(|_| in_dialog).map_or(3, |f| {
+                    let len = ui.text_len(f).unwrap_or(0);
+                    let sel = ui.text_selection(f).map_or(0, |(x, y)| x.abs_diff(y));
+                    3usize.saturating_sub(len - sel.min(len))
+                });
+                let s: String = c[1..].iter().take(room).map(|&v| char::from(b'0' + v % 10)).collect();
                 a.type_text(&s);
             }
             6 => {

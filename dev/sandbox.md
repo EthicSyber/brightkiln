@@ -1741,3 +1741,8 @@ GitHub). None of this applies on the maintainer's Mac.
   harness now writes a settings folder whose New dialog starts at 64 by 48 (the slow input: 2.5 s), and both browse
   harnesses empty their folders for every input (inputs made hundreds of "New folder"s over a run). Time a slow
   unit by steps with an `eprintln!` timer per chunk in a copy of the target, built with `-s none`.
+- The Mac's next `editor_app` run went out of memory (2 GB) on an old corpus input: digits typed into the New
+  dialog made an 8000-pixel picture (16 s and 250 MB to make without ASan), then window resizes and three
+  flattens took it past 1 GB. The harness now types at most 3 digits into a dialog's field; the input takes 6 s
+  under ASan and a 5-minute run stays near 560 MB. Find such steps with a copy of the target that prints each
+  step's time and `/proc/self/statm` RSS, built with `-s none`.
