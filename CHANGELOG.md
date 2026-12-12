@@ -29,7 +29,9 @@
   paths, links and states outside it are refused with a message, and the save dialog refuses a typed path whose
   folder is outside. `AppOptions::files_root` gives the editor app's dialogs one. The `browse_ffi_calls` and
   `editor_app` fuzz targets keep their browsers to their own temporary folders with it, `browse_ffi_calls`
-  checking after every step that they stayed there. Python option text takes path-like values as their `str`.
+  checking after every step that they stayed there; both empty their folders for every input, and `editor_app`
+  starts the New dialog at 64 by 48 pixels (a 1920 by 1080 picture took 25 s under the fuzzer's instrumentation,
+  so 30-minute runs did little but replay slow inputs). Python option text takes path-like values as their `str`.
 
 ## 0.35.0 (2026-12-11)
 

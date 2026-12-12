@@ -85,9 +85,23 @@ fn extra(ui: &mut Ui) -> Option<[WidgetId; 5]> {
 }
 
 /// The one folder the app's file dialogs may show (clicks can make and rename folders there): never the user's.
+/// Emptied for every input, so folders made by earlier inputs do not pile up and slow the dialogs down.
 fn files() -> std::path::PathBuf {
     let d = std::env::temp_dir().join(format!("bk_fuzz_editor_files_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
     let _ = std::fs::create_dir_all(&d);
+    d
+}
+
+/// A settings folder whose New dialog starts at 64 by 48 pixels: under the fuzzer's instrumentation a 1920 by
+/// 1080 picture (the default) made and flattened took 25 s, so runs did little but replay slow inputs (a release
+/// build does both in under 60 ms). Written again for every input, since the app keeps the last size made.
+fn small_settings() -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("bk_fuzz_editor_settings_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let _ = std::fs::create_dir_all(&d);
+    let s = brightkiln::editor::AppSettings { new_size: [64, 48], ..Default::default() };
+    let _ = std::fs::write(d.join("settings.txt"), s.to_text().expect("settings text"));
     d
 }
 
@@ -99,6 +113,7 @@ fn app() -> App {
         threads: 1,
         system_places: Some(Vec::new()),
         files_root: Some(files()),
+        settings: Some(small_settings()),
         ..Default::default()
     };
     App::new(o).expect("an app")
@@ -123,6 +138,7 @@ fuzz_target!(|data: &[u8]| {
         o.app.threads = 1;
         o.app.system_places = Some(Vec::new());
         o.app.files_root = Some(files());
+        o.app.settings = Some(small_settings());
         let _ = run_script(&script, &o);
         return;
     }

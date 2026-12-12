@@ -1735,3 +1735,9 @@ GitHub). None of this applies on the maintainer's Mac.
 - A browser's root is checked with links followed but shown as given: macOS's temporary folders are under `/var`,
   a link to `/private/var`, and showing the followed form failed `a_root_keeps_the_dialog_inside_it` there. The
   test now goes through a link of its own, so Linux checks it too.
+- `editor_app` under the fuzzer's instrumentation (ASan, coverage, debug assertions) is about 40 times slower
+  than a release build: the New dialog's default 1920 by 1080 picture took 1 s to make and 1.4 s to flatten
+  without ASan, 2.5 s and 5 s with it, and a 349-byte input took 26 s (a release build: 31 ms and 27 ms). The
+  harness now writes a settings folder whose New dialog starts at 64 by 48 (the slow input: 2.5 s), and both browse
+  harnesses empty their folders for every input (inputs made hundreds of "New folder"s over a run). Time a slow
+  unit by steps with an `eprintln!` timer per chunk in a copy of the target, built with `-s none`.

@@ -22,14 +22,7 @@ fn dir() -> &'static PathBuf {
     D.get_or_init(|| {
         let d = std::env::temp_dir().join(format!("bk_fuzz_browse_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(d.join("sub")).unwrap();
-        // tiny pictures written by the library itself
-        for (n, w, h) in [("a.png", 3u32, 2u32), ("b.qoi", 2, 5)] {
-            let mut r = imaging::Raster::new(w, h, imaging::PixelFormat::RGBA8).unwrap();
-            r.fill([0.2, 0.5, 0.9, 1.0]);
-            imaging::save(d.join(n), &r, &Default::default(), &imaging::EncodeOptions::for_path(n).unwrap()).unwrap();
-        }
-        std::fs::write(d.join("notes.txt"), b"text").unwrap();
+        fixtures(&d);
         std::fs::canonicalize(&d).unwrap()
     })
 }
@@ -155,7 +148,41 @@ fn kept(folder: &[u8]) {
     assert!(f.starts_with(dir()), "the browser left its root: {}", f.display());
 }
 
+/// What the fuzzing folder holds: `sub`, tiny pictures written by the library itself and a text file (each written
+/// again when an input renamed it away).
+fn fixtures(d: &std::path::Path) {
+    std::fs::create_dir_all(d.join("sub")).unwrap();
+    for (n, w, h) in [("a.png", 3u32, 2u32), ("b.qoi", 2, 5)] {
+        if !d.join(n).is_file() {
+            let mut r = imaging::Raster::new(w, h, imaging::PixelFormat::RGBA8).unwrap();
+            r.fill([0.2, 0.5, 0.9, 1.0]);
+            imaging::save(d.join(n), &r, &Default::default(), &imaging::EncodeOptions::for_path(n).unwrap()).unwrap();
+        }
+    }
+    if !d.join("notes.txt").is_file() {
+        std::fs::write(d.join("notes.txt"), b"text").unwrap();
+    }
+}
+
+/// Takes away what earlier inputs made in the fuzzing folder (new folders, renamed entries), keeping the pictures,
+/// the text file and `sub`, so the folder does not grow over a long run.
+fn fresh() {
+    let keep = ["a.png", "b.qoi", "notes.txt", "sub"];
+    for e in std::fs::read_dir(dir()).into_iter().flatten().flatten() {
+        let p = e.path();
+        if keep.iter().any(|k| e.file_name() == *k) {
+            continue;
+        }
+        let _ = if p.is_dir() && !p.is_symlink() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
+    }
+    for e in std::fs::read_dir(dir().join("sub")).into_iter().flatten().flatten() {
+        let _ = std::fs::remove_dir_all(e.path()).or_else(|_| std::fs::remove_file(e.path()));
+    }
+    fixtures(dir());
+}
+
 unsafe fn script(data: &[u8]) {
+    fresh();
     let root = dir().to_str().unwrap();
     let mut ui = null_mut();
     assert_eq!(bk_ui_new(900, 600, &mut ui), BK_OK);
