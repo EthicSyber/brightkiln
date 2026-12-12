@@ -1,8 +1,2 @@
-# piece 0.35 6c3: the 0.35.0 release (version, CHANGELOG, README, ROADMAP, tutorial, labels out of comments)
-test ffi
-test fontgen
-test text_guide
-lib font::
-lib imaging::doc::text_fonts
-pytest test_core.py
+# piece 0.36 1a: the library audit (scripts/audit_api.py, the inventory in dev/plan.md); no library changes
 pytest test_docs.py

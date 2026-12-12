@@ -1,4 +1,12 @@
 # Changelog
+## 0.36.0 (unreleased)
+
+- 0.36 1a: the library audit. `scripts/audit_api.py` reports where the C API, the Rust sources and the Python
+  bindings stray from the conventions set since the first game layer (calls that can fail but return no status,
+  `_free` calls without one, out-parameters not named `out_*`, paths, options, controls, C calls Python never makes
+  and crate-private Rust the C API reaches), and `dev/plan.md` holds the inventory checked by hand and agreed, which
+  1b and 1c carry out. No library changes.
+
 ## 0.35.0 (2026-12-11)
 
 Type I. brightkiln gains its own text engine, in place of the outside font library it used: a TrueType and

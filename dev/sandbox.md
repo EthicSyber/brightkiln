@@ -1690,3 +1690,19 @@ GitHub). None of this applies on the maintainer's Mac.
 - Checks for 6c3 (one job, 66 minutes): pytest 1196 passed, debug 28 minutes, release (from scratch) 14, clippy
   about a minute each.
 
+
+## The library audit (0.36, 1a)
+
+- `scripts/audit_api.py` finds leads, not answers: names are matched as words, so a crate-private `open` or `next`
+  matches anything; compare against the public `pub fn` names first (what is left was about 35 names, a dozen real).
+  Python builds the window calls from the `bk_display_` / `bk_gpu_window_` prefixes (`getattr(_L, prefix + name)`):
+  the script counts a C call as named when a quoted prefix plus a quoted suffix make it.
+- macOS code can be type-checked here: apt's `rust-1.91-src`, then `RUSTC_BOOTSTRAP=1 cargo-1.91 check
+  -Zbuild-std=std,panic_abort --target aarch64-apple-darwin` (put `/usr/lib/rust-1.91/bin` first on PATH). Windows
+  targets fail in std itself (Debian's sources lack `windows_targets`), so Windows code is checked by GitHub CI only.
+  `static.rust-lang.org` is not reachable (`rustup target add` fails).
+- The gamepad and audio backends already call each system through brightkiln's own declarations (IOKit and
+  CoreFoundation, evdev and inotify with a fake `/dev/input` in the tests, XInput, ALSA, WASAPI), each checked by a
+  `scripts/check_*_decls.sh`: the pattern for 0.36's platform services.
+- `test_docs.py` imports every module, `audio` included: it needs the release library built with default features
+  (a `--no-default-features` build fails its collection with "built without audio support").
