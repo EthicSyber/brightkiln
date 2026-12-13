@@ -132,12 +132,12 @@ fn opening_a_file_by_path_streams_the_same_and_names_the_format() {
         ("tone.ogg", "ogg"),
         ("tone.mp3", "mp3"),
     ] {
-        let mut dec = StreamDecoder::open(&path(name)).unwrap();
+        let mut dec = StreamDecoder::open(path(name)).unwrap();
         assert_eq!(dec.format(), format);
         assert_same(&read_all(&mut dec, 4096), whole(name).samples(), name);
     }
     // read_buffer gives the same, as buffers
-    let mut dec = StreamDecoder::open(&path("stereo_44k.flac")).unwrap();
+    let mut dec = StreamDecoder::open(path("stereo_44k.flac")).unwrap();
     let mut got = Vec::new();
     while let Some(b) = dec.read_buffer(3000).unwrap() {
         assert!(b.frames() <= 3000 && b.channels() == 2 && b.sample_rate() == 44100);
@@ -547,7 +547,7 @@ fn the_reader_thread_keeps_the_ring_filled() {
         let total = 2 * whole(name).frames() * rate as usize / 44100 + 4000;
         let want = loaded_reference(rate, 2, name, &options, total);
         let mut m = Mixer::new(rate, 2).unwrap();
-        let dec = StreamDecoder::open(&path(name)).unwrap();
+        let dec = StreamDecoder::open(path(name)).unwrap();
         let so = StreamOptions { buffer_seconds: 0.1, reading: StreamReading::Thread };
         let (v, h) = m.play_stream(dec, &options, &so).unwrap();
         let got = render_with_reader(&mut m, &h, total, 1024);
@@ -603,7 +603,7 @@ fn dropping_a_mixer_with_a_reader_thread_stops_the_thread() {
 #[test]
 fn an_audio_output_plays_a_stream_to_the_end() {
     let out = AudioOutput::start_silent(48000, 2).unwrap();
-    let dec = StreamDecoder::open(&path("tone.ogg")).unwrap();
+    let dec = StreamDecoder::open(path("tone.ogg")).unwrap();
     let secs = dec.frames().unwrap() as f64 / dec.sample_rate() as f64;
     let (v, h) = out.play_stream(dec, &PlayOptions::default(), &StreamOptions::default()).unwrap();
     assert!(out.with_mixer(|m| m.is_playing(v)));
@@ -615,7 +615,7 @@ fn an_audio_output_plays_a_stream_to_the_end() {
     let st = h.status();
     assert!(st.finished && st.error.is_none() && h.is_closed(), "{st:?}");
     // on a bus, and stopping the output with the stream still playing
-    let dec = StreamDecoder::open(&path("tone.ogg")).unwrap();
+    let dec = StreamDecoder::open(path("tone.ogg")).unwrap();
     let bus = out.with_mixer(|m| m.add_bus("music", BusId::MASTER).unwrap());
     out.play_stream(dec, &PlayOptions { bus, ..Default::default() }, &StreamOptions::default()).unwrap();
     out.stop();

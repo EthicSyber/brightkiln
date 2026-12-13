@@ -27,7 +27,7 @@ pub const BK_TILE_SOLID_FRAMES: u32 = 1;
 pub const BK_TILE_SOLID_IDS: u32 = 2;
 
 /// Answers 1 if a cell holding tile id `id` is solid, 0 if not. Called with the `user` pointer given with it, at most
-/// once per distinct id each rebuild (inside `bk_tilecollider_new_fn`, `_set_solid_fn`, `_rebuild` and the syncs),
+/// once per distinct id each rebuild (inside `bk_tile_collider_new_fn`, `_set_solid_fn`, `_rebuild` and the syncs),
 /// never for id 0. It must not call brightkiln.
 pub type BkTileSolidFn = Option<unsafe extern "C" fn(id: u32, user: *mut c_void) -> i32>;
 
@@ -152,7 +152,7 @@ fn bind(e: &mut Entry, target: usize) -> Result<(), i32> {
     if e.target != 0 && e.target != target {
         if live(e.target) {
             return Err(invalid(
-                "the tile collider feeds another grid or world: detach it from that one first (bk_tilecollider_detach_*)",
+                "the tile collider feeds another grid or world: detach it from that one first (bk_tile_collider_detach_*)",
             ));
         }
         e.col.forget_target();
@@ -198,9 +198,9 @@ pub unsafe extern "C" fn bk_tile_body_options_default(options: *mut BkTileBodyOp
 /// whole layer is one chunk; 16 suits most levels). `mode` says which cells are solid: `BK_TILE_SOLID_ANY` (every
 /// non-empty cell; `items` may be null), `BK_TILE_SOLID_FRAMES` (cells showing one of the `count` frames in `items`)
 /// or `BK_TILE_SOLID_IDS` (cells holding exactly one of the ids). The rectangles are built at once; nothing is in a
-/// grid or world until a sync. Free with `bk_tilecollider_free`.
+/// grid or world until a sync. Free with `bk_tile_collider_free`.
 #[no_mangle]
-pub unsafe extern "C" fn bk_tilecollider_new(
+pub unsafe extern "C" fn bk_tile_collider_new(
     layer: *const BkTileLayer,
     mode: u32,
     items: *const u32,
@@ -214,9 +214,9 @@ pub unsafe extern "C" fn bk_tilecollider_new(
     })
 }
 
-/// As `bk_tilecollider_new`, with `solid(id, user)` saying which ids are solid (see `BkTileSolidFn`).
+/// As `bk_tile_collider_new`, with `solid(id, user)` saying which ids are solid (see `BkTileSolidFn`).
 #[no_mangle]
-pub unsafe extern "C" fn bk_tilecollider_new_fn(
+pub unsafe extern "C" fn bk_tile_collider_new_fn(
     layer: *const BkTileLayer,
     solid: BkTileSolidFn,
     user: *mut c_void,
@@ -231,7 +231,7 @@ pub unsafe extern "C" fn bk_tilecollider_new_fn(
 
 /// Frees the handle. Its shapes stay in the grid or world: detach first to remove them.
 #[no_mangle]
-pub unsafe extern "C" fn bk_tilecollider_free(collider: *mut BkTileCollider) -> i32 {
+pub unsafe extern "C" fn bk_tile_collider_free(collider: *mut BkTileCollider) -> i32 {
     if collider.is_null() {
         return BK_OK;
     }
@@ -243,16 +243,16 @@ pub unsafe extern "C" fn bk_tilecollider_free(collider: *mut BkTileCollider) -> 
 
 /// Writes the chunk size in cells (0: the whole layer is one chunk) to `*chunk`.
 #[no_mangle]
-pub unsafe extern "C" fn bk_tilecollider_chunk(collider: *const BkTileCollider, chunk: *mut u32) -> i32 {
+pub unsafe extern "C" fn bk_tile_collider_chunk(collider: *const BkTileCollider, chunk: *mut u32) -> i32 {
     with(collider, |e| {
         *out(chunk, "the chunk size")? = e.col.chunk();
         Ok(BK_OK)
     })
 }
 
-/// Changes which cells are solid, as for `bk_tilecollider_new`; everything is rebuilt on the next rebuild or sync.
+/// Changes which cells are solid, as for `bk_tile_collider_new`; everything is rebuilt on the next rebuild or sync.
 #[no_mangle]
-pub unsafe extern "C" fn bk_tilecollider_set_solid(
+pub unsafe extern "C" fn bk_tile_collider_set_solid(
     collider: *mut BkTileCollider,
     mode: u32,
     items: *const u32,
@@ -267,7 +267,7 @@ pub unsafe extern "C" fn bk_tilecollider_set_solid(
 /// Changes which cells are solid to those `solid(id, user)` answers 1 for; everything is rebuilt on the next rebuild
 /// or sync.
 #[no_mangle]
-pub unsafe extern "C" fn bk_tilecollider_set_solid_fn(
+pub unsafe extern "C" fn bk_tile_collider_set_solid_fn(
     collider: *mut BkTileCollider,
     solid: BkTileSolidFn,
     user: *mut c_void,
@@ -281,7 +281,7 @@ pub unsafe extern "C" fn bk_tilecollider_set_solid_fn(
 /// Marks the chunks touching cells `x..x+w`, `y..y+h` (clipped to the layer) to be rebuilt: call it after changing
 /// those cells.
 #[no_mangle]
-pub unsafe extern "C" fn bk_tilecollider_invalidate(
+pub unsafe extern "C" fn bk_tile_collider_invalidate(
     collider: *mut BkTileCollider,
     x: u32,
     y: u32,
@@ -296,7 +296,7 @@ pub unsafe extern "C" fn bk_tilecollider_invalidate(
 
 /// Marks every chunk to be rebuilt.
 #[no_mangle]
-pub unsafe extern "C" fn bk_tilecollider_invalidate_all(collider: *mut BkTileCollider) -> i32 {
+pub unsafe extern "C" fn bk_tile_collider_invalidate_all(collider: *mut BkTileCollider) -> i32 {
     with(collider, |e| {
         e.col.invalidate_all();
         Ok(BK_OK)
@@ -307,7 +307,7 @@ pub unsafe extern "C" fn bk_tilecollider_invalidate_all(collider: *mut BkTileCol
 /// the grid or world, and writes how many chunks' rectangles changed to `*changed` (may be null). The syncs do
 /// this themselves.
 #[no_mangle]
-pub unsafe extern "C" fn bk_tilecollider_rebuild(
+pub unsafe extern "C" fn bk_tile_collider_rebuild(
     collider: *mut BkTileCollider,
     layer: *const BkTileLayer,
     changed: *mut usize,
@@ -322,7 +322,7 @@ pub unsafe extern "C" fn bk_tilecollider_rebuild(
 
 /// Every rectangle (world units) as of the last rebuild or sync, chunk by chunk, as a list.
 #[no_mangle]
-pub unsafe extern "C" fn bk_tilecollider_rects(
+pub unsafe extern "C" fn bk_tile_collider_rects(
     collider: *const BkTileCollider,
     rects: *mut BkAabb,
     cap: usize,
@@ -334,10 +334,10 @@ pub unsafe extern "C" fn bk_tilecollider_rects(
     })
 }
 
-/// The ids of the collider's shapes (or bodies) in its grid or world, in the order of `bk_tilecollider_rects` as of
+/// The ids of the collider's shapes (or bodies) in its grid or world, in the order of `bk_tile_collider_rects` as of
 /// the last sync, as a list; empty before the first sync and after a detach.
 #[no_mangle]
-pub unsafe extern "C" fn bk_tilecollider_ids(
+pub unsafe extern "C" fn bk_tile_collider_ids(
     collider: *const BkTileCollider,
     ids: *mut u32,
     cap: usize,
@@ -351,7 +351,7 @@ pub unsafe extern "C" fn bk_tilecollider_ids(
 
 /// 1 if shape or body `id` is one of the collider's, 0 if not.
 #[no_mangle]
-pub unsafe extern "C" fn bk_tilecollider_owns(collider: *const BkTileCollider, id: u32) -> i32 {
+pub unsafe extern "C" fn bk_tile_collider_owns(collider: *const BkTileCollider, id: u32) -> i32 {
     with(collider, |e| Ok(yes(e.col.ids().into_iter().any(|s| s.get() == id))))
 }
 
@@ -360,7 +360,7 @@ pub unsafe extern "C" fn bk_tilecollider_owns(collider: *const BkTileCollider, i
 /// options re-add every shape. A collider feeds one grid or world: another live one is `BK_ERR_INVALID` until you
 /// detach (one that was freed is simply forgotten).
 #[no_mangle]
-pub unsafe extern "C" fn bk_tilecollider_sync_grid(
+pub unsafe extern "C" fn bk_tile_collider_sync_grid(
     collider: *mut BkTileCollider,
     layer: *const BkTileLayer,
     grid: *mut BkCollideGrid,
@@ -378,10 +378,10 @@ pub unsafe extern "C" fn bk_tilecollider_sync_grid(
     })
 }
 
-/// As `bk_tilecollider_sync_grid`, with the rectangles as static bodies in `world`, given the options' friction and
+/// As `bk_tile_collider_sync_grid`, with the rectangles as static bodies in `world`, given the options' friction and
 /// restitution too.
 #[no_mangle]
-pub unsafe extern "C" fn bk_tilecollider_sync_world(
+pub unsafe extern "C" fn bk_tile_collider_sync_world(
     collider: *mut BkTileCollider,
     layer: *const BkTileLayer,
     world: *mut BkPhysicsWorld,
@@ -408,7 +408,7 @@ fn detach_check(e: &Entry, target: usize) -> Result<(), i32> {
 
 /// Removes every shape the collider added to `grid`, so it can sync with another grid or a world.
 #[no_mangle]
-pub unsafe extern "C" fn bk_tilecollider_detach_grid(collider: *mut BkTileCollider, grid: *mut BkCollideGrid) -> i32 {
+pub unsafe extern "C" fn bk_tile_collider_detach_grid(collider: *mut BkTileCollider, grid: *mut BkCollideGrid) -> i32 {
     with(collider, |e| {
         let g = crate::ffi_collide::find(grid)?;
         detach_check(e, grid as usize)?;
@@ -420,7 +420,7 @@ pub unsafe extern "C" fn bk_tilecollider_detach_grid(collider: *mut BkTileCollid
 
 /// Removes every body the collider added to `world`, so it can sync with another world or a grid.
 #[no_mangle]
-pub unsafe extern "C" fn bk_tilecollider_detach_world(
+pub unsafe extern "C" fn bk_tile_collider_detach_world(
     collider: *mut BkTileCollider,
     world: *mut BkPhysicsWorld,
 ) -> i32 {
@@ -435,7 +435,7 @@ pub unsafe extern "C" fn bk_tilecollider_detach_world(
 
 /// How many tile collider handles are live (for finding leaks).
 #[no_mangle]
-pub extern "C" fn bk_tilecollider_live_handles() -> usize {
+pub extern "C" fn bk_tile_collider_live_handles() -> usize {
     table(|t| t.len())
 }
 
@@ -443,7 +443,7 @@ pub extern "C" fn bk_tilecollider_live_handles() -> usize {
 mod tests {
     use super::*;
     use crate::ffi_collide::{bk_collide_grid_free, bk_collide_grid_len, bk_collide_grid_new};
-    use crate::ffi_tiles::{bk_tilelayer_fill_rect, bk_tilelayer_free, bk_tilelayer_new, bk_tilelayer_set};
+    use crate::ffi_tiles::{bk_tile_layer_fill_rect, bk_tile_layer_free, bk_tile_layer_new, bk_tile_layer_set};
     use crate::ffi_world::{bk_physics_world_free, bk_physics_world_len, bk_physics_world_new};
     use crate::BK_ERR_INVALID;
     use std::ptr::null_mut;
@@ -457,61 +457,61 @@ mod tests {
     fn c_round_trip() {
         unsafe {
             let mut l = null_mut();
-            assert_eq!(bk_tilelayer_new(8, 4, 8.0, 8.0, &mut l), BK_OK);
-            assert_eq!(bk_tilelayer_fill_rect(l, 0, 3, 8, 1, 3), BK_OK);
+            assert_eq!(bk_tile_layer_new(8, 4, 8.0, 8.0, &mut l), BK_OK);
+            assert_eq!(bk_tile_layer_fill_rect(l, 0, 3, 8, 1, 3), BK_OK);
             let mut c = null_mut();
-            assert_eq!(bk_tilecollider_new(l, 7, std::ptr::null(), 0, 4, &mut c), BK_ERR_INVALID);
-            assert_eq!(bk_tilecollider_new(l, BK_TILE_SOLID_FRAMES, std::ptr::null(), 1, 4, &mut c), BK_ERR_NULL);
+            assert_eq!(bk_tile_collider_new(l, 7, std::ptr::null(), 0, 4, &mut c), BK_ERR_INVALID);
+            assert_eq!(bk_tile_collider_new(l, BK_TILE_SOLID_FRAMES, std::ptr::null(), 1, 4, &mut c), BK_ERR_NULL);
             let frames = [2u32];
-            assert_eq!(bk_tilecollider_new(l, BK_TILE_SOLID_FRAMES, frames.as_ptr(), 1, 4, &mut c), BK_OK);
+            assert_eq!(bk_tile_collider_new(l, BK_TILE_SOLID_FRAMES, frames.as_ptr(), 1, 4, &mut c), BK_OK);
             let mut rects = [BkAabb::default(); 4];
             let mut n = 0;
-            assert_eq!(bk_tilecollider_rects(c, rects.as_mut_ptr(), 4, &mut n), BK_OK);
+            assert_eq!(bk_tile_collider_rects(c, rects.as_mut_ptr(), 4, &mut n), BK_OK);
             assert_eq!(n, 2);
             assert_eq!((rects[1].min.x, rects[1].max.x, rects[1].max.y), (32.0, 64.0, 32.0));
 
             let mut g = null_mut();
             assert_eq!(bk_collide_grid_new(16.0, &mut g), BK_OK);
-            assert_eq!(bk_tilecollider_sync_grid(c, l, g, std::ptr::null()), BK_OK);
+            assert_eq!(bk_tile_collider_sync_grid(c, l, g, std::ptr::null()), BK_OK);
             let mut len = 0;
             assert_eq!(bk_collide_grid_len(g, &mut len), BK_OK);
             assert_eq!(len, 2);
             let mut ids = [0u32; 4];
-            assert_eq!(bk_tilecollider_ids(c, ids.as_mut_ptr(), 4, &mut n), BK_OK);
-            assert_eq!(bk_tilecollider_owns(c, ids[0]), 1);
-            assert_eq!(bk_tilecollider_owns(c, 999), 0);
+            assert_eq!(bk_tile_collider_ids(c, ids.as_mut_ptr(), 4, &mut n), BK_OK);
+            assert_eq!(bk_tile_collider_owns(c, ids[0]), 1);
+            assert_eq!(bk_tile_collider_owns(c, 999), 0);
 
             // Another grid while this one lives: refused.
             let mut g2 = null_mut();
             assert_eq!(bk_collide_grid_new(16.0, &mut g2), BK_OK);
-            assert_eq!(bk_tilecollider_sync_grid(c, l, g2, std::ptr::null()), BK_ERR_INVALID);
+            assert_eq!(bk_tile_collider_sync_grid(c, l, g2, std::ptr::null()), BK_ERR_INVALID);
             // A world: the wrong kind, refused too.
             let mut w = null_mut();
             assert_eq!(bk_physics_world_new(16.0, &mut w), BK_OK);
-            assert_eq!(bk_tilecollider_sync_world(c, l, w, std::ptr::null()), BK_ERR_INVALID);
+            assert_eq!(bk_tile_collider_sync_world(c, l, w, std::ptr::null()), BK_ERR_INVALID);
 
             // Edit, invalidate, resync.
-            assert_eq!(bk_tilelayer_set(l, 0, 0, 3), BK_OK);
-            assert_eq!(bk_tilecollider_invalidate(c, 0, 0, 1, 1), BK_OK);
-            assert_eq!(bk_tilecollider_sync_grid(c, l, g, std::ptr::null()), BK_OK);
+            assert_eq!(bk_tile_layer_set(l, 0, 0, 3), BK_OK);
+            assert_eq!(bk_tile_collider_invalidate(c, 0, 0, 1, 1), BK_OK);
+            assert_eq!(bk_tile_collider_sync_grid(c, l, g, std::ptr::null()), BK_OK);
             assert_eq!(bk_collide_grid_len(g, &mut len), BK_OK);
             assert_eq!(len, 3);
 
             // Detach, then a world with a C predicate.
-            assert_eq!(bk_tilecollider_detach_grid(c, g2), BK_ERR_INVALID);
-            assert_eq!(bk_tilecollider_detach_grid(c, g), BK_OK);
+            assert_eq!(bk_tile_collider_detach_grid(c, g2), BK_ERR_INVALID);
+            assert_eq!(bk_tile_collider_detach_grid(c, g), BK_OK);
             assert_eq!(bk_collide_grid_len(g, &mut len), BK_OK);
             assert_eq!(len, 0);
             let mut calls = 0u32;
             let user = &mut calls as *mut u32 as *mut c_void;
-            assert_eq!(bk_tilecollider_set_solid_fn(c, None, user), BK_ERR_NULL);
-            assert_eq!(bk_tilecollider_set_solid_fn(c, Some(frame_two), user), BK_OK);
+            assert_eq!(bk_tile_collider_set_solid_fn(c, None, user), BK_ERR_NULL);
+            assert_eq!(bk_tile_collider_set_solid_fn(c, Some(frame_two), user), BK_OK);
             let mut o = BkTileBodyOptions::default();
             assert_eq!(bk_tile_body_options_default(&mut o), BK_OK);
             o.friction = -1.0;
-            assert_eq!(bk_tilecollider_sync_world(c, l, w, &o), BK_ERR_INVALID);
+            assert_eq!(bk_tile_collider_sync_world(c, l, w, &o), BK_ERR_INVALID);
             o.friction = 0.0;
-            assert_eq!(bk_tilecollider_sync_world(c, l, w, &o), BK_OK);
+            assert_eq!(bk_tile_collider_sync_world(c, l, w, &o), BK_OK);
             assert_eq!(calls, 1);
             assert_eq!(bk_physics_world_len(w, &mut len), BK_OK);
             assert_eq!(len, 3);
@@ -520,21 +520,21 @@ mod tests {
             assert_eq!(bk_physics_world_free(w), BK_OK);
             let mut w2 = null_mut();
             assert_eq!(bk_physics_world_new(16.0, &mut w2), BK_OK);
-            assert_eq!(bk_tilecollider_sync_world(c, l, w2, &o), BK_OK);
+            assert_eq!(bk_tile_collider_sync_world(c, l, w2, &o), BK_OK);
             assert_eq!(bk_physics_world_len(w2, &mut len), BK_OK);
             assert_eq!(len, 3);
 
             let mut chunk = 0;
-            assert_eq!(bk_tilecollider_chunk(c, &mut chunk), BK_OK);
+            assert_eq!(bk_tile_collider_chunk(c, &mut chunk), BK_OK);
             assert_eq!(chunk, 4);
             let mut changed = 9;
-            assert_eq!(bk_tilecollider_invalidate_all(c), BK_OK);
-            assert_eq!(bk_tilecollider_rebuild(c, l, &mut changed), BK_OK);
+            assert_eq!(bk_tile_collider_invalidate_all(c), BK_OK);
+            assert_eq!(bk_tile_collider_rebuild(c, l, &mut changed), BK_OK);
             assert_eq!(changed, 0);
-            assert_eq!(bk_tilecollider_free(c), BK_OK);
-            assert_eq!(bk_tilecollider_free(c), BK_ERR_HANDLE);
+            assert_eq!(bk_tile_collider_free(c), BK_OK);
+            assert_eq!(bk_tile_collider_free(c), BK_ERR_HANDLE);
             for r in
-                [bk_physics_world_free(w2), bk_collide_grid_free(g), bk_collide_grid_free(g2), bk_tilelayer_free(l)]
+                [bk_physics_world_free(w2), bk_collide_grid_free(g), bk_collide_grid_free(g2), bk_tile_layer_free(l)]
             {
                 assert_eq!(r, BK_OK);
             }

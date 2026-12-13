@@ -1,5 +1,5 @@
 """Sound: buffers, decoding, streaming, WAV writing, synthesis, a mixer with buses, a limiter and effects, a soundboard,
-and output to the sound card. A thin layer over the C audio API (``bk_audio_*``, ``bk_mixer_*``, ``bk_soundboard_*``).
+and output to the sound card. A thin layer over the C audio API (``bk_audio_*``, ``bk_mixer_*``, ``bk_sound_board_*``).
 
     from brightkiln import audio
 
@@ -30,6 +30,7 @@ from ctypes import POINTER, Structure, c_char, c_char_p, c_double, c_float, c_in
 from ctypes import c_uint8, c_uint16, c_uint32, c_uint64, c_void_p
 
 from . import BrightkilnError, _L
+from ._paths import fsopt as _fsopt, fspath as _fspath
 
 if not hasattr(_L, "bk_mixer_new"):  # pragma: no cover - only for a library built without the "audio" feature
     raise ImportError("this libbrightkiln was built without audio support (cargo feature \"audio\")")
@@ -180,28 +181,28 @@ _sig = {
     "bk_mixer_effect_bypassed": [_P, c_uint64, POINTER(c_int32)],
     "bk_mixer_remove_effect": [_P, c_uint64],
     "bk_mixer_effects": [_P, c_int32, c_uint64, POINTER(c_uint64), c_size_t, POINTER(c_size_t)],
-    "bk_soundboard_new": [_P, c_char_p, c_size_t, _B],
-    "bk_soundboard_load": [_P, c_char_p, c_size_t, c_int32, _B],
-    "bk_soundboard_from_json": [_P, c_char_p, c_size_t, c_char_p, c_size_t, c_int32, _B],
-    "bk_soundboard_free": [_P],
-    "bk_soundboard_problems": [_P, c_void_p, c_size_t, POINTER(c_size_t)],
-    "bk_soundboard_to_json": [_P, POINTER(_U8P), POINTER(c_size_t)],
-    "bk_soundboard_save": [_P, c_char_p, c_size_t],
-    "bk_soundboard_pad_count": [_P, POINTER(c_size_t)],
+    "bk_sound_board_new": [_P, c_char_p, c_size_t, _B],
+    "bk_sound_board_load": [_P, c_char_p, c_size_t, c_int32, _B],
+    "bk_sound_board_from_json": [_P, c_char_p, c_size_t, c_char_p, c_size_t, c_int32, _B],
+    "bk_sound_board_free": [_P],
+    "bk_sound_board_problems": [_P, c_void_p, c_size_t, POINTER(c_size_t)],
+    "bk_sound_board_to_json": [_P, POINTER(_U8P), POINTER(c_size_t)],
+    "bk_sound_board_save": [_P, c_char_p, c_size_t],
+    "bk_sound_board_pad_count": [_P, POINTER(c_size_t)],
     "bk_pad_default": [c_char_p, c_size_t, POINTER(_CPad)],
-    "bk_soundboard_add_pad": [_P, POINTER(_CPad), _P, POINTER(c_size_t)],
-    "bk_soundboard_get_pad": [_P, c_size_t, POINTER(_CPad)],
-    "bk_soundboard_set_pad": [_P, c_size_t, POINTER(_CPad)],
-    "bk_soundboard_set_pad_sound": [_P, c_size_t, _P],
-    "bk_soundboard_has_sound": [_P, c_size_t],
-    "bk_soundboard_remove_pad": [_P, c_size_t],
-    "bk_soundboard_press": [_P, c_size_t, POINTER(c_uint64)],
-    "bk_soundboard_release": [_P, c_size_t],
-    "bk_soundboard_press_key": [_P, c_uint32, POINTER(c_size_t), c_size_t, POINTER(c_size_t)],
-    "bk_soundboard_release_key": [_P, c_uint32],
-    "bk_soundboard_stop_pad": [_P, c_size_t],
-    "bk_soundboard_stop_all": [_P],
-    "bk_soundboard_is_active": [_P, c_size_t],
+    "bk_sound_board_add_pad": [_P, POINTER(_CPad), _P, POINTER(c_size_t)],
+    "bk_sound_board_get_pad": [_P, c_size_t, POINTER(_CPad)],
+    "bk_sound_board_set_pad": [_P, c_size_t, POINTER(_CPad)],
+    "bk_sound_board_set_pad_sound": [_P, c_size_t, _P],
+    "bk_sound_board_has_sound": [_P, c_size_t],
+    "bk_sound_board_remove_pad": [_P, c_size_t],
+    "bk_sound_board_press": [_P, c_size_t, POINTER(c_uint64)],
+    "bk_sound_board_release": [_P, c_size_t],
+    "bk_sound_board_press_key": [_P, c_uint32, POINTER(c_size_t), c_size_t, POINTER(c_size_t)],
+    "bk_sound_board_release_key": [_P, c_uint32],
+    "bk_sound_board_stop_pad": [_P, c_size_t],
+    "bk_sound_board_stop_all": [_P],
+    "bk_sound_board_is_active": [_P, c_size_t],
     "bk_audio_output_start_default": [_B],
     "bk_audio_output_start_silent": [c_uint32, c_uint16, _B],
     "bk_audio_output_free": [_P],
@@ -526,7 +527,7 @@ class AudioBuffer(_Handle):
 
     def save_wav(self, path, format="pcm16"):
         """Write the buffer to a WAV file (``"pcm16"``, ``"pcm24"`` or ``"float32"``)."""
-        p = _text(path, "path")
+        p = _fspath(path)
         _check(_L.bk_audio_save_wav(self._handle, p, len(p), _choice(WAV_FORMATS, format, "format")))
 
 
@@ -538,7 +539,7 @@ def _buf(b):
 
 def load(path):
     """Read an audio file: WAV, AIFF, CAF, FLAC, Ogg Vorbis or MP3."""
-    p = _text(path, "path")
+    p = _fspath(path)
     return AudioBuffer._adopt(_new(_L.bk_audio_decode_file, p, len(p)))
 
 
@@ -1075,7 +1076,7 @@ class Pad:
 class Soundboard(_Handle):
     """Pads over a mixer: press, release, keys, choke groups, layouts that can be saved and loaded."""
 
-    _free = _L.bk_soundboard_free
+    _free = _L.bk_sound_board_free
     _what = "soundboard"
 
     def __init__(self, mixer, name="soundboard", *, _handle=None):
@@ -1083,7 +1084,7 @@ class Soundboard(_Handle):
             raise TypeError("a Soundboard needs a Mixer")
         if _handle is None:
             b = _text(name, "name")
-            _handle = _new(_L.bk_soundboard_new, mixer._handle, b, len(b))
+            _handle = _new(_L.bk_sound_board_new, mixer._handle, b, len(b))
         super().__init__(_handle)
         self.mixer = mixer
 
@@ -1091,38 +1092,38 @@ class Soundboard(_Handle):
     def load(cls, mixer, path, trusted=False):
         """Build a soundboard from a layout file (its buses are added to `mixer`; sounds are read from next to it).
         Pads whose files could not be read are kept without a sound; see `problems`."""
-        p = _text(path, "path")
-        return cls(mixer, _handle=_new(_L.bk_soundboard_load, mixer._handle, p, len(p), int(bool(trusted))))
+        p = _fspath(path)
+        return cls(mixer, _handle=_new(_L.bk_sound_board_load, mixer._handle, p, len(p), int(bool(trusted))))
 
     @classmethod
     def from_json(cls, mixer, text, base_dir=".", trusted=False):
         """Build a soundboard from layout JSON; sound files are found relative to `base_dir`."""
-        t, d = _text(text, "text"), _text(base_dir, "base_dir")
-        return cls(mixer, _handle=_new(_L.bk_soundboard_from_json, mixer._handle, t, len(t), d, len(d),
+        t, d = _text(text, "text"), _fsopt(base_dir)
+        return cls(mixer, _handle=_new(_L.bk_sound_board_from_json, mixer._handle, t, len(t), d, len(d),
                                        int(bool(trusted))))
 
     @property
     def problems(self):
         """The problems met while loading, one string each."""
         n = c_size_t()
-        _check(_L.bk_soundboard_problems(self._handle, None, 0, ctypes.byref(n)))
+        _check(_L.bk_sound_board_problems(self._handle, None, 0, ctypes.byref(n)))
         buf = ctypes.create_string_buffer(max(n.value, 1))
-        _check(_L.bk_soundboard_problems(self._handle, buf, n.value, ctypes.byref(n)))
+        _check(_L.bk_sound_board_problems(self._handle, buf, n.value, ctypes.byref(n)))
         text = buf.raw[: n.value].decode()
         return text.split("\n") if text else []
 
     def to_json(self):
         """The setup as layout JSON text."""
-        return _take_bytes(_L.bk_soundboard_to_json, self._handle).decode()
+        return _take_bytes(_L.bk_sound_board_to_json, self._handle).decode()
 
     def save(self, path):
         """Save the setup as a layout file."""
-        p = _text(path, "path")
-        _check(_L.bk_soundboard_save(self._handle, p, len(p)))
+        p = _fspath(path)
+        _check(_L.bk_sound_board_save(self._handle, p, len(p)))
 
     def __len__(self):
         n = c_size_t()
-        _check(_L.bk_soundboard_pad_count(self._handle, ctypes.byref(n)))
+        _check(_L.bk_sound_board_pad_count(self._handle, ctypes.byref(n)))
         return n.value
 
     def add_pad(self, pad, sound=None):
@@ -1131,14 +1132,14 @@ class Soundboard(_Handle):
             pad = Pad(pad)
         c = pad._to_c()
         i = c_size_t()
-        _check(_L.bk_soundboard_add_pad(self._handle, ctypes.byref(c), None if sound is None else _buf(sound)._handle,
+        _check(_L.bk_sound_board_add_pad(self._handle, ctypes.byref(c), None if sound is None else _buf(sound)._handle,
                                         ctypes.byref(i)))
         return i.value
 
     def pad(self, index):
         """A pad's settings, as a `Pad`."""
         c = _CPad()
-        _check(_L.bk_soundboard_get_pad(self._handle, _usize(index, "index"), ctypes.byref(c)))
+        _check(_L.bk_sound_board_get_pad(self._handle, _usize(index, "index"), ctypes.byref(c)))
         p = Pad.__new__(Pad)
         p._from_c(c)
         return p
@@ -1151,50 +1152,50 @@ class Soundboard(_Handle):
                 raise TypeError(f"a pad has no setting {k!r}")
             setattr(pad, k, v)
         c = pad._to_c()
-        _check(_L.bk_soundboard_set_pad(self._handle, _usize(index, "index"), ctypes.byref(c)))
+        _check(_L.bk_sound_board_set_pad(self._handle, _usize(index, "index"), ctypes.byref(c)))
 
     def set_pad_sound(self, index, sound):
         """Give a pad a (new) sound."""
-        _check(_L.bk_soundboard_set_pad_sound(self._handle, _usize(index, "index"), _buf(sound)._handle))
+        _check(_L.bk_sound_board_set_pad_sound(self._handle, _usize(index, "index"), _buf(sound)._handle))
 
     def has_sound(self, index):
         """Whether a pad has a sound."""
-        return bool(_check(_L.bk_soundboard_has_sound(self._handle, _usize(index, "index"))))
+        return bool(_check(_L.bk_sound_board_has_sound(self._handle, _usize(index, "index"))))
 
     def remove_pad(self, index):
         """Remove a pad (its voices stop; later pads move up by one)."""
-        _check(_L.bk_soundboard_remove_pad(self._handle, _usize(index, "index")))
+        _check(_L.bk_sound_board_remove_pad(self._handle, _usize(index, "index")))
 
     def press(self, index):
         """Press a pad: the voice it started, or None."""
         v = c_uint64()
-        return v.value if _check(_L.bk_soundboard_press(self._handle, _usize(index, "index"), ctypes.byref(v))) else None
+        return v.value if _check(_L.bk_sound_board_press(self._handle, _usize(index, "index"), ctypes.byref(v))) else None
 
     def release(self, index):
         """Release a pad (a hold pad stops)."""
-        _check(_L.bk_soundboard_release(self._handle, _usize(index, "index")))
+        _check(_L.bk_sound_board_release(self._handle, _usize(index, "index")))
 
     def press_key(self, key):
         """Press every pad bound to `key`; returns their numbers."""
         pads, n = (c_size_t * 256)(), c_size_t()
-        _check(_L.bk_soundboard_press_key(self._handle, _u32(key, "key"), pads, 256, ctypes.byref(n)))
+        _check(_L.bk_sound_board_press_key(self._handle, _u32(key, "key"), pads, 256, ctypes.byref(n)))
         return list(pads[: n.value])
 
     def release_key(self, key):
         """Release every pad bound to `key`."""
-        _check(_L.bk_soundboard_release_key(self._handle, _u32(key, "key")))
+        _check(_L.bk_sound_board_release_key(self._handle, _u32(key, "key")))
 
     def stop_pad(self, index):
         """Stop a pad (with its fade-out)."""
-        _check(_L.bk_soundboard_stop_pad(self._handle, _usize(index, "index")))
+        _check(_L.bk_sound_board_stop_pad(self._handle, _usize(index, "index")))
 
     def stop_all(self):
         """Stop every pad."""
-        _check(_L.bk_soundboard_stop_all(self._handle))
+        _check(_L.bk_sound_board_stop_all(self._handle))
 
     def is_active(self, index):
         """Whether a pad is sounding."""
-        return bool(_check(_L.bk_soundboard_is_active(self._handle, _usize(index, "index"))))
+        return bool(_check(_L.bk_sound_board_is_active(self._handle, _usize(index, "index"))))
 
 
 # ----------------------------------------------------------------------------- streams
@@ -1214,7 +1215,7 @@ class AudioStream(_Handle):
         if _handle is None:
             if path is None:
                 raise TypeError("AudioStream needs a path (or use AudioStream.from_bytes)")
-            p = _text(path, "path")
+            p = _fspath(path)
             _handle = _new(_L.bk_audio_stream_open, p, len(p))
         super().__init__(_handle)
 

@@ -17,6 +17,15 @@ use proptest::prelude::*;
 use std::os::raw::c_char;
 use std::os::raw::c_void;
 use std::ptr::{null, null_mut};
+#[path = "support/old_api.rs"]
+mod old_api;
+#[allow(unused_imports)]
+use old_api::{bk_font_builtin, bk_surface_from_rgba, bk_surface_new, via_handle};
+#[cfg(feature = "gpu")]
+use old_api::{canvas_copy, canvas_handle, context_handle, gpu_image_handle};
+
+/// A handle number no object has (far past any the tests make).
+const DEAD_HANDLE: usize = 1 << 40;
 
 fn s(t: &str) -> (*const c_char, usize) {
     (t.as_ptr() as *const c_char, t.len())
@@ -660,7 +669,7 @@ fn the_golden_scene_through_c_draws_the_same_pixels_and_list() {
     a.fill(Color::new(40, 70, 60, 255));
     let mut b = a.clone();
     rust.draw(&mut a);
-    assert_eq!(unsafe { bk_ui_draw(c, &mut b) }, BK_OK);
+    assert_eq!(unsafe { via_handle(&mut b, |h__| bk_ui_draw(c, h__)) }, BK_OK);
     assert_eq!(a.as_bytes(), b.as_bytes());
     let want: Vec<(BkUiDrawCmd, String)> = rust.draw_list().iter().flat_map(ccmd).collect();
     assert_eq!(c_draw_list(c), want);
@@ -682,7 +691,7 @@ fn handles_are_checked() {
     unsafe {
         assert_eq!(bk_ui_new(1, 1, null_mut()), BK_ERR_NULL);
         assert_eq!(bk_ui_layout(null_mut()), BK_ERR_NULL);
-        assert_eq!(bk_ui_layout(12345usize as *mut BkUi), BK_ERR_HANDLE);
+        assert_eq!(bk_ui_layout(DEAD_HANDLE as *mut BkUi), BK_ERR_HANDLE);
         assert_eq!(bk_ui_free(null_mut()), BK_OK);
         assert_eq!(bk_ui_free(ui), BK_OK);
         assert_eq!(bk_ui_free(ui), BK_ERR_HANDLE);
@@ -1222,7 +1231,7 @@ fn actions_navigate() {
         assert_eq!(bk_ui_clicked(ui, a), 1);
         assert_eq!(bk_ui_handle_actions(ui, acts, null()), BK_ERR_NULL);
         assert_eq!(bk_ui_handle_actions(ui, null(), &nav), BK_ERR_NULL);
-        assert_eq!(bk_ui_handle_actions(ui, 4242usize as *const BkActions, &nav), BK_ERR_HANDLE);
+        assert_eq!(bk_ui_handle_actions(ui, DEAD_HANDLE as *const BkActions, &nav), BK_ERR_HANDLE);
         assert_eq!(bk_ui_handle_actions(ui, acts, &BkUiNav { back: 6, ..nav }), BK_ERR_INVALID);
         bk_actions_free(acts);
         bk_ui_free(ui);
@@ -1326,36 +1335,40 @@ fn window_events() {
 #[cfg(feature = "gpu")]
 #[test]
 fn gpu_drawing_matches_software() {
-    use brightkiln::gpu::{Canvas, GpuContext, GpuImage};
-    let Ok(ctx) = GpuContext::new_headless() else { return };
+    let Some(ctx) = (unsafe { context_handle() }) else { return };
     let c = c_scene();
     let mut soft = Surface::new(ui_scene::W, ui_scene::H);
     soft.fill(Color::new(40, 70, 60, 255));
-    let mut canvas = Canvas::new(&ctx, ui_scene::W, ui_scene::H).unwrap();
-    canvas.clear(Color::new(40, 70, 60, 255));
+    let canvas = unsafe { canvas_handle(ctx, ui_scene::W, ui_scene::H) };
     unsafe {
-        assert_eq!(bk_ui_draw(c, &mut soft), BK_OK);
-        assert_eq!(bk_ui_draw_canvas(c, &mut canvas), BK_OK);
+        assert_eq!(bk_gpu_canvas_clear(canvas, Color::new(40, 70, 60, 255).to_u32()), BK_OK);
+        assert_eq!(via_handle(&mut soft, |h__| bk_ui_draw(c, h__)), BK_OK);
+        assert_eq!(bk_ui_draw_canvas(c, canvas), BK_OK);
         assert_eq!(bk_ui_draw_canvas(c, null_mut()), BK_ERR_NULL);
     }
-    let got = canvas.read_pixels().unwrap();
+    let got = unsafe { canvas_copy(canvas) };
     assert!(soft.diff(&got).is_some_and(|(max, _)| max <= 2));
     // A pinned GPU image: the C handle stays the caller's.
     let red = Surface::from_rgba(16, 12, [255, 0, 0, 255].repeat(16 * 12)).unwrap();
-    let gimg = GpuImage::from_surface(&ctx, &red).unwrap();
+    let gimg = unsafe { gpu_image_handle(ctx, &red) };
     unsafe {
         // The viewport shows image 2 (16 x 12).
-        assert_eq!(bk_ui_set_gpu_image(c, 2, &gimg), BK_OK);
-        assert_eq!(bk_ui_set_gpu_image(c, 9, &gimg), BK_ERR_INVALID);
+        assert_eq!(bk_ui_set_gpu_image(c, 2, gimg), BK_OK);
+        assert_eq!(bk_ui_set_gpu_image(c, 9, gimg), BK_ERR_INVALID);
         assert_eq!(bk_ui_set_gpu_image(c, 2, null()), BK_ERR_NULL);
-        let wrong = GpuImage::from_surface(&ctx, &Surface::new(3, 3)).unwrap();
-        assert_eq!(bk_ui_set_gpu_image(c, 2, &wrong), BK_ERR_INVALID);
-        canvas.clear(Color::new(0, 0, 0, 255));
-        assert_eq!(bk_ui_draw_canvas(c, &mut canvas), BK_OK);
+        let wrong = gpu_image_handle(ctx, &Surface::new(3, 3));
+        assert_eq!(bk_ui_set_gpu_image(c, 2, wrong), BK_ERR_INVALID);
+        assert_eq!(bk_gpu_image_free(wrong), BK_OK);
+        assert_eq!(bk_gpu_canvas_clear(canvas, Color::new(0, 0, 0, 255).to_u32()), BK_OK);
+        assert_eq!(bk_ui_draw_canvas(c, canvas), BK_OK);
         bk_ui_free(c);
+        assert_eq!(bk_gpu_image_free(gimg), BK_OK);
     }
-    drop(gimg);
-    let px = canvas.read_pixels().unwrap();
+    let px = unsafe { canvas_copy(canvas) };
+    unsafe {
+        assert_eq!(bk_gpu_canvas_free(canvas), BK_OK);
+        assert_eq!(bk_gpu_context_free(ctx), BK_OK);
+    }
     // The viewport (bottom right, 64 x 48 logical at scale 1.5) now shows red on the GPU.
     let (x, y) = (ui_scene::W as i32 - 6 - 48, ui_scene::H as i32 - 6 - 36);
     assert_eq!(px.get(x, y), Some(Color::new(255, 0, 0, 255)));
@@ -2511,7 +2524,7 @@ fn text_area_calls() {
         let (q, ql) = s("かな");
         assert_eq!(bk_ui_ime_preedit(c, q, ql, null()), 1);
         let mut dst = Surface::new(300, 200);
-        assert_eq!(bk_ui_draw(c, &mut dst), BK_OK);
+        assert_eq!(via_handle(&mut dst, |h__| bk_ui_draw(c, h__)), BK_OK);
         let mut r = BkUiRect::default();
         assert_eq!(bk_ui_ime_rect(c, &mut r), 1);
         assert!(r.h > 0);

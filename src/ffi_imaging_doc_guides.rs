@@ -62,9 +62,7 @@ pub unsafe extern "C" fn bk_img_doc_guides(doc: *const BkImgDoc, data: *mut *mut
         let s = guides_to_text(d.guides()).map_err(terr)?;
         let od = out(data, "the data")?;
         let ol = out(len, "the length")?;
-        let b = s.into_bytes().into_boxed_slice();
-        *ol = b.len();
-        *od = Box::into_raw(b) as *mut u8;
+        crate::ffi_handle::give_bytes(s.into_bytes(), od, ol);
         Ok(BK_OK)
     })
 }

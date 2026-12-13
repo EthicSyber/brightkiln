@@ -10,6 +10,9 @@ use std::os::raw::{c_char, c_void};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+/// A handle number no object has (far past any the tests make).
+const DEAD_HANDLE: usize = 1 << 40;
+
 fn s(t: &str) -> (*const c_char, usize) {
     (t.as_ptr() as *const c_char, t.len())
 }
@@ -179,7 +182,7 @@ fn handles_entities_and_ids_are_checked() {
     unsafe {
         let mut e = 0;
         assert_eq!(bk_ecs_spawn(null_mut(), &mut e), BK_ERR_NULL);
-        assert_eq!(bk_ecs_spawn(12345usize as *mut BkEcsWorld, &mut e), BK_ERR_HANDLE);
+        assert_eq!(bk_ecs_spawn(DEAD_HANDLE as *mut BkEcsWorld, &mut e), BK_ERR_HANDLE);
         assert_eq!(bk_ecs_world_free(null_mut()), BK_OK);
         let w = world();
         assert_eq!(bk_ecs_spawn(w, null_mut()), BK_ERR_NULL);

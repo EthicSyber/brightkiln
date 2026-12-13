@@ -1339,9 +1339,7 @@ pub unsafe extern "C" fn bk_img_raster_equal(a: *const BkImgRaster, b: *const Bk
 pub unsafe extern "C" fn bk_img_raster_from_surface(surface: *const Surface, out_raster: *mut *mut BkImgRaster) -> i32 {
     irun(|| {
         let o = out(out_raster, "the new raster")?;
-        // SAFETY: the caller promises a non-null pointer is a live surface.
-        let s = unsafe { surface.as_ref() }.ok_or_else(|| fail(BK_ERR_NULL, "the surface is null"))?;
-        *o = new_raster(Raster::from_surface(s).map_err(ierr)?);
+        *o = new_raster(crate::with_surface(surface, |s| Raster::from_surface(s))?.map_err(ierr)?);
         Ok(BK_OK)
     })
 }
@@ -1359,7 +1357,7 @@ pub unsafe extern "C" fn bk_img_raster_to_surface(
         let o = out(out_surface, "the new surface")?;
         let r = self::raster(raster)?;
         let opts = convert_text(options, options_len)?;
-        *o = Box::into_raw(Box::new(r.to_surface(&opts).map_err(ierr)?));
+        *o = crate::ffi_handle::as_ptr(crate::SURFACES.insert(r.to_surface(&opts).map_err(ierr)?));
         Ok(BK_OK)
     })
 }
@@ -1583,9 +1581,7 @@ pub unsafe extern "C" fn bk_img_encode(
             .ok_or_else(|| bad("encoding options are needed: they name the format"))?;
         let threads = ctl(control)?.0;
         let bytes = imaging::encode(&r, &m, &opts.with_threads(threads)).map_err(ierr)?;
-        let b = bytes.into_boxed_slice();
-        *ol = b.len();
-        *od = Box::into_raw(b) as *mut u8;
+        crate::ffi_handle::give_bytes(bytes, od, ol);
         Ok(BK_OK)
     })
 }

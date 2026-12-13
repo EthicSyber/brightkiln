@@ -44,15 +44,22 @@ typedef struct {
 
 static void many_release(void *user) { ((Many *)user)->released++; }
 
+/* A window's surface (0.36: given through an out pointer; the same handle every time). */
+static BkSurface *surface_of(BkDisplay *d) {
+  BkSurface *s = NULL;
+  bk_display_surface(d, &s);
+  return s;
+}
+
 static int32_t extra_frame(void *user, BkDisplay *d) {
   ((Many *)user)->extra_frames++;
-  bk_surface_fill(bk_display_surface(d), 0x005a00ffu);
+  bk_surface_fill(surface_of(d), 0x005a00ffu);
   return 1;
 }
 
 static int32_t second_frame(void *user, BkDisplay *d) {
   ((Many *)user)->second_frames++;
-  bk_surface_fill(bk_display_surface(d), 0x00005affu);
+  bk_surface_fill(surface_of(d), 0x00005affu);
   return 1;
 }
 
@@ -72,9 +79,10 @@ static int32_t many_event(void *user, const BkInputEvent *e) {
 static int32_t many_frame(void *user, BkDisplay *d) {
   Many *m = user;
   m->frames++;
-  bk_surface_fill(bk_display_surface(d), 0x5a0000ffu);
+  bk_surface_fill(surface_of(d), 0x5a0000ffu);
   if (m->frames == 2) {                                                /* opened inside the loop */
-    m->third = bk_display_open(60, 40, "display smoke opened in the loop");
+    m->third = NULL;
+    bk_display_open(60, 40, "display smoke opened in the loop", &m->third);
     if (!m->third) return 0;
     BkDisplayFrameFn f = {m, third_frame, many_release};
     bk_display_set_on_frame(m->third, &f);
@@ -90,8 +98,10 @@ static int32_t many_frame(void *user, BkDisplay *d) {
 static int run_many(void) {
   Many m;
   memset(&m, 0, sizeof m);
-  m.main = bk_display_open(120, 90, "display smoke run main");
-  m.extra = bk_display_open(80, 60, "display smoke run extra");
+  m.main = NULL;
+  bk_display_open(120, 90, "display smoke run main", &m.main);
+  m.extra = NULL;
+  bk_display_open(80, 60, "display smoke run extra", &m.extra);
   CHECK(m.main != NULL && m.extra != NULL, 101);
   BkDisplayFrameFn bad = {&m, NULL, many_release};
   CHECK(bk_display_set_on_frame(m.extra, &bad) == BK_ERR_INVALID && m.released == 0, 102); /* not taken */
@@ -118,17 +128,21 @@ int main(void) {
   BkWindowOptions o = bk_window_options(200, 100);
   CHECK(o.surface == BK_SURFACE_FIXED && o.high_dpi == 1 && o.resizable == 1 && o.max_width == 0, 1);
   o.surface = 9;
-  CHECK(bk_display_open_ex(&o, "x", 1) == NULL, 2);                  /* refused before any window is made */
+  BkDisplay *none = NULL;
+  CHECK(bk_display_open_ex(&o, "x", 1, &none) == BK_ERR_INVALID && none == NULL, 2); /* refused before any window */
   CHECK(strstr(last_error(), "BK_SURFACE_FOLLOW") != NULL, 3);
-  CHECK(bk_display_open_ex(NULL, "x", 1) == NULL, 4);
+  CHECK(bk_display_open_ex(NULL, "x", 1, &none) == BK_ERR_NULL, 4);
+  CHECK(bk_display_open_ex(&o, "x", 1, NULL) == BK_ERR_NULL, 157);
 
   o.surface = BK_SURFACE_FOLLOW;
   o.min_width = 50;
   o.min_height = 40;
   const char *title = "display smoke";
-  BkDisplay *d = bk_display_open_ex(&o, title, strlen(title));
+  BkDisplay *d = NULL;
+  bk_display_open_ex(&o, title, strlen(title), &d);
   if (!d) { printf("no window: %s\n", last_error()); return 5; }
-  BkSurface *s = bk_display_surface(d);
+  BkSurface *s = NULL;
+  bk_display_surface(d, &s);
   double scale = 0;
   uint32_t w = 0, h = 0;
   CHECK(bk_display_scale_factor(d, &scale) == BK_OK && scale > 0, 6);
@@ -170,7 +184,8 @@ int main(void) {
   CHECK(strstr(last_error(), "needs a video mode") != NULL, 35);
   CHECK(bk_display_set_window_mode(d, BK_WINDOW_BORDERLESS, monitors, NULL) == BK_ERR_INVALID, 36);
   CHECK(bk_display_set_window_mode(d, BK_WINDOW_BORDERLESS, -2, NULL) == BK_ERR_INVALID, 37);
-  CHECK(bk_display_video_modes(d, (uint32_t)monitors, NULL, 0) == 0, 38);  /* no such monitor */
+  size_t count = 0;
+  CHECK(bk_display_video_modes(d, (uint32_t)monitors, NULL, 0, &count) == BK_ERR_INVALID, 38); /* no such monitor */
   BkMonitorInfo info;
   CHECK(bk_display_monitor_info(d, (uint32_t)monitors, &info) == BK_ERR_INVALID, 39);
   if (monitors > 0) {
@@ -178,10 +193,11 @@ int main(void) {
     if (bk_display_current_monitor(d, &cur) == BK_OK) CHECK(cur < (uint32_t)monitors, 40);
     CHECK(bk_display_monitor_info(d, 0, &info) == BK_OK && info.width > 0 && info.scale > 0, 41);
     uint8_t name[64];
-    size_t name_len = bk_display_monitor_name(d, 0, name, sizeof name);
-    CHECK(name_len < 4096, 42);
+    size_t name_len = 0;
+    CHECK(bk_display_monitor_name(d, 0, name, sizeof name, &name_len) == BK_OK && name_len < 4096, 42);
     BkVideoMode modes[64];
-    size_t n = bk_display_video_modes(d, 0, modes, 64);
+    size_t n = 0;
+    CHECK(bk_display_video_modes(d, 0, modes, 64, &n) == BK_OK, 155);
     for (size_t i = 1; i < n && i < 64; i++)                          /* largest first */
       CHECK((uint64_t)modes[i - 1].width * modes[i - 1].height >= (uint64_t)modes[i].width * modes[i].height, 43);
     BkVideoMode bogus = {12345, 3, 32, 1000};
@@ -209,7 +225,8 @@ int main(void) {
   BkWindowOptions o2 = bk_window_options(120, 80);
   o2.surface = BK_SURFACE_FOLLOW;
   const char *title2 = "display smoke two";
-  BkDisplay *d2 = bk_display_open_ex(&o2, title2, strlen(title2));
+  BkDisplay *d2 = NULL;
+  bk_display_open_ex(&o2, title2, strlen(title2), &d2);
   if (!d2) { printf("no second window: %s\n", last_error()); return 60; }
   uint32_t id2 = bk_display_window_id(d2);
   CHECK(id1 >= 1 && id2 > id1 && bk_display_window_id(NULL) == 0, 61);
@@ -234,12 +251,14 @@ int main(void) {
   }
   CHECK(seen >= 1, 67);
   if (!sized) printf("note: the window system kept the second window's size\n");
-  BkSurface *s2 = bk_display_surface(d2);
+  BkSurface *s2 = NULL;
+  bk_display_surface(d2, &s2);
   CHECK(s2 != s && bk_surface_width(s2) >= 1, 68);
   bk_display_close(d2);
   BkInputEvent x3;
   for (int i = 0; i < 5; i++) while (bk_display_poll(d, &x3) == 1) CHECK(x3.window == id1, 69);
-  BkDisplay *d3 = bk_display_open(40, 30, "display smoke three");
+  BkDisplay *d3 = NULL;
+  bk_display_open(40, 30, "display smoke three", &d3);
   CHECK(d3 != NULL && bk_display_window_id(d3) > id2, 70);            /* ids are never reused */
   bk_display_close(d3);
 
@@ -254,21 +273,28 @@ int main(void) {
     CHECK(bk_display_set_cursor(d, c) == BK_OK && bk_display_cursor(d) == c, 123);
   }
   uint8_t pb[8];
-  CHECK(bk_display_drop_path(d, 1, pb, sizeof pb) == 0 && bk_display_drop_path(d, 0, NULL, 0) == 0, 124);
+  size_t pl = 0;
+  CHECK(bk_display_drop_path(d, 1, pb, sizeof pb, &pl) == BK_ERR_INVALID, 124); /* no drop kept */
+  CHECK(bk_display_drop_path(d, 0, NULL, 0, &pl) == BK_ERR_INVALID && bk_display_drop_path(d, 0, NULL, 0, NULL) == BK_ERR_NULL, 150);
   CHECK(BK_EV_DROPFILE == 14 && BK_EV_DROPHOVER == 16 && BK_EV_DROPCANCEL == 17, 125);
 
-  bk_display_close(d);
+  BkSurface *ds = surface_of(d);
+  CHECK(bk_surface_free(ds) == BK_ERR_INVALID, 151); /* the window's: it frees it */
+  CHECK(bk_display_close(d) == BK_OK, 152);
+  CHECK(bk_display_close(d) == BK_ERR_HANDLE && bk_display_set_title(d, "x") == BK_ERR_HANDLE, 153);
+  CHECK(bk_surface_fill(ds, 0) == BK_ERR_HANDLE, 154); /* the surface went with its window */
   CHECK(bk_display_set_cursor(NULL, 0) == BK_ERR_NULL && bk_display_cursor(NULL) == 0, 126);
-  CHECK(bk_display_drop_path(NULL, 1, NULL, 0) == 0, 127);
+  CHECK(bk_display_drop_path(NULL, 1, NULL, 0, &pl) == BK_ERR_NULL, 127);
   CHECK(bk_display_window_mode(NULL) == BK_ERR_NULL && bk_display_monitor_count(NULL) == BK_ERR_NULL, 49);
-  CHECK(bk_display_video_modes(NULL, 0, NULL, 0) == 0 && bk_display_monitor_name(NULL, 0, NULL, 0) == 0, 50);
+  CHECK(bk_display_video_modes(NULL, 0, NULL, 0, &count) == BK_ERR_NULL, 50);
+  CHECK(bk_display_monitor_name(NULL, 0, NULL, 0, &pl) == BK_ERR_NULL, 156);
   CHECK(bk_display_set_window_mode(NULL, 0, -1, NULL) == BK_ERR_NULL, 51);
   CHECK(bk_display_surface_mode(NULL) == BK_ERR_NULL && bk_display_scale_factor(NULL, &scale) == BK_ERR_NULL, 25);
   CHECK(bk_display_high_dpi(NULL) == BK_ERR_NULL && bk_display_window_size(NULL, &w, &h) == BK_ERR_NULL, 26);
   CHECK(bk_display_set_surface_mode(NULL, 0, 1) == BK_ERR_NULL && bk_display_set_resizable(NULL, 1) == BK_ERR_NULL, 27);
   CHECK(bk_display_set_min_size(NULL, 1, 1) == BK_ERR_NULL && bk_display_set_max_size(NULL, 1, 1) == BK_ERR_NULL, 28);
   BkWindowOptions ok = bk_window_options(1, 1);
-  CHECK(bk_display_open_ex(&ok, NULL, 5) == NULL, 29);                 /* a null title with a length */
+  CHECK(bk_display_open_ex(&ok, NULL, 5, &none) == BK_ERR_NULL, 29);   /* a null title with a length */
   int many = run_many();
   if (many) return many;
   printf("display smoke ok\n");

@@ -115,12 +115,12 @@ fn main() {
 
     // streaming: a whole MP3 read in pieces, then an Ogg Vorbis stream voice looped twice, pumped by hand, with a seek
     let asset = |n: &str| concat!(env!("CARGO_MANIFEST_DIR"), "/tests/assets/audio/").to_string() + n;
-    let mut d = StreamDecoder::open(&asset("stereo_44k.mp3")).unwrap();
+    let mut d = StreamDecoder::open(asset("stereo_44k.mp3")).unwrap();
     let mut all = Vec::new();
     while d.read(&mut all, 1500).unwrap() > 0 {}
     put(dir, "stream_read", &AudioBuffer::from_samples(d.sample_rate(), d.channels(), all).unwrap());
     let mut m = Mixer::new(48_000, 2).unwrap();
-    let dec = StreamDecoder::open(&asset("stereo_44k.ogg")).unwrap();
+    let dec = StreamDecoder::open(asset("stereo_44k.ogg")).unwrap();
     let opts = PlayOptions { volume: 0.7, pan: -0.3, pitch: 0.9, looping: Loop::Times(2), ..Default::default() };
     let so = StreamOptions { buffer_seconds: 0.1, reading: StreamReading::Manual };
     let (v, h) = m.play_stream(dec, &opts, &so).unwrap();

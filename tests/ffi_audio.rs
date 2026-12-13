@@ -206,7 +206,7 @@ fn soundboard_matches_rust() {
         let mut m = null_mut();
         bk_mixer_new(48_000, 2, &mut m);
         let mut board = null_mut();
-        assert_eq!(bk_soundboard_new(m, "kit".as_ptr() as _, 3, &mut board), BK_OK);
+        assert_eq!(bk_sound_board_new(m, "kit".as_ptr() as _, 3, &mut board), BK_OK);
         let mut pad: BkPad = std::mem::zeroed();
         assert_eq!(bk_pad_default("kick".as_ptr() as _, 4, &mut pad), BK_OK);
         pad.has_key = 1;
@@ -214,13 +214,13 @@ fn soundboard_matches_rust() {
         pad.pitch_semitones = 7.0;
         pad.pan = 0.25;
         let mut idx = 99usize;
-        assert_eq!(bk_soundboard_add_pad(board, &pad, b, &mut idx), BK_OK);
+        assert_eq!(bk_sound_board_add_pad(board, &pad, b, &mut idx), BK_OK);
         assert_eq!(idx, 0);
         let mut pressed = [0usize; 4];
         let mut n = 0usize;
-        assert_eq!(bk_soundboard_press_key(board, 32, pressed.as_mut_ptr(), 4, &mut n), BK_OK);
+        assert_eq!(bk_sound_board_press_key(board, 32, pressed.as_mut_ptr(), 4, &mut n), BK_OK);
         assert_eq!((n, pressed[0]), (1, 0));
-        assert_eq!(bk_soundboard_is_active(board, 0), 1);
+        assert_eq!(bk_sound_board_is_active(board, 0), 1);
         let mut out = null_mut();
         assert_eq!(bk_mixer_render(m, 4800, &mut out), BK_OK);
 
@@ -235,26 +235,26 @@ fn soundboard_matches_rust() {
         assert_eq!(samples(out), rm.render(4800).unwrap().samples());
 
         let (mut json, mut len) = (null_mut(), 0usize);
-        assert_eq!(bk_soundboard_to_json(board, &mut json, &mut len), BK_OK);
+        assert_eq!(bk_sound_board_to_json(board, &mut json, &mut len), BK_OK);
         let text = String::from_utf8(std::slice::from_raw_parts(json, len).to_vec()).unwrap();
         bk_buffer_free(json, len);
         assert_eq!(text, rb.layout(&rm).to_json());
 
         let mut back: BkPad = std::mem::zeroed();
-        assert_eq!(bk_soundboard_get_pad(board, 0, &mut back), BK_OK);
+        assert_eq!(bk_sound_board_get_pad(board, 0, &mut back), BK_OK);
         assert_eq!(&back.name[..5], b"kick\0");
         back.mode = 7;
-        assert_eq!(bk_soundboard_set_pad(board, 0, &back), BK_ERR_INVALID);
+        assert_eq!(bk_sound_board_set_pad(board, 0, &back), BK_ERR_INVALID);
         back.mode = BK_PAD_HOLD;
         back.name = [b'x'; 65]; // no terminator
-        assert_eq!(bk_soundboard_set_pad(board, 0, &back), BK_ERR_INVALID);
+        assert_eq!(bk_sound_board_set_pad(board, 0, &back), BK_ERR_INVALID);
         assert!(last_error().contains("zero-terminated"));
-        assert_eq!(bk_soundboard_get_pad(board, 5, &mut back), BK_ERR_INVALID);
+        assert_eq!(bk_sound_board_get_pad(board, 5, &mut back), BK_ERR_INVALID);
 
         // the board keeps its mixer alive after the mixer handle is freed
         assert_eq!(bk_mixer_free(m), BK_OK);
-        assert_eq!(bk_soundboard_press(board, 0, null_mut()), 1);
-        assert_eq!(bk_soundboard_free(board), BK_OK);
+        assert_eq!(bk_sound_board_press(board, 0, null_mut()), 1);
+        assert_eq!(bk_sound_board_free(board), BK_OK);
         bk_audio_buffer_free(b);
         bk_audio_buffer_free(out);
     }
@@ -266,7 +266,7 @@ fn null_freed_and_wrong_kind_handles_are_reported() {
         let mut x = 0u64;
         assert_eq!(bk_mixer_play(null_mut(), 1, null(), &mut x), BK_ERR_NULL);
         assert_eq!(bk_audio_buffer_info(null(), null_mut(), null_mut(), null_mut()), BK_ERR_NULL);
-        assert_eq!(bk_soundboard_press(null_mut(), 0, null_mut()), BK_ERR_NULL);
+        assert_eq!(bk_sound_board_press(null_mut(), 0, null_mut()), BK_ERR_NULL);
         assert_eq!(bk_audio_output_status(null(), &mut BkOutputStatus::default()), BK_ERR_NULL);
         // freeing null is allowed, like free(NULL)
         assert_eq!(bk_audio_buffer_free(null_mut()), BK_OK);
@@ -698,7 +698,7 @@ mod streams {
     }
 
     fn read_all_rust(name: &str) -> Vec<f32> {
-        let mut d = StreamDecoder::open(&asset(name)).unwrap();
+        let mut d = StreamDecoder::open(asset(name)).unwrap();
         let mut out = Vec::new();
         while d.read(&mut out, 4096).unwrap() > 0 {}
         out
@@ -716,7 +716,7 @@ mod streams {
         ] {
             unsafe {
                 let s = open(name);
-                let d = StreamDecoder::open(&asset(name)).unwrap();
+                let d = StreamDecoder::open(asset(name)).unwrap();
                 let (mut rate, mut ch, mut frames) = (0u32, 0u16, 0i64);
                 assert_eq!(bk_audio_stream_info(s, &mut rate, &mut ch, &mut frames), BK_OK);
                 assert_eq!((rate, ch), (d.sample_rate(), d.channels()), "{name}");
@@ -747,7 +747,7 @@ mod streams {
         // Rust
         let mut rm = Mixer::new(48_000, 2).unwrap();
         let so = StreamOptions { buffer_seconds: 0.25, reading: StreamReading::Manual };
-        let dec = StreamDecoder::open(&asset("stereo_44k.ogg")).unwrap();
+        let dec = StreamDecoder::open(asset("stereo_44k.ogg")).unwrap();
         let (rv, rh) = rm.play_stream(dec, &opts, &so).unwrap();
         let mut want = Vec::new();
         for k in 0..total / 1000 {

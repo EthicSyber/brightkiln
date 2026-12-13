@@ -10,6 +10,13 @@ use std::os::raw::{c_char, c_void};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
+#[path = "support/old_api.rs"]
+mod old_api;
+#[allow(unused_imports)]
+use old_api::{bk_animation_frame, bk_animation_new, bk_surface_new, surface_copy, surface_handle};
+
+/// A handle number no object has (far past any the tests make).
+const DEAD_HANDLE: usize = 1 << 40;
 
 fn s(t: &str) -> (*const c_char, usize) {
     (t.as_ptr() as *const c_char, t.len())
@@ -349,7 +356,7 @@ fn anim_sync_plays_clips() {
 fn emitter_and_camera_syncs() {
     unsafe {
         let mut set = null_mut();
-        assert_eq!(bk_particleset_new(7, &mut set), BK_OK);
+        assert_eq!(bk_particle_set_new(7, &mut set), BK_OK);
         let mut es = null_mut();
         assert_eq!(bk_ecs_emitter_sync_new(set, &mut es), BK_OK);
         let mut cfg = std::mem::zeroed::<BkEmitterConfig>();
@@ -414,7 +421,7 @@ fn emitter_and_camera_syncs() {
         bk_ecs_emitter_sync_free(es);
         bk_ecs_world_free(w);
         bk_camera_free(cam);
-        bk_particleset_free(set);
+        bk_particle_set_free(set);
     }
 }
 
@@ -458,36 +465,43 @@ fn sprites_draw_like_blitting_by_hand() {
         draws.set_len(n);
         assert_eq!(draws.iter().map(|d| d.entity).collect::<Vec<_>>(), [b, ghost, a]);
 
-        let sheet_img = picture(16, 8, 1);
+        let sheet_img = surface_handle(&picture(16, 8, 1));
         let mut sheet = std::mem::zeroed::<SpriteSheet>();
         assert_eq!(bk_sprite_sheet_init(&mut sheet, 16, 8, 8, 8, 0, 0), BK_OK);
-        let small = picture(8, 8, 2);
+        let small = surface_handle(&picture(8, 8, 2));
         let images = [
-            BkEcsSpriteImage { key: 1, surface: &sheet_img, sheet: &sheet },
-            BkEcsSpriteImage { key: 2, surface: &small, sheet: null() },
+            BkEcsSpriteImage { key: 1, surface: sheet_img, sheet: &sheet },
+            BkEcsSpriteImage { key: 2, surface: small, sheet: null() },
         ];
         let mut cam = null_mut();
         assert_eq!(bk_camera_new(BkRect { x: 0, y: 0, w: 48, h: 32 }, &mut cam), BK_OK);
         assert_eq!(bk_camera_set_center(cam, v2(20.0, 14.0)), BK_OK);
-        let mut got = Surface::new(48, 32);
-        let r = bk_ecs_draw_sprites(&mut got, draws.as_ptr(), n, cam, images.as_ptr(), 2);
+        let got = bk_surface_new(48, 32);
+        let r = bk_ecs_draw_sprites(got, draws.as_ptr(), n, cam, images.as_ptr(), 2);
         assert_eq!(r, BK_OK, "{}", message());
-        let mut want = Surface::new(48, 32);
+        let want = bk_surface_new(48, 32);
         for d in &draws {
             let Some(img) = images.iter().find(|i| i.key == d.image) else { continue };
-            let src = &*img.surface;
+            let src = img.surface;
             let (mut x, mut y) = (0.0, 0.0);
             let mut o = d.opts;
-            if bk_ecs_place_sprite(d, src.width(), src.height(), img.sheet, cam, &mut x, &mut y, &mut o) == 1 {
-                assert_eq!(bk_surface_blit_ex(&mut want, src, x, y, &o), BK_OK);
+            let (sw, sh) = (bk_surface_width(src), bk_surface_height(src));
+            if bk_ecs_place_sprite(d, sw, sh, img.sheet, cam, &mut x, &mut y, &mut o) == 1 {
+                assert_eq!(bk_surface_blit_ex(want, src, x, y, &o), BK_OK);
             }
         }
-        assert_eq!(pixels(&got), pixels(&want));
-        assert!(pixels(&got).iter().any(|p| p.is_some_and(|c| c.to_u32() != 0)));
+        let (got_s, want_s) = (surface_copy(got), surface_copy(want));
+        assert_eq!(pixels(&got_s), pixels(&want_s));
+        assert!(pixels(&got_s).iter().any(|p| p.is_some_and(|c| c.to_u32() != 0)));
 
         let dup = [images[0], images[0]];
-        assert_eq!(bk_ecs_draw_sprites(&mut got, draws.as_ptr(), n, null(), dup.as_ptr(), 2), BK_ERR_INVALID);
+        assert_eq!(bk_ecs_draw_sprites(got, draws.as_ptr(), n, null(), dup.as_ptr(), 2), BK_ERR_INVALID);
         assert_eq!(message(), "image key 1 is given twice");
+        let self_draw = [BkEcsSpriteImage { key: 1, surface: got, sheet: null() }];
+        assert_eq!(bk_ecs_draw_sprites(got, draws.as_ptr(), n, null(), self_draw.as_ptr(), 1), BK_ERR_INVALID);
+        for s in [got, want, sheet_img, small] {
+            assert_eq!(bk_surface_free(s), BK_OK);
+        }
         bk_camera_free(cam);
         bk_ecs_world_free(w);
     }
@@ -630,7 +644,7 @@ fn outliner_source_shows_the_hierarchy() {
         assert_eq!(i, 1);
         assert_eq!((src.find.unwrap())(u, 0, 0, kid, &mut i), 0);
         (src.release.unwrap())(u);
-        let dead = 12345 as *mut BkEcsWorld;
+        let dead = DEAD_HANDLE as *mut BkEcsWorld;
         assert_eq!(bk_ecs_outliner_source(dead, &mut src), BK_ERR_HANDLE);
         bk_ecs_world_free(w);
     }

@@ -5,7 +5,8 @@
 #include "brightkiln.h"
 
 int main(void) {
-  BkGpuContext *ctx = bk_gpu_context_new();
+  BkGpuContext *ctx = NULL;
+  bk_gpu_context_new(&ctx);
   if (!ctx) {
     char msg[256];
     size_t n = bk_last_error_message((uint8_t *)msg, sizeof msg - 1);
@@ -13,20 +14,25 @@ int main(void) {
     printf("SKIP: no GPU adapter (%s)\n", msg);
     return 0;
   }
-  BkGpuCanvas *cv = bk_gpu_canvas_new(ctx, 32, 32);
+  BkGpuCanvas *cv = NULL;
+  bk_gpu_canvas_new(ctx, 32, 32, &cv);
   if (!cv) return 2;
   if (bk_gpu_canvas_clear(cv, 0x102030ffu)) return 3;
   if (bk_gpu_fill_circle(cv, 16, 16, 6, 0xff0000ffu)) return 4;
   /* A null handle and a self-evidently bad size must fail cleanly, never crash. */
   if (bk_gpu_fill_rect(NULL, 0, 0, 1, 1, 0) != BK_ERR_NULL) return 5;
-  if (bk_gpu_canvas_new(ctx, 0, 5) != NULL) return 6;
+  BkGpuCanvas *bad = NULL;
+  if (bk_gpu_canvas_new(ctx, 0, 5, &bad) != BK_ERR_INVALID || bad != NULL) return 6;
+  if (bk_gpu_canvas_new(ctx, 4, 4, NULL) != BK_ERR_NULL) return 9;
   /* A transformed blit under a clip draws the same pixels as on a software surface. */
   {
-    BkGpuCanvas *cv2 = bk_gpu_canvas_new(ctx, 32, 32);
-    BkSurface *spr = bk_surface_new(5, 3), *soft = bk_surface_new(32, 32);
-    if (!cv2 || !spr || !soft) return 20;
+    BkGpuCanvas *cv2 = NULL;
+    bk_gpu_canvas_new(ctx, 32, 32, &cv2);
+    BkSurface *spr = NULL, *soft = NULL;
+    if (!cv2 || bk_surface_new(5, 3, &spr) || bk_surface_new(32, 32, &soft)) return 20;
     for (uint32_t i = 0; i < 15; i++) bk_surface_set_pixel(spr, (int32_t)(i % 5), (int32_t)(i / 5), 0x00a050ffu + i * 0x11100000u);
-    BkGpuImage *img = bk_gpu_image_new(ctx, spr);
+    BkGpuImage *img = NULL;
+    bk_gpu_image_new(ctx, spr, &img);
     if (!img) return 21;
     BkBlitOptions o;
     bk_blit_options_init(&o);
@@ -44,11 +50,13 @@ int main(void) {
     if (bk_gpu_canvas_blit_ex(NULL, img, 0.0f, 0.0f, NULL) != BK_ERR_NULL || bk_gpu_canvas_set_clip(NULL, 0, 0, 1, 1) != BK_ERR_NULL) return 29;
     if (bk_gpu_canvas_reset_clip(NULL) != BK_ERR_NULL || bk_gpu_canvas_clip(NULL, &cx, 0, 0, 0) != BK_ERR_NULL) return 30;
     /* Render to texture: the canvas copied into an image and drawn 1:1 onto a cleared canvas gives it back. */
-    BkGpuImage *snap = bk_gpu_canvas_to_image(cv2);
-    if (!snap || bk_gpu_image_width(snap) != 32 || bk_gpu_image_height(snap) != 32 || bk_gpu_canvas_to_image(NULL)) return 33;
+    BkGpuImage *snap = NULL;
+    bk_gpu_canvas_to_image(cv2, &snap);
+    if (!snap || bk_gpu_image_width(snap) != 32 || bk_gpu_image_height(snap) != 32 || bk_gpu_canvas_to_image(NULL, &snap) != BK_ERR_NULL) return 33;
     if (bk_gpu_canvas_clear(cv2, 0xff00ffffu) || bk_gpu_blit(cv2, snap, 0, 0)) return 34;
     bk_gpu_image_free(snap);
-    BkSurface *got = bk_gpu_canvas_read(cv2);
+    BkSurface *got = NULL;
+    bk_gpu_canvas_read(cv2, &got);
     if (!got) return 31;
     int differ = 0, sprite = 0;
     for (int32_t y = 0; y < 32; y++)
@@ -69,17 +77,20 @@ int main(void) {
       return 32;
     }
   }
-  BkSurface *s = bk_gpu_canvas_read(cv);
+  BkSurface *s = NULL;
+  bk_gpu_canvas_read(cv, &s);
   if (!s) return 7;
   uint32_t center = 0, corner = 0;
   bk_surface_get_pixel(s, 16, 16, &center);
   bk_surface_get_pixel(s, 0, 0, &corner);
   char name[128];
-  size_t n = bk_gpu_context_adapter_name(ctx, (uint8_t *)name, sizeof name - 1);
+  size_t n = 0;
+  if (bk_gpu_context_adapter_name(ctx, (uint8_t *)name, sizeof name - 1, &n)) return 8;
   name[n < sizeof name - 1 ? n : sizeof name - 1] = 0;
   bk_surface_free(s);
-  bk_gpu_canvas_free(cv);
-  bk_gpu_context_free(ctx);
+  if (bk_gpu_canvas_free(cv) || bk_gpu_canvas_free(cv) != BK_ERR_HANDLE) return 10;
+  if (bk_gpu_canvas_clear(cv, 0) != BK_ERR_HANDLE) return 11; /* freed: refused, never used */
+  if (bk_gpu_context_free(ctx) || bk_gpu_context_free(ctx) != BK_ERR_HANDLE) return 12;
   printf("GPU C ABI ok on %s: center=%08x corner=%08x\n", name, center, corner);
   return (center == 0xff0000ffu && corner == 0x102030ffu) ? 0 : 8;
 }

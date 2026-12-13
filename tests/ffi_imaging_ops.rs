@@ -11,6 +11,9 @@ use std::os::raw::c_char;
 use std::ptr::{null, null_mut};
 use std::sync::Mutex;
 
+/// A handle number no object has (far past any the tests make).
+const DEAD_HANDLE: usize = 1 << 40;
+
 static SERIAL: Mutex<()> = Mutex::new(());
 
 fn serial() -> std::sync::MutexGuard<'static, ()> {
@@ -477,8 +480,14 @@ fn text_and_argument_errors() {
     ok(unsafe { bk_img_raster_clone(cr, &mut dead) });
     ok(unsafe { bk_img_raster_free(dead) });
     assert_eq!(unsafe { bk_img_apply(dead, null(), p, n, null(), null(), &mut out) }, BK_ERR_HANDLE);
-    assert_eq!(unsafe { bk_img_apply(cr, 8 as *const BkImgMeta, p, n, null(), null(), &mut out) }, BK_ERR_HANDLE);
-    assert_eq!(unsafe { bk_img_apply(cr, null(), p, n, null(), 8 as *const BkControl, &mut out) }, BK_ERR_HANDLE);
+    assert_eq!(
+        unsafe { bk_img_apply(cr, DEAD_HANDLE as *const BkImgMeta, p, n, null(), null(), &mut out) },
+        BK_ERR_HANDLE
+    );
+    assert_eq!(
+        unsafe { bk_img_apply(cr, null(), p, n, null(), DEAD_HANDLE as *const BkControl, &mut out) },
+        BK_ERR_HANDLE
+    );
     assert_eq!(unsafe { bk_img_auto_orient(cr, null(), null_mut()) }, BK_ERR_NULL);
     assert_eq!(unsafe { bk_img_orient(cr, 1, null_mut()) }, BK_ERR_NULL);
     assert!(out.raster.is_null());

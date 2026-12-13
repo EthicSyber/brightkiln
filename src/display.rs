@@ -1124,7 +1124,7 @@ pub(crate) struct Input {
     // The cursor shape shown over the window (BK_CURSOR_*).
     cursor: u32,
     // The last DROP_KEEP dropped or hovered paths, by serial, and the last serial given.
-    drops: VecDeque<(u32, String)>,
+    drops: VecDeque<(u32, std::path::PathBuf)>,
     drop_serial: u32,
     // The kind of the file event translated last (BK_EV_DROPFILE / BK_EV_DROPHOVER, 0 after any other event) and
     // its place in its drop.
@@ -1341,7 +1341,7 @@ impl Input {
     }
 
     /// The full path of the dropped or hovered file with this serial, if it is still kept.
-    pub(crate) fn drop_path(&self, serial: u32) -> Option<String> {
+    pub(crate) fn drop_path(&self, serial: u32) -> Option<std::path::PathBuf> {
         self.drops.iter().find(|(s, _)| *s == serial).map(|(_, p)| p.clone())
     }
 
@@ -1350,13 +1350,14 @@ impl Input {
     fn file_event(&mut self, kind: u32, path: &std::path::Path) -> Vec<InputEvent> {
         let at = if self.batch.0 == kind { self.batch.1.saturating_add(1) } else { 0 };
         self.batch = (kind, at);
-        let p = path.to_string_lossy().into_owned();
+        let p = path.to_string_lossy();
         // Serials stay positive as an i32 (the event's `c`); after about two billion they start again at 1.
         self.drop_serial = if self.drop_serial >= i32::MAX as u32 { 1 } else { self.drop_serial + 1 };
         let serial = self.drop_serial;
-        let len = i32::try_from(p.len()).unwrap_or(i32::MAX);
+        // `d` is the path's length as `drop_path` gives it (the system's bytes from C).
+        let len = i32::try_from(crate::ffi_path::path_out(path).len()).unwrap_or(i32::MAX);
         let e = InputEvent::new(kind, at, 0, serial as i32, len, self.mods).with_text(&p);
-        self.drops.push_back((serial, p));
+        self.drops.push_back((serial, path.to_path_buf()));
         while self.drops.len() > DROP_KEEP {
             self.drops.pop_front();
         }
@@ -2439,8 +2440,9 @@ impl Display {
     }
 
     /// The full path of a file dropped on (or dragged over) the window, by the serial in its event's `c`. The
-    /// window keeps its last 256 paths; `None` for an older or unknown serial.
-    pub fn drop_path(&self, serial: u32) -> Option<String> {
+    /// window keeps its last 256 paths; `None` for an older or unknown serial. (The event's text holds the path as
+    /// UTF-8, cut to fit, with any bytes that are not UTF-8 replaced.)
+    pub fn drop_path(&self, serial: u32) -> Option<std::path::PathBuf> {
         self.st.input.borrow().drop_path(serial)
     }
 
@@ -3180,7 +3182,7 @@ mod tests {
         let d1 = file(&mut inp, WindowEvent::DroppedFile("/a/two.png".into()));
         assert_eq!((d0.kind, d0.a, d0.c), (BK_EV_DROPFILE, 0, 3), "a drop after a hover starts again at 0");
         assert_eq!((d1.a, d1.c), (1, 4));
-        assert_eq!(inp.drop_path(4).as_deref(), Some("/a/two.png"));
+        assert_eq!(inp.drop_path(4).as_deref(), Some(std::path::Path::new("/a/two.png")));
         // Any other event ends the drop: the next file starts a new one.
         assert!(inp.translate(&WindowEvent::Focused(true), WIN, FB).len() == 1);
         let d2 = file(&mut inp, WindowEvent::DroppedFile("/b".into()));
@@ -3197,7 +3199,7 @@ mod tests {
         let e = inp.translate(&WindowEvent::DroppedFile(long.clone().into()), WIN, FB).remove(0);
         assert_eq!(e.d as usize, long.len());
         assert!(e.text_str().len() < BK_TEXT_CAP && long.starts_with(e.text_str()));
-        assert_eq!(inp.drop_path(e.c as u32), Some(long));
+        assert_eq!(inp.drop_path(e.c as u32), Some(long.into()));
         assert_eq!(inp.drop_path(0), None);
         assert_eq!(inp.drop_path(2), None);
     }
@@ -3209,8 +3211,20 @@ mod tests {
             inp.translate(&WindowEvent::DroppedFile(format!("/f{i}").into()), WIN, FB);
         }
         assert_eq!(inp.drop_path(10), None, "the oldest are forgotten");
-        assert_eq!(inp.drop_path(11).as_deref(), Some("/f10"));
-        assert_eq!(inp.drop_path((DROP_KEEP + 10) as u32).as_deref(), Some(&*format!("/f{}", DROP_KEEP + 9)));
+        assert_eq!(inp.drop_path(11).as_deref(), Some(std::path::Path::new("/f10")));
+        assert_eq!(inp.drop_path((DROP_KEEP + 10) as u32), Some(format!("/f{}", DROP_KEEP + 9).into()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dropped_path_that_is_not_utf8_is_kept_as_its_bytes() {
+        use std::os::unix::ffi::OsStrExt;
+        let mut inp = Input::new();
+        let raw = std::path::Path::new(std::ffi::OsStr::from_bytes(b"/tmp/caf\xe9.png"));
+        let e = inp.translate(&WindowEvent::DroppedFile(raw.to_path_buf()), WIN, FB).remove(0);
+        assert_eq!(e.d, 13, "the length C gets: the bytes");
+        assert_eq!(e.text_str(), "/tmp/caf\u{FFFD}.png", "the event's text is UTF-8");
+        assert_eq!(inp.drop_path(e.c as u32).as_deref(), Some(raw));
     }
 
     #[test]
@@ -3220,7 +3234,7 @@ mod tests {
         let a = inp.translate(&WindowEvent::DroppedFile("/a".into()), WIN, FB).remove(0);
         let b = inp.translate(&WindowEvent::DroppedFile("/b".into()), WIN, FB).remove(0);
         assert_eq!((a.c, b.c), (i32::MAX, 1));
-        assert_eq!(inp.drop_path(1).as_deref(), Some("/b"));
+        assert_eq!(inp.drop_path(1).as_deref(), Some(std::path::Path::new("/b")));
     }
 
     #[test]

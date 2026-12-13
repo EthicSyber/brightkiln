@@ -35,6 +35,7 @@ from ctypes import POINTER, Structure, c_char_p, c_float, c_int32, c_size_t, c_u
 from . import BrightkilnError, _CBlitOptions, _L, _last_error
 from . import SpriteSheet as _SpriteSheet
 from . import data as _data
+from ._paths import fspath as _fspath
 from ._control import _check_cancel, _ctl
 from . import Surface as _Surface
 
@@ -1165,14 +1166,14 @@ class World:
 
     def save(self, path):
         """Write the world text to the file at `path` (``OSError`` if that fails)."""
-        p = _b(str(path), "path")
+        p = _fspath(path)
         _check(_L.bk_ecs_world_save(self._handle, p, len(p)))
 
     def load(self, path, control=None):
         """Like `load_text` with the file at `path` (``OSError`` if it cannot be read). With a `brightkiln.Control`,
         setting its cancel flag (from any thread) stops the call with `brightkiln.Cancelled`, and nothing is
         added."""
-        return self._loaded(_L.bk_ecs_world_load_ctl, _b(str(path), "path"), _ctl(control))
+        return self._loaded(_L.bk_ecs_world_load_ctl, _fspath(path), _ctl(control))
 
     # prefabs
 

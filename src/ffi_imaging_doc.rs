@@ -674,9 +674,7 @@ pub unsafe extern "C" fn bk_img_doc_layer_step(
             let t = s.to_text("".as_ref(), &Sources::default()).map_err(terr)?;
             let od = out(data, "the data")?;
             let ol = out(len, "the length")?;
-            let b = t.into_bytes().into_boxed_slice();
-            *ol = b.len();
-            *od = Box::into_raw(b) as *mut u8;
+            crate::ffi_handle::give_bytes(t.into_bytes(), od, ol);
             Ok(BK_OK)
         }
         _ => Err(bad(format!("layer {id} is not an adjustment"))),

@@ -40,6 +40,9 @@ from . import (
     _blit_args,
     _check,
     _clip_out,
+    _list_out,
+    _made,
+    _text_out,
     _convert,
     _i,
     _last_error,
@@ -56,16 +59,18 @@ from . import (
 
 _P = c_void_p
 _sig = {
-    "bk_gpu_context_new": (_P, []),
-    "bk_gpu_context_free": (None, [_P]),
-    "bk_gpu_context_adapter_name": (c_size_t, [_P, c_void_p, c_size_t]),
-    "bk_gpu_canvas_new": (_P, [_P, c_uint32, c_uint32]),
-    "bk_gpu_canvas_free": (None, [_P]),
+    "bk_gpu_context_new": (c_int32, [POINTER(_P)]),
+    "bk_gpu_context_free": (c_int32, [_P]),
+    "bk_gpu_context_live_handles": (c_size_t, []),
+    "bk_gpu_context_adapter_name": (c_int32, [_P, c_void_p, c_size_t, POINTER(c_size_t)]),
+    "bk_gpu_canvas_new": (c_int32, [_P, c_uint32, c_uint32, POINTER(_P)]),
+    "bk_gpu_canvas_free": (c_int32, [_P]),
+    "bk_gpu_canvas_live_handles": (c_size_t, []),
     "bk_gpu_canvas_width": (c_uint32, [_P]),
     "bk_gpu_canvas_height": (c_uint32, [_P]),
     "bk_gpu_canvas_clear": (c_int32, [_P, c_uint32]),
     "bk_gpu_canvas_flush": (c_int32, [_P]),
-    "bk_gpu_canvas_read": (_P, [_P]),
+    "bk_gpu_canvas_read": (c_int32, [_P, POINTER(_P)]),
     "bk_gpu_fill_rect": (c_int32, [_P] + [c_int32] * 4 + [c_uint32]),
     "bk_gpu_rect_outline": (c_int32, [_P] + [c_int32] * 5 + [c_uint32]),
     "bk_gpu_line": (c_int32, [_P] + [c_int32] * 4 + [c_uint32]),
@@ -74,29 +79,31 @@ _sig = {
     "bk_gpu_circle_outline": (c_int32, [_P] + [c_int32] * 3 + [c_uint32]),
     "bk_gpu_fill_polygon": (c_int32, [_P, POINTER(c_int32), c_size_t, c_uint32]),
     "bk_gpu_font_draw": (c_int32, [_P, _P, c_char_p, c_size_t, c_int32, c_int32, ctypes.c_float, c_uint32]),
-    "bk_gpu_image_new": (_P, [_P, _P]),
-    "bk_gpu_image_free": (None, [_P]),
+    "bk_gpu_image_new": (c_int32, [_P, _P, POINTER(_P)]),
+    "bk_gpu_image_free": (c_int32, [_P]),
+    "bk_gpu_image_live_handles": (c_size_t, []),
     "bk_gpu_image_width": (c_uint32, [_P]),
     "bk_gpu_image_height": (c_uint32, [_P]),
     "bk_gpu_blit": (c_int32, [_P, _P, c_int32, c_int32]),
-    "bk_gpu_canvas_to_image": (_P, [_P]),
+    "bk_gpu_canvas_to_image": (c_int32, [_P, POINTER(_P)]),
     "bk_gpu_canvas_blit_ex": (c_int32, [_P, _P, ctypes.c_float, ctypes.c_float, c_void_p]),
     "bk_gpu_canvas_set_clip": (c_int32, [_P, c_int32, c_int32, c_int32, c_int32]),
     "bk_gpu_canvas_reset_clip": (c_int32, [_P]),
     "bk_gpu_canvas_clip": (c_int32, [_P] + [POINTER(c_int32)] * 4),
-    "bk_gpu_window_open": (_P, [c_uint32, c_uint32, c_char_p]),
+    "bk_gpu_window_open": (c_int32, [c_uint32, c_uint32, c_char_p, POINTER(_P)]),
     "bk_gpu_window_close": (c_int32, [_P]),
-    "bk_gpu_window_canvas": (_P, [_P]),
-    "bk_gpu_window_image_new": (_P, [_P, _P]),
+    "bk_gpu_window_live_handles": (c_size_t, []),
+    "bk_gpu_window_canvas": (c_int32, [_P, POINTER(_P)]),
+    "bk_gpu_window_image_new": (c_int32, [_P, _P, POINTER(_P)]),
     "bk_gpu_window_flip": (c_int32, [_P]),
     "bk_gpu_window_poll": (c_int32, [_P, _P]),
     "bk_gpu_window_set_title": (c_int32, [_P, c_char_p]),
-    "bk_gpu_window_adapter_name": (c_size_t, [_P, c_void_p, c_size_t]),
+    "bk_gpu_window_adapter_name": (c_int32, [_P, c_void_p, c_size_t, POINTER(c_size_t)]),
     "bk_gpu_window_set_size": (c_int32, [_P, c_uint32, c_uint32]),
-    "bk_gpu_window_context": (_P, [_P]),
+    "bk_gpu_window_context": (c_int32, [_P, POINTER(_P)]),
     "bk_gpu_window_vsync": (c_int32, [_P]),
     "bk_gpu_window_set_vsync": (c_int32, [_P, c_uint32]),
-    "bk_gpu_window_vsync_modes": (c_size_t, [_P, POINTER(c_uint32), c_size_t]),
+    "bk_gpu_window_vsync_modes": (c_int32, [_P, POINTER(c_uint32), c_size_t, POINTER(c_size_t)]),
     "bk_gpu_canvas_resize": (c_int32, [_P, c_uint32, c_uint32]),
 }
 
@@ -137,12 +144,7 @@ def _fail(what):
 
 
 def _name(fn, handle):
-    n = fn(handle, None, 0)
-    if not n:
-        return ""
-    buf = ctypes.create_string_buffer(n)
-    fn(handle, buf, n)
-    return buf.raw[:n].decode("utf-8", "replace")
+    return _text_out(lambda buf, cap, n: fn(handle, buf, cap, n)).decode("utf-8", "replace")
 
 
 class Context:
@@ -150,8 +152,8 @@ class Context:
 
     def __init__(self):
         _require()
-        self._h = _L.bk_gpu_context_new()
-        if not self._h:
+        code, self._h = _made(_L.bk_gpu_context_new)
+        if code:
             raise _fail("could not create a GPU context")
 
     @classmethod
@@ -227,8 +229,8 @@ class Canvas:
         ctx = context if context is not None else default_context()
         w, h = _size(size)
         self._owned, self._owner, self._ctx = True, None, ctx
-        self._h = _L.bk_gpu_canvas_new(ctx._handle, w, h)
-        if not self._h:
+        code, self._h = _made(_L.bk_gpu_canvas_new, ctx._handle, w, h)
+        if code:
             raise _fail(f"could not create a {w}x{h} GPU canvas")
 
     @classmethod
@@ -335,8 +337,8 @@ class Canvas:
 
     def read(self):
         """Copy the canvas into a new software `Surface`."""
-        h = _L.bk_gpu_canvas_read(self._handle)
-        if not h:
+        code, h = _made(_L.bk_gpu_canvas_read, self._handle)
+        if code:
             raise _fail("could not read the canvas back")
         return Surface._adopt(h)
 
@@ -344,8 +346,8 @@ class Canvas:
         """Copy the canvas, as it is now, into a new `Image` on its context (render to texture). The copy stays on
         the GPU, so it is much cheaper than ``read()`` and draws exactly the same pixels. Drawing on the canvas
         afterwards does not change the image, and the image may be drawn onto this canvas too."""
-        h = _L.bk_gpu_canvas_to_image(self._handle)
-        if not h:
+        code, h = _made(_L.bk_gpu_canvas_to_image, self._handle)
+        if code:
             raise _fail("could not copy the canvas into an image")
         return Image._adopt(h, self._ctx if self._ctx is not None else self._owner)
 
@@ -392,8 +394,8 @@ class Image:
             raise TypeError("an Image is made from a Surface")
         ctx = context if context is not None else default_context()
         self._owner = ctx
-        self._h = _L.bk_gpu_image_new(ctx._handle, surface._handle)
-        if not self._h:
+        code, self._h = _made(_L.bk_gpu_image_new, ctx._handle, surface._handle)
+        if code:
             raise _fail("could not upload the image")
 
     @classmethod
@@ -446,12 +448,15 @@ class Window(_WindowControls):
                                                      window_mode, vsync)
         title = str(caption).encode()
         if context is None:
-            self._h = _L.bk_gpu_window_open_ex(ctypes.byref(opts), title, len(title))
+            code, self._h = _made(_L.bk_gpu_window_open_ex, ctypes.byref(opts), title, len(title))
         else:
-            self._h = _L.bk_gpu_window_open_shared(ctypes.byref(opts), title, len(title), context._handle)
-        if not self._h:
+            code, self._h = _made(_L.bk_gpu_window_open_shared, ctypes.byref(opts), title, len(title),
+                                  context._handle)
+        if code:
             raise _fail("could not open a GPU window (is a display available?)")
-        self.canvas = Canvas._borrow(_L.bk_gpu_window_canvas(self._h), self)
+        code, c = _made(_L.bk_gpu_window_canvas, self._h)
+        _check(code)
+        self.canvas = Canvas._borrow(c, self)
         _register_window("bk_gpu_window_", lambda ref=weakref.ref(self): getattr(ref(), "_h", None), self)
 
     def __enter__(self):
@@ -509,10 +514,7 @@ class Window(_WindowControls):
     def get_vsync_modes(self):
         """The vsync modes this window's system offers, in number order (always including `VSYNC_FIFO`)."""
         h = self._handle
-        n = _L.bk_gpu_window_vsync_modes(h, None, 0)
-        buf = (c_uint32 * max(n, 1))()
-        n = min(n, _L.bk_gpu_window_vsync_modes(h, buf, n))
-        return list(buf[:n])
+        return list(_list_out(lambda buf, cap, n: _L.bk_gpu_window_vsync_modes(h, buf, cap, n), c_uint32))
 
     @property
     def adapter(self):
@@ -524,8 +526,8 @@ class Window(_WindowControls):
         """The window's GPU `Context`: offscreen canvases made on it (``window.context.canvas(size)``) can be
         turned into images with `Canvas.to_image` and drawn onto the window's canvas."""
         if getattr(self, "_context", None) is None:
-            h = _L.bk_gpu_window_context(self._handle)
-            if not h:
+            code, h = _made(_L.bk_gpu_window_context, self._handle)
+            if code:
                 raise _fail("could not get the window's GPU context")
             self._context = Context._adopt(h)
         return self._context
@@ -534,8 +536,8 @@ class Window(_WindowControls):
         """Upload a software Surface as an Image for this window's canvas."""
         if not isinstance(surface, Surface):
             raise TypeError("an Image is made from a Surface")
-        h = _L.bk_gpu_window_image_new(self._handle, surface._handle)
-        if not h:
+        code, h = _made(_L.bk_gpu_window_image_new, self._handle, surface._handle)
+        if code:
             raise _fail("could not upload the image")
         return Image._adopt(h, self)
 

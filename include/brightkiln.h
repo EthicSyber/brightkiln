@@ -5371,7 +5371,7 @@ typedef struct {
    */
   uint8_t file[1025];
   /**
-   * Nonzero if `key` triggers the pad (see `bk_soundboard_press_key`).
+   * Nonzero if `key` triggers the pad (see `bk_sound_board_press_key`).
    */
   int32_t has_key;
   /**
@@ -6074,7 +6074,7 @@ typedef struct {
 
 /**
  * Answers 1 if a cell holding tile id `id` is solid, 0 if not. Called with the `user` pointer given with it, at most
- * once per distinct id each rebuild (inside `bk_tilecollider_new_fn`, `_set_solid_fn`, `_rebuild` and the syncs),
+ * once per distinct id each rebuild (inside `bk_tile_collider_new_fn`, `_set_solid_fn`, `_rebuild` and the syncs),
  * never for id 0. It must not call brightkiln.
  */
 typedef int32_t (*BkTileSolidFn)(uint32_t id, void *user);
@@ -9997,19 +9997,29 @@ size_t bk_last_error_message(uint8_t *buf, size_t cap);
 uint32_t bk_version(void);
 
 /**
- * Returns null if the size is too large (see `BK_MAX_PIXELS`) or allocation fails.
+ * Makes a transparent `w` x `h` surface in `*out_surface`. `BK_ERR_INVALID` if the size is too large (see
+ * `BK_MAX_PIXELS`) or memory runs out.
  */
-BkSurface *bk_surface_new(uint32_t w, uint32_t h);
+int32_t bk_surface_new(uint32_t w,
+                       uint32_t h,
+                       BkSurface **out_surface);
 
 /**
- * Copies `len` RGBA bytes; `len` must equal w*h*4.
+ * Makes a surface in `*out_surface` from `len` RGBA bytes (a copy); `len` must equal `w * h * 4`
+ * (`BK_ERR_INVALID`).
  */
-BkSurface *bk_surface_from_rgba(uint32_t w, uint32_t h, const uint8_t *data, size_t len);
+int32_t bk_surface_from_rgba(uint32_t w,
+                             uint32_t h,
+                             const uint8_t *data,
+                             size_t len,
+                             BkSurface **out_surface);
 
 /**
- * Decode PNG/JPEG bytes. Returns null on any failure.
+ * Decodes PNG or JPEG bytes into a surface in `*out_surface`. `BK_ERR_DECODE` with the reason if they cannot be.
  */
-BkSurface *bk_surface_load(const uint8_t *data, size_t len);
+int32_t bk_surface_load(const uint8_t *data,
+                        size_t len,
+                        BkSurface **out_surface);
 
 /**
  * Encode as PNG. On success `*out`/`*out_len` describe a buffer to release with `bk_buffer_free`.
@@ -10017,19 +10027,34 @@ BkSurface *bk_surface_load(const uint8_t *data, size_t len);
 int32_t bk_surface_encode_png(const BkSurface *s, uint8_t **out, size_t *out_len);
 
 /**
- * Frees a byte buffer the library handed out (`p` and `len` as it gave them). Null is ignored.
+ * Frees a byte buffer the library handed out (`p` and `len` as it gave them). Null is `BK_OK`; a pointer the library
+ * did not hand out (or one freed already) is `BK_ERR_HANDLE`, the right pointer with another length
+ * `BK_ERR_INVALID` (nothing freed).
  */
-void bk_buffer_free(uint8_t *p, size_t len);
+int32_t bk_buffer_free(uint8_t *p,
+                       size_t len);
 
 /**
- * Frees a surface. Null is ignored.
+ * How many byte buffers the library has handed out and not yet had back (`bk_buffer_free`).
  */
-void bk_surface_free(BkSurface *s);
+size_t bk_buffer_live_handles(void);
+
+/**
+ * Frees a surface. Null is `BK_OK`; a handle not live (freed already) is `BK_ERR_HANDLE`; a window's surface
+ * (`bk_display_surface`) is `BK_ERR_INVALID`: its window frees it.
+ */
+int32_t bk_surface_free(BkSurface *s);
+
+/**
+ * How many surface handles are live (windows' surfaces included).
+ */
+size_t bk_surface_live_handles(void);
 
 /**
  * Change a surface's size in place, keeping the pixels that still fit (top-left aligned); new pixels are
- * transparent and the clip is reset to the whole surface. The surface pointer stays valid; pointers from
- * `bk_surface_pixels` do not. `BK_ERR_INVALID` (nothing changed) if the size is too large (see `BK_MAX_PIXELS`).
+ * transparent and the clip is reset to the whole surface. The handle stays the same; pointers from
+ * `bk_surface_pixels` do not stay valid. `BK_ERR_INVALID` (nothing changed) if the size is too large (see
+ * `BK_MAX_PIXELS`).
  */
 int32_t bk_surface_resize(BkSurface *s,
                           uint32_t w,
@@ -10048,17 +10073,18 @@ BkWindowOptions bk_window_options(uint32_t w,
 int32_t bk_window_options_check(const BkWindowOptions *opts);
 
 /**
- * A surface's width in pixels (0 for null).
+ * A surface's width in pixels (0 for a null or dead handle).
  */
 uint32_t bk_surface_width(const BkSurface *s);
 
 /**
- * A surface's height in pixels (0 for null).
+ * A surface's height in pixels (0 for a null or dead handle).
  */
 uint32_t bk_surface_height(const BkSurface *s);
 
 /**
- * Pointer to w*h*4 RGBA bytes; valid until the surface is freed or resized.
+ * Pointer to `w * h * 4` RGBA bytes (null for a null or dead handle); valid until the surface is freed or
+ * resized. Reading or writing through it while another thread draws on the surface is a data race.
  */
 const uint8_t *bk_surface_pixels(const BkSurface *s);
 
@@ -10125,21 +10151,24 @@ int32_t bk_draw_circle_outline(BkSurface *s, int32_t cx, int32_t cy, int32_t r, 
 int32_t bk_draw_polygon(BkSurface *s, const int32_t *pts, size_t n, uint32_t rgba);
 
 /**
- * Draws `src` onto `dst` with its top-left corner at (`x`, `y`), blending. `src` must not be `dst`.
+ * Draws `src` onto `dst` with its top-left corner at (`x`, `y`), blending. `src` must not be `dst`
+ * (`BK_ERR_INVALID`).
  */
 int32_t bk_blit(BkSurface *dst, const BkSurface *src, int32_t x, int32_t y);
 
 /**
- * Parse TTF/OTF bytes. Returns null on failure.
+ * Parses TTF or OTF bytes into a font in `*out_font`. `BK_ERR_DECODE` with the reason if they cannot be.
  */
-BkFont *bk_font_load(const uint8_t *data, size_t len);
+int32_t bk_font_load(const uint8_t *data,
+                     size_t len,
+                     BkFont **out_font);
 
 /**
  * brightkiln's built-in font (bk_sans: ASCII, Latin-1, Latin Extended-A, Greek, Cyrillic and common symbols) as a
- * new font, which you release with `bk_font_free` like a loaded one. Each call gives a fresh copy with its own glyph
- * cache. Returns null only if something went badly wrong.
+ * new font in `*out_font`, which you release with `bk_font_free` like a loaded one. Each call gives a fresh copy with
+ * its own glyph cache.
  */
-BkFont *bk_font_builtin(void);
+int32_t bk_font_builtin(BkFont **out_font);
 
 /**
  * The built-in font's TrueType file: writes its length to `len` and returns its bytes, or returns null when `len`
@@ -10149,9 +10178,14 @@ BkFont *bk_font_builtin(void);
 const uint8_t *bk_font_builtin_data(size_t *len);
 
 /**
- * Frees a font. Null is ignored.
+ * Frees a font. Null is `BK_OK`; a handle not live is `BK_ERR_HANDLE`.
  */
-void bk_font_free(BkFont *f);
+int32_t bk_font_free(BkFont *f);
+
+/**
+ * How many font handles are live.
+ */
+size_t bk_font_live_handles(void);
 
 /**
  * Draw UTF-8 `text` (`len` bytes) with its top-left at (x, y).
@@ -10802,51 +10836,51 @@ int32_t bk_mixer_effects(const BkMixer *m,
 /**
  * An empty soundboard called `name`, over mixer `m` (which it keeps alive).
  */
-int32_t bk_soundboard_new(BkMixer *m, const char *name, size_t len, BkSoundboard **out_board);
+int32_t bk_sound_board_new(BkMixer *m, const char *name, size_t len, BkSoundboard **out_board);
 #endif
 
 #if defined(BK_AUDIO)
 /**
  * Builds a soundboard over `m` from a layout file: its buses are added to the mixer and each pad's sound file is read
  * from next to the layout. Unless `trusted` is nonzero, sound paths must stay inside that folder. A pad whose file cannot
- * be read is still added, without a sound; `bk_soundboard_problems` lists those.
+ * be read is still added, without a sound; `bk_sound_board_problems` lists those.
  */
-int32_t bk_soundboard_load(BkMixer *m,
-                           const char *path,
-                           size_t len,
-                           int32_t trusted,
-                           BkSoundboard **out_board);
+int32_t bk_sound_board_load(BkMixer *m,
+                            const char *path,
+                            size_t len,
+                            int32_t trusted,
+                            BkSoundboard **out_board);
 #endif
 
 #if defined(BK_AUDIO)
 /**
- * Like `bk_soundboard_load`, from a layout's JSON text; sound files are found relative to `base_dir`.
+ * Like `bk_sound_board_load`, from a layout's JSON text; sound files are found relative to `base_dir`.
  */
-int32_t bk_soundboard_from_json(BkMixer *m,
-                                const char *json,
-                                size_t json_len,
-                                const char *base_dir,
-                                size_t base_len,
-                                int32_t trusted,
-                                BkSoundboard **out_board);
+int32_t bk_sound_board_from_json(BkMixer *m,
+                                 const char *json,
+                                 size_t json_len,
+                                 const char *base_dir,
+                                 size_t base_len,
+                                 int32_t trusted,
+                                 BkSoundboard **out_board);
 #endif
 
 #if defined(BK_AUDIO)
 /**
  * Frees a soundboard (its pads' voices keep playing; the mixer handle is not freed).
  */
-int32_t bk_soundboard_free(BkSoundboard *b);
+int32_t bk_sound_board_free(BkSoundboard *b);
 #endif
 
 #if defined(BK_AUDIO)
 /**
  * The problems met while loading the layout, one per line (written like `bk_last_error_message`; returns the full
- * length to `*len`). Empty for a board made with `bk_soundboard_new`.
+ * length to `*len`). Empty for a board made with `bk_sound_board_new`.
  */
-int32_t bk_soundboard_problems(const BkSoundboard *b,
-                               uint8_t *buf,
-                               size_t cap,
-                               size_t *len);
+int32_t bk_sound_board_problems(const BkSoundboard *b,
+                                uint8_t *buf,
+                                size_t cap,
+                                size_t *len);
 #endif
 
 #if defined(BK_AUDIO)
@@ -10854,23 +10888,23 @@ int32_t bk_soundboard_problems(const BkSoundboard *b,
  * The soundboard's setup as layout JSON (the mixer's buses and the pads). On success `*out`/`*out_len` describe bytes to
  * release with `bk_buffer_free`.
  */
-int32_t bk_soundboard_to_json(const BkSoundboard *b,
-                              uint8_t **out_data,
-                              size_t *out_len);
+int32_t bk_sound_board_to_json(const BkSoundboard *b,
+                               uint8_t **out_data,
+                               size_t *out_len);
 #endif
 
 #if defined(BK_AUDIO)
 /**
  * Saves the setup as a layout file.
  */
-int32_t bk_soundboard_save(const BkSoundboard *b, const char *path, size_t len);
+int32_t bk_sound_board_save(const BkSoundboard *b, const char *path, size_t len);
 #endif
 
 #if defined(BK_AUDIO)
 /**
  * How many pads there are (numbered 0 to count - 1).
  */
-int32_t bk_soundboard_pad_count(const BkSoundboard *b, size_t *count);
+int32_t bk_sound_board_pad_count(const BkSoundboard *b, size_t *count);
 #endif
 
 #if defined(BK_AUDIO)
@@ -10888,45 +10922,45 @@ int32_t bk_pad_default(const char *name,
  * Adds a pad, loading `sound` into the mixer for it (`sound` may be null for a pad with no sound yet). Writes the pad's
  * number to `*index`.
  */
-int32_t bk_soundboard_add_pad(BkSoundboard *b,
-                              const BkPad *pad,
-                              const BkAudioBuffer *sound,
-                              size_t *index);
+int32_t bk_sound_board_add_pad(BkSoundboard *b,
+                               const BkPad *pad,
+                               const BkAudioBuffer *sound,
+                               size_t *index);
 #endif
 
 #if defined(BK_AUDIO)
 /**
  * A pad's settings.
  */
-int32_t bk_soundboard_get_pad(const BkSoundboard *b, size_t index, BkPad *pad);
+int32_t bk_sound_board_get_pad(const BkSoundboard *b, size_t index, BkPad *pad);
 #endif
 
 #if defined(BK_AUDIO)
 /**
  * Changes a pad's settings (checked; if they are not valid nothing changes).
  */
-int32_t bk_soundboard_set_pad(BkSoundboard *b, size_t index, const BkPad *pad);
+int32_t bk_sound_board_set_pad(BkSoundboard *b, size_t index, const BkPad *pad);
 #endif
 
 #if defined(BK_AUDIO)
 /**
  * Gives a pad a (new) sound.
  */
-int32_t bk_soundboard_set_pad_sound(BkSoundboard *b, size_t index, const BkAudioBuffer *sound);
+int32_t bk_sound_board_set_pad_sound(BkSoundboard *b, size_t index, const BkAudioBuffer *sound);
 #endif
 
 #if defined(BK_AUDIO)
 /**
  * 1 if the pad has a sound, 0 if not (or there is no such pad).
  */
-int32_t bk_soundboard_has_sound(const BkSoundboard *b, size_t index);
+int32_t bk_sound_board_has_sound(const BkSoundboard *b, size_t index);
 #endif
 
 #if defined(BK_AUDIO)
 /**
  * Removes a pad (its voices stop, its sound is unloaded; later pads move up by one).
  */
-int32_t bk_soundboard_remove_pad(BkSoundboard *b, size_t index);
+int32_t bk_sound_board_remove_pad(BkSoundboard *b, size_t index);
 #endif
 
 #if defined(BK_AUDIO)
@@ -10934,16 +10968,16 @@ int32_t bk_soundboard_remove_pad(BkSoundboard *b, size_t index);
  * Presses a pad: 1 and the voice it started in `*voice` (which may be null), or 0 if it started nothing (no sound, or a
  * loop pad that this press stopped).
  */
-int32_t bk_soundboard_press(BkSoundboard *b,
-                            size_t index,
-                            uint64_t *voice);
+int32_t bk_sound_board_press(BkSoundboard *b,
+                             size_t index,
+                             uint64_t *voice);
 #endif
 
 #if defined(BK_AUDIO)
 /**
  * Releases a pad (a hold pad stops).
  */
-int32_t bk_soundboard_release(BkSoundboard *b, size_t index);
+int32_t bk_sound_board_release(BkSoundboard *b, size_t index);
 #endif
 
 #if defined(BK_AUDIO)
@@ -10952,39 +10986,39 @@ int32_t bk_soundboard_release(BkSoundboard *b, size_t index);
  * mixer refused one (every voice busy with something more important), the others are still pressed, the outputs are
  * still written, and the result is `BK_ERR_INVALID` with the first refusal as the message.
  */
-int32_t bk_soundboard_press_key(BkSoundboard *b,
-                                uint32_t key,
-                                size_t *pads,
-                                size_t cap,
-                                size_t *count);
+int32_t bk_sound_board_press_key(BkSoundboard *b,
+                                 uint32_t key,
+                                 size_t *pads,
+                                 size_t cap,
+                                 size_t *count);
 #endif
 
 #if defined(BK_AUDIO)
 /**
  * Releases every pad bound to `key`.
  */
-int32_t bk_soundboard_release_key(BkSoundboard *b, uint32_t key);
+int32_t bk_sound_board_release_key(BkSoundboard *b, uint32_t key);
 #endif
 
 #if defined(BK_AUDIO)
 /**
  * Stops a pad's sound (with the pad's fade-out).
  */
-int32_t bk_soundboard_stop_pad(BkSoundboard *b, size_t index);
+int32_t bk_sound_board_stop_pad(BkSoundboard *b, size_t index);
 #endif
 
 #if defined(BK_AUDIO)
 /**
  * Stops every pad.
  */
-int32_t bk_soundboard_stop_all(BkSoundboard *b);
+int32_t bk_sound_board_stop_all(BkSoundboard *b);
 #endif
 
 #if defined(BK_AUDIO)
 /**
  * 1 if the pad is sounding, 0 if not.
  */
-int32_t bk_soundboard_is_active(const BkSoundboard *b, size_t index);
+int32_t bk_sound_board_is_active(const BkSoundboard *b, size_t index);
 #endif
 
 #if defined(BK_AUDIO)
@@ -12311,168 +12345,168 @@ int32_t bk_tile_frame(uint32_t id,
 
 /**
  * Makes an empty layer of `width` by `height` cells (1 to `BK_MAX_TILE_CELLS` cells), each `tile_w` by `tile_h`
- * world units (finite, above 0), with its top-left corner at the world origin. Free with `bk_tilelayer_free`.
+ * world units (finite, above 0), with its top-left corner at the world origin. Free with `bk_tile_layer_free`.
  */
-int32_t bk_tilelayer_new(uint32_t width,
-                         uint32_t height,
-                         float tile_w,
-                         float tile_h,
-                         BkTileLayer **out_layer);
+int32_t bk_tile_layer_new(uint32_t width,
+                          uint32_t height,
+                          float tile_w,
+                          float tile_h,
+                          BkTileLayer **out_layer);
 
 /**
  * Frees the handle.
  */
-int32_t bk_tilelayer_free(BkTileLayer *layer);
+int32_t bk_tile_layer_free(BkTileLayer *layer);
 
 /**
  * Writes the layer's width and height, in cells, to `*width` and `*height` (either may be null).
  */
-int32_t bk_tilelayer_size(const BkTileLayer *layer, uint32_t *width, uint32_t *height);
+int32_t bk_tile_layer_size(const BkTileLayer *layer, uint32_t *width, uint32_t *height);
 
 /**
  * Writes the size of one cell, in world units, to `*tile_w` and `*tile_h` (either may be null).
  */
-int32_t bk_tilelayer_tile_size(const BkTileLayer *layer, float *tile_w, float *tile_h);
+int32_t bk_tile_layer_tile_size(const BkTileLayer *layer, float *tile_w, float *tile_h);
 
 /**
  * Sets the size of one cell (finite, above 0; the whole layer must stay within ±`BK_MAX_COORD`).
  */
-int32_t bk_tilelayer_set_tile_size(BkTileLayer *layer, float tile_w, float tile_h);
+int32_t bk_tile_layer_set_tile_size(BkTileLayer *layer, float tile_w, float tile_h);
 
 /**
  * Writes the world position of the layer's top-left corner to `*offset`.
  */
-int32_t bk_tilelayer_offset(const BkTileLayer *layer, BkVec2 *offset);
+int32_t bk_tile_layer_offset(const BkTileLayer *layer, BkVec2 *offset);
 
 /**
  * Moves the layer's top-left corner to world point `offset` (finite; the layer must stay within ±`BK_MAX_COORD`).
  */
-int32_t bk_tilelayer_set_offset(BkTileLayer *layer,
-                                BkVec2 offset);
+int32_t bk_tile_layer_set_offset(BkTileLayer *layer,
+                                 BkVec2 offset);
 
 /**
  * Writes the opacity the layer is drawn with (255 opaque, the default) to `*opacity`.
  */
-int32_t bk_tilelayer_opacity(const BkTileLayer *layer, uint8_t *opacity);
+int32_t bk_tile_layer_opacity(const BkTileLayer *layer, uint8_t *opacity);
 
 /**
  * Sets the opacity the layer is drawn with (0 draws nothing).
  */
-int32_t bk_tilelayer_set_opacity(BkTileLayer *layer, uint8_t opacity);
+int32_t bk_tile_layer_set_opacity(BkTileLayer *layer, uint8_t opacity);
 
 /**
  * 1 if the layer is drawn (the default), else 0.
  */
-int32_t bk_tilelayer_visible(const BkTileLayer *layer);
+int32_t bk_tile_layer_visible(const BkTileLayer *layer);
 
 /**
  * Shows (nonzero) or hides the layer.
  */
-int32_t bk_tilelayer_set_visible(BkTileLayer *layer, int32_t visible);
+int32_t bk_tile_layer_set_visible(BkTileLayer *layer, int32_t visible);
 
 /**
  * Writes the tile id at cell (`x`, `y`) to `*id` (may be null): 1, or 0 outside the layer.
  */
-int32_t bk_tilelayer_get(const BkTileLayer *layer, uint32_t x, uint32_t y, uint32_t *id);
+int32_t bk_tile_layer_get(const BkTileLayer *layer, uint32_t x, uint32_t y, uint32_t *id);
 
 /**
  * Puts tile id `id` at cell (`x`, `y`) (0 empties it). `BK_ERR_INVALID` outside the layer.
  */
-int32_t bk_tilelayer_set(BkTileLayer *layer, uint32_t x, uint32_t y, uint32_t id);
+int32_t bk_tile_layer_set(BkTileLayer *layer, uint32_t x, uint32_t y, uint32_t id);
 
 /**
  * Puts tile id `id` in every cell of the `w` by `h` block at (`x`, `y`); the part outside the layer is ignored.
  */
-int32_t bk_tilelayer_fill_rect(BkTileLayer *layer,
-                               uint32_t x,
-                               uint32_t y,
-                               uint32_t w,
-                               uint32_t h,
-                               uint32_t id);
+int32_t bk_tile_layer_fill_rect(BkTileLayer *layer,
+                                uint32_t x,
+                                uint32_t y,
+                                uint32_t w,
+                                uint32_t h,
+                                uint32_t id);
 
 /**
  * Empties every cell.
  */
-int32_t bk_tilelayer_clear(BkTileLayer *layer);
+int32_t bk_tile_layer_clear(BkTileLayer *layer);
 
 /**
  * Every cell's id, row by row from the top (`width * height` of them), as a list.
  */
-int32_t bk_tilelayer_tiles(const BkTileLayer *layer, uint32_t *ids, size_t cap, size_t *count);
+int32_t bk_tile_layer_tiles(const BkTileLayer *layer, uint32_t *ids, size_t cap, size_t *count);
 
 /**
  * Replaces every cell's id with `ids`, row by row from the top. `len` must be `width * height`
  * (`BK_ERR_INVALID` otherwise, changing nothing).
  */
-int32_t bk_tilelayer_set_tiles(BkTileLayer *layer, const uint32_t *ids, size_t len);
+int32_t bk_tile_layer_set_tiles(BkTileLayer *layer, const uint32_t *ids, size_t len);
 
 /**
  * Writes the world rectangle of cell (`x`, `y`) to `*rect` (may be null): 1, or 0 outside the layer.
  */
-int32_t bk_tilelayer_cell_rect(const BkTileLayer *layer,
-                               uint32_t x,
-                               uint32_t y,
-                               BkAabb *rect);
+int32_t bk_tile_layer_cell_rect(const BkTileLayer *layer,
+                                uint32_t x,
+                                uint32_t y,
+                                BkAabb *rect);
 
 /**
  * Writes the world rectangle the whole layer covers to `*rect`.
  */
-int32_t bk_tilelayer_world_bounds(const BkTileLayer *layer, BkAabb *rect);
+int32_t bk_tile_layer_world_bounds(const BkTileLayer *layer, BkAabb *rect);
 
 /**
  * Writes the cell world point `p` lies in to `*x`, `*y` (either may be null): 1, or 0 outside the layer. A point
  * on an edge belongs to the cell right of or below it.
  */
-int32_t bk_tilelayer_cell_at(const BkTileLayer *layer,
-                             BkVec2 p,
-                             uint32_t *x,
-                             uint32_t *y);
+int32_t bk_tile_layer_cell_at(const BkTileLayer *layer,
+                              BkVec2 p,
+                              uint32_t *x,
+                              uint32_t *y);
 
 /**
  * Writes the block of cells touching world rectangle `r` to `*x0`, `*y0`, `*x1`, `*y1`: columns `x0..x1` and rows
  * `y0..y1`, half-open and inside the layer (empty when `r` misses it). It may hold one extra cell on each side.
  */
-int32_t bk_tilelayer_cells_in(const BkTileLayer *layer,
-                              BkAabb r,
-                              uint32_t *x0,
-                              uint32_t *y0,
-                              uint32_t *x1,
-                              uint32_t *y1);
+int32_t bk_tile_layer_cells_in(const BkTileLayer *layer,
+                               BkAabb r,
+                               uint32_t *x0,
+                               uint32_t *y0,
+                               uint32_t *x1,
+                               uint32_t *y1);
 
 /**
  * The layer as tile layer text (UTF-8, not zero-terminated): writes at most `cap` bytes to `buf` (may be null when
  * `cap` is 0) and the full length to `*len`. Call with a null buffer first to learn the length.
  */
-int32_t bk_tilelayer_to_text(const BkTileLayer *layer,
-                             uint8_t *buf,
-                             size_t cap,
-                             size_t *len);
+int32_t bk_tile_layer_to_text(const BkTileLayer *layer,
+                              uint8_t *buf,
+                              size_t cap,
+                              size_t *len);
 
 /**
  * Makes a layer from tile layer text (`len` bytes of UTF-8). `BK_ERR_INVALID` if the text is wrong, with the line
- * (from 1) written to `*line` (may be null) and the problem in the message. Free with `bk_tilelayer_free`.
+ * (from 1) written to `*line` (may be null) and the problem in the message. Free with `bk_tile_layer_free`.
  */
-int32_t bk_tilelayer_from_text(const char *text,
-                               size_t len,
-                               uint32_t *line,
-                               BkTileLayer **out_layer);
+int32_t bk_tile_layer_from_text(const char *text,
+                                size_t len,
+                                uint32_t *line,
+                                BkTileLayer **out_layer);
 
 /**
  * Reads a layer from the file at `path` (`len` bytes of UTF-8). `BK_ERR_IO` if it cannot be read, or
- * `BK_ERR_INVALID` as for `bk_tilelayer_from_text`. Free with `bk_tilelayer_free`.
+ * `BK_ERR_INVALID` as for `bk_tile_layer_from_text`. Free with `bk_tile_layer_free`.
  */
-int32_t bk_tilelayer_load(const char *path,
-                          size_t len,
-                          uint32_t *line,
-                          BkTileLayer **out_layer);
+int32_t bk_tile_layer_load(const char *path,
+                           size_t len,
+                           uint32_t *line,
+                           BkTileLayer **out_layer);
 
 /**
  * Writes the layer as tile layer text to the file at `path` (`len` bytes of UTF-8). `BK_ERR_IO` if it cannot be
  * written.
  */
-int32_t bk_tilelayer_save(const BkTileLayer *layer,
-                          const char *path,
-                          size_t len);
+int32_t bk_tile_layer_save(const BkTileLayer *layer,
+                           const char *path,
+                           size_t len);
 
 /**
  * Draws the cells of `layer` that `camera` can see onto `dst`, each frame cut from `image` by `*sheet` (filled by
@@ -12501,7 +12535,7 @@ int32_t bk_gpu_canvas_draw_tiles(BkGpuCanvas *canvas,
 /**
  * How many tile layer handles are live (for finding leaks).
  */
-size_t bk_tilelayer_live_handles(void);
+size_t bk_tile_layer_live_handles(void);
 
 /**
  * Writes the default body options (layer 1, every mask bit, friction 0.5, restitution 0, user data 0) to `*options`.
@@ -12513,95 +12547,95 @@ int32_t bk_tile_body_options_default(BkTileBodyOptions *options);
  * whole layer is one chunk; 16 suits most levels). `mode` says which cells are solid: `BK_TILE_SOLID_ANY` (every
  * non-empty cell; `items` may be null), `BK_TILE_SOLID_FRAMES` (cells showing one of the `count` frames in `items`)
  * or `BK_TILE_SOLID_IDS` (cells holding exactly one of the ids). The rectangles are built at once; nothing is in a
- * grid or world until a sync. Free with `bk_tilecollider_free`.
+ * grid or world until a sync. Free with `bk_tile_collider_free`.
  */
-int32_t bk_tilecollider_new(const BkTileLayer *layer,
-                            uint32_t mode,
-                            const uint32_t *items,
-                            size_t count,
-                            uint32_t chunk,
-                            BkTileCollider **out_collider);
+int32_t bk_tile_collider_new(const BkTileLayer *layer,
+                             uint32_t mode,
+                             const uint32_t *items,
+                             size_t count,
+                             uint32_t chunk,
+                             BkTileCollider **out_collider);
 
 /**
- * As `bk_tilecollider_new`, with `solid(id, user)` saying which ids are solid (see `BkTileSolidFn`).
+ * As `bk_tile_collider_new`, with `solid(id, user)` saying which ids are solid (see `BkTileSolidFn`).
  */
-int32_t bk_tilecollider_new_fn(const BkTileLayer *layer,
-                               BkTileSolidFn solid,
-                               void *user,
-                               uint32_t chunk,
-                               BkTileCollider **out_collider);
+int32_t bk_tile_collider_new_fn(const BkTileLayer *layer,
+                                BkTileSolidFn solid,
+                                void *user,
+                                uint32_t chunk,
+                                BkTileCollider **out_collider);
 
 /**
  * Frees the handle. Its shapes stay in the grid or world: detach first to remove them.
  */
-int32_t bk_tilecollider_free(BkTileCollider *collider);
+int32_t bk_tile_collider_free(BkTileCollider *collider);
 
 /**
  * Writes the chunk size in cells (0: the whole layer is one chunk) to `*chunk`.
  */
-int32_t bk_tilecollider_chunk(const BkTileCollider *collider, uint32_t *chunk);
+int32_t bk_tile_collider_chunk(const BkTileCollider *collider, uint32_t *chunk);
 
 /**
- * Changes which cells are solid, as for `bk_tilecollider_new`; everything is rebuilt on the next rebuild or sync.
+ * Changes which cells are solid, as for `bk_tile_collider_new`; everything is rebuilt on the next rebuild or sync.
  */
-int32_t bk_tilecollider_set_solid(BkTileCollider *collider,
-                                  uint32_t mode,
-                                  const uint32_t *items,
-                                  size_t count);
+int32_t bk_tile_collider_set_solid(BkTileCollider *collider,
+                                   uint32_t mode,
+                                   const uint32_t *items,
+                                   size_t count);
 
 /**
  * Changes which cells are solid to those `solid(id, user)` answers 1 for; everything is rebuilt on the next rebuild
  * or sync.
  */
-int32_t bk_tilecollider_set_solid_fn(BkTileCollider *collider,
-                                     BkTileSolidFn solid,
-                                     void *user);
+int32_t bk_tile_collider_set_solid_fn(BkTileCollider *collider,
+                                      BkTileSolidFn solid,
+                                      void *user);
 
 /**
  * Marks the chunks touching cells `x..x+w`, `y..y+h` (clipped to the layer) to be rebuilt: call it after changing
  * those cells.
  */
-int32_t bk_tilecollider_invalidate(BkTileCollider *collider,
-                                   uint32_t x,
-                                   uint32_t y,
-                                   uint32_t w,
-                                   uint32_t h);
+int32_t bk_tile_collider_invalidate(BkTileCollider *collider,
+                                    uint32_t x,
+                                    uint32_t y,
+                                    uint32_t w,
+                                    uint32_t h);
 
 /**
  * Marks every chunk to be rebuilt.
  */
-int32_t bk_tilecollider_invalidate_all(BkTileCollider *collider);
+int32_t bk_tile_collider_invalidate_all(BkTileCollider *collider);
 
 /**
  * Re-merges the marked chunks of `layer` (all of them if its size, tile size or offset changed) without touching
  * the grid or world, and writes how many chunks' rectangles changed to `*changed` (may be null). The syncs do
  * this themselves.
  */
-int32_t bk_tilecollider_rebuild(BkTileCollider *collider,
-                                const BkTileLayer *layer,
-                                size_t *changed);
+int32_t bk_tile_collider_rebuild(BkTileCollider *collider,
+                                 const BkTileLayer *layer,
+                                 size_t *changed);
 
 /**
  * Every rectangle (world units) as of the last rebuild or sync, chunk by chunk, as a list.
  */
-int32_t bk_tilecollider_rects(const BkTileCollider *collider,
-                              BkAabb *rects,
-                              size_t cap,
-                              size_t *count);
+int32_t bk_tile_collider_rects(const BkTileCollider *collider,
+                               BkAabb *rects,
+                               size_t cap,
+                               size_t *count);
 
 /**
- * The ids of the collider's shapes (or bodies) in its grid or world, in the order of `bk_tilecollider_rects` as of
+ * The ids of the collider's shapes (or bodies) in its grid or world, in the order of `bk_tile_collider_rects` as of
  * the last sync, as a list; empty before the first sync and after a detach.
  */
-int32_t bk_tilecollider_ids(const BkTileCollider *collider,
-                            uint32_t *ids,
-                            size_t cap,
-                            size_t *count);
+int32_t bk_tile_collider_ids(const BkTileCollider *collider,
+                             uint32_t *ids,
+                             size_t cap,
+                             size_t *count);
 
 /**
  * 1 if shape or body `id` is one of the collider's, 0 if not.
  */
-int32_t bk_tilecollider_owns(const BkTileCollider *collider, uint32_t id);
+int32_t bk_tile_collider_owns(const BkTileCollider *collider, uint32_t id);
 
 /**
  * Rebuilds what is out of date and brings `grid`'s shapes in line: changed chunks' old shapes are removed and their
@@ -12609,34 +12643,34 @@ int32_t bk_tilecollider_owns(const BkTileCollider *collider, uint32_t id);
  * options re-add every shape. A collider feeds one grid or world: another live one is `BK_ERR_INVALID` until you
  * detach (one that was freed is simply forgotten).
  */
-int32_t bk_tilecollider_sync_grid(BkTileCollider *collider,
-                                  const BkTileLayer *layer,
-                                  BkCollideGrid *grid,
-                                  const BkTileBodyOptions *options);
+int32_t bk_tile_collider_sync_grid(BkTileCollider *collider,
+                                   const BkTileLayer *layer,
+                                   BkCollideGrid *grid,
+                                   const BkTileBodyOptions *options);
 
 /**
- * As `bk_tilecollider_sync_grid`, with the rectangles as static bodies in `world`, given the options' friction and
+ * As `bk_tile_collider_sync_grid`, with the rectangles as static bodies in `world`, given the options' friction and
  * restitution too.
  */
-int32_t bk_tilecollider_sync_world(BkTileCollider *collider,
-                                   const BkTileLayer *layer,
-                                   BkPhysicsWorld *world,
-                                   const BkTileBodyOptions *options);
+int32_t bk_tile_collider_sync_world(BkTileCollider *collider,
+                                    const BkTileLayer *layer,
+                                    BkPhysicsWorld *world,
+                                    const BkTileBodyOptions *options);
 
 /**
  * Removes every shape the collider added to `grid`, so it can sync with another grid or a world.
  */
-int32_t bk_tilecollider_detach_grid(BkTileCollider *collider, BkCollideGrid *grid);
+int32_t bk_tile_collider_detach_grid(BkTileCollider *collider, BkCollideGrid *grid);
 
 /**
  * Removes every body the collider added to `world`, so it can sync with another world or a grid.
  */
-int32_t bk_tilecollider_detach_world(BkTileCollider *collider, BkPhysicsWorld *world);
+int32_t bk_tile_collider_detach_world(BkTileCollider *collider, BkPhysicsWorld *world);
 
 /**
  * How many tile collider handles are live (for finding leaks).
  */
-size_t bk_tilecollider_live_handles(void);
+size_t bk_tile_collider_live_handles(void);
 
 /**
  * Gamepads from the operating system (IOKit on macOS, evdev on Linux, XInput on Windows) plus any virtual pads you add.
@@ -12897,19 +12931,26 @@ int32_t bk_sprite_sheet_frame(const BkSpriteSheet *sheet,
                               int32_t *h);
 
 /**
- * A new animation of `n` steps: step `i` shows frame number `frames[i]` for `seconds[i]` seconds (each above 0 and
- * at most `BK_MAX_FRAME_TIME`), played as `playback` says (`BK_ANIM_*`). Free it with `bk_animation_free`. Null
- * if `n` is 0, a pointer is null, a time or the playback is out of range; `bk_last_error_message` says which.
+ * A new animation in `*out_animation` of `n` steps: step `i` shows frame number `frames[i]` for `seconds[i]`
+ * seconds (each above 0 and at most `BK_MAX_FRAME_TIME`), played as `playback` says (`BK_ANIM_*`). Free it with
+ * `bk_animation_free`. `BK_ERR_NULL` for a null array, `BK_ERR_INVALID` if `n` is 0, or a time or the playback is
+ * out of range; `bk_last_error_message` says which.
  */
-BkAnimation *bk_animation_new(const uint32_t *frames,
-                              const double *seconds,
-                              size_t n,
-                              uint32_t playback);
+int32_t bk_animation_new(const uint32_t *frames,
+                         const double *seconds,
+                         size_t n,
+                         uint32_t playback,
+                         BkAnimation **out_animation);
 
 /**
- * Frees an animation. Null is ignored.
+ * Frees an animation. Null is `BK_OK`; a handle not live is `BK_ERR_HANDLE`.
  */
-void bk_animation_free(BkAnimation *a);
+int32_t bk_animation_free(BkAnimation *a);
+
+/**
+ * How many animation handles are live.
+ */
+size_t bk_animation_live_handles(void);
 
 /**
  * Let `seconds` pass. Negative, zero and non-finite times are ignored. Time is kept in whole microseconds, so the
@@ -12924,22 +12965,22 @@ int32_t bk_animation_update(BkAnimation *a,
 int32_t bk_animation_set_time(BkAnimation *a, double seconds);
 
 /**
- * Seconds since the start (0 for null).
+ * Seconds since the start, in `*out_seconds`.
  */
-double bk_animation_time(const BkAnimation *a);
+int32_t bk_animation_time(const BkAnimation *a, double *out_seconds);
 
 /**
- * The frame number to show now (0 for null).
+ * The frame number to show now, in `*out_frame`.
  */
-uint32_t bk_animation_frame(const BkAnimation *a);
+int32_t bk_animation_frame(const BkAnimation *a, uint32_t *out_frame);
 
 /**
- * Which step is showing now, 0 for the first (0 for null).
+ * Which step is showing now (0 for the first), in `*out_step`.
  */
-size_t bk_animation_step(const BkAnimation *a);
+int32_t bk_animation_step(const BkAnimation *a, size_t *out_step);
 
 /**
- * 1 once a `BK_ANIM_ONCE` animation has played to the end, else 0 (also for null).
+ * 1 once a `BK_ANIM_ONCE` animation has played to the end, else 0 (also for a null or dead handle).
  */
 int32_t bk_animation_finished(const BkAnimation *a);
 
@@ -13142,7 +13183,7 @@ int32_t bk_emitter_update(BkEmitter *emitter,
  * As `bk_emitter_update`, with particles colliding with the shapes in `grid` as the config's `collision` says:
  * each particle's move is cast as a segment through the grid (with `collision_mask`), so fast particles never pass
  * through thin walls; it dies or bounces at the first shape it meets. Feed tiles in with
- * `bk_tilecollider_sync_grid`.
+ * `bk_tile_collider_sync_grid`.
  */
 int32_t bk_emitter_update_grid(BkEmitter *emitter,
                                float dt,
@@ -13191,114 +13232,114 @@ int32_t bk_emitter_clear(BkEmitter *emitter);
 size_t bk_emitter_live_handles(void);
 
 /**
- * Makes an empty particle set; the emitters it makes with `bk_particleset_spawn` take seeds drawn from `seed`.
- * Free it with `bk_particleset_free`.
+ * Makes an empty particle set; the emitters it makes with `bk_particle_set_spawn` take seeds drawn from `seed`.
+ * Free it with `bk_particle_set_free`.
  */
-int32_t bk_particleset_new(uint32_t seed,
-                           BkParticleSet **out_set);
+int32_t bk_particle_set_new(uint32_t seed,
+                            BkParticleSet **out_set);
 
 /**
- * Frees the handle and every emitter in the set. Emitter handles from `bk_particleset_emitter` stay live (free
+ * Frees the handle and every emitter in the set. Emitter handles from `bk_particle_set_emitter` stay live (free
  * them too) but their calls are `BK_ERR_INVALID` from now on.
  */
-int32_t bk_particleset_free(BkParticleSet *set);
+int32_t bk_particle_set_free(BkParticleSet *set);
 
 /**
  * Adds a copy of `emitter` (particles, state and randomness included; your handle stays yours and unchanged). It
- * stays until `bk_particleset_remove`. Writes its id (from 1) to `*id`.
+ * stays until `bk_particle_set_remove`. Writes its id (from 1) to `*id`.
  */
-int32_t bk_particleset_add(BkParticleSet *set,
-                           const BkEmitter *emitter,
-                           uint32_t *id);
+int32_t bk_particle_set_add(BkParticleSet *set,
+                            const BkEmitter *emitter,
+                            uint32_t *id);
 
 /**
  * Makes an emitter from `*config` at `position` (seeded from the set), starts it, and removes it by itself once it
  * is done. Give it a `duration` (or stop it) or it never finishes. Writes its id to `*id`.
  */
-int32_t bk_particleset_spawn(BkParticleSet *set,
-                             const BkEmitterConfig *config,
-                             BkVec2 position,
-                             uint32_t *id);
+int32_t bk_particle_set_spawn(BkParticleSet *set,
+                              const BkEmitterConfig *config,
+                              BkVec2 position,
+                              uint32_t *id);
 
 /**
  * 1 and a new handle for the emitter with this id in `*out_emitter` (use it with every `bk_emitter_*` call; free it
  * with `bk_emitter_free`), or 0 and null if there is no such emitter.
  */
-int32_t bk_particleset_emitter(const BkParticleSet *set,
-                               uint32_t id,
-                               BkEmitter **out_emitter);
+int32_t bk_particle_set_emitter(const BkParticleSet *set,
+                                uint32_t id,
+                                BkEmitter **out_emitter);
 
 /**
  * 1 if the set has an emitter with this id, else 0.
  */
-int32_t bk_particleset_contains(const BkParticleSet *set, uint32_t id);
+int32_t bk_particle_set_contains(const BkParticleSet *set, uint32_t id);
 
 /**
- * 1 if the emitter was made by `bk_particleset_spawn` and so removes itself when done, else 0 (also for no such id).
+ * 1 if the emitter was made by `bk_particle_set_spawn` and so removes itself when done, else 0 (also for no such id).
  */
-int32_t bk_particleset_is_one_shot(const BkParticleSet *set,
-                                   uint32_t id);
+int32_t bk_particle_set_is_one_shot(const BkParticleSet *set,
+                                    uint32_t id);
 
 /**
  * Takes the emitter with this id out, particles and all: 1, with a new handle owning it in `*out_emitter` (which
  * may be null if you do not want it), or 0 if there is no such id.
  */
-int32_t bk_particleset_remove(BkParticleSet *set,
-                              uint32_t id,
-                              BkEmitter **out_emitter);
+int32_t bk_particle_set_remove(BkParticleSet *set,
+                               uint32_t id,
+                               BkEmitter **out_emitter);
 
 /**
  * Writes how many emitters are in the set to `*len`.
  */
-int32_t bk_particleset_len(const BkParticleSet *set, size_t *len);
+int32_t bk_particle_set_len(const BkParticleSet *set, size_t *len);
 
 /**
  * Writes the emitters' ids, lowest first, to `(ids, cap, *count)`.
  */
-int32_t bk_particleset_ids(const BkParticleSet *set, uint32_t *ids, size_t cap, size_t *count);
+int32_t bk_particle_set_ids(const BkParticleSet *set, uint32_t *ids, size_t cap, size_t *count);
 
 /**
  * Writes every live particle (emitters lowest id first, each emitter's oldest first: the order to draw them in) to
  * `(particles, cap, *count)`.
  */
-int32_t bk_particleset_particles(const BkParticleSet *set,
-                                 BkParticle *particles,
-                                 size_t cap,
-                                 size_t *count);
+int32_t bk_particle_set_particles(const BkParticleSet *set,
+                                  BkParticle *particles,
+                                  size_t cap,
+                                  size_t *count);
 
 /**
  * Writes how many particles are live over all emitters to `*count`.
  */
-int32_t bk_particleset_particle_count(const BkParticleSet *set, size_t *count);
+int32_t bk_particle_set_particle_count(const BkParticleSet *set, size_t *count);
 
 /**
  * Removes every emitter. Ids are still never reused.
  */
-int32_t bk_particleset_clear(BkParticleSet *set);
+int32_t bk_particle_set_clear(BkParticleSet *set);
 
 /**
  * Updates every emitter (lowest id first), then removes one-shot emitters that are done. Negative, zero and
  * non-finite times are ignored.
  */
-int32_t bk_particleset_update(BkParticleSet *set,
-                              float dt);
+int32_t bk_particle_set_update(BkParticleSet *set,
+                               float dt);
 
 /**
- * As `bk_particleset_update`, with every emitter's particles colliding with `grid` (see `bk_emitter_update_grid`).
+ * As `bk_particle_set_update`, with every emitter's particles colliding with `grid` (see `bk_emitter_update_grid`).
  */
-int32_t bk_particleset_update_grid(BkParticleSet *set,
-                                   float dt,
-                                   const BkCollideGrid *grid);
+int32_t bk_particle_set_update_grid(BkParticleSet *set,
+                                    float dt,
+                                    const BkCollideGrid *grid);
 
 /**
- * As `bk_particleset_update_grid`, colliding with the bodies of a physics world.
+ * As `bk_particle_set_update_grid`, colliding with the bodies of a physics world.
  */
-int32_t bk_particleset_update_world(BkParticleSet *set, float dt, const BkPhysicsWorld *world);
+int32_t bk_particle_set_update_world(BkParticleSet *set, float dt, const BkPhysicsWorld *world);
 
 /**
  * How many particle set handles are live (for finding leaks).
  */
-size_t bk_particleset_live_handles(void);
+size_t bk_particle_set_live_handles(void);
 
 /**
  * Draws `count` particles from `particles` in order onto `dst` in `*style` (`NULL` for solid squares), as solid
@@ -13325,11 +13366,11 @@ int32_t bk_surface_draw_emitter(BkSurface *dst,
 /**
  * Draws every particle of the set in draw order, as `bk_surface_draw_particles` does.
  */
-int32_t bk_surface_draw_particleset(BkSurface *dst,
-                                    const BkParticleSet *set,
-                                    const BkParticleStyle *style,
-                                    const BkSurface *image,
-                                    const BkCamera *camera);
+int32_t bk_surface_draw_particle_set(BkSurface *dst,
+                                     const BkParticleSet *set,
+                                     const BkParticleStyle *style,
+                                     const BkSurface *image,
+                                     const BkCamera *camera);
 
 #if defined(BK_GPU)
 /**
@@ -13359,20 +13400,29 @@ int32_t bk_gpu_canvas_draw_emitter(BkGpuCanvas *canvas,
 /**
  * Draws every particle of the set onto the canvas, as `bk_gpu_canvas_draw_particles` does.
  */
-int32_t bk_gpu_canvas_draw_particleset(BkGpuCanvas *canvas,
-                                       const BkParticleSet *set,
-                                       const BkParticleStyle *style,
-                                       const BkGpuImage *image,
-                                       const BkCamera *camera);
+int32_t bk_gpu_canvas_draw_particle_set(BkGpuCanvas *canvas,
+                                        const BkParticleSet *set,
+                                        const BkParticleStyle *style,
+                                        const BkGpuImage *image,
+                                        const BkCamera *camera);
 #endif
 
 /**
- * Make a timer scheduler. With `manual` nonzero its clock only moves when you call `bk_timers_advance` (for
- * tests and simulations); with 0 it follows real time. Free it with `bk_timers_free`.
+ * Makes a timer scheduler in `*out_timers`. With `manual` nonzero its clock only moves when you call
+ * `bk_timers_advance` (for tests and simulations); with 0 it follows real time. Free it with `bk_timers_free`.
  */
-BkTimers *bk_timers_new(int32_t manual);
+int32_t bk_timers_new(int32_t manual,
+                      BkTimers **out_timers);
 
-void bk_timers_free(BkTimers *t);
+/**
+ * Frees a scheduler. Null is `BK_OK`; a handle not live is `BK_ERR_HANDLE`.
+ */
+int32_t bk_timers_free(BkTimers *t);
+
+/**
+ * How many scheduler handles are live.
+ */
+size_t bk_timers_live_handles(void);
 
 /**
  * Start a timer that is first due `delay_ms` from now and then, if `repeat_ms` is not 0, every `repeat_ms`.
@@ -13396,8 +13446,9 @@ int32_t bk_timers_is_active(const BkTimers *t, uint32_t id);
 
 /**
  * Write the ids of the timers that are due now to `out` (at most `cap`, earliest first, ties in creation order)
- * and return how many. Repeating timers are rescheduled; a repeating timer that fell behind is reported once and
- * keeps its rhythm (missed ticks are skipped). If more than `cap` are due, the rest stay due for the next call.
+ * and return how many (0 for a null or dead handle). Repeating timers are rescheduled; a repeating timer that fell
+ * behind is reported once and keeps its rhythm (missed ticks are skipped). If more than `cap` are due, the rest stay
+ * due for the next call.
  */
 size_t bk_timers_poll(BkTimers *t,
                       uint32_t *out,
@@ -13405,12 +13456,12 @@ size_t bk_timers_poll(BkTimers *t,
 
 /**
  * Milliseconds until the next timer is due (0 if one is due now), or -1 if there are no timers. Handy for
- * deciding how long your own loop may sleep.
+ * deciding how long your own loop may sleep. -1 for a null handle too (`BK_ERR_NULL`), `BK_ERR_HANDLE` for a dead one.
  */
 int64_t bk_timers_next_due(BkTimers *t);
 
 /**
- * The scheduler's clock in milliseconds.
+ * The scheduler's clock in milliseconds (0 for a null or dead handle).
  */
 uint64_t bk_timers_now(const BkTimers *t);
 
@@ -13420,7 +13471,7 @@ uint64_t bk_timers_now(const BkTimers *t);
 int32_t bk_timers_advance(BkTimers *t, uint64_t ms);
 
 /**
- * How many timers are active.
+ * How many timers are active (0 for a null or dead handle).
  */
 size_t bk_timers_count(const BkTimers *t);
 
@@ -15744,9 +15795,15 @@ int32_t bk_font_set_clone(const BkFontSet *set,
                           BkFontSet **out_set);
 
 /**
- * Frees a font set (null is ignored; layouts made from it keep their own copy).
+ * Frees a font set (layouts made from it keep their own copy). Null is `BK_OK`; a handle not live is
+ * `BK_ERR_HANDLE`.
  */
-void bk_font_set_free(BkFontSet *set);
+int32_t bk_font_set_free(BkFontSet *set);
+
+/**
+ * How many font set handles are live.
+ */
+size_t bk_font_set_live_handles(void);
 
 /**
  * Adds every face of a TrueType or OpenType file (`len` bytes at `data`, copied; one face for `.ttf` and `.otf`,
@@ -15820,9 +15877,14 @@ int32_t bk_rich_text_new(const char *text_ptr,
 int32_t bk_rich_text_clone(const BkRichText *rich, BkRichText **out_rich);
 
 /**
- * Frees rich text (null is ignored).
+ * Frees rich text. Null is `BK_OK`; a handle not live is `BK_ERR_HANDLE`.
  */
-void bk_rich_text_free(BkRichText *rich);
+int32_t bk_rich_text_free(BkRichText *rich);
+
+/**
+ * How many rich text handles are live.
+ */
+size_t bk_rich_text_live_handles(void);
 
 /**
  * Adds a span: bytes `start` to `end` (on character boundaries) styled by CSS declaration text. Spans nest: a new
@@ -15890,9 +15952,14 @@ int32_t bk_font_set_layout(const BkFontSet *set,
                            BkLayout **out_layout);
 
 /**
- * Frees a layout (null is ignored).
+ * Frees a layout. Null is `BK_OK`; a handle not live is `BK_ERR_HANDLE`.
  */
-void bk_layout_free(BkLayout *layout);
+int32_t bk_layout_free(BkLayout *layout);
+
+/**
+ * How many layout handles are live.
+ */
+size_t bk_layout_live_handles(void);
 
 /**
  * Lays the text out again with options changed: the keys `options` gives change, the others stay.
@@ -22381,35 +22448,73 @@ int32_t bk_img_browser_user_places(const BkImgBrowser *browser,
 
 #if defined(BK_GPU)
 /**
- * Create a headless GPU context (software fallback if no GPU). Null on failure.
+ * Creates a headless GPU context in `*out_context` (software fallback if no GPU). `BK_ERR_GPU` with the reason
+ * on failure.
  */
-BkGpuContext *bk_gpu_context_new(void);
-#endif
-
-#if defined(BK_GPU)
-void bk_gpu_context_free(BkGpuContext *c);
+int32_t bk_gpu_context_new(BkGpuContext **out_context);
 #endif
 
 #if defined(BK_GPU)
 /**
- * Adapter description, e.g. "Apple M4 Pro (Metal, IntegratedGpu)". Returns the full length.
+ * Frees a context handle (from `bk_gpu_context_new` or `bk_gpu_window_context`; canvases, images and windows keep
+ * the device alive). Null is `BK_OK`; a handle not live is `BK_ERR_HANDLE`.
  */
-size_t bk_gpu_context_adapter_name(const BkGpuContext *c, uint8_t *buf, size_t cap);
+int32_t bk_gpu_context_free(BkGpuContext *c);
 #endif
 
 #if defined(BK_GPU)
-BkGpuCanvas *bk_gpu_canvas_new(const BkGpuContext *ctx, uint32_t w, uint32_t h);
+/**
+ * How many GPU context handles are live.
+ */
+size_t bk_gpu_context_live_handles(void);
 #endif
 
 #if defined(BK_GPU)
-void bk_gpu_canvas_free(BkGpuCanvas *c);
+/**
+ * Adapter description, e.g. "Apple M4 Pro (Metal, IntegratedGpu)", copied into `buf` (at most `cap` bytes, no
+ * terminator), its full length in `*out_len`.
+ */
+int32_t bk_gpu_context_adapter_name(const BkGpuContext *c,
+                                    uint8_t *buf,
+                                    size_t cap,
+                                    size_t *out_len);
 #endif
 
 #if defined(BK_GPU)
+/**
+ * Creates a `w` x `h` canvas on a context in `*out_canvas`. `BK_ERR_INVALID` for a size the device cannot make.
+ */
+int32_t bk_gpu_canvas_new(const BkGpuContext *ctx,
+                          uint32_t w,
+                          uint32_t h,
+                          BkGpuCanvas **out_canvas);
+#endif
+
+#if defined(BK_GPU)
+/**
+ * Frees a canvas. Null is `BK_OK`; a handle not live is `BK_ERR_HANDLE`; a window's canvas is `BK_ERR_INVALID`.
+ */
+int32_t bk_gpu_canvas_free(BkGpuCanvas *c);
+#endif
+
+#if defined(BK_GPU)
+/**
+ * How many canvas handles are live (windows' included).
+ */
+size_t bk_gpu_canvas_live_handles(void);
+#endif
+
+#if defined(BK_GPU)
+/**
+ * The canvas's width (0 for a null or dead handle).
+ */
 uint32_t bk_gpu_canvas_width(const BkGpuCanvas *c);
 #endif
 
 #if defined(BK_GPU)
+/**
+ * The canvas's height (0 for a null or dead handle).
+ */
 uint32_t bk_gpu_canvas_height(const BkGpuCanvas *c);
 #endif
 
@@ -22429,25 +22534,38 @@ int32_t bk_gpu_canvas_flush(BkGpuCanvas *c);
 
 #if defined(BK_GPU)
 /**
- * Flush and copy the canvas into a new software surface (free it with `bk_surface_free`). Null on failure.
+ * Flushes and copies the canvas into a new software surface in `*out_surface` (free it with `bk_surface_free`).
  */
-BkSurface *bk_gpu_canvas_read(BkGpuCanvas *c);
+int32_t bk_gpu_canvas_read(BkGpuCanvas *c,
+                           BkSurface **out_surface);
 #endif
 
 #if defined(BK_GPU)
 /**
- * Flush and copy the canvas, as it is now, into a new image on the same context (render to texture; free it with
- * `bk_gpu_image_free`). The copy stays on the GPU and draws exactly what `bk_gpu_canvas_read` would show; later
- * drawing on the canvas does not change it, and it may be drawn onto this canvas too. Null on failure.
+ * Flushes and copies the canvas, as it is now, into a new image on the same context in `*out_image` (render to
+ * texture; free it with `bk_gpu_image_free`). The copy stays on the GPU and draws exactly what `bk_gpu_canvas_read`
+ * would show; later drawing on the canvas does not change it, and it may be drawn onto this canvas too.
  */
-BkGpuImage *bk_gpu_canvas_to_image(BkGpuCanvas *c);
+int32_t bk_gpu_canvas_to_image(BkGpuCanvas *c,
+                               BkGpuImage **out_image);
 #endif
 
 #if defined(BK_GPU)
-int32_t bk_gpu_fill_rect(BkGpuCanvas *c, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t rgba);
+/**
+ * Fills a rectangle (clipped to the canvas and its clip rectangle), as `bk_draw_rect` does on a surface.
+ */
+int32_t bk_gpu_fill_rect(BkGpuCanvas *c,
+                         int32_t x,
+                         int32_t y,
+                         int32_t w,
+                         int32_t h,
+                         uint32_t rgba);
 #endif
 
 #if defined(BK_GPU)
+/**
+ * Draws a rectangle's outline, `thickness` pixels wide, inside the rectangle.
+ */
 int32_t bk_gpu_rect_outline(BkGpuCanvas *c,
                             int32_t x,
                             int32_t y,
@@ -22458,10 +22576,16 @@ int32_t bk_gpu_rect_outline(BkGpuCanvas *c,
 #endif
 
 #if defined(BK_GPU)
+/**
+ * Draws a one-pixel line from (`x0`, `y0`) to (`x1`, `y1`).
+ */
 int32_t bk_gpu_line(BkGpuCanvas *c, int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint32_t rgba);
 #endif
 
 #if defined(BK_GPU)
+/**
+ * Draws a line `width` pixels wide (a width of 1 or less draws a one-pixel line).
+ */
 int32_t bk_gpu_line_thick(BkGpuCanvas *c,
                           int32_t x0,
                           int32_t y0,
@@ -22472,10 +22596,16 @@ int32_t bk_gpu_line_thick(BkGpuCanvas *c,
 #endif
 
 #if defined(BK_GPU)
+/**
+ * Fills a circle of radius `r` around (`cx`, `cy`).
+ */
 int32_t bk_gpu_fill_circle(BkGpuCanvas *c, int32_t cx, int32_t cy, int32_t r, uint32_t rgba);
 #endif
 
 #if defined(BK_GPU)
+/**
+ * Draws a circle's one-pixel outline.
+ */
 int32_t bk_gpu_circle_outline(BkGpuCanvas *c, int32_t cx, int32_t cy, int32_t r, uint32_t rgba);
 #endif
 
@@ -22502,20 +22632,37 @@ int32_t bk_gpu_font_draw(BkGpuCanvas *c,
 
 #if defined(BK_GPU)
 /**
- * Upload a software surface to the GPU. Null on failure.
+ * Uploads a software surface to the GPU as an image in `*out_image`.
  */
-BkGpuImage *bk_gpu_image_new(const BkGpuContext *ctx, const BkSurface *s);
+int32_t bk_gpu_image_new(const BkGpuContext *ctx, const BkSurface *s, BkGpuImage **out_image);
 #endif
 
 #if defined(BK_GPU)
-void bk_gpu_image_free(BkGpuImage *i);
+/**
+ * Frees an image (from `bk_gpu_image_new`, `bk_gpu_canvas_to_image` or `bk_gpu_window_image_new`). Null is
+ * `BK_OK`; a handle not live is `BK_ERR_HANDLE`.
+ */
+int32_t bk_gpu_image_free(BkGpuImage *i);
 #endif
 
 #if defined(BK_GPU)
+/**
+ * How many GPU image handles are live.
+ */
+size_t bk_gpu_image_live_handles(void);
+#endif
+
+#if defined(BK_GPU)
+/**
+ * The image's width (0 for a null or dead handle).
+ */
 uint32_t bk_gpu_image_width(const BkGpuImage *i);
 #endif
 
 #if defined(BK_GPU)
+/**
+ * The image's height (0 for a null or dead handle).
+ */
 uint32_t bk_gpu_image_height(const BkGpuImage *i);
 #endif
 
@@ -22579,6 +22726,13 @@ int32_t bk_gpu_canvas_clip(const BkGpuCanvas *c, int32_t *x, int32_t *y, int32_t
 
 #if (defined(BK_GPU) && defined(BK_WINDOW))
 /**
+ * How many GPU window handles are live.
+ */
+size_t bk_gpu_window_live_handles(void);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
  * Run the main loop until a callback returns 0 (see `bk_display_run`). `fps` 0 paces frames by vsync.
  * Frames keep coming while the window is being resized. Main thread only.
  */
@@ -22607,12 +22761,12 @@ int32_t bk_gpu_window_key_down(const BkGpuWindow *d,
 
 #if (defined(BK_GPU) && defined(BK_WINDOW))
 /**
- * Write up to `cap` of the codes of the keys now held to `out` (in code order). Returns how many keys are
- * held in all, which may be more than `cap`. `out` may be null to just count.
+ * `bk_display_pressed_keys` for a GPU window.
  */
-size_t bk_gpu_window_pressed_keys(const BkGpuWindow *d,
-                                  int32_t *out,
-                                  size_t cap);
+int32_t bk_gpu_window_pressed_keys(const BkGpuWindow *d,
+                                   int32_t *out,
+                                   size_t cap,
+                                   size_t *out_count);
 #endif
 
 #if (defined(BK_GPU) && defined(BK_WINDOW))
@@ -22658,15 +22812,13 @@ uint32_t bk_gpu_window_cursor(const BkGpuWindow *d);
 
 #if (defined(BK_GPU) && defined(BK_WINDOW))
 /**
- * The full path of a file dropped on (`BK_EV_DROPFILE`) or dragged over (`BK_EV_DROPHOVER`) the window, by the
- * serial in its event's `c`, as UTF-8 copied into `buf` (at most `cap` bytes, no terminator; `buf` may be null to
- * ask the length). Returns the path's full length (the event's `d`); 0 for a serial the window does not keep (it
- * keeps its last 256 paths) or a null window.
+ * `bk_display_drop_path` for a GPU window.
  */
-size_t bk_gpu_window_drop_path(const BkGpuWindow *d,
-                               uint32_t serial,
-                               uint8_t *buf,
-                               size_t cap);
+int32_t bk_gpu_window_drop_path(const BkGpuWindow *d,
+                                uint32_t serial,
+                                uint8_t *buf,
+                                size_t cap,
+                                size_t *out_len);
 #endif
 
 #if (defined(BK_GPU) && defined(BK_WINDOW))
@@ -22680,28 +22832,32 @@ int32_t bk_gpu_window_set_cursor_grab(const BkGpuWindow *d,
 
 #if (defined(BK_GPU) && defined(BK_WINDOW))
 /**
- * Open a GPU window as `opts` says (see `bk_window_options`; with `BK_SURFACE_FOLLOW` the canvas follows the
- * window's size, and `opts->vsync` picks how frames are presented), titled with `title_len` bytes of UTF-8 at
- * `title` (null with 0 for no title). Main thread only. Null on failure, with the reason in `bk_last_error`.
+ * Opens a GPU window in `*out_window` as `opts` says (see `bk_window_options`; with `BK_SURFACE_FOLLOW` the
+ * canvas follows the window's size, and `opts->vsync` picks how frames are presented), titled with `title_len`
+ * bytes of UTF-8 at `title` (null with 0 for no title). Main thread only. `BK_ERR_INVALID` for options that
+ * cannot be, `BK_ERR_GPU` or `BK_ERR_DISPLAY` when it cannot be opened, with the reason in
+ * `bk_last_error_message`.
  *
  * A window opened while other GPU windows are open shares the GPU context of the first of them that can
  * present to it (images and canvases made for one then work in all); if none can, it gets its own.
  */
-BkGpuWindow *bk_gpu_window_open_ex(const BkWindowOptions *opts,
-                                   const char *title,
-                                   size_t title_len);
+int32_t bk_gpu_window_open_ex(const BkWindowOptions *opts,
+                              const char *title,
+                              size_t title_len,
+                              BkGpuWindow **out_window);
 #endif
 
 #if (defined(BK_GPU) && defined(BK_WINDOW))
 /**
  * Like `bk_gpu_window_open_ex`, on the GPU context `ctx` (from `bk_gpu_context_new` or
  * `bk_gpu_window_context`; the window keeps what it needs, so `ctx` may be freed afterwards): images and
- * canvases made on it work in this window. Null if `ctx` is null or its adapter cannot present to the window.
+ * canvases made on it work in this window. `BK_ERR_GPU` if its adapter cannot present to the window.
  */
-BkGpuWindow *bk_gpu_window_open_shared(const BkWindowOptions *opts,
-                                       const char *title,
-                                       size_t title_len,
-                                       const BkGpuContext *ctx);
+int32_t bk_gpu_window_open_shared(const BkWindowOptions *opts,
+                                  const char *title,
+                                  size_t title_len,
+                                  const BkGpuContext *ctx,
+                                  BkGpuWindow **out_window);
 #endif
 
 #if (defined(BK_GPU) && defined(BK_WINDOW))
@@ -22791,12 +22947,13 @@ int32_t bk_gpu_window_set_vsync(BkGpuWindow *d, uint32_t mode);
 
 #if (defined(BK_GPU) && defined(BK_WINDOW))
 /**
- * Write up to `cap` of the vsync modes this window's system offers to `out`, in number order (always including
- * `BK_VSYNC_FIFO`). Returns how many there are in all. `out` may be null to count.
+ * Writes up to `cap` of the window's present modes (`BK_VSYNC_*`) that its device supports to `out`, and how
+ * many it has in all to `*out_count`. `out` may be null with `cap` 0 to count.
  */
-size_t bk_gpu_window_vsync_modes(const BkGpuWindow *d,
-                                 uint32_t *out,
-                                 size_t cap);
+int32_t bk_gpu_window_vsync_modes(const BkGpuWindow *d,
+                                  uint32_t *out,
+                                  size_t cap,
+                                  size_t *out_count);
 #endif
 
 #if (defined(BK_GPU) && defined(BK_WINDOW))
@@ -22857,39 +23014,43 @@ int32_t bk_gpu_window_monitor_info(const BkGpuWindow *d,
 
 #if (defined(BK_GPU) && defined(BK_WINDOW))
 /**
- * Monitor `i`'s name as UTF-8, copied into `buf` (at most `cap` bytes, no terminator). Returns the name's
- * full length; 0 if it has none, or there is no such monitor.
+ * `bk_display_monitor_name` for a GPU window.
  */
-size_t bk_gpu_window_monitor_name(const BkGpuWindow *d,
+int32_t bk_gpu_window_monitor_name(const BkGpuWindow *d,
+                                   uint32_t i,
+                                   uint8_t *buf,
+                                   size_t cap,
+                                   size_t *out_len);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
+ * `bk_display_video_modes` for a GPU window.
+ */
+int32_t bk_gpu_window_video_modes(const BkGpuWindow *d,
                                   uint32_t i,
-                                  uint8_t *buf,
-                                  size_t cap);
+                                  BkVideoMode *out,
+                                  size_t cap,
+                                  size_t *out_count);
 #endif
 
 #if (defined(BK_GPU) && defined(BK_WINDOW))
 /**
- * Write up to `cap` of monitor `i`'s video modes to `out` (largest first, then highest refresh rate), for
- * exclusive fullscreen. Returns how many it has in all (0 for no such monitor). `out` may be null to count.
+ * Opens a window showing a GPU canvas in `*out_window`. Must run on the main thread. `BK_ERR_GPU` or
+ * `BK_ERR_DISPLAY` with the reason on failure.
  */
-size_t bk_gpu_window_video_modes(const BkGpuWindow *d,
-                                 uint32_t i,
-                                 BkVideoMode *out,
-                                 size_t cap);
+int32_t bk_gpu_window_open(uint32_t w,
+                           uint32_t h,
+                           const char *title,
+                           BkGpuWindow **out_window);
 #endif
 
 #if (defined(BK_GPU) && defined(BK_WINDOW))
 /**
- * Open a window showing a GPU canvas. Must run on the main thread. Null on failure.
- */
-BkGpuWindow *bk_gpu_window_open(uint32_t w, uint32_t h, const char *title);
-#endif
-
-#if (defined(BK_GPU) && defined(BK_WINDOW))
-/**
- * Close a window opened with `bk_gpu_window_open*` and free it. Inside a run loop: a window closed from its
- * own frame callback vanishes at once and is freed when the callback returns; the window running the loop
- * cannot be closed (`BK_ERR_INVALID`: return 0 to stop the loop, then close it). Returns 0 (also for null)
- * or `BK_ERR_INVALID`.
+ * Close a window opened with `bk_gpu_window_open*` and free it (its canvas handle goes with it). Inside a run
+ * loop: a window closed from its own frame callback vanishes at once and is freed when the callback returns; the
+ * window running the loop cannot be closed (`BK_ERR_INVALID`: return 0 to stop the loop, then close it).
+ * Returns 0 (also for null), `BK_ERR_HANDLE` for a window closed already, or `BK_ERR_INVALID`.
  */
 int32_t bk_gpu_window_close(BkGpuWindow *d);
 #endif
@@ -22913,24 +23074,28 @@ int32_t bk_gpu_window_has_on_frame(const BkGpuWindow *d);
 
 #if (defined(BK_GPU) && defined(BK_WINDOW))
 /**
- * The window's canvas. Owned by the window: valid until `bk_gpu_window_close`; do not free it.
+ * The window's canvas in `*out_canvas`: the same handle every time, owned by the window, valid until
+ * `bk_gpu_window_close` (`bk_gpu_canvas_free` refuses it).
  */
-BkGpuCanvas *bk_gpu_window_canvas(BkGpuWindow *d);
+int32_t bk_gpu_window_canvas(BkGpuWindow *d,
+                             BkGpuCanvas **out_canvas);
 #endif
 
 #if (defined(BK_GPU) && defined(BK_WINDOW))
 /**
- * Upload a surface as an image usable on this window's canvas. Free it with `bk_gpu_image_free`.
+ * Uploads a surface as an image usable on this window's canvas, in `*out_image`. Free it with
+ * `bk_gpu_image_free`.
  */
-BkGpuImage *bk_gpu_window_image_new(BkGpuWindow *d, const BkSurface *s);
+int32_t bk_gpu_window_image_new(BkGpuWindow *d, const BkSurface *s, BkGpuImage **out_image);
 #endif
 
 #if (defined(BK_GPU) && defined(BK_WINDOW))
 /**
- * A new handle to the window's GPU context (free it with `bk_gpu_context_free`; the window keeps working), for
- * offscreen canvases and images that can be drawn onto the window's canvas. Null for a null window.
+ * A new handle to the window's GPU context in `*out_context` (free it with `bk_gpu_context_free`; the window
+ * keeps working), for offscreen canvases and images that can be drawn onto the window's canvas.
  */
-BkGpuContext *bk_gpu_window_context(const BkGpuWindow *d);
+int32_t bk_gpu_window_context(const BkGpuWindow *d,
+                              BkGpuContext **out_context);
 #endif
 
 #if (defined(BK_GPU) && defined(BK_WINDOW))
@@ -22948,11 +23113,21 @@ int32_t bk_gpu_window_poll(BkGpuWindow *d, BkInputEvent *out);
 #endif
 
 #if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
+ * Sets the window's title (zero-terminated UTF-8; null for none).
+ */
 int32_t bk_gpu_window_set_title(BkGpuWindow *d, const char *title);
 #endif
 
 #if (defined(BK_GPU) && defined(BK_WINDOW))
-size_t bk_gpu_window_adapter_name(const BkGpuWindow *d, uint8_t *buf, size_t cap);
+/**
+ * The window's adapter description, copied into `buf` (at most `cap` bytes, no terminator), its full length in
+ * `*out_len`.
+ */
+int32_t bk_gpu_window_adapter_name(const BkGpuWindow *d,
+                                   uint8_t *buf,
+                                   size_t cap,
+                                   size_t *out_len);
 #endif
 
 #if defined(BK_WINDOW)
@@ -22987,12 +23162,13 @@ int32_t bk_display_key_down(const BkDisplay *d,
 
 #if defined(BK_WINDOW)
 /**
- * Write up to `cap` of the codes of the keys now held to `out` (in code order). Returns how many keys are
- * held in all, which may be more than `cap`. `out` may be null to just count.
+ * Writes up to `cap` of the codes of the keys now held to `out` (in code order), and how many keys are held in all
+ * to `*out_count` (which may be more than `cap`). `out` may be null with `cap` 0 to just count.
  */
-size_t bk_display_pressed_keys(const BkDisplay *d,
-                               int32_t *out,
-                               size_t cap);
+int32_t bk_display_pressed_keys(const BkDisplay *d,
+                                int32_t *out,
+                                size_t cap,
+                                size_t *out_count);
 #endif
 
 #if defined(BK_WINDOW)
@@ -23039,14 +23215,16 @@ uint32_t bk_display_cursor(const BkDisplay *d);
 #if defined(BK_WINDOW)
 /**
  * The full path of a file dropped on (`BK_EV_DROPFILE`) or dragged over (`BK_EV_DROPHOVER`) the window, by the
- * serial in its event's `c`, as UTF-8 copied into `buf` (at most `cap` bytes, no terminator; `buf` may be null to
- * ask the length). Returns the path's full length (the event's `d`); 0 for a serial the window does not keep (it
- * keeps its last 256 paths) or a null window.
+ * serial in its event's `c`, as the system's bytes (any bytes on Unix; UTF-8, or WTF-8 for unpaired surrogates, on
+ * Windows) copied into `buf` (at most `cap` bytes, no terminator; `buf` may be null with `cap` 0 to ask the length),
+ * its full length in `*out_len` (the event's `d`). `BK_ERR_INVALID` for a serial the window does not keep (it keeps
+ * its last 256 paths).
  */
-size_t bk_display_drop_path(const BkDisplay *d,
-                            uint32_t serial,
-                            uint8_t *buf,
-                            size_t cap);
+int32_t bk_display_drop_path(const BkDisplay *d,
+                             uint32_t serial,
+                             uint8_t *buf,
+                             size_t cap,
+                             size_t *out_len);
 #endif
 
 #if defined(BK_WINDOW)
@@ -23083,42 +23261,63 @@ int32_t bk_display_has_on_frame(const BkDisplay *d);
  * Close a window opened with `bk_display_open` or `bk_display_open_ex` and free it. Inside a run loop: a window
  * closed from its own frame callback vanishes at once and is freed when the callback returns; the window
  * running the loop cannot be closed (`BK_ERR_INVALID`: return 0 to stop the loop, then close it). Returns 0 (also
- * for null) or `BK_ERR_INVALID`.
+ * for null), `BK_ERR_HANDLE` for a window closed already, or `BK_ERR_INVALID`. Its surface handle goes with it.
  */
 int32_t bk_display_close(BkDisplay *d);
 #endif
 
 #if defined(BK_WINDOW)
 /**
- * Must be called on the main thread (required on macOS). Returns null on failure.
+ * How many window handles are live (`bk_display_open`, `_open_ex`).
  */
-BkDisplay *bk_display_open(uint32_t w, uint32_t h, const char *title);
+size_t bk_display_live_handles(void);
 #endif
 
 #if defined(BK_WINDOW)
 /**
- * The window's framebuffer; owned by the display, valid until `bk_display_close`.
+ * Opens a window in `*out_display`; `title` is zero-terminated UTF-8 (null: none). Must be called on the main
+ * thread (required on macOS). `BK_ERR_DISPLAY` with the reason if it cannot be opened.
  */
-BkSurface *bk_display_surface(BkDisplay *d);
+int32_t bk_display_open(uint32_t w,
+                        uint32_t h,
+                        const char *title,
+                        BkDisplay **out_display);
 #endif
 
 #if defined(BK_WINDOW)
+/**
+ * The window's framebuffer in `*out_surface`: the same handle every time, owned by the window, valid until
+ * `bk_display_close` (`bk_surface_free` refuses it).
+ */
+int32_t bk_display_surface(BkDisplay *d,
+                           BkSurface **out_surface);
+#endif
+
+#if defined(BK_WINDOW)
+/**
+ * Shows the window's surface (outside a run loop; inside one, the loop presents). `BK_ERR_DISPLAY` if it cannot.
+ */
 int32_t bk_display_flip(BkDisplay *d);
 #endif
 
 #if defined(BK_WINDOW)
+/**
+ * Sets the window's title (zero-terminated UTF-8; null for none).
+ */
 int32_t bk_display_set_title(BkDisplay *d, const char *title);
 #endif
 
 #if defined(BK_WINDOW)
 /**
- * Open a window as `opts` says (see `bk_window_options`), titled with `title_len` bytes of UTF-8 at `title`
- * (null with 0 for no title). Must be called on the main thread. Returns null on failure, with the reason in
- * `bk_last_error`.
+ * Opens a window in `*out_display` as `opts` says (see `bk_window_options`), titled with `title_len` bytes of
+ * UTF-8 at `title` (null with 0 for no title). Must be called on the main thread. `BK_ERR_INVALID` for options
+ * that cannot be (see `bk_window_options_check`), `BK_ERR_DISPLAY` when the system cannot open it; the reason
+ * in `bk_last_error_message`.
  */
-BkDisplay *bk_display_open_ex(const BkWindowOptions *opts,
-                              const char *title,
-                              size_t title_len);
+int32_t bk_display_open_ex(const BkWindowOptions *opts,
+                           const char *title,
+                           size_t title_len,
+                           BkDisplay **out_display);
 #endif
 
 #if defined(BK_WINDOW)
@@ -23248,24 +23447,27 @@ int32_t bk_display_monitor_info(const BkDisplay *d,
 
 #if defined(BK_WINDOW)
 /**
- * Monitor `i`'s name as UTF-8, copied into `buf` (at most `cap` bytes, no terminator). Returns the name's
- * full length; 0 if it has none, or there is no such monitor.
+ * Monitor `i`'s name as UTF-8, copied into `buf` (at most `cap` bytes, no terminator), its full length in
+ * `*out_len` (0 if it has none). `BK_ERR_INVALID` for no such monitor.
  */
-size_t bk_display_monitor_name(const BkDisplay *d,
-                               uint32_t i,
-                               uint8_t *buf,
-                               size_t cap);
+int32_t bk_display_monitor_name(const BkDisplay *d,
+                                uint32_t i,
+                                uint8_t *buf,
+                                size_t cap,
+                                size_t *out_len);
 #endif
 
 #if defined(BK_WINDOW)
 /**
- * Write up to `cap` of monitor `i`'s video modes to `out` (largest first, then highest refresh rate), for
- * exclusive fullscreen. Returns how many it has in all (0 for no such monitor). `out` may be null to count.
+ * Writes up to `cap` of monitor `i`'s video modes to `out` (largest first, then highest refresh rate), for
+ * exclusive fullscreen, and how many it has in all to `*out_count`. `out` may be null with `cap` 0 to count.
+ * `BK_ERR_INVALID` for no such monitor.
  */
-size_t bk_display_video_modes(const BkDisplay *d,
-                              uint32_t i,
-                              BkVideoMode *out,
-                              size_t cap);
+int32_t bk_display_video_modes(const BkDisplay *d,
+                               uint32_t i,
+                               BkVideoMode *out,
+                               size_t cap,
+                               size_t *out_count);
 #endif
 
 #if defined(BK_WINDOW)
@@ -23281,7 +23483,7 @@ int32_t bk_display_poll(BkDisplay *d, BkInputEvent *out);
 
 #endif /* BK_H */
 
-/* Deprecated names, kept until 0.37: before 0.36 the control of long calls was imaging's own. */
+/* Deprecated names, kept until 0.37. Before 0.36 the control of long calls was imaging's own. */
 #ifndef BK_NO_DEPRECATED
 #define BkImgControl BkControl
 #define bk_img_control_cancel bk_control_cancel
@@ -23293,4 +23495,89 @@ int32_t bk_display_poll(BkDisplay *d, BkInputEvent *out);
 #define bk_img_control_reset bk_control_reset
 #define bk_img_control_set_threads bk_control_set_threads
 #define bk_img_control_threads bk_control_threads
+/* Before 0.36 these calls joined words the other calls separate (particleset, tilelayer, tilecollider, soundboard). */
+#define bk_gpu_canvas_draw_particleset bk_gpu_canvas_draw_particle_set
+#define bk_particleset_add bk_particle_set_add
+#define bk_particleset_clear bk_particle_set_clear
+#define bk_particleset_contains bk_particle_set_contains
+#define bk_particleset_emitter bk_particle_set_emitter
+#define bk_particleset_free bk_particle_set_free
+#define bk_particleset_ids bk_particle_set_ids
+#define bk_particleset_is_one_shot bk_particle_set_is_one_shot
+#define bk_particleset_len bk_particle_set_len
+#define bk_particleset_live_handles bk_particle_set_live_handles
+#define bk_particleset_new bk_particle_set_new
+#define bk_particleset_particle_count bk_particle_set_particle_count
+#define bk_particleset_particles bk_particle_set_particles
+#define bk_particleset_remove bk_particle_set_remove
+#define bk_particleset_spawn bk_particle_set_spawn
+#define bk_particleset_update bk_particle_set_update
+#define bk_particleset_update_grid bk_particle_set_update_grid
+#define bk_particleset_update_world bk_particle_set_update_world
+#define bk_soundboard_add_pad bk_sound_board_add_pad
+#define bk_soundboard_free bk_sound_board_free
+#define bk_soundboard_from_json bk_sound_board_from_json
+#define bk_soundboard_get_pad bk_sound_board_get_pad
+#define bk_soundboard_has_sound bk_sound_board_has_sound
+#define bk_soundboard_is_active bk_sound_board_is_active
+#define bk_soundboard_load bk_sound_board_load
+#define bk_soundboard_new bk_sound_board_new
+#define bk_soundboard_pad_count bk_sound_board_pad_count
+#define bk_soundboard_press bk_sound_board_press
+#define bk_soundboard_press_key bk_sound_board_press_key
+#define bk_soundboard_problems bk_sound_board_problems
+#define bk_soundboard_release bk_sound_board_release
+#define bk_soundboard_release_key bk_sound_board_release_key
+#define bk_soundboard_remove_pad bk_sound_board_remove_pad
+#define bk_soundboard_save bk_sound_board_save
+#define bk_soundboard_set_pad bk_sound_board_set_pad
+#define bk_soundboard_set_pad_sound bk_sound_board_set_pad_sound
+#define bk_soundboard_stop_all bk_sound_board_stop_all
+#define bk_soundboard_stop_pad bk_sound_board_stop_pad
+#define bk_soundboard_to_json bk_sound_board_to_json
+#define bk_surface_draw_particleset bk_surface_draw_particle_set
+#define bk_tilecollider_chunk bk_tile_collider_chunk
+#define bk_tilecollider_detach_ bk_tile_collider_detach_
+#define bk_tilecollider_detach_grid bk_tile_collider_detach_grid
+#define bk_tilecollider_detach_world bk_tile_collider_detach_world
+#define bk_tilecollider_free bk_tile_collider_free
+#define bk_tilecollider_ids bk_tile_collider_ids
+#define bk_tilecollider_invalidate bk_tile_collider_invalidate
+#define bk_tilecollider_invalidate_all bk_tile_collider_invalidate_all
+#define bk_tilecollider_live_handles bk_tile_collider_live_handles
+#define bk_tilecollider_new bk_tile_collider_new
+#define bk_tilecollider_new_fn bk_tile_collider_new_fn
+#define bk_tilecollider_owns bk_tile_collider_owns
+#define bk_tilecollider_rebuild bk_tile_collider_rebuild
+#define bk_tilecollider_rects bk_tile_collider_rects
+#define bk_tilecollider_set_solid bk_tile_collider_set_solid
+#define bk_tilecollider_set_solid_fn bk_tile_collider_set_solid_fn
+#define bk_tilecollider_sync_grid bk_tile_collider_sync_grid
+#define bk_tilecollider_sync_world bk_tile_collider_sync_world
+#define bk_tilelayer_cell_at bk_tile_layer_cell_at
+#define bk_tilelayer_cell_rect bk_tile_layer_cell_rect
+#define bk_tilelayer_cells_in bk_tile_layer_cells_in
+#define bk_tilelayer_clear bk_tile_layer_clear
+#define bk_tilelayer_fill_rect bk_tile_layer_fill_rect
+#define bk_tilelayer_free bk_tile_layer_free
+#define bk_tilelayer_from_text bk_tile_layer_from_text
+#define bk_tilelayer_get bk_tile_layer_get
+#define bk_tilelayer_live_handles bk_tile_layer_live_handles
+#define bk_tilelayer_load bk_tile_layer_load
+#define bk_tilelayer_new bk_tile_layer_new
+#define bk_tilelayer_offset bk_tile_layer_offset
+#define bk_tilelayer_opacity bk_tile_layer_opacity
+#define bk_tilelayer_save bk_tile_layer_save
+#define bk_tilelayer_set bk_tile_layer_set
+#define bk_tilelayer_set_offset bk_tile_layer_set_offset
+#define bk_tilelayer_set_opacity bk_tile_layer_set_opacity
+#define bk_tilelayer_set_tile_size bk_tile_layer_set_tile_size
+#define bk_tilelayer_set_tiles bk_tile_layer_set_tiles
+#define bk_tilelayer_set_visible bk_tile_layer_set_visible
+#define bk_tilelayer_size bk_tile_layer_size
+#define bk_tilelayer_tile_size bk_tile_layer_tile_size
+#define bk_tilelayer_tiles bk_tile_layer_tiles
+#define bk_tilelayer_to_text bk_tile_layer_to_text
+#define bk_tilelayer_visible bk_tile_layer_visible
+#define bk_tilelayer_world_bounds bk_tile_layer_world_bounds
 #endif /* BK_NO_DEPRECATED */

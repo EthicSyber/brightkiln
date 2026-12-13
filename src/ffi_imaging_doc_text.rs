@@ -52,12 +52,7 @@ fn text_of(d: &Document, id: u64) -> Result<&TextLayer, i32> {
 
 /// Bytes handed out (free with `bk_buffer_free`).
 fn bytes_out(b: Vec<u8>, data: *mut *mut u8, len: *mut usize) -> Result<i32, i32> {
-    let od = out(data, "the data")?;
-    let ol = out(len, "the length")?;
-    let b = b.into_boxed_slice();
-    *ol = b.len();
-    *od = Box::into_raw(b) as *mut u8;
-    Ok(BK_OK)
+    crate::ffi_handle::bytes_out(b, data, len)
 }
 
 /// Adds a text layer at `new`'s place: its text and settings from `settings` (`text`; `style`, the root style as CSS

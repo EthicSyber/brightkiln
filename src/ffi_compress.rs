@@ -217,12 +217,7 @@ fn zrun(f: impl FnOnce() -> Result<i32, i32>) -> i32 {
 }
 
 fn bytes_out(b: Vec<u8>, data: *mut *mut u8, len: *mut usize) -> Result<i32, i32> {
-    let od = out(data, "the data")?;
-    let ol = out(len, "the length")?;
-    let b = b.into_boxed_slice();
-    *ol = b.len();
-    *od = Box::into_raw(b) as *mut u8;
-    Ok(BK_OK)
+    crate::ffi_handle::bytes_out(b, data, len)
 }
 
 fn format_arg(f: u32, inflating: bool) -> Result<Format, i32> {

@@ -704,7 +704,7 @@ taking the mixer.
 ## From C
 
 The same in C: `bk_audio_*` for buffers, files and synthesis, `bk_audio_stream_*` for streams, `bk_mixer_*`,
-`bk_soundboard_*` and `bk_audio_output_*`.
+`bk_sound_board_*` and `bk_audio_output_*`.
 Define `BK_AUDIO` before including the header to see these declarations. [The C guide](c-api.md#audio) gives the
 conventions (handles written through the last argument, `BK_ERR_HANDLE` for freed ones, 1/0 answers for lookups);
 `tests/c/audio_smoke.c` is a complete program. Every call below returns `BK_OK` or a negative `BK_ERR_*` code unless it
@@ -893,29 +893,29 @@ int main(void) {
 
 ### The soundboard in C
 
-- **Making one:** `bk_soundboard_new(m, name, len, &board)` is empty, over mixer `m` (which it keeps alive).
-  `bk_soundboard_load(m, path, len, trusted, &board)` builds one from a layout file: its buses are added to the mixer
+- **Making one:** `bk_sound_board_new(m, name, len, &board)` is empty, over mixer `m` (which it keeps alive).
+  `bk_sound_board_load(m, path, len, trusted, &board)` builds one from a layout file: its buses are added to the mixer
   and each pad's sound file is read from next to the layout (unless `trusted` is nonzero, sound paths must stay inside
-  that folder); `bk_soundboard_from_json(m, json, json_len, base_dir, base_len, trusted, &board)` does the same from
+  that folder); `bk_sound_board_from_json(m, json, json_len, base_dir, base_len, trusted, &board)` does the same from
   layout text, finding files relative to `base_dir`. A pad whose file cannot be read is still added, without a sound,
-  and `bk_soundboard_problems(board, buf, cap, &len)` lists those, one per line (not zero-terminated; empty for a
-  board made with `bk_soundboard_new`).
-- **Pads** are numbered 0 to count - 1 (`bk_soundboard_pad_count(board, &count)`). Fill a `BkPad` with
+  and `bk_sound_board_problems(board, buf, cap, &len)` lists those, one per line (not zero-terminated; empty for a
+  board made with `bk_sound_board_new`).
+- **Pads** are numbered 0 to count - 1 (`bk_sound_board_pad_count(board, &count)`). Fill a `BkPad` with
   `bk_pad_default(name, len, &pad)` (`mode` `BK_PAD_ONE_SHOT`, `_LOOP` or `_HOLD`, `bus` by name, `has_key`/`key`,
-  volume, pan, pitch in semitones, polyphony, choke group (-1 none), fade-out). `bk_soundboard_add_pad(board, &pad,
-  sound, &index)` loads `sound` for it (null for a pad with no sound yet); `bk_soundboard_get_pad(board, i, &pad)`,
-  `bk_soundboard_set_pad(board, i, &pad)` (checked: if the settings are not valid nothing changes),
-  `bk_soundboard_set_pad_sound(board, i, sound)`, `bk_soundboard_has_sound(board, i)` (1 or 0, also 0 for no such
-  pad) and `bk_soundboard_remove_pad(board, i)` (its voices stop and its sound is unloaded; later pads move up).
-- **Playing:** `bk_soundboard_press(board, i, &voice)` answers 1 with the voice it started (may be null), or 0 if it
-  started nothing (no sound, or a loop pad this press stopped). `bk_soundboard_release(board, i)` (a hold pad stops),
-  `bk_soundboard_is_active(board, i)` (1 while it sounds), `bk_soundboard_stop_pad(board, i)` (with the pad's
-  fade-out) and `bk_soundboard_stop_all(board)`. `bk_soundboard_press_key(board, key, pads, cap, &count)` presses every
+  volume, pan, pitch in semitones, polyphony, choke group (-1 none), fade-out). `bk_sound_board_add_pad(board, &pad,
+  sound, &index)` loads `sound` for it (null for a pad with no sound yet); `bk_sound_board_get_pad(board, i, &pad)`,
+  `bk_sound_board_set_pad(board, i, &pad)` (checked: if the settings are not valid nothing changes),
+  `bk_sound_board_set_pad_sound(board, i, sound)`, `bk_sound_board_has_sound(board, i)` (1 or 0, also 0 for no such
+  pad) and `bk_sound_board_remove_pad(board, i)` (its voices stop and its sound is unloaded; later pads move up).
+- **Playing:** `bk_sound_board_press(board, i, &voice)` answers 1 with the voice it started (may be null), or 0 if it
+  started nothing (no sound, or a loop pad this press stopped). `bk_sound_board_release(board, i)` (a hold pad stops),
+  `bk_sound_board_is_active(board, i)` (1 while it sounds), `bk_sound_board_stop_pad(board, i)` (with the pad's
+  fade-out) and `bk_sound_board_stop_all(board)`. `bk_sound_board_press_key(board, key, pads, cap, &count)` presses every
   pad bound to `key` and lists them; if the mixer refused one (every voice busy with something more important), the
   others are still pressed and listed, and the result is `BK_ERR_INVALID` with the first refusal as the message.
-  `bk_soundboard_release_key(board, key)` releases them.
-- **Saving:** `bk_soundboard_to_json(board, &bytes, &len)` (the mixer's buses and the pads; release with
-  `bk_buffer_free`) and `bk_soundboard_save(board, path, len)`.
+  `bk_sound_board_release_key(board, key)` releases them.
+- **Saving:** `bk_sound_board_to_json(board, &bytes, &len)` (the mixer's buses and the pads; release with
+  `bk_buffer_free`) and `bk_sound_board_save(board, path, len)`.
 
 ```c
 #define BK_AUDIO 1
@@ -928,28 +928,28 @@ int main(void) {
   BkMixer *m = NULL;
   BkSoundboard *board = NULL, *copy = NULL;
   if (bk_audio_tone(BK_WAVE_SINE, 0.5f, 60.0, 0.2, 8000, 0.9f, &kick) || bk_mixer_new(8000, 2, &m)) return 1;
-  if (bk_soundboard_new(m, "drums", 5, &board)) return 2;
+  if (bk_sound_board_new(m, "drums", 5, &board)) return 2;
   BkPad pad;
   bk_pad_default("kick", 4, &pad);
   pad.has_key = 1;
   pad.key = BK_K_SPACE;
   size_t index = 0, count = 0, pads[4];
-  if (bk_soundboard_add_pad(board, &pad, kick, &index)) return 3;
-  if (bk_soundboard_press_key(board, BK_K_SPACE, pads, 4, &count) || count != 1) return 4;
-  printf("pad %zu active: %d\n", pads[0], bk_soundboard_is_active(board, pads[0]));
-  bk_soundboard_stop_all(board);
+  if (bk_sound_board_add_pad(board, &pad, kick, &index)) return 3;
+  if (bk_sound_board_press_key(board, BK_K_SPACE, pads, 4, &count) || count != 1) return 4;
+  printf("pad %zu active: %d\n", pads[0], bk_sound_board_is_active(board, pads[0]));
+  bk_sound_board_stop_all(board);
 
   uint8_t *json = NULL;
   size_t len = 0, problems = 0;
   char buf[64];
-  if (bk_soundboard_to_json(board, &json, &len)) return 5;
-  if (bk_soundboard_from_json(m, (const char *)json, len, ".", 1, 0, &copy)) return 6;
-  bk_soundboard_pad_count(copy, &count);
-  bk_soundboard_problems(copy, (uint8_t *)buf, sizeof buf, &problems);
-  printf("copy: %zu pad(s), has sound: %d, problems: %zu bytes\n", count, bk_soundboard_has_sound(copy, 0), problems);
+  if (bk_sound_board_to_json(board, &json, &len)) return 5;
+  if (bk_sound_board_from_json(m, (const char *)json, len, ".", 1, 0, &copy)) return 6;
+  bk_sound_board_pad_count(copy, &count);
+  bk_sound_board_problems(copy, (uint8_t *)buf, sizeof buf, &problems);
+  printf("copy: %zu pad(s), has sound: %d, problems: %zu bytes\n", count, bk_sound_board_has_sound(copy, 0), problems);
   bk_buffer_free(json, len);
-  bk_soundboard_free(copy);
-  bk_soundboard_free(board);
+  bk_sound_board_free(copy);
+  bk_sound_board_free(board);
   bk_mixer_free(m);
   bk_audio_buffer_free(kick);
   return count == 1 ? 0 : 7;

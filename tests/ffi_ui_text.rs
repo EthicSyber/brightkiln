@@ -7,6 +7,10 @@ use brightkiln::ui::{DrawCmd, TextOverflow, Ui, WidgetId};
 use brightkiln::*;
 use std::os::raw::c_char;
 use std::ptr::{null, null_mut};
+#[path = "support/old_api.rs"]
+mod old_api;
+#[allow(unused_imports)]
+use old_api::{bk_font_load, via_handle};
 
 fn message() -> String {
     let mut buf = vec![0u8; 2048];
@@ -178,7 +182,7 @@ fn glyph_bitmaps_draw_what_the_ui_draws() {
         b.fill(Color::new(30, 30, 40, 255));
         let mut n = 0;
         unsafe { ok(bk_ui_draw_layout_decorations(h, i, null_mut(), 0, &mut n)) };
-        unsafe { ok(bk_ui_draw_layout_to(h, i, &mut a)) };
+        unsafe { ok(via_handle(&mut a, |h__| bk_ui_draw_layout_to(h, i, h__))) };
         for g in &gs {
             let mut info = BkTextGlyphBitmap::default();
             unsafe { ok(bk_ui_glyph_bitmap(h, g, null_mut(), 0, &mut info)) };
@@ -299,7 +303,7 @@ fn draw_list_indices_font_sets_placeholders_and_focus() {
         assert!(message().contains("no command"));
         assert_eq!(bk_ui_draw_layout_decorations(h, n, null_mut(), 0, &mut c), BK_ERR_INVALID);
         let mut s0 = Surface::new(4, 4);
-        assert_eq!(bk_ui_draw_layout_to(h, other, &mut s0), BK_ERR_INVALID);
+        assert_eq!(via_handle(&mut s0, |h__| bk_ui_draw_layout_to(h, other, h__)), BK_ERR_INVALID);
         assert_eq!(bk_ui_draw_layout_to(h, lines[0], null_mut()), BK_ERR_NULL);
         let g = BkTextGlyph { face: 77, size: 10.0, ..Default::default() };
         let mut info = BkTextGlyphBitmap::default();

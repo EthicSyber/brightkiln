@@ -11,6 +11,9 @@ use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
 
+/// A handle number no object has (far past any the tests make).
+const DEAD_HANDLE: usize = 1 << 40;
+
 fn ok(rc: i32) {
     assert_eq!(rc, BK_OK, "{}", last());
 }
@@ -112,7 +115,7 @@ fn a_folder_lists_as_rust_lists_it() {
         assert_eq!(bk_img_folder_open(p.as_ptr() as *const c_char, 0, null(), 0, 0, &mut g), BK_ERR_INVALID);
         ok(bk_img_folder_free(f));
         assert_eq!(bk_img_folder_count(f, &mut n), BK_ERR_HANDLE);
-        assert_eq!(bk_img_folder_count(0x7654_3210 as *const BkImgFolder, &mut n), BK_ERR_HANDLE);
+        assert_eq!(bk_img_folder_count(DEAD_HANDLE as *const BkImgFolder, &mut n), BK_ERR_HANDLE);
     }
     std::fs::remove_dir_all(&d).unwrap();
 }

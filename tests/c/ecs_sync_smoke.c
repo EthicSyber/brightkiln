@@ -78,7 +78,7 @@ int main(void) {
     CHECK(bk_physics_world_new(64.0f, &phys));
     CHECK(bk_physics_world_set_gravity(phys, v2(0.0f, 300.0f)));
     BkParticleSet *set = NULL;
-    CHECK(bk_particleset_new(1, &set));
+    CHECK(bk_particle_set_new(1, &set));
     BkRect view = {0, 0, 160, 120};
     BkCamera *cam = NULL;
     CHECK(bk_camera_new(view, &cam));
@@ -89,7 +89,8 @@ int main(void) {
     CHECK(bk_ecs_anim_sync_new(&as));
     uint32_t frames[2] = {0, 1};
     double times[2] = {0.1, 0.1};
-    BkAnimation *walk = bk_animation_new(frames, times, 2, BK_ANIM_LOOP);
+    BkAnimation *walk = NULL;
+    bk_animation_new(frames, times, 2, BK_ANIM_LOOP, &walk);
     EXPECT(walk != NULL);
     CHECK(bk_ecs_anim_sync_add_clip(as, "walk", 4, walk));
     bk_animation_free(walk);
@@ -138,7 +139,8 @@ int main(void) {
     for (size_t i = 0; i < sizeof px; i++) {
         px[i] = (uint8_t)(i * 37u + 128u);
     }
-    BkSurface *sheet_img = bk_surface_from_rgba(16, 8, px, sizeof px);
+    BkSurface *sheet_img = NULL;
+    bk_surface_from_rgba(16, 8, px, sizeof px, &sheet_img);
     EXPECT(sheet_img != NULL);
     BkSpriteSheet sheet;
     CHECK(bk_sprite_sheet_init(&sheet, 16, 8, 8, 8, 0, 0));
@@ -147,9 +149,11 @@ int main(void) {
     CHECK(bk_ecs_sprite_draws(w, draws, 4, &n));
     EXPECT(n == 1 && draws[0].entity == player && draws[0].frame == 1);
     BkEcsSpriteImage images[1] = {{1, sheet_img, &sheet}};
-    BkSurface *screen = bk_surface_new(160, 120);
+    BkSurface *screen = NULL;
+    bk_surface_new(160, 120, &screen);
     CHECK(bk_ecs_draw_sprites(screen, draws, n, cam, images, 1));
-    BkSurface *by_hand = bk_surface_new(160, 120);
+    BkSurface *by_hand = NULL;
+    bk_surface_new(160, 120, &by_hand);
     float x = 0.0f, y = 0.0f;
     BkBlitOptions opts;
     EXPECT(bk_ecs_place_sprite(&draws[0], 16, 8, &sheet, cam, &x, &y, &opts) == 1);
@@ -191,7 +195,7 @@ int main(void) {
     CHECK(bk_ecs_camera_sync_free(cs));
     CHECK(bk_ecs_world_free(w));
     CHECK(bk_physics_world_free(phys));
-    CHECK(bk_particleset_free(set));
+    CHECK(bk_particle_set_free(set));
     CHECK(bk_camera_free(cam));
     EXPECT(bk_ecs_world_live_handles() == 0 && bk_ecs_physics_sync_live_handles() == 0);
     EXPECT(bk_ecs_anim_sync_live_handles() == 0 && bk_ecs_emitter_sync_live_handles() == 0);

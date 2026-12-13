@@ -2,8 +2,20 @@
 #include <stdint.h>
 #include <string.h>
 #include "brightkiln.h"
+
+/* An animation's frame and step (0.36: these give a status and write the value). */
+static uint32_t anim_frame(const BkAnimation *a) {
+  uint32_t f = 0;
+  return bk_animation_frame(a, &f) == BK_OK ? f : 0;
+}
+static size_t anim_step(const BkAnimation *a) {
+  size_t s = 0;
+  return bk_animation_step(a, &s) == BK_OK ? s : 0;
+}
+
 int main(void){
-  BkSurface *s = bk_surface_new(16, 16);
+  BkSurface *s = NULL;
+  bk_surface_new(16, 16, &s);
   if(!s) return 1;
   if(bk_surface_fill(s, 0x102030ffu)) return 2;
   if(bk_draw_circle(s, 8, 8, 5, 0xff0000ffu)) return 3;
@@ -11,11 +23,13 @@ int main(void){
   if(bk_surface_get_pixel(s, 8, 8, &px)) return 4;
   uint8_t *buf = 0; size_t n = 0;
   if(bk_surface_encode_png(s, &buf, &n)) return 5;
-  BkSurface *back = bk_surface_load(buf, n);
+  BkSurface *back = NULL;
+  bk_surface_load(buf, n, &back);
   uint32_t px2 = 0; bk_surface_get_pixel(back, 8, 8, &px2);
   bk_buffer_free(buf, n); bk_surface_free(back); bk_surface_free(s);
   /* timers, on a manual clock so the check is exact and instant */
-  BkTimers *tm = bk_timers_new(1);
+  BkTimers *tm = NULL;
+  bk_timers_new(1, &tm);
   uint32_t once = 0, rep = 0, due[4];
   if (!tm || bk_timers_add(tm, 10, 0, &once) || bk_timers_add(tm, 4, 4, &rep)) return 20;
   if (bk_timers_poll(tm, due, 4) != 0 || bk_timers_next_due(tm) != 4 || bk_timers_count(tm) != 2) return 21;
@@ -25,7 +39,8 @@ int main(void){
   if (bk_timers_poll(tm, due, 4) != 2 || due[0] != rep || due[1] != once) return 23;
   if (bk_timers_is_active(tm, once) != 0 || bk_timers_is_active(tm, rep) != 1) return 24;
   if (bk_timers_cancel(tm, rep) != 1 || bk_timers_cancel(tm, rep) != 0) return 25;
-  BkTimers *real = bk_timers_new(0);
+  BkTimers *real = NULL;
+  bk_timers_new(0, &real);
   if (bk_timers_advance(real, 5) != BK_ERR_INVALID) return 26; /* only a manual clock can be advanced */
   if (bk_timers_add(NULL, 1, 0, &once) != BK_ERR_NULL || bk_timers_poll(NULL, due, 4) != 0) return 27;
   bk_timers_free(tm);
@@ -47,8 +62,8 @@ int main(void){
   printf("key table ok: %zu keys\n", nk);
   /* transformed blits and the clip rectangle */
   {
-    BkSurface *spr = bk_surface_new(4, 2), *dst = bk_surface_new(8, 8);
-    if (!spr || !dst) return 30;
+    BkSurface *spr = NULL, *dst = NULL;
+    if (bk_surface_new(4, 2, &spr) || bk_surface_new(8, 8, &dst)) return 30;
     bk_draw_rect(spr, 0, 0, 2, 2, 0xff0000ffu); /* left half red, right half green */
     bk_draw_rect(spr, 2, 0, 2, 2, 0x00ff00ffu);
     BkBlitOptions o;
@@ -107,26 +122,44 @@ int main(void){
     if (bk_sprite_sheet_init(&sh, 10, 10, 0, 4, 0, 0) != BK_ERR_INVALID || bk_sprite_sheet_init(NULL, 1, 1, 1, 1, 0, 0) != BK_ERR_NULL) return 64;
     uint32_t frames[4] = {10, 11, 12, 13};
     double times[4] = {0.1, 0.1, 0.1, 0.1};
-    BkAnimation *an = bk_animation_new(frames, times, 4, BK_ANIM_PINGPONG);
+    BkAnimation *an = NULL;
+    bk_animation_new(frames, times, 4, BK_ANIM_PINGPONG, &an);
     if (!an) return 65;
     uint32_t want[8] = {10, 11, 12, 13, 12, 11, 10, 11};
     for (int i = 0; i < 8; i++) {
-      if (bk_animation_frame(an) != want[i]) return 66;
+      if (anim_frame(an) != want[i]) return 66;
       if (bk_animation_update(an, 0.1)) return 67;
     }
-    if (bk_animation_finished(an) || bk_animation_set_time(an, 0.25) || bk_animation_step(an) != 2) return 68;
-    if (bk_animation_time(an) != 0.25) return 69;
-    bk_animation_free(an);
+    if (bk_animation_finished(an) || bk_animation_set_time(an, 0.25) || anim_step(an) != 2) return 68;
+    double t = 0.0;
+    if (bk_animation_time(an, &t) || t != 0.25) return 69;
+    if (bk_animation_free(an) != BK_OK || bk_animation_free(an) != BK_ERR_HANDLE) return 74;
+    if (bk_animation_frame(an, &want[0]) != BK_ERR_HANDLE) return 75;
     times[2] = 0.0;
-    if (bk_animation_new(frames, times, 4, BK_ANIM_LOOP) || bk_animation_new(frames, NULL, 4, BK_ANIM_LOOP)) return 70;
-    if (bk_animation_new(frames, times, 0, BK_ANIM_LOOP) || bk_animation_new(frames, times, 1, 99)) return 71;
+    if (bk_animation_new(frames, times, 4, BK_ANIM_LOOP, &an) != BK_ERR_INVALID ||
+        bk_animation_new(frames, NULL, 4, BK_ANIM_LOOP, &an) != BK_ERR_NULL)
+      return 70;
+    if (bk_animation_new(frames, times, 0, BK_ANIM_LOOP, &an) != BK_ERR_INVALID ||
+        bk_animation_new(frames, times, 1, 99, &an) != BK_ERR_INVALID)
+      return 71;
     times[0] = 0.05;
-    an = bk_animation_new(frames, times, 1, BK_ANIM_ONCE);
-    if (!an || bk_animation_update(an, 0.06) || !bk_animation_finished(an) || bk_animation_frame(an) != 10) return 72;
-    bk_animation_free(an);
-    bk_animation_free(NULL);
-    if (bk_animation_update(NULL, 1.0) != BK_ERR_NULL || bk_animation_frame(NULL) != 0) return 73;
+    an = NULL;
+    bk_animation_new(frames, times, 1, BK_ANIM_ONCE, &an);
+    if (!an || bk_animation_update(an, 0.06) || !bk_animation_finished(an) || anim_frame(an) != 10) return 72;
+    if (bk_animation_free(an) || bk_animation_free(NULL)) return 76;
+    if (bk_animation_update(NULL, 1.0) != BK_ERR_NULL || anim_frame(NULL) != 0) return 73;
     printf("sprite sheets and animations ok\n");
+  }
+  /* Names joined before 0.36 stay as aliases until 0.37 (left out with BK_NO_DEPRECATED). */
+  if (bk_tilelayer_live_handles() != bk_tile_layer_live_handles()) return 90;
+  if (bk_particleset_live_handles() != bk_particle_set_live_handles()) return 91;
+  /* Every object is a checked handle: a freed one is refused, never used. */
+  {
+    BkSurface *g = NULL;
+    size_t live = bk_surface_live_handles();
+    if (bk_surface_new(2, 2, &g) || bk_surface_live_handles() != live + 1) return 92;
+    if (bk_surface_free(g) || bk_surface_free(g) != BK_ERR_HANDLE || bk_surface_fill(g, 0) != BK_ERR_HANDLE) return 93;
+    if (bk_surface_live_handles() != live) return 94;
   }
   /* The text engine's structs (0.35): sizes fixed on 64-bit targets, as tests/ffi_text.rs checks from Rust. */
   if (sizeof(void *) == 8) {

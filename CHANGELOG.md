@@ -52,6 +52,42 @@
   `ecs::WorldTextError` gain a `kind` (`data::ErrorKind`, `ecs::WorldTextErrorKind`: `Invalid`, `Io`, `Cancelled`)
   and are `#[non_exhaustive]`, so they are made with `DataError::new` and `WorldTextError::new` (new), not
   struct literals.
+- 0.36 1c1: the game layer's C objects as checked handles, results through `out_*` pointers, one naming rule and
+  paths as the system's bytes. Surfaces, fonts, the text engine's font sets, rich texts and layouts, animations,
+  timers, windows, GPU contexts, canvases and images are numbers in a table, never reused, as the other areas'
+  handles have been: a freed, made-up or wrong-kind handle is `BK_ERR_HANDLE` instead of undefined behaviour, every
+  `_free` returns a status (a second free is `BK_ERR_HANDLE`), and each kind has `*_live_handles` (new:
+  `bk_surface_`, `bk_font_`, `bk_font_set_`, `bk_rich_text_`, `bk_layout_`, `bk_animation_`, `bk_timers_`,
+  `bk_display_`, `bk_gpu_window_`, `bk_gpu_context_`, `bk_gpu_canvas_`, `bk_gpu_image_live_handles`,
+  `bk_buffer_live_handles`). Objects are locked for each call, so any thread may use them (windows stay on the main
+  thread); a free racing a draw on another thread is safe; two threads drawing two surfaces onto each other do not
+  deadlock. A window's surface and canvas are handles the window owns (`bk_surface_free` / `bk_gpu_canvas_free`
+  refuse them; they go when the window closes). `bk_buffer_free` checks what it is given: a pointer the library did
+  not hand out, or one freed already, is `BK_ERR_HANDLE`, a wrong length `BK_ERR_INVALID`. The cost, measured
+  before and after (`tests/ffi_handles_bench.rs`): blits and text within noise; about 12 ns more for the tiniest
+  calls (`bk_surface_set_pixel`, `bk_surface_width`), which `bk_surface_pixels` avoids for per-pixel work. Paths
+  are the system's bytes (C) and `str`, `bytes` or path-like (Python) for UI themes and dock layouts, tile layers,
+  emitter configs, world files, audio files (`bk_audio_decode_file`, `bk_audio_save_wav`, `bk_audio_stream_open`),
+  soundboard layouts and their folders, and files dropped on windows (given back as the system's bytes; Python
+  gives `str`). Migration: the constructors that returned a handle or `NULL` (`bk_surface_new`, `_from_rgba`,
+  `_load`; `bk_font_load`, `bk_font_builtin`; `bk_display_open`, `_open_ex`, `bk_display_surface`;
+  `bk_gpu_context_new`, `bk_gpu_canvas_new`, `_read`, `_to_image`, `bk_gpu_image_new`, `bk_gpu_window_open`,
+  `_open_ex`, `_open_shared`, `_canvas`, `_context`, `_image_new`; `bk_timers_new`; `bk_animation_new`) and the
+  animation getters (`bk_animation_frame`, `_step`, `_time`) return a status and give their result through a last
+  `out_*` pointer, with the reason in `bk_last_error_message` (same names: a signature cannot have an alias); the
+  calls giving text or lists by length (`bk_display_monitor_name`, `_drop_path`, `_video_modes`, `_pressed_keys`,
+  the `bk_gpu_window_` twins, `bk_gpu_window_vsync_modes`, `bk_gpu_window_adapter_name`,
+  `bk_gpu_context_adapter_name`) return a status with an `out_len` / `out_count`; the 11 `_free` calls that returned
+  `void` return a status; `BkSurface *` and the other handles are numbers, not pointers to read. The 84 calls that
+  joined words are split (`bk_particleset_*` is `bk_particle_set_*`, `bk_tilelayer_*` `bk_tile_layer_*`,
+  `bk_tilecollider_*` `bk_tile_collider_*`, `bk_soundboard_*` `bk_sound_board_*`, `bk_surface_draw_particleset`
+  and `bk_gpu_canvas_draw_particleset` `_particle_set`), the old names `#define`s of the new until 0.37
+  (`BK_NO_DEPRECATED` leaves them out). Rust: `Display::drop_path` and `GpuDisplay::drop_path` give a `PathBuf`
+  (was a `String`, lossy for names that are not UTF-8); `audio::decode_file`, `FileSource::open` and
+  `StreamDecoder::open` take `impl AsRef<Path>` (old calls still compile); the GPU, window and timer C calls are
+  re-exported from the crate root like the other areas'.
+- Fixed: a soundboard layout in a folder whose name is not UTF-8 loaded without its sounds (each pad's file was read
+  through a lossy text form of its path).
 
 ## 0.35.0 (2026-12-11)
 

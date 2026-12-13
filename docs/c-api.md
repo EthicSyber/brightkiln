@@ -19,8 +19,11 @@ The GPU and window functions sit behind `#if defined(BK_GPU)` and `#if defined(B
 
 ## Conventions
 
-- **Naming.** Functions start with `bk_`; types are opaque handles named `Bk...` (`BkSurface`, `BkFont`,
-  `BkDisplay`, `BkGpuCanvas`, ...).
+- **Naming.** Functions start with `bk_`, with words separated by underscores; types are opaque handles named
+  `Bk...` (`BkSurface`, `BkFont`, `BkDisplay`, `BkGpuCanvas`, ...). Before 0.36 four families joined their words
+  (`bk_particleset_*`, `bk_tilelayer_*`, `bk_tilecollider_*`, `bk_soundboard_*`, and `bk_surface_draw_particleset`,
+  `bk_gpu_canvas_draw_particleset`): they are now `bk_particle_set_*`, `bk_tile_layer_*`, `bk_tile_collider_*` and
+  `bk_sound_board_*`, the old names `#define`s of the new until 0.37 (left out with `BK_NO_DEPRECATED`).
 - **Colours** are packed as `0xRRGGBBAA` in a `uint32_t`.
 - **Status codes.** Most functions return `BK_OK` (0) or a negative `BK_ERR_*` code: `BK_ERR_NULL` (a null
   handle), `BK_ERR_PANIC`, `BK_ERR_DISPLAY`, `BK_ERR_INVALID` (a bad argument), `BK_ERR_DECODE` (bad image, sound or
@@ -29,12 +32,21 @@ The GPU and window functions sit behind `#if defined(BK_GPU)` and `#if defined(B
   such as a pad that cannot rumble), `BK_ERR_LIMIT` (a size or memory limit, such as an image larger than the
   limits given) and `BK_ERR_CANCELLED` (work stopped through a control handle). After a failure, `bk_last_error_message` copies a human-readable explanation
   into your buffer.
-- **Checked handles.** Audio objects, gamepads, actions, collision grids, physics worlds, cameras, tile layers and
-  tile colliders, emitters and particle sets, UIs, the ECS's worlds, schedules, commands, syncs, inspectors and entity
-  maps, data documents, readers and writers, and imaging rasters, metadata and controls are numbers in a table, never reused, so a freed or made-up handle is
-  `BK_ERR_HANDLE` rather than a crash, and freeing one twice is an error. Each area has `*_live_handles()` calls
-  counting those not yet freed, for finding leaks. Surfaces, fonts, images, animations, sheets, GPU objects and
-  windows are plain pointers: use them only while they are alive.
+- **Checked handles.** Every object is a handle: a number in a table, never reused, so a freed or made-up handle
+  (or one of another kind) is `BK_ERR_HANDLE` rather than a crash, and freeing one twice is an error. Each kind has a
+  `*_live_handles()` call counting those not yet freed, for finding leaks: surfaces, fonts and the text engine's
+  font sets, rich texts and layouts (`bk_surface_live_handles`, `bk_font_live_handles`, `bk_font_set_live_handles`,
+  `bk_rich_text_live_handles`, `bk_layout_live_handles`), animations and timers (`bk_animation_live_handles`,
+  `bk_timers_live_handles`), windows (`bk_display_live_handles`, `bk_gpu_window_live_handles`), GPU contexts,
+  canvases and images (`bk_gpu_context_live_handles`, `bk_gpu_canvas_live_handles`, `bk_gpu_image_live_handles`),
+  byte buffers the library handed out (`bk_buffer_live_handles`), and every other area's objects (audio, gamepads,
+  actions, collision, cameras, tiles, particles, the UI, the ECS, data, compress and zip, imaging). A window's
+  surface or canvas is a handle the window owns: `bk_surface_free` and `bk_gpu_canvas_free` refuse it
+  (`BK_ERR_INVALID`), and it goes when its window is closed. Each call looks its handles up and, for most kinds,
+  locks the object for the call: a few nanoseconds that matter only for the tiniest calls (`bk_surface_set_pixel`
+  in a loop over every pixel costs about 12 ns more a call than before 0.36), so work on many pixels at once
+  through `bk_surface_pixels`, which gives the pixels' memory directly.
+  Sprite sheets (`BkSpriteSheet`) and the option structs are plain C values you own.
 - **Paths** are the system's bytes, with their length (`path`, `path_len`), in and out: on Unix any bytes but NUL
   (a name that is not UTF-8 goes through as it is, where the file system takes one: Linux's do, macOS's take
   UTF-8 only and refuse others with an I/O error), on Windows UTF-8, with WTF-8's three-byte form for an unpaired
@@ -42,10 +54,17 @@ The GPU and window functions sit behind `#if defined(BK_GPU)` and `#if defined(B
   items) can be passed back as it came. An empty path, or one holding a NUL byte, is `BK_ERR_INVALID`; a null
   pointer with a length is `BK_ERR_NULL`. Paths inside JSON or other text documents (batch documents, scripts)
   are text, so UTF-8.
-- **Constructors return a handle or `NULL`** (for example `bk_surface_new`); check for `NULL`.
-- **Ownership.** You own what a constructor returns and release it with the matching `*_free` or `*_close`.
-  Buffers the library allocates (such as encoded PNG data) are released with `bk_buffer_free`, never with
-  `free`. A window's canvas belongs to the window: do not free it.
+- **Constructors give a status and their handle through an `out_*` pointer**, the last argument (for example
+  `bk_surface_new(w, h, &surface)`); on failure the handle is left as it was, with the reason in
+  `bk_last_error_message`. Since 0.36 for every call: before, the surface, font, display, GPU, timer and animation
+  constructors returned a handle or `NULL`. Calls giving text or a list give a status too, with the full length
+  or count in an `out_len` / `out_count` pointer (`bk_display_monitor_name`, `bk_display_video_modes`,
+  `bk_display_pressed_keys`, `bk_display_drop_path` and their `bk_gpu_window_` twins, `bk_gpu_window_vsync_modes`,
+  the adapter names); pass a null buffer with capacity 0 to ask the length first.
+- **Ownership.** You own what a constructor gives and release it with the matching `*_free` or `*_close`, which
+  returns a status (`BK_OK` for null). Buffers the library allocates (such as encoded PNG data) are released with
+  `bk_buffer_free(data, len)`, never with `free`: a pointer it did not hand out (or one freed already) is
+  `BK_ERR_HANDLE`, a wrong length `BK_ERR_INVALID`, and nothing is freed then.
 - **Safety.** Every function checks for null handles and bad sizes, never crashes on out-of-range coordinates,
   and never lets a panic cross into your code.
 - **Threads.** Windows must be used from the main thread; several can be open at once (see [More than one
@@ -73,8 +92,8 @@ The GPU and window functions sit behind `#if defined(BK_GPU)` and `#if defined(B
 #include "brightkiln.h"
 
 int main(void) {
-  BkSurface *s = bk_surface_new(64, 64);
-  if (!s) return 1;
+  BkSurface *s = NULL;
+  if (bk_surface_new(64, 64, &s) != BK_OK) return 1;
   bk_surface_fill(s, 0x102030ffu);                       /* 0xRRGGBBAA */
   if (bk_draw_circle(s, 32, 32, 10, 0xf0aa3cffu) != BK_OK) return 2;
 
@@ -107,8 +126,10 @@ itself: the bytes belong to the library and stay valid while it is loaded, so ne
 #include "brightkiln.h"
 
 int main(void) {
-  BkFont *font = bk_font_builtin();
-  BkSurface *s = bk_surface_new(200, 40);
+  BkFont *font = NULL;
+  bk_font_builtin(&font);
+  BkSurface *s = NULL;
+  bk_surface_new(200, 40, &s);
   if (!font || !s) return 1;
 
   int32_t w = 0, h = 0;
@@ -121,7 +142,8 @@ int main(void) {
   size_t len = 0;
   const uint8_t *ttf = bk_font_builtin_data(&len);    /* the library's own bytes: do not free */
   if (!ttf || len < 4 || ttf[0] != 0 || ttf[1] != 1) return 5;
-  BkFont *copy = bk_font_load(ttf, len);              /* draws exactly like bk_font_builtin() */
+  BkFont *copy = NULL;
+  bk_font_load(ttf, len, &copy);              /* draws exactly like bk_font_builtin() */
   if (!copy) return 6;
 
   bk_font_free(copy);
@@ -208,7 +230,8 @@ int main(void) {
   if (bk_layout_offset_at(layout, 1000.0f, 5.0f, &at, &affinity)) return 5;
   if (at != lines[0].end || affinity != BK_TEXT_UPSTREAM) return 6;      /* past the first line's end */
 
-  BkSurface *s = bk_surface_new(100, 60);
+  BkSurface *s = NULL;
+  bk_surface_new(100, 60, &s);
   bk_surface_fill(s, 0xffffffffu);
   if (bk_layout_draw(layout, s, 4, 4)) return 7;
   bk_surface_free(s);
@@ -236,10 +259,11 @@ A `BkSurface` is an RGBA image in memory. Every drawing call takes any `int32_t`
 surface, or outside its clip rectangle from [`bk_surface_set_clip`](#sprites-and-clipping), is skipped), blends
 translucent colours over what is there, and returns `BK_OK` or `BK_ERR_NULL`.
 
-- **Making one:** `bk_surface_new(w, h)` (transparent black), `bk_surface_from_rgba(w, h, data, len)` (copies `len`
-  bytes of RGBA, which must be `w * h * 4`) and `bk_surface_load(data, len)` (decodes PNG or JPEG bytes, as
-  `image.load` in the Python reference describes). Each returns `NULL` on failure; free with `bk_surface_free`.
-  `bk_surface_width` and `bk_surface_height` give the size (0 for `NULL`).
+- **Making one:** `bk_surface_new(w, h, &s)` (transparent black), `bk_surface_from_rgba(w, h, data, len, &s)`
+  (copies `len` bytes of RGBA, which must be `w * h * 4`) and `bk_surface_load(data, len, &s)` (decodes PNG or JPEG
+  bytes, as `image.load` in the Python reference describes). Each gives a status: `BK_ERR_INVALID` for a size too
+  large or the wrong length, `BK_ERR_DECODE` for bytes that are not an image. Free it with `bk_surface_free`.
+  `bk_surface_width` and `bk_surface_height` give the size (0 for a null or dead handle).
 - **Pixels:** `bk_surface_set_pixel(s, x, y, rgba)` blends one pixel (outside: nothing happens);
   `bk_surface_get_pixel(s, x, y, &rgba)` reads one exactly (`BK_ERR_INVALID` outside); `bk_surface_fill(s, rgba)`
   replaces every pixel. For exact translucent pixels, build the surface with `bk_surface_from_rgba`.
@@ -259,8 +283,10 @@ translucent colours over what is there, and returns `BK_OK` or `BK_ERR_NULL`.
 
 int main(void) {
   uint8_t rgba[2 * 2 * 4] = {255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 128};
-  BkSurface *tile = bk_surface_from_rgba(2, 2, rgba, sizeof rgba);
-  BkSurface *s = bk_surface_new(32, 24);
+  BkSurface *tile = NULL;
+  bk_surface_from_rgba(2, 2, rgba, sizeof rgba, &tile);
+  BkSurface *s = NULL;
+  bk_surface_new(32, 24, &s);
   if (!tile || !s) return 1;
   bk_surface_fill(s, 0x000000ffu);
   bk_draw_rect_outline(s, 0, 0, 32, 24, 2, 0x808080ffu);
@@ -300,7 +326,7 @@ length). A GPU window has its own context and a canvas (see [More than one windo
   `bk_gpu_fill_rect`, `bk_gpu_rect_outline`, `bk_gpu_fill_circle`, `bk_gpu_circle_outline`, `bk_gpu_line`,
   `bk_gpu_line_thick` and `bk_gpu_fill_polygon` (even-odd); text with `bk_gpu_font_draw`.
 - **Particles:** `bk_gpu_canvas_draw_particles(canvas, particles, count, &style, image, camera)`,
-  `bk_gpu_canvas_draw_particleset(canvas, set, &style, image, camera)` and `bk_gpu_canvas_draw_emitter(canvas,
+  `bk_gpu_canvas_draw_particle_set(canvas, set, &style, image, camera)` and `bk_gpu_canvas_draw_emitter(canvas,
   emitter, &style, image, camera)` draw in one batch what the `bk_surface_draw_*` twins draw (see
   [Particles](#particles)); the image must belong to the canvas's context.
 - **The GPU window's twins** of the software window's calls work the same way: `bk_gpu_window_open(w, h, title)` (main
@@ -323,22 +349,28 @@ A GPU program needs a device, so this example is not run by the tests:
 #include "brightkiln.h"
 
 int main(void) {
-  BkGpuContext *ctx = bk_gpu_context_new();
+  BkGpuContext *ctx = NULL;
+  bk_gpu_context_new(&ctx);
   if (!ctx) { printf("no GPU here\n"); return 0; }
   char name[128];
-  size_t n = bk_gpu_context_adapter_name(ctx, (uint8_t *)name, sizeof name);
+  size_t n = 0;
+  if (bk_gpu_context_adapter_name(ctx, (uint8_t *)name, sizeof name, &n) != BK_OK) return 1;
   printf("%.*s\n", (int)(n < sizeof name ? n : sizeof name), name);
 
-  BkSurface *pic = bk_surface_new(4, 4);
+  BkSurface *pic = NULL;
+  bk_surface_new(4, 4, &pic);
   bk_surface_fill(pic, 0xff0000ffu);
-  BkGpuImage *img = bk_gpu_image_new(ctx, pic);
-  BkGpuCanvas *c = bk_gpu_canvas_new(ctx, 32, 32);
+  BkGpuImage *img = NULL;
+  bk_gpu_image_new(ctx, pic, &img);
+  BkGpuCanvas *c = NULL;
+  bk_gpu_canvas_new(ctx, 32, 32, &c);
   if (!img || !c) return 1;
   bk_gpu_canvas_clear(c, 0x000000ffu);
   bk_gpu_fill_rect(c, 2, 2, 8, 8, 0x00ff00ffu);
   bk_gpu_line_thick(c, 0, 31, 31, 0, 2.0f, 0xffffffffu);
   bk_gpu_blit(c, img, 20, 20);
-  BkSurface *back = bk_gpu_canvas_read(c);                /* flushes, then copies */
+  BkSurface *back = NULL;
+  bk_gpu_canvas_read(c, &back);                /* flushes, then copies */
   uint32_t px = 0;
   bk_surface_get_pixel(back, 21, 21, &px);
   printf("%ux%u canvas, pixel %08x\n", bk_gpu_canvas_width(c), bk_gpu_canvas_height(c), px);   /* ff0000ff */
@@ -415,7 +447,8 @@ A `BkTimers` scheduler holds no function pointers: you add a timer and get an id
 table of what each id means. That keeps the interface the same in every language.
 
 ```
-BkTimers *t = bk_timers_new(0);                       /* 0: real time; nonzero: a manual clock (see bk_timers_advance) */
+BkTimers *t = NULL;
+bk_timers_new(0, &t);                       /* 0: real time; nonzero: a manual clock (see bk_timers_advance) */
 uint32_t blink, spawn;
 bk_timers_add(t, 500, 500, &blink);                   /* first in 500 ms, then every 500 ms */
 bk_timers_add(t, 2000, 0, &spawn);                    /* once, in 2000 ms (repeat 0 = one-shot) */
@@ -608,18 +641,24 @@ several of them share its rate: give the loop an `fps`, or use `BK_VSYNC_IMMEDIA
 ```
 static int32_t draw_tool(void *user, BkDisplay *tool) {
   (void)user;
-  bk_surface_fill(bk_display_surface(tool), 0x285aa0ffu);
+  BkSurface *s = NULL;
+  bk_display_surface(tool, &s);
+  bk_surface_fill(s, 0x285aa0ffu);
   return 1;
 }
 
 static int32_t draw_game(void *user, BkDisplay *game) {
   (void)user;
-  bk_surface_fill(bk_display_surface(game), 0x141414ffu);
+  BkSurface *s = NULL;
+  bk_display_surface(game, &s);
+  bk_surface_fill(s, 0x141414ffu);
   return 1;
 }
 
-BkDisplay *game = bk_display_open(320, 180, "game");
-BkDisplay *tool = bk_display_open(160, 120, "tool");
+BkDisplay *game = NULL;
+bk_display_open(320, 180, "game", &game);
+BkDisplay *tool = NULL;
+bk_display_open(160, 120, "tool", &tool);
 BkDisplayFrameFn f = {NULL, draw_tool, NULL};
 bk_display_set_on_frame(tool, &f);
 bk_display_run(game, NULL, draw_game, NULL, 60);  /* closing the tool hides it; closing the game stops */
@@ -648,7 +687,7 @@ Define `BK_AUDIO` before including `brightkiln.h` to see these declarations (the
 
 - **Five handle types:** `BkAudioBuffer`, `BkMixer`, `BkSoundboard`, `BkAudioOutput` and `BkAudioStream`. They are made
   by functions that write the new handle through their last argument and return a status, and freed with
-  `bk_audio_buffer_free`, `bk_mixer_free`, `bk_soundboard_free`, `bk_audio_output_free` and `bk_audio_stream_free`.
+  `bk_audio_buffer_free`, `bk_mixer_free`, `bk_sound_board_free`, `bk_audio_output_free` and `bk_audio_stream_free`.
 - **Handles are checked.** An audio handle is not an address but a number the library looks up, and numbers are never
   reused. Using a freed handle, freeing one twice, or passing a mixer where a buffer belongs gives `BK_ERR_HANDLE` and a
   message saying which; it never touches freed memory. Freeing `NULL` does nothing.
@@ -883,8 +922,8 @@ A clip rectangle limits all drawing, fills and clears included: `bk_surface_set_
 #include "brightkiln.h"
 
 int main(void) {
-  BkSurface *sprite = bk_surface_new(8, 4), *screen = bk_surface_new(64, 64);
-  if (!sprite || !screen) return 1;
+  BkSurface *sprite = NULL, *screen = NULL;
+  if (bk_surface_new(8, 4, &sprite) != BK_OK || bk_surface_new(64, 64, &screen) != BK_OK) return 1;
   bk_surface_fill(sprite, 0xf0aa3cffu);
 
   BkBlitOptions o;
@@ -914,8 +953,8 @@ int main(void) {
 `bk_sprite_sheet_init` fills a `BkSpriteSheet` with the grid of equal frames that fits on an image (with a margin
 round the edges and spacing between frames, 0 for none); `bk_sprite_sheet_frame` gives frame `n`'s rectangle (left
 to right, then top to bottom), ready for `area_*`. A `BkAnimation` is a sequence of frame numbers, each shown for
-its own time: `bk_animation_new(frames, seconds, n, BK_ANIM_LOOP)` (or `BK_ANIM_ONCE`, `BK_ANIM_PINGPONG`), then
-`bk_animation_update` with the seconds that passed and `bk_animation_frame` for the frame to draw;
+its own time: `bk_animation_new(frames, seconds, n, BK_ANIM_LOOP, &anim)` (or `BK_ANIM_ONCE`, `BK_ANIM_PINGPONG`),
+then `bk_animation_update` with the seconds that passed and `bk_animation_frame(anim, &frame)` for the frame to draw;
 `bk_animation_finished`, `bk_animation_step`, `bk_animation_time` and `bk_animation_set_time` do the rest. Free it
 with `bk_animation_free`. Time is kept in whole microseconds, so the same updates always give the same frames.
 
@@ -929,16 +968,18 @@ int main(void) {
   if (bk_sprite_sheet_init(&sheet, 128, 32, 32, 32, 0, 0) != BK_OK) return 1;   /* four 32 x 32 frames */
   uint32_t frames[4] = {0, 1, 2, 3};
   double seconds[4] = {0.125, 0.125, 0.125, 0.125};
-  BkAnimation *walk = bk_animation_new(frames, seconds, 4, BK_ANIM_LOOP);
-  if (!walk) return 2;
+  BkAnimation *walk = NULL;
+  if (bk_animation_new(frames, seconds, 4, BK_ANIM_LOOP, &walk) != BK_OK) return 2;
   bk_animation_update(walk, 0.3);                                  /* 0.3 s in: the third frame */
 
   BkBlitOptions o;
   bk_blit_options_init(&o);
   o.flags = BK_BLIT_AREA;
-  bk_sprite_sheet_frame(&sheet, bk_animation_frame(walk), &o.area_x, &o.area_y, &o.area_w, &o.area_h);
-  printf("frame %u at x=%d\n", bk_animation_frame(walk), o.area_x);   /* frame 2 at x=64 */
-  int ok = bk_animation_frame(walk) == 2 && o.area_x == 64;
+  uint32_t frame = 0;
+  if (bk_animation_frame(walk, &frame) != BK_OK) return 4;
+  bk_sprite_sheet_frame(&sheet, frame, &o.area_x, &o.area_y, &o.area_w, &o.area_h);
+  printf("frame %u at x=%d\n", frame, o.area_x);                   /* frame 2 at x=64 */
+  int ok = frame == 2 && o.area_x == 64;
   bk_animation_free(walk);
   return ok ? 0 : 3;
 }
@@ -1249,7 +1290,7 @@ yes or no return 1 or 0: `bk_camera_bounds`, `bk_camera_target`, `bk_camera_pixe
   point under screen point `screen` where it is, for zooming toward the mouse.
 - **Bounds.** `bk_camera_set_bounds(cam, &rect)` keeps the view inside a world rectangle (`NULL` lets it go anywhere).
   On an axis where the bounds are smaller than the view, the view is centred on them. A tile layer's
-  `bk_tilelayer_world_bounds` is a ready-made value. `bk_camera_bounds` returns 1 and writes them, or 0 if there are
+  `bk_tile_layer_world_bounds` is a ready-made value. `bk_camera_bounds` returns 1 and writes them, or 0 if there are
   none.
 - **Pixel snap.** `bk_camera_set_pixel_snap(cam, 1)` (the default) rounds `bk_camera_origin`, the screen point that
   world (0, 0) lands on, to whole pixels without revealing anything outside the bounds. Scrolled pixel art stays
@@ -1357,7 +1398,7 @@ int main(void) {
 
 ## Tile layers
 
-A `BkTileLayer` handle (`bk_tilelayer_new(width, height, tile_w, tile_h, &layer)`, freed with `bk_tilelayer_free`) is
+A `BkTileLayer` handle (`bk_tile_layer_new(width, height, tile_w, tile_h, &layer)`, freed with `bk_tile_layer_free`) is
 a grid of `uint32_t` tile ids with 1 to `BK_MAX_TILE_CELLS` cells, each `tile_w` by `tile_h` world units, with its
 top-left corner at the layer's offset. Id 0 is an empty cell, and id n shows frame n - 1 of the tile set's sheet. The
 top bits turn the tile: `BK_TILE_FLIP_X` (mirror left to right), `BK_TILE_FLIP_Y` (top to bottom) and `BK_TILE_DIAG`
@@ -1366,21 +1407,21 @@ half turn `BK_TILE_FLIP_X | BK_TILE_FLIP_Y` and a quarter turn anticlockwise `BK
 `BK_TILE_FRAME_MASK` keeps the frame bits. `bk_tile_id(frame, flip_x, flip_y, diag, &id)` and
 `bk_tile_frame(id, &frame)` convert, returning 1, or 0 for a frame too big for an id or an empty cell.
 
-- **Settings.** `bk_tilelayer_size`, `_tile_size`/`_set_tile_size`, `_offset`/`_set_offset`, `_opacity`/`_set_opacity`
+- **Settings.** `bk_tile_layer_size`, `_tile_size`/`_set_tile_size`, `_offset`/`_set_offset`, `_opacity`/`_set_opacity`
   (0 to 255, multiplied into every tile) and `_visible`/`_set_visible` (1/0; a hidden layer draws nothing).
-- **Cells.** `bk_tilelayer_get(layer, x, y, &id)` returns 1, or 0 outside the layer. `_set` outside the layer is
+- **Cells.** `bk_tile_layer_get(layer, x, y, &id)` returns 1, or 0 outside the layer. `_set` outside the layer is
   `BK_ERR_INVALID`. `_fill_rect(x, y, w, h, id)` ignores the part outside, and `_clear` empties every cell.
   `_tiles(ids, cap, &count)` copies the whole grid row by row (cell (x, y) at `y * width + x`), the usual list pattern.
   `_set_tiles(ids, len)` replaces it, and needs exactly `width * height` ids.
-- **Geometry.** `bk_tilelayer_cell_rect(layer, x, y, &aabb)` (1, or 0 outside the layer; `aabb` may be null),
-  `bk_tilelayer_world_bounds`, and `bk_tilelayer_cell_at(layer, point, &x, &y)` (1/0; a point on an edge belongs to
-  the cell right of or below it). `bk_tilelayer_cells_in(layer, rect, &x0, &y0, &x1, &y1)` gives the block of cells
+- **Geometry.** `bk_tile_layer_cell_rect(layer, x, y, &aabb)` (1, or 0 outside the layer; `aabb` may be null),
+  `bk_tile_layer_world_bounds`, and `bk_tile_layer_cell_at(layer, point, &x, &y)` (1/0; a point on an edge belongs to
+  the cell right of or below it). `bk_tile_layer_cells_in(layer, rect, &x0, &y0, &x1, &y1)` gives the block of cells
   touching a world rectangle: columns `x0..x1` and rows `y0..y1`, half-open, inside the layer (empty when the rectangle
   misses it); it may hold one extra cell on each side.
 - **Text.** `_to_text(buf, cap, &len)` writes the layer in the tile layer text format (UTF-8, not zero-terminated;
-  ask with a null buffer and `cap` 0 for the length first). `bk_tilelayer_from_text(text, len, &line, &layer)` reads
+  ask with a null buffer and `cap` 0 for the length first). `bk_tile_layer_from_text(text, len, &line, &layer)` reads
   it back. Wrong text is `BK_ERR_INVALID`, with the line (from 1) in `*line` and the problem in
-  `bk_last_error_message`. `bk_tilelayer_load(path, len, &line, &layer)` and `bk_tilelayer_save(layer, path, len)`
+  `bk_last_error_message`. `bk_tile_layer_load(path, len, &line, &layer)` and `bk_tile_layer_save(layer, path, len)`
   use files, with `BK_ERR_IO` when a file cannot be read or written. The format is a `brightkiln tiles 1` line,
   `size W H`, `tile TW TH`, optional `offset X Y`, `opacity A` and `visible 0|1` lines, `rows`, then H lines of W
   cells. Each cell is `.` or an id followed by any of the letters `x`, `y`, `d` in that order; `#` starts a comment.
@@ -1391,7 +1432,7 @@ half turn `BK_TILE_FLIP_X | BK_TILE_FLIP_Y` and a quarter turn anticlockwise `BK
   and the target's clip. Each frame is stretched to fill its cell's screen rectangle, and neighbours share edges, so
   there are no seams at any zoom.
 
-`bk_tilelayer_live_handles` counts the layers not yet freed.
+`bk_tile_layer_live_handles` counts the layers not yet freed.
 
 ```c
 #include <stdint.h>
@@ -1413,17 +1454,17 @@ int main(void) {
       "1 1 1 2d\n";
   BkTileLayer *layer = NULL;
   uint32_t line = 0;
-  if (bk_tilelayer_from_text(text, strlen(text), &line, &layer) != BK_OK) return 1;
+  if (bk_tile_layer_from_text(text, strlen(text), &line, &layer) != BK_OK) return 1;
 
   uint32_t id = 0, frame = 0, turned = 0;
-  bk_tilelayer_get(layer, 3, 0, &id);
+  bk_tile_layer_get(layer, 3, 0, &id);
   int ok = id == (2u | BK_TILE_FLIP_X) && bk_tile_frame(id, &frame) == 1 && frame == 1;
   bk_tile_id(1, 0, 0, 1, &turned);
-  bk_tilelayer_get(layer, 3, 1, &id);
+  bk_tile_layer_get(layer, 3, 1, &id);
   ok = ok && id == turned;
 
-  BkSurface *image = bk_surface_new(16, 8), *screen = bk_surface_new(64, 32);   /* frame 0 red, frame 1 blue */
-  if (!image || !screen) return 2;
+  BkSurface *image = NULL, *screen = NULL;                   /* frame 0 red, frame 1 blue */
+  if (bk_surface_new(16, 8, &image) != BK_OK || bk_surface_new(64, 32, &screen) != BK_OK) return 2;
   bk_draw_rect(image, 0, 0, 8, 8, RED);
   bk_draw_rect(image, 8, 0, 8, 8, BLUE);
   BkSpriteSheet sheet;
@@ -1443,34 +1484,34 @@ int main(void) {
 
   BkVec2 hit = {20.0f, 12.0f};                               /* which cell is this world point in? */
   uint32_t cx = 0, cy = 0;
-  ok = ok && bk_tilelayer_cell_at(layer, hit, &cx, &cy) == 1 && cx == 2 && cy == 1;
+  ok = ok && bk_tile_layer_cell_at(layer, hit, &cx, &cy) == 1 && cx == 2 && cy == 1;
 
   size_t len = 0;                                            /* save to text and read it back */
-  bk_tilelayer_to_text(layer, NULL, 0, &len);
+  bk_tile_layer_to_text(layer, NULL, 0, &len);
   char *buf = malloc(len);
-  bk_tilelayer_to_text(layer, (uint8_t *)buf, len, &len);
+  bk_tile_layer_to_text(layer, (uint8_t *)buf, len, &len);
   BkTileLayer *copy = NULL;
-  ok = ok && bk_tilelayer_from_text(buf, len, NULL, &copy) == BK_OK;
+  ok = ok && bk_tile_layer_from_text(buf, len, NULL, &copy) == BK_OK;
   uint32_t a[8], b[8];
   size_t na = 0, nb = 0;
-  bk_tilelayer_tiles(layer, a, 8, &na);
-  bk_tilelayer_tiles(copy, b, 8, &nb);
+  bk_tile_layer_tiles(layer, a, 8, &na);
+  bk_tile_layer_tiles(copy, b, 8, &nb);
   ok = ok && na == 8 && nb == 8 && memcmp(a, b, sizeof a) == 0;
   free(buf);
 
   const char *bad = "brightkiln tiles 1\nsize 2 1\ntile 8 8\nrows\n1 2q\n";
   BkTileLayer *none = NULL;
-  ok = ok && bk_tilelayer_from_text(bad, strlen(bad), &line, &none) == BK_ERR_INVALID && line == 5;
+  ok = ok && bk_tile_layer_from_text(bad, strlen(bad), &line, &none) == BK_ERR_INVALID && line == 5;
   char msg[128] = {0};
   bk_last_error_message((uint8_t *)msg, sizeof msg - 1);
   printf("line %u: %s\n", line, msg);
 
-  bk_tilelayer_free(copy);
-  bk_tilelayer_free(layer);
+  bk_tile_layer_free(copy);
+  bk_tile_layer_free(layer);
   bk_camera_free(cam);
   bk_surface_free(image);
   bk_surface_free(screen);
-  return ok && bk_tilelayer_live_handles() == 0 ? 0 : 4;
+  return ok && bk_tile_layer_live_handles() == 0 ? 0 : 4;
 }
 ```
 
@@ -1480,38 +1521,38 @@ int main(void) {
 
 A `BkTileCollider` handle merges a tile layer's solid cells into rectangles and keeps them in a collision grid (as
 plain shapes) or a physics world (as static bodies), so characters can move and slide over a level. Make one with
-`bk_tilecollider_new(layer, mode, items, count, chunk, &out)`, where `mode` says which cells are solid:
+`bk_tile_collider_new(layer, mode, items, count, chunk, &out)`, where `mode` says which cells are solid:
 `BK_TILE_SOLID_ANY` (every non-empty cell; `items` may be `NULL`), `BK_TILE_SOLID_FRAMES` (cells showing one of the
 `count` frame numbers in `items`, flipped or turned any way) or `BK_TILE_SOLID_IDS` (exactly one of the `count` ids,
-flag bits included). `bk_tilecollider_new_fn(layer, solid, user, chunk, &out)` asks a function of yours instead: a
+flag bits included). `bk_tile_collider_new_fn(layer, solid, user, chunk, &out)` asks a function of yours instead: a
 `BkTileSolidFn`, `int32_t solid(uint32_t id, void *user)`, answering 1 for solid. It is asked at most once per
-distinct id each rebuild, never for id 0, and must not call brightkiln. Free the collider with `bk_tilecollider_free`.
+distinct id each rebuild, never for id 0, and must not call brightkiln. Free the collider with `bk_tile_collider_free`.
 Its shapes stay in the grid or world; detach first to remove them.
 
-- **The merge.** The layer is cut into chunks of `chunk` x `chunk` cells (`bk_tilecollider_chunk`; 0 makes the whole
+- **The merge.** The layer is cut into chunks of `chunk` x `chunk` cells (`bk_tile_collider_chunk`; 0 makes the whole
   layer one chunk, and 16 suits most levels). Within a chunk the cells are scanned row by row from the top, left to
   right. Each solid cell no rectangle has claimed yet starts one, which takes the longest run of unclaimed solid cells
   to its right, then grows down one row at a time while every cell under that run is solid and unclaimed. Rectangles
   never cross a chunk's edge, and their edges are the cells' edges. They are listed chunk by chunk, each chunk's in the
   order they were made, so the same cells always give the same rectangles, whatever the history of edits. Bodies slide
-  across the seams without catching. `bk_tilecollider_rects` lists them as `BkAabb`s (the usual list pattern).
-- **Syncing.** `bk_tilecollider_sync_grid(c, layer, grid, &options)` or `_sync_world(c, layer, world, &options)`
+  across the seams without catching. `bk_tile_collider_rects` lists them as `BkAabb`s (the usual list pattern).
+- **Syncing.** `bk_tile_collider_sync_grid(c, layer, grid, &options)` or `_sync_world(c, layer, world, &options)`
   rebuilds what is out of date and brings the grid or world in line. `options` is a `BkTileBodyOptions`
   `{layer, mask, friction, restitution, user_data}`, filled with the defaults (layer 1, all layers, 0.5, 0, 0) by
   `bk_tile_body_options_default`; `NULL` means the defaults. Changed options re-add every shape.
-  `bk_tilecollider_ids` lists the shapes' (or bodies') ids in the order of the rectangles, and
-  `bk_tilecollider_owns(c, id)` (1/0) tells whether an id is one of them: whether a slide hit or contact was the level.
-- **Edits.** After changing cells, call `bk_tilecollider_invalidate(c, x, y, w, h)` with them (clipped to the layer),
+  `bk_tile_collider_ids` lists the shapes' (or bodies') ids in the order of the rectangles, and
+  `bk_tile_collider_owns(c, id)` (1/0) tells whether an id is one of them: whether a slide hit or contact was the level.
+- **Edits.** After changing cells, call `bk_tile_collider_invalidate(c, x, y, w, h)` with them (clipped to the layer),
   or `_invalidate_all`, then sync again. Only the chunks marked are merged again. A chunk whose rectangles come out the
   same keeps its shapes and their ids; the others' old shapes are removed and their new ones added. A change to the
-  layer's size, tile size or offset is noticed by itself. `bk_tilecollider_rebuild(c, layer, &changed)` merges without
+  layer's size, tile size or offset is noticed by itself. `bk_tile_collider_rebuild(c, layer, &changed)` merges without
   touching a grid or world and says how many chunks changed. `_set_solid(c, mode, items, count)` and
   `_set_solid_fn(c, solid, user)` change the solid cells, and everything is rebuilt on the next sync.
 - **One target.** A collider remembers the grid or world it fed. Syncing it with a different one that is still live is
-  `BK_ERR_INVALID` until you `bk_tilecollider_detach_grid` or `_detach_world` it, which removes its shapes; a freed
+  `BK_ERR_INVALID` until you `bk_tile_collider_detach_grid` or `_detach_world` it, which removes its shapes; a freed
   grid or world is simply forgotten.
 
-`bk_tilecollider_live_handles` counts the colliders not yet freed.
+`bk_tile_collider_live_handles` counts the colliders not yet freed.
 
 ```c
 #include <stdint.h>
@@ -1537,19 +1578,19 @@ int main(void) {
       "1 . . . . . . 1\n"
       "1 1 1 2 2 1 1 1     # 2 is a crumbling block\n";
   BkTileLayer *level = NULL;
-  if (bk_tilelayer_from_text(text, strlen(text), NULL, &level) != BK_OK) return 1;
+  if (bk_tile_layer_from_text(text, strlen(text), NULL, &level) != BK_OK) return 1;
 
   uint32_t solid[] = {0, 1};                                 /* grass and crumbling blocks, by frame */
   BkTileCollider *walls = NULL;
   BkCollideGrid *grid = NULL;
-  if (bk_tilecollider_new(level, BK_TILE_SOLID_FRAMES, solid, 2, 16, &walls) != BK_OK) return 2;
+  if (bk_tile_collider_new(level, BK_TILE_SOLID_FRAMES, solid, 2, 16, &walls) != BK_OK) return 2;
   if (bk_collide_grid_new(32.0f, &grid) != BK_OK) return 3;
   BkTileBodyOptions opts;
   bk_tile_body_options_default(&opts);
   opts.user_data = 7;                                         /* to know the level's shapes by */
-  if (bk_tilecollider_sync_grid(walls, level, grid, &opts) != BK_OK) return 4;
+  if (bk_tile_collider_sync_grid(walls, level, grid, &opts) != BK_OK) return 4;
   size_t n = 0, shapes = 0;
-  bk_tilecollider_rects(walls, NULL, 0, &n);                  /* two walls and one floor */
+  bk_tile_collider_rects(walls, NULL, 0, &n);                  /* two walls and one floor */
   bk_collide_grid_len(grid, &shapes);
   int ok = n == 3 && shapes == 3;
 
@@ -1559,12 +1600,12 @@ int main(void) {
   BkSlideHit hits[4];
   size_t nh = 0;
   bk_collide_grid_move_and_slide(grid, &hero, (BkVec2){0.0f, 2.0f}, NULL, 0, BK_COLLIDE_ALL_LAYERS, &r, hits, 4, &nh);
-  ok = ok && r.on_floor == 1 && nh >= 1 && bk_tilecollider_owns(walls, hits[0].id) == 1;
+  ok = ok && r.on_floor == 1 && nh >= 1 && bk_tile_collider_owns(walls, hits[0].id) == 1;
 
-  bk_tilelayer_fill_rect(level, 3, 3, 2, 1, 0);               /* they crumble: change the cells, then say which */
-  bk_tilecollider_invalidate(walls, 3, 3, 2, 1);
-  bk_tilecollider_sync_grid(walls, level, grid, &opts);
-  bk_tilecollider_rects(walls, NULL, 0, &n);
+  bk_tile_layer_fill_rect(level, 3, 3, 2, 1, 0);               /* they crumble: change the cells, then say which */
+  bk_tile_collider_invalidate(walls, 3, 3, 2, 1);
+  bk_tile_collider_sync_grid(walls, level, grid, &opts);
+  bk_tile_collider_rects(walls, NULL, 0, &n);
   bk_collide_grid_len(grid, &shapes);
   bk_collide_grid_move_and_slide(grid, &hero, (BkVec2){0.0f, 2.0f}, NULL, 0, BK_COLLIDE_ALL_LAYERS, &r, hits, 4, &nh);
   printf("%zu rectangles, %zu shapes, on the floor: %u\n", n, shapes, r.on_floor);   /* 4 rectangles, 4 shapes, 0 */
@@ -1572,23 +1613,23 @@ int main(void) {
 
   int asked = 0;                                              /* the bricks only, by a function of yours */
   BkTileCollider *bricks = NULL;
-  if (bk_tilecollider_new_fn(level, is_brick, &asked, 0, &bricks) != BK_OK) return 5;
+  if (bk_tile_collider_new_fn(level, is_brick, &asked, 0, &bricks) != BK_OK) return 5;
   BkAabb brick;
-  bk_tilecollider_rects(bricks, &brick, 1, &n);
+  bk_tile_collider_rects(bricks, &brick, 1, &n);
   ok = ok && n == 1 && brick.min.x == 64.0f && brick.min.y == 16.0f && asked == 2;   /* asked about ids 1 and 3 */
 
-  ok = ok && bk_tilecollider_sync_grid(bricks, level, grid, NULL) == BK_OK;
+  ok = ok && bk_tile_collider_sync_grid(bricks, level, grid, NULL) == BK_OK;
   bk_collide_grid_len(grid, &shapes);
   ok = ok && shapes == 5;
-  bk_tilecollider_detach_grid(walls, grid);                   /* take the level's shapes out again */
+  bk_tile_collider_detach_grid(walls, grid);                   /* take the level's shapes out again */
   bk_collide_grid_len(grid, &shapes);
-  ok = ok && shapes == 1 && bk_tilecollider_owns(walls, hits[0].id) == 0;
+  ok = ok && shapes == 1 && bk_tile_collider_owns(walls, hits[0].id) == 0;
 
-  bk_tilecollider_free(bricks);
-  bk_tilecollider_free(walls);
+  bk_tile_collider_free(bricks);
+  bk_tile_collider_free(walls);
   bk_collide_grid_free(grid);
-  bk_tilelayer_free(level);
-  return ok && bk_tilecollider_live_handles() == 0 ? 0 : 6;
+  bk_tile_layer_free(level);
+  return ok && bk_tile_collider_live_handles() == 0 ? 0 : 6;
 }
 ```
 
@@ -1621,19 +1662,19 @@ The spawn shape is `shape` (`BK_SPAWN_POINT`, `_RECT`, `_CIRCLE`, `_RING`, `_LIN
   through a life (0 at birth, 1 at death; clamped). For one particle, `bk_particle_progress(&particle, &p)` gives `age /
   life`, from 0 up to 1.
 
-A `BkParticleSet` holds emitters with ids from 1: `bk_particleset_add` adds a copy of an emitter,
-`bk_particleset_spawn` makes a one-shot that removes itself when done, and `bk_particleset_emitter` gives a
+A `BkParticleSet` holds emitters with ids from 1: `bk_particle_set_add` adds a copy of an emitter,
+`bk_particle_set_spawn` makes a one-shot that removes itself when done, and `bk_particle_set_emitter` gives a
 `BkEmitter` handle that refers to an emitter inside the set, so every `bk_emitter_*` call works on it (free that handle
 with `bk_emitter_free`; once the emitter leaves the set, calls on it are `BK_ERR_INVALID`).
-`bk_particleset_len(set, &n)` counts the emitters and `bk_particleset_ids(set, ids, cap, &count)` lists them, lowest
-first; `bk_particleset_particles(set, arr, cap, &count)` reads every live particle in drawing order (emitters lowest id
-first, each emitter's oldest first). `bk_particleset_is_one_shot(set, id)` answers 1 for an emitter made by
-`bk_particleset_spawn`, else 0 (also for no such id). `bk_particleset_remove(set, id, &emitter)` takes an emitter out,
+`bk_particle_set_len(set, &n)` counts the emitters and `bk_particle_set_ids(set, ids, cap, &count)` lists them, lowest
+first; `bk_particle_set_particles(set, arr, cap, &count)` reads every live particle in drawing order (emitters lowest id
+first, each emitter's oldest first). `bk_particle_set_is_one_shot(set, id)` answers 1 for an emitter made by
+`bk_particle_set_spawn`, else 0 (also for no such id). `bk_particle_set_remove(set, id, &emitter)` takes an emitter out,
 particles and all: 1 with a new handle owning it (pass null if you do not want it), or 0 for no such id.
-`bk_particleset_clear(set)` removes every emitter (ids are still never reused); `bk_particleset_live_handles()` counts
+`bk_particle_set_clear(set)` removes every emitter (ids are still never reused); `bk_particle_set_live_handles()` counts
 sets not yet freed.
 
-`bk_surface_draw_emitter`, `bk_surface_draw_particleset` and `bk_surface_draw_particles` (a `BkParticle` array) draw
+`bk_surface_draw_emitter`, `bk_surface_draw_particle_set` and `bk_surface_draw_particles` (a `BkParticle` array) draw
 in a `BkParticleStyle` (`bk_particle_style_init`, or `NULL` for solid squares): `shape` is `BK_PARTICLE_SQUARE` or
 `BK_PARTICLE_DISC`, `blend` `BK_BLEND_ALPHA` or `BK_BLEND_ADD`; pass an image to draw it (or frames `first` to
 `first + frames` of `sheet`) scaled to each particle's size, turned and tinted by its colour, and a camera (or `NULL`)
@@ -1664,21 +1705,22 @@ int main(void) {
   BkParticleSet *effects = NULL;
   uint32_t id = 0;
   BkVec2 at = {64.0f, 48.0f};
-  if (bk_particleset_new(1, &effects) != BK_OK) return 1;
-  if (bk_particleset_spawn(effects, &sparks, at, &id) != BK_OK) return 2;
+  if (bk_particle_set_new(1, &effects) != BK_OK) return 1;
+  if (bk_particle_set_spawn(effects, &sparks, at, &id) != BK_OK) return 2;
 
-  BkSurface *screen = bk_surface_new(128, 96);
+  BkSurface *screen = NULL;
+  bk_surface_new(128, 96, &screen);
   BkParticleStyle style;
   bk_particle_style_init(&style);
   style.shape = BK_PARTICLE_DISC;
   style.blend = BK_BLEND_ADD;
   for (int frame = 0; frame < 10; frame++) {
-    bk_particleset_update(effects, 1.0f / 60.0f);
+    bk_particle_set_update(effects, 1.0f / 60.0f);
     bk_surface_fill(screen, 0x00001eff);
-    bk_surface_draw_particleset(screen, effects, &style, NULL, NULL);
+    bk_surface_draw_particle_set(screen, effects, &style, NULL, NULL);
   }
   size_t live = 0;
-  bk_particleset_particle_count(effects, &live);
+  bk_particle_set_particle_count(effects, &live);
   printf("%zu sparks\n", live);                         /* 40 sparks */
 
   /* Look inside: the first spark's age, the colour half way, the emitter's state. */
@@ -1686,28 +1728,28 @@ int main(void) {
   size_t n = 0;
   float progress = 0.0f;
   uint32_t half = 0;
-  bk_particleset_particles(effects, first, 1, &n);
+  bk_particle_set_particles(effects, first, 1, &n);
   bk_particle_progress(&first[0], &progress);
   bk_emitter_config_color_at(&sparks, 0.5f, &half);
-  int one_shot = bk_particleset_is_one_shot(effects, id);
+  int one_shot = bk_particle_set_is_one_shot(effects, id);
   BkEmitter *view = NULL, *copy = NULL;
-  bk_particleset_emitter(effects, id, &view);
+  bk_particle_set_emitter(effects, id, &view);
   int emitting = bk_emitter_is_emitting(view);
   bk_emitter_clone(view, &copy);                        /* a separate emitter, sparks and all */
   bk_emitter_free(view);
   printf("%zu particles, the first %.2f through its life; half-way colour %08x; one-shot %d, emitting %d\n", n,
          progress, (unsigned)half, one_shot, emitting);
 
-  for (int frame = 0; frame < 60; frame++) bk_particleset_update(effects, 1.0f / 60.0f);
-  int gone = bk_particleset_contains(effects, id) == 0;  /* the one-shot removed itself */
+  for (int frame = 0; frame < 60; frame++) bk_particle_set_update(effects, 1.0f / 60.0f);
+  int gone = bk_particle_set_contains(effects, id) == 0;  /* the one-shot removed itself */
   size_t emitters = 1, copied = 0;
-  bk_particleset_len(effects, &emitters);
+  bk_particle_set_len(effects, &emitters);
   bk_emitter_count(copy, &copied);                      /* the copy was not updated: all 40 still there */
   bk_emitter_clear(copy);
   int done = bk_emitter_is_done(copy);
   bk_emitter_free(copy);
   bk_surface_free(screen);
-  bk_particleset_free(effects);
+  bk_particle_set_free(effects);
   return live == 40 && n == 40 && progress > 0.0f && progress < 1.0f && one_shot == 1 && emitting == 0 && gone &&
                  emitters == 0 && copied == 40 && done == 1 && bk_emitter_live_handles() == 0
              ? 0
@@ -1780,12 +1822,12 @@ int main(void) {
 Set `collision` in the config to `BK_COLLISION_DIE` (particles are removed where they hit) or `BK_COLLISION_BOUNCE`
 (they keep `restitution`, 0 to 1, of the speed into a surface and lose `friction`, 0 to 1, of the speed along it), and
 update with `bk_emitter_update_grid(emitter, dt, grid)` or `bk_emitter_update_world(emitter, dt, world)` (and
-`bk_particleset_update_grid` / `_world` for a set). Plain `bk_emitter_update` never collides. Each particle is a
+`bk_particle_set_update_grid` / `_world` for a set). Plain `bk_emitter_update` never collides. Each particle is a
 point whose move each step is cast as a segment through the grid, so it cannot pass through a wall however fast it
 goes; at most 4 hits are followed per particle per step. `collision_mask` picks the layers it collides with (every
 layer by default, 0 for none). A particle whose move starts inside a shape dies with `BK_COLLISION_DIE` and moves
 freely for that step with `BK_COLLISION_BOUNCE`. `bk_emitter_hits` counts bounces and deaths. Feed a tile layer in with
-`bk_tilecollider_sync_grid`.
+`bk_tile_collider_sync_grid`.
 
 ```c
 #include <stdint.h>
@@ -1800,10 +1842,10 @@ int main(void) {
   BkTileLayer *layer = NULL;
   BkTileCollider *solid = NULL;
   BkCollideGrid *grid = NULL;
-  if (bk_tilelayer_from_text(text, strlen(text), NULL, &layer) != BK_OK) return 1;
-  if (bk_tilecollider_new(layer, BK_TILE_SOLID_ANY, NULL, 0, 0, &solid) != BK_OK) return 2;
+  if (bk_tile_layer_from_text(text, strlen(text), NULL, &layer) != BK_OK) return 1;
+  if (bk_tile_collider_new(layer, BK_TILE_SOLID_ANY, NULL, 0, 0, &solid) != BK_OK) return 2;
   if (bk_collide_grid_new(32.0f, &grid) != BK_OK) return 3;
-  if (bk_tilecollider_sync_grid(solid, layer, grid, NULL) != BK_OK) return 4;
+  if (bk_tile_collider_sync_grid(solid, layer, grid, NULL) != BK_OK) return 4;
 
   BkEmitterConfig sparks;
   bk_emitter_config_init(&sparks);
@@ -1835,9 +1877,9 @@ int main(void) {
   for (size_t i = 0; i < n; i++) ok = ok && ps[i].pos.y < 16.0f; /* resting on the floor, none through it */
   printf("%zu sparks, %llu hits\n", n, (unsigned long long)hits);
   bk_emitter_free(e);
-  bk_tilecollider_free(solid);
+  bk_tile_collider_free(solid);
   bk_collide_grid_free(grid);
-  bk_tilelayer_free(layer);
+  bk_tile_layer_free(layer);
   return ok ? 0 : 6;
 }
 ```
@@ -1971,7 +2013,8 @@ int main(void) {
   bk_ui_value(ui, volume, &v);
   printf("volume %.0f\n", v); /* 6 */
 
-  BkSurface *screen = bk_surface_new(320, 240);
+  BkSurface *screen = NULL;
+  bk_surface_new(320, 240, &screen);
   bk_surface_fill(screen, 0x0a0a14ffu);
   bk_ui_draw(ui, screen); /* also ends the frame */
   size_t n;
@@ -2998,7 +3041,8 @@ int main(void) {
   bk_ui_set_size(ui, grid, fill, fill);
   bk_ui_set_view_source(ui, grid, &src);
   bk_ui_layout(ui);
-  BkSurface *photo = bk_surface_new(640, 480); /* a photo, loaded when asked for */
+  BkSurface *photo = NULL;
+  bk_surface_new(640, 480, &photo); /* a photo, loaded when asked for */
   bk_surface_fill(photo, 0x4080c0ffu);
   int asked = 0;
   while (bk_ui_poll(ui, &e) == 1)
@@ -3264,13 +3308,15 @@ int main(void) {
         bk_ecs_schedule_run(s, w, 1.0f / 60.0f);
     }
 
-    BkSurface *pic = bk_surface_new(4, 4);
+    BkSurface *pic = NULL;
+    bk_surface_new(4, 4, &pic);
     bk_surface_fill(pic, 0xFF0000FF);
     BkEcsSpriteImage images[1] = {{1, pic, NULL}};
     BkEcsSpriteDraw draws[8];
     size_t n = 0;
     bk_ecs_sprite_draws(w, draws, 8, &n);
-    BkSurface *screen = bk_surface_new(64, 32);
+    BkSurface *screen = NULL;
+    bk_surface_new(64, 32, &screen);
     bk_ecs_draw_sprites(screen, draws, n, NULL, images, 1);
     uint32_t px = 0;
     bk_surface_get_pixel(screen, 41, 11, &px);
@@ -3325,7 +3371,8 @@ int main(void) {
 
     uint32_t frames[3] = {0, 1, 2};
     double seconds[3] = {0.1, 0.1, 0.1};
-    BkAnimation *walk = bk_animation_new(frames, seconds, 3, BK_ANIM_LOOP);
+    BkAnimation *walk = NULL;
+    bk_animation_new(frames, seconds, 3, BK_ANIM_LOOP, &walk);
     BkEcsAnimSync *as = NULL;
     bk_ecs_anim_sync_new(&as);
     bk_ecs_anim_sync_add_clip(as, S("walk"), walk);
@@ -3337,7 +3384,7 @@ int main(void) {
     printf("%zu clip: %.*s\n", clips, (int)len, (const char *)name);
 
     BkParticleSet *set = NULL;
-    bk_particleset_new(7, &set);
+    bk_particle_set_new(7, &set);
     BkEcsEmitterSync *es = NULL;
     bk_ecs_emitter_sync_new(set, &es);
     BkEmitterConfig smoke;
@@ -3351,7 +3398,7 @@ int main(void) {
     printf("%zu preset (smoke %d, fire removed %d)\n", presets, has, gone);
 
     bk_ecs_emitter_sync_free(es);
-    bk_particleset_free(set);
+    bk_particle_set_free(set);
     bk_ecs_anim_sync_free(as);
     bk_ecs_physics_sync_free(ps);
     bk_physics_world_free(pw);

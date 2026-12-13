@@ -4,7 +4,7 @@
 //! events (the key in `data`) and given with `bk_ui_set_thumbnail`.
 
 use crate::ffi_collide::{out, put};
-use crate::ffi_ui::{c_rect, err, live, new_id, ok, read, with, BkUi, BkUiRect};
+use crate::ffi_ui::{c_rect, err, live, new_id, ok, with, BkUi, BkUiRect};
 use crate::surface::Surface;
 use crate::ui::{Ui, UiError, WidgetId, WidgetKind};
 use crate::BK_OK;
@@ -32,8 +32,7 @@ pub unsafe extern "C" fn bk_ui_add_thumbnail_grid(ui: *mut BkUi, parent: u32, id
 pub unsafe extern "C" fn bk_ui_set_thumbnail(ui: *mut BkUi, grid: u32, key: u64, picture: *const Surface) -> i32 {
     with(ui, |u| {
         let g = grid_of(u, grid)?;
-        let p = read(picture, "picture")?;
-        ok(u.set_thumbnail(g, key, p))
+        ok(crate::with_surface(picture, |p| u.set_thumbnail(g, key, p))?)
     })
 }
 

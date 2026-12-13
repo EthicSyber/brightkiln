@@ -147,9 +147,9 @@ pub unsafe extern "C" fn bk_tile_frame(id: u32, frame: *mut u32) -> i32 {
 // ------------------------------------------------------------------ layers
 
 /// Makes an empty layer of `width` by `height` cells (1 to `BK_MAX_TILE_CELLS` cells), each `tile_w` by `tile_h`
-/// world units (finite, above 0), with its top-left corner at the world origin. Free with `bk_tilelayer_free`.
+/// world units (finite, above 0), with its top-left corner at the world origin. Free with `bk_tile_layer_free`.
 #[no_mangle]
-pub unsafe extern "C" fn bk_tilelayer_new(
+pub unsafe extern "C" fn bk_tile_layer_new(
     width: u32,
     height: u32,
     tile_w: f32,
@@ -164,7 +164,7 @@ pub unsafe extern "C" fn bk_tilelayer_new(
 
 /// Frees the handle.
 #[no_mangle]
-pub unsafe extern "C" fn bk_tilelayer_free(layer: *mut BkTileLayer) -> i32 {
+pub unsafe extern "C" fn bk_tile_layer_free(layer: *mut BkTileLayer) -> i32 {
     if layer.is_null() {
         return BK_OK;
     }
@@ -176,7 +176,7 @@ pub unsafe extern "C" fn bk_tilelayer_free(layer: *mut BkTileLayer) -> i32 {
 
 /// Writes the layer's width and height, in cells, to `*width` and `*height` (either may be null).
 #[no_mangle]
-pub unsafe extern "C" fn bk_tilelayer_size(layer: *const BkTileLayer, width: *mut u32, height: *mut u32) -> i32 {
+pub unsafe extern "C" fn bk_tile_layer_size(layer: *const BkTileLayer, width: *mut u32, height: *mut u32) -> i32 {
     with(layer, |l| {
         put(width, l.width());
         put(height, l.height());
@@ -186,7 +186,7 @@ pub unsafe extern "C" fn bk_tilelayer_size(layer: *const BkTileLayer, width: *mu
 
 /// Writes the size of one cell, in world units, to `*tile_w` and `*tile_h` (either may be null).
 #[no_mangle]
-pub unsafe extern "C" fn bk_tilelayer_tile_size(layer: *const BkTileLayer, tile_w: *mut f32, tile_h: *mut f32) -> i32 {
+pub unsafe extern "C" fn bk_tile_layer_tile_size(layer: *const BkTileLayer, tile_w: *mut f32, tile_h: *mut f32) -> i32 {
     with(layer, |l| {
         let (w, h) = l.tile_size();
         put(tile_w, w);
@@ -197,13 +197,13 @@ pub unsafe extern "C" fn bk_tilelayer_tile_size(layer: *const BkTileLayer, tile_
 
 /// Sets the size of one cell (finite, above 0; the whole layer must stay within ±`BK_MAX_COORD`).
 #[no_mangle]
-pub unsafe extern "C" fn bk_tilelayer_set_tile_size(layer: *mut BkTileLayer, tile_w: f32, tile_h: f32) -> i32 {
+pub unsafe extern "C" fn bk_tile_layer_set_tile_size(layer: *mut BkTileLayer, tile_w: f32, tile_h: f32) -> i32 {
     with(layer, |l| l.set_tile_size(tile_w, tile_h).map(|()| BK_OK).map_err(err))
 }
 
 /// Writes the world position of the layer's top-left corner to `*offset`.
 #[no_mangle]
-pub unsafe extern "C" fn bk_tilelayer_offset(layer: *const BkTileLayer, offset: *mut BkVec2) -> i32 {
+pub unsafe extern "C" fn bk_tile_layer_offset(layer: *const BkTileLayer, offset: *mut BkVec2) -> i32 {
     with(layer, |l| {
         *out(offset, "the offset")? = c(l.offset());
         Ok(BK_OK)
@@ -212,7 +212,7 @@ pub unsafe extern "C" fn bk_tilelayer_offset(layer: *const BkTileLayer, offset: 
 
 /// Moves the layer's top-left corner to world point `offset` (finite; the layer must stay within ±`BK_MAX_COORD`).
 #[no_mangle]
-pub unsafe extern "C" fn bk_tilelayer_set_offset(layer: *mut BkTileLayer, offset: BkVec2) -> i32 {
+pub unsafe extern "C" fn bk_tile_layer_set_offset(layer: *mut BkTileLayer, offset: BkVec2) -> i32 {
     with(layer, |l| {
         let o = finite(offset, "offset")?;
         l.set_offset(o).map(|()| BK_OK).map_err(err)
@@ -221,7 +221,7 @@ pub unsafe extern "C" fn bk_tilelayer_set_offset(layer: *mut BkTileLayer, offset
 
 /// Writes the opacity the layer is drawn with (255 opaque, the default) to `*opacity`.
 #[no_mangle]
-pub unsafe extern "C" fn bk_tilelayer_opacity(layer: *const BkTileLayer, opacity: *mut u8) -> i32 {
+pub unsafe extern "C" fn bk_tile_layer_opacity(layer: *const BkTileLayer, opacity: *mut u8) -> i32 {
     with(layer, |l| {
         *out(opacity, "the opacity")? = l.opacity();
         Ok(BK_OK)
@@ -230,7 +230,7 @@ pub unsafe extern "C" fn bk_tilelayer_opacity(layer: *const BkTileLayer, opacity
 
 /// Sets the opacity the layer is drawn with (0 draws nothing).
 #[no_mangle]
-pub unsafe extern "C" fn bk_tilelayer_set_opacity(layer: *mut BkTileLayer, opacity: u8) -> i32 {
+pub unsafe extern "C" fn bk_tile_layer_set_opacity(layer: *mut BkTileLayer, opacity: u8) -> i32 {
     with(layer, |l| {
         l.set_opacity(opacity);
         Ok(BK_OK)
@@ -239,13 +239,13 @@ pub unsafe extern "C" fn bk_tilelayer_set_opacity(layer: *mut BkTileLayer, opaci
 
 /// 1 if the layer is drawn (the default), else 0.
 #[no_mangle]
-pub unsafe extern "C" fn bk_tilelayer_visible(layer: *const BkTileLayer) -> i32 {
+pub unsafe extern "C" fn bk_tile_layer_visible(layer: *const BkTileLayer) -> i32 {
     with(layer, |l| Ok(yes(l.visible())))
 }
 
 /// Shows (nonzero) or hides the layer.
 #[no_mangle]
-pub unsafe extern "C" fn bk_tilelayer_set_visible(layer: *mut BkTileLayer, visible: i32) -> i32 {
+pub unsafe extern "C" fn bk_tile_layer_set_visible(layer: *mut BkTileLayer, visible: i32) -> i32 {
     with(layer, |l| {
         l.set_visible(visible != 0);
         Ok(BK_OK)
@@ -254,7 +254,7 @@ pub unsafe extern "C" fn bk_tilelayer_set_visible(layer: *mut BkTileLayer, visib
 
 /// Writes the tile id at cell (`x`, `y`) to `*id` (may be null): 1, or 0 outside the layer.
 #[no_mangle]
-pub unsafe extern "C" fn bk_tilelayer_get(layer: *const BkTileLayer, x: u32, y: u32, id: *mut u32) -> i32 {
+pub unsafe extern "C" fn bk_tile_layer_get(layer: *const BkTileLayer, x: u32, y: u32, id: *mut u32) -> i32 {
     with(layer, |l| {
         Ok(match l.get(x, y) {
             Some(v) => {
@@ -268,13 +268,13 @@ pub unsafe extern "C" fn bk_tilelayer_get(layer: *const BkTileLayer, x: u32, y: 
 
 /// Puts tile id `id` at cell (`x`, `y`) (0 empties it). `BK_ERR_INVALID` outside the layer.
 #[no_mangle]
-pub unsafe extern "C" fn bk_tilelayer_set(layer: *mut BkTileLayer, x: u32, y: u32, id: u32) -> i32 {
+pub unsafe extern "C" fn bk_tile_layer_set(layer: *mut BkTileLayer, x: u32, y: u32, id: u32) -> i32 {
     with(layer, |l| l.set(x, y, id).map(|()| BK_OK).map_err(err))
 }
 
 /// Puts tile id `id` in every cell of the `w` by `h` block at (`x`, `y`); the part outside the layer is ignored.
 #[no_mangle]
-pub unsafe extern "C" fn bk_tilelayer_fill_rect(
+pub unsafe extern "C" fn bk_tile_layer_fill_rect(
     layer: *mut BkTileLayer,
     x: u32,
     y: u32,
@@ -290,7 +290,7 @@ pub unsafe extern "C" fn bk_tilelayer_fill_rect(
 
 /// Empties every cell.
 #[no_mangle]
-pub unsafe extern "C" fn bk_tilelayer_clear(layer: *mut BkTileLayer) -> i32 {
+pub unsafe extern "C" fn bk_tile_layer_clear(layer: *mut BkTileLayer) -> i32 {
     with(layer, |l| {
         l.clear();
         Ok(BK_OK)
@@ -299,7 +299,7 @@ pub unsafe extern "C" fn bk_tilelayer_clear(layer: *mut BkTileLayer) -> i32 {
 
 /// Every cell's id, row by row from the top (`width * height` of them), as a list.
 #[no_mangle]
-pub unsafe extern "C" fn bk_tilelayer_tiles(
+pub unsafe extern "C" fn bk_tile_layer_tiles(
     layer: *const BkTileLayer,
     ids: *mut u32,
     cap: usize,
@@ -311,7 +311,7 @@ pub unsafe extern "C" fn bk_tilelayer_tiles(
 /// Replaces every cell's id with `ids`, row by row from the top. `len` must be `width * height`
 /// (`BK_ERR_INVALID` otherwise, changing nothing).
 #[no_mangle]
-pub unsafe extern "C" fn bk_tilelayer_set_tiles(layer: *mut BkTileLayer, ids: *const u32, len: usize) -> i32 {
+pub unsafe extern "C" fn bk_tile_layer_set_tiles(layer: *mut BkTileLayer, ids: *const u32, len: usize) -> i32 {
     with(layer, |l| {
         let n = l.tiles().len();
         if len != n {
@@ -328,7 +328,7 @@ pub unsafe extern "C" fn bk_tilelayer_set_tiles(layer: *mut BkTileLayer, ids: *c
 
 /// Writes the world rectangle of cell (`x`, `y`) to `*rect` (may be null): 1, or 0 outside the layer.
 #[no_mangle]
-pub unsafe extern "C" fn bk_tilelayer_cell_rect(layer: *const BkTileLayer, x: u32, y: u32, rect: *mut BkAabb) -> i32 {
+pub unsafe extern "C" fn bk_tile_layer_cell_rect(layer: *const BkTileLayer, x: u32, y: u32, rect: *mut BkAabb) -> i32 {
     with(layer, |l| {
         Ok(match l.cell_rect(x, y) {
             Some(r) => {
@@ -342,7 +342,7 @@ pub unsafe extern "C" fn bk_tilelayer_cell_rect(layer: *const BkTileLayer, x: u3
 
 /// Writes the world rectangle the whole layer covers to `*rect`.
 #[no_mangle]
-pub unsafe extern "C" fn bk_tilelayer_world_bounds(layer: *const BkTileLayer, rect: *mut BkAabb) -> i32 {
+pub unsafe extern "C" fn bk_tile_layer_world_bounds(layer: *const BkTileLayer, rect: *mut BkAabb) -> i32 {
     with(layer, |l| {
         *out(rect, "the bounds")? = c_aabb(l.world_bounds());
         Ok(BK_OK)
@@ -352,7 +352,7 @@ pub unsafe extern "C" fn bk_tilelayer_world_bounds(layer: *const BkTileLayer, re
 /// Writes the cell world point `p` lies in to `*x`, `*y` (either may be null): 1, or 0 outside the layer. A point
 /// on an edge belongs to the cell right of or below it.
 #[no_mangle]
-pub unsafe extern "C" fn bk_tilelayer_cell_at(layer: *const BkTileLayer, p: BkVec2, x: *mut u32, y: *mut u32) -> i32 {
+pub unsafe extern "C" fn bk_tile_layer_cell_at(layer: *const BkTileLayer, p: BkVec2, x: *mut u32, y: *mut u32) -> i32 {
     with(layer, |l| {
         let p = finite(p, "point")?;
         Ok(match l.cell_at(p) {
@@ -369,7 +369,7 @@ pub unsafe extern "C" fn bk_tilelayer_cell_at(layer: *const BkTileLayer, p: BkVe
 /// Writes the block of cells touching world rectangle `r` to `*x0`, `*y0`, `*x1`, `*y1`: columns `x0..x1` and rows
 /// `y0..y1`, half-open and inside the layer (empty when `r` misses it). It may hold one extra cell on each side.
 #[no_mangle]
-pub unsafe extern "C" fn bk_tilelayer_cells_in(
+pub unsafe extern "C" fn bk_tile_layer_cells_in(
     layer: *const BkTileLayer,
     r: BkAabb,
     x0: *mut u32,
@@ -380,7 +380,7 @@ pub unsafe extern "C" fn bk_tilelayer_cells_in(
     with(layer, |l| {
         let r = aabb(r, "rectangle")?;
         if x0.is_null() || y0.is_null() || x1.is_null() || y1.is_null() {
-            return Err(fail(BK_ERR_NULL, "an out pointer of bk_tilelayer_cells_in is null"));
+            return Err(fail(BK_ERR_NULL, "an out pointer of bk_tile_layer_cells_in is null"));
         }
         let (a, b, cc, d) = l.cells_in(r);
         put(x0, a);
@@ -396,7 +396,7 @@ pub unsafe extern "C" fn bk_tilelayer_cells_in(
 /// The layer as tile layer text (UTF-8, not zero-terminated): writes at most `cap` bytes to `buf` (may be null when
 /// `cap` is 0) and the full length to `*len`. Call with a null buffer first to learn the length.
 #[no_mangle]
-pub unsafe extern "C" fn bk_tilelayer_to_text(
+pub unsafe extern "C" fn bk_tile_layer_to_text(
     layer: *const BkTileLayer,
     buf: *mut u8,
     cap: usize,
@@ -414,9 +414,9 @@ pub unsafe extern "C" fn bk_tilelayer_to_text(
 }
 
 /// Makes a layer from tile layer text (`len` bytes of UTF-8). `BK_ERR_INVALID` if the text is wrong, with the line
-/// (from 1) written to `*line` (may be null) and the problem in the message. Free with `bk_tilelayer_free`.
+/// (from 1) written to `*line` (may be null) and the problem in the message. Free with `bk_tile_layer_free`.
 #[no_mangle]
-pub unsafe extern "C" fn bk_tilelayer_from_text(
+pub unsafe extern "C" fn bk_tile_layer_from_text(
     text: *const c_char,
     len: usize,
     line: *mut u32,
@@ -430,9 +430,9 @@ pub unsafe extern "C" fn bk_tilelayer_from_text(
 }
 
 /// Reads a layer from the file at `path` (`len` bytes of UTF-8). `BK_ERR_IO` if it cannot be read, or
-/// `BK_ERR_INVALID` as for `bk_tilelayer_from_text`. Free with `bk_tilelayer_free`.
+/// `BK_ERR_INVALID` as for `bk_tile_layer_from_text`. Free with `bk_tile_layer_free`.
 #[no_mangle]
-pub unsafe extern "C" fn bk_tilelayer_load(
+pub unsafe extern "C" fn bk_tile_layer_load(
     path: *const c_char,
     len: usize,
     line: *mut u32,
@@ -440,18 +440,18 @@ pub unsafe extern "C" fn bk_tilelayer_load(
 ) -> i32 {
     run(|| {
         let o = out(out_layer, "the new layer")?;
-        let p = text(path, len, "path")?;
-        new_handle(TileLayer::load(p).map_err(|e| tile_error(e, line))?, o)
+        let p = crate::ffi_imaging::named_path(path, len, "path")?;
+        new_handle(TileLayer::load(&p).map_err(|e| tile_error(e, line))?, o)
     })
 }
 
 /// Writes the layer as tile layer text to the file at `path` (`len` bytes of UTF-8). `BK_ERR_IO` if it cannot be
 /// written.
 #[no_mangle]
-pub unsafe extern "C" fn bk_tilelayer_save(layer: *const BkTileLayer, path: *const c_char, len: usize) -> i32 {
+pub unsafe extern "C" fn bk_tile_layer_save(layer: *const BkTileLayer, path: *const c_char, len: usize) -> i32 {
     with(layer, |l| {
-        let p = text(path, len, "path")?;
-        l.save(p).map(|()| BK_OK).map_err(err)
+        let p = crate::ffi_imaging::named_path(path, len, "path")?;
+        l.save(&p).map(|()| BK_OK).map_err(err)
     })
 }
 
@@ -469,16 +469,13 @@ pub unsafe extern "C" fn bk_surface_draw_tiles(
     camera: *const BkCamera,
 ) -> i32 {
     draw_with(layer, camera, |l, cam| {
-        if dst.is_null() || image.is_null() {
-            return Err(fail(BK_ERR_NULL, "the surface or the tile image is null"));
-        }
-        if std::ptr::eq(dst as *const Surface, image) {
-            return Err(invalid("a surface cannot be drawn onto itself"));
-        }
         let s = self::sheet(sheet)?;
-        // SAFETY: checked non-null and distinct; the caller promises valid surfaces.
-        let (dst, image) = unsafe { (&mut *dst, &*image) };
-        dst.draw_tiles_from(l, image, &s, cam);
+        crate::SURFACES.with2(
+            dst as usize,
+            image as usize,
+            "a surface cannot be drawn onto itself",
+            |dst, image| dst.draw_tiles_from(l, image, &s, cam),
+        )?;
         Ok(BK_OK)
     })
 }
@@ -496,21 +493,21 @@ pub unsafe extern "C" fn bk_gpu_canvas_draw_tiles(
     camera: *const BkCamera,
 ) -> i32 {
     draw_with(layer, camera, |l, cam| {
-        // SAFETY: the caller promises null or valid pointers.
-        let (Some(canvas), Some(image)) = (unsafe { canvas.as_mut() }, unsafe { image.as_ref() }) else {
-            return Err(fail(BK_ERR_NULL, "the canvas or the tile image is null"));
-        };
-        if !Arc::ptr_eq(image.context(), canvas.context()) {
-            return Err(invalid("the image and the canvas belong to different GPU contexts"));
-        }
         let s = self::sheet(sheet)?;
-        canvas.draw_tiles_from(l, image, &s, cam);
-        Ok(BK_OK)
+        crate::ffi_gpu::with_canvas(canvas, |canvas| {
+            crate::ffi_gpu::GPU_IMAGES.with(image as usize, |image| {
+                if !Arc::ptr_eq(image.context(), canvas.context()) {
+                    return Err(invalid("the image and the canvas belong to different GPU contexts"));
+                }
+                canvas.draw_tiles_from(l, image, &s, cam);
+                Ok(BK_OK)
+            })?
+        })?
     })
 }
 
 /// How many tile layer handles are live (for finding leaks).
 #[no_mangle]
-pub extern "C" fn bk_tilelayer_live_handles() -> usize {
+pub extern "C" fn bk_tile_layer_live_handles() -> usize {
     table(|t| t.len())
 }

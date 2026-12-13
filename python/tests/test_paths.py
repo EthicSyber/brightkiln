@@ -120,3 +120,46 @@ def test_pathlib_and_bytes_name_the_same_file(tmp_path):
     p = tmp_path / "same.json"
     data.save([1], pathlib.PurePath(p))
     assert data.load(bytes(p)) == [1]
+
+
+@unix
+def test_game_files_with_names_that_are_not_utf8(tmp_path):
+    """1c1: themes, tile layers, emitter configs and world files take any path the system can hold."""
+    from brightkiln import ecs, particles, tiles, ui
+
+    folder = os.fsencode(tmp_path)
+    theme = folder + b"/th" + odd(b"\xe8me", "ème") + b".txt"
+    ui.Theme().save(theme)
+    assert os.path.exists(theme)
+    ui.Theme.load(theme)
+    layer = folder + b"/" + LATIN1 + b"-tiles.txt"
+    with tiles.TileLayer(3, 2, (16, 16)) as t:
+        t.save(layer)
+    with tiles.TileLayer.load(os.fsdecode(layer)) as back:  # the same file as a str
+        assert back.width == 3
+    config = pathlib.Path(os.fsdecode(folder + b"/" + LATIN1 + b"-sparks.txt"))
+    particles.EmitterConfig().save(config)
+    particles.EmitterConfig.load(config)
+    world = folder + b"/" + LATIN1 + b"-world.txt"
+    w = ecs.World()
+    w.spawn()
+    w.save(world)
+    w2 = ecs.World()
+    assert len(w2.load(world)) == 1
+
+
+@unix
+def test_audio_files_with_names_that_are_not_utf8(tmp_path):
+    audio = pytest.importorskip("brightkiln.audio")
+    folder = os.fsencode(tmp_path)
+    wav = folder + b"/" + LATIN1 + b".wav"
+    audio.tone(440, 0.05, sample_rate=8000).save_wav(wav)
+    assert os.path.exists(wav)
+    assert audio.load(wav).frames > 0
+    audio.AudioStream.open(pathlib.Path(os.fsdecode(wav))).close()
+    board = folder + b"/" + LATIN1 + b"-board.json"
+    mixer = audio.Mixer(8000, 1)
+    audio.Soundboard(mixer).save(board)
+    audio.Soundboard.load(mixer, board)
+    with pytest.raises(ValueError):
+        audio.load(b"a\0b")

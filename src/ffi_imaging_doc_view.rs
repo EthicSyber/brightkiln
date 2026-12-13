@@ -148,12 +148,7 @@ fn raster_out(v: &mut View, raster: *mut *mut BkImgRaster) -> Result<i32, i32> {
 }
 
 fn bytes_out(b: Vec<u8>, data: *mut *mut u8, len: *mut usize) -> Result<i32, i32> {
-    let od = out(data, "the data")?;
-    let ol = out(len, "the length")?;
-    let b = b.into_boxed_slice();
-    *ol = b.len();
-    *od = Box::into_raw(b) as *mut u8;
-    Ok(BK_OK)
+    crate::ffi_handle::bytes_out(b, data, len)
 }
 
 fn rect_of(p: *const BkImgRect) -> Result<Option<Rect>, i32> {
@@ -686,8 +681,7 @@ pub unsafe extern "C" fn bk_img_view_pixels(view: *mut BkImgView, out_raster: *m
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_view_draw(view: *mut BkImgView, surface: *mut Surface) -> i32 {
     with_view(view, |v| {
-        let o = out(surface, "the surface")?;
-        v.draw(o);
+        crate::with_surface(surface, |o| v.draw(o))?;
         Ok(BK_OK)
     })
 }
@@ -721,9 +715,7 @@ pub unsafe extern "C" fn bk_img_view_draw_gpu(
     y: i32,
 ) -> i32 {
     with_view(view, |v| {
-        // SAFETY: the caller promises a non-null canvas pointer is a live canvas.
-        let c = unsafe { canvas.as_mut() }.ok_or_else(|| fail(BK_ERR_NULL, "the canvas is null"))?;
-        v.draw_gpu(c, x, y).map_err(|e| crate::ffi_gpu::failed(&e))?;
+        crate::ffi_gpu::with_canvas(canvas, |c| v.draw_gpu(c, x, y))?.map_err(|e| crate::ffi_gpu::failed(&e))?;
         Ok(BK_OK)
     })
 }

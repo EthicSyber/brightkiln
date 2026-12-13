@@ -513,12 +513,7 @@ fn event_of(e: ToolEvent, text: &mut Vec<u8>) -> BkImgToolEvent {
 }
 
 fn bytes_out(b: Vec<u8>, data: *mut *mut u8, len: *mut usize) -> Result<i32, i32> {
-    let od = out(data, "the data")?;
-    let ol = out(len, "the length")?;
-    let b = b.into_boxed_slice();
-    *ol = b.len();
-    *od = Box::into_raw(b) as *mut u8;
-    Ok(BK_OK)
+    crate::ffi_handle::bytes_out(b, data, len)
 }
 
 fn colour_in(p: *const f32) -> Option<[f32; 4]> {

@@ -717,8 +717,8 @@ pub unsafe extern "C" fn bk_ui_set_dock_layout_text(
 #[no_mangle]
 pub unsafe extern "C" fn bk_ui_save_dock_layout(ui: *const BkUi, dock: u32, path: *const c_char, len: usize) -> i32 {
     with(ui, |u| {
-        let p = text(path, len, "path")?;
-        u.save_dock_layout(WidgetId(dock), p).map_err(|e| dock_error(e, std::ptr::null_mut()))?;
+        let p = crate::ffi_imaging::named_path(path, len, "path")?;
+        u.save_dock_layout(WidgetId(dock), &p).map_err(|e| dock_error(e, std::ptr::null_mut()))?;
         Ok(BK_OK)
     })
 }
@@ -734,8 +734,8 @@ pub unsafe extern "C" fn bk_ui_load_dock_layout(
     line: *mut u32,
 ) -> i32 {
     with(ui, |u| {
-        let p = text(path, len, "path")?;
-        u.load_dock_layout(WidgetId(dock), p).map_err(|e| dock_error(e, line))?;
+        let p = crate::ffi_imaging::named_path(path, len, "path")?;
+        u.load_dock_layout(WidgetId(dock), &p).map_err(|e| dock_error(e, line))?;
         Ok(BK_OK)
     })
 }

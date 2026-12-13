@@ -3,6 +3,7 @@
 
 The GPU half needs a libbrightkiln built with `--features gpu` and a GPU (a software Vulkan driver works); it is
 skipped otherwise, unless BRIGHTKILN_REQUIRE_GPU is set."""
+import gc
 import os
 
 import pytest
@@ -170,6 +171,7 @@ def test_draw_on_a_surface():
 
 
 def test_close_and_live_handles():
+    gc.collect()  # layers earlier tests dropped could otherwise be collected between the counts
     before = tiles.live_handles()
     layer = tiles.TileLayer(2, 2, (1, 1))
     copy = tiles.TileLayer.from_text(layer.to_text())

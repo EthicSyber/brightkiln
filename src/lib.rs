@@ -138,6 +138,7 @@ pub use ffi_audio::*;
 mod ffi_actions;
 pub use ffi_actions::*;
 mod ffi_collide;
+mod ffi_handle;
 pub use ffi_collide::*;
 mod ffi_world;
 pub use ffi_world::*;
@@ -154,6 +155,7 @@ pub use ffi_sprite::*;
 mod ffi_particles;
 pub use ffi_particles::*;
 mod ffi_timers;
+pub use ffi_timers::*;
 mod ffi_ui;
 pub use ffi_ui::*;
 mod ffi_ui_adv;
@@ -244,8 +246,12 @@ pub mod gpu;
 
 #[cfg(feature = "gpu")]
 mod ffi_gpu;
+#[cfg(feature = "gpu")]
+pub use ffi_gpu::*;
 #[cfg(feature = "window")]
 mod ffi_window;
+#[cfg(feature = "window")]
+pub use ffi_window::*;
 
 #[cfg(feature = "window")]
 mod display;
@@ -280,6 +286,7 @@ pub mod imageio {
 }
 
 use std::os::raw::c_char;
+#[cfg(feature = "window")]
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 /// Success.
@@ -387,10 +394,6 @@ pub unsafe extern "C" fn bk_last_error_message(buf: *mut u8, cap: usize) -> usiz
     LAST_ERROR.with(|e| copy_out(&e.borrow(), buf, cap))
 }
 
-fn guard<F: FnOnce() -> i32>(f: F) -> i32 {
-    catch_unwind(AssertUnwindSafe(f)).unwrap_or(BK_ERR_PANIC)
-}
-
 unsafe fn bytes<'a>(p: *const u8, len: usize) -> Option<&'a [u8]> {
     if len > isize::MAX as usize {
         None
@@ -407,15 +410,6 @@ unsafe fn text_arg<'a>(p: *const c_char, len: usize) -> Option<&'a str> {
     std::str::from_utf8(bytes(p as *const u8, len)?).ok()
 }
 
-macro_rules! surf {
-    ($p:expr) => {
-        match unsafe { $p.as_mut() } {
-            Some(s) => s,
-            None => return BK_ERR_NULL,
-        }
-    };
-}
-
 /// The library's version as `0x00MMmmpp` (major, minor, patch).
 #[no_mangle]
 pub extern "C" fn bk_version() -> u32 {
@@ -424,76 +418,113 @@ pub extern "C" fn bk_version() -> u32 {
 
 // ------------------------------------------------------------------ surfaces
 
-/// Returns null if the size is too large (see `BK_MAX_PIXELS`) or allocation fails.
-#[no_mangle]
-pub extern "C" fn bk_surface_new(w: u32, h: u32) -> *mut Surface {
-    catch_unwind(|| Surface::try_new(w, h).map_or(std::ptr::null_mut(), |s| Box::into_raw(Box::new(s))))
-        .unwrap_or(std::ptr::null_mut())
+ffi_handle::handle_table!(pub(crate) SURFACES: Surface, "surface");
+ffi_handle::handle_table!(pub(crate) FONTS: Font, "font");
+
+/// Runs `f` with the surface behind a C handle (see `ffi_handle`).
+pub(crate) fn with_surface<R>(s: *const Surface, f: impl FnOnce(&mut Surface) -> R) -> Result<R, i32> {
+    SURFACES.with(s as usize, f)
 }
 
-/// Copies `len` RGBA bytes; `len` must equal w*h*4.
-#[no_mangle]
-pub unsafe extern "C" fn bk_surface_from_rgba(w: u32, h: u32, data: *const u8, len: usize) -> *mut Surface {
-    let Some(d) = bytes(data, len) else { return std::ptr::null_mut() };
-    catch_unwind(AssertUnwindSafe(|| {
-        Surface::from_rgba(w, h, d.to_vec()).map_or(std::ptr::null_mut(), |s| Box::into_raw(Box::new(s)))
-    }))
-    .unwrap_or(std::ptr::null_mut())
+/// Runs `f` with the font behind a C handle.
+pub(crate) fn with_font<R>(f: *const Font, g: impl FnOnce(&mut Font) -> R) -> Result<R, i32> {
+    FONTS.with(f as usize, g)
 }
 
-/// Decode PNG/JPEG bytes. Returns null on any failure.
+/// Gives a new surface to C as a handle in `*out`.
+pub(crate) fn surface_out(s: Surface, out: *mut *mut Surface) -> Result<i32, i32> {
+    let o = ffi_handle::out_ptr(out, "out_surface")?;
+    *o = ffi_handle::as_ptr(SURFACES.insert(s));
+    Ok(BK_OK)
+}
+
+fn too_large(w: u32, h: u32) -> i32 {
+    set_last_error(format!("a {w} x {h} surface is too large (at most BK_MAX_PIXELS pixels) or memory ran out"));
+    BK_ERR_INVALID
+}
+
+/// Makes a transparent `w` x `h` surface in `*out_surface`. `BK_ERR_INVALID` if the size is too large (see
+/// `BK_MAX_PIXELS`) or memory runs out.
 #[no_mangle]
-pub unsafe extern "C" fn bk_surface_load(data: *const u8, len: usize) -> *mut Surface {
-    let Some(d) = bytes(data, len) else { return std::ptr::null_mut() };
-    catch_unwind(AssertUnwindSafe(|| image_io::decode(d).map_or(std::ptr::null_mut(), |s| Box::into_raw(Box::new(s)))))
-        .unwrap_or(std::ptr::null_mut())
+pub unsafe extern "C" fn bk_surface_new(w: u32, h: u32, out_surface: *mut *mut Surface) -> i32 {
+    ffi_handle::run(|| surface_out(Surface::try_new(w, h).ok_or_else(|| too_large(w, h))?, out_surface))
+}
+
+/// Makes a surface in `*out_surface` from `len` RGBA bytes (a copy); `len` must equal `w * h * 4`
+/// (`BK_ERR_INVALID`).
+#[no_mangle]
+pub unsafe extern "C" fn bk_surface_from_rgba(
+    w: u32,
+    h: u32,
+    data: *const u8,
+    len: usize,
+    out_surface: *mut *mut Surface,
+) -> i32 {
+    ffi_handle::run(|| {
+        let d = bytes(data, len).ok_or_else(|| ffi_collide::fail(BK_ERR_NULL, "data is null"))?;
+        let s = Surface::from_rgba(w, h, d.to_vec())
+            .ok_or_else(|| ffi_collide::invalid(format!("{len} bytes are not {w} x {h} RGBA pixels (or too large)")))?;
+        surface_out(s, out_surface)
+    })
+}
+
+/// Decodes PNG or JPEG bytes into a surface in `*out_surface`. `BK_ERR_DECODE` with the reason if they cannot be.
+#[no_mangle]
+pub unsafe extern "C" fn bk_surface_load(data: *const u8, len: usize, out_surface: *mut *mut Surface) -> i32 {
+    ffi_handle::run(|| {
+        let d = bytes(data, len).ok_or_else(|| ffi_collide::fail(BK_ERR_NULL, "data is null"))?;
+        let s = image_io::decode(d).map_err(|e| ffi_collide::fail(BK_ERR_DECODE, e.to_string()))?;
+        surface_out(s, out_surface)
+    })
 }
 
 /// Encode as PNG. On success `*out`/`*out_len` describe a buffer to release with `bk_buffer_free`.
 #[no_mangle]
 pub unsafe extern "C" fn bk_surface_encode_png(s: *const Surface, out: *mut *mut u8, out_len: *mut usize) -> i32 {
-    let (Some(s), false, false) = (s.as_ref(), out.is_null(), out_len.is_null()) else { return BK_ERR_NULL };
-    guard(|| match image_io::encode_png(s) {
-        Ok(v) => {
-            let b = v.into_boxed_slice();
-            *out_len = b.len();
-            *out = Box::into_raw(b) as *mut u8;
-            BK_OK
-        }
-        Err(_) => BK_ERR_DECODE,
+    if out.is_null() || out_len.is_null() {
+        return BK_ERR_NULL;
+    }
+    ffi_handle::run(|| {
+        let v = with_surface(s, |s| image_io::encode_png(s))?
+            .map_err(|e| ffi_collide::fail(BK_ERR_DECODE, e.to_string()))?;
+        ffi_handle::bytes_out(v, out, out_len)
     })
 }
 
-/// Frees a byte buffer the library handed out (`p` and `len` as it gave them). Null is ignored.
+/// Frees a byte buffer the library handed out (`p` and `len` as it gave them). Null is `BK_OK`; a pointer the library
+/// did not hand out (or one freed already) is `BK_ERR_HANDLE`, the right pointer with another length
+/// `BK_ERR_INVALID` (nothing freed).
 #[no_mangle]
-pub unsafe extern "C" fn bk_buffer_free(p: *mut u8, len: usize) {
-    if !p.is_null() {
-        drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(p, len)));
-    }
+pub unsafe extern "C" fn bk_buffer_free(p: *mut u8, len: usize) -> i32 {
+    ffi_handle::buffer_free(p, len)
 }
 
-/// Frees a surface. Null is ignored.
+/// How many byte buffers the library has handed out and not yet had back (`bk_buffer_free`).
 #[no_mangle]
-pub unsafe extern "C" fn bk_surface_free(s: *mut Surface) {
-    if !s.is_null() {
-        drop(Box::from_raw(s));
-    }
+pub extern "C" fn bk_buffer_live_handles() -> usize {
+    ffi_handle::buffers_live()
+}
+
+/// Frees a surface. Null is `BK_OK`; a handle not live (freed already) is `BK_ERR_HANDLE`; a window's surface
+/// (`bk_display_surface`) is `BK_ERR_INVALID`: its window frees it.
+#[no_mangle]
+pub unsafe extern "C" fn bk_surface_free(s: *mut Surface) -> i32 {
+    SURFACES.free(s as usize)
+}
+
+/// How many surface handles are live (windows' surfaces included).
+#[no_mangle]
+pub extern "C" fn bk_surface_live_handles() -> usize {
+    SURFACES.live()
 }
 
 /// Change a surface's size in place, keeping the pixels that still fit (top-left aligned); new pixels are
-/// transparent and the clip is reset to the whole surface. The surface pointer stays valid; pointers from
-/// `bk_surface_pixels` do not. `BK_ERR_INVALID` (nothing changed) if the size is too large (see `BK_MAX_PIXELS`).
+/// transparent and the clip is reset to the whole surface. The handle stays the same; pointers from
+/// `bk_surface_pixels` do not stay valid. `BK_ERR_INVALID` (nothing changed) if the size is too large (see
+/// `BK_MAX_PIXELS`).
 #[no_mangle]
 pub unsafe extern "C" fn bk_surface_resize(s: *mut Surface, w: u32, h: u32) -> i32 {
-    let Some(s) = s.as_mut() else { return BK_ERR_NULL };
-    match catch_unwind(AssertUnwindSafe(|| s.resize(w, h))) {
-        Ok(true) => BK_OK,
-        Ok(false) => {
-            set_last_error("surface too large");
-            BK_ERR_INVALID
-        }
-        Err(_) => BK_ERR_PANIC,
-    }
+    ffi_handle::run(|| if with_surface(s, |s| s.resize(w, h))? { Ok(BK_OK) } else { Err(too_large(w, h)) })
 }
 
 /// Default options for a `w` x `h` window (logical pixels): a fixed surface of that size, resizable, high-DPI on, no
@@ -516,55 +547,53 @@ pub unsafe extern "C" fn bk_window_options_check(opts: *const WindowOptions) -> 
     }
 }
 
-/// A surface's width in pixels (0 for null).
+/// A surface's width in pixels (0 for a null or dead handle).
 #[no_mangle]
 pub unsafe extern "C" fn bk_surface_width(s: *const Surface) -> u32 {
-    s.as_ref().map_or(0, |s| s.width())
+    with_surface(s, |s| s.width()).unwrap_or(0)
 }
 
-/// A surface's height in pixels (0 for null).
+/// A surface's height in pixels (0 for a null or dead handle).
 #[no_mangle]
 pub unsafe extern "C" fn bk_surface_height(s: *const Surface) -> u32 {
-    s.as_ref().map_or(0, |s| s.height())
+    with_surface(s, |s| s.height()).unwrap_or(0)
 }
 
-/// Pointer to w*h*4 RGBA bytes; valid until the surface is freed or resized.
+/// Pointer to `w * h * 4` RGBA bytes (null for a null or dead handle); valid until the surface is freed or
+/// resized. Reading or writing through it while another thread draws on the surface is a data race.
 #[no_mangle]
 pub unsafe extern "C" fn bk_surface_pixels(s: *const Surface) -> *const u8 {
-    s.as_ref().map_or(std::ptr::null(), |s| s.as_bytes().as_ptr())
+    with_surface(s, |s| s.as_bytes().as_ptr()).unwrap_or(std::ptr::null())
+}
+
+/// Runs a drawing call on a surface: the status of the lookup, or `BK_OK`.
+fn draw(s: *const Surface, f: impl FnOnce(&mut Surface)) -> i32 {
+    ffi_handle::run(|| with_surface(s, f).map(|()| BK_OK))
 }
 
 /// Fills the whole surface with `rgba` (`0xRRGGBBAA`), replacing what was there.
 #[no_mangle]
 pub unsafe extern "C" fn bk_surface_fill(s: *mut Surface, rgba: u32) -> i32 {
-    let s = surf!(s);
-    guard(|| {
-        s.fill(Color::from_u32(rgba));
-        BK_OK
-    })
+    draw(s, |s| s.fill(Color::from_u32(rgba)))
 }
 
 /// Blends `rgba` over the pixel at (`x`, `y`); points outside the surface are ignored.
 #[no_mangle]
 pub unsafe extern "C" fn bk_surface_set_pixel(s: *mut Surface, x: i32, y: i32, rgba: u32) -> i32 {
-    let s = surf!(s);
-    guard(|| {
-        s.set(x, y, Color::from_u32(rgba));
-        BK_OK
-    })
+    draw(s, |s| s.set(x, y, Color::from_u32(rgba)))
 }
 
 /// Writes the pixel as 0xRRGGBBAA to `*out`; BK_ERR_INVALID if out of bounds.
 #[no_mangle]
 pub unsafe extern "C" fn bk_surface_get_pixel(s: *const Surface, x: i32, y: i32, out: *mut u32) -> i32 {
-    let (Some(s), false) = (s.as_ref(), out.is_null()) else { return BK_ERR_NULL };
-    match s.get(x, y) {
+    let Some(out) = out.as_mut() else { return BK_ERR_NULL };
+    ffi_handle::run(|| match with_surface(s, |s| s.get(x, y))? {
         Some(c) => {
             *out = c.to_u32();
-            BK_OK
+            Ok(BK_OK)
         }
-        None => BK_ERR_INVALID,
-    }
+        None => Err(ffi_collide::invalid(format!("({x}, {y}) is outside the surface"))),
+    })
 }
 
 // ------------------------------------------------------------------- drawing
@@ -572,11 +601,7 @@ pub unsafe extern "C" fn bk_surface_get_pixel(s: *const Surface, x: i32, y: i32,
 /// Fills a rectangle (clipped to the surface and its clip rectangle).
 #[no_mangle]
 pub unsafe extern "C" fn bk_draw_rect(s: *mut Surface, x: i32, y: i32, w: i32, h: i32, rgba: u32) -> i32 {
-    let s = surf!(s);
-    guard(|| {
-        s.rect(Rect { x, y, w, h }, Color::from_u32(rgba));
-        BK_OK
-    })
+    draw(s, |s| s.rect(Rect { x, y, w, h }, Color::from_u32(rgba)))
 }
 
 /// Draws a rectangle's outline, `thickness` pixels wide, inside the rectangle.
@@ -590,21 +615,13 @@ pub unsafe extern "C" fn bk_draw_rect_outline(
     thickness: i32,
     rgba: u32,
 ) -> i32 {
-    let s = surf!(s);
-    guard(|| {
-        s.rect_outline(Rect { x, y, w, h }, thickness, Color::from_u32(rgba));
-        BK_OK
-    })
+    draw(s, |s| s.rect_outline(Rect { x, y, w, h }, thickness, Color::from_u32(rgba)))
 }
 
 /// Draws a one-pixel line from (`x0`, `y0`) to (`x1`, `y1`).
 #[no_mangle]
 pub unsafe extern "C" fn bk_draw_line(s: *mut Surface, x0: i32, y0: i32, x1: i32, y1: i32, rgba: u32) -> i32 {
-    let s = surf!(s);
-    guard(|| {
-        s.line(x0, y0, x1, y1, Color::from_u32(rgba));
-        BK_OK
-    })
+    draw(s, |s| s.line(x0, y0, x1, y1, Color::from_u32(rgba)))
 }
 
 /// Draws a line `width` pixels wide (a width of 1 or less draws a one-pixel line).
@@ -618,37 +635,24 @@ pub unsafe extern "C" fn bk_draw_line_thick(
     width: f32,
     rgba: u32,
 ) -> i32 {
-    let s = surf!(s);
-    guard(|| {
-        s.line_thick(x0, y0, x1, y1, width, Color::from_u32(rgba));
-        BK_OK
-    })
+    draw(s, |s| s.line_thick(x0, y0, x1, y1, width, Color::from_u32(rgba)))
 }
 
 /// Fills a circle of radius `r` around (`cx`, `cy`).
 #[no_mangle]
 pub unsafe extern "C" fn bk_draw_circle(s: *mut Surface, cx: i32, cy: i32, r: i32, rgba: u32) -> i32 {
-    let s = surf!(s);
-    guard(|| {
-        s.circle(cx, cy, r, Color::from_u32(rgba));
-        BK_OK
-    })
+    draw(s, |s| s.circle(cx, cy, r, Color::from_u32(rgba)))
 }
 
 /// Draws a circle's one-pixel outline.
 #[no_mangle]
 pub unsafe extern "C" fn bk_draw_circle_outline(s: *mut Surface, cx: i32, cy: i32, r: i32, rgba: u32) -> i32 {
-    let s = surf!(s);
-    guard(|| {
-        s.circle_outline(cx, cy, r, Color::from_u32(rgba));
-        BK_OK
-    })
+    draw(s, |s| s.circle_outline(cx, cy, r, Color::from_u32(rgba)))
 }
 
 /// `pts` holds `n` (x, y) pairs, i.e. 2*n i32 values.
 #[no_mangle]
 pub unsafe extern "C" fn bk_draw_polygon(s: *mut Surface, pts: *const i32, n: usize, rgba: u32) -> i32 {
-    let s = surf!(s);
     if n > BK_MAX_POLY_POINTS {
         return BK_ERR_INVALID;
     }
@@ -656,47 +660,44 @@ pub unsafe extern "C" fn bk_draw_polygon(s: *mut Surface, pts: *const i32, n: us
         return BK_ERR_NULL;
     }
     let raw: &[i32] = if n == 0 { &[] } else { std::slice::from_raw_parts(pts, n * 2) };
-    guard(|| {
-        let v: Vec<(i32, i32)> = raw.chunks_exact(2).map(|c| (c[0], c[1])).collect();
-        s.polygon(&v, Color::from_u32(rgba));
-        BK_OK
-    })
+    let v: Vec<(i32, i32)> = raw.chunks_exact(2).map(|c| (c[0], c[1])).collect();
+    draw(s, |s| s.polygon(&v, Color::from_u32(rgba)))
 }
 
-/// Draws `src` onto `dst` with its top-left corner at (`x`, `y`), blending. `src` must not be `dst`.
+/// Draws `src` onto `dst` with its top-left corner at (`x`, `y`), blending. `src` must not be `dst`
+/// (`BK_ERR_INVALID`).
 #[no_mangle]
 pub unsafe extern "C" fn bk_blit(dst: *mut Surface, src: *const Surface, x: i32, y: i32) -> i32 {
-    if dst.is_null() || src.is_null() {
-        return BK_ERR_NULL;
-    }
-    // Compare the raw pointers *before* creating any references: a `&mut` and a `&` to the same
-    // surface existing together is undefined behaviour in Rust, even if we return right after.
-    if std::ptr::eq(dst as *const Surface, src) {
-        return BK_ERR_INVALID; // a surface cannot be blitted onto itself
-    }
-    let (dst, src) = (&mut *dst, &*src);
-    guard(|| {
-        dst.blit(src, x, y);
-        BK_OK
+    ffi_handle::run(|| {
+        SURFACES.with2(dst as usize, src as usize, "a surface cannot be drawn onto itself", |d, s| d.blit(s, x, y))?;
+        Ok(BK_OK)
     })
 }
 
 // --------------------------------------------------------------------- fonts
 
-/// Parse TTF/OTF bytes. Returns null on failure.
+/// Parses TTF or OTF bytes into a font in `*out_font`. `BK_ERR_DECODE` with the reason if they cannot be.
 #[no_mangle]
-pub unsafe extern "C" fn bk_font_load(data: *const u8, len: usize) -> *mut Font {
-    let Some(d) = bytes(data, len) else { return std::ptr::null_mut() };
-    catch_unwind(AssertUnwindSafe(|| Font::from_bytes(d).map_or(std::ptr::null_mut(), |f| Box::into_raw(Box::new(f)))))
-        .unwrap_or(std::ptr::null_mut())
+pub unsafe extern "C" fn bk_font_load(data: *const u8, len: usize, out_font: *mut *mut Font) -> i32 {
+    ffi_handle::run(|| {
+        let o = ffi_handle::out_ptr(out_font, "out_font")?;
+        let d = bytes(data, len).ok_or_else(|| ffi_collide::fail(BK_ERR_NULL, "data is null"))?;
+        let f = Font::from_bytes(d).map_err(|e| ffi_collide::fail(BK_ERR_DECODE, e.to_string()))?;
+        *o = ffi_handle::as_ptr(FONTS.insert(f));
+        Ok(BK_OK)
+    })
 }
 
 /// brightkiln's built-in font (bk_sans: ASCII, Latin-1, Latin Extended-A, Greek, Cyrillic and common symbols) as a
-/// new font, which you release with `bk_font_free` like a loaded one. Each call gives a fresh copy with its own glyph
-/// cache. Returns null only if something went badly wrong.
+/// new font in `*out_font`, which you release with `bk_font_free` like a loaded one. Each call gives a fresh copy with
+/// its own glyph cache.
 #[no_mangle]
-pub extern "C" fn bk_font_builtin() -> *mut Font {
-    catch_unwind(|| Box::into_raw(Box::new(Font::builtin()))).unwrap_or(std::ptr::null_mut())
+pub unsafe extern "C" fn bk_font_builtin(out_font: *mut *mut Font) -> i32 {
+    ffi_handle::run(|| {
+        let o = ffi_handle::out_ptr(out_font, "out_font")?;
+        *o = ffi_handle::as_ptr(FONTS.insert(Font::builtin()));
+        Ok(BK_OK)
+    })
 }
 
 /// The built-in font's TrueType file: writes its length to `len` and returns its bytes, or returns null when `len`
@@ -710,12 +711,16 @@ pub unsafe extern "C" fn bk_font_builtin_data(len: *mut usize) -> *const u8 {
     data.as_ptr()
 }
 
-/// Frees a font. Null is ignored.
+/// Frees a font. Null is `BK_OK`; a handle not live is `BK_ERR_HANDLE`.
 #[no_mangle]
-pub unsafe extern "C" fn bk_font_free(f: *mut Font) {
-    if !f.is_null() {
-        drop(Box::from_raw(f));
-    }
+pub unsafe extern "C" fn bk_font_free(f: *mut Font) -> i32 {
+    FONTS.free(f as usize)
+}
+
+/// How many font handles are live.
+#[no_mangle]
+pub extern "C" fn bk_font_live_handles() -> usize {
+    FONTS.live()
 }
 
 /// Draw UTF-8 `text` (`len` bytes) with its top-left at (x, y).
@@ -730,11 +735,10 @@ pub unsafe extern "C" fn bk_font_draw(
     px: f32,
     rgba: u32,
 ) -> i32 {
-    let (Some(f), Some(dst)) = (f.as_mut(), dst.as_mut()) else { return BK_ERR_NULL };
     let Some(t) = text_arg(text, len) else { return BK_ERR_INVALID };
-    guard(|| {
-        f.draw(dst, t, x, y, px, Color::from_u32(rgba));
-        BK_OK
+    ffi_handle::run(|| {
+        with_font(f, |f| with_surface(dst, |dst| f.draw(dst, t, x, y, px, Color::from_u32(rgba))))??;
+        Ok(BK_OK)
     })
 }
 
@@ -749,18 +753,18 @@ pub unsafe extern "C" fn bk_font_measure(
     w: *mut i32,
     h: *mut i32,
 ) -> i32 {
-    let (Some(f), false, false) = (f.as_mut(), w.is_null(), h.is_null()) else { return BK_ERR_NULL };
+    let (Some(w), Some(h)) = (w.as_mut(), h.as_mut()) else { return BK_ERR_NULL };
     let Some(t) = text_arg(text, len) else { return BK_ERR_INVALID };
-    guard(|| {
-        let (mw, mh) = f.measure(t, px);
-        *w = mw;
-        *h = mh;
-        BK_OK
+    ffi_handle::run(|| {
+        (*w, *h) = with_font(f, |f| f.measure(t, px))?;
+        Ok(BK_OK)
     })
 }
 
 // ---------------------------------------------------------------- display
 
+#[cfg(feature = "window")]
+pub use display_ffi::*;
 #[cfg(feature = "window")]
 mod display_ffi {
     use super::*;
@@ -775,99 +779,161 @@ mod display_ffi {
         }
     }
 
-    /// Must be called on the main thread (required on macOS). Returns null on failure.
-    #[no_mangle]
-    pub unsafe extern "C" fn bk_display_open(w: u32, h: u32, title: *const c_char) -> *mut Display {
-        let title = cstr(title);
-        match catch_unwind(AssertUnwindSafe(|| Display::open(w, h, &title))) {
-            Ok(Ok(d)) => Box::into_raw(Box::new(d)),
-            Ok(Err(e)) => {
-                set_last_error(format!("display open failed: {e}"));
-                eprintln!("brightkiln: display open failed: {e}");
-                std::ptr::null_mut()
+    pub(crate) static DISPLAYS: ffi_handle::RawTable<Display> = ffi_handle::RawTable::new("window");
+
+    /// Each window's surface handle (`bk_display_surface`), by window handle.
+    static WINDOW_SURFACES: std::sync::Mutex<Vec<(usize, usize)>> = std::sync::Mutex::new(Vec::new());
+
+    /// The window behind a C handle: a raw entry (see `ffi_handle`), used on the main thread.
+    pub(crate) fn win<'a>(d: *const Display) -> Result<&'a mut Display, i32> {
+        // SAFETY: the window lives while its handle is in the table (removed when it is closed).
+        DISPLAYS.get(d as usize).map(|p| unsafe { &mut *p })
+    }
+
+    /// `win` for calls returning a status: returns the lookup's code.
+    macro_rules! win_or {
+        ($d:expr) => {
+            match win($d) {
+                Ok(d) => d,
+                Err(e) => return e,
             }
-            Err(_) => std::ptr::null_mut(),
+        };
+    }
+    pub(crate) use win_or;
+
+    /// The C handle of a window given to a callback as `&mut` (null if it has none).
+    pub(crate) fn handle_of(d: &Display) -> *mut Display {
+        ffi_handle::as_ptr(DISPLAYS.handle_of(d).unwrap_or(0))
+    }
+
+    /// Gives an opened window to C: its handle in `*out`, and a handle for its surface.
+    fn display_out(d: Display, out: *mut *mut Display) -> Result<i32, i32> {
+        let o = ffi_handle::out_ptr(out, "out_display")?;
+        let p = Box::into_raw(Box::new(d));
+        let h = DISPLAYS.insert(p);
+        // SAFETY: `p` was just made; its framebuffer is boxed, so the pointer stays valid while the window lives.
+        let s = SURFACES.insert_raw(unsafe { (*p).surface_ptr() });
+        ffi_handle::lock(&WINDOW_SURFACES).push((h, s));
+        *o = ffi_handle::as_ptr(h);
+        Ok(BK_OK)
+    }
+
+    /// Takes a closed window's handles out (the window itself is freed by `close_raw`).
+    pub(crate) fn forget_display(h: usize) {
+        DISPLAYS.remove(h);
+        let mut v = ffi_handle::lock(&WINDOW_SURFACES);
+        if let Some(i) = v.iter().position(|&(d, _)| d == h) {
+            SURFACES.remove(v.swap_remove(i).1);
         }
     }
 
-    /// The window's framebuffer; owned by the display, valid until `bk_display_close`.
+    /// How many window handles are live (`bk_display_open`, `_open_ex`).
     #[no_mangle]
-    pub unsafe extern "C" fn bk_display_surface(d: *mut Display) -> *mut Surface {
-        if d.is_null() {
-            std::ptr::null_mut()
-        } else {
-            (*d).surface_ptr()
+    pub extern "C" fn bk_display_live_handles() -> usize {
+        DISPLAYS.live()
+    }
+
+    /// Opens a window in `*out_display`; `title` is zero-terminated UTF-8 (null: none). Must be called on the main
+    /// thread (required on macOS). `BK_ERR_DISPLAY` with the reason if it cannot be opened.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_display_open(
+        w: u32,
+        h: u32,
+        title: *const c_char,
+        out_display: *mut *mut Display,
+    ) -> i32 {
+        let title = cstr(title);
+        ffi_handle::run(|| {
+            ffi_handle::out_ptr(out_display, "out_display")?;
+            let d = Display::open(w, h, &title)
+                .map_err(|e| ffi_collide::fail(BK_ERR_DISPLAY, format!("display open failed: {e}")))?;
+            display_out(d, out_display)
+        })
+    }
+
+    /// The window's framebuffer in `*out_surface`: the same handle every time, owned by the window, valid until
+    /// `bk_display_close` (`bk_surface_free` refuses it).
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_display_surface(d: *mut Display, out_surface: *mut *mut Surface) -> i32 {
+        let Some(o) = out_surface.as_mut() else { return BK_ERR_NULL };
+        let d = win_or!(d);
+        let h = handle_of(d) as usize;
+        match ffi_handle::lock(&WINDOW_SURFACES).iter().find(|&&(w, _)| w == h) {
+            Some(&(_, s)) => {
+                *o = ffi_handle::as_ptr(s);
+                BK_OK
+            }
+            None => ffi_collide::fail(BK_ERR_HANDLE, "the window has no surface handle"),
         }
     }
 
+    /// Shows the window's surface (outside a run loop; inside one, the loop presents). `BK_ERR_DISPLAY` if it cannot.
     #[no_mangle]
     pub unsafe extern "C" fn bk_display_flip(d: *mut Display) -> i32 {
-        if d.is_null() {
-            return BK_ERR_NULL;
-        }
-        match catch_unwind(AssertUnwindSafe(|| (*d).flip())) {
+        let d = win_or!(d);
+        match catch_unwind(AssertUnwindSafe(|| d.flip())) {
             Ok(Ok(())) => BK_OK,
             Ok(Err(_)) => -3,
             Err(_) => BK_ERR_PANIC,
         }
     }
 
+    /// Sets the window's title (zero-terminated UTF-8; null for none).
     #[no_mangle]
     pub unsafe extern "C" fn bk_display_set_title(d: *mut Display, title: *const c_char) -> i32 {
-        if d.is_null() {
-            return BK_ERR_NULL;
-        }
-        (*d).set_title(&cstr(title));
+        let d = win_or!(d);
+        d.set_title(&cstr(title));
         BK_OK
     }
 
-    /// Open a window as `opts` says (see `bk_window_options`), titled with `title_len` bytes of UTF-8 at `title`
-    /// (null with 0 for no title). Must be called on the main thread. Returns null on failure, with the reason in
-    /// `bk_last_error`.
+    /// Opens a window in `*out_display` as `opts` says (see `bk_window_options`), titled with `title_len` bytes of
+    /// UTF-8 at `title` (null with 0 for no title). Must be called on the main thread. `BK_ERR_INVALID` for options
+    /// that cannot be (see `bk_window_options_check`), `BK_ERR_DISPLAY` when the system cannot open it; the reason
+    /// in `bk_last_error_message`.
     #[no_mangle]
     pub unsafe extern "C" fn bk_display_open_ex(
         opts: *const WindowOptions,
         title: *const c_char,
         title_len: usize,
-    ) -> *mut Display {
-        let fail = |e: String| {
-            set_last_error(format!("display open failed: {e}"));
-            std::ptr::null_mut()
-        };
-        let Some(o) = opts.as_ref() else { return fail("the options are null".to_string()) };
-        let Some(t) = bytes(title as *const u8, title_len) else { return fail("the title is null".to_string()) };
-        let title = String::from_utf8_lossy(t).into_owned();
-        match catch_unwind(AssertUnwindSafe(|| Display::open_with(o, &title))) {
-            Ok(Ok(d)) => Box::into_raw(Box::new(d)),
-            Ok(Err(e)) => fail(e),
-            Err(_) => std::ptr::null_mut(),
-        }
+        out_display: *mut *mut Display,
+    ) -> i32 {
+        ffi_handle::run(|| {
+            ffi_handle::out_ptr(out_display, "out_display")?;
+            let o = opts.as_ref().ok_or_else(|| ffi_collide::fail(BK_ERR_NULL, "the options are null"))?;
+            let t = bytes(title as *const u8, title_len)
+                .ok_or_else(|| ffi_collide::fail(BK_ERR_NULL, "the title is null"))?;
+            let title = String::from_utf8_lossy(t).into_owned();
+            o.validate().map_err(ffi_collide::invalid)?;
+            let d = Display::open_with(o, &title)
+                .map_err(|e| ffi_collide::fail(BK_ERR_DISPLAY, format!("display open failed: {e}")))?;
+            display_out(d, out_display)
+        })
     }
 
     /// `BK_SURFACE_FIXED` or `BK_SURFACE_FOLLOW` (or an error).
     #[no_mangle]
     pub unsafe extern "C" fn bk_display_surface_mode(d: *const Display) -> i32 {
-        d.as_ref().map_or(BK_ERR_NULL, |d| d.surface_mode() as i32)
+        win(d).map_or_else(|e| e, |d| d.surface_mode() as i32)
     }
 
     /// The window's id: the `window` field of its events (from 1, never reused while the program runs; software
     /// and GPU windows share the numbering). 0 if `d` is null.
     #[no_mangle]
     pub unsafe extern "C" fn bk_display_window_id(d: *const Display) -> u32 {
-        d.as_ref().map_or(0, |d| d.id())
+        win(d).map_or(0, |d| d.id())
     }
 
     /// 1 if a following surface has one pixel per screen pixel, 0 if one per logical pixel.
     #[no_mangle]
     pub unsafe extern "C" fn bk_display_high_dpi(d: *const Display) -> i32 {
-        d.as_ref().map_or(BK_ERR_NULL, |d| d.high_dpi() as i32)
+        win(d).map_or_else(|e| e, |d| d.high_dpi() as i32)
     }
 
     /// Switch the surface between fixed and following the window's size. Switching to `BK_SURFACE_FOLLOW` resizes
     /// it at once and queues a `BK_EV_RESIZED` event; switching to `BK_SURFACE_FIXED` keeps its current size.
     #[no_mangle]
     pub unsafe extern "C" fn bk_display_set_surface_mode(d: *mut Display, mode: u32, high_dpi: i32) -> i32 {
-        let Some(d) = d.as_mut() else { return BK_ERR_NULL };
+        let d = win_or!(d);
         if !matches!(high_dpi, 0 | 1) {
             set_last_error("high_dpi must be 0 or 1");
             return BK_ERR_INVALID;
@@ -884,7 +950,8 @@ mod display_ffi {
     /// The window's scale factor: screen pixels per logical pixel (2 on most high-DPI screens).
     #[no_mangle]
     pub unsafe extern "C" fn bk_display_scale_factor(d: *const Display, out: *mut f64) -> i32 {
-        let (Some(d), Some(out)) = (d.as_ref(), out.as_mut()) else { return BK_ERR_NULL };
+        let Some(out) = out.as_mut() else { return BK_ERR_NULL };
+        let d = win_or!(d);
         *out = d.scale_factor();
         BK_OK
     }
@@ -892,7 +959,8 @@ mod display_ffi {
     /// The window's inner size in screen (physical) pixels.
     #[no_mangle]
     pub unsafe extern "C" fn bk_display_window_size(d: *const Display, w: *mut u32, h: *mut u32) -> i32 {
-        let (Some(d), Some(w), Some(h)) = (d.as_ref(), w.as_mut(), h.as_mut()) else { return BK_ERR_NULL };
+        let (Some(w), Some(h)) = (w.as_mut(), h.as_mut()) else { return BK_ERR_NULL };
+        let d = win_or!(d);
         (*w, *h) = d.window_size();
         BK_OK
     }
@@ -900,7 +968,7 @@ mod display_ffi {
     /// Let the user resize the window (1) or not (0).
     #[no_mangle]
     pub unsafe extern "C" fn bk_display_set_resizable(d: *mut Display, resizable: i32) -> i32 {
-        let Some(d) = d.as_ref() else { return BK_ERR_NULL };
+        let d = win_or!(d);
         d.set_resizable(resizable != 0);
         BK_OK
     }
@@ -909,7 +977,7 @@ mod display_ffi {
     /// `BK_ERR_INVALID` if it is larger than the maximum.
     #[no_mangle]
     pub unsafe extern "C" fn bk_display_set_min_size(d: *mut Display, w: u32, h: u32) -> i32 {
-        let Some(d) = d.as_mut() else { return BK_ERR_NULL };
+        let d = win_or!(d);
         match d.set_min_size(w, h) {
             Ok(()) => BK_OK,
             Err(e) => {
@@ -923,7 +991,7 @@ mod display_ffi {
     /// `BK_ERR_INVALID` if it is smaller than the minimum.
     #[no_mangle]
     pub unsafe extern "C" fn bk_display_set_max_size(d: *mut Display, w: u32, h: u32) -> i32 {
-        let Some(d) = d.as_mut() else { return BK_ERR_NULL };
+        let d = win_or!(d);
         match d.set_max_size(w, h) {
             Ok(()) => BK_OK,
             Err(e) => {
@@ -937,7 +1005,7 @@ mod display_ffi {
     /// `BK_WINDOW_EXCLUSIVE`, as the system reports it (the user may have changed it); negative on error.
     #[no_mangle]
     pub unsafe extern "C" fn bk_display_window_mode(d: *const Display) -> i32 {
-        d.as_ref().map_or(BK_ERR_NULL, |d| d.window_mode() as i32)
+        win(d).map_or_else(|e| e, |d| d.window_mode() as i32)
     }
 
     /// Change the window's mode. `monitor` (borderless and exclusive fullscreen) is a monitor number from 0, or -1
@@ -952,7 +1020,7 @@ mod display_ffi {
         monitor: i32,
         video: *const VideoMode,
     ) -> i32 {
-        let Some(d) = d.as_ref() else { return BK_ERR_NULL };
+        let d = win_or!(d);
         let mon = match monitor {
             -1 => None,
             m if m >= 0 => Some(m as u32),
@@ -977,19 +1045,20 @@ mod display_ffi {
     /// carried on while the program polls or runs the window.
     #[no_mangle]
     pub unsafe extern "C" fn bk_display_window_mode_changing(d: *const Display) -> i32 {
-        d.as_ref().map_or(0, |d| d.mode_changing() as i32)
+        win(d).map_or(0, |d| d.mode_changing() as i32)
     }
 
     /// How many monitors there are (numbered from 0, in the order the system lists them); negative on error.
     #[no_mangle]
     pub unsafe extern "C" fn bk_display_monitor_count(d: *const Display) -> i32 {
-        d.as_ref().map_or(BK_ERR_NULL, |d| d.monitor_count() as i32)
+        win(d).map_or_else(|e| e, |d| d.monitor_count() as i32)
     }
 
     /// Write the number of the monitor the window is on to `out`. `BK_ERR_INVALID` if the system does not say.
     #[no_mangle]
     pub unsafe extern "C" fn bk_display_current_monitor(d: *const Display, out: *mut u32) -> i32 {
-        let (Some(d), Some(out)) = (d.as_ref(), out.as_mut()) else { return BK_ERR_NULL };
+        let Some(out) = out.as_mut() else { return BK_ERR_NULL };
+        let d = win_or!(d);
         match d.current_monitor() {
             Some(i) => {
                 *out = i;
@@ -1005,7 +1074,8 @@ mod display_ffi {
     /// Where monitor `i` is on the desktop and how large (screen pixels). `BK_ERR_INVALID` if there is no such monitor.
     #[no_mangle]
     pub unsafe extern "C" fn bk_display_monitor_info(d: *const Display, i: u32, out: *mut MonitorInfo) -> i32 {
-        let (Some(d), Some(out)) = (d.as_ref(), out.as_mut()) else { return BK_ERR_NULL };
+        let Some(out) = out.as_mut() else { return BK_ERR_NULL };
+        let d = win_or!(d);
         match d.monitor_info(i) {
             Ok(m) => {
                 *out = m;
@@ -1018,38 +1088,58 @@ mod display_ffi {
         }
     }
 
-    /// Monitor `i`'s name as UTF-8, copied into `buf` (at most `cap` bytes, no terminator). Returns the name's
-    /// full length; 0 if it has none, or there is no such monitor.
+    /// Monitor `i`'s name as UTF-8, copied into `buf` (at most `cap` bytes, no terminator), its full length in
+    /// `*out_len` (0 if it has none). `BK_ERR_INVALID` for no such monitor.
     #[no_mangle]
-    pub unsafe extern "C" fn bk_display_monitor_name(d: *const Display, i: u32, buf: *mut u8, cap: usize) -> usize {
-        d.as_ref().and_then(|d| d.monitor_name(i).ok()).map_or(0, |n| copy_out(&n, buf, cap))
+    pub unsafe extern "C" fn bk_display_monitor_name(
+        d: *const Display,
+        i: u32,
+        buf: *mut u8,
+        cap: usize,
+        out_len: *mut usize,
+    ) -> i32 {
+        if out_len.is_null() {
+            return BK_ERR_NULL;
+        }
+        let d = win_or!(d);
+        match d.monitor_name(i) {
+            Ok(n) => {
+                ffi_imaging::copy_out(n.as_bytes(), buf, cap, out_len);
+                BK_OK
+            }
+            Err(e) => ffi_collide::invalid(e),
+        }
     }
 
-    /// Write up to `cap` of monitor `i`'s video modes to `out` (largest first, then highest refresh rate), for
-    /// exclusive fullscreen. Returns how many it has in all (0 for no such monitor). `out` may be null to count.
+    /// Writes up to `cap` of monitor `i`'s video modes to `out` (largest first, then highest refresh rate), for
+    /// exclusive fullscreen, and how many it has in all to `*out_count`. `out` may be null with `cap` 0 to count.
+    /// `BK_ERR_INVALID` for no such monitor.
     #[no_mangle]
     pub unsafe extern "C" fn bk_display_video_modes(
         d: *const Display,
         i: u32,
         out: *mut VideoMode,
         cap: usize,
-    ) -> usize {
-        let Some(modes) = d.as_ref().and_then(|d| d.video_modes(i).ok()) else { return 0 };
-        if !out.is_null() {
-            for (k, m) in modes.iter().take(cap).enumerate() {
-                *out.add(k) = *m;
-            }
+        out_count: *mut usize,
+    ) -> i32 {
+        if out_count.is_null() {
+            return BK_ERR_NULL;
         }
-        modes.len()
+        let d = win_or!(d);
+        match d.video_modes(i) {
+            Ok(modes) => ffi_collide::list(&modes, out, cap, out_count).unwrap_or_else(|e| e),
+            Err(e) => ffi_collide::invalid(e),
+        }
     }
 
     /// 1 = event written to `out`, 0 = queue empty, <0 = error.
     #[no_mangle]
     pub unsafe extern "C" fn bk_display_poll(d: *mut Display, out: *mut InputEvent) -> i32 {
-        if d.is_null() || out.is_null() {
+        if out.is_null() {
             return BK_ERR_NULL;
         }
-        match catch_unwind(AssertUnwindSafe(|| (*d).poll())) {
+        let d = win_or!(d);
+        match catch_unwind(AssertUnwindSafe(|| d.poll())) {
             Ok(Some(e)) => {
                 *out = e;
                 1

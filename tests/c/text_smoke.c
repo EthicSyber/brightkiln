@@ -98,7 +98,8 @@ int main(void) {
   int bold = 0;
   for (size_t i = 0; i < ng; i++) bold |= glyphs[i].bold == 1;
   CHECK(bold, 32); /* bk_sans synthesizes bold */
-  BkSurface *a = bk_surface_new(160, 120), *b = bk_surface_new(160, 120);
+  BkSurface *a = NULL, *b = NULL;
+  CHECK(bk_surface_new(160, 120, &a) == BK_OK && bk_surface_new(160, 120, &b) == BK_OK, 76);
   bk_surface_fill(a, 0xffffffffu);
   bk_surface_fill(b, 0xffffffffu);
   CHECK(bk_layout_draw(layout, a, 0, 0) == BK_OK, 33);
@@ -140,7 +141,8 @@ int main(void) {
     CHECK(bk_ui_draw_layout_glyphs(ui, i, NULL, 0, &ng) == BK_OK && ng > 0, 55);
     glyphs = calloc(ng, sizeof *glyphs);
     CHECK(bk_ui_draw_layout_glyphs(ui, i, glyphs, ng, &n) == BK_OK, 56);
-    BkSurface *c = bk_surface_new(200, 120), *d = bk_surface_new(200, 120);
+    BkSurface *c = NULL, *d = NULL;
+    CHECK(bk_surface_new(200, 120, &c) == BK_OK && bk_surface_new(200, 120, &d) == BK_OK, 77);
     CHECK(bk_ui_draw_layout_to(ui, i, c) == BK_OK, 57);
     CHECK(draw_glyphs(d, glyphs, ng, NULL, ui) == 0, 58);
     CHECK(same(c, d), 59);

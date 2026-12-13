@@ -64,7 +64,8 @@ int main(void) {
   CHECK(bk_ui_layout(ui) == BK_OK, 10);
   CHECK(rows_made <= 16, 11);
   CHECK(bk_ui_grid_columns(ui, grid, &cols) == BK_OK && cols == 4, 12);
-  BkSurface *pic = bk_surface_new(320, 200);
+  BkSurface *pic = NULL;
+  bk_surface_new(320, 200, &pic);
   bk_surface_fill(pic, 0x3070c0ffu);
   int asked = 0;
   while (bk_ui_poll(ui, &e) == 1) {
@@ -112,7 +113,8 @@ int main(void) {
   CHECK(bk_ui_thumbnail_image(ui, grid, 100, &img) == 1, 43);
 
   /* Misuse. */
-  BkSurface *empty = bk_surface_new(0, 0);
+  BkSurface *empty = NULL;
+  bk_surface_new(0, 0, &empty);
   CHECK(bk_ui_set_thumbnail(ui, grid, 1, empty) == BK_ERR_INVALID, 50);
   CHECK(bk_ui_set_thumbnail(ui, grid, 1, NULL) == BK_ERR_NULL, 51);
   CHECK(bk_ui_set_thumbnail_size(ui, grid, 8.0f) == BK_ERR_INVALID, 52);

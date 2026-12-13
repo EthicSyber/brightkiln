@@ -135,12 +135,7 @@ fn loaded(l: Loaded, o: &mut BkImgLoaded) {
 }
 
 fn bytes_out(b: Vec<u8>, data: *mut *mut u8, len: *mut usize) -> Result<i32, i32> {
-    let od = out(data, "the data")?;
-    let ol = out(len, "the length")?;
-    let b = b.into_boxed_slice();
-    *ol = b.len();
-    *od = Box::into_raw(b) as *mut u8;
-    Ok(BK_OK)
+    crate::ffi_handle::bytes_out(b, data, len)
 }
 
 /// Reads a document from a file in memory: a `.bkimage` file whole, or an image file of any codec imported

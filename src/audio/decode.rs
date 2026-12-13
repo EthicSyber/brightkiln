@@ -67,15 +67,17 @@ pub fn decode(data: &[u8]) -> Result<AudioBuffer, String> {
 }
 
 /// Read and decode a file.
-pub fn decode_file(path: &str) -> Result<AudioBuffer, String> {
-    let meta = std::fs::metadata(path).map_err(|e| format!("could not open {path}: {e}"))?;
+pub fn decode_file(path: impl AsRef<std::path::Path>) -> Result<AudioBuffer, String> {
+    let p = path.as_ref();
+    let path = p.display();
+    let meta = std::fs::metadata(p).map_err(|e| format!("could not open {path}: {e}"))?;
     if !meta.is_file() {
         return Err(format!("{path} is not a file"));
     }
     if meta.len() > BK_AUDIO_MAX_FILE_BYTES {
         return Err(format!("{path} is too big ({} bytes; the limit is {BK_AUDIO_MAX_FILE_BYTES})", meta.len()));
     }
-    let data = std::fs::read(path).map_err(|e| format!("could not read {path}: {e}"))?;
+    let data = std::fs::read(p).map_err(|e| format!("could not read {path}: {e}"))?;
     decode(&data).map_err(|e| format!("{path}: {e}"))
 }
 

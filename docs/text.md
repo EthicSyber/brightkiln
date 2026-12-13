@@ -104,7 +104,8 @@ int main(void) {
   BkTextLine lines[4];
   size_t n = 0;
   if (bk_layout_lines(layout, lines, 4, &n) || n != 2 || lines[0].end != 12) return 4;
-  BkSurface *s = bk_surface_new(120, 60);
+  BkSurface *s = NULL;
+  bk_surface_new(120, 60, &s);
   bk_surface_fill(s, 0xffffffffu);
   if (bk_layout_draw(layout, s, 4, 4)) return 5;
   bk_surface_free(s);
@@ -689,7 +690,8 @@ int main(void) {
   if (bk_ui_add_rich_label(ui, col, rich, &rich_label)) return 3;
   bk_rich_text_free(rich);
 
-  BkSurface *s = bk_surface_new(240, 200);
+  BkSurface *s = NULL;
+  bk_surface_new(240, 200, &s);
   if (bk_ui_draw(ui, s)) return 4;
   if (bk_ui_is_truncated(ui, cut) != 1 || bk_ui_is_truncated(ui, note) != 0) return 5;
   bk_surface_free(s);

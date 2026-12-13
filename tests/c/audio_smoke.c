@@ -194,19 +194,19 @@ int main(void) {
 
   /* a soundboard over the same mixer */
   BkSoundboard *board = NULL;
-  CHECK(bk_soundboard_new(m, "board", 5, &board) == BK_OK, 40);
+  CHECK(bk_sound_board_new(m, "board", 5, &board) == BK_OK, 40);
   BkPad pad;
   CHECK(bk_pad_default("beep", 4, &pad) == BK_OK && pad.polyphony == 4 && pad.choke_group == -1, 41);
   pad.mode = BK_PAD_HOLD;
   size_t index = 9;
-  CHECK(bk_soundboard_add_pad(board, &pad, tone, &index) == BK_OK && index == 0, 42);
+  CHECK(bk_sound_board_add_pad(board, &pad, tone, &index) == BK_OK && index == 0, 42);
   uint64_t pv = 0;
-  CHECK(bk_soundboard_press(board, 0, &pv) == 1 && bk_soundboard_is_active(board, 0) == 1, 43);
-  CHECK(bk_soundboard_release(board, 0) == BK_OK && bk_soundboard_is_active(board, 0) == 0, 44);
+  CHECK(bk_sound_board_press(board, 0, &pv) == 1 && bk_sound_board_is_active(board, 0) == 1, 43);
+  CHECK(bk_sound_board_release(board, 0) == BK_OK && bk_sound_board_is_active(board, 0) == 0, 44);
   uint8_t *json = NULL; size_t json_len = 0;
-  CHECK(bk_soundboard_to_json(board, &json, &json_len) == BK_OK && json_len > 20, 45);
+  CHECK(bk_sound_board_to_json(board, &json, &json_len) == BK_OK && json_len > 20, 45);
   bk_buffer_free(json, json_len);
-  CHECK(bk_soundboard_free(board) == BK_OK, 46);
+  CHECK(bk_sound_board_free(board) == BK_OK, 46);
   printf("soundboard ok\n");
 
   /* misuse */

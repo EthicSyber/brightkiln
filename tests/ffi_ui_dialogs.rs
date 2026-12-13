@@ -11,6 +11,10 @@ use brightkiln::*;
 use proptest::prelude::*;
 use std::os::raw::c_char;
 use std::ptr::{null, null_mut};
+#[path = "support/old_api.rs"]
+mod old_api;
+#[allow(unused_imports)]
+use old_api::via_handle;
 
 /// The tests of this file run one at a time, so live handle counts mean something.
 static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -251,7 +255,7 @@ proptest! {
         let a = scene::shot(&mut m.ui);
         let mut b = Surface::new(420, 300);
         b.fill(Color::new(16, 18, 26, 255));
-        prop_assert_eq!(unsafe { bk_ui_draw(c, &mut b) }, BK_OK);
+        prop_assert_eq!(unsafe { via_handle(&mut b, |h__| bk_ui_draw(c, h__)) }, BK_OK);
         prop_assert!(a.as_bytes() == b.as_bytes(), "pixels differ");
         prop_assert_eq!(unsafe { bk_ui_free(c) }, BK_OK);
     }
@@ -379,7 +383,7 @@ fn bad_calls_fail_cleanly() {
         let (lp, ll) = s(&long);
         let q = id(|o| bk_ui_question_dialog(ui, lp, ll, lp, ll, BK_UI_BUTTONS_OK, o));
         let mut out = Surface::new(300, 200);
-        assert_eq!(bk_ui_draw(ui, &mut out), BK_OK);
+        assert_eq!(via_handle(&mut out, |h__| bk_ui_draw(ui, h__)), BK_OK);
         assert_eq!(bk_ui_close_dialog(ui, q, 0), BK_OK);
         assert_eq!(bk_ui_free(ui), BK_OK);
         assert_eq!(bk_ui_open_dialog(ui, d), BK_ERR_HANDLE);

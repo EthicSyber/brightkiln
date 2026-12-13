@@ -103,7 +103,8 @@ fn mutated_fonts_are_handled_by_the_ffi_boundary() {
             v[i] = rng.next() as u8;
         }
         unsafe {
-            let f = brightkiln::bk_font_load(v.as_ptr(), v.len());
+            let mut f = std::ptr::null_mut();
+            brightkiln::bk_font_load(v.as_ptr(), v.len(), &mut f);
             if !f.is_null() {
                 loaded += 1;
                 brightkiln::bk_font_free(f);

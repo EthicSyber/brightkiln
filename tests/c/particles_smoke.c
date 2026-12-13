@@ -190,60 +190,60 @@ static int emitters(void) {
 
 static int sets(void) {
   BkParticleSet *s = NULL;
-  CHECK(bk_particleset_new(1, &s) == BK_OK && s, 70);
+  CHECK(bk_particle_set_new(1, &s) == BK_OK && s, 70);
   BkEmitterConfig puff = still(12, WHITE);
   puff.duration = 0.01f;
   puff.life.min = puff.life.max = 0.25f;
   uint32_t one = 0, two = 0;
-  CHECK(bk_particleset_spawn(s, &puff, v2(40.0f, 60.0f), &one) == BK_OK && one == 1, 71);
-  CHECK(bk_particleset_is_one_shot(s, one) == 1 && bk_particleset_contains(s, one) == 1, 72);
+  CHECK(bk_particle_set_spawn(s, &puff, v2(40.0f, 60.0f), &one) == BK_OK && one == 1, 71);
+  CHECK(bk_particle_set_is_one_shot(s, one) == 1 && bk_particle_set_contains(s, one) == 1, 72);
 
   BkEmitterConfig torch = still(0, WHITE);
   torch.rate = 30.0f;
   BkEmitter *mine = NULL;
   CHECK(bk_emitter_new(&torch, 5, &mine) == BK_OK, 73);
-  CHECK(bk_particleset_add(s, mine, &two) == BK_OK && two == 2 && bk_particleset_is_one_shot(s, two) == 0, 74);
+  CHECK(bk_particle_set_add(s, mine, &two) == BK_OK && two == 2 && bk_particle_set_is_one_shot(s, two) == 0, 74);
   size_t n = 0;
-  CHECK(bk_particleset_len(s, &n) == BK_OK && n == 2, 75);
+  CHECK(bk_particle_set_len(s, &n) == BK_OK && n == 2, 75);
   uint32_t ids[4];
-  CHECK(bk_particleset_ids(s, ids, 4, &n) == BK_OK && n == 2 && ids[0] == 1 && ids[1] == 2, 76);
+  CHECK(bk_particle_set_ids(s, ids, 4, &n) == BK_OK && n == 2 && ids[0] == 1 && ids[1] == 2, 76);
 
   /* A view of the emitter in the set: start it there; the handle I added from is unchanged. */
   BkEmitter *view = NULL;
-  CHECK(bk_particleset_emitter(s, two, &view) == 1 && view, 77);
+  CHECK(bk_particle_set_emitter(s, two, &view) == 1 && view, 77);
   CHECK(bk_emitter_set_position(view, v2(5.0f, 5.0f)) == BK_OK && bk_emitter_start(view) == BK_OK, 78);
   CHECK(bk_emitter_is_emitting(mine) == 0 && bk_emitter_is_emitting(view) == 1, 79);
   BkEmitter *missing = (BkEmitter *)1;
-  CHECK(bk_particleset_emitter(s, 77, &missing) == 0 && !missing, 80);
+  CHECK(bk_particle_set_emitter(s, 77, &missing) == 0 && !missing, 80);
   uint32_t three = 0;
-  CHECK(bk_particleset_add(s, view, &three) == BK_OK && three == 3, 81); /* a view of the same set */
+  CHECK(bk_particle_set_add(s, view, &three) == BK_OK && three == 3, 81); /* a view of the same set */
 
-  CHECK(bk_particleset_particle_count(s, &n) == BK_OK && n == 12, 82);
-  for (int i = 0; i < 30; i++) CHECK(bk_particleset_update(s, 1.0f / 60.0f) == BK_OK, 83);
-  CHECK(bk_particleset_contains(s, one) == 0, 84); /* the one-shot removed itself */
+  CHECK(bk_particle_set_particle_count(s, &n) == BK_OK && n == 12, 82);
+  for (int i = 0; i < 30; i++) CHECK(bk_particle_set_update(s, 1.0f / 60.0f) == BK_OK, 83);
+  CHECK(bk_particle_set_contains(s, one) == 0, 84); /* the one-shot removed itself */
   BkParticle ps[64];
-  CHECK(bk_particleset_particles(s, ps, 64, &n) == BK_OK && n > 0 && ps[0].pos.x == 5.0f, 85);
+  CHECK(bk_particle_set_particles(s, ps, 64, &n) == BK_OK && n > 0 && ps[0].pos.x == 5.0f, 85);
 
   BkEmitter *taken = NULL;
-  CHECK(bk_particleset_remove(s, two, &taken) == 1 && taken, 86);
+  CHECK(bk_particle_set_remove(s, two, &taken) == 1 && taken, 86);
   CHECK(bk_emitter_count(view, &n) == BK_ERR_INVALID, 87); /* left the set */
   CHECK(bk_emitter_count(taken, &n) == BK_OK && n > 0, 88);
-  CHECK(bk_particleset_remove(s, two, NULL) == 0 && bk_particleset_remove(s, three, NULL) == 1, 89);
-  CHECK(bk_particleset_clear(s) == BK_OK && bk_particleset_len(s, &n) == BK_OK && n == 0, 90);
+  CHECK(bk_particle_set_remove(s, two, NULL) == 0 && bk_particle_set_remove(s, three, NULL) == 1, 89);
+  CHECK(bk_particle_set_clear(s) == BK_OK && bk_particle_set_len(s, &n) == BK_OK && n == 0, 90);
   uint32_t four = 0;
-  CHECK(bk_particleset_spawn(s, &puff, v2(0, 0), &four) == BK_OK && four == 4, 91); /* ids never reused */
+  CHECK(bk_particle_set_spawn(s, &puff, v2(0, 0), &four) == BK_OK && four == 4, 91); /* ids never reused */
 
   BkEmitter *later = NULL;
-  CHECK(bk_particleset_emitter(s, four, &later) == 1, 92);
-  CHECK(bk_particleset_free(s) == BK_OK && bk_particleset_free(s) == BK_ERR_HANDLE, 93);
+  CHECK(bk_particle_set_emitter(s, four, &later) == 1, 92);
+  CHECK(bk_particle_set_free(s) == BK_OK && bk_particle_set_free(s) == BK_ERR_HANDLE, 93);
   CHECK(bk_emitter_start(later) == BK_ERR_INVALID, 94); /* its set is gone */
-  CHECK(bk_particleset_len(s, &n) == BK_ERR_HANDLE && bk_particleset_len(NULL, &n) == BK_ERR_NULL, 95);
-  CHECK(bk_particleset_add((BkParticleSet *)mine, mine, &four) == BK_ERR_HANDLE, 96);
+  CHECK(bk_particle_set_len(s, &n) == BK_ERR_HANDLE && bk_particle_set_len(NULL, &n) == BK_ERR_NULL, 95);
+  CHECK(bk_particle_set_add((BkParticleSet *)mine, mine, &four) == BK_ERR_HANDLE, 96);
   bk_emitter_free(later);
   bk_emitter_free(view);
   bk_emitter_free(taken);
   bk_emitter_free(mine);
-  CHECK(bk_emitter_live_handles() == 0 && bk_particleset_live_handles() == 0, 97);
+  CHECK(bk_emitter_live_handles() == 0 && bk_particle_set_live_handles() == 0, 97);
   return 0;
 }
 
@@ -255,7 +255,8 @@ static int check_solid(const BkSurface *s) {
 }
 
 static int drawing(void) {
-  BkSurface *dst = bk_surface_new(16, 16);
+  BkSurface *dst = NULL;
+  bk_surface_new(16, 16, &dst);
   CHECK(dst, 100);
   bk_surface_fill(dst, 0x000032FFu);
   BkEmitterConfig red = still(1, 0xC80000FFu);
@@ -274,19 +275,21 @@ static int drawing(void) {
   /* A set and a camera: the camera at zoom 2 doubles the size and keeps drawing in its viewport. */
   BkParticleSet *set = NULL;
   uint32_t id = 0;
-  CHECK(bk_particleset_new(0, &set) == BK_OK && bk_particleset_add(set, e, &id) == BK_OK, 106);
-  BkSurface *cv = bk_surface_new(16, 16);
+  CHECK(bk_particle_set_new(0, &set) == BK_OK && bk_particle_set_add(set, e, &id) == BK_OK, 106);
+  BkSurface *cv = NULL;
+  bk_surface_new(16, 16, &cv);
   bk_surface_fill(cv, BLACK);
   BkRect vp = {0, 0, 16, 16};
   BkCamera *cam = NULL;
   CHECK(bk_camera_new(vp, &cam) == BK_OK && bk_camera_set_zoom(cam, 2.0f) == BK_OK, 107);
   st.blend = BK_BLEND_ALPHA;
   st.shape = BK_PARTICLE_DISC;
-  CHECK(bk_surface_draw_particleset(cv, set, &st, NULL, cam) == BK_OK, 108);
+  CHECK(bk_surface_draw_particle_set(cv, set, &st, NULL, cam) == BK_OK, 108);
   CHECK(px(cv, 8, 8) == 0xC80000FFu && px(cv, 0, 0) == BLACK, 109);
 
   /* Sprites: a 2x2 white image tinted by the particle colour, scaled to size 4. */
-  BkSurface *img = bk_surface_new(2, 2);
+  BkSurface *img = NULL;
+  bk_surface_new(2, 2, &img);
   bk_surface_fill(img, WHITE);
   bk_surface_fill(cv, BLACK);
   CHECK(bk_surface_draw_emitter(cv, e, NULL, img, NULL) == BK_OK, 110);
@@ -330,15 +333,18 @@ static int drawing(void) {
   CHECK(bk_surface_draw_particles(cv, NULL, 1, NULL, NULL, NULL) == BK_ERR_NULL, 125);
   CHECK(bk_surface_draw_particles(cv, NULL, 0, NULL, NULL, NULL) == BK_OK, 126);
   CHECK(bk_surface_draw_emitter(cv, e, NULL, NULL, (BkCamera *)e) == BK_ERR_HANDLE, 127);
-  CHECK(bk_surface_draw_particleset(cv, (BkParticleSet *)e, NULL, NULL, NULL) == BK_ERR_HANDLE, 128);
+  CHECK(bk_surface_draw_particle_set(cv, (BkParticleSet *)e, NULL, NULL, NULL) == BK_ERR_HANDLE, 128);
 
 #ifdef BK_GPU
-  BkGpuContext *ctx = bk_gpu_context_new();
+  BkGpuContext *ctx = NULL;
+  bk_gpu_context_new(&ctx);
   if (!ctx) {
     puts("SKIP: GPU particle drawing (no GPU adapter)");
   } else {
-    BkGpuCanvas *gc = bk_gpu_canvas_new(ctx, 16, 16);
-    BkGpuImage *gimg = bk_gpu_image_new(ctx, img);
+    BkGpuCanvas *gc = NULL;
+    bk_gpu_canvas_new(ctx, 16, 16, &gc);
+    BkGpuImage *gimg = NULL;
+    bk_gpu_image_new(ctx, img, &gimg);
     CHECK(gc && gimg, 130);
     CHECK(bk_gpu_canvas_clear(gc, 0x000032FFu) == BK_OK, 131);
     BkParticleStyle gs;
@@ -346,17 +352,21 @@ static int drawing(void) {
     CHECK(bk_gpu_canvas_draw_emitter(gc, e, &gs, NULL, NULL) == BK_OK, 132);
     gs.blend = BK_BLEND_ADD;
     CHECK(bk_gpu_canvas_draw_particles(gc, &green, 1, &gs, NULL, NULL) == BK_OK, 133);
-    BkSurface *got = bk_gpu_canvas_read(gc);
+    BkSurface *got = NULL;
+    bk_gpu_canvas_read(gc, &got);
     CHECK(got && check_solid(got) == 0, 134);
     bk_surface_free(got);
     CHECK(bk_gpu_canvas_clear(gc, BLACK) == BK_OK, 135);
-    CHECK(bk_gpu_canvas_draw_particleset(gc, set, NULL, gimg, NULL) == BK_OK, 136);
-    got = bk_gpu_canvas_read(gc);
+    CHECK(bk_gpu_canvas_draw_particle_set(gc, set, NULL, gimg, NULL) == BK_OK, 136);
+    got = NULL;
+    bk_gpu_canvas_read(gc, &got);
     CHECK(got && px(got, 6, 6) == 0xC80000FFu && px(got, 5, 5) == BLACK, 137);
     bk_surface_free(got);
-    BkGpuContext *other = bk_gpu_context_new();
+    BkGpuContext *other = NULL;
+    bk_gpu_context_new(&other);
     if (other) {
-      BkGpuImage *foreign = bk_gpu_image_new(other, img);
+      BkGpuImage *foreign = NULL;
+      bk_gpu_image_new(other, img, &foreign);
       CHECK(bk_gpu_canvas_draw_emitter(gc, e, NULL, foreign, NULL) == BK_ERR_INVALID, 138);
       bk_gpu_image_free(foreign);
       bk_gpu_context_free(other);
@@ -369,7 +379,7 @@ static int drawing(void) {
 #endif
 
   bk_camera_free(cam);
-  bk_particleset_free(set);
+  bk_particle_set_free(set);
   bk_emitter_free(e);
   bk_surface_free(img);
   bk_surface_free(cv);
@@ -419,10 +429,10 @@ static int collisions(void) {
   BkTileLayer *layer = NULL;
   BkTileCollider *solid = NULL;
   BkCollideGrid *grid = NULL;
-  CHECK(bk_tilelayer_from_text(tiles, strlen(tiles), NULL, &layer) == BK_OK, 400);
-  CHECK(bk_tilecollider_new(layer, BK_TILE_SOLID_ANY, NULL, 0, 0, &solid) == BK_OK, 401);
+  CHECK(bk_tile_layer_from_text(tiles, strlen(tiles), NULL, &layer) == BK_OK, 400);
+  CHECK(bk_tile_collider_new(layer, BK_TILE_SOLID_ANY, NULL, 0, 0, &solid) == BK_OK, 401);
   CHECK(bk_collide_grid_new(32.0f, &grid) == BK_OK, 402);
-  CHECK(bk_tilecollider_sync_grid(solid, layer, grid, NULL) == BK_OK, 403);
+  CHECK(bk_tile_collider_sync_grid(solid, layer, grid, NULL) == BK_OK, 403);
 
   BkEmitterConfig c;
   CHECK(bk_emitter_config_init(&c) == BK_OK, 404);
@@ -453,8 +463,8 @@ static int collisions(void) {
   BkPhysicsWorld *world = NULL;
   BkTileCollider *solid2 = NULL;
   CHECK(bk_physics_world_new(32.0f, &world) == BK_OK, 414);
-  CHECK(bk_tilecollider_new(layer, BK_TILE_SOLID_ANY, NULL, 0, 0, &solid2) == BK_OK, 415);
-  CHECK(bk_tilecollider_sync_world(solid2, layer, world, NULL) == BK_OK, 416);
+  CHECK(bk_tile_collider_new(layer, BK_TILE_SOLID_ANY, NULL, 0, 0, &solid2) == BK_OK, 415);
+  CHECK(bk_tile_collider_sync_world(solid2, layer, world, NULL) == BK_OK, 416);
   c.collision = BK_COLLISION_DIE;
   c.rate = 0.0f;
   c.burst = 40;
@@ -462,16 +472,16 @@ static int collisions(void) {
   c.life.min = c.life.max = 100.0f;
   BkParticleSet *set = NULL;
   uint32_t id = 0;
-  CHECK(bk_particleset_new(3, &set) == BK_OK, 417);
-  CHECK(bk_particleset_spawn(set, &c, v2(64.0f, 8.0f), &id) == BK_OK, 418);
-  for (int i = 0; i < 120; i++) CHECK(bk_particleset_update_world(set, 1.0f / 60.0f, world) == BK_OK, 419);
-  CHECK(bk_particleset_contains(set, id) == 0, 420); /* all died on the floor: the one-shot ended */
+  CHECK(bk_particle_set_new(3, &set) == BK_OK, 417);
+  CHECK(bk_particle_set_spawn(set, &c, v2(64.0f, 8.0f), &id) == BK_OK, 418);
+  for (int i = 0; i < 120; i++) CHECK(bk_particle_set_update_world(set, 1.0f / 60.0f, world) == BK_OK, 419);
+  CHECK(bk_particle_set_contains(set, id) == 0, 420); /* all died on the floor: the one-shot ended */
 
   /* A mask with no layer of the tiles' collides with nothing. */
   c.collision_mask = 0;
-  CHECK(bk_particleset_spawn(set, &c, v2(64.0f, 8.0f), &id) == BK_OK, 421);
-  for (int i = 0; i < 120; i++) CHECK(bk_particleset_update_grid(set, 1.0f / 60.0f, grid) == BK_OK, 422);
-  CHECK(bk_particleset_contains(set, id) == 1, 423);
+  CHECK(bk_particle_set_spawn(set, &c, v2(64.0f, 8.0f), &id) == BK_OK, 421);
+  for (int i = 0; i < 120; i++) CHECK(bk_particle_set_update_grid(set, 1.0f / 60.0f, grid) == BK_OK, 422);
+  CHECK(bk_particle_set_contains(set, id) == 1, 423);
 
   /* Misuse. */
   c.collision = 7;
@@ -485,12 +495,12 @@ static int collisions(void) {
   CHECK(bk_emitter_update_grid(e, 0.1f, NULL) == BK_ERR_NULL, 427);
   CHECK(bk_emitter_update_world(e, 0.1f, (BkPhysicsWorld *)grid) == BK_ERR_HANDLE, 428);
   CHECK(bk_emitter_hits(e, NULL) == BK_ERR_NULL, 429);
-  CHECK(bk_particleset_update_grid(NULL, 0.1f, grid) == BK_ERR_NULL, 430);
+  CHECK(bk_particle_set_update_grid(NULL, 0.1f, grid) == BK_ERR_NULL, 430);
 
-  CHECK(bk_particleset_free(set) == BK_OK && bk_emitter_free(e) == BK_OK, 431);
-  CHECK(bk_tilecollider_free(solid2) == BK_OK && bk_physics_world_free(world) == BK_OK, 432);
-  CHECK(bk_tilecollider_free(solid) == BK_OK && bk_collide_grid_free(grid) == BK_OK, 433);
-  CHECK(bk_tilelayer_free(layer) == BK_OK, 434);
+  CHECK(bk_particle_set_free(set) == BK_OK && bk_emitter_free(e) == BK_OK, 431);
+  CHECK(bk_tile_collider_free(solid2) == BK_OK && bk_physics_world_free(world) == BK_OK, 432);
+  CHECK(bk_tile_collider_free(solid) == BK_OK && bk_collide_grid_free(grid) == BK_OK, 433);
+  CHECK(bk_tile_layer_free(layer) == BK_OK, 434);
   return 0;
 }
 

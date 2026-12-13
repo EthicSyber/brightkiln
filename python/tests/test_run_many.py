@@ -45,6 +45,15 @@ def _open(kind, size, caption, **kw):
         _cannot_open(e)
 
 
+def _open_beside(first, kind, size, caption, **kw):
+    """`_open`, closing `first` if this one cannot open (a skip would leave it open until collected)."""
+    try:
+        return _open(kind, size, caption, **kw)
+    except BaseException:
+        first.close()
+        raise
+
+
 def _wid(caption):
     return subprocess.check_output(["xdotool", "search", "--name", f"^{caption}$"]).split()[0].decode()
 
@@ -62,7 +71,7 @@ def test_one_loop_draws_every_joined_window_and_tags_their_events(main_kind, ext
     _need_gpu(main_kind)
     _need_gpu(extra_kind)
     main = _open(main_kind, (160, 120), f"bk-many-main-{main_kind}")
-    extra = _open(extra_kind, (120, 90), f"bk-many-extra-{extra_kind}")
+    extra = _open_beside(main, extra_kind, (120, 90), f"bk-many-extra-{extra_kind}")
     try:
         assert not extra.has_on_frame()
         counts = {"main": 0, "extra": 0}
@@ -108,7 +117,7 @@ def test_one_loop_draws_every_joined_window_and_tags_their_events(main_kind, ext
 def test_with_no_on_event_a_closed_extra_window_closes_and_the_loop_goes_on(kind):
     _need_gpu(kind)
     main = _open("software", (160, 120), "bk-many-default-main")
-    extra = _open(kind, (100, 80), f"bk-many-default-{kind}")
+    extra = _open_beside(main, kind, (100, 80), f"bk-many-default-{kind}")
     state = {"frames": 0, "closed_at": None}
     try:
         extra.set_on_frame(lambda t: _fill(t, (0, 0, 90)))
@@ -164,7 +173,7 @@ def test_a_window_opened_in_the_loop_joins_it_and_can_close_itself(kind):
 
 def test_the_events_a_window_queued_before_joining_reach_on_event():
     main = _open("software", (160, 120), "bk-many-queued-main")
-    extra = _open("software", (100, 80), "bk-many-queued-extra", follow=True)
+    extra = _open_beside(main, "software", (100, 80), "bk-many-queued-extra", follow=True)
     try:
         for _ in range(5):
             main.events(); extra.flip(); time.sleep(0.02)
@@ -211,7 +220,7 @@ def test_closing_the_run_window_from_a_callback_stops_the_loop_then_closes_it(ki
 def test_an_extra_window_can_stop_the_loop_and_its_exceptions_are_raised(kind):
     _need_gpu(kind)
     main = _open("software", (160, 120), "bk-many-stop-main")
-    extra = _open(kind, (100, 80), f"bk-many-stop-{kind}")
+    extra = _open_beside(main, kind, (100, 80), f"bk-many-stop-{kind}")
     try:
         n = {"extra": 0}
 
@@ -242,7 +251,7 @@ def test_a_frame_callback_is_kept_until_replaced_or_its_window_closes():
     import brightkiln as _bk
 
     main = _open("software", (100, 80), "bk-many-life-main")
-    extra = _open("software", (80, 60), "bk-many-life-extra")
+    extra = _open_beside(main, "software", (80, 60), "bk-many-life-extra")
     try:
         class Drawer:
             def __call__(self, t):
@@ -269,7 +278,7 @@ def test_a_frame_callback_is_kept_until_replaced_or_its_window_closes():
 
 def test_flip_does_nothing_for_windows_the_loop_presents():
     main = _open("software", (100, 80), "bk-many-flip-main")
-    extra = _open("software", (80, 60), "bk-many-flip-extra")
+    extra = _open_beside(main, "software", (80, 60), "bk-many-flip-extra")
     loose = _open("software", (80, 60), "bk-many-flip-loose")
     try:
         extra.set_on_frame(lambda s: extra.flip())

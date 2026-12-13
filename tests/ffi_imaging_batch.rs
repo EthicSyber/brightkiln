@@ -18,6 +18,9 @@ use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
+/// A handle number no object has (far past any the tests make).
+const DEAD_HANDLE: usize = 1 << 40;
+
 const GOLDEN: &str = include_str!("batch_text/full.json");
 
 static SERIAL: Mutex<()> = Mutex::new(());
@@ -700,9 +703,9 @@ fn inputs_outputs_and_options_as_text() {
     // hostile arguments
     assert_eq!(unsafe { bk_img_batch_run(null(), null(), 0, null(), None, null_mut(), &mut rep) }, BK_ERR_NULL);
     assert_eq!(unsafe { bk_img_batch_run(b, null(), 0, null(), None, null_mut(), null_mut()) }, BK_ERR_NULL);
-    assert_eq!(unsafe { bk_img_report_item(8 as *const BkImgReport, 0, std::ptr::null_mut()) }, BK_ERR_NULL);
+    assert_eq!(unsafe { bk_img_report_item(DEAD_HANDLE as *const BkImgReport, 0, std::ptr::null_mut()) }, BK_ERR_NULL);
     let mut item = std::mem::MaybeUninit::<BkImgItem>::uninit();
-    assert_eq!(unsafe { bk_img_report_item(8 as *const BkImgReport, 0, item.as_mut_ptr()) }, BK_ERR_HANDLE);
+    assert_eq!(unsafe { bk_img_report_item(DEAD_HANDLE as *const BkImgReport, 0, item.as_mut_ptr()) }, BK_ERR_HANDLE);
     let mut pp = null_mut();
     assert_eq!(unsafe { bk_img_pipeline_from_text(null(), 0, null(), 0, null(), &mut pp) }, BK_ERR_INVALID);
     let mut pr = BkImgProgress::default();

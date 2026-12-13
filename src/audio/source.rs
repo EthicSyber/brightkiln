@@ -24,13 +24,15 @@ pub(crate) struct FileSource {
 }
 
 impl FileSource {
-    pub fn open(path: &str) -> Result<FileSource, String> {
-        let file = File::open(path).map_err(|e| format!("could not open {path}: {e}"))?;
+    pub fn open(path: impl AsRef<std::path::Path>) -> Result<FileSource, String> {
+        let p = path.as_ref();
+        let path = p.display().to_string();
+        let file = File::open(p).map_err(|e| format!("could not open {path}: {e}"))?;
         let meta = file.metadata().map_err(|e| format!("could not read {path}: {e}"))?;
         if !meta.is_file() {
             return Err(format!("{path} is not a file"));
         }
-        Ok(FileSource { file, len: meta.len(), path: path.to_string(), at: 0 })
+        Ok(FileSource { file, len: meta.len(), path, at: 0 })
     }
 }
 

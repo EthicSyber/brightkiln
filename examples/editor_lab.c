@@ -1395,7 +1395,8 @@ static uint32_t eu_item(uint32_t menu, const char *text, uint32_t command) {
 }
 
 static void eu_shot(const char *rel) {
-    BkSurface *s = bk_surface_new(480, 300);
+    BkSurface *s = NULL;
+    bk_surface_new(480, 300, &s);
     BkImgRaster *r = NULL;
     check(bk_surface_fill(s, 0x10121AFFu), "fill");
     check(bk_ui_draw(eu, s), "draw");
@@ -1419,7 +1420,8 @@ static void editor_ui(void) {
     check(bk_ui_set_size(eu, col, fill, fill), "size");
     check(bk_ui_add_menu_bar(eu, col, &bar), "bar");
     check(bk_ui_set_size(eu, bar, fill, fit), "size");
-    BkSurface *ps = bk_surface_new(32, 32);
+    BkSurface *ps = NULL;
+    bk_surface_new(32, 32, &ps);
     check(bk_surface_fill(ps, 0x466058FFu), "fill");
     check(bk_ui_register_image(eu, ps, &paper), "image");
     bk_surface_free(ps);
@@ -1716,7 +1718,8 @@ static void editor_colours(void) {
     size_t owned = 0;
     check(bk_ui_owned_image_count(eu, &owned), "owned");
     line("colours: %d changes, %zu images owned", changed, owned);
-    BkSurface *s = bk_surface_new(520, 420);
+    BkSurface *s = NULL;
+    bk_surface_new(520, 420, &s);
     BkImgRaster *rr = NULL;
     check(bk_surface_fill(s, 0x10121AFFu), "fill");
     check(bk_ui_draw(eu, s), "draw");
@@ -1740,7 +1743,8 @@ static BkSurface *layer_picture(uint32_t i) {
             p[3] = 255;
         }
     }
-    BkSurface *s = bk_surface_from_rgba(w, h, px, (size_t)w * h * 4);
+    BkSurface *s = NULL;
+    bk_surface_from_rgba(w, h, px, (size_t)w * h * 4, &s);
     free(px);
     if (!s) check(BK_ERR_INVALID, "picture");
     return s;
@@ -1804,7 +1808,8 @@ static void et_state(const char *what) {
 }
 
 static void et_shot(const char *rel) {
-    BkSurface *s = bk_surface_new(400, 260);
+    BkSurface *s = NULL;
+    bk_surface_new(400, 260, &s);
     BkImgRaster *r = NULL;
     check(bk_surface_fill(s, 0x10121AFFu), "fill");
     check(bk_ui_draw(eu, s), "draw");

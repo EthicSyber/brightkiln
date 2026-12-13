@@ -31,6 +31,7 @@ use crate::audio::stream::{StreamDecoder, StreamHandle, StreamOptions, StreamRea
 use crate::audio::synth::{self, Adsr, NoiseKind, SweepCurve, Waveform};
 use crate::audio::wav::{self, WavFormat};
 use crate::audio::AudioBuffer;
+use crate::ffi_imaging::named_path;
 use crate::{
     copy_out, next_handle, set_last_error, text_arg, BK_ERR_DECODE, BK_ERR_HANDLE, BK_ERR_INVALID, BK_ERR_IO,
     BK_ERR_NULL, BK_ERR_PANIC, BK_OK,
@@ -331,7 +332,7 @@ pub struct BkPad {
     pub bus: [u8; 65],
     /// The sound file, relative to the layout file (empty for none). Only kept and saved: it is read by the layout loaders.
     pub file: [u8; 1025],
-    /// Nonzero if `key` triggers the pad (see `bk_soundboard_press_key`).
+    /// Nonzero if `key` triggers the pad (see `bk_sound_board_press_key`).
     pub has_key: i32,
     /// The key code (`BK_K_*`) that triggers it.
     pub key: u32,
@@ -950,15 +951,16 @@ pub unsafe extern "C" fn bk_audio_decode_file(
 ) -> i32 {
     run(|| {
         let o = out(out_buffer, "the new buffer")?;
-        let path = text(path, len, "the path")?;
-        let meta = std::fs::metadata(path).map_err(|e| fail(BK_ERR_IO, format!("could not open {path}: {e}")))?;
+        let p = named_path(path, len, "path")?;
+        let path = p.display();
+        let meta = std::fs::metadata(&p).map_err(|e| fail(BK_ERR_IO, format!("could not open {path}: {e}")))?;
         if !meta.is_file() {
             return Err(fail(BK_ERR_IO, format!("{path} is not a file")));
         }
         if meta.len() > decode::BK_AUDIO_MAX_FILE_BYTES {
             return Err(fail(BK_ERR_IO, format!("{path} is too big ({} bytes)", meta.len())));
         }
-        let data = std::fs::read(path).map_err(|e| fail(BK_ERR_IO, format!("could not read {path}: {e}")))?;
+        let data = std::fs::read(&p).map_err(|e| fail(BK_ERR_IO, format!("could not read {path}: {e}")))?;
         new_buffer(decode::decode(&data).map_err(|e| fail(BK_ERR_DECODE, format!("{path}: {e}")))?, o)
     })
 }
@@ -984,9 +986,7 @@ pub unsafe extern "C" fn bk_audio_encode_wav(
         let (o, n) = (out(out_data, "the bytes")?, out(out_len, "the length")?);
         let format = wav_format(format)?;
         let b = get_buffer(buffer)?;
-        let bytes = wav::encode_wav(&lock(&b), format).map_err(invalid)?.into_boxed_slice();
-        *n = bytes.len();
-        *o = Box::into_raw(bytes) as *mut u8;
+        crate::ffi_handle::give_bytes(wav::encode_wav(&lock(&b), format).map_err(invalid)?, o, n);
         Ok(BK_OK)
     })
 }
@@ -1000,14 +1000,15 @@ pub unsafe extern "C" fn bk_audio_save_wav(
     format: i32,
 ) -> i32 {
     run(|| {
-        let path = text(path, len, "the path")?;
+        let p = named_path(path, len, "path")?;
+        let path = p.display();
         let format = wav_format(format)?;
         let bytes = {
             let b = get_buffer(buffer)?;
             let b = lock(&b);
             wav::encode_wav(&b, format).map_err(invalid)?
         };
-        std::fs::write(path, bytes).map_err(|e| fail(BK_ERR_IO, format!("could not write {path}: {e}")))?;
+        std::fs::write(&p, bytes).map_err(|e| fail(BK_ERR_IO, format!("could not write {path}: {e}")))?;
         Ok(BK_OK)
     })
 }
@@ -1936,7 +1937,7 @@ impl BoardObj {
 
 /// An empty soundboard called `name`, over mixer `m` (which it keeps alive).
 #[no_mangle]
-pub unsafe extern "C" fn bk_soundboard_new(
+pub unsafe extern "C" fn bk_sound_board_new(
     m: *mut BkMixer,
     name: *const c_char,
     len: usize,
@@ -1952,9 +1953,9 @@ pub unsafe extern "C" fn bk_soundboard_new(
 
 /// Builds a soundboard over `m` from a layout file: its buses are added to the mixer and each pad's sound file is read
 /// from next to the layout. Unless `trusted` is nonzero, sound paths must stay inside that folder. A pad whose file cannot
-/// be read is still added, without a sound; `bk_soundboard_problems` lists those.
+/// be read is still added, without a sound; `bk_sound_board_problems` lists those.
 #[no_mangle]
-pub unsafe extern "C" fn bk_soundboard_load(
+pub unsafe extern "C" fn bk_sound_board_load(
     m: *mut BkMixer,
     path: *const c_char,
     len: usize,
@@ -1963,16 +1964,16 @@ pub unsafe extern "C" fn bk_soundboard_load(
 ) -> i32 {
     run(|| {
         let o = out(out_board, "the new soundboard")?;
-        let path = text(path, len, "the path")?;
-        let layout = Layout::load(path).map_err(|e| fail(BK_ERR_IO, e))?;
-        let base = Path::new(path).parent().map(Path::to_path_buf).unwrap_or_default();
+        let path = named_path(path, len, "path")?;
+        let layout = Layout::load(&path).map_err(|e| fail(BK_ERR_IO, e))?;
+        let base = path.parent().map(Path::to_path_buf).unwrap_or_default();
         build_board(m, &layout, &base, trusted != 0, o)
     })
 }
 
-/// Like `bk_soundboard_load`, from a layout's JSON text; sound files are found relative to `base_dir`.
+/// Like `bk_sound_board_load`, from a layout's JSON text; sound files are found relative to `base_dir`.
 #[no_mangle]
-pub unsafe extern "C" fn bk_soundboard_from_json(
+pub unsafe extern "C" fn bk_sound_board_from_json(
     m: *mut BkMixer,
     json: *const c_char,
     json_len: usize,
@@ -1984,8 +1985,8 @@ pub unsafe extern "C" fn bk_soundboard_from_json(
     run(|| {
         let o = out(out_board, "the new soundboard")?;
         let layout = Layout::from_json(text(json, json_len, "the layout")?).map_err(invalid)?;
-        let base = text(base_dir, base_len, "the folder")?;
-        build_board(m, &layout, Path::new(base), trusted != 0, o)
+        let base = crate::ffi_imaging::opt_path(base_dir, base_len, "folder")?.unwrap_or_default();
+        build_board(m, &layout, &base, trusted != 0, o)
     })
 }
 
@@ -2004,14 +2005,14 @@ fn build_board(
 
 /// Frees a soundboard (its pads' voices keep playing; the mixer handle is not freed).
 #[no_mangle]
-pub unsafe extern "C" fn bk_soundboard_free(b: *mut BkSoundboard) -> i32 {
+pub unsafe extern "C" fn bk_sound_board_free(b: *mut BkSoundboard) -> i32 {
     run(|| Ok(release(b as usize, "a soundboard")))
 }
 
 /// The problems met while loading the layout, one per line (written like `bk_last_error_message`; returns the full
-/// length to `*len`). Empty for a board made with `bk_soundboard_new`.
+/// length to `*len`). Empty for a board made with `bk_sound_board_new`.
 #[no_mangle]
-pub unsafe extern "C" fn bk_soundboard_problems(
+pub unsafe extern "C" fn bk_sound_board_problems(
     b: *const BkSoundboard,
     buf: *mut u8,
     cap: usize,
@@ -2027,33 +2028,31 @@ pub unsafe extern "C" fn bk_soundboard_problems(
 /// The soundboard's setup as layout JSON (the mixer's buses and the pads). On success `*out`/`*out_len` describe bytes to
 /// release with `bk_buffer_free`.
 #[no_mangle]
-pub unsafe extern "C" fn bk_soundboard_to_json(
+pub unsafe extern "C" fn bk_sound_board_to_json(
     b: *const BkSoundboard,
     out_data: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
     run(|| {
         let (o, n) = (out(out_data, "the bytes")?, out(out_len, "the length")?);
-        let json = board(b)?.with(|b, m| b.layout(m).to_json()).into_bytes().into_boxed_slice();
-        *n = json.len();
-        *o = Box::into_raw(json) as *mut u8;
+        crate::ffi_handle::give_bytes(board(b)?.with(|b, m| b.layout(m).to_json()).into_bytes(), o, n);
         Ok(BK_OK)
     })
 }
 
 /// Saves the setup as a layout file.
 #[no_mangle]
-pub unsafe extern "C" fn bk_soundboard_save(b: *const BkSoundboard, path: *const c_char, len: usize) -> i32 {
+pub unsafe extern "C" fn bk_sound_board_save(b: *const BkSoundboard, path: *const c_char, len: usize) -> i32 {
     run(|| {
-        let path = text(path, len, "the path")?;
-        board(b)?.with(|b, m| b.save(m, path)).map_err(|e| fail(BK_ERR_IO, e))?;
+        let path = named_path(path, len, "path")?;
+        board(b)?.with(|b, m| b.save(m, &path)).map_err(|e| fail(BK_ERR_IO, e))?;
         Ok(BK_OK)
     })
 }
 
 /// How many pads there are (numbered 0 to count - 1).
 #[no_mangle]
-pub unsafe extern "C" fn bk_soundboard_pad_count(b: *const BkSoundboard, count: *mut usize) -> i32 {
+pub unsafe extern "C" fn bk_sound_board_pad_count(b: *const BkSoundboard, count: *mut usize) -> i32 {
     run(|| {
         *out(count, "the count")? = lock(&board(b)?.board).pad_count();
         Ok(BK_OK)
@@ -2139,7 +2138,7 @@ pub unsafe extern "C" fn bk_pad_default(name: *const c_char, len: usize, pad: *m
 /// Adds a pad, loading `sound` into the mixer for it (`sound` may be null for a pad with no sound yet). Writes the pad's
 /// number to `*index`.
 #[no_mangle]
-pub unsafe extern "C" fn bk_soundboard_add_pad(
+pub unsafe extern "C" fn bk_sound_board_add_pad(
     b: *mut BkSoundboard,
     pad: *const BkPad,
     sound: *const BkAudioBuffer,
@@ -2156,7 +2155,7 @@ pub unsafe extern "C" fn bk_soundboard_add_pad(
 
 /// A pad's settings.
 #[no_mangle]
-pub unsafe extern "C" fn bk_soundboard_get_pad(b: *const BkSoundboard, index: usize, pad: *mut BkPad) -> i32 {
+pub unsafe extern "C" fn bk_sound_board_get_pad(b: *const BkSoundboard, index: usize, pad: *mut BkPad) -> i32 {
     run(|| {
         let o = out(pad, "the pad")?;
         let spec =
@@ -2168,7 +2167,7 @@ pub unsafe extern "C" fn bk_soundboard_get_pad(b: *const BkSoundboard, index: us
 
 /// Changes a pad's settings (checked; if they are not valid nothing changes).
 #[no_mangle]
-pub unsafe extern "C" fn bk_soundboard_set_pad(b: *mut BkSoundboard, index: usize, pad: *const BkPad) -> i32 {
+pub unsafe extern "C" fn bk_sound_board_set_pad(b: *mut BkSoundboard, index: usize, pad: *const BkPad) -> i32 {
     run(|| {
         let spec = pad_in(pad.as_ref().ok_or_else(|| fail(BK_ERR_NULL, "the pad is null"))?)?;
         board(b)?.with(|b, m| b.update_pad(m, index, |s| *s = spec)).map_err(invalid)?;
@@ -2178,7 +2177,7 @@ pub unsafe extern "C" fn bk_soundboard_set_pad(b: *mut BkSoundboard, index: usiz
 
 /// Gives a pad a (new) sound.
 #[no_mangle]
-pub unsafe extern "C" fn bk_soundboard_set_pad_sound(
+pub unsafe extern "C" fn bk_sound_board_set_pad_sound(
     b: *mut BkSoundboard,
     index: usize,
     sound: *const BkAudioBuffer,
@@ -2192,13 +2191,13 @@ pub unsafe extern "C" fn bk_soundboard_set_pad_sound(
 
 /// 1 if the pad has a sound, 0 if not (or there is no such pad).
 #[no_mangle]
-pub unsafe extern "C" fn bk_soundboard_has_sound(b: *const BkSoundboard, index: usize) -> i32 {
+pub unsafe extern "C" fn bk_sound_board_has_sound(b: *const BkSoundboard, index: usize) -> i32 {
     run(|| bool_result(lock(&board(b)?.board).has_sound(index)))
 }
 
 /// Removes a pad (its voices stop, its sound is unloaded; later pads move up by one).
 #[no_mangle]
-pub unsafe extern "C" fn bk_soundboard_remove_pad(b: *mut BkSoundboard, index: usize) -> i32 {
+pub unsafe extern "C" fn bk_sound_board_remove_pad(b: *mut BkSoundboard, index: usize) -> i32 {
     run(|| {
         board(b)?.with(|b, m| b.remove_pad(m, index)).map_err(invalid)?;
         Ok(BK_OK)
@@ -2208,7 +2207,7 @@ pub unsafe extern "C" fn bk_soundboard_remove_pad(b: *mut BkSoundboard, index: u
 /// Presses a pad: 1 and the voice it started in `*voice` (which may be null), or 0 if it started nothing (no sound, or a
 /// loop pad that this press stopped).
 #[no_mangle]
-pub unsafe extern "C" fn bk_soundboard_press(b: *mut BkSoundboard, index: usize, voice: *mut u64) -> i32 {
+pub unsafe extern "C" fn bk_sound_board_press(b: *mut BkSoundboard, index: usize, voice: *mut u64) -> i32 {
     run(|| match board(b)?.with(|b, m| b.press(m, index)).map_err(invalid)? {
         Some(v) => {
             if let Some(o) = voice.as_mut() {
@@ -2222,7 +2221,7 @@ pub unsafe extern "C" fn bk_soundboard_press(b: *mut BkSoundboard, index: usize,
 
 /// Releases a pad (a hold pad stops).
 #[no_mangle]
-pub unsafe extern "C" fn bk_soundboard_release(b: *mut BkSoundboard, index: usize) -> i32 {
+pub unsafe extern "C" fn bk_sound_board_release(b: *mut BkSoundboard, index: usize) -> i32 {
     run(|| {
         board(b)?.with(|b, m| b.release(m, index)).map_err(invalid)?;
         Ok(BK_OK)
@@ -2233,7 +2232,7 @@ pub unsafe extern "C" fn bk_soundboard_release(b: *mut BkSoundboard, index: usiz
 /// mixer refused one (every voice busy with something more important), the others are still pressed, the outputs are
 /// still written, and the result is `BK_ERR_INVALID` with the first refusal as the message.
 #[no_mangle]
-pub unsafe extern "C" fn bk_soundboard_press_key(
+pub unsafe extern "C" fn bk_sound_board_press_key(
     b: *mut BkSoundboard,
     key: u32,
     pads: *mut usize,
@@ -2259,7 +2258,7 @@ pub unsafe extern "C" fn bk_soundboard_press_key(
 
 /// Releases every pad bound to `key`.
 #[no_mangle]
-pub unsafe extern "C" fn bk_soundboard_release_key(b: *mut BkSoundboard, key: u32) -> i32 {
+pub unsafe extern "C" fn bk_sound_board_release_key(b: *mut BkSoundboard, key: u32) -> i32 {
     run(|| {
         board(b)?.with(|b, m| b.release_key(m, key));
         Ok(BK_OK)
@@ -2268,7 +2267,7 @@ pub unsafe extern "C" fn bk_soundboard_release_key(b: *mut BkSoundboard, key: u3
 
 /// Stops a pad's sound (with the pad's fade-out).
 #[no_mangle]
-pub unsafe extern "C" fn bk_soundboard_stop_pad(b: *mut BkSoundboard, index: usize) -> i32 {
+pub unsafe extern "C" fn bk_sound_board_stop_pad(b: *mut BkSoundboard, index: usize) -> i32 {
     run(|| {
         board(b)?.with(|b, m| b.stop_pad(m, index)).map_err(invalid)?;
         Ok(BK_OK)
@@ -2277,7 +2276,7 @@ pub unsafe extern "C" fn bk_soundboard_stop_pad(b: *mut BkSoundboard, index: usi
 
 /// Stops every pad.
 #[no_mangle]
-pub unsafe extern "C" fn bk_soundboard_stop_all(b: *mut BkSoundboard) -> i32 {
+pub unsafe extern "C" fn bk_sound_board_stop_all(b: *mut BkSoundboard) -> i32 {
     run(|| {
         board(b)?.with(|b, m| b.stop_all(m));
         Ok(BK_OK)
@@ -2286,7 +2285,7 @@ pub unsafe extern "C" fn bk_soundboard_stop_all(b: *mut BkSoundboard) -> i32 {
 
 /// 1 if the pad is sounding, 0 if not.
 #[no_mangle]
-pub unsafe extern "C" fn bk_soundboard_is_active(b: *const BkSoundboard, index: usize) -> i32 {
+pub unsafe extern "C" fn bk_sound_board_is_active(b: *const BkSoundboard, index: usize) -> i32 {
     run(|| bool_result(board(b)?.with(|b, m| b.is_active(m, index))))
 }
 
@@ -2308,12 +2307,13 @@ pub unsafe extern "C" fn bk_audio_stream_open(
 ) -> i32 {
     run(|| {
         let o = out(out_stream, "the new stream")?;
-        let path = text(path, len, "the path")?;
-        let meta = std::fs::metadata(path).map_err(|e| fail(BK_ERR_IO, format!("could not open {path}: {e}")))?;
+        let p = named_path(path, len, "path")?;
+        let path = p.display();
+        let meta = std::fs::metadata(&p).map_err(|e| fail(BK_ERR_IO, format!("could not open {path}: {e}")))?;
         if !meta.is_file() {
             return Err(fail(BK_ERR_IO, format!("{path} is not a file")));
         }
-        new_stream(StreamDecoder::open(path).map_err(|e| fail(BK_ERR_DECODE, e))?, o)
+        new_stream(StreamDecoder::open(&p).map_err(|e| fail(BK_ERR_DECODE, e))?, o)
     })
 }
 

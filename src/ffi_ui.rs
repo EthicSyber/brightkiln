@@ -1001,10 +1001,6 @@ pub(crate) fn text_out(s: &str, buf: *mut u8, cap: usize, len: *mut usize) {
     put(len, unsafe { copy_out(s, buf, cap) });
 }
 
-fn image_arg(p: *const Surface) -> Result<&'static Surface, i32> {
-    read(p, "surface")
-}
-
 // ------------------------------------------------------------------ the Ui
 
 /// Makes a Ui for a `width` x `height` viewport in physical pixels, at scale 1 with the default theme: just the root
@@ -1524,8 +1520,8 @@ pub unsafe extern "C" fn bk_ui_theme_from_text(
 pub unsafe extern "C" fn bk_ui_theme_load(path: *const c_char, len: usize, line: *mut u32, t: *mut BkUiTheme) -> i32 {
     run(|| {
         let o = out(t, "the theme")?;
-        let p = text(path, len, "path")?;
-        *o = c_theme(&Theme::load(p).map_err(|e| theme_error(e, line))?);
+        let p = crate::ffi_imaging::named_path(path, len, "path")?;
+        *o = c_theme(&Theme::load(&p).map_err(|e| theme_error(e, line))?);
         Ok(BK_OK)
     })
 }
@@ -1536,8 +1532,8 @@ pub unsafe extern "C" fn bk_ui_theme_load(path: *const c_char, len: usize, line:
 pub unsafe extern "C" fn bk_ui_theme_save(t: *const BkUiTheme, path: *const c_char, len: usize) -> i32 {
     run(|| {
         let th = valid_theme(t)?;
-        let p = text(path, len, "path")?;
-        th.save(p).map_err(|e| theme_error(e, std::ptr::null_mut()))?;
+        let p = crate::ffi_imaging::named_path(path, len, "path")?;
+        th.save(&p).map_err(|e| theme_error(e, std::ptr::null_mut()))?;
         Ok(BK_OK)
     })
 }
@@ -1546,7 +1542,7 @@ pub unsafe extern "C" fn bk_ui_theme_save(t: *const BkUiTheme, path: *const c_ch
 #[no_mangle]
 pub unsafe extern "C" fn bk_ui_register_font(ui: *mut BkUi, font: *const Font, id: *mut u32) -> i32 {
     with(ui, |u| {
-        let f = read(font, "font")?.duplicate();
+        let f = crate::with_font(font, |f| f.duplicate())?;
         let o = out(id, "the font id")?;
         *o = u.register_font(f).map_err(err)?.0;
         Ok(BK_OK)
@@ -1563,9 +1559,8 @@ pub unsafe extern "C" fn bk_ui_set_font(ui: *mut BkUi, id: u32, font: u32) -> i3
 #[no_mangle]
 pub unsafe extern "C" fn bk_ui_register_image(ui: *mut BkUi, s: *const Surface, id: *mut u32) -> i32 {
     with(ui, |u| {
-        let s = image_arg(s)?;
         let o = out(id, "the image id")?;
-        *o = u.register_image(s).map_err(err)?.0;
+        *o = crate::with_surface(s, |s| u.register_image(s))?.map_err(err)?.0;
         Ok(BK_OK)
     })
 }
@@ -1573,7 +1568,7 @@ pub unsafe extern "C" fn bk_ui_register_image(ui: *mut BkUi, s: *const Surface, 
 /// Replaces a registered image's pixels with a copy of a surface's (any size).
 #[no_mangle]
 pub unsafe extern "C" fn bk_ui_update_image(ui: *mut BkUi, image: u32, s: *const Surface) -> i32 {
-    with(ui, |u| ok(u.update_image(ImageId(image), image_arg(s)?)))
+    with(ui, |u| ok(crate::with_surface(s, |s| u.update_image(ImageId(image), s))?))
 }
 
 /// Shows another registered image in an image widget or viewport.
@@ -1594,7 +1589,7 @@ pub unsafe extern "C" fn bk_ui_set_tint(ui: *mut BkUi, id: u32, tint: u32) -> i3
 #[no_mangle]
 pub unsafe extern "C" fn bk_ui_set_gpu_image(ui: *mut BkUi, image: u32, gpu: *const crate::gpu::GpuImage) -> i32 {
     with(ui, |u| {
-        let g = read(gpu, "gpu image")?.share();
+        let g = crate::ffi_gpu::GPU_IMAGES.with(gpu as usize, |g| g.share())?;
         ok(u.set_gpu_image(ImageId(image), g))
     })
 }
@@ -2026,9 +2021,7 @@ pub unsafe extern "C" fn bk_ui_imm_end_scope(ui: *mut BkUi) -> i32 {
 #[no_mangle]
 pub unsafe extern "C" fn bk_ui_draw(ui: *mut BkUi, dst: *mut Surface) -> i32 {
     with(ui, |u| {
-        // SAFETY: the caller promises a null or valid surface.
-        let s = unsafe { dst.as_mut() }.ok_or_else(|| fail(BK_ERR_NULL, "the surface is null"))?;
-        u.draw(s);
+        crate::with_surface(dst, |s| u.draw(s))?;
         Ok(BK_OK)
     })
 }
@@ -2038,9 +2031,7 @@ pub unsafe extern "C" fn bk_ui_draw(ui: *mut BkUi, dst: *mut Surface) -> i32 {
 #[no_mangle]
 pub unsafe extern "C" fn bk_ui_draw_canvas(ui: *mut BkUi, dst: *mut crate::gpu::Canvas) -> i32 {
     with(ui, |u| {
-        // SAFETY: the caller promises a null or valid canvas.
-        let c = unsafe { dst.as_mut() }.ok_or_else(|| fail(BK_ERR_NULL, "the canvas is null"))?;
-        u.draw_canvas(c);
+        crate::ffi_gpu::with_canvas(dst, |c| u.draw_canvas(c))?;
         Ok(BK_OK)
     })
 }

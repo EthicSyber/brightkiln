@@ -11,6 +11,10 @@ use proptest::prelude::*;
 use std::os::raw::c_char;
 use std::ptr::{null, null_mut};
 use std::sync::Mutex;
+#[path = "support/old_api.rs"]
+mod old_api;
+#[allow(unused_imports)]
+use old_api::{surface_copy, surface_handle};
 
 /// Every test takes this, so the live handle counts are only this test's.
 static SERIAL: Mutex<()> = Mutex::new(());
@@ -619,11 +623,13 @@ fn surfaces_both_ways() {
     let mut sfc = Surface::new(5, 4);
     sfc.fill(Color::new(10, 20, 30, 200));
     let mut h = null_mut();
-    ok(unsafe { bk_img_raster_from_surface(&sfc, &mut h) });
+    let hs = unsafe { surface_handle(&sfc) };
+    ok(unsafe { bk_img_raster_from_surface(hs, &mut h) });
+    unsafe { bk_surface_free(hs) };
     assert_eq!(rust_raster(h), Raster::from_surface(&sfc).unwrap());
     let mut back = null_mut();
     ok(unsafe { bk_img_raster_to_surface(h, null(), 0, &mut back) });
-    assert_eq!(unsafe { (*back).as_bytes() }, sfc.as_bytes());
+    assert_eq!(unsafe { surface_copy(back) }.as_bytes(), sfc.as_bytes());
     unsafe { bk_surface_free(back) };
     let (p, l) = s(r#"{"dither": "none", "nope": 1}"#);
     assert_eq!(unsafe { bk_img_raster_to_surface(h, p, l, &mut back) }, BK_ERR_INVALID);

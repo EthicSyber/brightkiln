@@ -117,7 +117,10 @@ for _n, _a in _sig.items():
     _fn.restype, _fn.argtypes = c_int32, _a
 for _n in ("bk_font_set_free", "bk_rich_text_free", "bk_layout_free"):
     _fn = getattr(_L, _n)
-    _fn.restype, _fn.argtypes = None, [_P]
+    _fn.restype, _fn.argtypes = c_int32, [_P]
+for _n in ("bk_font_set_live_handles", "bk_rich_text_live_handles", "bk_layout_live_handles"):
+    _fn = getattr(_L, _n)
+    _fn.restype, _fn.argtypes = ctypes.c_size_t, []
 _GPU_DRAW = getattr(_L, "bk_gpu_draw_layout", None)  # missing from libraries built without the "gpu" feature
 if _GPU_DRAW is not None:
     _GPU_DRAW.restype, _GPU_DRAW.argtypes = c_int32, [_P, _P, c_int32, c_int32]

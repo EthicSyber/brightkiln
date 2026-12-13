@@ -1762,3 +1762,36 @@ GitHub). None of this applies on the maintainer's Mac.
 - Cancelling from another thread in a test: a thread sleeping 2 ms then setting the flag, on work that takes far
   longer even in release (48 MiB of deflate at level 9, 400 000 JSON objects), stops it every time.
 
+
+## Checked handles for the game layer (0.36, 1c1)
+
+- Rust tests that passed a Rust `Surface` (`&mut s`) or `Canvas` to a C call compiled and ran before; with handles
+  they get `BK_ERR_HANDLE` (a lookup, never a dereference), so run the ABI tests and fix what fails. Mechanical
+  help: `tests/support/old_api.rs` has the old shapes and `via_handle(&mut s, |h| call(h))` (copy in, call, copy
+  back); a dereference of a handle (`&*d`, `*got == want`) compiles too and would crash: grep for them.
+- Handle numbers come from one counter for every kind, so tests that used small numbers (5, 8, 12345) as dead
+  handles can hit a live one once surfaces take numbers too: use `1 << 40`.
+- C files: `T *v = bk_ctor(args);` became `T *v = NULL; bk_ctor(args, &v);` by script (later `if (!v)` checks keep
+  working); multi-declarations, getters used as values and lists were fixed from `cc -fsyntax-only` errors. Run every
+  `tests/c/*_smoke.c` against the release library with the windowed ones under `xvfb-run -a`.
+- Run `scripts/gen_header.sh` after `cargo fmt`, never before: fmt rewraps the signatures cbindgen copies.
+- This sandbox's GPU (software) cannot always present to an Xvfb window: `test_gpu_windows_share_a_context_unless_
+  given_one` fails the same on the base commit, and `gpu_display_smoke` skips ("no GPU adapter available").
+- `python/tests/test_input.py`, `test_window.py` and `test_run_many.py` need `python-xlib`
+  (`pip install --break-system-packages python-xlib`), else they fail collecting `screen_helpers`.
+- The handle bench (`tests/ffi_handles_bench.rs`) is many tiny calls: the before row comes from a git worktree of
+  the base commit with the bench's old-shape copy, built and run while nothing else builds (2 cores).
+- Where GPU windows cannot open, `test_run_many.py`'s `[gpu]` cases opened the software main window and then
+  skipped before their `try`, leaving it open until collected: a later `test_window.py` test then found a window
+  open. They open the second window with `_open_beside` now (closing the first). A live-handle count taken without
+  `gc.collect()` first can drop mid-test as earlier tests' objects are collected (`test_tiles.py` collects first).
+- The disk filled during the check job (the linker died with a bus error): `target/debug/incremental` held 23 GB.
+  Remove it (and `target191`'s) before long jobs; `df -h /` first.
+- 1c1's fuzz runs (3 minutes each, sandbox): `text_ffi_calls`, `tools_ffi_calls`, `imaging_ffi_calls`,
+  `profile_ffi_calls` clean; `browse_ffi_calls` once reported 128 bytes "leaked" in `__cxa_thread_atexit_impl`
+  (the C library's record of a thread-local destructor for browse pool threads still alive at exit), which the
+  input does not repeat (3 replays clean): timing, not our memory. `view_ffi_calls` wrote two slow units (12 bytes,
+  26 and 29 s under ASan) that take the same time on the base commit (3a5d706): older than 1c1, left for later.
+- `tests/ffi_handles.rs` failed on the Mac (more cores) where it passed here: its two threaded tests made surfaces
+  without the lock the counting tests hold, so a count could include theirs. In a test file that compares
+  `*_live_handles`, every test that makes handles of that kind takes the same lock.

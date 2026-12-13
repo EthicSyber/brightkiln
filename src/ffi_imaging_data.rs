@@ -104,9 +104,7 @@ fn channel(h: &Histogram, ch: u32) -> Result<&adjust::ChannelCounts, i32> {
 fn text_out(t: String, data: *mut *mut u8, len: *mut usize) -> Result<i32, i32> {
     let od = out(data, "the data")?;
     let ol = out(len, "the length")?;
-    let b = t.into_bytes().into_boxed_slice();
-    *ol = b.len();
-    *od = Box::into_raw(b) as *mut u8;
+    crate::ffi_handle::give_bytes(t.into_bytes(), od, ol);
     Ok(BK_OK)
 }
 

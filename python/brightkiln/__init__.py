@@ -34,12 +34,14 @@ _sig = {
     "bk_version": (c_uint32, []),
     "bk_last_error_message": (c_size_t, [c_void_p, c_size_t]),
     "bk_display_set_size": (c_int32, [_P, c_uint32, c_uint32]),
-    "bk_surface_new": (_P, [c_uint32, c_uint32]),
-    "bk_surface_free": (None, [_P]),
-    "bk_surface_from_rgba": (_P, [c_uint32, c_uint32, c_char_p, c_size_t]),
-    "bk_surface_load": (_P, [c_char_p, c_size_t]),
+    "bk_surface_new": (c_int32, [c_uint32, c_uint32, POINTER(_P)]),
+    "bk_surface_free": (c_int32, [_P]),
+    "bk_surface_live_handles": (c_size_t, []),
+    "bk_surface_from_rgba": (c_int32, [c_uint32, c_uint32, c_char_p, c_size_t, POINTER(_P)]),
+    "bk_surface_load": (c_int32, [c_char_p, c_size_t, POINTER(_P)]),
     "bk_surface_encode_png": (c_int32, [_P, POINTER(POINTER(c_uint8)), POINTER(c_size_t)]),
-    "bk_buffer_free": (None, [POINTER(c_uint8), c_size_t]),
+    "bk_buffer_free": (c_int32, [POINTER(c_uint8), c_size_t]),
+    "bk_buffer_live_handles": (c_size_t, []),
     "bk_surface_width": (c_uint32, [_P]),
     "bk_surface_resize": (c_int32, [_P, c_uint32, c_uint32]),
     "bk_surface_height": (c_uint32, [_P]),
@@ -59,25 +61,28 @@ _sig = {
     "bk_surface_set_clip": (c_int32, [_P, c_int32, c_int32, c_int32, c_int32]),
     "bk_surface_reset_clip": (c_int32, [_P]),
     "bk_surface_clip": (c_int32, [_P] + [POINTER(c_int32)] * 4),
-    "bk_font_load": (_P, [c_char_p, c_size_t]),
-    "bk_font_free": (None, [_P]),
-    "bk_font_builtin": (_P, []),
+    "bk_font_load": (c_int32, [c_char_p, c_size_t, POINTER(_P)]),
+    "bk_font_free": (c_int32, [_P]),
+    "bk_font_live_handles": (c_size_t, []),
+    "bk_font_builtin": (c_int32, [POINTER(_P)]),
     "bk_font_builtin_data": (c_void_p, [POINTER(c_size_t)]),
     "bk_font_draw": (c_int32, [_P, _P, c_char_p, c_size_t, c_int32, c_int32, c_float, c_uint32]),
     "bk_font_measure": (c_int32, [_P, c_char_p, c_size_t, c_float, POINTER(c_int32), POINTER(c_int32)]),
     "bk_sprite_sheet_init": (c_int32, [c_void_p] + [c_uint32] * 6),
     "bk_sprite_sheet_frame": (c_int32, [c_void_p, c_uint32] + [POINTER(c_int32)] * 4),
-    "bk_animation_new": (_P, [POINTER(c_uint32), POINTER(ctypes.c_double), c_size_t, c_uint32]),
-    "bk_animation_free": (None, [_P]),
+    "bk_animation_new": (c_int32, [POINTER(c_uint32), POINTER(ctypes.c_double), c_size_t, c_uint32, POINTER(_P)]),
+    "bk_animation_free": (c_int32, [_P]),
+    "bk_animation_live_handles": (c_size_t, []),
     "bk_animation_update": (c_int32, [_P, ctypes.c_double]),
     "bk_animation_set_time": (c_int32, [_P, ctypes.c_double]),
-    "bk_animation_time": (ctypes.c_double, [_P]),
-    "bk_animation_frame": (c_uint32, [_P]),
-    "bk_animation_step": (c_size_t, [_P]),
+    "bk_animation_time": (c_int32, [_P, POINTER(ctypes.c_double)]),
+    "bk_animation_frame": (c_int32, [_P, POINTER(c_uint32)]),
+    "bk_animation_step": (c_int32, [_P, POINTER(c_size_t)]),
     "bk_animation_finished": (c_int32, [_P]),
-    "bk_display_open": (_P, [c_uint32, c_uint32, c_char_p]),
+    "bk_display_open": (c_int32, [c_uint32, c_uint32, c_char_p, POINTER(_P)]),
     "bk_display_close": (c_int32, [_P]),
-    "bk_display_surface": (_P, [_P]),
+    "bk_display_live_handles": (c_size_t, []),
+    "bk_display_surface": (c_int32, [_P, POINTER(_P)]),
     "bk_display_flip": (c_int32, [_P]),
     "bk_display_set_title": (c_int32, [_P, c_char_p]),
     "bk_display_poll": (c_int32, [_P, _P]),
@@ -130,6 +135,33 @@ def _check(code):
 
 
 from ._control import Cancelled, Control  # noqa: E402  (needs _L, BrightkilnError and _last_error above)
+
+
+def _made(fn, *args):
+    """Calls a C constructor that gives its handle through a last `out_*` pointer: `(status, handle or None)`."""
+    out = c_void_p()
+    code = fn(*args, ctypes.byref(out))
+    return code, (out.value if code == 0 else None)
+
+
+def _text_out(call):
+    """Text from a C call `call(buf, cap, out_len) -> status` (no terminator), as raw bytes."""
+    n = c_size_t()
+    _check(call(None, 0, ctypes.byref(n)))
+    if not n.value:
+        return b""
+    buf = ctypes.create_string_buffer(n.value)
+    _check(call(buf, n.value, ctypes.byref(n)))
+    return buf.raw[:n.value]
+
+
+def _list_out(call, ctype):
+    """A list from a C call `call(arr, cap, out_count) -> status`, as a ctypes array."""
+    n = c_size_t()
+    _check(call(None, 0, ctypes.byref(n)))
+    buf = (ctype * max(n.value, 1))()
+    _check(call(buf, n.value, ctypes.byref(n)))
+    return buf[:n.value]
 
 
 def _i(v, name="value"):
@@ -289,9 +321,9 @@ class Surface:
 
     def __init__(self, size):
         w, h = _size(size)
-        self._h = _L.bk_surface_new(w, h)
         self._owned = True
-        if not self._h:
+        code, self._h = _made(_L.bk_surface_new, w, h)
+        if code:
             raise MemoryError(f"cannot allocate a {w}x{h} surface (limit is 2**28 pixels)")
 
     @classmethod
@@ -520,8 +552,8 @@ class image:
         """Build a Surface from raw RGBA bytes (len must be w*h*4)."""
         w, h = _size(size)
         data = bytes(data)
-        handle = _L.bk_surface_from_rgba(w, h, data, len(data))
-        if not handle:
+        code, handle = _made(_L.bk_surface_from_rgba, w, h, data, len(data))
+        if code:
             raise ValueError("data length does not match size, or size too large")
         return Surface._adopt(handle)
 
@@ -529,8 +561,8 @@ class image:
     def loads(data):
         """Decode PNG or JPEG bytes into a Surface. Raises ValueError if they cannot be decoded."""
         data = bytes(data)
-        handle = _L.bk_surface_load(data, len(data))
-        if not handle:
+        code, handle = _made(_L.bk_surface_load, data, len(data))
+        if code:
             raise ValueError("could not decode image (unsupported, corrupt, or too large)")
         return Surface._adopt(handle)
 
@@ -568,16 +600,16 @@ class Font:
             with open(path, "rb") as f:
                 data = f.read()
         data = bytes(data)
-        self._h = _L.bk_font_load(data, len(data))
-        if not self._h:
+        code, self._h = _made(_L.bk_font_load, data, len(data))
+        if code:
             raise ValueError("not a valid font file")
 
     @classmethod
     def builtin(cls):
         """brightkiln's built-in font, bk_sans (ASCII, Latin-1, Latin Extended-A, Greek, Cyrillic and common symbols): a fresh copy."""
         font = cls.__new__(cls)
-        font._h = _L.bk_font_builtin()
-        if not font._h:
+        code, font._h = _made(_L.bk_font_builtin)
+        if code:
             raise MemoryError("the built-in font could not be made")
         return font
 
@@ -677,14 +709,14 @@ class _CPointer(ctypes.Structure):
 # Input state and control functions exist once for each kind of window (software and GPU).
 _INPUT_SIGS = {
     "key_down": (c_int32, [c_void_p, c_int32]),
-    "pressed_keys": (ctypes.c_size_t, [c_void_p, POINTER(c_int32), ctypes.c_size_t]),
+    "pressed_keys": (c_int32, [c_void_p, POINTER(c_int32), ctypes.c_size_t, POINTER(c_size_t)]),
     "pointer_state": (c_int32, [c_void_p, POINTER(_CPointer)]),
     "set_key_repeat": (c_int32, [c_void_p, c_int32]),
     "set_cursor_visible": (c_int32, [c_void_p, c_int32]),
     "set_cursor_grab": (c_int32, [c_void_p, c_uint32]),
     "set_cursor": (c_int32, [c_void_p, c_uint32]),
     "cursor": (c_uint32, [c_void_p]),
-    "drop_path": (ctypes.c_size_t, [c_void_p, c_uint32, c_void_p, ctypes.c_size_t]),
+    "drop_path": (c_int32, [c_void_p, c_uint32, c_void_p, ctypes.c_size_t, POINTER(c_size_t)]),
 }
 for _prefix in ("bk_display_", "bk_gpu_window_"):
     for _name, (_res, _args) in _INPUT_SIGS.items():
@@ -793,18 +825,18 @@ def _convert(e):
 
 
 def _drop_path(e):
-    """A dropped or hovered file's full path: the event's text, or fetched from its window when the text was cut."""
+    """A dropped or hovered file's full path (a `str`, as `os.fsdecode` gives it): fetched from its window as the
+    system's bytes; the event's text (UTF-8, cut to fit) when the window no longer keeps it."""
     raw = bytes(e.text).split(b"\0", 1)[0]
-    if len(raw) < e.d and e.c > 0:
+    if e.c > 0:
         for prefix, get_handle, owner in list(_windows):
             h = get_handle()
             if h and owner.id == e.window:
                 fn = getattr(_L, prefix + "drop_path")
-                n = fn(h, e.c, None, 0)
-                if n > 0:
-                    buf = ctypes.create_string_buffer(n)
-                    got = fn(h, e.c, ctypes.cast(buf, c_void_p), n)  # copy first, then read the buffer
-                    raw = buf.raw[:min(n, got)]
+                try:
+                    return os.fsdecode(_text_out(lambda buf, cap, n: fn(h, e.c, buf, cap, n)))
+                except BrightkilnError:
+                    break  # no longer kept
                 break
     return raw.decode("utf-8", "replace")
 
@@ -926,7 +958,7 @@ Monitor.__doc__ = """A monitor: its `name` ("" if the system gives none), `posit
 
 
 _DISPLAY_SIGS = {
-    "bk_display_open_ex": (_P, [POINTER(_CWindowOptions), ctypes.c_char_p, ctypes.c_size_t]),
+    "bk_display_open_ex": (c_int32, [POINTER(_CWindowOptions), ctypes.c_char_p, ctypes.c_size_t, POINTER(_P)]),
     "bk_display_surface_mode": (c_int32, [_P]),
     "bk_display_high_dpi": (c_int32, [_P]),
     "bk_display_set_surface_mode": (c_int32, [_P, c_uint32, c_int32]),
@@ -944,14 +976,15 @@ for _dp in ("bk_display_", "bk_gpu_window_"):
         _dp + "monitor_count": (c_int32, [_P]),
         _dp + "current_monitor": (c_int32, [_P, POINTER(c_uint32)]),
         _dp + "monitor_info": (c_int32, [_P, c_uint32, POINTER(_CMonitorInfo)]),
-        _dp + "monitor_name": (ctypes.c_size_t, [_P, c_uint32, ctypes.c_void_p, ctypes.c_size_t]),
-        _dp + "video_modes": (ctypes.c_size_t, [_P, c_uint32, POINTER(_CVideoMode), ctypes.c_size_t]),
+        _dp + "monitor_name": (c_int32, [_P, c_uint32, ctypes.c_void_p, ctypes.c_size_t, POINTER(c_size_t)]),
+        _dp + "video_modes": (c_int32, [_P, c_uint32, POINTER(_CVideoMode), ctypes.c_size_t, POINTER(c_size_t)]),
     })
 for _dn in ("surface_mode", "high_dpi", "set_surface_mode", "scale_factor", "window_size", "set_resizable",
             "set_min_size", "set_max_size"):
     _DISPLAY_SIGS["bk_gpu_window_" + _dn] = _DISPLAY_SIGS["bk_display_" + _dn]
 _DISPLAY_SIGS["bk_gpu_window_open_ex"] = _DISPLAY_SIGS["bk_display_open_ex"]
-_DISPLAY_SIGS["bk_gpu_window_open_shared"] = (_P, [POINTER(_CWindowOptions), ctypes.c_char_p, ctypes.c_size_t, _P])
+_DISPLAY_SIGS["bk_gpu_window_open_shared"] = (
+    c_int32, [POINTER(_CWindowOptions), ctypes.c_char_p, ctypes.c_size_t, _P, POINTER(_P)])
 _DISPLAY_SIGS["bk_display_window_id"] = _DISPLAY_SIGS["bk_gpu_window_id"] = (c_uint32, [_P])
 for _dn, (_dr, _da) in _DISPLAY_SIGS.items():
     _dfn = getattr(_L, _dn, None)
@@ -976,16 +1009,6 @@ def _check_limits(lo, hi):
 
 
 _ERR_INVALID = -4
-
-
-def _read_text(call):
-    """Text from a C call `call(buf, cap) -> full length` (no terminator)."""
-    n = call(None, 0)
-    if not n:
-        return ""
-    buf = ctypes.create_string_buffer(n)
-    n = min(n, call(buf, n))
-    return buf.raw[:n].decode("utf-8", "replace")
 
 
 def _choice(v, name, top):
@@ -1092,9 +1115,7 @@ class _WindowControls:
     def get_pressed_keys(self):
         """A frozenset of the codes of the keys held in this window (as of its last event)."""
         fn, h = self._c("pressed_keys"), self._need()
-        n = fn(h, None, 0)
-        buf = (c_int32 * max(n, 1))()
-        return frozenset(buf[:min(n, fn(h, buf, n))])
+        return frozenset(_list_out(lambda buf, cap, n: fn(h, buf, cap, n), c_int32))
 
     def get_mouse_pos(self):
         """The pointer's `(x, y)` in this window's surface (or canvas) coordinates, as of its last event."""
@@ -1218,7 +1239,11 @@ class _WindowControls:
             info = _CMonitorInfo()
             if self._c("monitor_info")(h, i, ctypes.byref(info)) != 0:
                 continue  # unplugged since counting
-            name = _read_text(lambda buf, cap, i=i: self._c("monitor_name")(h, i, buf, cap))
+            try:
+                name = _text_out(lambda buf, cap, n, i=i: self._c("monitor_name")(h, i, buf, cap, n)).decode(
+                    "utf-8", "replace")
+            except BrightkilnError:
+                continue  # unplugged since counting
             out.append(Monitor(name, (info.x, info.y), (info.width, info.height), info.refresh_millihertz,
                                info.scale))
         return out
@@ -1241,10 +1266,11 @@ class _WindowControls:
         if monitor is None:
             monitor = self.get_current_monitor() or 0
         i = _choice(monitor, "monitor", 2**31 - 1)
-        n = self._c("video_modes")(h, i, None, 0)
-        buf = (_CVideoMode * max(n, 1))()
-        n = min(n, self._c("video_modes")(h, i, buf, n))
-        return [VideoMode((m.width, m.height), m.bit_depth, m.refresh_millihertz) for m in buf[:n]]
+        fn, count = self._c("video_modes"), c_size_t()
+        if fn(h, i, None, 0, ctypes.byref(count)) == _ERR_INVALID:
+            return []  # no such monitor
+        modes = _list_out(lambda buf, cap, n: fn(h, i, buf, cap, n), _CVideoMode)
+        return [VideoMode((m.width, m.height), m.bit_depth, m.refresh_millihertz) for m in modes]
 
 
 _display_close = getattr(_L, "bk_display_close", None)
@@ -1272,11 +1298,13 @@ class Window(_WindowControls):
         if not hasattr(_L, "bk_display_open_ex"):
             raise RuntimeError("this build of libbrightkiln has no window support")
         title = str(caption).encode()
-        h = _L.bk_display_open_ex(ctypes.byref(opts), title, len(title))
-        if not h:
+        code, h = _made(_L.bk_display_open_ex, ctypes.byref(opts), title, len(title))
+        if code:
             raise _window_open_error()
         self._h, (self._min, self._max) = h, (lo, hi)
-        self.surface = Surface._borrow(_L.bk_display_surface(h))
+        code, s = _made(_L.bk_display_surface, h)
+        _check(code)
+        self.surface = Surface._borrow(s)
         _register_window("bk_display_", lambda ref=_weakref.ref(self): getattr(ref(), "_h", None), self)
         return self.surface
 
@@ -1436,10 +1464,7 @@ class key:
         """A frozenset of the codes of the keys now held."""
         prefix, handle = _input_target()
         fn = getattr(_L, prefix + "pressed_keys")
-        n = fn(handle, None, 0)
-        buf = (c_int32 * max(n, 1))()
-        got = min(n, fn(handle, buf, n))
-        return frozenset(buf[:got])
+        return frozenset(_list_out(lambda buf, cap, n: fn(handle, buf, cap, n), c_int32))
 
     @staticmethod
     def get_mods():
@@ -1537,8 +1562,9 @@ class mouse:
 
 # ------------------------------------------------------------ timers
 for _name, _res, _args in (
-    ("bk_timers_new", c_void_p, [c_int32]),
-    ("bk_timers_free", None, [c_void_p]),
+    ("bk_timers_new", c_int32, [c_int32, POINTER(c_void_p)]),
+    ("bk_timers_free", c_int32, [c_void_p]),
+    ("bk_timers_live_handles", ctypes.c_size_t, []),
     ("bk_timers_add", c_int32, [c_void_p, ctypes.c_uint64, ctypes.c_uint64, POINTER(c_uint32)]),
     ("bk_timers_cancel", c_int32, [c_void_p, c_uint32]),
     ("bk_timers_is_active", c_int32, [c_void_p, c_uint32]),
@@ -1602,8 +1628,8 @@ class Scheduler:
     for simulations that should run at any speed."""
 
     def __init__(self, manual=False):
-        self._h = _L.bk_timers_new(1 if manual else 0)
-        if not self._h:
+        code, self._h = _made(_L.bk_timers_new, 1 if manual else 0)
+        if code:
             raise MemoryError("could not create a timer scheduler")
         self._manual = bool(manual)
         self._timers = {}  # id -> Timer, for the timers that are active
@@ -1808,8 +1834,9 @@ class Animation:
             raise ValueError(f"mode must be one of {sorted(_PLAYBACK)}, got {mode!r}")
         n = len(frames)
         self.mode = mode
-        self._h = _L.bk_animation_new((c_uint32 * n)(*frames), (ctypes.c_double * n)(*times), n, _PLAYBACK[mode])
-        if not self._h:
+        code, self._h = _made(_L.bk_animation_new, (c_uint32 * n)(*frames), (ctypes.c_double * n)(*times), n,
+                              _PLAYBACK[mode])
+        if code:
             raise ValueError(f"bad animation: {_last_error()}")
 
     def __del__(self, _free=_L.bk_animation_free):
@@ -1831,17 +1858,23 @@ class Animation:
     @property
     def frame(self):
         """The frame number to show now."""
-        return _L.bk_animation_frame(self._h)
+        v = c_uint32()
+        _check(_L.bk_animation_frame(self._h, ctypes.byref(v)))
+        return v.value
 
     @property
     def step(self):
         """Which step of the sequence is showing (0 is the first)."""
-        return _L.bk_animation_step(self._h)
+        v = c_size_t()
+        _check(_L.bk_animation_step(self._h, ctypes.byref(v)))
+        return v.value
 
     @property
     def time(self):
         """Seconds since the start; set it to jump."""
-        return _L.bk_animation_time(self._h)
+        v = ctypes.c_double()
+        _check(_L.bk_animation_time(self._h, ctypes.byref(v)))
+        return v.value
 
     @time.setter
     def time(self, seconds):

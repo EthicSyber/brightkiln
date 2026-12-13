@@ -658,7 +658,7 @@ impl Soundboard {
             let sound = if spec.file.is_empty() {
                 None
             } else {
-                match resolve(base_dir, &spec.file, trusted).and_then(|p| decode_file(&p.to_string_lossy())) {
+                match resolve(base_dir, &spec.file, trusted).and_then(|p| decode_file(&p)) {
                     Ok(buf) => Some(buf),
                     Err(e) => {
                         problems.push(format!("pad \"{}\": {e}", spec.name));
@@ -1096,6 +1096,30 @@ mod tests {
         )
         .unwrap();
         assert_eq!(l.pads, vec![PadSpec::new("a")], "unknown fields are ignored and the usual values fill the gaps");
+    }
+
+    /// Fixed in 0.36 1c1: pads' files were read through a lossy text form of their path, so a layout in a folder
+    /// whose name is not UTF-8 loaded without its sounds.
+    #[cfg(unix)]
+    #[test]
+    fn a_layout_in_a_folder_whose_name_is_not_utf8_reads_its_sounds() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = temp_dir("raw");
+        let sub = dir.join(std::ffi::OsStr::from_bytes(b"caf\xe9"));
+        if std::fs::create_dir_all(&sub).is_err() {
+            return; // macOS takes UTF-8 names only
+        }
+        std::fs::write(sub.join("kick.wav"), encode_wav(&dc(300, 0.5), WavFormat::Float32).unwrap()).unwrap();
+        let mut l = Layout::new("raw");
+        let mut p = PadSpec::new("kick");
+        p.file = "kick.wav".to_string();
+        l.pads.push(p);
+        let path = sub.join("kit.json");
+        l.save(&path).unwrap();
+        let mut m = mixer();
+        let (board, problems) = Soundboard::load(&mut m, &path, false).unwrap();
+        assert!(board.has_sound(0) && problems.is_empty(), "{problems:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

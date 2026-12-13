@@ -107,9 +107,7 @@ pub unsafe extern "C" fn bk_img_script_to_text(script: *const BkImgScript, data:
         let od = out(data, "the data")?;
         let ol = out(len, "the length")?;
         let t = self::script(script)?.to_text().map_err(terr)?;
-        let b = t.into_bytes().into_boxed_slice();
-        *ol = b.len();
-        *od = Box::into_raw(b) as *mut u8;
+        crate::ffi_handle::give_bytes(t.into_bytes(), od, ol);
         Ok(BK_OK)
     })
 }

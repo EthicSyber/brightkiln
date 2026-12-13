@@ -13,6 +13,9 @@ use std::os::raw::c_char;
 use std::ptr::{null, null_mut};
 use std::sync::Mutex;
 
+/// A handle number no object has (far past any the tests make).
+const DEAD_HANDLE: usize = 1 << 40;
+
 static SERIAL: Mutex<()> = Mutex::new(());
 
 fn serial() -> std::sync::MutexGuard<'static, ()> {
@@ -374,7 +377,7 @@ fn histograms_match_rust() {
     assert_eq!(c_hist(cr, "{}", c), Err(BK_ERR_CANCELLED));
     ok(unsafe { bk_control_free(c) });
     let mut info = BkImgHistogramInfo::default();
-    assert_eq!(unsafe { bk_img_histogram_info(8 as *const BkImgHistogram, &mut info) }, BK_ERR_HANDLE);
+    assert_eq!(unsafe { bk_img_histogram_info(DEAD_HANDLE as *const BkImgHistogram, &mut info) }, BK_ERR_HANDLE);
     ok(unsafe { bk_img_histogram_free(null_mut()) });
     free_r(cr);
     assert_eq!(live(), l0);
@@ -460,7 +463,7 @@ fn edges_match_rust() {
         ] {
             let want = filter::detect_edges(&r, &o).unwrap();
             let (p, n) = s(text);
-            let (mut m, mut d) = (null_mut(), 8 as *mut BkImgRaster);
+            let (mut m, mut d) = (null_mut(), DEAD_HANDLE as *mut BkImgRaster);
             ok(unsafe { bk_img_edges(cr, p, n, null(), &mut m, &mut d) });
             assert_eq!(rust_raster(m), want.magnitude, "{text}");
             free_r(m);
@@ -536,7 +539,7 @@ fn palettes_match_rust() {
     let mut buf = [0u8; 1024];
     let mut count = 0;
     assert_eq!(unsafe { bk_img_quantize(null(), 2, null(), 0, null(), buf.as_mut_ptr(), &mut count) }, BK_ERR_NULL);
-    let dead = [8 as *const BkImgRaster];
+    let dead = [DEAD_HANDLE as *const BkImgRaster];
     assert_eq!(
         unsafe { bk_img_quantize(dead.as_ptr(), 1, null(), 0, null(), buf.as_mut_ptr(), &mut count) },
         BK_ERR_HANDLE

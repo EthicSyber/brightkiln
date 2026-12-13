@@ -33,6 +33,7 @@ from ctypes import POINTER, Structure, c_char_p, c_double, c_float, c_int32, c_s
 from ctypes import c_void_p
 
 from . import BrightkilnError, Event, Surface, _CEvent, _L, _last_error, _rgba
+from ._paths import fspath as _fspath
 from . import CURSOR_AUTO as _CURSOR_AUTO
 from . import _cursor_shape
 from . import Font as _Font
@@ -587,13 +588,8 @@ def _check_io(code):
 
 
 def _path_arg(path):
-    if hasattr(path, "__fspath__"):
-        path = path.__fspath__()
-    if isinstance(path, bytes):
-        return path
-    if not isinstance(path, str):
-        raise TypeError("path must be a str, bytes or path-like object")
-    return path.encode("utf-8")
+    """A path (str, bytes or path-like) as the system's bytes (see `brightkiln._paths`)."""
+    return _fspath(path)
 
 
 def live_handles():

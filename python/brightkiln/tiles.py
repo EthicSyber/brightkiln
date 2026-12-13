@@ -1,5 +1,5 @@
 """Tile maps: grids of tile ids drawn through a `camera.Camera`. A thin layer over the C tile API
-(``bk_tilelayer_*``).
+(``bk_tile_layer_*``).
 
     from brightkiln import camera, tiles
 
@@ -36,6 +36,7 @@ from ctypes import CFUNCTYPE as _CFUNCTYPE
 from ctypes import POINTER, Structure, c_char_p, c_float, c_int32, c_size_t, c_uint8, c_uint32, c_uint64, c_void_p
 
 from . import BrightkilnError, Surface, SpriteSheet, _CSpriteSheet, _L, _last_error
+from ._paths import fspath as _fspath
 from .camera import Camera, _aabb, _CAabb, _rect_out
 from .collide import ALL_LAYERS as _ALL, DEFAULT_LAYER as _DEFAULT, SpatialGrid, World, _V, _num, _vec
 
@@ -63,49 +64,49 @@ class _CBodyOptions(Structure):
 _sig = {
     "bk_tile_id": [c_uint32, c_int32, c_int32, c_int32, POINTER(c_uint32)],
     "bk_tile_frame": [c_uint32, POINTER(c_uint32)],
-    "bk_tilelayer_new": [c_uint32, c_uint32, c_float, c_float, POINTER(_P)],
-    "bk_tilelayer_free": [_P],
-    "bk_tilelayer_size": [_P, POINTER(c_uint32), POINTER(c_uint32)],
-    "bk_tilelayer_tile_size": [_P, POINTER(c_float), POINTER(c_float)],
-    "bk_tilelayer_set_tile_size": [_P, c_float, c_float],
-    "bk_tilelayer_offset": [_P, POINTER(_V)],
-    "bk_tilelayer_set_offset": [_P, _V],
-    "bk_tilelayer_opacity": [_P, POINTER(c_uint8)],
-    "bk_tilelayer_set_opacity": [_P, c_uint8],
-    "bk_tilelayer_visible": [_P],
-    "bk_tilelayer_set_visible": [_P, c_int32],
-    "bk_tilelayer_get": [_P, c_uint32, c_uint32, POINTER(c_uint32)],
-    "bk_tilelayer_set": [_P, c_uint32, c_uint32, c_uint32],
-    "bk_tilelayer_fill_rect": [_P, c_uint32, c_uint32, c_uint32, c_uint32, c_uint32],
-    "bk_tilelayer_clear": [_P],
-    "bk_tilelayer_tiles": [_P, POINTER(c_uint32)] + _LIST,
-    "bk_tilelayer_set_tiles": [_P, POINTER(c_uint32), c_size_t],
-    "bk_tilelayer_cell_rect": [_P, c_uint32, c_uint32, POINTER(_CAabb)],
-    "bk_tilelayer_world_bounds": [_P, POINTER(_CAabb)],
-    "bk_tilelayer_cell_at": [_P, _V, POINTER(c_uint32), POINTER(c_uint32)],
-    "bk_tilelayer_cells_in": [_P, _CAabb] + [POINTER(c_uint32)] * 4,
-    "bk_tilelayer_to_text": [_P, c_void_p, c_size_t, POINTER(c_size_t)],
-    "bk_tilelayer_from_text": [c_char_p, c_size_t, POINTER(c_uint32), POINTER(_P)],
-    "bk_tilelayer_load": [c_char_p, c_size_t, POINTER(c_uint32), POINTER(_P)],
-    "bk_tilelayer_save": [_P, c_char_p, c_size_t],
+    "bk_tile_layer_new": [c_uint32, c_uint32, c_float, c_float, POINTER(_P)],
+    "bk_tile_layer_free": [_P],
+    "bk_tile_layer_size": [_P, POINTER(c_uint32), POINTER(c_uint32)],
+    "bk_tile_layer_tile_size": [_P, POINTER(c_float), POINTER(c_float)],
+    "bk_tile_layer_set_tile_size": [_P, c_float, c_float],
+    "bk_tile_layer_offset": [_P, POINTER(_V)],
+    "bk_tile_layer_set_offset": [_P, _V],
+    "bk_tile_layer_opacity": [_P, POINTER(c_uint8)],
+    "bk_tile_layer_set_opacity": [_P, c_uint8],
+    "bk_tile_layer_visible": [_P],
+    "bk_tile_layer_set_visible": [_P, c_int32],
+    "bk_tile_layer_get": [_P, c_uint32, c_uint32, POINTER(c_uint32)],
+    "bk_tile_layer_set": [_P, c_uint32, c_uint32, c_uint32],
+    "bk_tile_layer_fill_rect": [_P, c_uint32, c_uint32, c_uint32, c_uint32, c_uint32],
+    "bk_tile_layer_clear": [_P],
+    "bk_tile_layer_tiles": [_P, POINTER(c_uint32)] + _LIST,
+    "bk_tile_layer_set_tiles": [_P, POINTER(c_uint32), c_size_t],
+    "bk_tile_layer_cell_rect": [_P, c_uint32, c_uint32, POINTER(_CAabb)],
+    "bk_tile_layer_world_bounds": [_P, POINTER(_CAabb)],
+    "bk_tile_layer_cell_at": [_P, _V, POINTER(c_uint32), POINTER(c_uint32)],
+    "bk_tile_layer_cells_in": [_P, _CAabb] + [POINTER(c_uint32)] * 4,
+    "bk_tile_layer_to_text": [_P, c_void_p, c_size_t, POINTER(c_size_t)],
+    "bk_tile_layer_from_text": [c_char_p, c_size_t, POINTER(c_uint32), POINTER(_P)],
+    "bk_tile_layer_load": [c_char_p, c_size_t, POINTER(c_uint32), POINTER(_P)],
+    "bk_tile_layer_save": [_P, c_char_p, c_size_t],
     "bk_surface_draw_tiles": [_P, _P, _P, POINTER(_CSpriteSheet), _P],
     "bk_gpu_canvas_draw_tiles": [_P, _P, _P, POINTER(_CSpriteSheet), _P],
-    "bk_tilecollider_new": [_P, c_uint32, POINTER(c_uint32), c_size_t, c_uint32, POINTER(_P)],
-    "bk_tilecollider_new_fn": [_P, _SolidFn, c_void_p, c_uint32, POINTER(_P)],
-    "bk_tilecollider_free": [_P],
-    "bk_tilecollider_chunk": [_P, POINTER(c_uint32)],
-    "bk_tilecollider_set_solid": [_P, c_uint32, POINTER(c_uint32), c_size_t],
-    "bk_tilecollider_set_solid_fn": [_P, _SolidFn, c_void_p],
-    "bk_tilecollider_invalidate": [_P, c_uint32, c_uint32, c_uint32, c_uint32],
-    "bk_tilecollider_invalidate_all": [_P],
-    "bk_tilecollider_rebuild": [_P, _P, POINTER(c_size_t)],
-    "bk_tilecollider_rects": [_P, POINTER(_CAabb)] + _LIST,
-    "bk_tilecollider_ids": [_P, POINTER(c_uint32)] + _LIST,
-    "bk_tilecollider_owns": [_P, c_uint32],
-    "bk_tilecollider_sync_grid": [_P, _P, _P, POINTER(_CBodyOptions)],
-    "bk_tilecollider_sync_world": [_P, _P, _P, POINTER(_CBodyOptions)],
-    "bk_tilecollider_detach_grid": [_P, _P],
-    "bk_tilecollider_detach_world": [_P, _P],
+    "bk_tile_collider_new": [_P, c_uint32, POINTER(c_uint32), c_size_t, c_uint32, POINTER(_P)],
+    "bk_tile_collider_new_fn": [_P, _SolidFn, c_void_p, c_uint32, POINTER(_P)],
+    "bk_tile_collider_free": [_P],
+    "bk_tile_collider_chunk": [_P, POINTER(c_uint32)],
+    "bk_tile_collider_set_solid": [_P, c_uint32, POINTER(c_uint32), c_size_t],
+    "bk_tile_collider_set_solid_fn": [_P, _SolidFn, c_void_p],
+    "bk_tile_collider_invalidate": [_P, c_uint32, c_uint32, c_uint32, c_uint32],
+    "bk_tile_collider_invalidate_all": [_P],
+    "bk_tile_collider_rebuild": [_P, _P, POINTER(c_size_t)],
+    "bk_tile_collider_rects": [_P, POINTER(_CAabb)] + _LIST,
+    "bk_tile_collider_ids": [_P, POINTER(c_uint32)] + _LIST,
+    "bk_tile_collider_owns": [_P, c_uint32],
+    "bk_tile_collider_sync_grid": [_P, _P, _P, POINTER(_CBodyOptions)],
+    "bk_tile_collider_sync_world": [_P, _P, _P, POINTER(_CBodyOptions)],
+    "bk_tile_collider_detach_grid": [_P, _P],
+    "bk_tile_collider_detach_world": [_P, _P],
 }
 for _n, _a in _sig.items():
     try:
@@ -113,9 +114,9 @@ for _n, _a in _sig.items():
     except AttributeError:  # bk_gpu_canvas_draw_tiles: this build has no GPU support
         continue
     _f.restype, _f.argtypes = c_int32, _a
-_L.bk_tilelayer_live_handles.restype, _L.bk_tilelayer_live_handles.argtypes = c_size_t, []
-_L.bk_tilecollider_live_handles.restype, _L.bk_tilecollider_live_handles.argtypes = c_size_t, []
-_layer_free = _L.bk_tilelayer_free
+_L.bk_tile_layer_live_handles.restype, _L.bk_tile_layer_live_handles.argtypes = c_size_t, []
+_L.bk_tile_collider_live_handles.restype, _L.bk_tile_collider_live_handles.argtypes = c_size_t, []
+_layer_free = _L.bk_tile_layer_free
 
 
 class TileParseError(ValueError):
@@ -161,11 +162,8 @@ def _text_arg(s, name):
 
 
 def _path_arg(path):
-    if hasattr(path, "__fspath__"):
-        path = path.__fspath__()
-    if isinstance(path, bytes):
-        return path
-    return _text_arg(path, "path")
+    """A path (str, bytes or path-like) as the system's bytes (see `brightkiln._paths`)."""
+    return _fspath(path)
 
 
 def tile_id(frame, flip_x=False, flip_y=False, diag=False):
@@ -268,7 +266,7 @@ class TileLayer:
         except (TypeError, ValueError):
             raise TypeError("tile_size must be a (width, height) pair") from None
         h = c_void_p()
-        _check(_L.bk_tilelayer_new(_u32(width, "width"), _u32(height, "height"), _num(tw, "tile_size"),
+        _check(_L.bk_tile_layer_new(_u32(width, "width"), _u32(height, "height"), _num(tw, "tile_size"),
                                    _num(th, "tile_size"), ctypes.byref(h)))
         self._h = h.value
 
@@ -276,14 +274,14 @@ class TileLayer:
     def from_text(cls, text):
         """A layer read from tile layer text (see the module notes). `TileParseError` if the text is wrong."""
         b = _text_arg(text, "text")
-        return _made(_L.bk_tilelayer_from_text, b, len(b))
+        return _made(_L.bk_tile_layer_from_text, b, len(b))
 
     @classmethod
     def load(cls, path):
         """A layer read from the tile layer text file at `path`. ``OSError`` if it cannot be read, `TileParseError`
         if the text is wrong."""
         b = _path_arg(path)
-        return _made(_L.bk_tilelayer_load, b, len(b))
+        return _made(_L.bk_tile_layer_load, b, len(b))
 
     @property
     def _handle(self):
@@ -311,7 +309,7 @@ class TileLayer:
 
     def _size(self):
         w, h = c_uint32(), c_uint32()
-        _check(_L.bk_tilelayer_size(self._handle, ctypes.byref(w), ctypes.byref(h)))
+        _check(_L.bk_tile_layer_size(self._handle, ctypes.byref(w), ctypes.byref(h)))
         return w.value, h.value
 
     @property
@@ -329,7 +327,7 @@ class TileLayer:
         """The (width, height) of one cell in world units (above 0; the layer must stay inside the coordinate
         range)."""
         w, h = c_float(), c_float()
-        _check(_L.bk_tilelayer_tile_size(self._handle, ctypes.byref(w), ctypes.byref(h)))
+        _check(_L.bk_tile_layer_tile_size(self._handle, ctypes.byref(w), ctypes.byref(h)))
         return (w.value, h.value)
 
     @tile_size.setter
@@ -338,42 +336,42 @@ class TileLayer:
             w, h = size
         except (TypeError, ValueError):
             raise TypeError("tile_size must be a (width, height) pair") from None
-        _check(_L.bk_tilelayer_set_tile_size(self._handle, _num(w, "tile_size"), _num(h, "tile_size")))
+        _check(_L.bk_tile_layer_set_tile_size(self._handle, _num(w, "tile_size"), _num(h, "tile_size")))
 
     @property
     def offset(self):
         """The world point of the layer's top-left corner."""
         out = _V()
-        _check(_L.bk_tilelayer_offset(self._handle, ctypes.byref(out)))
+        _check(_L.bk_tile_layer_offset(self._handle, ctypes.byref(out)))
         return (out.x, out.y)
 
     @offset.setter
     def offset(self, p):
-        _check(_L.bk_tilelayer_set_offset(self._handle, _vec(p, "offset")))
+        _check(_L.bk_tile_layer_set_offset(self._handle, _vec(p, "offset")))
 
     @property
     def opacity(self):
         """The opacity the layer is drawn with, 0 to 255 (default 255; 0 draws nothing)."""
         out = c_uint8()
-        _check(_L.bk_tilelayer_opacity(self._handle, ctypes.byref(out)))
+        _check(_L.bk_tile_layer_opacity(self._handle, ctypes.byref(out)))
         return out.value
 
     @opacity.setter
     def opacity(self, a):
         if isinstance(a, bool) or not isinstance(a, int) or not 0 <= a <= 255:
             raise ValueError(f"opacity must be an int 0 to 255, not {a!r}")
-        _check(_L.bk_tilelayer_set_opacity(self._handle, a))
+        _check(_L.bk_tile_layer_set_opacity(self._handle, a))
 
     @property
     def visible(self):
         """Whether the layer is drawn (default True)."""
-        return bool(_check(_L.bk_tilelayer_visible(self._handle)))
+        return bool(_check(_L.bk_tile_layer_visible(self._handle)))
 
     @visible.setter
     def visible(self, on):
         if not isinstance(on, bool):
             raise TypeError("visible must be a bool")
-        _check(_L.bk_tilelayer_set_visible(self._handle, int(on)))
+        _check(_L.bk_tile_layer_set_visible(self._handle, int(on)))
 
     def get(self, x, y):
         """The tile id at cell (`x`, `y`), or None outside the layer."""
@@ -381,14 +379,14 @@ class TileLayer:
         if not (0 <= x < _U32 and 0 <= y < _U32):
             return None
         out = c_uint32()
-        return out.value if _check(_L.bk_tilelayer_get(self._handle, x, y, ctypes.byref(out))) else None
+        return out.value if _check(_L.bk_tile_layer_get(self._handle, x, y, ctypes.byref(out))) else None
 
     def set(self, x, y, id):  # noqa: A002
         """Put tile id `id` at cell (`x`, `y`) (0 empties it). ``ValueError`` outside the layer."""
         x, y = _cell(x, y)
         if not (0 <= x < _U32 and 0 <= y < _U32):
             raise ValueError(f"cell ({x}, {y}) is outside the tile layer")
-        _check(_L.bk_tilelayer_set(self._handle, x, y, _u32(id, "id")))
+        _check(_L.bk_tile_layer_set(self._handle, x, y, _u32(id, "id")))
 
     def fill_rect(self, x, y, w, h, id):  # noqa: A002
         """Put tile id `id` in every cell of the `w` x `h` block at (`x`, `y`); the part outside the layer is
@@ -398,21 +396,21 @@ class TileLayer:
         x0, y0 = max(x, 0), max(y, 0)
         x1, y1 = min(x + max(w, 0), _U32 - 1), min(y + max(h, 0), _U32 - 1)
         if x1 > x0 and y1 > y0:
-            _check(_L.bk_tilelayer_fill_rect(self._handle, x0, y0, x1 - x0, y1 - y0, _u32(id, "id")))
+            _check(_L.bk_tile_layer_fill_rect(self._handle, x0, y0, x1 - x0, y1 - y0, _u32(id, "id")))
         else:
             _u32(id, "id")
 
     def clear(self):
         """Empty every cell."""
-        _check(_L.bk_tilelayer_clear(self._handle))
+        _check(_L.bk_tile_layer_clear(self._handle))
 
     def tiles(self):
         """Every cell's id as a list, row by row from the top (``width * height`` of them; cell (x, y) is at
         ``y * width + x``)."""
         n = c_size_t()
-        _check(_L.bk_tilelayer_tiles(self._handle, None, 0, ctypes.byref(n)))
+        _check(_L.bk_tile_layer_tiles(self._handle, None, 0, ctypes.byref(n)))
         arr = (c_uint32 * n.value)()
-        _check(_L.bk_tilelayer_tiles(self._handle, arr, n.value, ctypes.byref(n)))
+        _check(_L.bk_tile_layer_tiles(self._handle, arr, n.value, ctypes.byref(n)))
         return list(arr)
 
     def set_tiles(self, ids):
@@ -420,7 +418,7 @@ class TileLayer:
         otherwise, changing nothing)."""
         ids = [_u32(v, "id") for v in ids]
         arr = (c_uint32 * len(ids))(*ids)
-        _check(_L.bk_tilelayer_set_tiles(self._handle, arr, len(ids)))
+        _check(_L.bk_tile_layer_set_tiles(self._handle, arr, len(ids)))
 
     def cell_rect(self, x, y):
         """The world rectangle (a `collide.Rect`) of cell (`x`, `y`), or None outside the layer."""
@@ -428,20 +426,20 @@ class TileLayer:
         if not (0 <= x < _U32 and 0 <= y < _U32):
             return None
         out = _CAabb()
-        return _rect_out(out) if _check(_L.bk_tilelayer_cell_rect(self._handle, x, y, ctypes.byref(out))) else None
+        return _rect_out(out) if _check(_L.bk_tile_layer_cell_rect(self._handle, x, y, ctypes.byref(out))) else None
 
     @property
     def world_bounds(self):
         """The world rectangle (a `collide.Rect`) the whole layer covers: a good `Camera.bounds`."""
         out = _CAabb()
-        _check(_L.bk_tilelayer_world_bounds(self._handle, ctypes.byref(out)))
+        _check(_L.bk_tile_layer_world_bounds(self._handle, ctypes.byref(out)))
         return _rect_out(out)
 
     def cell_at(self, p):
         """The cell (x, y) world point `p` lies in, or None outside the layer. A point on an edge belongs to the
         cell right of or below it."""
         x, y = c_uint32(), c_uint32()
-        found = _check(_L.bk_tilelayer_cell_at(self._handle, _vec(p), ctypes.byref(x), ctypes.byref(y)))
+        found = _check(_L.bk_tile_layer_cell_at(self._handle, _vec(p), ctypes.byref(x), ctypes.byref(y)))
         return (x.value, y.value) if found else None
 
     def cells_in(self, rect):
@@ -449,21 +447,21 @@ class TileLayer:
         ``(x0, y0, x1, y1)``: columns ``range(x0, x1)`` and rows ``range(y0, y1)``, inside the layer (empty when
         `rect` misses it). It may hold one extra cell on each side."""
         out = [c_uint32() for _ in range(4)]
-        _check(_L.bk_tilelayer_cells_in(self._handle, _aabb(rect), *(ctypes.byref(v) for v in out)))
+        _check(_L.bk_tile_layer_cells_in(self._handle, _aabb(rect), *(ctypes.byref(v) for v in out)))
         return tuple(v.value for v in out)
 
     def to_text(self):
         """The layer as tile layer text (see the module notes)."""
         n = c_size_t()
-        _check(_L.bk_tilelayer_to_text(self._handle, None, 0, ctypes.byref(n)))
+        _check(_L.bk_tile_layer_to_text(self._handle, None, 0, ctypes.byref(n)))
         buf = ctypes.create_string_buffer(n.value)
-        _check(_L.bk_tilelayer_to_text(self._handle, buf, n.value, ctypes.byref(n)))
+        _check(_L.bk_tile_layer_to_text(self._handle, buf, n.value, ctypes.byref(n)))
         return buf.raw[: n.value].decode("utf-8")
 
     def save(self, path):
         """Write the layer as tile layer text to the file at `path`. ``OSError`` if it cannot be written."""
         b = _path_arg(path)
-        _check(_L.bk_tilelayer_save(self._handle, b, len(b)))
+        _check(_L.bk_tile_layer_save(self._handle, b, len(b)))
 
     def __repr__(self):
         if self._h is None:
@@ -473,10 +471,10 @@ class TileLayer:
 
 def live_handles():
     """How many native tile layers are alive (for finding leaks)."""
-    return _L.bk_tilelayer_live_handles()
+    return _L.bk_tile_layer_live_handles()
 
 
-_collider_free = _L.bk_tilecollider_free
+_collider_free = _L.bk_tile_collider_free
 
 
 def _layer_arg(layer):
@@ -526,10 +524,10 @@ class TileCollider:
         mode, arr, n, fn = _solid_args(solid, ids)
         h = c_void_p()
         if fn is None:
-            code = _L.bk_tilecollider_new(_layer_arg(layer), mode, arr, n, _u32(chunk, "chunk"), ctypes.byref(h))
+            code = _L.bk_tile_collider_new(_layer_arg(layer), mode, arr, n, _u32(chunk, "chunk"), ctypes.byref(h))
         else:
             cfn = self._wrap(fn)
-            code = _L.bk_tilecollider_new_fn(_layer_arg(layer), cfn, None, _u32(chunk, "chunk"), ctypes.byref(h))
+            code = _L.bk_tile_collider_new_fn(_layer_arg(layer), cfn, None, _u32(chunk, "chunk"), ctypes.byref(h))
             self._fn = cfn
         self._raise_err()
         _check(code)
@@ -581,7 +579,7 @@ class TileCollider:
     def chunk(self):
         """The chunk size in cells (0: the whole layer is one chunk)."""
         out = c_uint32()
-        _check(_L.bk_tilecollider_chunk(self._handle, ctypes.byref(out)))
+        _check(_L.bk_tile_collider_chunk(self._handle, ctypes.byref(out)))
         return out.value
 
     def set_solid(self, solid=None, *, ids=False):
@@ -589,11 +587,11 @@ class TileCollider:
         `rebuild`."""
         mode, arr, n, fn = _solid_args(solid, ids)
         if fn is None:
-            _check(_L.bk_tilecollider_set_solid(self._handle, mode, arr, n))
+            _check(_L.bk_tile_collider_set_solid(self._handle, mode, arr, n))
             self._fn = None
         else:
             cfn = self._wrap(fn)
-            _check(_L.bk_tilecollider_set_solid_fn(self._handle, cfn, None))
+            _check(_L.bk_tile_collider_set_solid_fn(self._handle, cfn, None))
             self._fn = cfn
 
     def invalidate(self, x, y, w=1, h=1):
@@ -607,17 +605,17 @@ class TileCollider:
             h, y = max(0, h + y), 0
         if x >= _U32 or y >= _U32:
             return
-        _check(_L.bk_tilecollider_invalidate(self._handle, x, y, w, h))
+        _check(_L.bk_tile_collider_invalidate(self._handle, x, y, w, h))
 
     def invalidate_all(self):
         """Mark every chunk to be rebuilt."""
-        _check(_L.bk_tilecollider_invalidate_all(self._handle))
+        _check(_L.bk_tile_collider_invalidate_all(self._handle))
 
     def rebuild(self, layer):
         """Re-merge the marked chunks of `layer` (all of them if its size, tile size or offset changed) without
         touching the grid or world, and return how many chunks' rectangles changed. `sync` does this itself."""
         n = c_size_t()
-        code = _L.bk_tilecollider_rebuild(self._handle, _layer_arg(layer), ctypes.byref(n))
+        code = _L.bk_tile_collider_rebuild(self._handle, _layer_arg(layer), ctypes.byref(n))
         self._raise_err()
         _check(code)
         return n.value
@@ -625,18 +623,18 @@ class TileCollider:
     def rects(self):
         """Every rectangle (a list of `collide.Rect`) as of the last `rebuild` or `sync`, chunk by chunk."""
         n = c_size_t()
-        _check(_L.bk_tilecollider_rects(self._handle, None, 0, ctypes.byref(n)))
+        _check(_L.bk_tile_collider_rects(self._handle, None, 0, ctypes.byref(n)))
         arr = (_CAabb * n.value)()
-        _check(_L.bk_tilecollider_rects(self._handle, arr, n.value, ctypes.byref(n)))
+        _check(_L.bk_tile_collider_rects(self._handle, arr, n.value, ctypes.byref(n)))
         return [_rect_out(a) for a in arr]
 
     def ids(self):
         """The ids of the collider's shapes (or bodies) in its grid or world, in the order of `rects` as of the last
         `sync`; empty before the first sync and after `detach`."""
         n = c_size_t()
-        _check(_L.bk_tilecollider_ids(self._handle, None, 0, ctypes.byref(n)))
+        _check(_L.bk_tile_collider_ids(self._handle, None, 0, ctypes.byref(n)))
         arr = (c_uint32 * n.value)()
-        _check(_L.bk_tilecollider_ids(self._handle, arr, n.value, ctypes.byref(n)))
+        _check(_L.bk_tile_collider_ids(self._handle, arr, n.value, ctypes.byref(n)))
         return list(arr)
 
     def owns(self, id):  # noqa: A002
@@ -645,7 +643,7 @@ class TileCollider:
             raise TypeError("id must be an int")
         if not 0 <= id < _U32:
             return False
-        return bool(_check(_L.bk_tilecollider_owns(self._handle, id)))
+        return bool(_check(_L.bk_tile_collider_owns(self._handle, id)))
 
     def sync(self, layer, target, *, layer_bits=_DEFAULT, mask=_ALL, friction=0.5, restitution=0.0,
              data=0):
@@ -661,9 +659,9 @@ class TileCollider:
         o = _CBodyOptions(_u32(layer_bits, "layer_bits"), _u32(mask, "mask"), _num(friction, "friction"),
                           _num(restitution, "restitution"), data)
         if isinstance(target, World):
-            fn = _L.bk_tilecollider_sync_world
+            fn = _L.bk_tile_collider_sync_world
         elif isinstance(target, SpatialGrid):
-            fn = _L.bk_tilecollider_sync_grid
+            fn = _L.bk_tile_collider_sync_grid
         else:
             raise TypeError("target must be a collide.SpatialGrid or a collide.World")
         code = fn(self._handle, _layer_arg(layer), target._handle, ctypes.byref(o))
@@ -674,9 +672,9 @@ class TileCollider:
     def detach(self, target):
         """Remove every shape the collider added to `target` (its grid or world), so it can sync with another."""
         if isinstance(target, World):
-            fn = _L.bk_tilecollider_detach_world
+            fn = _L.bk_tile_collider_detach_world
         elif isinstance(target, SpatialGrid):
-            fn = _L.bk_tilecollider_detach_grid
+            fn = _L.bk_tile_collider_detach_grid
         else:
             raise TypeError("target must be a collide.SpatialGrid or a collide.World")
         _check(fn(self._handle, target._handle))
@@ -690,4 +688,4 @@ class TileCollider:
 
 def live_colliders():
     """How many native tile colliders are alive (for finding leaks)."""
-    return _L.bk_tilecollider_live_handles()
+    return _L.bk_tile_collider_live_handles()

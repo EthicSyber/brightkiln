@@ -11,6 +11,10 @@ use brightkiln::*;
 use proptest::prelude::*;
 use std::os::raw::c_char;
 use std::ptr::{null, null_mut};
+#[path = "support/old_api.rs"]
+mod old_api;
+#[allow(unused_imports)]
+use old_api::{via_handle, via_handle_ref};
 
 /// The tests of this file run one at a time, so live handle counts mean something.
 static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -57,10 +61,10 @@ unsafe fn c_scene(w: u32, h: u32, scale: f32) -> *mut BkUi {
     assert_eq!(bk_ui_set_size(ui, bar, fill, fit), BK_OK);
     let mut icon = Surface::new(8, 8);
     icon.fill(Color::new(250, 200, 60, 255));
-    let icon = id(|o| bk_ui_register_image(ui, &icon, o));
+    let icon = id(|o| via_handle_ref(&icon, |h__| bk_ui_register_image(ui, h__, o)));
     let mut cs = Surface::new(16, 16);
     cs.fill(Color::new(60, 90, 80, 255));
-    let canvas_img = id(|o| bk_ui_register_image(ui, &cs, o));
+    let canvas_img = id(|o| via_handle_ref(&cs, |h__| bk_ui_register_image(ui, h__, o)));
     let canvas = id(|o| bk_ui_add_viewport(ui, col, canvas_img, o));
     assert_eq!(bk_ui_set_size(ui, canvas, fill, fill), BK_OK);
     let cmd = |name: &str| {
@@ -241,7 +245,7 @@ proptest! {
         let a = scene::shot(&mut m.ui);
         let mut b = Surface::new(420, 260);
         b.fill(Color::new(16, 18, 26, 255));
-        prop_assert_eq!(unsafe { bk_ui_draw(c, &mut b) }, BK_OK);
+        prop_assert_eq!(unsafe { via_handle(&mut b, |h__| bk_ui_draw(c, h__)) }, BK_OK);
         prop_assert!(a.as_bytes() == b.as_bytes(), "pixels differ");
         prop_assert_eq!(unsafe { bk_ui_free(c) }, BK_OK);
     }

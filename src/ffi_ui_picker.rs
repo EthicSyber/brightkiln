@@ -301,11 +301,9 @@ pub unsafe extern "C" fn bk_ui_image_size(ui: *const BkUi, image: u32, width: *m
 #[no_mangle]
 pub unsafe extern "C" fn bk_ui_image_read(ui: *const BkUi, image: u32, dst: *mut Surface) -> i32 {
     with(ui, |u| {
-        read(dst as *const Surface, "surface")?;
+        crate::SURFACES.entry(dst as usize)?;
         let s = u.image_pixels(ImageId(image)).ok_or_else(|| err(crate::ui::UiError::NoSuchImage))?;
-        // SAFETY: `read` checked it is not null; the caller promises a writable surface.
-        let d = unsafe { &mut *dst };
-        *d = s.clone();
+        crate::with_surface(dst, |d| *d = s.clone())?;
         Ok(BK_OK)
     })
 }

@@ -5,7 +5,7 @@
 //! freeing twice is an error. A null handle is `BK_ERR_NULL` (freeing null does nothing). Any handle can be used from
 //! any thread; each call locks it.
 //!
-//! **Emitters in a set**: `bk_particleset_emitter` gives a `BkEmitter` handle that refers to an emitter inside a set,
+//! **Emitters in a set**: `bk_particle_set_emitter` gives a `BkEmitter` handle that refers to an emitter inside a set,
 //! so every `bk_emitter_*` call works on it (move it, stop it, read its particles). Freeing that handle frees only
 //! the handle. Once the emitter leaves the set (removed, or a one-shot that finished) or the set is freed, calls on it
 //! are `BK_ERR_INVALID`.
@@ -589,8 +589,8 @@ pub unsafe extern "C" fn bk_emitter_config_load(
 ) -> i32 {
     run(|| {
         let o = out(config, "the config")?;
-        let p = text(path, len, "path")?;
-        *o = c_config(&EmitterConfig::load(p).map_err(|e| preset_error(e, line))?);
+        let p = crate::ffi_imaging::named_path(path, len, "path")?;
+        *o = c_config(&EmitterConfig::load(&p).map_err(|e| preset_error(e, line))?);
         Ok(BK_OK)
     })
 }
@@ -605,8 +605,8 @@ pub unsafe extern "C" fn bk_emitter_config_save(
 ) -> i32 {
     run(|| {
         let cfg = config_arg(config)?;
-        let p = text(path, len, "path")?;
-        cfg.save(p).map_err(|e| preset_error(e, std::ptr::null_mut()))?;
+        let p = crate::ffi_imaging::named_path(path, len, "path")?;
+        cfg.save(&p).map_err(|e| preset_error(e, std::ptr::null_mut()))?;
         Ok(BK_OK)
     })
 }
@@ -800,7 +800,7 @@ pub unsafe extern "C" fn bk_emitter_update(emitter: *mut BkEmitter, dt: f32) -> 
 /// As `bk_emitter_update`, with particles colliding with the shapes in `grid` as the config's `collision` says:
 /// each particle's move is cast as a segment through the grid (with `collision_mask`), so fast particles never pass
 /// through thin walls; it dies or bounces at the first shape it meets. Feed tiles in with
-/// `bk_tilecollider_sync_grid`.
+/// `bk_tile_collider_sync_grid`.
 #[no_mangle]
 pub unsafe extern "C" fn bk_emitter_update_grid(emitter: *mut BkEmitter, dt: f32, grid: *const BkCollideGrid) -> i32 {
     with(emitter, |e| {
@@ -884,10 +884,10 @@ pub extern "C" fn bk_emitter_live_handles() -> usize {
 
 // ------------------------------------------------------------------ particle sets
 
-/// Makes an empty particle set; the emitters it makes with `bk_particleset_spawn` take seeds drawn from `seed`.
-/// Free it with `bk_particleset_free`.
+/// Makes an empty particle set; the emitters it makes with `bk_particle_set_spawn` take seeds drawn from `seed`.
+/// Free it with `bk_particle_set_free`.
 #[no_mangle]
-pub unsafe extern "C" fn bk_particleset_new(seed: u32, out_set: *mut *mut BkParticleSet) -> i32 {
+pub unsafe extern "C" fn bk_particle_set_new(seed: u32, out_set: *mut *mut BkParticleSet) -> i32 {
     run(|| {
         let o = out(out_set, "the new particle set")?;
         let h = next_handle();
@@ -897,10 +897,10 @@ pub unsafe extern "C" fn bk_particleset_new(seed: u32, out_set: *mut *mut BkPart
     })
 }
 
-/// Frees the handle and every emitter in the set. Emitter handles from `bk_particleset_emitter` stay live (free
+/// Frees the handle and every emitter in the set. Emitter handles from `bk_particle_set_emitter` stay live (free
 /// them too) but their calls are `BK_ERR_INVALID` from now on.
 #[no_mangle]
-pub unsafe extern "C" fn bk_particleset_free(set: *mut BkParticleSet) -> i32 {
+pub unsafe extern "C" fn bk_particle_set_free(set: *mut BkParticleSet) -> i32 {
     if set.is_null() {
         return BK_OK;
     }
@@ -911,9 +911,9 @@ pub unsafe extern "C" fn bk_particleset_free(set: *mut BkParticleSet) -> i32 {
 }
 
 /// Adds a copy of `emitter` (particles, state and randomness included; your handle stays yours and unchanged). It
-/// stays until `bk_particleset_remove`. Writes its id (from 1) to `*id`.
+/// stays until `bk_particle_set_remove`. Writes its id (from 1) to `*id`.
 #[no_mangle]
-pub unsafe extern "C" fn bk_particleset_add(set: *mut BkParticleSet, emitter: *const BkEmitter, id: *mut u32) -> i32 {
+pub unsafe extern "C" fn bk_particle_set_add(set: *mut BkParticleSet, emitter: *const BkEmitter, id: *mut u32) -> i32 {
     run(|| {
         let o = out(id, "the id")?;
         let s = find_set(set)?;
@@ -927,7 +927,7 @@ pub unsafe extern "C" fn bk_particleset_add(set: *mut BkParticleSet, emitter: *c
 /// Makes an emitter from `*config` at `position` (seeded from the set), starts it, and removes it by itself once it
 /// is done. Give it a `duration` (or stop it) or it never finishes. Writes its id to `*id`.
 #[no_mangle]
-pub unsafe extern "C" fn bk_particleset_spawn(
+pub unsafe extern "C" fn bk_particle_set_spawn(
     set: *mut BkParticleSet,
     config: *const BkEmitterConfig,
     position: BkVec2,
@@ -945,7 +945,7 @@ pub unsafe extern "C" fn bk_particleset_spawn(
 /// 1 and a new handle for the emitter with this id in `*out_emitter` (use it with every `bk_emitter_*` call; free it
 /// with `bk_emitter_free`), or 0 and null if there is no such emitter.
 #[no_mangle]
-pub unsafe extern "C" fn bk_particleset_emitter(
+pub unsafe extern "C" fn bk_particle_set_emitter(
     set: *const BkParticleSet,
     id: u32,
     out_emitter: *mut *mut BkEmitter,
@@ -966,20 +966,20 @@ pub unsafe extern "C" fn bk_particleset_emitter(
 
 /// 1 if the set has an emitter with this id, else 0.
 #[no_mangle]
-pub unsafe extern "C" fn bk_particleset_contains(set: *const BkParticleSet, id: u32) -> i32 {
+pub unsafe extern "C" fn bk_particle_set_contains(set: *const BkParticleSet, id: u32) -> i32 {
     with_set(set, |s| Ok(yes(s.get(id).is_some())))
 }
 
-/// 1 if the emitter was made by `bk_particleset_spawn` and so removes itself when done, else 0 (also for no such id).
+/// 1 if the emitter was made by `bk_particle_set_spawn` and so removes itself when done, else 0 (also for no such id).
 #[no_mangle]
-pub unsafe extern "C" fn bk_particleset_is_one_shot(set: *const BkParticleSet, id: u32) -> i32 {
+pub unsafe extern "C" fn bk_particle_set_is_one_shot(set: *const BkParticleSet, id: u32) -> i32 {
     with_set(set, |s| Ok(yes(s.is_one_shot(id))))
 }
 
 /// Takes the emitter with this id out, particles and all: 1, with a new handle owning it in `*out_emitter` (which
 /// may be null if you do not want it), or 0 if there is no such id.
 #[no_mangle]
-pub unsafe extern "C" fn bk_particleset_remove(
+pub unsafe extern "C" fn bk_particle_set_remove(
     set: *mut BkParticleSet,
     id: u32,
     out_emitter: *mut *mut BkEmitter,
@@ -999,7 +999,7 @@ pub unsafe extern "C" fn bk_particleset_remove(
 
 /// Writes how many emitters are in the set to `*len`.
 #[no_mangle]
-pub unsafe extern "C" fn bk_particleset_len(set: *const BkParticleSet, len: *mut usize) -> i32 {
+pub unsafe extern "C" fn bk_particle_set_len(set: *const BkParticleSet, len: *mut usize) -> i32 {
     with_set(set, |s| {
         *out(len, "the length")? = s.len();
         Ok(BK_OK)
@@ -1008,7 +1008,7 @@ pub unsafe extern "C" fn bk_particleset_len(set: *const BkParticleSet, len: *mut
 
 /// Writes the emitters' ids, lowest first, to `(ids, cap, *count)`.
 #[no_mangle]
-pub unsafe extern "C" fn bk_particleset_ids(
+pub unsafe extern "C" fn bk_particle_set_ids(
     set: *const BkParticleSet,
     ids: *mut u32,
     cap: usize,
@@ -1020,7 +1020,7 @@ pub unsafe extern "C" fn bk_particleset_ids(
 /// Writes every live particle (emitters lowest id first, each emitter's oldest first: the order to draw them in) to
 /// `(particles, cap, *count)`.
 #[no_mangle]
-pub unsafe extern "C" fn bk_particleset_particles(
+pub unsafe extern "C" fn bk_particle_set_particles(
     set: *const BkParticleSet,
     particles: *mut BkParticle,
     cap: usize,
@@ -1036,7 +1036,7 @@ pub unsafe extern "C" fn bk_particleset_particles(
 
 /// Writes how many particles are live over all emitters to `*count`.
 #[no_mangle]
-pub unsafe extern "C" fn bk_particleset_particle_count(set: *const BkParticleSet, count: *mut usize) -> i32 {
+pub unsafe extern "C" fn bk_particle_set_particle_count(set: *const BkParticleSet, count: *mut usize) -> i32 {
     with_set(set, |s| {
         *out(count, "the count")? = s.particle_count();
         Ok(BK_OK)
@@ -1045,7 +1045,7 @@ pub unsafe extern "C" fn bk_particleset_particle_count(set: *const BkParticleSet
 
 /// Removes every emitter. Ids are still never reused.
 #[no_mangle]
-pub unsafe extern "C" fn bk_particleset_clear(set: *mut BkParticleSet) -> i32 {
+pub unsafe extern "C" fn bk_particle_set_clear(set: *mut BkParticleSet) -> i32 {
     with_set(set, |s| {
         s.clear();
         Ok(BK_OK)
@@ -1055,16 +1055,16 @@ pub unsafe extern "C" fn bk_particleset_clear(set: *mut BkParticleSet) -> i32 {
 /// Updates every emitter (lowest id first), then removes one-shot emitters that are done. Negative, zero and
 /// non-finite times are ignored.
 #[no_mangle]
-pub unsafe extern "C" fn bk_particleset_update(set: *mut BkParticleSet, dt: f32) -> i32 {
+pub unsafe extern "C" fn bk_particle_set_update(set: *mut BkParticleSet, dt: f32) -> i32 {
     with_set(set, |s| {
         s.update(dt);
         Ok(BK_OK)
     })
 }
 
-/// As `bk_particleset_update`, with every emitter's particles colliding with `grid` (see `bk_emitter_update_grid`).
+/// As `bk_particle_set_update`, with every emitter's particles colliding with `grid` (see `bk_emitter_update_grid`).
 #[no_mangle]
-pub unsafe extern "C" fn bk_particleset_update_grid(
+pub unsafe extern "C" fn bk_particle_set_update_grid(
     set: *mut BkParticleSet,
     dt: f32,
     grid: *const BkCollideGrid,
@@ -1076,9 +1076,9 @@ pub unsafe extern "C" fn bk_particleset_update_grid(
     })
 }
 
-/// As `bk_particleset_update_grid`, colliding with the bodies of a physics world.
+/// As `bk_particle_set_update_grid`, colliding with the bodies of a physics world.
 #[no_mangle]
-pub unsafe extern "C" fn bk_particleset_update_world(
+pub unsafe extern "C" fn bk_particle_set_update_world(
     set: *mut BkParticleSet,
     dt: f32,
     world: *const BkPhysicsWorld,
@@ -1092,7 +1092,7 @@ pub unsafe extern "C" fn bk_particleset_update_world(
 
 /// How many particle set handles are live (for finding leaks).
 #[no_mangle]
-pub extern "C" fn bk_particleset_live_handles() -> usize {
+pub extern "C" fn bk_particle_set_live_handles() -> usize {
     sets(|t| t.len())
 }
 
@@ -1200,17 +1200,16 @@ fn draw_on_surface(
     camera: *const BkCamera,
 ) -> i32 {
     run(|| {
-        if dst.is_null() {
-            return Err(fail(BK_ERR_NULL, "the surface is null"));
-        }
-        if std::ptr::eq(dst as *const Surface, image) {
-            return Err(invalid("a surface cannot be drawn onto itself"));
-        }
         let st = style_arg(style)?;
-        // SAFETY: checked non-null and distinct; the caller promises valid surfaces.
-        let (dst, image) = unsafe { (&mut *dst, image.as_ref()) };
-        let rs = st.rust(image);
-        draw_source(source, camera, &mut |ps, cam| dst.draw_particles(ps, &rs, cam))
+        if image.is_null() {
+            let rs = st.rust(None);
+            crate::with_surface(dst, |d| draw_source(source, camera, &mut |ps, cam| d.draw_particles(ps, &rs, cam)))?
+        } else {
+            crate::SURFACES.with2(dst as usize, image as usize, "a surface cannot be drawn onto itself", |d, img| {
+                let rs = st.rust(Some(&*img));
+                draw_source(source, camera, &mut |ps, cam| d.draw_particles(ps, &rs, cam))
+            })?
+        }
     })
 }
 
@@ -1244,7 +1243,7 @@ pub unsafe extern "C" fn bk_surface_draw_emitter(
 
 /// Draws every particle of the set in draw order, as `bk_surface_draw_particles` does.
 #[no_mangle]
-pub unsafe extern "C" fn bk_surface_draw_particleset(
+pub unsafe extern "C" fn bk_surface_draw_particle_set(
     dst: *mut Surface,
     set: *const BkParticleSet,
     style: *const BkParticleStyle,
@@ -1263,17 +1262,23 @@ fn draw_on_canvas(
     camera: *const BkCamera,
 ) -> i32 {
     run(|| {
-        // SAFETY: the caller promises null or valid pointers.
-        let (canvas, image) = unsafe { (canvas.as_mut(), image.as_ref()) };
-        let canvas = canvas.ok_or_else(|| fail(BK_ERR_NULL, "the canvas is null"))?;
-        if let Some(img) = image {
-            if !Arc::ptr_eq(img.context(), canvas.context()) {
-                return Err(invalid("the image and the canvas belong to different GPU contexts"));
-            }
-        }
         let st = style_arg(style)?;
-        let rs = st.rust(image);
-        draw_source(source, camera, &mut |ps, cam| canvas.draw_particles(ps, &rs, cam))
+        crate::ffi_gpu::with_canvas(canvas, |canvas| {
+            let go = |image: Option<&crate::gpu::GpuImage>| {
+                if let Some(img) = image {
+                    if !Arc::ptr_eq(img.context(), canvas.context()) {
+                        return Err(invalid("the image and the canvas belong to different GPU contexts"));
+                    }
+                }
+                let rs = st.rust(image);
+                draw_source(source, camera, &mut |ps, cam| canvas.draw_particles(ps, &rs, cam))
+            };
+            if image.is_null() {
+                go(None)
+            } else {
+                crate::ffi_gpu::GPU_IMAGES.with(image as usize, |img| go(Some(img)))?
+            }
+        })?
     })
 }
 
@@ -1308,7 +1313,7 @@ pub unsafe extern "C" fn bk_gpu_canvas_draw_emitter(
 /// Draws every particle of the set onto the canvas, as `bk_gpu_canvas_draw_particles` does.
 #[cfg(feature = "gpu")]
 #[no_mangle]
-pub unsafe extern "C" fn bk_gpu_canvas_draw_particleset(
+pub unsafe extern "C" fn bk_gpu_canvas_draw_particle_set(
     canvas: *mut crate::gpu::Canvas,
     set: *const BkParticleSet,
     style: *const BkParticleStyle,

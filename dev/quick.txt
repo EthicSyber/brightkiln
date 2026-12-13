@@ -1,30 +1,26 @@
-# piece 0.36 1b2: one control for long calls (BkControl, _ctl forms, Runner's _on forms, Python's Control)
-test control
-test compress
-test compress_zip
-test ffi_compress
-test data_json
-test data_stream
-test ffi_data
-test ecs_prefab
-test ffi_ecs
+# piece 0.36 1c1: checked handles, out_* results, split names, paths as bytes for the game layer
+test ffi_handles
+test ffi_paths
+test ffi
+test ffi_ui
+test ffi_text
+test ffi_particles
+test ffi_ecs_sync
+test ffi_imaging_doc_view
 test ffi_imaging
-test ffi_imaging_batch
-lib ecs::
-lib imaging::runner
-doc inflate_on
-doc deflate_on
-doc read_on
-doc load_on
-doc DataError
-c compress_smoke.c
-c imaging_batch_smoke.c
-c data_smoke.c
-c ecs_smoke.c
-pytest test_control.py
-pytest test_compress.py
-pytest test_data.py
-pytest test_ecs.py
-pytest test_imaging.py
-pytest test_imaging_batch.py
+lib display::
+lib audio::soundboard
+c abi_smoke.c
+c display_smoke.c -DBK_WINDOW
+c text_smoke.c
+c tiles_smoke.c
+c particles_smoke.c
+c ecs_sync_smoke.c
+c audio_smoke.c -DBK_AUDIO
+c ui_smoke.c -DBK_WINDOW
+pytest test_handles.py
+pytest test_paths.py
+pytest test_gpu.py
+pytest test_window.py
+pytest test_audio.py
 pytest test_docs.py

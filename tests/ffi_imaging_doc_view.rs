@@ -19,6 +19,12 @@ use std::os::raw::c_char;
 use std::ptr::{null, null_mut};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+#[path = "support/old_api.rs"]
+mod old_api;
+#[allow(unused_imports)]
+use old_api::{bk_surface_new, surface_copy};
+#[cfg(feature = "gpu")]
+use old_api::{canvas_copy, canvas_handle, context_handle};
 
 static SERIAL: Mutex<()> = Mutex::new(());
 
@@ -613,7 +619,7 @@ fn surfaces_and_ui_images_show_the_same_pixels() {
         assert!(c_render(cv, cd) == want);
         let s = bk_surface_new(1, 1);
         ok(bk_img_view_draw(cv, s));
-        assert_eq!((*s).as_bytes(), &want[..]);
+        assert_eq!(surface_copy(s).as_bytes(), &want[..]);
         let mut ui = null_mut();
         ok(bk_ui_new(200, 200, &mut ui));
         let mut img = 0;
@@ -709,9 +715,8 @@ fn hostile_values_fail_cleanly() {
 #[cfg(feature = "gpu")]
 #[test]
 fn the_gpu_shows_the_same_pixels_from_c() {
-    use brightkiln::gpu::{Canvas, GpuContext};
     let _g = serial();
-    let Ok(ctx) = GpuContext::new_headless() else {
+    let Some(ctx) = (unsafe { context_handle() }) else {
         assert!(std::env::var("BRIGHTKILN_REQUIRE_GPU").is_err(), "GPU required but unavailable");
         eprintln!("SKIP: no GPU adapter");
         return;
@@ -724,9 +729,9 @@ fn the_gpu_shows_the_same_pixels_from_c() {
         let cv = c_new(300, 200, 2.0);
         ok(bk_img_view_set_zoom(cv, 0.6, null()));
         let want = c_render(cv, cd);
-        let mut canvas = Canvas::new(&ctx, 320, 230).unwrap();
-        ok(bk_img_view_draw_gpu(cv, &mut canvas, 10, 20));
-        let got = canvas.read_pixels().unwrap();
+        let canvas = canvas_handle(ctx, 320, 230);
+        ok(bk_img_view_draw_gpu(cv, canvas, 10, 20));
+        let got = canvas_copy(canvas);
         for y in 0..200usize {
             for x in 0..300usize {
                 let c = got.get(x as i32 + 10, y as i32 + 20).unwrap();
@@ -737,5 +742,7 @@ fn the_gpu_shows_the_same_pixels_from_c() {
         assert_eq!(bk_img_view_draw_gpu(cv, null_mut(), 0, 0), BK_ERR_NULL);
         ok(bk_img_view_free(cv));
         ok(bk_img_doc_free(cd));
+        ok(bk_gpu_canvas_free(canvas));
+        ok(bk_gpu_context_free(ctx));
     }
 }

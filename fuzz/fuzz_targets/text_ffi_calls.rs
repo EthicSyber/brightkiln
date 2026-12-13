@@ -117,7 +117,7 @@ fuzz_target!(|data: &[u8]| {
                             assert_eq!(r, BK_OK);
                             rich.push((h, RichText::new(t, s)));
                         }
-                        Some((_, Ok(_))) => bk_rich_text_free(h),
+                        Some((_, Ok(_))) => assert_eq!(bk_rich_text_free(h), BK_OK),
                         _ => assert_eq!(r, BK_ERR_INVALID),
                     }
                 }
@@ -223,8 +223,10 @@ fuzz_target!(|data: &[u8]| {
                     let mut info = BkTextGlyphBitmap::default();
                     let mut buf = [0u8; 64];
                     let _ = bk_layout_glyph_bitmap(l, &x, buf.as_mut_ptr(), buf.len(), &mut info);
-                    let mut s = Surface::new(48, 32);
-                    assert_eq!(bk_layout_draw(l, &mut s, i32::from(b.get()) - 64, i32::from(b.get()) - 64), BK_OK);
+                    let mut s = null_mut();
+                    assert_eq!(bk_surface_new(48, 32, &mut s), BK_OK);
+                    assert_eq!(bk_layout_draw(l, s, i32::from(b.get()) - 64, i32::from(b.get()) - 64), BK_OK);
+                    assert_eq!(bk_surface_free(s), BK_OK);
                 }
                 7 => {
                     let css = bytes_or(&mut b, CSS);

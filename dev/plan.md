@@ -13,7 +13,7 @@ pieces:
 
 1. **Audit and conventions**: 1a the inventory below (agreed before any API changes), with `scripts/audit_api.py`
    to run it again; 1b and 1c the changes, area by area (1b imaging, documents, data, compress and zip; 1c the
-   game layer, windows, GPU, audio, UI, ECS, text engine handles, possibly as 1c1 and 1c2), each in Rust, C and
+   game layer, windows, GPU, audio, UI, ECS, text engine handles, as 1c1, 1c2 and 1c3 below), each in Rust, C and
    Python with tests.
 2. **One text unit and rich text areas**: 2a the UI's text API in byte offsets (Rust and C; Python `str` indices)
    and an inactive-selection theme colour; 2b span tags on `RichText` (`Layout::span_at`), UI links in labels and
@@ -187,6 +187,54 @@ plain path is unchanged. The `_ctl` calls run on one thread (`ffi_imaging::contr
 on a one-thread runner, null for none). Left for 1c: `bk_audio_decode_file` and the stream calls, and
 `bk_ecs_world_load`'s path as bytes. Not given a control (fast or already stepwise): `bk_zip_reader_from_bytes`,
 `bk_zip_writer_finish`, the data streaming readers, `bk_ecs_world_load_text`.
+
+## 1c1: done
+
+C results, handles, names and paths for the game layer. Every C object is a checked handle (`src/ffi_handle.rs`):
+surfaces, fonts, animations, timers, GPU contexts, canvases and images in a `Table` (an `Arc<Mutex<_>>` per handle,
+locked for each call, any thread), windows in a `RawTable` (looked up and checked, not locked: run loops call back
+into C with the same window, used on the main thread); a window's surface or canvas is a raw entry of the surface or
+canvas table, refused by `_free` and removed when the window closes. Byte buffers handed out are recorded (address
+and length) so `bk_buffer_free` checks them. The text engine's frees give a status, and every kind has
+`*_live_handles`. Constructors and the window getters give a status with `out_*` results (text and lists with
+`out_len` / `out_count`); the 84 joined names are split (`#define` aliases in the cbindgen trailer until 0.37);
+paths are the system's bytes for themes, dock layouts, tile layers, emitter configs, world files, audio files,
+soundboards and dropped files (Rust's `drop_path` gives a `PathBuf`; `audio::decode_file`, `FileSource::open`,
+`StreamDecoder::open` take `impl AsRef<Path>`). The GPU, window and timer C calls are re-exported from the crate
+root like the other areas' (the Rust tests reach them).
+
+Choices made in the piece: drawing a surface onto itself stays refused (`BK_ERR_INVALID`), now by comparing handles
+before locking; two-handle calls lock in handle order, list calls (`bk_ecs_draw_sprites`) lock every surface in
+order through `Table::lock_many` (a handle given twice once); the `BK_SOUNDBOARD_*` constants keep their names (they
+come from Rust's `audio::soundboard`, where "soundboard" is one word); Python's classes keep their names
+(`audio.Soundboard`). Old-shape test shims in `tests/support/old_api.rs` keep the older Rust ABI tests checking
+behaviour; `tests/ffi_handles.rs` tests the new shapes. Left for 1c2 and 1c3 as agreed below.
+
+The fast path (bench `tests/ffi_handles_bench.rs`, ns a call, sandbox, release; before and after): `bk_blit` 16 x 16
+896 and 856, `bk_surface_blit_ex` 1843 and 1870, `bk_font_draw` 11 characters 4288 and 4294, `bk_draw_rect` 4 x 4
+17.5 and 27.9, `bk_surface_set_pixel` 3.4 and 15.2, `bk_surface_width` 1.0 and 14.6. Each table keeps the last two
+handles a thread found (so a blit's pair both hit), checked against a generation that every removal bumps, and runs
+a hit under a shared borrow (no reference counts change). The drawing calls are within noise; the tiniest calls
+pay about 12 ns for the lookup and lock, which no checked handle avoids: per-pixel work goes through
+`bk_surface_pixels` (said in `docs/c-api.md`).
+
+## 1c2 and 1c3: next (agreed)
+
+- 1c2: typed Rust errors for the `Result<_, String>` calls (audio, windows, actions, gamepad, timers, cursor,
+  shortcuts, text editing), C statuses from their kind, Python classes under `BrightkilnError`; audio's control
+  (`AudioError` with a `Cancelled` kind, `bk_audio_decode_file_ctl` and the stream calls' `_ctl` forms, Rust `_on`
+  forms, Python `control=`); `WindowMode` / `SurfaceMode` enums in Rust; `_from_text` for the blit, tile-body and
+  window option structs (Python `.from_text`, window defaults taken from C); Python's typed ECS component
+  properties; Rust's `Ui::last_draw_list`, `layout_font`, `inspector_count`, `GeneralCategory::abbr` public;
+  `BkEditorOptions` with `files_root`, `thumbnail_cache`, `utc_offset` and the places as text; then
+  `scripts/audit_api.py --check` with `tests/api_conventions.rs`.
+- 1c3: setters that cannot lose a change (C's layer setters, Python's `Meta`, `Animation` and `Layer` properties:
+  a setter per field or one locked read-modify-write); C and Python parity with Rust (batch `output_format`,
+  `existing` and `open` setters, `export_layers_to` giving the paths, public Rust forms of the quantizing calls
+  `imaging_ffi_calls` compares); a `game_ffi_calls` fuzz target calling surfaces, displays (headless), the text
+  engine, timers, animations, tiles and particles with stale and freed handles.
+- Later (after 0.36): the codecs' cancel checks inside decoding, encoding, conversion and the steps that check only
+  before they start (each codec's inner loops, with a bench). `scripts/test_all.sh` runs after 1c3.
 
 ## How pieces go (from 0.33)
 

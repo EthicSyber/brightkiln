@@ -1540,8 +1540,8 @@ pub unsafe extern "C" fn bk_ecs_world_load_text(
 pub unsafe extern "C" fn bk_ecs_world_save(w: *const BkEcsWorld, path: *const c_char, len: usize) -> i32 {
     with(w, |w| {
         text_pos(None);
-        let p = text(path, len, "path")?;
-        w.save(p).map_err(|e| text_error(e, std::ptr::null_mut()))?;
+        let p = crate::ffi_imaging::named_path(path, len, "path")?;
+        w.save(&p).map_err(|e| text_error(e, std::ptr::null_mut()))?;
         Ok(BK_OK)
     })
 }
@@ -1578,10 +1578,10 @@ pub unsafe extern "C" fn bk_ecs_world_load_ctl(
 ) -> i32 {
     with(w, |w| {
         text_pos(None);
-        let p = text(path, len, "path")?;
+        let p = crate::ffi_imaging::named_path(path, len, "path")?;
         put(line, 0);
         let run = control_runner(control)?;
-        let r = w.load_on(p, &run).map_err(|e| text_error(e, line))?;
+        let r = w.load_on(&p, &run).map_err(|e| text_error(e, line))?;
         list(&bits(&r), roots, cap, count)
     })
 }

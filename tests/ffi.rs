@@ -4,6 +4,13 @@
 use brightkiln::*;
 use proptest::prelude::*;
 use std::ptr::{null, null_mut};
+#[path = "support/old_api.rs"]
+mod old_api;
+#[allow(unused_imports)]
+use old_api::{
+    bk_animation_frame, bk_animation_new, bk_animation_step, bk_animation_time, bk_font_builtin, bk_font_load,
+    bk_surface_from_rgba, bk_surface_load, bk_surface_new, surface_copy, surface_handle,
+};
 
 #[test]
 fn null_handles_are_rejected_not_dereferenced() {
@@ -274,9 +281,9 @@ fn blit_ex_options_reach_the_core_field_by_field() {
         let mut def = CBlitOptions { flags: 9, ..c };
         assert_eq!(bk_blit_options_init(&mut def), BK_OK);
         assert_eq!(def, CBlitOptions::default());
-        let (d, s) = (bk_surface_new(24, 24), Box::into_raw(Box::new(src)));
+        let (d, s) = (bk_surface_new(24, 24), surface_handle(&src));
         assert_eq!(bk_surface_blit_ex(d, s, 11.3, 9.8, &c), BK_OK);
-        assert_eq!(&*d, &want);
+        assert_eq!(surface_copy(d), want);
         assert!(want.as_bytes().chunks_exact(4).filter(|p| p[3] != 0).count() > 30);
         assert_eq!(bk_surface_blit_ex(d, s, 0.0, 0.0, &CBlitOptions { flags: 16, ..c }), BK_ERR_INVALID);
         assert_eq!(bk_surface_blit_ex(d, s, 0.0, 0.0, &CBlitOptions { blend: 2, ..c }), BK_ERR_INVALID);
@@ -287,7 +294,7 @@ fn blit_ex_options_reach_the_core_field_by_field() {
         let (e, f) = (bk_surface_new(24, 24), bk_surface_new(24, 24));
         assert_eq!(bk_surface_blit_ex(e, s, 3.0, 4.0, null()), BK_OK);
         assert_eq!(bk_blit(f, s, 3, 4), BK_OK);
-        assert_eq!(&*e, &*f);
+        assert_eq!(surface_copy(e), surface_copy(f));
         for p in [d, e, f, s] {
             bk_surface_free(p);
         }

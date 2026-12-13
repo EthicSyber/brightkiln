@@ -306,8 +306,8 @@ cam.dead_zone = (96, 64)
 screen.draw_tiles(level, tileset, cam)
 ```
 
-The same from Rust (`Camera2D`, `brightkiln::tiles`, `TileCollider`) and C (`bk_camera_*`, `bk_tilelayer_*`,
-`bk_tilecollider_*`). Try
+The same from Rust (`Camera2D`, `brightkiln::tiles`, `TileCollider`) and C (`bk_camera_*`, `bk_tile_layer_*`,
+`bk_tile_collider_*`). Try
 `python3 python/tilemap_demo.py`. See the [tutorial](docs/tutorial.md#14-camera-and-tilemaps), the
 [Python reference](docs/reference.md#camera) and the [C API](docs/c-api.md#camera).
 
@@ -331,7 +331,7 @@ effects.spawn(sparks, (320, 200))         # removed by itself when done
 screen.draw_particles(effects, particles.Style(shape="disc", blend="add"), cam)
 ```
 
-The same from Rust (`brightkiln::particles`, `brightkiln::rng`) and C (`bk_emitter_*`, `bk_particleset_*`,
+The same from Rust (`brightkiln::particles`, `brightkiln::rng`) and C (`bk_emitter_*`, `bk_particle_set_*`,
 `bk_rng_*`). Try `python3 python/particles_demo.py`. See the [tutorial](docs/tutorial.md#15-particles), the
 [Python reference](docs/reference.md#particles) and the [C API](docs/c-api.md#particles).
 

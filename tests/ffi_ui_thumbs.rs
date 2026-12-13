@@ -14,6 +14,10 @@ use scene::{key_of, label_of, picture};
 use std::ffi::c_void;
 use std::os::raw::c_char;
 use std::ptr::{null, null_mut};
+#[path = "support/old_api.rs"]
+mod old_api;
+#[allow(unused_imports)]
+use old_api::{via_handle, via_handle_ref};
 
 /// The tests of this file run one at a time, so live handle counts mean something.
 static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -78,7 +82,7 @@ unsafe fn c_scene(w: u32, h: u32, scale: f32, n: usize) -> (*mut BkUi, u32) {
     assert_eq!(bk_ui_set_size(ui, grid, fill, fill), BK_OK);
     let mut icon = Surface::new(8, 8);
     icon.fill(Color::new(240, 200, 60, 255));
-    let icon = id(|o| bk_ui_register_image(ui, &icon, o));
+    let icon = id(|o| via_handle_ref(&icon, |h__| bk_ui_register_image(ui, h__, o)));
     let src = BkUiRowSource {
         user: Box::into_raw(Box::new(CItems { n, icon })) as *mut c_void,
         count: Some(c_count),
@@ -159,7 +163,7 @@ fn run_both(r: &mut Ui, g: WidgetId, c: *mut BkUi, cg: u32, op: &Op, asked: &mut
                     let k = asked.remove(n as usize % asked.len());
                     let p = picture(((k - 1) / 7) as usize);
                     r.set_thumbnail(g, k, &p).unwrap();
-                    assert_eq!(bk_ui_set_thumbnail(c, cg, k, &p), BK_OK);
+                    assert_eq!(via_handle_ref(&p, |h__| bk_ui_set_thumbnail(c, cg, k, h__)), BK_OK);
                 }
             }
             Op::Scale(i) => {
@@ -248,7 +252,7 @@ proptest! {
         let a = scene::shot(&mut m.ui);
         let mut b = Surface::new(400, 300);
         b.fill(Color::new(16, 18, 26, 255));
-        prop_assert_eq!(unsafe { bk_ui_draw(c, &mut b) }, BK_OK);
+        prop_assert_eq!(unsafe { via_handle(&mut b, |h__| bk_ui_draw(c, h__)) }, BK_OK);
         prop_assert!(a.as_bytes() == b.as_bytes(), "pixels differ");
         prop_assert_eq!(unsafe { bk_ui_free(c) }, BK_OK);
     }
@@ -274,7 +278,7 @@ fn c_calls_give_the_rust_answers() {
         assert_eq!(wanted, scene::wanted(&mut m.ui));
         for &k in &wanted {
             let p = picture(((k - 1) / 7) as usize);
-            assert_eq!(bk_ui_set_thumbnail(ui, g, k, &p), BK_OK);
+            assert_eq!(via_handle_ref(&p, |h__| bk_ui_set_thumbnail(ui, g, k, h__)), BK_OK);
             m.ui.set_thumbnail(m.grid, k, &p).unwrap();
         }
         let mut cols = 0usize;
@@ -288,7 +292,7 @@ fn c_calls_give_the_rust_answers() {
         assert_eq!(bk_ui_thumbnail_image(ui, g, key_of(1), &mut img), 1);
         assert_eq!(Some(img), m.ui.thumbnail_image(m.grid, key_of(1)).map(|i| i.0));
         let mut px = Surface::new(1, 1);
-        assert_eq!(bk_ui_image_read(ui, img, &mut px), BK_OK);
+        assert_eq!(via_handle(&mut px, |h__| bk_ui_image_read(ui, img, h__)), BK_OK);
         assert_eq!(
             px.as_bytes(),
             m.ui.image_pixels(m.ui.thumbnail_image(m.grid, key_of(1)).unwrap()).unwrap().as_bytes()
@@ -321,7 +325,7 @@ fn c_calls_give_the_rust_answers() {
         for bad in [f32::NAN, 0.0, 15.0, 2000.0] {
             assert_eq!(bk_ui_set_thumbnail_size(ui, g, bad), BK_ERR_INVALID);
         }
-        assert_eq!(bk_ui_set_thumbnail(ui, g, 1, &Surface::new(0, 0)), BK_ERR_INVALID);
+        assert_eq!(via_handle_ref(&Surface::new(0, 0), |h| bk_ui_set_thumbnail(ui, g, 1, h)), BK_ERR_INVALID);
         assert_eq!(bk_ui_set_thumbnail(ui, g, 1, null()), BK_ERR_NULL);
         assert_eq!(bk_ui_thumbnail_size(ui, g, null_mut()), BK_ERR_NULL);
         assert_eq!(bk_ui_thumbnail_image(ui, g, 1, null_mut()), BK_ERR_NULL);

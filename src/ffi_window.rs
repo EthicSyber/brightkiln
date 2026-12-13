@@ -7,8 +7,9 @@
 #![allow(clippy::missing_safety_doc)]
 
 use crate::display::{close_raw, join_raw, leave_loop, CRelease};
+use crate::display_ffi::{forget_display, handle_of, win};
 use crate::{
-    copy_out, set_last_error, Display, InputEvent, RunEvent, BK_ERR_DISPLAY, BK_ERR_INVALID, BK_ERR_NULL, BK_ERR_PANIC,
+    set_last_error, Display, InputEvent, RunEvent, BK_ERR_DISPLAY, BK_ERR_INVALID, BK_ERR_NULL, BK_ERR_PANIC,
     BK_EV_QUIT, BK_OK,
 };
 use std::ffi::c_void;
@@ -36,7 +37,7 @@ pub unsafe extern "C" fn bk_display_run(
     user: *mut c_void,
     fps: u32,
 ) -> i32 {
-    let Some(d) = d.as_mut() else { return BK_ERR_NULL };
+    let d = crate::display_ffi::win_or!(d);
     let r = catch_unwind(AssertUnwindSafe(|| {
         d.run(fps, |disp, step| match step {
             RunEvent::Input(e) => match on_event {
@@ -44,7 +45,7 @@ pub unsafe extern "C" fn bk_display_run(
                 None => default_event(&e, disp.id()),
             },
             RunEvent::Frame => match on_frame {
-                Some(f) => f(user, disp as *mut Display) != 0,
+                Some(f) => f(user, handle_of(disp)) != 0,
                 None => true,
             },
         })
@@ -65,7 +66,7 @@ pub unsafe extern "C" fn bk_display_run(
 /// Ask for the window to be resized to `w` x `h` logical pixels (the window system may decline).
 #[no_mangle]
 pub unsafe extern "C" fn bk_display_set_size(d: *mut Display, w: u32, h: u32) -> i32 {
-    let Some(d) = d.as_ref() else { return BK_ERR_NULL };
+    let d = crate::display_ffi::win_or!(d);
     d.set_size(w, h);
     BK_OK
 }
@@ -74,28 +75,30 @@ pub unsafe extern "C" fn bk_display_set_size(d: *mut Display, w: u32, h: u32) ->
 /// event you were given, so poll events every frame.
 #[no_mangle]
 pub unsafe extern "C" fn bk_display_key_down(d: *const Display, key: i32) -> i32 {
-    let Some(d) = d.as_ref() else { return BK_ERR_NULL };
+    let d = crate::display_ffi::win_or!(d);
     d.key_down(key) as i32
 }
 
-/// Write up to `cap` of the codes of the keys now held to `out` (in code order). Returns how many keys are
-/// held in all, which may be more than `cap`. `out` may be null to just count.
+/// Writes up to `cap` of the codes of the keys now held to `out` (in code order), and how many keys are held in all
+/// to `*out_count` (which may be more than `cap`). `out` may be null with `cap` 0 to just count.
 #[no_mangle]
-pub unsafe extern "C" fn bk_display_pressed_keys(d: *const Display, out: *mut i32, cap: usize) -> usize {
-    let Some(d) = d.as_ref() else { return 0 };
-    let keys = d.pressed_keys();
-    if !out.is_null() {
-        for (i, k) in keys.iter().take(cap).enumerate() {
-            *out.add(i) = *k;
-        }
+pub unsafe extern "C" fn bk_display_pressed_keys(
+    d: *const Display,
+    out: *mut i32,
+    cap: usize,
+    out_count: *mut usize,
+) -> i32 {
+    if out_count.is_null() {
+        return BK_ERR_NULL;
     }
-    keys.len()
+    let d = crate::display_ffi::win_or!(d);
+    crate::ffi_collide::list(&d.pressed_keys(), out, cap, out_count).unwrap_or_else(|e| e)
 }
 
 /// Where the pointer is, which mouse buttons and modifiers are held, and whether the window has the focus.
 #[no_mangle]
 pub unsafe extern "C" fn bk_display_pointer_state(d: *const Display, out: *mut crate::display::PointerState) -> i32 {
-    let Some(d) = d.as_ref() else { return BK_ERR_NULL };
+    let d = crate::display_ffi::win_or!(d);
     if out.is_null() {
         return BK_ERR_NULL;
     }
@@ -107,7 +110,7 @@ pub unsafe extern "C" fn bk_display_pointer_state(d: *const Display, out: *mut c
 /// Text input events always repeat.
 #[no_mangle]
 pub unsafe extern "C" fn bk_display_set_key_repeat(d: *mut Display, enabled: i32) -> i32 {
-    let Some(d) = d.as_mut() else { return BK_ERR_NULL };
+    let d = crate::display_ffi::win_or!(d);
     d.set_key_repeat(enabled != 0);
     BK_OK
 }
@@ -115,7 +118,7 @@ pub unsafe extern "C" fn bk_display_set_key_repeat(d: *mut Display, enabled: i32
 /// Show (nonzero) or hide (0) the mouse cursor while it is over the window.
 #[no_mangle]
 pub unsafe extern "C" fn bk_display_set_cursor_visible(d: *const Display, visible: i32) -> i32 {
-    let Some(d) = d.as_ref() else { return BK_ERR_NULL };
+    let d = crate::display_ffi::win_or!(d);
     d.set_cursor_visible(visible != 0);
     BK_OK
 }
@@ -125,7 +128,7 @@ pub unsafe extern "C" fn bk_display_set_cursor_visible(d: *const Display, visibl
 /// (with a message) for a value that is not a shape.
 #[no_mangle]
 pub unsafe extern "C" fn bk_display_set_cursor(d: *const Display, shape: u32) -> i32 {
-    let Some(d) = d.as_ref() else { return BK_ERR_NULL };
+    let d = crate::display_ffi::win_or!(d);
     match d.set_cursor(shape) {
         Ok(()) => BK_OK,
         Err(e) => {
@@ -138,23 +141,51 @@ pub unsafe extern "C" fn bk_display_set_cursor(d: *const Display, shape: u32) ->
 /// The cursor shape set for the window (`BK_CURSOR_ARROW` until `bk_display_set_cursor`, and for a null window).
 #[no_mangle]
 pub unsafe extern "C" fn bk_display_cursor(d: *const Display) -> u32 {
-    d.as_ref().map_or(0, |d| d.cursor())
+    win(d).map_or(0, |d| d.cursor())
 }
 
 /// The full path of a file dropped on (`BK_EV_DROPFILE`) or dragged over (`BK_EV_DROPHOVER`) the window, by the
-/// serial in its event's `c`, as UTF-8 copied into `buf` (at most `cap` bytes, no terminator; `buf` may be null to
-/// ask the length). Returns the path's full length (the event's `d`); 0 for a serial the window does not keep (it
-/// keeps its last 256 paths) or a null window.
+/// serial in its event's `c`, as the system's bytes (any bytes on Unix; UTF-8, or WTF-8 for unpaired surrogates, on
+/// Windows) copied into `buf` (at most `cap` bytes, no terminator; `buf` may be null with `cap` 0 to ask the length),
+/// its full length in `*out_len` (the event's `d`). `BK_ERR_INVALID` for a serial the window does not keep (it keeps
+/// its last 256 paths).
 #[no_mangle]
-pub unsafe extern "C" fn bk_display_drop_path(d: *const Display, serial: u32, buf: *mut u8, cap: usize) -> usize {
-    d.as_ref().and_then(|d| d.drop_path(serial)).map_or(0, |p| copy_out(&p, buf, cap))
+pub unsafe extern "C" fn bk_display_drop_path(
+    d: *const Display,
+    serial: u32,
+    buf: *mut u8,
+    cap: usize,
+    out_len: *mut usize,
+) -> i32 {
+    if out_len.is_null() {
+        return BK_ERR_NULL;
+    }
+    let d = crate::display_ffi::win_or!(d);
+    drop_path_out(d.drop_path(serial), serial, buf, cap, out_len)
+}
+
+/// `bk_display_drop_path`'s and `bk_gpu_window_drop_path`'s answer.
+pub(crate) fn drop_path_out(
+    p: Option<std::path::PathBuf>,
+    serial: u32,
+    buf: *mut u8,
+    cap: usize,
+    out_len: *mut usize,
+) -> i32 {
+    match p {
+        Some(p) => {
+            crate::ffi_imaging::copy_out(&crate::ffi_path::path_out(&p), buf, cap, out_len);
+            BK_OK
+        }
+        None => crate::ffi_collide::invalid(format!("the window keeps no dropped path with serial {serial}")),
+    }
 }
 
 /// Grab the mouse cursor: 0 free, 1 confined to the window, 2 locked in place. `BK_ERR_DISPLAY` (with a
 /// message from `bk_last_error_message`) if the platform does not support that mode.
 #[no_mangle]
 pub unsafe extern "C" fn bk_display_set_cursor_grab(d: *const Display, mode: u32) -> i32 {
-    let Some(d) = d.as_ref() else { return BK_ERR_NULL };
+    let d = crate::display_ffi::win_or!(d);
     match d.set_cursor_grab(mode) {
         Ok(()) => BK_OK,
         Err(e) => {
@@ -196,7 +227,8 @@ pub struct BkDisplayFrameFn {
 /// taken: its `release` is not called).
 #[no_mangle]
 pub unsafe extern "C" fn bk_display_set_on_frame(d: *mut Display, cb: *const BkDisplayFrameFn) -> i32 {
-    let Some(disp) = d.as_mut() else { return BK_ERR_NULL };
+    let disp = crate::display_ffi::win_or!(d);
+    let d: *mut Display = disp;
     let Some(cb) = cb.as_ref() else {
         disp.clear_on_frame();
         return BK_OK;
@@ -211,7 +243,7 @@ pub unsafe extern "C" fn bk_display_set_on_frame(d: *mut Display, cb: *const BkD
         d,
         Box::new(move |w: &mut Display| {
             let keep = &keep;
-            frame(keep.user, w as *mut Display) != 0
+            frame(keep.user, handle_of(w)) != 0
         }),
     );
     BK_OK
@@ -220,20 +252,25 @@ pub unsafe extern "C" fn bk_display_set_on_frame(d: *mut Display, cb: *const BkD
 /// 1 if the window has a frame callback (`bk_display_set_on_frame`), 0 if not or null.
 #[no_mangle]
 pub unsafe extern "C" fn bk_display_has_on_frame(d: *const Display) -> i32 {
-    d.as_ref().map_or(0, |d| d.has_on_frame() as i32)
+    win(d).map_or(0, |d| d.has_on_frame() as i32)
 }
 
 /// Close a window opened with `bk_display_open` or `bk_display_open_ex` and free it. Inside a run loop: a window
 /// closed from its own frame callback vanishes at once and is freed when the callback returns; the window
 /// running the loop cannot be closed (`BK_ERR_INVALID`: return 0 to stop the loop, then close it). Returns 0 (also
-/// for null) or `BK_ERR_INVALID`.
+/// for null), `BK_ERR_HANDLE` for a window closed already, or `BK_ERR_INVALID`. Its surface handle goes with it.
 #[no_mangle]
 pub unsafe extern "C" fn bk_display_close(d: *mut Display) -> i32 {
     if d.is_null() {
         return BK_OK;
     }
-    match catch_unwind(AssertUnwindSafe(|| close_raw(d))) {
-        Ok(Ok(())) => BK_OK,
+    let h = d as usize;
+    let p: *mut Display = crate::display_ffi::win_or!(d);
+    match catch_unwind(AssertUnwindSafe(|| close_raw(p))) {
+        Ok(Ok(())) => {
+            forget_display(h);
+            BK_OK
+        }
         Ok(Err(e)) => {
             set_last_error(e);
             BK_ERR_INVALID

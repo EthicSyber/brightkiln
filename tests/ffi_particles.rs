@@ -9,6 +9,13 @@ use brightkiln::particles::{Collision, Emitter, EmitterConfig, ParticleSet, Spac
 use brightkiln::*;
 use proptest::prelude::*;
 use std::ptr::{null, null_mut};
+#[path = "support/old_api.rs"]
+mod old_api;
+#[allow(unused_imports)]
+use old_api::{bk_surface_new, surface_copy, surface_handle};
+
+/// A handle number no object has (far past any the tests make).
+const DEAD_HANDLE: usize = 1 << 40;
 
 fn pair(lo: f32, hi: f32) -> impl Strategy<Value = (f32, f32)> {
     (lo..hi, lo..hi).prop_map(|(a, b)| if a <= b { (a, b) } else { (b, a) })
@@ -122,9 +129,9 @@ unsafe fn emitter_particles(e: *const BkEmitter) -> Vec<BkParticle> {
 
 unsafe fn set_particles(s: *const BkParticleSet) -> Vec<BkParticle> {
     let mut n = 0usize;
-    assert_eq!(bk_particleset_particles(s, null_mut(), 0, &mut n), BK_OK);
+    assert_eq!(bk_particle_set_particles(s, null_mut(), 0, &mut n), BK_OK);
     let mut v = vec![BkParticle::default(); n];
-    assert_eq!(bk_particleset_particles(s, v.as_mut_ptr(), n, &mut n), BK_OK);
+    assert_eq!(bk_particle_set_particles(s, v.as_mut_ptr(), n, &mut n), BK_OK);
     v
 }
 
@@ -232,15 +239,15 @@ proptest! {
             rust.start();
             prop_assert_eq!(bk_emitter_new(&to_c(&cfg), seed, &mut ce), BK_OK);
             prop_assert_eq!(bk_emitter_start(ce), BK_OK);
-            prop_assert_eq!(bk_particleset_new(seed, &mut cs), BK_OK);
+            prop_assert_eq!(bk_particle_set_new(seed, &mut cs), BK_OK);
             let mut id = 0u32;
             rust_set.spawn(cfg, Vec2::ZERO).unwrap();
-            prop_assert_eq!(bk_particleset_spawn(cs, &to_c(&cfg), BkVec2 { x: 0.0, y: 0.0 }, &mut id), BK_OK);
+            prop_assert_eq!(bk_particle_set_spawn(cs, &to_c(&cfg), BkVec2 { x: 0.0, y: 0.0 }, &mut id), BK_OK);
             for _ in 0..steps {
                 rust.update_colliding(1.0 / 30.0, &grid);
                 prop_assert_eq!(bk_emitter_update_grid(ce, 1.0 / 30.0, cg), BK_OK);
                 rust_set.update_colliding(1.0 / 30.0, world.grid());
-                prop_assert_eq!(bk_particleset_update_world(cs, 1.0 / 30.0, cw), BK_OK);
+                prop_assert_eq!(bk_particle_set_update_world(cs, 1.0 / 30.0, cw), BK_OK);
             }
             let want: Vec<BkParticle> = rust.particles().iter().map(c_particle).collect();
             prop_assert!(same(&emitter_particles(ce), &want));
@@ -249,7 +256,7 @@ proptest! {
             let mut hits = 0u64;
             prop_assert_eq!(bk_emitter_hits(ce, &mut hits), BK_OK);
             prop_assert_eq!(hits, rust.hits());
-            for h in [bk_emitter_free(ce), bk_particleset_free(cs), bk_collide_grid_free(cg), bk_physics_world_free(cw)] {
+            for h in [bk_emitter_free(ce), bk_particle_set_free(cs), bk_collide_grid_free(cg), bk_physics_world_free(cw)] {
                 prop_assert_eq!(h, BK_OK);
             }
         }
@@ -294,11 +301,11 @@ proptest! {
             rust_set.add(rust.clone()).unwrap();
             let (mut ce, mut cs, mut view) = (null_mut(), null_mut(), null_mut());
             prop_assert_eq!(bk_emitter_new(&to_c(&cfg), seed, &mut ce), BK_OK);
-            prop_assert_eq!(bk_particleset_new(seed ^ 0x55, &mut cs), BK_OK);
+            prop_assert_eq!(bk_particle_set_new(seed ^ 0x55, &mut cs), BK_OK);
             let mut id = 0u32;
-            prop_assert_eq!(bk_particleset_add(cs, ce, &mut id), BK_OK);
+            prop_assert_eq!(bk_particle_set_add(cs, ce, &mut id), BK_OK);
             prop_assert_eq!(id, 1);
-            prop_assert_eq!(bk_particleset_emitter(cs, 1, &mut view), 1);
+            prop_assert_eq!(bk_particle_set_emitter(cs, 1, &mut view), 1);
             for o in &ops {
                 let (re, rv) = (&mut rust, rust_set.get_mut(1));
                 match o.clone() {
@@ -306,7 +313,7 @@ proptest! {
                         re.update(dt);
                         rust_set.update(dt);
                         bk_emitter_update(ce, dt);
-                        bk_particleset_update(cs, dt);
+                        bk_particle_set_update(cs, dt);
                     }
                     Op::Move(x, y) => {
                         re.set_position(Vec2::new(x, y)).unwrap();
@@ -362,13 +369,13 @@ proptest! {
                         puff.duration = 0.1;
                         let want = rust_set.spawn(puff, Vec2::new(x, y)).unwrap();
                         let mut got = 0u32;
-                        prop_assert_eq!(bk_particleset_spawn(cs, &to_c(&puff), BkVec2 { x, y }, &mut got), BK_OK);
+                        prop_assert_eq!(bk_particle_set_spawn(cs, &to_c(&puff), BkVec2 { x, y }, &mut got), BK_OK);
                         prop_assert_eq!(got, want);
                     }
                     Op::RemoveFirst => {
                         let first = rust_set.ids().next();
                         let mut taken = null_mut();
-                        let got = bk_particleset_remove(cs, first.unwrap_or(1_000_000), &mut taken);
+                        let got = bk_particle_set_remove(cs, first.unwrap_or(1_000_000), &mut taken);
                         match first.and_then(|i| rust_set.remove(i)) {
                             Some(e) => {
                                 prop_assert_eq!(got, 1);
@@ -397,7 +404,7 @@ proptest! {
                 }
                 let mut ids = [0u32; 64];
                 let mut n = 0usize;
-                prop_assert_eq!(bk_particleset_ids(cs, ids.as_mut_ptr(), 64, &mut n), BK_OK);
+                prop_assert_eq!(bk_particle_set_ids(cs, ids.as_mut_ptr(), 64, &mut n), BK_OK);
                 let want_ids: Vec<u32> = rust_set.ids().collect();
                 prop_assert_eq!(&ids[..n.min(64)], &want_ids[..n.min(64)]);
                 prop_assert_eq!(n, want_ids.len());
@@ -405,7 +412,7 @@ proptest! {
             for h in [ce, view] {
                 prop_assert_eq!(bk_emitter_free(h), BK_OK);
             }
-            prop_assert_eq!(bk_particleset_free(cs), BK_OK);
+            prop_assert_eq!(bk_particle_set_free(cs), BK_OK);
         }
     }
 
@@ -467,27 +474,29 @@ proptest! {
                 st.sheet = &sheet;
                 st.frames = 2;
             }
-            let image: *const Surface = if sprite == 0 { null() } else { &img };
+            let img_h = surface_handle(&img);
+            let image: *const Surface = if sprite == 0 { null() } else { img_h };
             let list: Vec<BkParticle> = emitter_particles(ce);
             let mut set = null_mut();
             let mut id = 0;
-            prop_assert_eq!(bk_particleset_new(0, &mut set), BK_OK);
-            prop_assert_eq!(bk_particleset_add(set, ce, &mut id), BK_OK);
+            prop_assert_eq!(bk_particle_set_new(0, &mut set), BK_OK);
+            prop_assert_eq!(bk_particle_set_add(set, ce, &mut id), BK_OK);
             for which in 0..3 {
                 let got = bk_surface_new(48, 40);
                 bk_surface_fill(got, Color::new(10, 20, 30, 255).to_u32());
                 let r = match which {
                     0 => bk_surface_draw_emitter(got, ce, &st, image, ccam),
                     1 => bk_surface_draw_particles(got, list.as_ptr(), list.len(), &st, image, ccam),
-                    _ => bk_surface_draw_particleset(got, set, &st, image, ccam),
+                    _ => bk_surface_draw_particle_set(got, set, &st, image, ccam),
                 };
                 prop_assert_eq!(r, BK_OK);
-                prop_assert!(*got == want, "draw call {} differs", which);
+                prop_assert!(surface_copy(got) == want, "draw call {} differs", which);
                 bk_surface_free(got);
             }
-            bk_particleset_free(set);
+            bk_particle_set_free(set);
             bk_emitter_free(ce);
             bk_camera_free(ccam);
+            bk_surface_free(img_h);
         }
     }
 
@@ -520,9 +529,10 @@ proptest! {
             o.blend = if add { BK_BLEND_ADD } else { BK_BLEND_ALPHA };
             let got = bk_surface_new(12, 12);
             bk_surface_fill(got, Color::new(40, 50, 60, 200).to_u32());
-            let s: *const Surface = &img;
+            let s = surface_handle(&img);
             prop_assert_eq!(bk_surface_blit_ex(got, s, x, y, &o), BK_OK);
-            prop_assert!(*got == want);
+            prop_assert!(surface_copy(got) == want);
+            bk_surface_free(s);
 
             // Through a camera's place: the options it hands back keep the tint and blend.
             let mut cam = null_mut();
@@ -584,15 +594,15 @@ fn misuse_is_refused_not_crashed() {
         assert_eq!(bk_emitter_new(&cfg, 0, &mut e), BK_OK);
         // A handle of another kind, a made-up one, a freed one.
         let mut s = null_mut();
-        assert_eq!(bk_particleset_new(0, &mut s), BK_OK);
+        assert_eq!(bk_particle_set_new(0, &mut s), BK_OK);
         assert_eq!(bk_emitter_count(s as *const BkEmitter, &mut n), BK_ERR_HANDLE);
-        assert_eq!(bk_particleset_len(e as *const BkParticleSet, &mut n), BK_ERR_HANDLE);
-        assert_eq!(bk_emitter_count(12345 as *const BkEmitter, &mut n), BK_ERR_HANDLE);
+        assert_eq!(bk_particle_set_len(e as *const BkParticleSet, &mut n), BK_ERR_HANDLE);
+        assert_eq!(bk_emitter_count(DEAD_HANDLE as *const BkEmitter, &mut n), BK_ERR_HANDLE);
         assert_eq!(bk_emitter_count(e, null_mut()), BK_ERR_NULL);
         assert_eq!(bk_emitter_particles(e, null_mut(), 3, &mut n), BK_ERR_NULL);
-        assert_eq!(bk_particleset_spawn(s, null(), BkVec2::default(), &mut 0), BK_ERR_NULL);
-        assert_eq!(bk_particleset_spawn(s, &cfg, BkVec2 { x: f32::NAN, y: 0.0 }, &mut 0), BK_ERR_INVALID);
-        assert_eq!(bk_particleset_emitter(s, 1, null_mut()), BK_ERR_NULL);
+        assert_eq!(bk_particle_set_spawn(s, null(), BkVec2::default(), &mut 0), BK_ERR_NULL);
+        assert_eq!(bk_particle_set_spawn(s, &cfg, BkVec2 { x: f32::NAN, y: 0.0 }, &mut 0), BK_ERR_INVALID);
+        assert_eq!(bk_particle_set_emitter(s, 1, null_mut()), BK_ERR_NULL);
         let mut p = 0f32;
         assert_eq!(bk_particle_progress(null(), &mut p), BK_ERR_NULL);
         let bad = BkEmitterConfig { space: 2, ..cfg };
@@ -614,7 +624,7 @@ fn misuse_is_refused_not_crashed() {
         assert_eq!(bk_surface_draw_particles(dst, odd.as_ptr(), odd.len(), null(), img, null()), BK_OK);
         assert_eq!(bk_emitter_free(e), BK_OK);
         assert_eq!(bk_emitter_free(e), BK_ERR_HANDLE);
-        assert_eq!(bk_particleset_free(s), BK_OK);
+        assert_eq!(bk_particle_set_free(s), BK_OK);
         bk_surface_free(dst);
         bk_surface_free(img);
     }

@@ -12,6 +12,10 @@ use brightkiln::*;
 use proptest::prelude::*;
 use std::os::raw::c_char;
 use std::ptr::{null, null_mut};
+#[path = "support/old_api.rs"]
+mod old_api;
+#[allow(unused_imports)]
+use old_api::{via_handle, via_handle_ref};
 
 /// The tests of this file run one at a time, so live handle counts mean something.
 static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -190,7 +194,7 @@ proptest! {
         let a = scene::shot(&mut m.ui);
         let mut b = Surface::new(520, 420);
         b.fill(Color::new(16, 18, 26, 255));
-        prop_assert_eq!(unsafe { bk_ui_draw(c, &mut b) }, BK_OK);
+        prop_assert_eq!(unsafe { via_handle(&mut b, |h__| bk_ui_draw(c, h__)) }, BK_OK);
         prop_assert!(a.as_bytes() == b.as_bytes(), "pixels differ");
         prop_assert_eq!(unsafe { bk_ui_free(c) }, BK_OK);
     }
@@ -282,7 +286,7 @@ fn c_calls_give_the_rust_answers() {
         // Owned images: the same ids, sizes, owners and pixels as Rust's.
         assert_eq!(bk_ui_layout(ui), BK_OK);
         let mut out = Surface::new(600, 480);
-        assert_eq!(bk_ui_draw(ui, &mut out), BK_OK);
+        assert_eq!(via_handle(&mut out, |h__| bk_ui_draw(ui, h__)), BK_OK);
         m.ui.draw(&mut out);
         let mut owned = 0usize;
         assert_eq!(bk_ui_owned_image_count(ui, &mut owned), BK_OK);
@@ -292,16 +296,16 @@ fn c_calls_give_the_rust_answers() {
         assert_eq!(bk_ui_image_size(ui, first, &mut w, &mut h), BK_OK);
         assert_eq!((w, h), (160, 160), "the square at scale 1");
         let mut px = Surface::new(1, 1);
-        assert_eq!(bk_ui_image_read(ui, first, &mut px), BK_OK);
+        assert_eq!(via_handle(&mut px, |h__| bk_ui_image_read(ui, first, h__)), BK_OK);
         assert!(px.as_bytes() == m.ui.image_pixels(ImageId(first)).unwrap().as_bytes());
         let mut owner = 0u32;
         assert_eq!(bk_ui_image_owner(ui, first, &mut owner), 1);
         assert_eq!(owner, p);
         assert_eq!(bk_ui_image_owner(ui, 1, &mut owner), 0, "registered images have no owner");
-        assert_eq!(bk_ui_update_image(ui, first, &px), BK_ERR_INVALID);
+        assert_eq!(via_handle_ref(&px, |h__| bk_ui_update_image(ui, first, h__)), BK_ERR_INVALID);
         assert_eq!(bk_ui_remove(ui, p), BK_OK);
         assert_eq!(bk_ui_image_owner(ui, first, &mut owner), 0, "freed with its widget");
-        assert_eq!(bk_ui_image_read(ui, first, &mut px), BK_ERR_INVALID);
+        assert_eq!(via_handle(&mut px, |h__| bk_ui_image_read(ui, first, h__)), BK_ERR_INVALID);
         assert_eq!(bk_ui_free(ui), BK_OK);
     }
 }
@@ -349,7 +353,7 @@ fn bad_calls_fail_cleanly() {
         assert_eq!(bk_ui_set_scale(ui, 16.0), BK_OK);
         bk_ui_set_viewport(ui, 3, 2);
         let mut out = Surface::new(3, 2);
-        assert_eq!(bk_ui_draw(ui, &mut out), BK_OK);
+        assert_eq!(via_handle(&mut out, |h__| bk_ui_draw(ui, h__)), BK_OK);
         assert_eq!(bk_ui_free(ui), BK_OK);
         assert_eq!(bk_ui_color_picker_value(ui, p, c.as_mut_ptr(), null_mut()), BK_ERR_HANDLE);
         assert_eq!(bk_ui_live_handles(), before);

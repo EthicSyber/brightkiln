@@ -160,3 +160,95 @@ fn refused_paths_say_why() {
     let mut zr = null_mut();
     assert_eq!(unsafe { bk_zip_reader_open(null(), 3, null(), 0, &mut zr) }, BK_ERR_NULL);
 }
+
+/// 1c1: the game layer's paths (themes, dock layouts are the UI's, tile layers, emitter configs, world files, audio
+/// files and soundboards) take the system's bytes too.
+#[cfg(unix)]
+#[test]
+fn game_files_with_names_that_are_not_utf8() {
+    let dir = folder("game");
+    unsafe {
+        // A UI theme.
+        let path = bytes_in(&dir, b"th\xe8me.txt", "thème.txt");
+        let (p, n) = arg(&path);
+        let mut t = std::mem::zeroed::<BkUiTheme>();
+        ok(bk_ui_theme_default(&mut t));
+        ok(bk_ui_theme_save(&t, p, n));
+        assert!(exists(&path));
+        let mut back = std::mem::zeroed::<BkUiTheme>();
+        let mut line = 0;
+        ok(bk_ui_theme_load(p, n, &mut line, &mut back));
+        // A tile layer.
+        let path = bytes_in(&dir, b"tuiles-\xe9.txt", "tuiles-é.txt");
+        let (p, n) = arg(&path);
+        let mut l = null_mut();
+        ok(bk_tile_layer_new(3, 2, 16.0, 16.0, &mut l));
+        ok(bk_tile_layer_save(l, p, n));
+        let mut l2 = null_mut();
+        ok(bk_tile_layer_load(p, n, &mut line, &mut l2));
+        ok(bk_tile_layer_free(l));
+        ok(bk_tile_layer_free(l2));
+        // An emitter config.
+        let path = bytes_in(&dir, b"\xe9tincelles.txt", "étincelles.txt");
+        let (p, n) = arg(&path);
+        let mut c = std::mem::zeroed::<BkEmitterConfig>();
+        ok(bk_emitter_config_init(&mut c));
+        ok(bk_emitter_config_save(&c, p, n));
+        let mut c2 = std::mem::zeroed::<BkEmitterConfig>();
+        ok(bk_emitter_config_load(p, n, &mut line, &mut c2));
+        // A world file.
+        let path = bytes_in(&dir, b"monde-\xe9.txt", "monde-é.txt");
+        let (p, n) = arg(&path);
+        let mut w = null_mut();
+        ok(bk_ecs_world_new(&mut w));
+        let mut e = 0;
+        ok(bk_ecs_spawn(w, &mut e));
+        ok(bk_ecs_world_save(w, p, n));
+        let mut w2 = null_mut();
+        ok(bk_ecs_world_new(&mut w2));
+        let mut count = 0;
+        ok(bk_ecs_world_load(w2, p, n, null_mut(), 0, &mut count, &mut line));
+        assert_eq!(count, 1);
+        ok(bk_ecs_world_free(w));
+        ok(bk_ecs_world_free(w2));
+    }
+}
+
+#[cfg(all(unix, feature = "audio"))]
+#[test]
+fn audio_files_with_names_that_are_not_utf8() {
+    let dir = folder("audio");
+    unsafe {
+        let path = bytes_in(&dir, b"son-\xe9.wav", "son-é.wav");
+        let (p, n) = arg(&path);
+        let mut b = null_mut();
+        ok(bk_audio_tone(BK_WAVE_SINE, 0.5, 440.0, 0.05, 8000, 0.5, &mut b));
+        ok(bk_audio_save_wav(b, p, n, BK_WAV_PCM16));
+        assert!(exists(&path));
+        let mut back = null_mut();
+        ok(bk_audio_decode_file(p, n, &mut back));
+        let mut s = null_mut();
+        ok(bk_audio_stream_open(p, n, &mut s));
+        ok(bk_audio_stream_free(s));
+        ok(bk_audio_buffer_free(back));
+        ok(bk_audio_buffer_free(b));
+        // A soundboard layout.
+        let path = bytes_in(&dir, b"tableau-\xe9.json", "tableau-é.json");
+        let (p, n) = arg(&path);
+        let mut m = null_mut();
+        ok(bk_mixer_new(8000, 1, &mut m));
+        let mut board = null_mut();
+        ok(bk_sound_board_new(m, b"b".as_ptr() as _, 1, &mut board));
+        ok(bk_sound_board_save(board, p, n));
+        let mut board2 = null_mut();
+        ok(bk_sound_board_load(m, p, n, 0, &mut board2));
+        ok(bk_sound_board_free(board));
+        ok(bk_sound_board_free(board2));
+        ok(bk_mixer_free(m));
+        // Refused paths say why.
+        assert_eq!(bk_audio_decode_file(b"a\0b".as_ptr() as _, 3, &mut back), BK_ERR_INVALID);
+        assert!(message().contains("NUL"), "{}", message());
+        assert_eq!(bk_audio_decode_file(null(), 0, &mut back), BK_ERR_INVALID);
+        assert!(message().contains("empty"), "{}", message());
+    }
+}

@@ -2265,7 +2265,7 @@ the same seed, steps and shapes give the same particles, bit for bit.
 
 The settings live in presets too (`collision bounce`, `restitution 0.45`, `friction 0.25`, `collision_mask ffffffff`).
 Rust uses `Emitter::update_colliding(dt, &grid)` and `ParticleSet::update_colliding` (pass `world.grid()` for a
-physics world); C has `bk_emitter_update_grid`, `bk_emitter_update_world` and the `bk_particleset_*` twins.
+physics world); C has `bk_emitter_update_grid`, `bk_emitter_update_world` and the `bk_particle_set_*` twins.
 
 ### Pitfalls
 

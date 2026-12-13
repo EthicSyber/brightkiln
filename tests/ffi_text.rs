@@ -10,6 +10,12 @@ use brightkiln::unicode::{self, AmbiguousWidth, BreakKind};
 use brightkiln::*;
 use std::os::raw::c_char;
 use std::ptr::{null, null_mut};
+#[path = "support/old_api.rs"]
+mod old_api;
+#[allow(unused_imports)]
+use old_api::via_handle;
+#[cfg(feature = "gpu")]
+use old_api::{canvas_copy, canvas_handle, context_handle};
 
 const DEJAVU: &[u8] = include_bytes!("assets/DejaVuSans.ttf");
 const PAIR: &[u8] = include_bytes!("assets/fonts/pair.ttc");
@@ -196,7 +202,7 @@ fn handles_are_checked() {
         assert!(w > 0.0);
         assert_eq!(read_text(|b, c, len| bk_layout_text(l, b, c, len)), "Hi");
         let mut surf = Surface::new(20, 20);
-        ok(bk_layout_draw(l, &mut surf, 0, 0));
+        ok(via_handle(&mut surf, |h__| bk_layout_draw(l, h__, 0, 0)));
         bk_layout_free(l);
         fails(bk_layout_size(l, &mut w, null_mut()), BK_ERR_HANDLE, "freed");
         bk_layout_free(l); // twice is harmless
@@ -389,7 +395,7 @@ fn layouts_match_rust() {
         let (mut a, mut b) = (Surface::new(160, 120), Surface::new(160, 120));
         a.fill(Color::new(255, 255, 255, 255));
         b.fill(Color::new(255, 255, 255, 255));
-        ok(bk_layout_draw(l, &mut a, 7, 5));
+        ok(via_handle(&mut a, |h__| bk_layout_draw(l, h__, 7, 5)));
         want.draw(&rset, &mut b, 7, 5);
         assert_eq!(a.as_bytes(), b.as_bytes());
 
@@ -513,7 +519,7 @@ fn glyph_bitmaps_draw_what_the_layout_draws() {
     let (mut a, mut b) = (Surface::new(170, 60), Surface::new(170, 60));
     a.fill(Color::new(250, 240, 230, 255));
     b.fill(Color::new(250, 240, 230, 255));
-    unsafe { ok(bk_layout_draw(l, &mut a, 0, 0)) };
+    unsafe { ok(via_handle(&mut a, |h__| bk_layout_draw(l, h__, 0, 0))) };
     draw_from_bitmaps(&mut b, &glyphs, bitmap);
     assert_eq!(a.as_bytes(), b.as_bytes());
     assert!(a.as_bytes().chunks(4).any(|p| p[0] < 100));
@@ -658,19 +664,20 @@ fn ffi_structs_have_stable_sizes() {
 #[cfg(feature = "gpu")]
 #[test]
 fn layouts_draw_on_gpu_canvases() {
-    use brightkiln::gpu::{Canvas, GpuContext};
     unsafe {
         let set = new_set();
         let rich = new_rich("GPU", "font-size: 20px");
         let l = layout(set, rich, "");
         assert_eq!(bk_gpu_draw_layout(null_mut(), l, 0, 0), BK_ERR_NULL);
-        if let Ok(ctx) = GpuContext::new_headless() {
-            let mut c = Canvas::new(&ctx, 64, 32).unwrap();
-            c.clear(Color::new(255, 255, 255, 255));
-            ok(bk_gpu_draw_layout(&mut c, l, 2, 2));
-            fails(bk_gpu_draw_layout(&mut c, null(), 0, 0), BK_ERR_NULL, "layout");
-            let s = c.read_pixels().unwrap();
+        if let Some(ctx) = context_handle() {
+            let c = canvas_handle(ctx, 64, 32);
+            ok(bk_gpu_canvas_clear(c, 0xffff_ffff));
+            ok(bk_gpu_draw_layout(c, l, 2, 2));
+            fails(bk_gpu_draw_layout(c, null(), 0, 0), BK_ERR_NULL, "layout");
+            let s = canvas_copy(c);
             assert!(s.as_bytes().chunks(4).any(|p| p[0] < 100), "the text shows");
+            ok(bk_gpu_canvas_free(c));
+            ok(bk_gpu_context_free(ctx));
         }
         bk_layout_free(l);
         bk_rich_text_free(rich);

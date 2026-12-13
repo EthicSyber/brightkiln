@@ -433,13 +433,15 @@ int main(void) {
   CHECK(bk_ui_add_anchor_box(ui, BK_UI_ROOT, &abox) == BK_OK, 31);
 
   /* Images: a 4 x 2 picture and a 16 x 8 render target. */
-  BkSurface *pic = bk_surface_new(4, 2);
+  BkSurface *pic = NULL;
+  bk_surface_new(4, 2, &pic);
   CHECK(bk_surface_fill(pic, 0xFF8000FFu) == BK_OK, 40);
   CHECK(bk_ui_register_image(ui, pic, &img_id) == BK_OK && img_id == 1, 41);
   CHECK(bk_ui_add_image(ui, menu, img_id, &image) == BK_OK, 42);
   CHECK(bk_ui_set_size(ui, image, fixed(20), fixed(10)) == BK_OK, 43);
   CHECK(bk_ui_set_tint(ui, image, 0xFFFFFFFFu) == BK_OK, 44);
-  BkSurface *target = bk_surface_new(16, 8);
+  BkSurface *target = NULL;
+  bk_surface_new(16, 8, &target);
   CHECK(bk_surface_fill(target, 0x0000FFFFu) == BK_OK, 45);
   uint32_t target_id;
   CHECK(bk_ui_register_image(ui, target, &target_id) == BK_OK && target_id == 2, 46);
@@ -499,7 +501,8 @@ int main(void) {
 
   /* Fonts: the built-in font is 1; a loaded font becomes 2 (the handle stays ours). */
   {
-    BkFont *font = bk_font_builtin();
+    BkFont *font = NULL;
+    bk_font_builtin(&font);
     uint32_t font_id;
     CHECK(font && bk_ui_register_font(ui, font, &font_id) == BK_OK && font_id == 2, 100);
     bk_font_free(font);
@@ -599,7 +602,8 @@ int main(void) {
   CHECK(texts >= 6 && images == 2, 163);
   free(cmds);
   CHECK(bk_ui_clicked(ui, play) == 0, 164); /* the draw list ended the frame */
-  BkSurface *screen = bk_surface_new(320, 240);
+  BkSurface *screen = NULL;
+  bk_surface_new(320, 240, &screen);
   CHECK(bk_surface_fill(screen, BG) == BK_OK && bk_ui_draw(ui, screen) == BK_OK, 165);
   CHECK(px(screen, vr.x + 4, vr.y + 4) == 0x00FF00FFu, 166); /* the viewport shows the target */
   CHECK(px(screen, 2, 2) == BG, 167);
@@ -622,15 +626,19 @@ int main(void) {
 
 #ifdef BK_GPU
   {
-    BkGpuContext *ctx = bk_gpu_context_new();
+    BkGpuContext *ctx = NULL;
+    bk_gpu_context_new(&ctx);
     if (ctx) {
-      BkGpuCanvas *cv = bk_gpu_canvas_new(ctx, 320, 240);
+      BkGpuCanvas *cv = NULL;
+      bk_gpu_canvas_new(ctx, 320, 240, &cv);
       CHECK(cv && bk_gpu_canvas_clear(cv, BG) == BK_OK, 180);
-      BkGpuImage *gimg = bk_gpu_image_new(ctx, target);
+      BkGpuImage *gimg = NULL;
+      bk_gpu_image_new(ctx, target, &gimg);
       CHECK(gimg && bk_ui_set_gpu_image(ui, target_id, gimg) == BK_OK, 181);
       bk_gpu_image_free(gimg); /* the Ui keeps its own reference */
       CHECK(bk_ui_draw_canvas(ui, cv) == BK_OK, 182);
-      BkSurface *read = bk_gpu_canvas_read(cv);
+      BkSurface *read = NULL;
+      bk_gpu_canvas_read(cv, &read);
       CHECK(read && px(read, vr.x + 4, vr.y + 4) == 0x00FF00FFu && px(read, 2, 2) == BG, 183);
       bk_surface_free(read);
       CHECK(bk_ui_draw_canvas(ui, NULL) == BK_ERR_NULL, 184);

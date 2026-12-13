@@ -4,7 +4,7 @@
 //! character offsets (layouts and rich text count bytes).
 #![allow(clippy::missing_safety_doc)]
 
-use crate::ffi_collide::{fail, invalid, list, lock, out, yes};
+use crate::ffi_collide::{invalid, list, lock, out, yes};
 use crate::ffi_text::{
     c_decoration, c_glyph, color_floats, glyph_bitmap_out, new_rich, new_set, rich_of, BkFontSet, BkRichText,
     BkTextDecoration, BkTextGlyph, BkTextGlyphBitmap,
@@ -13,7 +13,7 @@ use crate::ffi_tiles::text;
 use crate::ffi_ui::{c_layout_line, missing, new_id, ok, text_out, with, BkUi};
 use crate::text::{painted, Align};
 use crate::ui::{DrawCmd, TextOverflow, Ui, WidgetId};
-use crate::{Surface, BK_ERR_NULL, BK_OK};
+use crate::{Surface, BK_OK};
 use std::os::raw::c_char;
 
 /// `bk_ui_set_text_align`: lines against the start (left) edge (the default).
@@ -97,11 +97,9 @@ pub unsafe extern "C" fn bk_ui_draw_layout_decorations(
 #[no_mangle]
 pub unsafe extern "C" fn bk_ui_draw_layout_to(ui: *const BkUi, index: usize, dst: *mut Surface) -> i32 {
     with(ui as *mut BkUi, |u| {
-        // SAFETY: the caller promises a null or valid surface.
-        let s = unsafe { dst.as_mut() }.ok_or_else(|| fail(BK_ERR_NULL, "the surface is null"))?;
         let (c, li) = layout_cmd(u, index)?;
         let DrawCmd::Layout { x, y, layout, color, .. } = c else { unreachable!("a layout line") };
-        layout.draw_lines(u.font_set(), s, *x, *y, li..li + 1, Some(*color));
+        crate::with_surface(dst, |s| layout.draw_lines(u.font_set(), s, *x, *y, li..li + 1, Some(*color)))?;
         Ok(BK_OK)
     })
 }

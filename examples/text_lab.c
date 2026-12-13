@@ -161,7 +161,8 @@ static size_t line_count(const BkLayout *l) {
 static BkSurface *drawn(const BkLayout *l, int pad) {
     float w = 0, h = 0;
     check(bk_layout_size(l, &w, &h), "size");
-    BkSurface *s = bk_surface_new((uint32_t)(ceil_of(w) + 2 * pad), (uint32_t)(ceil_of(h) + 2 * pad));
+    BkSurface *s = NULL;
+    bk_surface_new((uint32_t)(ceil_of(w) + 2 * pad), (uint32_t)(ceil_of(h) + 2 * pad), &s);
     bk_surface_fill(s, WHITE);
     check(bk_layout_draw(l, s, pad, pad), "draw");
     return s;
@@ -256,7 +257,8 @@ static void wrap(const BkFontSet *set) {
             float lw = 0, lh = 0;
             check(bk_layout_size(l, &lw, &lh), "size");
             int h = ceil_of(lh) + 16;
-            BkSurface *s = bk_surface_new((uint32_t)(w + 16), (uint32_t)h);
+            BkSurface *s = NULL;
+            bk_surface_new((uint32_t)(w + 16), (uint32_t)h, &s);
             bk_surface_fill(s, WHITE);
             bk_draw_rect(s, 7, 0, 1, h, 0xc8d2e6ffu);
             bk_draw_rect(s, 8 + w, 0, 1, h, 0xc8d2e6ffu);
@@ -294,7 +296,8 @@ static void hit(const BkFontSet *set) {
     BkLayout *l = lay_out(set, r, "{\"width\": 170}");
     float w = 0, h = 0;
     check(bk_layout_size(l, &w, &h), "size");
-    BkSurface *s = bk_surface_new((uint32_t)(ceil_of(w) + 16), (uint32_t)(ceil_of(h) + 16));
+    BkSurface *s = NULL;
+    bk_surface_new((uint32_t)(ceil_of(w) + 16), (uint32_t)(ceil_of(h) + 16), &s);
     bk_surface_fill(s, WHITE);
     size_t start = (size_t)(strstr(CARETS, "caf") - CARETS);
     size_t end = (size_t)(strstr(CARETS, "\xce\xb7\xce\xbd\xce\xb9\xce\xba\xce\xac") - CARETS); /* ηνικά */
@@ -344,7 +347,8 @@ static void glyphs(const BkFontSet *set) {
     BkRichText *r = rich("Own renderer: Kiln \xce\xa9\xd0\x96", "font-size: 24px; color: #7a2e12", bold); /* ΩЖ */
     BkLayout *l = lay_out(set, r, "");
     BkSurface *engine = drawn(l, 0);
-    BkSurface *own = bk_surface_new(bk_surface_width(engine), bk_surface_height(engine));
+    BkSurface *own = NULL;
+    bk_surface_new(bk_surface_width(engine), bk_surface_height(engine), &own);
     bk_surface_fill(own, WHITE);
     BkTextGlyph gs[64];
     size_t n = 0;
@@ -474,7 +478,8 @@ static void ui_labels(void) {
     const char *a = "A text area wraps its lines at its width, and edits by grapheme cluster.";
     check(bk_ui_add_text_area(ui, col, a, strlen(a), &area), "text area");
     check(bk_ui_set_wrap(ui, area, 1), "wrap");
-    BkSurface *s = bk_surface_new(300, 260);
+    BkSurface *s = NULL;
+    bk_surface_new(300, 260, &s);
     bk_surface_fill(s, 0x202228ffu);
     check(bk_ui_draw(ui, s), "draw");
     write_png("ui/ui.png", s);

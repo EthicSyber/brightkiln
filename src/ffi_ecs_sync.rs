@@ -748,7 +748,7 @@ pub unsafe extern "C" fn bk_ecs_anim_sync_add_clip(
 ) -> i32 {
     sync_only(&ANIMS, s as usize, "animation sync", |s| {
         let n = text(name, len, "clip name")?;
-        let a = read(clip, "clip")?.clone();
+        let a = crate::ffi_sprite::ANIMATIONS.with(clip as usize, |a| a.clone())?;
         s.add_clip(n, a);
         Ok(BK_OK)
     })
@@ -777,7 +777,7 @@ pub unsafe extern "C" fn bk_ecs_anim_sync_clip(
         let o = out(out_clip, "the clip")?;
         Ok(match s.clip(n) {
             Some(a) => {
-                *o = Box::into_raw(Box::new(a.clone()));
+                *o = crate::ffi_handle::as_ptr(crate::ffi_sprite::ANIMATIONS.insert(a.clone()));
                 1
             }
             None => {
@@ -1110,6 +1110,19 @@ pub unsafe extern "C" fn bk_ecs_place_sprite(
 
 type Images<'a, I> = BTreeMap<u32, (&'a I, Option<&'a SpriteSheet>)>;
 
+/// The handles of an image list, checking none is null.
+fn handles_of<I>(items: impl Iterator<Item = (u32, *const I)>, what: &str) -> Result<Vec<usize>, i32> {
+    items
+        .map(|(key, h)| {
+            if h.is_null() {
+                Err(fail(BK_ERR_NULL, format!("the {what} for key {key} is null")))
+            } else {
+                Ok(h as usize)
+            }
+        })
+        .collect()
+}
+
 fn image_map<'a, I>(items: &'a [(u32, *const I, *const SpriteSheet)], what: &str) -> Result<Images<'a, I>, i32> {
     let mut m = BTreeMap::new();
     for &(key, img, sheet) in items {
@@ -1135,11 +1148,19 @@ pub unsafe extern "C" fn bk_ecs_draw_sprites(
     image_count: usize,
 ) -> i32 {
     run(|| {
-        let t = out(target, "target surface")?;
         let ds = draws_in(draws, draw_count)?;
+        let list = slice(images, image_count, "image list")?;
+        let mut hs = handles_of(list.iter().map(|i| (i.key, i.surface)), "surface")?;
+        if hs.contains(&(target as usize)) {
+            return Err(invalid("a surface cannot be drawn onto itself"));
+        }
+        hs.push(target as usize);
+        let locked = crate::SURFACES.lock_many(&hs)?;
         let items: Vec<_> =
-            slice(images, image_count, "image list")?.iter().map(|i| (i.key, i.surface, i.sheet)).collect();
+            list.iter().map(|i| (i.key, locked.get(i.surface as usize) as *const Surface, i.sheet)).collect();
         let m = image_map(&items, "surface")?;
+        // SAFETY: locked above, and not one of the images.
+        let t = unsafe { &mut *locked.get(target as usize) };
         let cam = camera_opt(camera)?;
         let g = cam.as_ref().map(|c| lock(c));
         draw_sprites(t, &ds, g.as_deref(), &|k| m.get(&k).copied());
@@ -1159,18 +1180,24 @@ pub unsafe extern "C" fn bk_ecs_draw_sprites_gpu(
     image_count: usize,
 ) -> i32 {
     run(|| {
-        let t = out(target, "target canvas")?;
         let ds = draws_in(draws, draw_count)?;
-        let items: Vec<_> =
-            slice(images, image_count, "image list")?.iter().map(|i| (i.key, i.image, i.sheet)).collect();
-        let m = image_map(&items, "image")?;
-        if m.values().any(|(img, _)| !std::sync::Arc::ptr_eq(img.context(), t.context())) {
-            return Err(invalid("the image and the canvas belong to different GPU contexts"));
-        }
-        let cam = camera_opt(camera)?;
-        let g = cam.as_ref().map(|c| lock(c));
-        crate::ecs::draw_sprites_gpu(t, &ds, g.as_deref(), &|k| m.get(&k).copied());
-        Ok(BK_OK)
+        let list = slice(images, image_count, "image list")?;
+        let hs = handles_of(list.iter().map(|i| (i.key, i.image)), "image")?;
+        crate::ffi_gpu::with_canvas(target, |t| {
+            let locked = crate::ffi_gpu::GPU_IMAGES.lock_many(&hs)?;
+            let items: Vec<_> = list
+                .iter()
+                .map(|i| (i.key, locked.get(i.image as usize) as *const crate::gpu::GpuImage, i.sheet))
+                .collect();
+            let m = image_map(&items, "image")?;
+            if m.values().any(|(img, _)| !std::sync::Arc::ptr_eq(img.context(), t.context())) {
+                return Err(invalid("the image and the canvas belong to different GPU contexts"));
+            }
+            let cam = camera_opt(camera)?;
+            let g = cam.as_ref().map(|c| lock(c));
+            crate::ecs::draw_sprites_gpu(t, &ds, g.as_deref(), &|k| m.get(&k).copied());
+            Ok(BK_OK)
+        })?
     })
 }
 

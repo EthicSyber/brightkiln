@@ -225,10 +225,26 @@ fn find<T>(t: &Table<T>, h: usize, what: &str) -> Result<Arc<Mutex<T>>, i32> {
     })
 }
 
-fn remove<T>(t: &Table<T>, h: usize) {
-    if let Some(m) = lock(t).as_mut() {
-        m.remove(&h);
+/// A C `_free`: null is `BK_OK`, a handle not live `BK_ERR_HANDLE`.
+fn remove<T>(t: &Table<T>, h: usize, what: &str) -> i32 {
+    if h == 0 {
+        return BK_OK;
     }
+    let v = lock(t).as_mut().and_then(|m| m.remove(&h));
+    match v {
+        Some(v) => {
+            drop(v);
+            BK_OK
+        }
+        None => fail(
+            BK_ERR_HANDLE,
+            format!("that is not a live {what} handle: it was freed already, never made, or is another kind"),
+        ),
+    }
+}
+
+fn live<T>(t: &Table<T>) -> usize {
+    lock(t).as_ref().map_or(0, |m| m.len())
 }
 
 /// Runs the body of a C function: errors are codes (message set), a panic is `BK_ERR_PANIC`.
@@ -503,10 +519,17 @@ pub unsafe extern "C" fn bk_font_set_clone(set: *const BkFontSet, out_set: *mut 
     })
 }
 
-/// Frees a font set (null is ignored; layouts made from it keep their own copy).
+/// Frees a font set (layouts made from it keep their own copy). Null is `BK_OK`; a handle not live is
+/// `BK_ERR_HANDLE`.
 #[no_mangle]
-pub unsafe extern "C" fn bk_font_set_free(set: *mut BkFontSet) {
-    remove(&SETS, set as usize);
+pub unsafe extern "C" fn bk_font_set_free(set: *mut BkFontSet) -> i32 {
+    remove(&SETS, set as usize, "font set")
+}
+
+/// How many font set handles are live.
+#[no_mangle]
+pub extern "C" fn bk_font_set_live_handles() -> usize {
+    live(&SETS)
 }
 
 /// Adds every face of a TrueType or OpenType file (`len` bytes at `data`, copied; one face for `.ttf` and `.otf`,
@@ -682,10 +705,16 @@ pub unsafe extern "C" fn bk_rich_text_clone(rich: *const BkRichText, out_rich: *
     })
 }
 
-/// Frees rich text (null is ignored).
+/// Frees rich text. Null is `BK_OK`; a handle not live is `BK_ERR_HANDLE`.
 #[no_mangle]
-pub unsafe extern "C" fn bk_rich_text_free(rich: *mut BkRichText) {
-    remove(&RICH, rich as usize);
+pub unsafe extern "C" fn bk_rich_text_free(rich: *mut BkRichText) -> i32 {
+    remove(&RICH, rich as usize, "rich text")
+}
+
+/// How many rich text handles are live.
+#[no_mangle]
+pub extern "C" fn bk_rich_text_live_handles() -> usize {
+    live(&RICH)
 }
 
 /// Adds a span: bytes `start` to `end` (on character boundaries) styled by CSS declaration text. Spans nest: a new
@@ -812,10 +841,16 @@ pub unsafe extern "C" fn bk_font_set_layout(
     })
 }
 
-/// Frees a layout (null is ignored).
+/// Frees a layout. Null is `BK_OK`; a handle not live is `BK_ERR_HANDLE`.
 #[no_mangle]
-pub unsafe extern "C" fn bk_layout_free(layout: *mut BkLayout) {
-    remove(&LAYOUTS, layout as usize);
+pub unsafe extern "C" fn bk_layout_free(layout: *mut BkLayout) -> i32 {
+    remove(&LAYOUTS, layout as usize, "layout")
+}
+
+/// How many layout handles are live.
+#[no_mangle]
+pub extern "C" fn bk_layout_live_handles() -> usize {
+    live(&LAYOUTS)
 }
 
 /// Lays the text out again with options changed: the keys `options` gives change, the others stay.
@@ -981,9 +1016,7 @@ pub unsafe extern "C" fn bk_layout_selection_rects(
 #[no_mangle]
 pub unsafe extern "C" fn bk_layout_draw(layout: *const BkLayout, dst: *mut Surface, x: i32, y: i32) -> i32 {
     with_layout(layout, |l| {
-        // SAFETY: the caller promises a null or valid surface.
-        let s = unsafe { dst.as_mut() }.ok_or_else(|| fail(BK_ERR_NULL, "the surface is null"))?;
-        l.layout.draw(&l.set, s, x, y);
+        crate::with_surface(dst, |s| l.layout.draw(&l.set, s, x, y))?;
         Ok(BK_OK)
     })
 }
@@ -1014,9 +1047,7 @@ pub unsafe extern "C" fn bk_gpu_draw_layout(
     y: i32,
 ) -> i32 {
     with_layout(layout, |l| {
-        // SAFETY: the caller promises a null or valid canvas.
-        let c = unsafe { c.as_mut() }.ok_or_else(|| fail(BK_ERR_NULL, "the canvas is null"))?;
-        c.draw_layout(&l.set, &l.layout, x, y);
+        crate::ffi_gpu::with_canvas(c, |c| c.draw_layout(&l.set, &l.layout, x, y))?;
         Ok(BK_OK)
     })
 }

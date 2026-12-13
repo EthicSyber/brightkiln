@@ -514,7 +514,7 @@ impl GpuDisplay {
 
     /// The full path of a file dropped on (or dragged over) the window, by the serial in its event's `c`. The
     /// window keeps its last 256 paths; `None` for an older or unknown serial.
-    pub fn drop_path(&self, serial: u32) -> Option<String> {
+    pub fn drop_path(&self, serial: u32) -> Option<std::path::PathBuf> {
         self.input.borrow().drop_path(serial)
     }
 

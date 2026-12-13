@@ -102,9 +102,10 @@ fn guarded<T>(f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
 
 impl StreamDecoder {
     /// Opens a file for streaming. Only its headers are read now.
-    pub fn open(path: &str) -> Result<StreamDecoder, String> {
+    pub fn open(path: impl AsRef<std::path::Path>) -> Result<StreamDecoder, String> {
+        let path = path.as_ref();
         let src = FileSource::open(path)?;
-        guarded(|| Self::from_source(Box::new(src))).map_err(|e| format!("{path}: {e}"))
+        guarded(|| Self::from_source(Box::new(src))).map_err(|e| format!("{}: {e}", path.display()))
     }
 
     /// Streams from bytes already in memory (mostly useful for testing: memory use is the file's size).

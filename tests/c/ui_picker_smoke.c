@@ -72,7 +72,8 @@ int main(void) {
   /* The images the UI owns: the square's pixels read back at its size. */
   uint32_t iw = 0, ih = 0;
   CHECK(bk_ui_image_size(ui, 0x80000000u, &iw, &ih) == BK_OK && iw == 160 && ih == 160, 50);
-  BkSurface *s = bk_surface_new(1, 1);
+  BkSurface *s = NULL;
+  bk_surface_new(1, 1, &s);
   CHECK(bk_ui_image_read(ui, 0x80000000u, s) == BK_OK, 51);
   bk_surface_free(s);
   CHECK(bk_ui_image_owner(ui, 0x80000000u, &w) == 1 && w == picker, 52);

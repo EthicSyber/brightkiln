@@ -1,5 +1,5 @@
 """Particles: emitters that make, move and fade many small sprites or dots. A thin layer over the C particle API
-(``bk_emitter_*``, ``bk_particleset_*``).
+(``bk_emitter_*``, ``bk_particle_set_*``).
 
     from brightkiln import particles
 
@@ -46,6 +46,7 @@ import ctypes
 from ctypes import POINTER, Structure, c_char_p, c_float, c_int32, c_size_t, c_uint32, c_uint64, c_void_p
 
 from . import BrightkilnError, Surface, SpriteSheet, _CSpriteSheet, _L, _blend, _last_error, _rgba
+from ._paths import fspath as _fspath
 from .camera import Camera
 from .collide import _V
 from .collide import SpatialGrid as _SpatialGrid
@@ -145,28 +146,28 @@ _sig = {
     "bk_emitter_count": [_P, POINTER(c_size_t)],
     "bk_emitter_dropped": [_P, POINTER(c_uint64)],
     "bk_emitter_clear": [_P],
-    "bk_particleset_new": [c_uint32, POINTER(_P)],
-    "bk_particleset_free": [_P],
-    "bk_particleset_add": [_P, _P, POINTER(c_uint32)],
-    "bk_particleset_spawn": [_P, POINTER(_CConfig), _V, POINTER(c_uint32)],
-    "bk_particleset_emitter": [_P, c_uint32, POINTER(_P)],
-    "bk_particleset_contains": [_P, c_uint32],
-    "bk_particleset_is_one_shot": [_P, c_uint32],
-    "bk_particleset_remove": [_P, c_uint32, POINTER(_P)],
-    "bk_particleset_len": [_P, POINTER(c_size_t)],
-    "bk_particleset_ids": [_P, POINTER(c_uint32)] + _LIST,
-    "bk_particleset_particles": [_P, POINTER(_CParticle)] + _LIST,
-    "bk_particleset_particle_count": [_P, POINTER(c_size_t)],
-    "bk_particleset_clear": [_P],
-    "bk_particleset_update": [_P, c_float],
-    "bk_particleset_update_grid": [_P, c_float, _P],
-    "bk_particleset_update_world": [_P, c_float, _P],
+    "bk_particle_set_new": [c_uint32, POINTER(_P)],
+    "bk_particle_set_free": [_P],
+    "bk_particle_set_add": [_P, _P, POINTER(c_uint32)],
+    "bk_particle_set_spawn": [_P, POINTER(_CConfig), _V, POINTER(c_uint32)],
+    "bk_particle_set_emitter": [_P, c_uint32, POINTER(_P)],
+    "bk_particle_set_contains": [_P, c_uint32],
+    "bk_particle_set_is_one_shot": [_P, c_uint32],
+    "bk_particle_set_remove": [_P, c_uint32, POINTER(_P)],
+    "bk_particle_set_len": [_P, POINTER(c_size_t)],
+    "bk_particle_set_ids": [_P, POINTER(c_uint32)] + _LIST,
+    "bk_particle_set_particles": [_P, POINTER(_CParticle)] + _LIST,
+    "bk_particle_set_particle_count": [_P, POINTER(c_size_t)],
+    "bk_particle_set_clear": [_P],
+    "bk_particle_set_update": [_P, c_float],
+    "bk_particle_set_update_grid": [_P, c_float, _P],
+    "bk_particle_set_update_world": [_P, c_float, _P],
     "bk_surface_draw_particles": [_P, POINTER(_CParticle), c_size_t, POINTER(_CStyle), _P, _P],
     "bk_surface_draw_emitter": [_P, _P, POINTER(_CStyle), _P, _P],
-    "bk_surface_draw_particleset": [_P, _P, POINTER(_CStyle), _P, _P],
+    "bk_surface_draw_particle_set": [_P, _P, POINTER(_CStyle), _P, _P],
     "bk_gpu_canvas_draw_particles": [_P, POINTER(_CParticle), c_size_t, POINTER(_CStyle), _P, _P],
     "bk_gpu_canvas_draw_emitter": [_P, _P, POINTER(_CStyle), _P, _P],
-    "bk_gpu_canvas_draw_particleset": [_P, _P, POINTER(_CStyle), _P, _P],
+    "bk_gpu_canvas_draw_particle_set": [_P, _P, POINTER(_CStyle), _P, _P],
 }
 for _n, _a in _sig.items():
     try:
@@ -174,9 +175,9 @@ for _n, _a in _sig.items():
     except AttributeError:  # bk_gpu_canvas_draw_*: this build has no GPU support
         continue
     _fn.restype, _fn.argtypes = c_int32, _a
-for _n in ("bk_emitter_live_handles", "bk_particleset_live_handles"):
+for _n in ("bk_emitter_live_handles", "bk_particle_set_live_handles"):
     getattr(_L, _n).restype, getattr(_L, _n).argtypes = c_size_t, []
-_emitter_free, _set_free = _L.bk_emitter_free, _L.bk_particleset_free
+_emitter_free, _set_free = _L.bk_emitter_free, _L.bk_particle_set_free
 
 
 class PresetParseError(ValueError):
@@ -531,13 +532,8 @@ def _update(plain, grid_fn, world_fn, handle, dt, collide):
 
 
 def _path_arg(path):
-    if hasattr(path, "__fspath__"):
-        path = path.__fspath__()
-    if isinstance(path, bytes):
-        return path
-    if not isinstance(path, str):
-        raise TypeError("path must be a str, bytes or path-like object")
-    return path.encode("utf-8")
+    """A path (str, bytes or path-like) as the system's bytes (see `brightkiln._paths`)."""
+    return _fspath(path)
 
 
 def _config_arg(config):
@@ -812,7 +808,7 @@ class ParticleSet:
 
     def __init__(self, seed=0):
         out = _P()
-        _check(_L.bk_particleset_new(_seed(seed), ctypes.byref(out)))
+        _check(_L.bk_particle_set_new(_seed(seed), ctypes.byref(out)))
         self._h = out.value
 
     @property
@@ -845,7 +841,7 @@ class ParticleSet:
         if not isinstance(emitter, Emitter):
             raise TypeError("add needs a particles.Emitter")
         out = c_uint32()
-        _check(_L.bk_particleset_add(self._handle, emitter._handle, ctypes.byref(out)))
+        _check(_L.bk_particle_set_add(self._handle, emitter._handle, ctypes.byref(out)))
         return out.value
 
     def spawn(self, config, pos):
@@ -853,65 +849,65 @@ class ParticleSet:
         done. Give it a `duration` (or stop it) or it never finishes. Returns its id."""
         config = _config_arg(config)
         out = c_uint32()
-        _check(_L.bk_particleset_spawn(self._handle, ctypes.byref(config._c), _vec(pos, "pos"), ctypes.byref(out)))
+        _check(_L.bk_particle_set_spawn(self._handle, ctypes.byref(config._c), _vec(pos, "pos"), ctypes.byref(out)))
         return out.value
 
     def get(self, id):  # noqa: A002
         """The emitter with this id as an `Emitter` that refers to it in the set (move it, stop it, read its
         particles), or None. Once it leaves the set, using it raises ``ValueError``."""
         out = _P()
-        if not _check(_L.bk_particleset_emitter(self._handle, _uint(id, "id"), ctypes.byref(out))):
+        if not _check(_L.bk_particle_set_emitter(self._handle, _uint(id, "id"), ctypes.byref(out))):
             return None
         return Emitter._adopt(out.value, self)
 
     def __contains__(self, id):  # noqa: A002
-        return isinstance(id, int) and 0 <= id < 2**32 and bool(_check(_L.bk_particleset_contains(self._handle, id)))
+        return isinstance(id, int) and 0 <= id < 2**32 and bool(_check(_L.bk_particle_set_contains(self._handle, id)))
 
     def is_one_shot(self, id):  # noqa: A002
         """Whether the emitter was made by `spawn` and so removes itself when done (False for no such id)."""
-        return bool(_check(_L.bk_particleset_is_one_shot(self._handle, _uint(id, "id"))))
+        return bool(_check(_L.bk_particle_set_is_one_shot(self._handle, _uint(id, "id"))))
 
     def remove(self, id):  # noqa: A002
         """Take the emitter with this id out, particles and all, and return it as a separate `Emitter`; None if there
         is no such id."""
         out = _P()
-        if not _check(_L.bk_particleset_remove(self._handle, _uint(id, "id"), ctypes.byref(out))):
+        if not _check(_L.bk_particle_set_remove(self._handle, _uint(id, "id"), ctypes.byref(out))):
             return None
         return Emitter._adopt(out.value)
 
     def __len__(self):
         out = c_size_t()
-        _check(_L.bk_particleset_len(self._handle, ctypes.byref(out)))
+        _check(_L.bk_particle_set_len(self._handle, ctypes.byref(out)))
         return out.value
 
     def ids(self):
         """The emitters' ids, lowest first (a list)."""
         n = len(self)
         arr, got = (c_uint32 * max(n, 1))(), c_size_t()
-        _check(_L.bk_particleset_ids(self._handle, arr, n, ctypes.byref(got)))
+        _check(_L.bk_particle_set_ids(self._handle, arr, n, ctypes.byref(got)))
         return list(arr[: min(n, got.value)])
 
     def particles(self):
         """Every live particle (a list of `Particle`): emitters lowest id first, each oldest first (the order to draw
         them in)."""
         h = self._handle
-        return _read_list(_L.bk_particleset_particles, h, self.particle_count)
+        return _read_list(_L.bk_particle_set_particles, h, self.particle_count)
 
     def particle_count(self):
         """Live particles over all emitters."""
         out = c_size_t()
-        _check(_L.bk_particleset_particle_count(self._handle, ctypes.byref(out)))
+        _check(_L.bk_particle_set_particle_count(self._handle, ctypes.byref(out)))
         return out.value
 
     def clear(self):
         """Remove every emitter. Ids are still never reused."""
-        _check(_L.bk_particleset_clear(self._handle))
+        _check(_L.bk_particle_set_clear(self._handle))
 
     def update(self, dt, collide=None):
         """Update every emitter (lowest id first), then remove one-shot emitters that are done. With `collide` (a
         `collide.SpatialGrid` or a `collide.World`), particles collide with it as their configs say (see
         `Emitter.update`)."""
-        _update(_L.bk_particleset_update, _L.bk_particleset_update_grid, _L.bk_particleset_update_world, self._handle,
+        _update(_L.bk_particle_set_update, _L.bk_particle_set_update_grid, _L.bk_particle_set_update_world, self._handle,
                 dt, collide)
 
     def __repr__(self):
@@ -997,14 +993,14 @@ def _draw(target, source, style, camera):
             raise TypeError("drawing on a Surface needs a style whose image is a Surface")
         if image is not None and image._handle == target._handle:
             raise ValueError("a surface cannot draw particles of itself; use copy() first")
-        fns = (_L.bk_surface_draw_particles, _L.bk_surface_draw_emitter, _L.bk_surface_draw_particleset)
+        fns = (_L.bk_surface_draw_particles, _L.bk_surface_draw_emitter, _L.bk_surface_draw_particle_set)
     else:
         from . import gpu
 
         image = style.image
         if image is not None and not isinstance(image, gpu.Image):
             raise TypeError("drawing on a gpu.Canvas needs a style whose image is a gpu.Image")
-        fns = (_L.bk_gpu_canvas_draw_particles, _L.bk_gpu_canvas_draw_emitter, _L.bk_gpu_canvas_draw_particleset)
+        fns = (_L.bk_gpu_canvas_draw_particles, _L.bk_gpu_canvas_draw_emitter, _L.bk_gpu_canvas_draw_particle_set)
     img = image._handle if image is not None else None
     try:
         if isinstance(source, Emitter):
@@ -1028,4 +1024,4 @@ def _draw(target, source, style, camera):
 
 def live_handles():
     """How many native emitters and particle sets are alive, as (emitters, sets) (for finding leaks)."""
-    return (_L.bk_emitter_live_handles(), _L.bk_particleset_live_handles())
+    return (_L.bk_emitter_live_handles(), _L.bk_particle_set_live_handles())

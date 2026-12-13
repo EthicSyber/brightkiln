@@ -39,28 +39,43 @@ typedef struct { BkGpuWindow *main; BkGpuWindow *gextra; BkDisplay *sextra; int 
 
 static void many_release(void *user) { ((Many *)user)->released++; }
 
+/* A GPU window's canvas and a software window's surface (0.36: through out pointers; the same handle every time). */
+static BkGpuCanvas *canvas_of(BkGpuWindow *w) {
+  BkGpuCanvas *c = NULL;
+  bk_gpu_window_canvas(w, &c);
+  return c;
+}
+static BkSurface *surface_of(BkDisplay *d) {
+  BkSurface *s = NULL;
+  bk_display_surface(d, &s);
+  return s;
+}
+
 static int32_t gpu_extra(void *user, BkGpuWindow *w) {
   ((Many *)user)->g++;
-  return bk_gpu_canvas_clear(bk_gpu_window_canvas(w), 0x00a000ffu) == BK_OK;
+  return bk_gpu_canvas_clear(canvas_of(w), 0x00a000ffu) == BK_OK;
 }
 
 static int32_t soft_extra(void *user, BkDisplay *d) {
   ((Many *)user)->s++;
-  return bk_surface_fill(bk_display_surface(d), 0x0000a0ffu) == BK_OK;
+  return bk_surface_fill(surface_of(d), 0x0000a0ffu) == BK_OK;
 }
 
 static int32_t many_frame(void *user, BkGpuWindow *w) {
   Many *m = user;
-  bk_gpu_canvas_clear(bk_gpu_window_canvas(w), 0xa00000ffu);
+  bk_gpu_canvas_clear(canvas_of(w), 0xa00000ffu);
   return ++m->frames < 30;
 }
 
 static int run_many(void) {
   Many m;
   memset(&m, 0, sizeof m);
-  m.main = bk_gpu_window_open(120, 90, "gpu smoke run main");
-  m.gextra = bk_gpu_window_open(80, 60, "gpu smoke run extra");
-  m.sextra = bk_display_open(80, 60, "gpu smoke run software extra");
+  m.main = NULL;
+  bk_gpu_window_open(120, 90, "gpu smoke run main", &m.main);
+  m.gextra = NULL;
+  bk_gpu_window_open(80, 60, "gpu smoke run extra", &m.gextra);
+  m.sextra = NULL;
+  bk_display_open(80, 60, "gpu smoke run software extra", &m.sextra);
   CHECK(m.main != NULL && m.gextra != NULL && m.sextra != NULL, 70);
   BkGpuFrameFn bad = {&m, NULL, many_release};
   CHECK(bk_gpu_window_set_on_frame(m.gextra, &bad) == BK_ERR_INVALID && m.released == 0, 71);
@@ -80,20 +95,23 @@ static int run_many(void) {
 int main(void) {
   BkWindowOptions o = bk_window_options(160, 120);
   o.vsync = 9;
-  CHECK(bk_gpu_window_open_ex(&o, "x", 1) == NULL, 1);               /* refused before any window is made */
+  BkGpuWindow *none = NULL;
+  CHECK(bk_gpu_window_open_ex(&o, "x", 1, &none) == BK_ERR_INVALID && none == NULL, 1); /* refused before any window */
   CHECK(strstr(last_error(), "BK_VSYNC_IMMEDIATE (2)") != NULL, 2);
   o.vsync = BK_VSYNC_FIFO;
   o.window_mode = BK_WINDOW_EXCLUSIVE;
-  CHECK(bk_gpu_window_open_ex(&o, "x", 1) == NULL, 3);
-  CHECK(bk_gpu_window_open_ex(NULL, "x", 1) == NULL, 4);
+  CHECK(bk_gpu_window_open_ex(&o, "x", 1, &none) == BK_ERR_INVALID, 3);
+  CHECK(bk_gpu_window_open_ex(NULL, "x", 1, &none) == BK_ERR_NULL, 4);
   o.window_mode = BK_WINDOW_WINDOWED;
 
   o.surface = BK_SURFACE_FOLLOW;
   o.vsync = BK_VSYNC_MAILBOX;
   const char *title = "gpu display smoke";
-  BkGpuWindow *d = bk_gpu_window_open_ex(&o, title, strlen(title));
+  BkGpuWindow *d = NULL;
+  bk_gpu_window_open_ex(&o, title, strlen(title), &d);
   if (!d) { printf("SKIP: no GPU window: %s\n", last_error()); printf("gpu display smoke ok\n"); return 0; }
-  BkGpuCanvas *cv = bk_gpu_window_canvas(d);
+  BkGpuCanvas *cv = NULL;
+  bk_gpu_window_canvas(d, &cv);
   double scale = 0;
   uint32_t w = 0, h = 0;
   CHECK(bk_gpu_window_scale_factor(d, &scale) == BK_OK && scale > 0, 5);
@@ -103,7 +121,8 @@ int main(void) {
 
   /* Vsync: the mode asked for, or FIFO where the system lacks it; FIFO is always offered. */
   uint32_t vs[4];
-  size_t nv = bk_gpu_window_vsync_modes(d, vs, 4);
+  size_t nv = 0;
+  CHECK(bk_gpu_window_vsync_modes(d, vs, 4, &nv) == BK_OK, 62);
   CHECK(nv >= 1 && nv <= 3 && vs[0] == BK_VSYNC_FIFO, 9);
   int v = bk_gpu_window_vsync(d);
   CHECK(v == BK_VSYNC_MAILBOX || v == BK_VSYNC_FIFO, 10);
@@ -123,7 +142,7 @@ int main(void) {
   CHECK(bk_gpu_canvas_resize(cv, 20, 10) == BK_OK && bk_gpu_canvas_width(cv) == 20, 15);
   CHECK(bk_gpu_window_flip(d) == BK_OK, 16);                         /* a fixed canvas is scaled to the window */
   CHECK(bk_gpu_window_set_surface_mode(d, BK_SURFACE_FOLLOW, 1) == BK_OK, 17);
-  CHECK(bk_gpu_window_canvas(d) == cv, 18);
+  CHECK(canvas_of(d) == cv, 18);
   CHECK(bk_gpu_canvas_width(cv) == w && bk_gpu_canvas_height(cv) == h, 19);
   BkInputEvent e;
   CHECK(wait_resized(d, &e), 20);
@@ -146,7 +165,8 @@ int main(void) {
   int monitors = bk_gpu_window_monitor_count(d);
   CHECK(monitors >= 0 && bk_gpu_window_window_mode(d) >= 0, 31);
   CHECK(bk_gpu_window_set_window_mode(d, BK_WINDOW_EXCLUSIVE, -1, NULL) == BK_ERR_INVALID, 32);
-  CHECK(bk_gpu_window_video_modes(d, (uint32_t)monitors, NULL, 0) == 0, 33);
+  size_t count = 0;
+  CHECK(bk_gpu_window_video_modes(d, (uint32_t)monitors, NULL, 0, &count) == BK_ERR_INVALID, 33);
   if (monitors > 0) {
     BkMonitorInfo info;
     CHECK(bk_gpu_window_monitor_info(d, 0, &info) == BK_OK && info.height > 0, 34);
@@ -167,16 +187,19 @@ int main(void) {
   CHECK(bk_gpu_window_window_mode_changing(NULL) == 0, 92);
 
   /* A second GPU window shares the first one's context, so an image made for one draws in the other. */
-  BkSurface *px = bk_surface_new(4, 4);
-  BkGpuImage *img = bk_gpu_window_image_new(d, px);
+  BkSurface *px = NULL;
+  bk_surface_new(4, 4, &px);
+  BkGpuImage *img = NULL;
+  bk_gpu_window_image_new(d, px, &img);
   CHECK(img != NULL, 50);
   BkWindowOptions o2 = bk_window_options(100, 60);
   const char *title2 = "gpu display smoke two";
-  BkGpuWindow *d2 = bk_gpu_window_open_ex(&o2, title2, strlen(title2));
+  BkGpuWindow *d2 = NULL;
+  bk_gpu_window_open_ex(&o2, title2, strlen(title2), &d2);
   if (!d2) { printf("no second GPU window: %s\n", last_error()); return 51; }
   uint32_t id1 = bk_gpu_window_id(d), id2 = bk_gpu_window_id(d2);
   CHECK(id1 >= 1 && id2 > id1 && bk_gpu_window_id(NULL) == 0, 52);
-  CHECK(bk_gpu_canvas_blit_ex(bk_gpu_window_canvas(d2), img, 1, 1, NULL) == BK_OK, 53);
+  CHECK(bk_gpu_canvas_blit_ex(canvas_of(d2), img, 1, 1, NULL) == BK_OK, 53);
   CHECK(bk_gpu_window_flip(d2) == BK_OK && bk_gpu_window_flip(d) == BK_OK, 54);
   for (int i = 0; i < 20; i++) {                                      /* each window gets only its own events */
     BkInputEvent x;
@@ -184,14 +207,17 @@ int main(void) {
     while (bk_gpu_window_poll(d2, &x) == 1) CHECK(x.window == id2, 56);
   }
   /* A window on a context of its own: that image is refused there, one made on its context draws. */
-  CHECK(bk_gpu_window_open_shared(&o2, "x", 1, NULL) == NULL, 57);
-  BkGpuContext *own = bk_gpu_context_new();
-  BkGpuWindow *d3 = own ? bk_gpu_window_open_shared(&o2, "gpu display smoke three", 23, own) : NULL;
+  CHECK(bk_gpu_window_open_shared(&o2, "x", 1, NULL, &none) == BK_ERR_NULL, 57);
+  BkGpuContext *own = NULL;
+  bk_gpu_context_new(&own);
+  BkGpuWindow *d3 = NULL;
+  if (own) bk_gpu_window_open_shared(&o2, "gpu display smoke three", 23, own, &d3);
   if (d3) {
     CHECK(bk_gpu_window_id(d3) > id2, 58);
-    CHECK(bk_gpu_canvas_blit_ex(bk_gpu_window_canvas(d3), img, 1, 1, NULL) == BK_ERR_INVALID, 59);
-    BkGpuImage *img3 = bk_gpu_image_new(own, px);
-    CHECK(img3 != NULL && bk_gpu_canvas_blit_ex(bk_gpu_window_canvas(d3), img3, 1, 1, NULL) == BK_OK, 60);
+    CHECK(bk_gpu_canvas_blit_ex(canvas_of(d3), img, 1, 1, NULL) == BK_ERR_INVALID, 59);
+    BkGpuImage *img3 = NULL;
+    bk_gpu_image_new(own, px, &img3);
+    CHECK(img3 != NULL && bk_gpu_canvas_blit_ex(canvas_of(d3), img3, 1, 1, NULL) == BK_OK, 60);
     CHECK(bk_gpu_window_flip(d3) == BK_OK, 61);
     bk_gpu_image_free(img3);
     bk_gpu_window_close(d3);
@@ -205,17 +231,20 @@ int main(void) {
   CHECK(bk_gpu_window_cursor(d) == BK_CURSOR_ARROW, 80);
   CHECK(bk_gpu_window_set_cursor(d, BK_CURSOR_RESIZE_NWSE) == BK_OK && bk_gpu_window_cursor(d) == 7, 81);
   CHECK(bk_gpu_window_set_cursor(d, 99) == BK_ERR_INVALID && bk_gpu_window_cursor(d) == 7, 82);
-  CHECK(bk_gpu_window_drop_path(d, 1, NULL, 0) == 0, 83);
-  bk_gpu_window_close(d);
+  size_t pl = 0;
+  CHECK(bk_gpu_window_drop_path(d, 1, NULL, 0, &pl) == BK_ERR_INVALID, 83);
+  CHECK(bk_gpu_canvas_free(cv) == BK_ERR_INVALID, 63); /* the window's: it frees it */
+  CHECK(bk_gpu_window_close(d) == BK_OK && bk_gpu_window_close(d) == BK_ERR_HANDLE, 64);
+  CHECK(bk_gpu_canvas_clear(cv, 0) == BK_ERR_HANDLE, 65); /* the canvas went with its window */
   CHECK(bk_gpu_window_set_cursor(NULL, 0) == BK_ERR_NULL && bk_gpu_window_cursor(NULL) == 0, 84);
-  CHECK(bk_gpu_window_drop_path(NULL, 1, NULL, 0) == 0, 85);
+  CHECK(bk_gpu_window_drop_path(NULL, 1, NULL, 0, &pl) == BK_ERR_NULL, 85);
 
   CHECK(bk_gpu_window_vsync(NULL) == BK_ERR_NULL && bk_gpu_window_set_vsync(NULL, 0) == BK_ERR_NULL, 36);
-  CHECK(bk_gpu_window_vsync_modes(NULL, NULL, 0) == 0 && bk_gpu_canvas_resize(NULL, 1, 1) == BK_ERR_NULL, 37);
+  CHECK(bk_gpu_window_vsync_modes(NULL, NULL, 0, &count) == BK_ERR_NULL && bk_gpu_canvas_resize(NULL, 1, 1) == BK_ERR_NULL, 37);
   CHECK(bk_gpu_window_surface_mode(NULL) == BK_ERR_NULL && bk_gpu_window_scale_factor(NULL, &scale) == BK_ERR_NULL, 38);
   CHECK(bk_gpu_window_set_min_size(NULL, 1, 1) == BK_ERR_NULL && bk_gpu_window_window_mode(NULL) == BK_ERR_NULL, 39);
   BkWindowOptions ok = bk_window_options(1, 1);
-  CHECK(bk_gpu_window_open_ex(&ok, NULL, 5) == NULL, 40);             /* a null title with a length */
+  CHECK(bk_gpu_window_open_ex(&ok, NULL, 5, &none) == BK_ERR_NULL, 40); /* a null title with a length */
   int many = run_many();
   if (many) return many;
   printf("gpu display smoke ok\n");

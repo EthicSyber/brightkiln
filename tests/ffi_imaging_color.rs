@@ -12,6 +12,13 @@ use brightkiln::imaging::doc::{Document, History, View};
 use brightkiln::imaging::{Depth, ImageMeta, Mode, PixelFormat, Raster, Runner};
 use brightkiln::*;
 use std::ptr::{null, null_mut};
+#[path = "support/old_api.rs"]
+mod old_api;
+#[allow(unused_imports)]
+use old_api::bk_surface_new;
+
+/// A handle number no object has (far past any the tests make).
+const DEAD_HANDLE: usize = 1 << 40;
 
 fn message() -> String {
     let mut buf = vec![0u8; 2048];
@@ -320,7 +327,7 @@ fn documents_assign_convert_and_draw_in_linear_light() {
         ok(bk_img_doc_assign_profile(d, null()));
         fails(bk_img_doc_convert_profile(d, null()), "null");
         fails(bk_img_doc_set_linear_light(d, 2), "0 or 1");
-        fails(bk_img_doc_assign_profile(d, 7 as *const BkImgProfile), "profile handle");
+        fails(bk_img_doc_assign_profile(d, DEAD_HANDLE as *const BkImgProfile), "profile handle");
         ok(bk_img_profile_free(p3));
         ok(bk_img_profile_free(lin));
         ok(bk_img_doc_free(d));
@@ -389,7 +396,7 @@ fn a_picker_draws_through_a_transform() {
         ok(bk_ui_set_color_picker_display(ui, id, null()));
         assert!(draw(ui) == plain);
         assert!(bk_ui_set_color_picker_display(ui, 999, t) < 0);
-        assert!(bk_ui_set_color_picker_display(ui, id, 5 as *const BkImgTransform) < 0);
+        assert!(bk_ui_set_color_picker_display(ui, id, DEAD_HANDLE as *const BkImgTransform) < 0);
         ok(bk_img_transform_free(t));
         ok(bk_img_profile_free(a));
         ok(bk_img_profile_free(b));

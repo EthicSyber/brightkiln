@@ -11,6 +11,13 @@ use scene::{key_of, picture};
 use std::ffi::c_void;
 use std::os::raw::c_char;
 use std::ptr::{null, null_mut};
+#[path = "support/old_api.rs"]
+mod old_api;
+#[allow(unused_imports)]
+use old_api::{via_handle, via_handle_ref};
+
+/// A handle number no object has (far past any the tests make).
+const DEAD_HANDLE: usize = 1 << 40;
 
 const NAMES: [&str; 6] = ["Apple", "apricot", "Banana", "blueberry", "Cherry", "Date"];
 
@@ -150,11 +157,11 @@ fn a_grid_draws_its_copies_through_a_transform() {
         ok(bk_ui_add_thumbnail_grid(ui, BK_UI_ROOT, &mut g));
         let p = picture(1);
         let read = |ui: *mut BkUi| -> Vec<u8> {
-            ok(bk_ui_set_thumbnail(ui, g, key_of(1), &p));
+            ok(via_handle_ref(&p, |h__| bk_ui_set_thumbnail(ui, g, key_of(1), h__)));
             let mut img = 0u32;
             assert_eq!(bk_ui_thumbnail_image(ui, g, key_of(1), &mut img), 1);
             let mut px = Surface::new(1, 1);
-            ok(bk_ui_image_read(ui, img, &mut px));
+            ok(via_handle(&mut px, |h__| bk_ui_image_read(ui, img, h__)));
             px.as_bytes().to_vec()
         };
         let plain = read(ui);
@@ -181,7 +188,7 @@ fn a_grid_draws_its_copies_through_a_transform() {
         ok(bk_ui_set_thumbnail_display(ui, g, null()));
         assert_eq!(read(ui), plain);
         assert!(bk_ui_set_thumbnail_display(ui, 999, t) < 0);
-        assert!(bk_ui_set_thumbnail_display(ui, g, 0x7654_3210 as *const BkImgTransform) < 0);
+        assert!(bk_ui_set_thumbnail_display(ui, g, DEAD_HANDLE as *const BkImgTransform) < 0);
         ok(bk_img_transform_free(t));
         ok(bk_img_profile_free(a));
         ok(bk_img_profile_free(b));

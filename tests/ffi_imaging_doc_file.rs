@@ -13,6 +13,9 @@ use std::os::raw::c_char;
 use std::ptr::{null, null_mut};
 use std::sync::Mutex;
 
+/// A handle number no object has (far past any the tests make).
+const DEAD_HANDLE: usize = 1 << 40;
+
 static SERIAL: Mutex<()> = Mutex::new(());
 
 fn serial() -> std::sync::MutexGuard<'static, ()> {
@@ -212,7 +215,7 @@ fn errors() {
         assert_ne!(bk_img_doc_export_layers(h, p, n, null(), &mut files), BK_OK);
         assert!(message().contains("unknown field {nope}"), "{}", message());
         assert_eq!(bk_img_doc_export(h, null(), 0, null(), null_mut(), &mut len), BK_ERR_NULL);
-        assert_eq!(bk_img_layer_files_count(8 as *const BkImgLayerFiles, &mut len), BK_ERR_HANDLE);
+        assert_eq!(bk_img_layer_files_count(DEAD_HANDLE as *const BkImgLayerFiles, &mut len), BK_ERR_HANDLE);
         ok(bk_img_doc_free(h));
         assert_eq!(bk_img_doc_export(h, null(), 0, null(), &mut data, &mut len), BK_ERR_HANDLE);
         ok(bk_img_layer_files_free(null_mut()));
