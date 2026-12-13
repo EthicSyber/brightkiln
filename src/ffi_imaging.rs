@@ -152,9 +152,11 @@ pub struct BkImgMeta {
 }
 
 /// The settings of long calls, shared between threads: the number of threads to use and a cancel flag any thread
-/// may set. Free with `bk_img_control_free`.
+/// may set. The imaging calls take one (threads and cancel), and so do the `_ctl` forms of the long data, zip,
+/// compress and ECS calls (cancel only: they run on one thread). Free with `bk_control_free`. Before 0.36 it was
+/// `BkImgControl` with `bk_img_control_*` calls: those names stay as `#define`s until 0.37.
 #[allow(dead_code)]
-pub struct BkImgControl {
+pub struct BkControl {
     _private: [u8; 0],
 }
 
@@ -468,9 +470,21 @@ pub(crate) fn with_meta(h: *const BkImgMeta, f: impl FnOnce(&mut ImageMeta) -> R
     })
 }
 
+/// A runner on one thread with a control handle's cancel flag, for the `_ctl` forms outside imaging (null: no
+/// flag). The flag is not checked here: the Rust `_on` call checks it first and fails with its own module's
+/// cancelled error. A stale handle is `BK_ERR_HANDLE`.
+pub(crate) fn control_runner(h: *const BkControl) -> Result<crate::Runner, i32> {
+    if h.is_null() {
+        return Ok(crate::Runner::new(1));
+    }
+    let s = find(&CONTROLS, h as usize, "control")?;
+    let flag = lock(&s).cancel.clone();
+    Ok(crate::Runner::new(1).with_cancel(flag))
+}
+
 /// The threads and cancel flag of a control handle; null is all cores and no flag. A set flag stops the call
 /// before it starts.
-pub(crate) fn ctl(h: *const BkImgControl) -> Result<(usize, Option<Arc<AtomicBool>>), i32> {
+pub(crate) fn ctl(h: *const BkControl) -> Result<(usize, Option<Arc<AtomicBool>>), i32> {
     if h.is_null() {
         return Ok((0, None));
     }
@@ -489,7 +503,7 @@ pub(crate) type Counters = Arc<crate::imaging::batch::Progress>;
 pub(crate) type ControlParts = (usize, Option<Arc<AtomicBool>>, Option<Counters>);
 
 /// [`ctl`] with the control's progress counters (null control: none).
-pub(crate) fn ctl_progress(h: *const BkImgControl) -> Result<ControlParts, i32> {
+pub(crate) fn ctl_progress(h: *const BkControl) -> Result<ControlParts, i32> {
     if h.is_null() {
         return Ok((0, None, None));
     }
@@ -500,13 +514,13 @@ pub(crate) fn ctl_progress(h: *const BkImgControl) -> Result<ControlParts, i32> 
 }
 
 /// A control's progress counters (the handle must be live; a set cancel flag is fine).
-pub(crate) fn control_progress(h: *const BkImgControl) -> Result<Counters, i32> {
+pub(crate) fn control_progress(h: *const BkControl) -> Result<Counters, i32> {
     let s = find(&CONTROLS, h as usize, "control")?;
     let p = lock(&s).progress.clone();
     Ok(p)
 }
 
-fn with_control(h: *const BkImgControl, f: impl FnOnce(&mut Control) -> Result<i32, i32>) -> i32 {
+fn with_control(h: *const BkControl, f: impl FnOnce(&mut Control) -> Result<i32, i32>) -> i32 {
     irun(|| {
         let s = find(&CONTROLS, h as usize, "control")?;
         let mut c = lock(&s);
@@ -983,9 +997,9 @@ pub extern "C" fn bk_img_format_can_animate(format: u32) -> i32 {
 
 // ------------------------------------------------------------------ control
 
-/// Makes a control handle: all cores (threads 0), not cancelled. Free with `bk_img_control_free`.
+/// Makes a control handle: all cores (threads 0), not cancelled. Free with `bk_control_free`.
 #[no_mangle]
-pub unsafe extern "C" fn bk_img_control_new(out_control: *mut *mut BkImgControl) -> i32 {
+pub unsafe extern "C" fn bk_control_new(out_control: *mut *mut BkControl) -> i32 {
     irun(|| {
         let o = out(out_control, "the new control")?;
         let c = Control {
@@ -993,14 +1007,14 @@ pub unsafe extern "C" fn bk_img_control_new(out_control: *mut *mut BkImgControl)
             cancel: Arc::new(AtomicBool::new(false)),
             progress: Arc::new(crate::imaging::batch::Progress::new()),
         };
-        *o = add(&CONTROLS, c) as *mut BkImgControl;
+        *o = add(&CONTROLS, c) as *mut BkControl;
         Ok(BK_OK)
     })
 }
 
 /// Frees the handle (null is fine). A call already running with it keeps its own reference to the cancel flag.
 #[no_mangle]
-pub unsafe extern "C" fn bk_img_control_free(control: *mut BkImgControl) -> i32 {
+pub unsafe extern "C" fn bk_control_free(control: *mut BkControl) -> i32 {
     if control.is_null() {
         return BK_OK;
     }
@@ -1009,13 +1023,13 @@ pub unsafe extern "C" fn bk_img_control_free(control: *mut BkImgControl) -> i32 
 
 /// How many control handles are live (for finding leaks).
 #[no_mangle]
-pub extern "C" fn bk_img_control_live_handles() -> usize {
+pub extern "C" fn bk_control_live_handles() -> usize {
     table(&CONTROLS, |t| t.len())
 }
 
 /// Sets the threads calls with this control use (0: one per core). Results never depend on it.
 #[no_mangle]
-pub unsafe extern "C" fn bk_img_control_set_threads(control: *mut BkImgControl, threads: usize) -> i32 {
+pub unsafe extern "C" fn bk_control_set_threads(control: *mut BkControl, threads: usize) -> i32 {
     with_control(control, |c| {
         c.threads = threads;
         Ok(BK_OK)
@@ -1024,17 +1038,17 @@ pub unsafe extern "C" fn bk_img_control_set_threads(control: *mut BkImgControl, 
 
 /// The threads calls with this control use (0: one per core).
 #[no_mangle]
-pub unsafe extern "C" fn bk_img_control_threads(control: *const BkImgControl, threads: *mut usize) -> i32 {
-    with_control(control as *mut BkImgControl, |c| {
+pub unsafe extern "C" fn bk_control_threads(control: *const BkControl, threads: *mut usize) -> i32 {
+    with_control(control as *mut BkControl, |c| {
         *out(threads, "the threads")? = c.threads;
         Ok(BK_OK)
     })
 }
 
 /// Sets the cancel flag (from any thread): calls given this control stop as soon as they can with
-/// `BK_ERR_CANCELLED`, and new calls given it fail at once until `bk_img_control_reset`.
+/// `BK_ERR_CANCELLED`, and new calls given it fail at once until `bk_control_reset`.
 #[no_mangle]
-pub unsafe extern "C" fn bk_img_control_cancel(control: *mut BkImgControl) -> i32 {
+pub unsafe extern "C" fn bk_control_cancel(control: *mut BkControl) -> i32 {
     with_control(control, |c| {
         c.cancel.store(true, Ordering::Relaxed);
         Ok(BK_OK)
@@ -1043,7 +1057,7 @@ pub unsafe extern "C" fn bk_img_control_cancel(control: *mut BkImgControl) -> i3
 
 /// Clears the cancel flag.
 #[no_mangle]
-pub unsafe extern "C" fn bk_img_control_reset(control: *mut BkImgControl) -> i32 {
+pub unsafe extern "C" fn bk_control_reset(control: *mut BkControl) -> i32 {
     with_control(control, |c| {
         c.cancel.store(false, Ordering::Relaxed);
         Ok(BK_OK)
@@ -1052,8 +1066,8 @@ pub unsafe extern "C" fn bk_img_control_reset(control: *mut BkImgControl) -> i32
 
 /// 1 if the cancel flag is set, 0 if not.
 #[no_mangle]
-pub unsafe extern "C" fn bk_img_control_cancelled(control: *const BkImgControl) -> i32 {
-    with_control(control as *mut BkImgControl, |c| Ok(yes(c.cancel.load(Ordering::Relaxed))))
+pub unsafe extern "C" fn bk_control_cancelled(control: *const BkControl) -> i32 {
+    with_control(control as *mut BkControl, |c| Ok(yes(c.cancel.load(Ordering::Relaxed))))
 }
 
 // ------------------------------------------------------------------ rasters
@@ -1291,7 +1305,7 @@ pub unsafe extern "C" fn bk_img_raster_convert(
     format: *const BkImgPixelFormat,
     options: *const c_char,
     options_len: usize,
-    control: *const BkImgControl,
+    control: *const BkControl,
     out_result: *mut *mut BkImgRaster,
 ) -> i32 {
     irun(|| {
@@ -1514,7 +1528,7 @@ pub unsafe extern "C" fn bk_img_decode(
     len: usize,
     options: *const c_char,
     options_len: usize,
-    control: *const BkImgControl,
+    control: *const BkControl,
     result: *mut BkImgDecoded,
 ) -> i32 {
     irun(|| {
@@ -1534,7 +1548,7 @@ pub unsafe extern "C" fn bk_img_open(
     path_len: usize,
     options: *const c_char,
     options_len: usize,
-    control: *const BkImgControl,
+    control: *const BkControl,
     result: *mut BkImgDecoded,
 ) -> i32 {
     irun(|| {
@@ -1556,7 +1570,7 @@ pub unsafe extern "C" fn bk_img_encode(
     meta: *const BkImgMeta,
     options: *const c_char,
     options_len: usize,
-    control: *const BkImgControl,
+    control: *const BkControl,
     data: *mut *mut u8,
     len: *mut usize,
 ) -> i32 {
@@ -1586,7 +1600,7 @@ pub unsafe extern "C" fn bk_img_save(
     meta: *const BkImgMeta,
     options: *const c_char,
     options_len: usize,
-    control: *const BkImgControl,
+    control: *const BkControl,
 ) -> i32 {
     irun(|| {
         let p = path_arg(path, path_len)?;

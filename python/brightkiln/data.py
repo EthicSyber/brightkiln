@@ -34,6 +34,7 @@ from ctypes import c_void_p
 from fractions import Fraction as _Fraction
 
 from . import BrightkilnError, _L, _last_error
+from ._control import _check_cancel, _ctl
 from ._paths import fspath as _fspath
 
 _INVALID, _DECODE, _IO = -4, -5, -9
@@ -96,6 +97,8 @@ _sig = {
     "bk_data_doc_free": [_P],
     "bk_data_parse": [_U, _B, _S, _O, POINTER(_P)],
     "bk_data_load": [_U, _B, _S, _O, POINTER(_P)],
+    "bk_data_parse_ctl": [_U, _B, _S, _O, _P, POINTER(_P)],
+    "bk_data_load_ctl": [_U, _B, _S, _O, _P, POINTER(_P)],
     "bk_data_write": [_P, _U, _U, _O, _P, _S, _PS],
     "bk_data_save": [_P, _U, _U, _B, _S, _O],
     "bk_data_root": [_P, _PU],
@@ -184,6 +187,7 @@ def _err_text(fn):
 def _check(code, _L=_L):
     if code >= 0:
         return code
+    _check_cancel(code)
     if code in (_INVALID, _DECODE):
         msg = _err_text(_L.bk_data_error_text)
         if msg:
@@ -722,9 +726,9 @@ def _encode(obj):
 
 # ------------------------------------------------------------------ handles
 
-def _parse(fmt, data, opts):
+def _parse(fmt, data, opts, control=None):
     h = c_void_p()
-    _check(_L.bk_data_parse(fmt, data, len(data), ctypes.byref(opts), ctypes.byref(h)))
+    _check(_L.bk_data_parse_ctl(fmt, data, len(data), ctypes.byref(opts), _ctl(control), ctypes.byref(h)))
     return h
 
 
@@ -758,6 +762,7 @@ def _text_out(fmt, b):
 # ------------------------------------------------------------------ plain objects
 
 def _loads(fmt, src, kw):
+    control = kw.pop("control", None)
     pairs = kw.pop("pairs", False)
     if not isinstance(pairs, bool):
         raise TypeError(f"pairs must be True or False, not {pairs!r}")
@@ -765,7 +770,7 @@ def _loads(fmt, src, kw):
     if opts.duplicates == 1 and not pairs:
         raise ValueError("duplicates='keep' needs pairs=True (a dict cannot hold a key twice)")
     data = _input(src)
-    h = _parse(fmt, data, opts)
+    h = _parse(fmt, data, opts, control)
     try:
         return _to_python(h, _root(h), pairs)
     finally:
@@ -798,7 +803,8 @@ def _dumps(fmt, obj, kw, many=False):
 def loads_json(text, **options):
     """Reads JSON (a str or UTF-8 bytes) into plain objects. ``multiple=True`` reads JSON Lines (one value per
     line, returned as a list). Reading options: max_depth, max_string, max_nodes, max_input, duplicates,
-    multiple, and pairs (objects as `data.Pairs`)."""
+    multiple, and pairs (objects as `data.Pairs`). ``control``, a `brightkiln.Control`, can cancel a long read
+    (`brightkiln.Cancelled`): so can the other loads_* calls, `load`, `Document.parse` and `Document.load`."""
     return _loads(0, text, options)
 
 
@@ -847,7 +853,7 @@ def dumps_binary(obj, *, multiple=False, **options):
 
 def load(path, format=None, **options):
     """Reads a file into plain objects. `format` ("json", "xml", "csv" or "binary") may be left out for .json,
-    .xml and .csv files. Takes the reading options of the matching loads_* call."""
+    .xml and .csv files. Takes the reading options of the matching loads_* call, and ``control``."""
     fmt = _format_for(path, format)
     pairs = options.pop("pairs", False)
     with Document.load(path, ("json", "xml", "csv", "binary")[fmt], **options) as doc:
@@ -940,19 +946,21 @@ class Document:
         return d
 
     @classmethod
-    def parse(cls, src, format, **options):
+    def parse(cls, src, format, control=None, **options):
         """Reads `src` (str or bytes) in `format` ("json", "xml", "csv" or "binary") with the reading options of
-        the matching loads_* call."""
-        return cls._own(_parse(_format(format), _input(src), _options(options, _READ_KEYS)))
+        the matching loads_* call. With a `brightkiln.Control`, setting its cancel flag (from any thread) stops the
+        call with `brightkiln.Cancelled`."""
+        return cls._own(_parse(_format(format), _input(src), _options(options, _READ_KEYS), control))
 
     @classmethod
-    def load(cls, path, format=None, **options):
-        """Reads a file (`format` may be left out for .json, .xml and .csv); a missing file raises OSError."""
+    def load(cls, path, format=None, control=None, **options):
+        """Reads a file (`format` may be left out for .json, .xml and .csv); a missing file raises OSError.
+        ``control`` as `Document.parse`'s."""
         fmt = _format_for(path, format)
         p = _path(path)
         opts = _options(options, _READ_KEYS)
         h = c_void_p()
-        _check(_L.bk_data_load(fmt, p, len(p), ctypes.byref(opts), ctypes.byref(h)))
+        _check(_L.bk_data_load_ctl(fmt, p, len(p), ctypes.byref(opts), _ctl(control), ctypes.byref(h)))
         return cls._own(h)
 
     @property

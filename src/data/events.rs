@@ -515,7 +515,7 @@ impl<R: std::io::Read, P: PullReader> Events<R, P> {
                         match self.src.read(&mut self.chunk) {
                             Ok(n) => break n,
                             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                            Err(e) => return Err(DataError::plain(format!("could not read the input: {e}"))),
+                            Err(e) => return Err(DataError::io(format!("could not read the input: {e}"))),
                         }
                     };
                     if n == 0 {

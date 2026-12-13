@@ -1,7 +1,9 @@
 /* Pipelines and batch runs C API smoke test (5d1): a pipeline read from text with a custom step of C code added, a
  * batch of three pictures in memory run on two threads with a callback per item (in item order), the first
  * output's FNV-1a (the value tests/ffi_imaging_batch.rs checks against Rust), the report's totals, summary and
- * text, the control's progress counts, a run cancelled from the callback, and no handle left behind. */
+ * text, the control's progress counts, a run cancelled from the callback, and no handle left behind. It keeps the
+ * control's names from before 0.36 (BkImgControl, bk_img_control_*), the header's deprecated #defines, so that
+ * they are checked to still build and work. */
 #include "brightkiln.h"
 #include <stdio.h>
 #include <stdlib.h>

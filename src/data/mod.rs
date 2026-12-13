@@ -54,7 +54,7 @@ pub use base64::{base64_decode, base64_encode};
 pub use binary::BinaryReader;
 pub use build::DocBuilder;
 pub use csv::{CsvEvent, CsvReader};
-pub use error::{DataError, Pos};
+pub use error::{DataError, ErrorKind, Pos};
 pub use events::{Events, NodeEvents, PullReader};
 pub use json::{Event, JsonReader, Step};
 #[doc(hidden)]
@@ -215,6 +215,63 @@ pub enum Format {
     Csv,
     /// brightkiln's binary form (see [`Document::to_binary`]).
     Binary,
+}
+
+impl Document {
+    /// Reads `bytes` in `format` (as [`Document::read_json`], [`read_xml`](Document::read_xml),
+    /// [`read_csv`](Document::read_csv) or [`read_binary`](Document::read_binary)) with a
+    /// [`Runner`](crate::Runner)'s cancel flag (its threads are not used), checked every 64 KiB: once it is set, the
+    /// call stops with [`ErrorKind::Cancelled`]. The document is the same as the plain call's.
+    ///
+    /// ```
+    /// use brightkiln::data::{Document, ErrorKind, Format, ReadOptions};
+    /// use brightkiln::Runner;
+    /// use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
+    ///
+    /// let stop = Arc::new(AtomicBool::new(false));
+    /// let run = Runner::new(1).with_cancel(stop.clone());
+    /// let doc = Document::read_on(Format::Json, br#"{"hp": 10}"#, &ReadOptions::default(), &run).unwrap();
+    /// assert_eq!(doc.to_json(doc.root(), &Default::default()).unwrap(), r#"{"hp":10}"#);
+    /// stop.store(true, Ordering::Relaxed);
+    /// let e = Document::read_on(Format::Json, b"[1]", &ReadOptions::default(), &run).unwrap_err();
+    /// assert_eq!(e.kind, ErrorKind::Cancelled);
+    /// ```
+    pub fn read_on(
+        format: Format,
+        bytes: &[u8],
+        opts: &ReadOptions,
+        runner: &crate::Runner,
+    ) -> Result<Document, DataError> {
+        match format {
+            Format::Json => Document::read_json_run(bytes, opts, runner),
+            Format::Xml => Document::read_xml_run(bytes, opts, runner),
+            Format::Csv => Document::read_csv_run(bytes, opts, runner),
+            Format::Binary => Document::read_binary_run(bytes, opts, runner),
+        }
+    }
+
+    /// Reads the file at `path` in `format` (as [`Document::load_json`] and the others) with a
+    /// [`Runner`](crate::Runner)'s cancel flag, as [`Document::read_on`]: a file that cannot be opened or read
+    /// gives [`ErrorKind::Io`].
+    pub fn load_on(
+        format: Format,
+        path: impl AsRef<std::path::Path>,
+        opts: &ReadOptions,
+        runner: &crate::Runner,
+    ) -> Result<Document, DataError> {
+        if runner.cancelled() {
+            return Err(DataError::cancelled(Pos::default()));
+        }
+        let path = path.as_ref();
+        let file =
+            std::fs::File::open(path).map_err(|e| DataError::io(format!("could not open {}: {e}", path.display())))?;
+        match format {
+            Format::Json => Document::read_json_from_run(file, opts, runner),
+            Format::Xml => Document::read_xml_from_run(file, opts, runner),
+            Format::Csv => Document::read_csv_from_run(file, opts, runner),
+            Format::Binary => Document::read_binary_from_run(file, opts, runner),
+        }
+    }
 }
 
 /// What writing does with NaN and infinities, which JSON and CSV cannot hold.

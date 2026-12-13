@@ -26,9 +26,10 @@ use crate::ecs::{
     FieldKind, GlobalTransform2D, Query, Schedule, System, SystemCtx, Transform2D, Value, World, WorldTextError,
 };
 use crate::ffi_collide::{fail, invalid, list, lock, out, put, yes, BkVec2};
+use crate::ffi_imaging::{control_runner, BkControl};
 use crate::ffi_tiles::text;
 use crate::ffi_ui::{read, text_out};
-use crate::{next_handle, Color, BK_ERR_HANDLE, BK_ERR_IO, BK_ERR_NULL, BK_ERR_PANIC, BK_OK};
+use crate::{next_handle, Color, BK_ERR_CANCELLED, BK_ERR_HANDLE, BK_ERR_IO, BK_ERR_NULL, BK_ERR_PANIC, BK_OK};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::os::raw::{c_char, c_void};
@@ -620,6 +621,10 @@ fn text_pos(p: Option<(u32, u32)>) {
 }
 
 fn text_error(e: WorldTextError, line: *mut u32) -> i32 {
+    if e.is_cancelled() {
+        put(line, 0);
+        return fail(BK_ERR_CANCELLED, e.to_string());
+    }
     put(line, u32::try_from(e.line).unwrap_or(u32::MAX));
     if e.line > 0 {
         let c = |v: usize| u32::try_from(v).unwrap_or(u32::MAX);
@@ -1553,11 +1558,30 @@ pub unsafe extern "C" fn bk_ecs_world_load(
     count: *mut usize,
     line: *mut u32,
 ) -> i32 {
+    bk_ecs_world_load_ctl(w, path, len, std::ptr::null(), roots, cap, count, line)
+}
+
+/// `bk_ecs_world_load` with a control (null: none): once its cancel flag is set (from any thread; checked every
+/// 1024 lines and every 256 entities), the call stops with `BK_ERR_CANCELLED` (line 0) and the world is as before.
+/// The control's threads are not used.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)] // the C ABI cannot group them; bk_ecs_world_load's 7 and the control
+pub unsafe extern "C" fn bk_ecs_world_load_ctl(
+    w: *mut BkEcsWorld,
+    path: *const c_char,
+    len: usize,
+    control: *const BkControl,
+    roots: *mut u64,
+    cap: usize,
+    count: *mut usize,
+    line: *mut u32,
+) -> i32 {
     with(w, |w| {
         text_pos(None);
         let p = text(path, len, "path")?;
         put(line, 0);
-        let r = w.load(p).map_err(|e| text_error(e, line))?;
+        let run = control_runner(control)?;
+        let r = w.load_on(p, &run).map_err(|e| text_error(e, line))?;
         list(&bits(&r), roots, cap, count)
     })
 }

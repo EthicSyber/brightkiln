@@ -215,10 +215,10 @@ fn report_text(r: *const BkImgReport, base: &Path) -> String {
     take_text(d, n)
 }
 
-fn new_control(threads: usize) -> *mut BkImgControl {
+fn new_control(threads: usize) -> *mut BkControl {
     let mut c = null_mut();
-    ok(unsafe { bk_img_control_new(&mut c) });
-    ok(unsafe { bk_img_control_set_threads(c, threads) });
+    ok(unsafe { bk_control_new(&mut c) });
+    ok(unsafe { bk_control_set_threads(c, threads) });
     c
 }
 
@@ -283,7 +283,7 @@ fn the_golden_batch_runs_through_c_as_in_rust() {
     }
     // the progress counts of the run
     let mut pr = BkImgProgress::default();
-    ok(unsafe { bk_img_control_progress(c, &mut pr) });
+    ok(unsafe { bk_control_progress(c, &mut pr) });
     assert_eq!((pr.total, pr.finished, pr.done, pr.in_flight), (5, 5, 5, 0));
     // the report saved beside the job
     let sp = tc.0.join("report.json");
@@ -292,7 +292,7 @@ fn the_golden_batch_runs_through_c_as_in_rust() {
     assert_eq!(std::fs::read_to_string(&sp).unwrap(), want.to_text(&tr.0));
     ok(unsafe { bk_img_report_free(rep) });
     ok(unsafe { bk_img_batch_free(b) });
-    ok(unsafe { bk_img_control_free(c) });
+    ok(unsafe { bk_control_free(c) });
     assert_eq!(live(), l0);
 }
 
@@ -561,11 +561,11 @@ fn memory_runs_callbacks_custom_steps_and_cancelling() {
     let mut t = BkImgTotals::default();
     ok(unsafe { bk_img_report_totals(rep, &mut t) });
     assert_eq!((t.cancelled, t.done, t.not_run + t.done + t.failed), (1, 3, 8), "{t:?}");
-    assert_eq!(unsafe { bk_img_control_cancelled(c) }, 1, "the callback's stop sets the control's flag");
+    assert_eq!(unsafe { bk_control_cancelled(c) }, 1, "the callback's stop sets the control's flag");
     // a cancelled control stops the next run before it starts
     let mut rep2 = null_mut();
     assert_eq!(unsafe { bk_img_batch_run(b, op, ol, c, None, null_mut(), &mut rep2) }, BK_ERR_CANCELLED);
-    ok(unsafe { bk_img_control_reset(c) });
+    ok(unsafe { bk_control_reset(c) });
     ok(unsafe { bk_img_report_free(rep) });
 
     // a failing step: the item's error, its kind and the step
@@ -623,7 +623,7 @@ fn memory_runs_callbacks_custom_steps_and_cancelling() {
     assert_eq!(unsafe { bk_img_pipeline_insert_custom(p4, 0, nm, nl, &nul) }, BK_ERR_NULL);
     assert_eq!(calls.released.load(Ordering::SeqCst), 2);
     ok(unsafe { bk_img_pipeline_free(p4) });
-    ok(unsafe { bk_img_control_free(c) });
+    ok(unsafe { bk_control_free(c) });
     assert_eq!(live(), l0);
 }
 
@@ -706,7 +706,7 @@ fn inputs_outputs_and_options_as_text() {
     let mut pp = null_mut();
     assert_eq!(unsafe { bk_img_pipeline_from_text(null(), 0, null(), 0, null(), &mut pp) }, BK_ERR_INVALID);
     let mut pr = BkImgProgress::default();
-    assert_eq!(unsafe { bk_img_control_progress(null(), &mut pr) }, BK_ERR_NULL);
+    assert_eq!(unsafe { bk_control_progress(null(), &mut pr) }, BK_ERR_NULL);
     ok(unsafe { bk_img_batch_free(b) });
     for h in [null_mut(), null_mut()] {
         ok(unsafe { bk_img_batch_free(h) });

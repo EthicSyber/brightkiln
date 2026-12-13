@@ -6,7 +6,7 @@
 
 use crate::ffi_collide::{lock, out, put, yes};
 use crate::ffi_ecs::{add, find, table, Table};
-use crate::ffi_imaging::{bad, ctl, free_keep, ierr, irun, new_raster, BkImgControl, BkImgRaster, BkImgRect};
+use crate::ffi_imaging::{bad, ctl, free_keep, ierr, irun, new_raster, BkControl, BkImgRaster, BkImgRect};
 use crate::ffi_imaging_batch::{pipe, BkImgPipeline};
 use crate::ffi_imaging_doc::{doc, with_hist, BkImgDoc};
 use crate::imaging::doc::{Filter, FilterPreview, LayerId, PreviewState, RenderOptions};
@@ -176,7 +176,7 @@ pub unsafe extern "C" fn bk_img_preview_render(
     preview: *const BkImgPreview,
     doc: *const BkImgDoc,
     rect: *const BkImgRect,
-    control: *const BkImgControl,
+    control: *const BkControl,
     out_raster: *mut *mut BkImgRaster,
 ) -> i32 {
     irun(|| {

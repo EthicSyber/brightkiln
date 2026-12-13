@@ -33,6 +33,7 @@ from ctypes import POINTER, Structure, c_char_p, c_float, c_int32, c_size_t, c_u
 from ctypes import c_void_p
 
 from . import BrightkilnError, Surface, _L, _last_error
+from ._control import Cancelled as _RootCancelled, Control as _Control, _ctl
 from ._paths import fsopt as _fsopt, fspath as _fspath, fsstr as _fsstr
 from .data import DataError, _err_text
 
@@ -132,13 +133,6 @@ _sig = {
     "bk_img_format_can_decode": [_U],
     "bk_img_format_can_encode": [_U],
     "bk_img_format_can_animate": [_U],
-    "bk_img_control_new": [_PP],
-    "bk_img_control_free": [_P],
-    "bk_img_control_set_threads": [_P, _S],
-    "bk_img_control_threads": [_P, _PS],
-    "bk_img_control_cancel": [_P],
-    "bk_img_control_reset": [_P],
-    "bk_img_control_cancelled": [_P],
     "bk_img_raster_new": [_U, _U, _F, _PP],
     "bk_img_raster_from_bytes": [_U, _U, _F, _P, _S, _S, _PP],
     "bk_img_raster_clone": [_P, _PP],
@@ -226,7 +220,7 @@ for _n, _a in _sig.items():
     _fn = getattr(_L, _n)
     _fn.restype, _fn.argtypes = c_int32, _a
 for _n in ("bk_img_warning_count", "bk_img_raster_live_handles", "bk_img_meta_live_handles",
-           "bk_img_control_live_handles", "bk_img_anim_live_handles", "bk_img_sources_live_handles",
+           "bk_control_live_handles", "bk_img_anim_live_handles", "bk_img_sources_live_handles",
            "bk_img_step_count"):
     getattr(_L, _n).restype, getattr(_L, _n).argtypes = c_size_t, []
 
@@ -263,8 +257,8 @@ class InvalidError(ImagingError, ValueError):
     """The arguments do not fit (a rectangle outside the image, a raster a format cannot hold, ...)."""
 
 
-class Cancelled(ImagingError):
-    """The work was cancelled through a `Control`."""
+class Cancelled(ImagingError, _RootCancelled):
+    """The work was cancelled through a `Control` (also a `brightkiln.Cancelled`)."""
 
 
 _CLASSES = {"limit": LimitError, "format": FormatError, "io": ImagingIOError, "invalid": InvalidError,
@@ -493,53 +487,7 @@ for _f in Format._all:
 # ------------------------------------------------------------------ controls
 
 
-class Control:
-    """The settings of long calls, safe to share between threads: `threads` (0, the default: one per core) and a
-    cancel flag that any thread may set with `cancel`. Calls given a cancelled control raise `Cancelled` until
-    `reset`."""
-
-    def __init__(self, threads=0):
-        h = c_void_p()
-        _check(_L.bk_img_control_new(ctypes.byref(h)))
-        self._h = h.value
-        self.threads = threads
-
-    def __del__(self):
-        h, self._h = getattr(self, "_h", None), None
-        if h:
-            _L.bk_img_control_free(h)
-
-    @property
-    def threads(self):
-        """Threads used by calls given this control (0: one per core). Results never depend on it."""
-        n = c_size_t()
-        _check(_L.bk_img_control_threads(self._h, ctypes.byref(n)))
-        return n.value
-
-    @threads.setter
-    def threads(self, n):
-        _check(_L.bk_img_control_set_threads(self._h, _uint(n, "threads", 32)))
-
-    def cancel(self):
-        """Sets the cancel flag."""
-        _check(_L.bk_img_control_cancel(self._h))
-
-    def reset(self):
-        """Clears the cancel flag."""
-        _check(_L.bk_img_control_reset(self._h))
-
-    @property
-    def cancelled(self):
-        """Whether the cancel flag is set."""
-        return bool(_check(_L.bk_img_control_cancelled(self._h)))
-
-
-def _ctl(control):
-    if control is None:
-        return None
-    if not isinstance(control, Control):
-        raise TypeError(f"control must be an imaging.Control, not {type(control).__name__}")
-    return control._h
+Control = _Control  # the package root's `brightkiln.Control`
 
 
 # ------------------------------------------------------------------ rasters
@@ -2216,7 +2164,7 @@ _sig3 = {
     "bk_img_report_take_output_bytes": [_P, _S, _S, _PB, _PS],
     "bk_img_report_to_text": [_P, _B, _S, _PB, _PS],
     "bk_img_report_save": [_P, _B, _S],
-    "bk_img_control_progress": [_P, POINTER(_Progress)],
+    "bk_control_progress": [_P, POINTER(_Progress)],
 }
 for _n, _a in _sig3.items():
     _fn = getattr(_L, _n)
@@ -2719,11 +2667,9 @@ def _control_progress(self):
     """The counts of the latest batch run given this control (`Progress`: total, finished, done, skipped, failed,
     in_flight, bytes_in_flight)."""
     p = _Progress()
-    _check(_L.bk_img_control_progress(self._h, ctypes.byref(p)))
+    _check(_L.bk_control_progress(self._h, ctypes.byref(p)))
     return Progress(p.total, p.finished, p.done, p.skipped, p.failed, p.in_flight, p.bytes_in_flight)
 
-
-Control.progress = property(_control_progress)
 
 __all__ += ["Pipeline", "Batch", "Report", "Item", "Output", "Totals", "Progress"]
 

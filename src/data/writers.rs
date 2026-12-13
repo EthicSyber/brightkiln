@@ -17,7 +17,7 @@ use super::{NonFinite, WriteOptions};
 const CHUNK: usize = 64 * 1024;
 
 fn write_err(e: std::io::Error) -> DataError {
-    DataError::plain(format!("could not write the output: {e}"))
+    DataError::io(format!("could not write the output: {e}"))
 }
 
 fn bignum_ok(t: &str) -> Result<(), DataError> {

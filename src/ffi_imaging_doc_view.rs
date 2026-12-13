@@ -11,7 +11,7 @@
 use crate::ffi_collide::{fail, list, lock, out, put, yes};
 use crate::ffi_ecs::{add, find, table, Table};
 use crate::ffi_imaging::{
-    bad, ctl, free_keep, ierr, irun, new_raster, opt_text, terr, BkImgControl, BkImgRaster, BkImgRect,
+    bad, ctl, free_keep, ierr, irun, new_raster, opt_text, terr, BkControl, BkImgRaster, BkImgRect,
 };
 use crate::ffi_imaging_doc::{doc, with_doc, with_hist, BkImgDoc, BkImgRenderer, RENDERERS};
 use crate::imaging::batch::text_view::{overlay_from_text, overlay_to_text, view_from_text, view_to_text, ViewText};
@@ -888,7 +888,7 @@ pub unsafe extern "C" fn bk_img_renderer_render_level(
     doc: *const BkImgDoc,
     level: u32,
     rect: *const BkImgRect,
-    control: *const BkImgControl,
+    control: *const BkControl,
     out_raster: *mut *mut BkImgRaster,
 ) -> i32 {
     irun(|| {

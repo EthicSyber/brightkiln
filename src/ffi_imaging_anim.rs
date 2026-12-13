@@ -6,7 +6,7 @@ use crate::ffi_collide::{fail, lock, out, put, yes};
 use crate::ffi_ecs::{add, find, table, Table};
 use crate::ffi_imaging::{
     bad, copy_out, ctl, encode_text, format_num, free_keep, ierr, input, irun, meta_or_default, new_meta, new_raster,
-    open_text, opt_text, path_arg, raster, terr, with_meta, BkImgControl, BkImgMeta, BkImgRaster, WARNINGS,
+    open_text, opt_text, path_arg, raster, terr, with_meta, BkControl, BkImgMeta, BkImgRaster, WARNINGS,
 };
 use crate::imaging::{
     self, tiff, AnimFrame, AnimatedRaster, Blend, ChunkPlace, ComposeOptions, Delay, Dispose, EncodeOptions,
@@ -562,7 +562,7 @@ pub unsafe extern "C" fn bk_img_anim_compose(
     index: usize,
     options: *const c_char,
     options_len: usize,
-    control: *const BkImgControl,
+    control: *const BkControl,
     out_raster: *mut *mut BkImgRaster,
 ) -> i32 {
     irun(|| {
@@ -584,7 +584,7 @@ pub unsafe extern "C" fn bk_img_anim_canvases(
     anim: *const BkImgAnim,
     options: *const c_char,
     options_len: usize,
-    control: *const BkImgControl,
+    control: *const BkControl,
     out_rasters: *mut *mut BkImgRaster,
     cap: usize,
     count: *mut usize,
@@ -624,7 +624,7 @@ pub unsafe extern "C" fn bk_img_decode_animated(
     len: usize,
     options: *const c_char,
     options_len: usize,
-    control: *const BkImgControl,
+    control: *const BkControl,
     result: *mut BkImgDecodedAnim,
 ) -> i32 {
     irun(|| {
@@ -644,7 +644,7 @@ pub unsafe extern "C" fn bk_img_open_animated(
     path_len: usize,
     options: *const c_char,
     options_len: usize,
-    control: *const BkImgControl,
+    control: *const BkControl,
     result: *mut BkImgDecodedAnim,
 ) -> i32 {
     irun(|| {
@@ -664,7 +664,7 @@ pub unsafe extern "C" fn bk_img_encode_animated(
     anim: *const BkImgAnim,
     options: *const c_char,
     options_len: usize,
-    control: *const BkImgControl,
+    control: *const BkControl,
     data: *mut *mut u8,
     len: *mut usize,
 ) -> i32 {
@@ -688,7 +688,7 @@ pub unsafe extern "C" fn bk_img_save_animated(
     anim: *const BkImgAnim,
     options: *const c_char,
     options_len: usize,
-    control: *const BkImgControl,
+    control: *const BkControl,
 ) -> i32 {
     irun(|| {
         let p = path_arg(path, path_len)?;
@@ -763,7 +763,7 @@ pub unsafe extern "C" fn bk_img_tiff_encode_pages(
     count: usize,
     options: *const c_char,
     options_len: usize,
-    control: *const BkImgControl,
+    control: *const BkControl,
     data: *mut *mut u8,
     len: *mut usize,
 ) -> i32 {

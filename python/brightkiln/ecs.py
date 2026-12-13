@@ -35,6 +35,7 @@ from ctypes import POINTER, Structure, c_char_p, c_float, c_int32, c_size_t, c_u
 from . import BrightkilnError, _CBlitOptions, _L, _last_error
 from . import SpriteSheet as _SpriteSheet
 from . import data as _data
+from ._control import _check_cancel, _ctl
 from . import Surface as _Surface
 
 _INVALID, _IO = -4, -9
@@ -180,6 +181,7 @@ _sig = {
     "bk_ecs_world_load_text": [_H, c_char_p, _S, _U64P, _S, _SZP, _U32P],
     "bk_ecs_world_save": [_H, c_char_p, _S],
     "bk_ecs_world_load": [_H, c_char_p, _S, _U64P, _S, _SZP, _U32P],
+    "bk_ecs_world_load_ctl": [_H, c_char_p, _S, _H, _U64P, _S, _SZP, _U32P],
     "bk_ecs_world_to_text_flat": [_H] + _TXT,
     "bk_ecs_world_text_error_position": [_U32P, _U32P],
     "bk_ecs_prefab_define": [_H, c_char_p, _S, c_uint64],
@@ -310,6 +312,7 @@ class WorldTextError(BrightkilnError, ValueError):
 
 
 def _check(code):
+    _check_cancel(code)
     if code == _INVALID:
         raise ValueError(_last_error())
     if code == _IO:
@@ -1139,11 +1142,11 @@ class World:
         """The world as text with every entity written in full and no prefabs (``brightkiln-world 1``)."""
         return _text_out(_L.bk_ecs_world_to_text_flat, self._handle).decode("utf-8")
 
-    def _loaded(self, fn, arg):
+    def _loaded(self, fn, arg, *extra):
         line = c_uint32()
         n = c_size_t()
         arr = (c_uint64 * 16)()
-        r = fn(self._handle, arg, len(arg), arr, 16, ctypes.byref(n), ctypes.byref(line))
+        r = fn(self._handle, arg, len(arg), *extra, arr, 16, ctypes.byref(n), ctypes.byref(line))
         if r == _INVALID and line.value:
             msg = _last_error()
             m = _re.match(r"line \d+(, column \d+)?: ", msg)
@@ -1165,9 +1168,11 @@ class World:
         p = _b(str(path), "path")
         _check(_L.bk_ecs_world_save(self._handle, p, len(p)))
 
-    def load(self, path):
-        """Like `load_text` with the file at `path` (``OSError`` if it cannot be read)."""
-        return self._loaded(_L.bk_ecs_world_load, _b(str(path), "path"))
+    def load(self, path, control=None):
+        """Like `load_text` with the file at `path` (``OSError`` if it cannot be read). With a `brightkiln.Control`,
+        setting its cancel flag (from any thread) stops the call with `brightkiln.Cancelled`, and nothing is
+        added."""
+        return self._loaded(_L.bk_ecs_world_load_ctl, _b(str(path), "path"), _ctl(control))
 
     # prefabs
 

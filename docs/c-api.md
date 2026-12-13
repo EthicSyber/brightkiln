@@ -53,6 +53,17 @@ The GPU and window functions sit behind `#if defined(BK_GPU)` and `#if defined(B
   [Audio](#audio)). The message of `bk_last_error_message` belongs to the calling thread.
 - **Version.** `bk_version()` gives the library's version as `0x00MMmmpp` (major, minor, patch), to check against the
   header you built with.
+- **Long calls and cancelling.** A `BkControl` (`bk_control_new`, `_free`, `_live_handles`) holds the threads to
+  use and a cancel flag that any thread may set (`bk_control_cancel`, `_reset`, `_cancelled`, `_set_threads`,
+  `_threads`). The imaging calls take one (see [Imaging](#imaging)); the long data, compress, zip and ECS calls
+  have `_ctl` forms taking one after their other inputs (`bk_data_parse_ctl`, `bk_data_load_ctl`, `bk_deflate_ctl`,
+  `bk_inflate_ctl`, `bk_zip_reader_open_ctl`, `bk_zip_reader_read_ctl`, `bk_zip_writer_add_ctl`,
+  `bk_zip_writer_save_ctl`, `bk_ecs_world_load_ctl`), which use its flag only, as they run on one thread. Null is
+  the plain call. A call given a control whose flag is set fails with `BK_ERR_CANCELLED`, and one running stops
+  soon after it is set (data reads every 64 KiB of input, inflating every 256 KiB of output, deflating every 64 KiB,
+  world text every 1024 lines), leaving nothing half made. Before 0.36 this was imaging's `BkImgControl` with
+  `bk_img_control_*` calls: those names are `#define`s of the new ones until 0.37 (define `BK_NO_DEPRECATED` before
+  including the header to leave them out).
 
 ## A first program
 
@@ -3056,7 +3067,8 @@ and `BK_ECS_EV_*`, and registered ones count up from 11 and 7. A call about an e
   `bk_ecs_propagate_transforms`, and the math as `bk_ecs_transform_apply`, `_compose` and `_local_of`.
 - **World text**: `bk_ecs_world_to_text`, `bk_ecs_world_load_text(w, text, len, roots, cap, &count, &line)` (adds
   nothing if the text is bad: `BK_ERR_INVALID` with the line), `bk_ecs_world_save` and `bk_ecs_world_load`
-  (`BK_ERR_IO` with line 0 for file errors). `bk_ecs_world_text_error_position(&line, &column)` gives 1 with the
+  (`BK_ERR_IO` with line 0 for file errors; `bk_ecs_world_load_ctl` takes a `BkControl` after the path, and a
+  cancel is `BK_ERR_CANCELLED` with line 0 and the world as it was). `bk_ecs_world_text_error_position(&line, &column)` gives 1 with the
   line and column (0 when the error is about a whole line) when the last of these calls on this thread failed at a
   place in the text. `bk_ecs_world_to_text_flat` writes every entity in full, with no prefabs.
 - **Prefabs**: `bk_ecs_prefab_define(w, name, len, root)` makes an entity and its children the prefab `name` (any
@@ -3360,7 +3372,8 @@ none), never reused: a removed node's id stays invalid (`BK_ERR_INVALID`).
   need (flags are 0 or 1, limits of 0 mean none; `csv` is a `BkDataCsvOptions` with code points for `separator`,
   `quote` and `comment`). Every call that takes options accepts null for the defaults.
 - **Reading**: `bk_data_parse(format, bytes, len, opts, &doc)` and `bk_data_load(format, path, path_len, opts, &doc)`
-  (`BK_ERR_IO` when the file cannot be read). XML gives an array root of the top-level nodes; CSV an array of rows
+  (`BK_ERR_IO` when the file cannot be read); `bk_data_parse_ctl` and `bk_data_load_ctl` take a `BkControl` before
+  `&doc` (a cancel is `BK_ERR_CANCELLED`). XML gives an array root of the top-level nodes; CSV an array of rows
   (arrays, or objects with `csv.header`). Free with `bk_data_doc_free`; `bk_data_doc_new` makes one with a null root.
 - **Errors**: input that cannot be read gives `BK_ERR_DECODE`; anything wrong with what was asked (building, writing,
   streaming order, a removed node) `BK_ERR_INVALID`. `bk_last_error_message` has the whole text (`line 3, column 14:
@@ -3673,21 +3686,26 @@ Rust and Python side by side.
 
 - Whole buffers (formats `BK_COMPRESS_RAW`, `_ZLIB`, `_GZIP`, and `_AUTO` for inflating; bytes freed with
   `bk_buffer_free`): `bk_deflate` (level 0 to 9), `bk_inflate` (a size limit, 0 for 1 GiB), `bk_crc32` (from 0),
-  `bk_adler32` (from 1).
+  `bk_adler32` (from 1). `bk_deflate_ctl` and `bk_inflate_ctl` take a `BkControl` before the outputs (the same
+  bytes; a cancel is `BK_ERR_CANCELLED`).
 - Errors: codes `BK_ERR_DECODE` (malformed, a checksum, cut short), `BK_ERR_LIMIT`, `BK_ERR_UNSUPPORTED` (a zip
   method, encryption, a split archive), `BK_ERR_INVALID`, `BK_ERR_IO`, with `bk_last_error_message`;
   `bk_compress_error` gives the kind (`BK_COMPRESS_E_FORMAT`, `_CHECKSUM`, `_TRUNCATED`, `_LIMIT`, `_DICTIONARY`,
-  `_INVALID`, `_IO`, `_UNSUPPORTED`, `_TEXT` for option text, placed by `bk_data_error_position`) and the byte.
+  `_INVALID`, `_IO`, `_UNSUPPORTED`, `_TEXT` for option text, placed by `bk_data_error_position`,
+  `_CANCELLED` for a `_ctl` call cancelled through its control) and the byte.
 - Reading an archive (limits as JSON text: `max_entries`, `max_entry_size`, `max_total`): `bk_zip_reader_from_bytes`
   (the bytes are copied), `bk_zip_reader_open` (a path; data read from the file when asked for), `_info`
   (`BkZipArchive`: count, ZIP64, bytes before the archive, comment), `_entry` (`BkZipEntry`: names decoded and
   raw, method `BK_ZIP_STORED` / `BK_ZIP_DEFLATED` or another, flags, versions, DOS time, extended timestamp, CRC,
   sizes, offset, attributes, raw extra fields, comment; pointers valid while the reader lives), `_find` (1 and the
-  index, or 0), `_read` (checked data), `_raw` (as stored), `_free`, `_live_handles`.
+  index, or 0), `_read` (checked data), `_raw` (as stored), `_free`, `_live_handles`; `bk_zip_reader_open_ctl` and
+  `bk_zip_reader_read_ctl` take a `BkControl` (a cancelled read leaves the reader usable).
 - Writing an archive in memory (entry options as JSON text: `method` `"stored"` or `"deflated"`, `level`, `zip64`
   `"auto"` or `"always"`, `time` `[y, m, d, h, min, s]`, `modified`, `attributes`, `comment`):
   `bk_zip_writer_new`, `_add`, `_add_dir`, `_add_raw` (an entry of a reader copied as stored, optionally renamed),
-  `_set_comment`, `_finish` (the bytes) or `_save` (a file), `_free`, `_live_handles`; `bk_zip_safe_path` makes an
+  `_set_comment`, `_finish` (the bytes) or `_save` (a file), `_free`, `_live_handles`; `bk_zip_writer_add_ctl` and
+  `bk_zip_writer_save_ctl` take a `BkControl` last (a cancelled add adds nothing; a save cancelled before it starts
+  leaves the writer as it was, one cancelled while the archive is ended writes nothing); `bk_zip_safe_path` makes an
   entry's name a relative path that stays inside the folder it is extracted to.
 
 ## Imaging
@@ -3722,11 +3740,12 @@ kind (`BK_IMG_E_*`) and, for a damaged file, the byte. An error in option text i
 freeing a handle (any `*_free`, the data API's too) leaves it alone, so a free between a failing call and the
 reading of its error (a garbage collector's, say) keeps the error.
 
-**Controls.** A `BkImgControl` holds the threads to use (0, the default: one per core), a cancel flag and a batch
+**Controls.** A `BkControl` holds the threads to use (0, the default: one per core), a cancel flag and a batch
 run's progress counts; it may be shared by any number of threads and calls, and any thread may set the flag
-(`bk_img_control_cancel`) or read the counts (`bk_img_control_progress`) at any time. A call given a control whose
-flag is set fails with `BK_ERR_CANCELLED` without starting, and the flag stays set until `bk_img_control_reset`.
-Pass null for the defaults and no cancelling. Results never depend on the thread count.
+(`bk_control_cancel`) or read the counts (`bk_control_progress`) at any time. A call given a control whose
+flag is set fails with `BK_ERR_CANCELLED` without starting, and the flag stays set until `bk_control_reset`.
+Pass null for the defaults and no cancelling. Results never depend on the thread count. The same control serves the
+`_ctl` calls of the other areas (see [Conventions](#conventions)): one control can cancel a whole job.
 
 **Callbacks.** Two kinds of your code run inside the library:
 
@@ -3784,7 +3803,7 @@ static void release(void *user) {
 
 static int32_t on_item(void *user, const BkImgItem *item) {
     BkImgProgress p;
-    bk_img_control_progress((const BkImgControl *)user, &p);
+    bk_control_progress((const BkControl *)user, &p);
     printf("item %zu of %zu, %.*s: %s\n", item->index + 1, p.total, (int)item->name_len, item->name,
            item->status == BK_IMG_ITEM_DONE ? "done" : item->status == BK_IMG_ITEM_FAILED ? "failed" : "other");
     if (item->status == BK_IMG_ITEM_FAILED) printf("  %.*s\n", (int)item->error_len, item->error);
@@ -3813,9 +3832,9 @@ int main(void) {
         bk_img_raster_free(r);
     }
 
-    BkImgControl *ctl = NULL;
-    bk_img_control_new(&ctl);
-    bk_img_control_set_threads(ctl, 2);
+    BkControl *ctl = NULL;
+    bk_control_new(&ctl);
+    bk_control_set_threads(ctl, 2);
     BkImgReport *rep = NULL;
     if (bk_img_batch_run(b, NULL, 0, ctl, on_item, ctl, &rep) != BK_OK) return 1;
     char summary[64];
@@ -3833,7 +3852,7 @@ int main(void) {
     int ok = t.done == 2 && t.failed == 1 && counter.calls == 3 && probe.width == 16 && probe.height == 3;
 
     bk_img_report_free(rep);
-    bk_img_control_free(ctl);
+    bk_control_free(ctl);
     bk_img_batch_free(b);
     ok = ok && counter.released == 1;
     return ok ? 0 : 1;
@@ -3848,7 +3867,7 @@ The reference list (every `bk_img_` function, grouped):
 - Option text: `bk_img_options_default` (`BK_IMG_OPTIONS_OPEN`, `_ENCODE`, `_CONVERT`), `bk_img_options_normalize`.
 - Formats (`BK_IMG_FORMAT_*`, `BK_IMG_FORMAT_PSD` read only): `bk_img_format_detect`, `_from_extension`, `_name`, `_key` (the option text key),
   `_extension`, `_can_decode`, `_can_encode`, `_can_animate`.
-- Controls (threads and a cancel flag shared between threads): `bk_img_control_new`, `_free`, `_live_handles`,
+- Controls (threads and a cancel flag shared between threads): `bk_control_new`, `_free`, `_live_handles`,
   `_set_threads`, `_threads`, `_cancel`, `_reset`, `_cancelled`.
 - Rasters (`BkImgPixelFormat`: a `BK_IMG_MODE_*`, `BK_IMG_DEPTH_*` and `BK_IMG_SPACE_*`; `BkImgRect`):
   `bk_img_raster_new`, `_from_bytes`, `_clone`, `_free`, `_live_handles`, `_info`, `_byte_size`, `_read`,
@@ -3888,7 +3907,7 @@ The reference list (every `bk_img_` function, grouped):
   `BkImgCustomStep` with `run`, `release` and `user`; its errors through `bk_img_set_error`).
 - Batch runs (`BkImgOnItem`, called in item order on the calling thread; run options as text: `in_flight`,
   `max_in_flight_bytes`, `stop_on_error`, `dry_run`; the control's threads, cancel flag and progress, read with
-  `bk_img_control_progress` and `BkImgProgress`): `bk_img_batch_new`, `_from_text`, `_load`, `_to_text`, `_save`,
+  `bk_control_progress` and `BkImgProgress`): `bk_img_batch_new`, `_from_text`, `_load`, `_to_text`, `_save`,
   `_clone`, `_free`, `_live_handles`, `_pipeline`, `_set_pipeline`, `_input_count`, `_add_input` (a document
   input as text), `_add_input_bytes`, `_add_input_raster`, `_add_input_anim`, `_clear_inputs`, `_set_output`,
   `_run`.

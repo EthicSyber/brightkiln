@@ -65,7 +65,7 @@
 #define BK_ERR_LIMIT -11
 
 /**
- * The work was cancelled (see `bk_img_control_cancel`).
+ * The work was cancelled (see `bk_control_cancel`).
  */
 #define BK_ERR_CANCELLED -12
 
@@ -3100,6 +3100,11 @@
 #define BK_COMPRESS_E_TEXT 9
 
 /**
+ * Cancelled through a `BkControl` (the `_ctl` calls).
+ */
+#define BK_COMPRESS_E_CANCELLED 10
+
+/**
  * A zip entry's method number: stored (`BkZipEntry.method`).
  */
 #define BK_ZIP_STORED 0
@@ -4718,6 +4723,14 @@ typedef struct BkCamera BkCamera;
 typedef struct BkCollideGrid BkCollideGrid;
 
 /**
+ * The settings of long calls, shared between threads: the number of threads to use and a cancel flag any thread
+ * may set. The imaging calls take one (threads and cancel), and so do the `_ctl` forms of the long data, zip,
+ * compress and ECS calls (cancel only: they run on one thread). Free with `bk_control_free`. Before 0.36 it was
+ * `BkImgControl` with `bk_img_control_*` calls: those names stay as `#define`s until 0.37.
+ */
+typedef struct BkControl BkControl;
+
+/**
  * A document: a tree of nodes addressed by `uint32_t` ids (from 1, never reused). Free with `bk_data_doc_free`.
  */
 typedef struct BkDataDoc BkDataDoc;
@@ -4819,12 +4832,6 @@ typedef struct BkImgBrowser BkImgBrowser;
  * renderers and views given it. Free with `bk_img_cache_free` (the cache lives on while anything still uses it).
  */
 typedef struct BkImgCache BkImgCache;
-
-/**
- * The settings of long calls, shared between threads: the number of threads to use and a cancel flag any thread
- * may set. Free with `bk_img_control_free`.
- */
-typedef struct BkImgControl BkImgControl;
 
 /**
  * A thumbnail disk cache. Free with `bk_img_disk_cache_free`.
@@ -8724,7 +8731,7 @@ typedef struct {
 } BkImgOutput;
 
 /**
- * A batch run's counts so far (`bk_img_control_progress`).
+ * A batch run's counts so far (`bk_control_progress`).
  */
 typedef struct {
   /**
@@ -16578,6 +16585,20 @@ int32_t bk_ecs_world_load(BkEcsWorld *w,
                           uint32_t *line);
 
 /**
+ * `bk_ecs_world_load` with a control (null: none): once its cancel flag is set (from any thread; checked every
+ * 1024 lines and every 256 entities), the call stops with `BK_ERR_CANCELLED` (line 0) and the world is as before.
+ * The control's threads are not used.
+ */
+int32_t bk_ecs_world_load_ctl(BkEcsWorld *w,
+                              const char *path,
+                              size_t len,
+                              const BkControl *control,
+                              uint64_t *roots,
+                              size_t cap,
+                              size_t *count,
+                              uint32_t *line);
+
+/**
  * Writes the line and column (1-based; column 0 when the error is about a whole line) of the last world text call
  * on this thread (`bk_ecs_world_load_text`, `bk_ecs_world_load`, `bk_ecs_world_save`) that failed at a place in
  * the text: 1, or 0 (both set to 0) when that call succeeded or failed otherwise. Either pointer may be null.
@@ -17330,6 +17351,17 @@ int32_t bk_data_parse(uint32_t format,
                       BkDataDoc **out_doc);
 
 /**
+ * `bk_data_parse` with a control (null: none): once its cancel flag is set (from any thread; checked every 64 KiB
+ * of input), the call stops with `BK_ERR_CANCELLED`. The control's threads are not used.
+ */
+int32_t bk_data_parse_ctl(uint32_t format,
+                          const uint8_t *bytes,
+                          size_t len,
+                          const BkDataOptions *opts,
+                          const BkControl *control,
+                          BkDataDoc **out_doc);
+
+/**
  * Reads the file at `path` (`path_len` bytes, the system's) in `format` into a new document. A file that cannot be
  * read gives `BK_ERR_IO`.
  */
@@ -17338,6 +17370,17 @@ int32_t bk_data_load(uint32_t format,
                      size_t path_len,
                      const BkDataOptions *opts,
                      BkDataDoc **out_doc);
+
+/**
+ * `bk_data_load` with a control (null: none), as `bk_data_parse_ctl`: cancelled before the file is read, or while
+ * it is parsed, it gives `BK_ERR_CANCELLED`.
+ */
+int32_t bk_data_load_ctl(uint32_t format,
+                         const char *path,
+                         size_t path_len,
+                         const BkDataOptions *opts,
+                         const BkControl *control,
+                         BkDataDoc **out_doc);
 
 /**
  * Writes the subtree at `node` in `format`: up to `cap` bytes to `buf` (not zero-terminated) and the full length
@@ -17966,6 +18009,18 @@ int32_t bk_deflate(const uint8_t *data,
                    size_t *out_len);
 
 /**
+ * `bk_deflate` with a control (null: none): once its cancel flag is set (from any thread), the call stops with
+ * `BK_ERR_CANCELLED` (`BK_COMPRESS_E_CANCELLED`). The control's threads are not used. The bytes are the same.
+ */
+int32_t bk_deflate_ctl(const uint8_t *data,
+                       size_t len,
+                       uint32_t format,
+                       uint32_t level,
+                       const BkControl *control,
+                       uint8_t **out_data,
+                       size_t *out_len);
+
+/**
  * Inflates `len` bytes at `data` in `format` (`BK_COMPRESS_RAW`, `_ZLIB`, `_GZIP` or `_AUTO`), giving at most
  * `max_output` bytes (0: 1 GiB) or a `BK_ERR_LIMIT`. Free the result with `bk_buffer_free`.
  */
@@ -17975,6 +18030,18 @@ int32_t bk_inflate(const uint8_t *data,
                    uint64_t max_output,
                    uint8_t **out_data,
                    size_t *out_len);
+
+/**
+ * `bk_inflate` with a control (null: none): once its cancel flag is set (from any thread), the call stops with
+ * `BK_ERR_CANCELLED` (`BK_COMPRESS_E_CANCELLED`). The control's threads are not used. The bytes are the same.
+ */
+int32_t bk_inflate_ctl(const uint8_t *data,
+                       size_t len,
+                       uint32_t format,
+                       uint64_t max_output,
+                       const BkControl *control,
+                       uint8_t **out_data,
+                       size_t *out_len);
 
 /**
  * The kind (`BK_COMPRESS_E_*`) and byte offset of this thread's last compress or zip error: `BK_OK` with them
@@ -18004,6 +18071,17 @@ int32_t bk_zip_reader_open(const char *path,
                            BkZipReader **out_reader);
 
 /**
+ * `bk_zip_reader_open` with a control (null: none): once its cancel flag is set, listing the entries stops with
+ * `BK_ERR_CANCELLED` (`BK_COMPRESS_E_CANCELLED`).
+ */
+int32_t bk_zip_reader_open_ctl(const char *path,
+                               size_t path_len,
+                               const char *options,
+                               size_t options_len,
+                               const BkControl *control,
+                               BkZipReader **out_reader);
+
+/**
  * The archive as a whole.
  */
 int32_t bk_zip_reader_info(const BkZipReader *reader, BkZipArchive *info);
@@ -18030,6 +18108,16 @@ int32_t bk_zip_reader_read(const BkZipReader *reader,
                            size_t index,
                            uint8_t **data,
                            size_t *len);
+
+/**
+ * `bk_zip_reader_read` with a control (null: none): once its cancel flag is set, inflating stops with
+ * `BK_ERR_CANCELLED` (`BK_COMPRESS_E_CANCELLED`); the reader stays usable.
+ */
+int32_t bk_zip_reader_read_ctl(const BkZipReader *reader,
+                               size_t index,
+                               const BkControl *control,
+                               uint8_t **data,
+                               size_t *len);
 
 /**
  * Entry `index`'s data as stored (compressed, perhaps encrypted), for `bk_zip_writer_add_raw`. Free it with
@@ -18069,6 +18157,19 @@ int32_t bk_zip_writer_add(const BkZipWriter *writer,
                           size_t options_len);
 
 /**
+ * `bk_zip_writer_add` with a control (null: none): once its cancel flag is set, compressing the data stops with
+ * `BK_ERR_CANCELLED` (`BK_COMPRESS_E_CANCELLED`) and nothing is added; the writer goes on as before.
+ */
+int32_t bk_zip_writer_add_ctl(const BkZipWriter *writer,
+                              const char *name,
+                              size_t name_len,
+                              const uint8_t *data,
+                              size_t len,
+                              const char *options,
+                              size_t options_len,
+                              const BkControl *control);
+
+/**
  * Adds a directory (a `/` is added to the name when missing). Options as `bk_zip_writer_add`'s.
  */
 int32_t bk_zip_writer_add_dir(const BkZipWriter *writer,
@@ -18104,6 +18205,16 @@ int32_t bk_zip_writer_finish(const BkZipWriter *writer, uint8_t **data, size_t *
 int32_t bk_zip_writer_save(const BkZipWriter *writer,
                            const char *path,
                            size_t path_len);
+
+/**
+ * `bk_zip_writer_save` with a control (null: none): cancelled before the save starts, it fails with
+ * `BK_ERR_CANCELLED` (`BK_COMPRESS_E_CANCELLED`) and the writer is as it was; cancelled while the central
+ * directory is made, the archive is left unfinished (the writer can then only be freed) and no file is written.
+ */
+int32_t bk_zip_writer_save_ctl(const BkZipWriter *writer,
+                               const char *path,
+                               size_t path_len,
+                               const BkControl *control);
 
 /**
  * Frees the writer (null is fine), finished or not.
@@ -18233,45 +18344,45 @@ int32_t bk_img_format_can_encode(uint32_t format);
 int32_t bk_img_format_can_animate(uint32_t format);
 
 /**
- * Makes a control handle: all cores (threads 0), not cancelled. Free with `bk_img_control_free`.
+ * Makes a control handle: all cores (threads 0), not cancelled. Free with `bk_control_free`.
  */
-int32_t bk_img_control_new(BkImgControl **out_control);
+int32_t bk_control_new(BkControl **out_control);
 
 /**
  * Frees the handle (null is fine). A call already running with it keeps its own reference to the cancel flag.
  */
-int32_t bk_img_control_free(BkImgControl *control);
+int32_t bk_control_free(BkControl *control);
 
 /**
  * How many control handles are live (for finding leaks).
  */
-size_t bk_img_control_live_handles(void);
+size_t bk_control_live_handles(void);
 
 /**
  * Sets the threads calls with this control use (0: one per core). Results never depend on it.
  */
-int32_t bk_img_control_set_threads(BkImgControl *control, size_t threads);
+int32_t bk_control_set_threads(BkControl *control, size_t threads);
 
 /**
  * The threads calls with this control use (0: one per core).
  */
-int32_t bk_img_control_threads(const BkImgControl *control, size_t *threads);
+int32_t bk_control_threads(const BkControl *control, size_t *threads);
 
 /**
  * Sets the cancel flag (from any thread): calls given this control stop as soon as they can with
- * `BK_ERR_CANCELLED`, and new calls given it fail at once until `bk_img_control_reset`.
+ * `BK_ERR_CANCELLED`, and new calls given it fail at once until `bk_control_reset`.
  */
-int32_t bk_img_control_cancel(BkImgControl *control);
+int32_t bk_control_cancel(BkControl *control);
 
 /**
  * Clears the cancel flag.
  */
-int32_t bk_img_control_reset(BkImgControl *control);
+int32_t bk_control_reset(BkControl *control);
 
 /**
  * 1 if the cancel flag is set, 0 if not.
  */
-int32_t bk_img_control_cancelled(const BkImgControl *control);
+int32_t bk_control_cancelled(const BkControl *control);
 
 /**
  * Makes a `w` x `h` raster in `format`, every pixel zero (transparent black, or index 0). Free with
@@ -18394,7 +18505,7 @@ int32_t bk_img_raster_convert(const BkImgRaster *raster,
                               const BkImgPixelFormat *format,
                               const char *options,
                               size_t options_len,
-                              const BkImgControl *control,
+                              const BkControl *control,
                               BkImgRaster **out_result);
 
 /**
@@ -18496,7 +18607,7 @@ int32_t bk_img_decode(const uint8_t *data,
                       size_t len,
                       const char *options,
                       size_t options_len,
-                      const BkImgControl *control,
+                      const BkControl *control,
                       BkImgDecoded *result);
 
 /**
@@ -18506,7 +18617,7 @@ int32_t bk_img_open(const char *path,
                     size_t path_len,
                     const char *options,
                     size_t options_len,
-                    const BkImgControl *control,
+                    const BkControl *control,
                     BkImgDecoded *result);
 
 /**
@@ -18518,7 +18629,7 @@ int32_t bk_img_encode(const BkImgRaster *raster,
                       const BkImgMeta *meta,
                       const char *options,
                       size_t options_len,
-                      const BkImgControl *control,
+                      const BkControl *control,
                       uint8_t **data,
                       size_t *len);
 
@@ -18532,7 +18643,7 @@ int32_t bk_img_save(const char *path,
                     const BkImgMeta *meta,
                     const char *options,
                     size_t options_len,
-                    const BkImgControl *control);
+                    const BkControl *control);
 
 /**
  * Reads a file's header without decoding it: format, size, bytes per pixel, whether it is animated and, when
@@ -18668,7 +18779,7 @@ int32_t bk_img_anim_compose(const BkImgAnim *anim,
                             size_t index,
                             const char *options,
                             size_t options_len,
-                            const BkImgControl *control,
+                            const BkControl *control,
                             BkImgRaster **out_raster);
 
 /**
@@ -18679,7 +18790,7 @@ int32_t bk_img_anim_compose(const BkImgAnim *anim,
 int32_t bk_img_anim_canvases(const BkImgAnim *anim,
                              const char *options,
                              size_t options_len,
-                             const BkImgControl *control,
+                             const BkControl *control,
                              BkImgRaster **out_rasters,
                              size_t cap,
                              size_t *count);
@@ -18692,7 +18803,7 @@ int32_t bk_img_decode_animated(const uint8_t *data,
                                size_t len,
                                const char *options,
                                size_t options_len,
-                               const BkImgControl *control,
+                               const BkControl *control,
                                BkImgDecodedAnim *result);
 
 /**
@@ -18702,7 +18813,7 @@ int32_t bk_img_open_animated(const char *path,
                              size_t path_len,
                              const char *options,
                              size_t options_len,
-                             const BkImgControl *control,
+                             const BkControl *control,
                              BkImgDecodedAnim *result);
 
 /**
@@ -18712,7 +18823,7 @@ int32_t bk_img_open_animated(const char *path,
 int32_t bk_img_encode_animated(const BkImgAnim *anim,
                                const char *options,
                                size_t options_len,
-                               const BkImgControl *control,
+                               const BkControl *control,
                                uint8_t **data,
                                size_t *len);
 
@@ -18725,7 +18836,7 @@ int32_t bk_img_save_animated(const char *path,
                              const BkImgAnim *anim,
                              const char *options,
                              size_t options_len,
-                             const BkImgControl *control);
+                             const BkControl *control);
 
 /**
  * The pages of a TIFF file, in order: up to `cap` into `pages`, the page count in `*count`. Decode a page with
@@ -18745,7 +18856,7 @@ int32_t bk_img_tiff_encode_pages(const BkImgPage *pages,
                                  size_t count,
                                  const char *options,
                                  size_t options_len,
-                                 const BkImgControl *control,
+                                 const BkControl *control,
                                  uint8_t **data,
                                  size_t *len);
 
@@ -18940,7 +19051,7 @@ int32_t bk_img_apply(const BkImgRaster *raster,
                      const char *step,
                      size_t step_len,
                      const BkImgSources *sources,
-                     const BkImgControl *control,
+                     const BkControl *control,
                      BkImgImage *result);
 
 /**
@@ -18970,7 +19081,7 @@ int32_t bk_img_blend(const BkImgRaster *dst,
                      const BkImgRaster *src,
                      const char *options,
                      size_t options_len,
-                     const BkImgControl *control,
+                     const BkControl *control,
                      BkImgRaster **out_result);
 
 /**
@@ -18984,7 +19095,7 @@ int32_t bk_img_composite(const BkImgRaster *dst,
                          const char *options,
                          size_t options_len,
                          const BkImgSources *sources,
-                         const BkImgControl *control,
+                         const BkControl *control,
                          BkImgRaster **out_result);
 
 /**
@@ -18994,7 +19105,7 @@ int32_t bk_img_composite(const BkImgRaster *dst,
 int32_t bk_img_histogram(const BkImgRaster *raster,
                          const char *options,
                          size_t options_len,
-                         const BkImgControl *control,
+                         const BkControl *control,
                          BkImgHistogram **out_result);
 
 /**
@@ -19038,7 +19149,7 @@ int32_t bk_img_histogram_channel(const BkImgHistogram *histogram,
 int32_t bk_img_auto_levels_settings(const BkImgRaster *raster,
                                     const char *options,
                                     size_t options_len,
-                                    const BkImgControl *control,
+                                    const BkControl *control,
                                     uint8_t **data,
                                     size_t *len);
 
@@ -19048,7 +19159,7 @@ int32_t bk_img_auto_levels_settings(const BkImgRaster *raster,
 int32_t bk_img_auto_contrast_settings(const BkImgRaster *raster,
                                       const char *options,
                                       size_t options_len,
-                                      const BkImgControl *control,
+                                      const BkControl *control,
                                       uint8_t **data,
                                       size_t *len);
 
@@ -19061,7 +19172,7 @@ int32_t bk_img_auto_contrast_settings(const BkImgRaster *raster,
 int32_t bk_img_edges(const BkImgRaster *raster,
                      const char *options,
                      size_t options_len,
-                     const BkImgControl *control,
+                     const BkControl *control,
                      BkImgRaster **out_magnitude,
                      BkImgRaster **out_direction);
 
@@ -19075,7 +19186,7 @@ int32_t bk_img_quantize(const BkImgRaster *const *rasters,
                         size_t count,
                         const char *options,
                         size_t options_len,
-                        const BkImgControl *control,
+                        const BkControl *control,
                         uint8_t *colors,
                         size_t *palette_count);
 
@@ -19219,7 +19330,7 @@ int32_t bk_img_pipeline_apply(const BkImgPipeline *pipeline,
                               const BkImgMeta *meta,
                               const char *options,
                               size_t options_len,
-                              const BkImgControl *control,
+                              const BkControl *control,
                               BkImgImage *result);
 
 /**
@@ -19231,7 +19342,7 @@ int32_t bk_img_pipeline_apply_animated(const BkImgPipeline *pipeline,
                                        const BkImgAnim *anim,
                                        const char *options,
                                        size_t options_len,
-                                       const BkImgControl *control,
+                                       const BkControl *control,
                                        BkImgAnim **out_result);
 
 /**
@@ -19357,7 +19468,7 @@ int32_t bk_img_batch_set_output(BkImgBatch *batch,
 /**
  * Runs the batch with run options as text (`in_flight`, `max_in_flight_bytes`, `stop_on_error`, `dry_run`; empty:
  * the defaults) on the control's threads. The control's cancel flag stops the run (items not yet written are
- * not written) and its progress counts (`bk_img_control_progress`) can be read from any thread while it goes.
+ * not written) and its progress counts (`bk_control_progress`) can be read from any thread while it goes.
  * `on_item` (may be null) is called with each item's result, in item order, on this thread; a non-zero return
  * cancels the run (it sets the control's flag, or the run's own flag with no control). The report is a new handle
  * in `*out_report`; the run's own problems are in it, so this returns `BK_OK` whenever a report is made.
@@ -19365,7 +19476,7 @@ int32_t bk_img_batch_set_output(BkImgBatch *batch,
 int32_t bk_img_batch_run(const BkImgBatch *batch,
                          const char *options,
                          size_t options_len,
-                         const BkImgControl *control,
+                         const BkControl *control,
                          BkImgOnItem on_item,
                          void *user,
                          BkImgReport **out_report);
@@ -19478,7 +19589,7 @@ int32_t bk_img_report_save(const BkImgReport *report, const char *path, size_t l
 /**
  * A batch run's counts so far, for runs given this control (all zero before the first).
  */
-int32_t bk_img_control_progress(const BkImgControl *control, BkImgProgress *progress);
+int32_t bk_control_progress(const BkControl *control, BkImgProgress *progress);
 
 /**
  * Makes an empty `w` x `h` document at `depth` (`BK_IMG_DEPTH_U8` or `BK_IMG_DEPTH_U16`). Free with
@@ -19692,15 +19803,13 @@ int32_t bk_img_doc_layer_remove_mask(BkImgDoc *doc, uint64_t id);
  */
 int32_t bk_img_doc_render(const BkImgDoc *doc,
                           const BkImgRect *rect,
-                          const BkImgControl *control,
+                          const BkControl *control,
                           BkImgRaster **out_raster);
 
 /**
  * Draws the whole canvas (`bk_img_doc_render` with a null rectangle).
  */
-int32_t bk_img_doc_flatten(const BkImgDoc *doc,
-                           const BkImgControl *control,
-                           BkImgRaster **out_raster);
+int32_t bk_img_doc_flatten(const BkImgDoc *doc, const BkControl *control, BkImgRaster **out_raster);
 
 /**
  * The stamp of the document's latest change (a number from a counter of the whole process).
@@ -19818,7 +19927,7 @@ size_t bk_img_renderer_live_handles(void);
 int32_t bk_img_renderer_render(BkImgRenderer *renderer,
                                const BkImgDoc *doc,
                                const BkImgRect *rect,
-                               const BkImgControl *control,
+                               const BkControl *control,
                                BkImgRaster **out_raster);
 
 /**
@@ -19843,7 +19952,7 @@ int32_t bk_img_doc_load(const uint8_t *data,
                         size_t len,
                         const char *options,
                         size_t options_len,
-                        const BkImgControl *control,
+                        const BkControl *control,
                         BkImgLoaded *result);
 
 /**
@@ -19853,7 +19962,7 @@ int32_t bk_img_doc_open(const char *path,
                         size_t path_len,
                         const char *options,
                         size_t options_len,
-                        const BkImgControl *control,
+                        const BkControl *control,
                         BkImgLoaded *result);
 
 /**
@@ -19871,7 +19980,7 @@ int32_t bk_img_doc_from_image(const BkImgRaster *raster,
 int32_t bk_img_doc_to_bkimage(const BkImgDoc *doc,
                               const char *options,
                               size_t options_len,
-                              const BkImgControl *control,
+                              const BkControl *control,
                               uint8_t **data,
                               size_t *len);
 
@@ -19883,7 +19992,7 @@ int32_t bk_img_doc_save(const BkImgDoc *doc,
                         size_t path_len,
                         const char *options,
                         size_t options_len,
-                        const BkImgControl *control);
+                        const BkControl *control);
 
 /**
  * The document as an OpenRaster file, with options as `OraOptions` text (`level`, the DEFLATE level 0 to 9;
@@ -19893,7 +20002,7 @@ int32_t bk_img_doc_save(const BkImgDoc *doc,
 int32_t bk_img_doc_to_ora(const BkImgDoc *doc,
                           const char *options,
                           size_t options_len,
-                          const BkImgControl *control,
+                          const BkControl *control,
                           uint8_t **data,
                           size_t *len);
 
@@ -19906,7 +20015,7 @@ int32_t bk_img_doc_save_ora(const BkImgDoc *doc,
                             size_t path_len,
                             const char *options,
                             size_t options_len,
-                            const BkImgControl *control);
+                            const BkControl *control);
 
 /**
  * The document as a PSD file, with options as `PsdOptions` text (`compression`: `"rle"`, `"raw"` or `"zip"`;
@@ -19917,7 +20026,7 @@ int32_t bk_img_doc_save_ora(const BkImgDoc *doc,
 int32_t bk_img_doc_to_psd(const BkImgDoc *doc,
                           const char *options,
                           size_t options_len,
-                          const BkImgControl *control,
+                          const BkControl *control,
                           uint8_t **data,
                           size_t *len);
 
@@ -19930,7 +20039,7 @@ int32_t bk_img_doc_save_psd(const BkImgDoc *doc,
                             size_t path_len,
                             const char *options,
                             size_t options_len,
-                            const BkImgControl *control);
+                            const BkControl *control);
 
 /**
  * The preview of a `.bkimage` file in memory as a new 8-bit RGBA raster in `*out_raster` (null when the file has
@@ -19950,7 +20059,7 @@ int32_t bk_img_doc_read_preview(const uint8_t *data,
 int32_t bk_img_doc_export(const BkImgDoc *doc,
                           const char *options,
                           size_t options_len,
-                          const BkImgControl *control,
+                          const BkControl *control,
                           uint8_t **data,
                           size_t *len);
 
@@ -19963,7 +20072,7 @@ int32_t bk_img_doc_export_to(const BkImgDoc *doc,
                              size_t path_len,
                              const char *options,
                              size_t options_len,
-                             const BkImgControl *control);
+                             const BkControl *control);
 
 /**
  * Writes each layer to its own file in memory, with options as `LayerExportOptions` text (the keys of
@@ -19973,7 +20082,7 @@ int32_t bk_img_doc_export_to(const BkImgDoc *doc,
 int32_t bk_img_doc_export_layers(const BkImgDoc *doc,
                                  const char *options,
                                  size_t options_len,
-                                 const BkImgControl *control,
+                                 const BkControl *control,
                                  BkImgLayerFiles **out_files);
 
 /**
@@ -19985,7 +20094,7 @@ int32_t bk_img_doc_export_layers_to(const BkImgDoc *doc,
                                     size_t dir_len,
                                     const char *options,
                                     size_t options_len,
-                                    const BkImgControl *control,
+                                    const BkControl *control,
                                     size_t *count);
 
 /**
@@ -20178,7 +20287,7 @@ int32_t bk_img_script_save(const BkImgScript *script,
  */
 int32_t bk_img_script_play(const BkImgScript *script,
                            BkImgDoc *doc,
-                           const BkImgControl *control);
+                           const BkControl *control);
 
 /**
  * 1 when the script's steps carry hashes (recorded with `bk_img_doc_record_start_hashed`), 0 when not.
@@ -20714,7 +20823,7 @@ int32_t bk_img_preview_is_current(const BkImgPreview *preview,
 int32_t bk_img_preview_render(const BkImgPreview *preview,
                               const BkImgDoc *doc,
                               const BkImgRect *rect,
-                              const BkImgControl *control,
+                              const BkControl *control,
                               BkImgRaster **out_raster);
 
 /**
@@ -21135,7 +21244,7 @@ int32_t bk_img_renderer_render_level(BkImgRenderer *renderer,
                                      const BkImgDoc *doc,
                                      uint32_t level,
                                      const BkImgRect *rect,
-                                     const BkImgControl *control,
+                                     const BkControl *control,
                                      BkImgRaster **out_raster);
 
 /**
@@ -21613,7 +21722,7 @@ int32_t bk_img_transform_is_identity(const BkImgTransform *transform);
  */
 int32_t bk_img_transform_apply(const BkImgTransform *transform,
                                const BkImgRaster *img,
-                               const BkImgControl *control,
+                               const BkControl *control,
                                BkImgRaster **out_result);
 
 /**
@@ -23171,3 +23280,17 @@ int32_t bk_display_poll(BkDisplay *d, BkInputEvent *out);
 #endif // __cplusplus
 
 #endif /* BK_H */
+
+/* Deprecated names, kept until 0.37: before 0.36 the control of long calls was imaging's own. */
+#ifndef BK_NO_DEPRECATED
+#define BkImgControl BkControl
+#define bk_img_control_cancel bk_control_cancel
+#define bk_img_control_cancelled bk_control_cancelled
+#define bk_img_control_free bk_control_free
+#define bk_img_control_live_handles bk_control_live_handles
+#define bk_img_control_new bk_control_new
+#define bk_img_control_progress bk_control_progress
+#define bk_img_control_reset bk_control_reset
+#define bk_img_control_set_threads bk_control_set_threads
+#define bk_img_control_threads bk_control_threads
+#endif /* BK_NO_DEPRECATED */

@@ -10,7 +10,7 @@ use crate::ffi_collide::{lock, out};
 use crate::ffi_ecs::{add, find, table, Table};
 use crate::ffi_imaging::{
     bad, copy_out, ctl, free_keep, ierr, input, irun, meta_or_default, new_meta, new_raster, opt_text, raster, terr,
-    BkImgControl, BkImgMeta, BkImgRaster,
+    BkControl, BkImgMeta, BkImgRaster,
 };
 use crate::imaging::batch::{run_step, ApplyOptions, LoadOptions, Sources, Step, STEP_NAMES};
 use crate::imaging::{auto_orient, ImageMeta, Orientation, Raster};
@@ -214,7 +214,7 @@ pub unsafe extern "C" fn bk_img_apply(
     step: *const c_char,
     step_len: usize,
     sources: *const BkImgSources,
-    control: *const BkImgControl,
+    control: *const BkControl,
     result: *mut BkImgImage,
 ) -> i32 {
     irun(|| {

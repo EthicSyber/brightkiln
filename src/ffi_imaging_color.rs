@@ -14,7 +14,7 @@ use crate::ffi_collide::{lock, out};
 use crate::ffi_ecs::{add, find, Table};
 use crate::ffi_imaging::{
     bad, copy_out, ctl, free_keep, ierr, input, irun, meta_or_default, new_raster, opt_text, pixel_format, raster,
-    BkImgControl, BkImgMeta, BkImgPixelFormat, BkImgRaster,
+    BkControl, BkImgMeta, BkImgPixelFormat, BkImgRaster,
 };
 use crate::ffi_imaging_doc::{doc, with_doc, with_hist, BkImgDoc};
 use crate::ffi_imaging_doc_view::VIEWS;
@@ -471,7 +471,7 @@ pub(crate) fn transform_map(h: *const BkImgTransform) -> Result<Option<Arc<dyn c
 pub unsafe extern "C" fn bk_img_transform_apply(
     transform: *const BkImgTransform,
     img: *const BkImgRaster,
-    control: *const BkImgControl,
+    control: *const BkControl,
     out_result: *mut *mut BkImgRaster,
 ) -> i32 {
     irun(|| {

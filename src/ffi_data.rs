@@ -5,14 +5,18 @@
 use crate::data::csv::{Row, Rows};
 use crate::data::{
     BinaryReader, BinaryWriter, CsvEvent, CsvOptions, CsvReader, CsvWriter, DataError, DocBuilder, Document,
-    Duplicates, Event, JsonReader, JsonWriter, Kind, Limits, LineEnding, MapOptions, Node, NodeId, NonFinite, Pos,
-    ReadOptions, Step, Unknown, Value, WriteOptions, XmlOptions, XmlReader, XmlWriter,
+    Duplicates, ErrorKind as DataErrorKind, Event, Format as DataFormat, JsonReader, JsonWriter, Kind, Limits,
+    LineEnding, MapOptions, Node, NodeId, NonFinite, Pos, ReadOptions, Step, Unknown, Value, WriteOptions, XmlOptions,
+    XmlReader, XmlWriter,
 };
 use crate::ecs::{ComponentId, EntityMap, World};
 use crate::ffi_collide::{fail, invalid, list, lock, out, put, yes};
 use crate::ffi_ecs::{add, ecs, ent, find, slice, table, with, BkEcsWorld, Table};
+use crate::ffi_imaging::{control_runner, BkControl};
 use crate::ffi_tiles::text;
-use crate::{set_last_error, BK_ERR_DECODE, BK_ERR_INVALID, BK_ERR_IO, BK_ERR_NULL, BK_ERR_PANIC, BK_OK};
+use crate::{
+    set_last_error, BK_ERR_CANCELLED, BK_ERR_DECODE, BK_ERR_INVALID, BK_ERR_IO, BK_ERR_NULL, BK_ERR_PANIC, BK_OK,
+};
 use std::cell::RefCell;
 use std::io::{BufWriter, Write};
 use std::os::raw::c_char;
@@ -338,9 +342,12 @@ pub(crate) fn derr(code: i32, e: DataError) -> i32 {
     code
 }
 
-/// An error in the input being read.
+/// An error in the input being read (a cancelled read is `BK_ERR_CANCELLED`).
 fn decode(e: DataError) -> i32 {
-    derr(BK_ERR_DECODE, e)
+    match e.kind {
+        DataErrorKind::Cancelled => derr(BK_ERR_CANCELLED, e),
+        _ => derr(BK_ERR_DECODE, e),
+    }
 }
 
 /// An error in what was asked (building, writing).
@@ -692,13 +699,14 @@ fn read_file(path: *const c_char, len: usize) -> Result<Vec<u8>, i32> {
     std::fs::read(&p).map_err(|e| fail(BK_ERR_IO, format!("could not read {}: {e}", p.display())))
 }
 
-fn parse(format: u32, bytes: &[u8], o: &ReadOptions) -> Result<Document, DataError> {
-    match format {
-        BK_DATA_JSON => Document::read_json(bytes, o),
-        BK_DATA_XML => Document::read_xml(bytes, o),
-        BK_DATA_CSV => Document::read_csv(bytes, o),
-        _ => Document::read_binary(bytes, o),
-    }
+fn parse(format: u32, bytes: &[u8], o: &ReadOptions, run: &crate::Runner) -> Result<Document, DataError> {
+    let f = match format {
+        BK_DATA_JSON => DataFormat::Json,
+        BK_DATA_XML => DataFormat::Xml,
+        BK_DATA_CSV => DataFormat::Csv,
+        _ => DataFormat::Binary,
+    };
+    Document::read_on(f, bytes, o, run)
 }
 
 fn write_to(doc: &Document, id: NodeId, format: u32, o: &WriteOptions) -> Result<Vec<u8>, i32> {
@@ -794,12 +802,27 @@ pub unsafe extern "C" fn bk_data_parse(
     opts: *const BkDataOptions,
     out_doc: *mut *mut BkDataDoc,
 ) -> i32 {
+    bk_data_parse_ctl(format, bytes, len, opts, std::ptr::null(), out_doc)
+}
+
+/// `bk_data_parse` with a control (null: none): once its cancel flag is set (from any thread; checked every 64 KiB
+/// of input), the call stops with `BK_ERR_CANCELLED`. The control's threads are not used.
+#[no_mangle]
+pub unsafe extern "C" fn bk_data_parse_ctl(
+    format: u32,
+    bytes: *const u8,
+    len: usize,
+    opts: *const BkDataOptions,
+    control: *const BkControl,
+    out_doc: *mut *mut BkDataDoc,
+) -> i32 {
     drun(|| {
         let o = out(out_doc, "the new document")?;
         let f = format_arg(format)?;
         let (r, _) = options(opts)?;
         let b = raw(bytes as *const c_char, len, "input")?;
-        let d = parse(f, b, &r).map_err(decode)?;
+        let run = control_runner(control)?;
+        let d = parse(f, b, &r, &run).map_err(decode)?;
         *o = add(&DOCS, d) as *mut BkDataDoc;
         Ok(BK_OK)
     })
@@ -815,12 +838,30 @@ pub unsafe extern "C" fn bk_data_load(
     opts: *const BkDataOptions,
     out_doc: *mut *mut BkDataDoc,
 ) -> i32 {
+    bk_data_load_ctl(format, path, path_len, opts, std::ptr::null(), out_doc)
+}
+
+/// `bk_data_load` with a control (null: none), as `bk_data_parse_ctl`: cancelled before the file is read, or while
+/// it is parsed, it gives `BK_ERR_CANCELLED`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_data_load_ctl(
+    format: u32,
+    path: *const c_char,
+    path_len: usize,
+    opts: *const BkDataOptions,
+    control: *const BkControl,
+    out_doc: *mut *mut BkDataDoc,
+) -> i32 {
     drun(|| {
         let o = out(out_doc, "the new document")?;
         let f = format_arg(format)?;
         let (r, _) = options(opts)?;
+        let run = control_runner(control)?;
+        if run.cancelled() {
+            return Err(decode(DataError::cancelled(Default::default())));
+        }
         let b = read_file(path, path_len)?;
-        let d = parse(f, &b, &r).map_err(decode)?;
+        let d = parse(f, &b, &r, &run).map_err(decode)?;
         *o = add(&DOCS, d) as *mut BkDataDoc;
         Ok(BK_OK)
     })
@@ -2485,7 +2526,7 @@ pub unsafe extern "C" fn bk_ecs_world_read_data(
         let r = if read_opts.is_null() { crate::ecs::World::read_options() } else { options(read_opts)?.0 };
         let mo = map_opts(map_opts_p, MapOptions::strict())?;
         let b = raw(bytes as *const c_char, len, "input")?;
-        let d = parse(f, b, &r).map_err(decode)?;
+        let d = parse(f, b, &r, &crate::Runner::new(1)).map_err(decode)?;
         world_load(w, &d, d.root(), &mo, roots, cap, count)
     })
 }
@@ -2510,7 +2551,7 @@ pub unsafe extern "C" fn bk_ecs_world_load_data_file(
         let r = if read_opts.is_null() { crate::ecs::World::read_options() } else { options(read_opts)?.0 };
         let mo = map_opts(map_opts_p, MapOptions::strict())?;
         let b = read_file(path, path_len)?;
-        let d = parse(f, &b, &r).map_err(decode)?;
+        let d = parse(f, &b, &r, &crate::Runner::new(1)).map_err(decode)?;
         world_load(w, &d, d.root(), &mo, roots, cap, count)
     })
 }

@@ -85,6 +85,12 @@ impl Runner {
         self.cancel.as_ref().is_some_and(|c| c.load(Ordering::Relaxed))
     }
 
+    /// Whether this runner has a cancel flag: the long calls outside imaging (`_on` forms) then work in smaller
+    /// steps so that they can stop soon after it is set. Their results never depend on it.
+    pub(crate) fn has_cancel(&self) -> bool {
+        self.cancel.is_some()
+    }
+
     /// Runs `f(i, part)` for every part (each taken by one thread, by value: disjoint `&mut` slices, say).
     pub(crate) fn each<P: Send>(
         &self,

@@ -137,12 +137,7 @@ fn pixel_format(f: &BkImgPixelFormat) -> PixelFormat {
     PixelFormat { mode, depth, space }
 }
 
-fn encode_c(
-    r: *const BkImgRaster,
-    m: *const BkImgMeta,
-    opts: &str,
-    control: *const BkImgControl,
-) -> Result<Vec<u8>, i32> {
+fn encode_c(r: *const BkImgRaster, m: *const BkImgMeta, opts: &str, control: *const BkControl) -> Result<Vec<u8>, i32> {
     let (p, n) = s(opts);
     let (mut d, mut len) = (null_mut(), 0usize);
     let code = unsafe { bk_img_encode(r, m, p, n, control, &mut d, &mut len) };
@@ -273,24 +268,24 @@ fn threads_never_change_the_bytes() {
     let r = photo();
     let h = c_raster(&r);
     let mut ctl = null_mut();
-    ok(unsafe { bk_img_control_new(&mut ctl) });
+    ok(unsafe { bk_control_new(&mut ctl) });
     for text in [r#"{"jpeg": {"quality": 85}}"#, r#"{"webp": {"lossy": {"quality": 70}}}"#, r#"{"tiff": {}}"#] {
         let all = encode_c(h, null(), text, null()).unwrap();
         for t in [1, 2, 3, 8] {
-            ok(unsafe { bk_img_control_set_threads(ctl, t) });
+            ok(unsafe { bk_control_set_threads(ctl, t) });
             let mut got = 0;
-            ok(unsafe { bk_img_control_threads(ctl, &mut got) });
+            ok(unsafe { bk_control_threads(ctl, &mut got) });
             assert_eq!(got, t);
             assert!(encode_c(h, null(), text, ctl).unwrap() == all, "{text} on {t} threads");
             let d = decode_threads(&all, ctl);
             assert_eq!(d, decode_c(&all, "").unwrap().raster);
         }
     }
-    ok(unsafe { bk_img_control_free(ctl) });
+    ok(unsafe { bk_control_free(ctl) });
     ok(unsafe { bk_img_raster_free(h) });
 }
 
-fn decode_threads(data: &[u8], ctl: *const BkImgControl) -> Raster {
+fn decode_threads(data: &[u8], ctl: *const BkControl) -> Raster {
     let mut out = BkImgDecoded { raster: null_mut(), meta: null_mut(), format: 0 };
     ok(unsafe { bk_img_decode(data.as_ptr(), data.len(), null(), 0, ctl, &mut out) });
     let r = rust_raster(out.raster);
@@ -764,26 +759,26 @@ fn option_text_normalizes_and_reports_its_place() {
 fn cancelled_controls_stop_calls() {
     let _g = serial();
     let mut ctl = null_mut();
-    ok(unsafe { bk_img_control_new(&mut ctl) });
+    ok(unsafe { bk_control_new(&mut ctl) });
     let h = c_raster(&photo());
-    assert_eq!(unsafe { bk_img_control_cancelled(ctl) }, 0);
-    ok(unsafe { bk_img_control_cancel(ctl) });
-    assert_eq!(unsafe { bk_img_control_cancelled(ctl) }, 1);
+    assert_eq!(unsafe { bk_control_cancelled(ctl) }, 0);
+    ok(unsafe { bk_control_cancel(ctl) });
+    assert_eq!(unsafe { bk_control_cancelled(ctl) }, 1);
     assert_eq!(encode_c(h, null(), r#"{"png": {}}"#, ctl), Err(BK_ERR_CANCELLED));
     assert_eq!(error_kind().0, BK_IMG_E_CANCELLED);
     let f = c_fmt(PixelFormat::GREY8);
     let mut out = null_mut();
     assert_eq!(unsafe { bk_img_raster_convert(h, &f, null(), 0, ctl, &mut out) }, BK_ERR_CANCELLED);
-    ok(unsafe { bk_img_control_reset(ctl) });
+    ok(unsafe { bk_control_reset(ctl) });
     ok(unsafe { bk_img_raster_convert(h, &f, null(), 0, ctl, &mut out) });
     // a control cancelled from another thread
     let addr = ctl as usize;
-    std::thread::spawn(move || ok(unsafe { bk_img_control_cancel(addr as *mut BkImgControl) })).join().unwrap();
-    assert_eq!(unsafe { bk_img_control_cancelled(ctl) }, 1);
-    let before = bk_img_control_live_handles();
-    ok(unsafe { bk_img_control_free(ctl) });
-    assert_eq!(bk_img_control_live_handles(), before - 1);
-    assert_eq!(unsafe { bk_img_control_cancel(ctl) }, BK_ERR_HANDLE);
+    std::thread::spawn(move || ok(unsafe { bk_control_cancel(addr as *mut BkControl) })).join().unwrap();
+    assert_eq!(unsafe { bk_control_cancelled(ctl) }, 1);
+    let before = bk_control_live_handles();
+    ok(unsafe { bk_control_free(ctl) });
+    assert_eq!(bk_control_live_handles(), before - 1);
+    assert_eq!(unsafe { bk_control_cancel(ctl) }, BK_ERR_HANDLE);
     assert_eq!(encode_c(h, null(), r#"{"png": {}}"#, ctl), Err(BK_ERR_HANDLE));
     for x in [h, out] {
         ok(unsafe { bk_img_raster_free(x) });
@@ -834,7 +829,7 @@ fn saving_and_opening_files() {
 #[test]
 fn handles_and_pointers_are_checked() {
     let _g = serial();
-    let (r0, m0, c0) = (bk_img_raster_live_handles(), bk_img_meta_live_handles(), bk_img_control_live_handles());
+    let (r0, m0, c0) = (bk_img_raster_live_handles(), bk_img_meta_live_handles(), bk_control_live_handles());
     let f = c_fmt(PixelFormat::RGBA8);
     let mut h = null_mut();
     ok(unsafe { bk_img_raster_new(4, 3, &f, &mut h) });
@@ -907,7 +902,7 @@ fn handles_and_pointers_are_checked() {
     // null frees are fine
     ok(unsafe { bk_img_raster_free(null_mut()) });
     ok(unsafe { bk_img_meta_free(null_mut()) });
-    ok(unsafe { bk_img_control_free(null_mut()) });
+    ok(unsafe { bk_control_free(null_mut()) });
     // a raster the format cannot hold
     let cmyk16 = c_fmt(PixelFormat::new(Mode::Cmyk, Depth::U16));
     ok(unsafe { bk_img_raster_new(2, 2, &cmyk16, &mut x) });
@@ -927,7 +922,7 @@ fn handles_and_pointers_are_checked() {
         ok(unsafe { bk_img_raster_free(r) });
     }
     ok(unsafe { bk_img_meta_free(m) });
-    assert_eq!((bk_img_raster_live_handles(), bk_img_meta_live_handles(), bk_img_control_live_handles()), (r0, m0, c0));
+    assert_eq!((bk_img_raster_live_handles(), bk_img_meta_live_handles(), bk_control_live_handles()), (r0, m0, c0));
 }
 
 /// The FNV-1a values `tests/c/imaging_smoke.c` checks: its 37 x 23 picture encoded with these options.

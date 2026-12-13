@@ -107,10 +107,7 @@ entity \"B\" from \"Big\"
 "
     );
     let err = w.load_text(&text).unwrap_err();
-    assert_eq!(
-        err,
-        WorldTextError { line: 10, column: 5, message: "component Stats is both given and removed".into() }
-    );
+    assert_eq!(err, WorldTextError::new(10, 5, "component Stats is both given and removed"));
     let text = text.replace("  - Stats\n", "");
     let r = w.load_text(&text).unwrap();
     assert_eq!(w.prefab_names(), ["Big", "Ship"]);
@@ -257,11 +254,11 @@ fn errors_have_lines_and_columns_and_change_nothing() {
             format!("{p}{text}")
         };
         let got = w.load_text(&text).unwrap_err();
-        assert_eq!(got, WorldTextError { line, column, message: message.into() }, "{text:?}");
+        assert_eq!(got, WorldTextError::new(line, column, message), "{text:?}");
     }
     assert_eq!(w.to_text(), before);
     assert_eq!(w.len(), 0);
-    let e = WorldTextError { line: 3, column: 0, message: "m".into() };
+    let e = WorldTextError::new(3, 0, "m");
     assert_eq!(e.to_string(), "line 3: m");
 }
 

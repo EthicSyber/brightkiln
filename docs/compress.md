@@ -225,6 +225,28 @@ an error in option text is `BK_COMPRESS_E_TEXT`, placed by `bk_data_error_positi
 hostile archive raises `compress.CompressError` (a `ValueError` with `kind` and `offset`), a bad argument
 `ValueError`, a file problem `OSError`.
 
+**Cancelling.** Compressing or reading a big buffer or entry can take a while. The `_on` forms in Rust
+(`deflate_on`, `inflate_on`, `ZipReader::open_on`, `read_on`, `ZipWriter::add_on`, `finish_on`) take a
+`brightkiln::Runner` with a cancel flag, the `_ctl` forms in C (`bk_deflate_ctl`, `bk_inflate_ctl`,
+`bk_zip_reader_open_ctl`, `_read_ctl`, `bk_zip_writer_add_ctl`, `_save_ctl`) a `BkControl`, and Python's calls a
+`control=` (`brightkiln.Control`). Setting the flag from another thread stops the call soon after (every 64 KiB
+of output when deflating, 256 KiB when inflating) with the kind `Cancelled` (`BK_ERR_CANCELLED` and
+`BK_COMPRESS_E_CANCELLED` in C, `brightkiln.Cancelled` in Python), and nothing is half made: a cancelled add adds
+no entry and the writer goes on. The bytes are the same as the plain calls'.
+
+```python
+import threading
+import brightkiln
+from brightkiln import compress
+
+stop = brightkiln.Control()
+threading.Timer(0.001, stop.cancel).start()      # a cancel button, say
+try:
+    z = compress.deflate(bytes(range(256)) * 200_000, "gzip", 9, control=stop)
+except brightkiln.Cancelled:
+    z = None
+```
+
 ```rust
 use brightkiln::compress::zip::{EntryOptions, ZipLimits, ZipReader, ZipWriter};
 use brightkiln::compress::ErrorKind;

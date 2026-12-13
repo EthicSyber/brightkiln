@@ -40,7 +40,10 @@ impl Pos {
 /// assert_eq!(err.to_string(), "line 1, column 5: [1]: out of range for u8: 300");
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct DataError {
+    /// What kind of problem it is.
+    pub kind: ErrorKind,
     /// The line of the place, from 1; 0 when the error is not about a place in a text.
     pub line: u32,
     /// The column in characters, from 1; 0 with line 0.
@@ -53,9 +56,23 @@ pub struct DataError {
     pub path: String,
 }
 
+/// What kind of problem a [`DataError`] reports.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ErrorKind {
+    /// The data or a call's arguments are not what is needed: a syntax error, a mapping error, a limit passed.
+    #[default]
+    Invalid,
+    /// Opening, reading or writing a file or stream failed.
+    Io,
+    /// The call was cancelled through its [`Runner`](crate::Runner)'s cancel flag (the `_on` forms).
+    Cancelled,
+}
+
 impl DataError {
     pub(crate) fn at(pos: Pos, message: impl Into<String>) -> DataError {
         DataError {
+            kind: ErrorKind::Invalid,
             line: pos.line,
             column: pos.column,
             offset: pos.offset,
@@ -66,6 +83,21 @@ impl DataError {
 
     pub(crate) fn plain(message: impl Into<String>) -> DataError {
         DataError::at(Pos::default(), message)
+    }
+
+    /// An error of kind [`ErrorKind::Io`] (no place).
+    pub(crate) fn io(message: impl Into<String>) -> DataError {
+        DataError { kind: ErrorKind::Io, ..DataError::plain(message) }
+    }
+
+    /// The error a cancelled `_on` call gives: kind [`ErrorKind::Cancelled`], at `pos` (where reading stopped).
+    pub fn cancelled(pos: Pos) -> DataError {
+        DataError { kind: ErrorKind::Cancelled, ..DataError::at(pos, "cancelled") }
+    }
+
+    /// Whether this is a cancelled call's error.
+    pub fn is_cancelled(&self) -> bool {
+        self.kind == ErrorKind::Cancelled
     }
 
     /// An error at `pos` (line 0 for none) with no path, for hand-written [`FromData`](super::FromData) impls.

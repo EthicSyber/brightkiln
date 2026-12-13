@@ -1,9 +1,10 @@
 //! Worlds saved as indented text.
 
 use super::layout::valid_name;
-use super::prefab::{err_at, parse_path, path_text, At, Comp, Loc, Slot, Spec};
+use super::prefab::{parse_path, path_text, At, Comp, Loc, Slot, Spec};
 use super::{ComponentId, Entity, FieldKind, Value, World};
 use crate::collide::Vec2;
+use crate::imaging::Runner;
 use crate::Color;
 use std::collections::BTreeMap;
 use std::fmt;
@@ -16,13 +17,49 @@ const HEADER_2: &str = "brightkiln-world 2";
 /// are 1-based, 0 when not about a place in text. Displayed as `line 3, column 9: message` (or `line 3: message`
 /// without a column, or the bare message).
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct WorldTextError {
+    /// What kind of problem it is.
+    pub kind: WorldTextErrorKind,
     /// 1-based line.
     pub line: usize,
     /// 1-based, in characters; 0 when not about a place on the line.
     pub column: usize,
     /// What is wrong.
     pub message: String,
+}
+
+/// What kind of problem a [`WorldTextError`] reports.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum WorldTextErrorKind {
+    /// The text, or a call's arguments, are not what is needed.
+    #[default]
+    Invalid,
+    /// Reading or writing the file failed.
+    Io,
+    /// The call was cancelled through its [`Runner`]'s cancel flag ([`World::load_on`]).
+    Cancelled,
+}
+
+impl WorldTextError {
+    /// An error of kind [`WorldTextErrorKind::Invalid`] at `line` and `column` (1-based; 0 when not about a place).
+    pub fn new(line: usize, column: usize, message: impl Into<String>) -> WorldTextError {
+        WorldTextError { kind: WorldTextErrorKind::Invalid, line, column, message: message.into() }
+    }
+
+    /// Whether this is a cancelled call's error.
+    pub fn is_cancelled(&self) -> bool {
+        self.kind == WorldTextErrorKind::Cancelled
+    }
+
+    pub(crate) fn of_kind(kind: WorldTextErrorKind, message: impl Into<String>) -> WorldTextError {
+        WorldTextError { kind, ..WorldTextError::new(0, 0, message) }
+    }
+
+    pub(crate) fn cancelled() -> WorldTextError {
+        WorldTextError::of_kind(WorldTextErrorKind::Cancelled, "cancelled")
+    }
 }
 
 impl fmt::Display for WorldTextError {
@@ -195,7 +232,7 @@ fn parse_value(kind: &FieldKind, toks: &[(Tok, usize)]) -> Option<Slot> {
 }
 
 fn err(line: usize, column: usize, message: impl Into<String>) -> WorldTextError {
-    WorldTextError { line, column, message: message.into() }
+    WorldTextError::new(line, column, message)
 }
 
 /// One `entity`, `prefab` or `at` line while reading; children are indices of later items.
@@ -259,7 +296,7 @@ fn take_from(toks: &[(Tok, usize)], k: &mut usize, line: usize) -> Result<Option
 }
 
 impl World {
-    fn parse_text(&self, text: &str) -> Result<Parsed, WorldTextError> {
+    fn parse_text(&self, text: &str, runner: &Runner) -> Result<Parsed, WorldTextError> {
         let mut raws: Vec<Raw> = Vec::new();
         let mut tops: Vec<usize> = Vec::new();
         let mut stack: Vec<usize> = Vec::new();
@@ -270,6 +307,9 @@ impl World {
         for (i, raw) in text.lines().enumerate() {
             let line = i + 1;
             last_line = line;
+            if i.is_multiple_of(1024) && runner.cancelled() {
+                return Err(WorldTextError::cancelled());
+            }
             let content = raw.trim_start_matches(' ');
             if content.trim().is_empty() {
                 continue;
@@ -744,19 +784,51 @@ impl World {
     /// odd counts, an entity more than one level under the one before), an undefined `#n`, a missing prefab child
     /// or a prefab that uses itself is an error with its line and column, and then nothing changes.
     pub fn load_text(&mut self, text: &str) -> Result<Vec<Entity>, WorldTextError> {
-        let (prefabs, roots) = self.parse_text(text)?;
-        self.load_specs(prefabs, roots)
+        self.load_text_run(text, &Runner::default())
+    }
+
+    fn load_text_run(&mut self, text: &str, runner: &Runner) -> Result<Vec<Entity>, WorldTextError> {
+        let (prefabs, roots) = self.parse_text(text, runner)?;
+        self.load_specs(prefabs, roots, runner)
     }
 
     /// Write [`World::to_text`] to a file.
     pub fn save(&self, path: impl AsRef<Path>) -> Result<(), WorldTextError> {
-        std::fs::write(path, self.to_text()).map_err(|e| err_at((0, 0), e.to_string()))
+        std::fs::write(path, self.to_text()).map_err(|e| WorldTextError::of_kind(WorldTextErrorKind::Io, e.to_string()))
     }
 
     /// Read a file written by [`World::save`] (see [`World::load_text`]).
     pub fn load(&mut self, path: impl AsRef<Path>) -> Result<Vec<Entity>, WorldTextError> {
-        let text = std::fs::read_to_string(path).map_err(|e| err_at((0, 0), e.to_string()))?;
-        self.load_text(&text)
+        self.load_on(path, &Runner::default())
+    }
+
+    /// [`World::load`] with a [`Runner`]'s cancel flag (its threads are not used), checked every 1024 lines of the
+    /// text and every 256 entities made from it: once it is set, the call stops with
+    /// [`WorldTextErrorKind::Cancelled`] and the world is as before. A file that cannot be read gives
+    /// [`WorldTextErrorKind::Io`].
+    ///
+    /// ```
+    /// use brightkiln::ecs::{World, WorldTextErrorKind};
+    /// use brightkiln::Runner;
+    /// use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
+    ///
+    /// let path = std::env::temp_dir().join(format!("bk_world_load_on_{}.txt", std::process::id()));
+    /// let mut w = World::new();
+    /// w.save(&path).unwrap();
+    /// let stop = Arc::new(AtomicBool::new(true));
+    /// let e = w.load_on(&path, &Runner::new(1).with_cancel(stop.clone())).unwrap_err();
+    /// assert_eq!(e.kind, WorldTextErrorKind::Cancelled);
+    /// stop.store(false, Ordering::Relaxed);
+    /// assert!(w.load_on(&path, &Runner::new(1).with_cancel(stop)).is_ok());
+    /// std::fs::remove_file(&path).unwrap();
+    /// ```
+    pub fn load_on(&mut self, path: impl AsRef<Path>, runner: &Runner) -> Result<Vec<Entity>, WorldTextError> {
+        if runner.cancelled() {
+            return Err(WorldTextError::cancelled());
+        }
+        let text = std::fs::read_to_string(path)
+            .map_err(|e| WorldTextError::of_kind(WorldTextErrorKind::Io, e.to_string()))?;
+        self.load_text_run(&text, runner)
     }
 }
 

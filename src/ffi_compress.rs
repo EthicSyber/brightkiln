@@ -5,16 +5,17 @@
 
 use crate::compress::zip::{safe_path, EntryOptions, ZipLimits, ZipReader, ZipWriter};
 use crate::compress::{
-    adler32_update, crc32_update, deflate_with, inflate_with, CompressError, DeflateOptions, ErrorKind, Format,
+    adler32_update, crc32_update, deflate_on, inflate_on, CompressError, DeflateOptions, ErrorKind, Format,
     InflateOptions, Limits,
 };
 use crate::data::DataError;
 use crate::ffi_collide::{fail, lock, out};
 use crate::ffi_data::{clear_err, derr};
 use crate::ffi_ecs::{add, find, table, Table};
-use crate::ffi_imaging::{copy_out, free_keep, input, opt_text, path_arg};
+use crate::ffi_imaging::{control_runner, copy_out, free_keep, input, opt_text, path_arg, BkControl};
 use crate::{
-    set_last_error, BK_ERR_DECODE, BK_ERR_INVALID, BK_ERR_IO, BK_ERR_LIMIT, BK_ERR_PANIC, BK_ERR_UNSUPPORTED, BK_OK,
+    set_last_error, BK_ERR_CANCELLED, BK_ERR_DECODE, BK_ERR_INVALID, BK_ERR_IO, BK_ERR_LIMIT, BK_ERR_PANIC,
+    BK_ERR_UNSUPPORTED, BK_OK,
 };
 use std::cell::Cell;
 use std::io::{Cursor, Read, Seek};
@@ -49,6 +50,8 @@ pub const BK_COMPRESS_E_IO: u32 = 7;
 pub const BK_COMPRESS_E_UNSUPPORTED: u32 = 8;
 /// An error in option text (placed by `bk_data_error_position`).
 pub const BK_COMPRESS_E_TEXT: u32 = 9;
+/// Cancelled through a `BkControl` (the `_ctl` calls).
+pub const BK_COMPRESS_E_CANCELLED: u32 = 10;
 
 /// A zip entry's method number: stored (`BkZipEntry.method`).
 pub const BK_ZIP_STORED: u32 = 0;
@@ -173,6 +176,7 @@ fn kind_num(k: ErrorKind) -> u32 {
         ErrorKind::Dictionary => BK_COMPRESS_E_DICTIONARY,
         ErrorKind::Io => BK_COMPRESS_E_IO,
         ErrorKind::Unsupported => BK_COMPRESS_E_UNSUPPORTED,
+        ErrorKind::Cancelled => BK_COMPRESS_E_CANCELLED,
         _ => BK_COMPRESS_E_INVALID,
     }
 }
@@ -184,6 +188,7 @@ fn cerr(e: CompressError) -> i32 {
         ErrorKind::Io => BK_ERR_IO,
         ErrorKind::Invalid => BK_ERR_INVALID,
         ErrorKind::Unsupported => BK_ERR_UNSUPPORTED,
+        ErrorKind::Cancelled => BK_ERR_CANCELLED,
         _ => BK_ERR_DECODE,
     };
     set_last_error(e.to_string());
@@ -297,13 +302,30 @@ pub unsafe extern "C" fn bk_deflate(
     out_data: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
+    bk_deflate_ctl(data, len, format, level, std::ptr::null(), out_data, out_len)
+}
+
+/// `bk_deflate` with a control (null: none): once its cancel flag is set (from any thread), the call stops with
+/// `BK_ERR_CANCELLED` (`BK_COMPRESS_E_CANCELLED`). The control's threads are not used. The bytes are the same.
+#[no_mangle]
+pub unsafe extern "C" fn bk_deflate_ctl(
+    data: *const u8,
+    len: usize,
+    format: u32,
+    level: u32,
+    control: *const BkControl,
+    out_data: *mut *mut u8,
+    out_len: *mut usize,
+) -> i32 {
     zrun(|| {
         let b = input(data, len, "data")?;
         let format = format_arg(format, false)?;
         if level > 9 {
             return Err(bad("the DEFLATE level is 0 to 9"));
         }
-        let z = deflate_with(b, &DeflateOptions { level: level as u8, ..DeflateOptions::new(format) }).map_err(cerr)?;
+        let run = control_runner(control)?;
+        let opts = DeflateOptions { level: level as u8, ..DeflateOptions::new(format) };
+        let z = deflate_on(b, &opts, &run).map_err(cerr)?;
         bytes_out(z, out_data, out_len)
     })
 }
@@ -319,6 +341,21 @@ pub unsafe extern "C" fn bk_inflate(
     out_data: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
+    bk_inflate_ctl(data, len, format, max_output, std::ptr::null(), out_data, out_len)
+}
+
+/// `bk_inflate` with a control (null: none): once its cancel flag is set (from any thread), the call stops with
+/// `BK_ERR_CANCELLED` (`BK_COMPRESS_E_CANCELLED`). The control's threads are not used. The bytes are the same.
+#[no_mangle]
+pub unsafe extern "C" fn bk_inflate_ctl(
+    data: *const u8,
+    len: usize,
+    format: u32,
+    max_output: u64,
+    control: *const BkControl,
+    out_data: *mut *mut u8,
+    out_len: *mut usize,
+) -> i32 {
     zrun(|| {
         let b = input(data, len, "data")?;
         let format = format_arg(format, true)?;
@@ -326,7 +363,8 @@ pub unsafe extern "C" fn bk_inflate(
         if max_output != 0 {
             limits.max_output = max_output;
         }
-        let v = inflate_with(b, &InflateOptions { limits, ..InflateOptions::new(format) }).map_err(cerr)?;
+        let run = control_runner(control)?;
+        let v = inflate_on(b, &InflateOptions { limits, ..InflateOptions::new(format) }, &run).map_err(cerr)?;
         bytes_out(v, out_data, out_len)
     })
 }
@@ -375,13 +413,31 @@ pub unsafe extern "C" fn bk_zip_reader_open(
     options_len: usize,
     out_reader: *mut *mut BkZipReader,
 ) -> i32 {
+    bk_zip_reader_open_ctl(path, path_len, options, options_len, std::ptr::null(), out_reader)
+}
+
+/// `bk_zip_reader_open` with a control (null: none): once its cancel flag is set, listing the entries stops with
+/// `BK_ERR_CANCELLED` (`BK_COMPRESS_E_CANCELLED`).
+#[no_mangle]
+pub unsafe extern "C" fn bk_zip_reader_open_ctl(
+    path: *const c_char,
+    path_len: usize,
+    options: *const c_char,
+    options_len: usize,
+    control: *const BkControl,
+    out_reader: *mut *mut BkZipReader,
+) -> i32 {
     zrun(|| {
         let p = path_arg(path, path_len)?;
         let limits = limits_arg(options, options_len)?;
+        let run = control_runner(control)?;
+        if run.cancelled() {
+            return Err(cerr(CompressError::new(ErrorKind::Cancelled, 0, "cancelled")));
+        }
         let f = std::fs::File::open(&p)
             .map_err(|e| cerr(CompressError::new(ErrorKind::Io, 0, format!("cannot open {}: {e}", p.display()))))?;
         let src: Box<dyn Src> = Box::new(std::io::BufReader::new(f));
-        adopt(ZipReader::new(src, &limits).map_err(cerr)?, out_reader)
+        adopt(ZipReader::new_on(src, &limits, &run).map_err(cerr)?, out_reader)
     })
 }
 
@@ -481,9 +537,23 @@ pub unsafe extern "C" fn bk_zip_reader_read(
     data: *mut *mut u8,
     len: *mut usize,
 ) -> i32 {
+    bk_zip_reader_read_ctl(reader, index, std::ptr::null(), data, len)
+}
+
+/// `bk_zip_reader_read` with a control (null: none): once its cancel flag is set, inflating stops with
+/// `BK_ERR_CANCELLED` (`BK_COMPRESS_E_CANCELLED`); the reader stays usable.
+#[no_mangle]
+pub unsafe extern "C" fn bk_zip_reader_read_ctl(
+    reader: *const BkZipReader,
+    index: usize,
+    control: *const BkControl,
+    data: *mut *mut u8,
+    len: *mut usize,
+) -> i32 {
     zrun(|| {
+        let run = control_runner(control)?;
         let s = find(&READERS, reader as usize, "zip reader")?;
-        let v = lock(&s).z.read(index).map_err(cerr)?;
+        let v = lock(&s).z.read_on(index, &run).map_err(cerr)?;
         bytes_out(v, data, len)
     })
 }
@@ -554,11 +624,29 @@ pub unsafe extern "C" fn bk_zip_writer_add(
     options: *const c_char,
     options_len: usize,
 ) -> i32 {
+    bk_zip_writer_add_ctl(writer, name, name_len, data, len, options, options_len, std::ptr::null())
+}
+
+/// `bk_zip_writer_add` with a control (null: none): once its cancel flag is set, compressing the data stops with
+/// `BK_ERR_CANCELLED` (`BK_COMPRESS_E_CANCELLED`) and nothing is added; the writer goes on as before.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)] // the C ABI cannot group them; bk_zip_writer_add's 7 and the control
+pub unsafe extern "C" fn bk_zip_writer_add_ctl(
+    writer: *const BkZipWriter,
+    name: *const c_char,
+    name_len: usize,
+    data: *const u8,
+    len: usize,
+    options: *const c_char,
+    options_len: usize,
+    control: *const BkControl,
+) -> i32 {
     zrun(|| {
         let n = name_arg(name, name_len)?;
         let b = input(data, len, "data")?;
         let o = entry_opts(options, options_len)?;
-        with_writer(writer, |w| w.add(n, b, &o))?;
+        let run = control_runner(control)?;
+        with_writer(writer, |w| w.add_on(n, b, &o, &run))?;
         Ok(BK_OK)
     })
 }
@@ -616,11 +704,15 @@ pub unsafe extern "C" fn bk_zip_writer_set_comment(writer: *const BkZipWriter, d
     })
 }
 
-fn finish(writer: *const BkZipWriter) -> Result<Vec<u8>, i32> {
+fn finish(writer: *const BkZipWriter, run: &crate::Runner) -> Result<Vec<u8>, i32> {
     let s = find(&WRITERS, writer as usize, "zip writer")?;
+    if run.cancelled() {
+        // before taking the writer: a cancelled save leaves it as it was
+        return Err(cerr(CompressError::new(ErrorKind::Cancelled, 0, "cancelled")));
+    }
     let w = lock(&s).take();
     let Some(w) = w else { return Err(bad("the archive is finished already")) };
-    w.finish().map_err(cerr)
+    w.finish_on(run).map_err(cerr)
 }
 
 /// Finishes the archive (central directory and end records) and gives its bytes; free them with
@@ -630,16 +722,30 @@ pub unsafe extern "C" fn bk_zip_writer_finish(writer: *const BkZipWriter, data: 
     zrun(|| {
         out(data, "the data")?;
         out(len, "the length")?;
-        bytes_out(finish(writer)?, data, len)
+        bytes_out(finish(writer, &crate::Runner::new(1))?, data, len)
     })
 }
 
 /// Finishes the archive and writes it at `path` (the system's bytes; written beside it, then renamed onto it).
 #[no_mangle]
 pub unsafe extern "C" fn bk_zip_writer_save(writer: *const BkZipWriter, path: *const c_char, path_len: usize) -> i32 {
+    bk_zip_writer_save_ctl(writer, path, path_len, std::ptr::null())
+}
+
+/// `bk_zip_writer_save` with a control (null: none): cancelled before the save starts, it fails with
+/// `BK_ERR_CANCELLED` (`BK_COMPRESS_E_CANCELLED`) and the writer is as it was; cancelled while the central
+/// directory is made, the archive is left unfinished (the writer can then only be freed) and no file is written.
+#[no_mangle]
+pub unsafe extern "C" fn bk_zip_writer_save_ctl(
+    writer: *const BkZipWriter,
+    path: *const c_char,
+    path_len: usize,
+    control: *const BkControl,
+) -> i32 {
     zrun(|| {
         let p = path_arg(path, path_len)?;
-        let b = finish(writer)?;
+        let run = control_runner(control)?;
+        let b = finish(writer, &run)?;
         crate::imaging::file::write_file(&p, &b).map_err(|e| cerr(CompressError::new(ErrorKind::Io, 0, e.message)))?;
         Ok(BK_OK)
     })

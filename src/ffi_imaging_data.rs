@@ -7,7 +7,7 @@
 use crate::ffi_collide::{fail, list, lock, out, put};
 use crate::ffi_ecs::{add, find, table, Table};
 use crate::ffi_imaging::{
-    bad, ctl, free_keep, ierr, irun, new_raster, opt_text, output, raster, terr, BkImgControl, BkImgRaster,
+    bad, ctl, free_keep, ierr, irun, new_raster, opt_text, output, raster, terr, BkControl, BkImgRaster,
     BK_IMG_DEPTH_F32, BK_IMG_DEPTH_U16, BK_IMG_DEPTH_U8,
 };
 use crate::ffi_imaging_ops::{sources, BkImgSources};
@@ -131,7 +131,7 @@ pub unsafe extern "C" fn bk_img_blend(
     src: *const BkImgRaster,
     options: *const c_char,
     options_len: usize,
-    control: *const BkImgControl,
+    control: *const BkControl,
     out_result: *mut *mut BkImgRaster,
 ) -> i32 {
     irun(|| {
@@ -156,7 +156,7 @@ pub unsafe extern "C" fn bk_img_composite(
     options: *const c_char,
     options_len: usize,
     sources: *const BkImgSources,
-    control: *const BkImgControl,
+    control: *const BkControl,
     out_result: *mut *mut BkImgRaster,
 ) -> i32 {
     irun(|| {
@@ -180,7 +180,7 @@ pub unsafe extern "C" fn bk_img_histogram(
     raster: *const BkImgRaster,
     options: *const c_char,
     options_len: usize,
-    control: *const BkImgControl,
+    control: *const BkControl,
     out_result: *mut *mut BkImgHistogram,
 ) -> i32 {
     irun(|| {
@@ -267,7 +267,7 @@ fn settings(
     raster: *const BkImgRaster,
     options: *const c_char,
     options_len: usize,
-    control: *const BkImgControl,
+    control: *const BkControl,
     joint: bool,
     data: *mut *mut u8,
     len: *mut usize,
@@ -294,7 +294,7 @@ pub unsafe extern "C" fn bk_img_auto_levels_settings(
     raster: *const BkImgRaster,
     options: *const c_char,
     options_len: usize,
-    control: *const BkImgControl,
+    control: *const BkControl,
     data: *mut *mut u8,
     len: *mut usize,
 ) -> i32 {
@@ -307,7 +307,7 @@ pub unsafe extern "C" fn bk_img_auto_contrast_settings(
     raster: *const BkImgRaster,
     options: *const c_char,
     options_len: usize,
-    control: *const BkImgControl,
+    control: *const BkControl,
     data: *mut *mut u8,
     len: *mut usize,
 ) -> i32 {
@@ -325,7 +325,7 @@ pub unsafe extern "C" fn bk_img_edges(
     raster: *const BkImgRaster,
     options: *const c_char,
     options_len: usize,
-    control: *const BkImgControl,
+    control: *const BkControl,
     out_magnitude: *mut *mut BkImgRaster,
     out_direction: *mut *mut BkImgRaster,
 ) -> i32 {
@@ -356,7 +356,7 @@ pub unsafe extern "C" fn bk_img_quantize(
     count: usize,
     options: *const c_char,
     options_len: usize,
-    control: *const BkImgControl,
+    control: *const BkControl,
     colors: *mut u8,
     palette_count: *mut usize,
 ) -> i32 {

@@ -5,8 +5,9 @@ use super::{
     LOCATOR_SIG, TIMESTAMP_ID, UNICODE_COMMENT_ID, UNICODE_PATH_ID, ZIP64_ID,
 };
 use crate::compress::{
-    crc32_update, deflate_with, CompressError, DeflateOptions, Deflater, ErrorKind, Flush, Format, Status,
+    crc32_update, deflate_on, CompressError, DeflateOptions, Deflater, ErrorKind, Flush, Format, Status,
 };
+use crate::imaging::Runner;
 use std::collections::HashSet;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 
@@ -146,6 +147,16 @@ impl<W: Write> ZipWriter<W> {
 
     /// Adds an entry holding `data`, compressed in memory as `o` says.
     pub fn add(&mut self, name: &str, data: &[u8], o: &EntryOptions) -> Result<(), CompressError> {
+        self.add_on(name, data, o, &Runner::default())
+    }
+
+    /// [`ZipWriter::add`] with a [`Runner`]'s cancel flag (its threads are not used): compressing the data stops
+    /// with [`ErrorKind::Cancelled`] once the flag is set (see [`deflate_on`](crate::compress::deflate_on)), and
+    /// then nothing is written: the archive is as before and the writer can go on.
+    pub fn add_on(&mut self, name: &str, data: &[u8], o: &EntryOptions, runner: &Runner) -> Result<(), CompressError> {
+        if runner.cancelled() {
+            return Err(err(ErrorKind::Cancelled, "cancelled"));
+        }
         let (method, body) = match o.method {
             Method::Stored => (0, None),
             Method::Deflated => {
@@ -153,7 +164,8 @@ impl<W: Write> ZipWriter<W> {
                     return Err(err(ErrorKind::Invalid, "the DEFLATE level is 0 to 9"));
                 }
                 self.ready(name.as_bytes())?;
-                let d = deflate_with(data, &DeflateOptions { level: o.level, ..DeflateOptions::new(Format::Raw) })?;
+                let d =
+                    deflate_on(data, &DeflateOptions { level: o.level, ..DeflateOptions::new(Format::Raw) }, runner)?;
                 (8, Some(d))
             }
             Method::Other(n) => return Err(err(ErrorKind::Unsupported, format!("cannot write method {n}"))),
@@ -293,14 +305,24 @@ impl<W: Write> ZipWriter<W> {
     }
 
     /// Writes the central directory and the end records (ZIP64 ones when needed), and gives the destination back.
-    pub fn finish(mut self) -> Result<W, CompressError> {
+    pub fn finish(self) -> Result<W, CompressError> {
+        self.finish_on(&Runner::default())
+    }
+
+    /// [`ZipWriter::finish`] with a [`Runner`]'s cancel flag (its threads are not used), checked every 1024
+    /// entries of the central directory: once it is set, the call stops with [`ErrorKind::Cancelled`] and the
+    /// archive is left unfinished.
+    pub fn finish_on(mut self, runner: &Runner) -> Result<W, CompressError> {
         if self.failed {
             return Err(err(ErrorKind::Invalid, "the writer failed earlier; the archive is incomplete"));
         }
         let cd_at = self.pos;
         let mut any64 = false;
         let recs = std::mem::take(&mut self.recs);
-        for r in &recs {
+        for (k, r) in recs.iter().enumerate() {
+            if k.is_multiple_of(1024) && runner.cancelled() {
+                return Err(err(ErrorKind::Cancelled, "cancelled"));
+            }
             let mut z = Vec::new();
             if r.zip64 {
                 z.extend_from_slice(&r.size.to_le_bytes());

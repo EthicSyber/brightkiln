@@ -1746,3 +1746,19 @@ GitHub). None of this applies on the maintainer's Mac.
   flattens took it past 1 GB. The harness now types at most 3 digits into a dialog's field; the input takes 6 s
   under ASan and a 5-minute run stays near 560 MB. Find such steps with a copy of the target that prints each
   step's time and `/proc/self/statm` RSS, built with `-s none`.
+
+## One control for long calls (0.36, 1b2)
+
+- cbindgen's `trailer` goes after the include guard's `#endif`: the deprecated `#define`s sit outside the guard
+  (identical redefinitions are allowed in C, so including the header twice is fine). A `#define` alias of a
+  function cannot carry a deprecation warning; the header comment and the CHANGELOG say so.
+- Stepping a streaming codec to check a flag must not change its bytes: the inflater and deflater are streaming,
+  so smaller output windows give the same bytes (`tests/control.rs` compares). Cutting the inflater's input has
+  one trap: a gzip member that ends exactly where an input step ends reports `Done` (more members may follow), so
+  `inflate_on` reads on when the step ended there and input is left (the test makes a stored member of exactly
+  1 MiB with a binary search on its length).
+- `#[non_exhaustive]` on a struct with public fields stops struct literals outside the crate, tests included:
+  `tests/ecs_prefab.rs` builds `WorldTextError`s with `WorldTextError::new` now.
+- Cancelling from another thread in a test: a thread sleeping 2 ms then setting the flag, on work that takes far
+  longer even in release (48 MiB of deflate at level 9, 400 000 JSON objects), stops it every time.
+

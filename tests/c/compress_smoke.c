@@ -1,7 +1,7 @@
 /* Compression and zip archives C API smoke test (0.34): DEFLATE round trips in the three wrappers and the
  * checksums, an archive written with a stored mimetype first, a deflated entry with options, a directory and a
- * comment, read back entry by entry, a raw copy renamed, a damaged CRC with its kind, a safe path, and no handle
- * left behind. */
+ * comment, read back entry by entry, a raw copy renamed, a damaged CRC with its kind, a safe path, the _ctl forms
+ * with a control (0.36: the same bytes, then BK_ERR_CANCELLED once it is cancelled), and no handle left behind. */
 #include "brightkiln.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -46,6 +46,34 @@ int main(void) {
         EXPECT(bn == sizeof text && memcmp(back, text, bn) == 0);
         bk_buffer_free(z, zn);
         bk_buffer_free(back, bn);
+    }
+
+    /* with a control: the same bytes, then cancelled */
+    {
+        BkControl *c = NULL;
+        CHECK(bk_control_new(&c));
+        uint8_t *z1 = NULL, *z2 = NULL;
+        size_t n1 = 0, n2 = 0;
+        CHECK(bk_deflate(text, sizeof text, BK_COMPRESS_GZIP, 6, &z1, &n1));
+        CHECK(bk_deflate_ctl(text, sizeof text, BK_COMPRESS_GZIP, 6, c, &z2, &n2));
+        EXPECT(n1 == n2 && memcmp(z1, z2, n1) == 0);
+        bk_buffer_free(z2, n2);
+        CHECK(bk_control_cancel(c));
+        EXPECT(bk_control_cancelled(c) == 1);
+        EXPECT(bk_inflate_ctl(z1, n1, BK_COMPRESS_AUTO, 0, c, &z2, &n2) == BK_ERR_CANCELLED);
+        uint32_t kind = 0;
+        uint64_t at = 0;
+        CHECK(bk_compress_error(&kind, &at));
+        EXPECT(kind == BK_COMPRESS_E_CANCELLED);
+        BkZipWriter *cw = NULL;
+        CHECK(bk_zip_writer_new(&cw));
+        EXPECT(bk_zip_writer_add_ctl(cw, "a", 1, text, sizeof text, NULL, 0, c) == BK_ERR_CANCELLED);
+        CHECK(bk_control_reset(c));
+        CHECK(bk_zip_writer_add_ctl(cw, "a", 1, text, sizeof text, NULL, 0, c));
+        CHECK(bk_zip_writer_free(cw));
+        bk_buffer_free(z1, n1);
+        CHECK(bk_control_free(c));
+        EXPECT(bk_control_live_handles() == 0);
     }
 
     /* an archive */

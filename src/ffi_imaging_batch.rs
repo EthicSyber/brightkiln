@@ -1,7 +1,7 @@
 //! The C API for pipelines and batch runs (5d1): `bk_img_pipeline_*` (steps as text, custom steps of the caller's
 //! own code, applied to a raster or an animation), `bk_img_batch_*` (documents, inputs in memory, the run with a
 //! callback per item in item order), `bk_img_report_*` (totals, items, outputs, the `brightkiln_report` text), and
-//! `bk_img_control_progress`. The results are those of the Rust calls with the same text.
+//! `bk_control_progress`. The results are those of the Rust calls with the same text.
 #![allow(clippy::missing_safety_doc)]
 
 use crate::ffi_collide::{fail, lock, out};
@@ -9,8 +9,8 @@ use crate::ffi_ecs::{add, find, free, table, Table};
 use crate::ffi_imaging::format_num;
 use crate::ffi_imaging::{
     bad, copy_out, ctl_progress, free_keep, ierr, input, irun, meta_or_default, new_meta, new_raster, opt_text,
-    path_arg, raster, terr, BkImgControl, BkImgMeta, BkImgRaster, BK_IMG_E_CANCELLED, BK_IMG_E_FORMAT,
-    BK_IMG_E_INVALID, BK_IMG_E_IO, BK_IMG_E_LIMIT, BK_IMG_E_NONE, METAS, RASTERS,
+    path_arg, raster, terr, BkControl, BkImgMeta, BkImgRaster, BK_IMG_E_CANCELLED, BK_IMG_E_FORMAT, BK_IMG_E_INVALID,
+    BK_IMG_E_IO, BK_IMG_E_LIMIT, BK_IMG_E_NONE, METAS, RASTERS,
 };
 use crate::ffi_imaging_anim::{anim, new_anim, BkImgAnim};
 use crate::ffi_imaging_ops::{image_out, sources, step_text, BkImgImage, BkImgSources};
@@ -191,7 +191,7 @@ pub struct BkImgTotals {
     pub error_kind: u32,
 }
 
-/// A batch run's counts so far (`bk_img_control_progress`).
+/// A batch run's counts so far (`bk_control_progress`).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BkImgProgress {
@@ -650,7 +650,7 @@ pub unsafe extern "C" fn bk_img_pipeline_remove_step(pipeline: *mut BkImgPipelin
     })
 }
 
-fn apply_opts(text: *const c_char, len: usize, control: *const BkImgControl) -> Result<ApplyOptions, i32> {
+fn apply_opts(text: *const c_char, len: usize, control: *const BkControl) -> Result<ApplyOptions, i32> {
     let mut o = match opt_text(text, len, "apply options")? {
         Some(t) => ApplyOptions::from_text(t).map_err(terr)?,
         None => ApplyOptions::default(),
@@ -671,7 +671,7 @@ pub unsafe extern "C" fn bk_img_pipeline_apply(
     meta: *const BkImgMeta,
     options: *const c_char,
     options_len: usize,
-    control: *const BkImgControl,
+    control: *const BkControl,
     result: *mut BkImgImage,
 ) -> i32 {
     irun(|| {
@@ -694,7 +694,7 @@ pub unsafe extern "C" fn bk_img_pipeline_apply_animated(
     anim: *const BkImgAnim,
     options: *const c_char,
     options_len: usize,
-    control: *const BkImgControl,
+    control: *const BkControl,
     out_result: *mut *mut BkImgAnim,
 ) -> i32 {
     irun(|| {
@@ -951,7 +951,7 @@ impl User {
 
 /// Runs the batch with run options as text (`in_flight`, `max_in_flight_bytes`, `stop_on_error`, `dry_run`; empty:
 /// the defaults) on the control's threads. The control's cancel flag stops the run (items not yet written are
-/// not written) and its progress counts (`bk_img_control_progress`) can be read from any thread while it goes.
+/// not written) and its progress counts (`bk_control_progress`) can be read from any thread while it goes.
 /// `on_item` (may be null) is called with each item's result, in item order, on this thread; a non-zero return
 /// cancels the run (it sets the control's flag, or the run's own flag with no control). The report is a new handle
 /// in `*out_report`; the run's own problems are in it, so this returns `BK_OK` whenever a report is made.
@@ -960,7 +960,7 @@ pub unsafe extern "C" fn bk_img_batch_run(
     batch: *const BkImgBatch,
     options: *const c_char,
     options_len: usize,
-    control: *const BkImgControl,
+    control: *const BkControl,
     on_item: BkImgOnItem,
     user: *mut c_void,
     out_report: *mut *mut BkImgReport,
@@ -1252,7 +1252,7 @@ pub unsafe extern "C" fn bk_img_report_save(report: *const BkImgReport, path: *c
 
 /// A batch run's counts so far, for runs given this control (all zero before the first).
 #[no_mangle]
-pub unsafe extern "C" fn bk_img_control_progress(control: *const BkImgControl, progress: *mut BkImgProgress) -> i32 {
+pub unsafe extern "C" fn bk_control_progress(control: *const BkControl, progress: *mut BkImgProgress) -> i32 {
     irun(|| {
         let o = out(progress, "the progress")?;
         let p = crate::ffi_imaging::control_progress(control)?;

@@ -3763,7 +3763,7 @@ stack, a group moved into itself, groups nested more than 64 deep, a rectangle o
 least one pixel and at most `BK_MAX_PIXELS`. These are `ImagingError`s of kind `Invalid` (or `Limit` for a canvas
 too large) in Rust, `BK_ERR_INVALID` (`BK_ERR_LIMIT`) with a message in C, and `imaging.InvalidError`
 (`imaging.LimitError`) in Python; an unknown layer id is `BK_ERR_INVALID` in C and a `KeyError` from Python's
-`Document.layer`. Drawing takes threads and a cancel flag (`RenderOptions`, a `BkImgControl`, an
+`Document.layer`. Drawing takes threads and a cancel flag (`RenderOptions`, a `BkControl`, an
 `imaging.Control`): once the flag is set it stops with `Cancelled`.
 
 Reading a file never panics, whatever its bytes. A damaged or inconsistent `.bkimage` file (a CRC that does not

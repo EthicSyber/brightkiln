@@ -478,7 +478,7 @@ fn text_and_argument_errors() {
     ok(unsafe { bk_img_raster_free(dead) });
     assert_eq!(unsafe { bk_img_apply(dead, null(), p, n, null(), null(), &mut out) }, BK_ERR_HANDLE);
     assert_eq!(unsafe { bk_img_apply(cr, 8 as *const BkImgMeta, p, n, null(), null(), &mut out) }, BK_ERR_HANDLE);
-    assert_eq!(unsafe { bk_img_apply(cr, null(), p, n, null(), 8 as *const BkImgControl, &mut out) }, BK_ERR_HANDLE);
+    assert_eq!(unsafe { bk_img_apply(cr, null(), p, n, null(), 8 as *const BkControl, &mut out) }, BK_ERR_HANDLE);
     assert_eq!(unsafe { bk_img_auto_orient(cr, null(), null_mut()) }, BK_ERR_NULL);
     assert_eq!(unsafe { bk_img_orient(cr, 1, null_mut()) }, BK_ERR_NULL);
     assert!(out.raster.is_null());
@@ -494,16 +494,16 @@ fn cancel_stops_a_step_while_it_runs() {
     let big = photo(1200, 1200);
     let cr = c_raster(&big);
     let mut c = null_mut();
-    ok(unsafe { bk_img_control_new(&mut c) });
-    ok(unsafe { bk_img_control_set_threads(c, 2) });
+    ok(unsafe { bk_control_new(&mut c) });
+    ok(unsafe { bk_control_set_threads(c, 2) });
     let r0 = bk_img_raster_live_handles();
     // a flag set before: stopped before it starts
-    ok(unsafe { bk_img_control_cancel(c) });
+    ok(unsafe { bk_control_cancel(c) });
     let (p, n) = s(r#"{"gaussian_blur": {"sigma_x": 2}}"#);
     let mut out = BkImgImage { raster: null_mut(), meta: null_mut() };
     assert_eq!(unsafe { bk_img_apply(cr, null(), p, n, null(), c, &mut out) }, BK_ERR_CANCELLED);
     assert_eq!(error_kind(), BK_IMG_E_CANCELLED);
-    ok(unsafe { bk_img_control_reset(c) });
+    ok(unsafe { bk_control_reset(c) });
     // set from another thread while long steps run: each stops part way (blur, diffusion, quantize)
     let ch = c as usize;
     let huge = c_raster(&photo(3000, 3000));
@@ -523,17 +523,17 @@ fn cancel_stops_a_step_while_it_runs() {
         let start = std::time::Instant::now();
         let stopper = std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(30));
-            ok(unsafe { bk_img_control_cancel(ch as *mut BkImgControl) });
+            ok(unsafe { bk_control_cancel(ch as *mut BkControl) });
         });
         let code = unsafe { bk_img_apply(img, null(), p, n, null(), c, &mut out) };
         stopper.join().unwrap();
         assert_eq!(code, BK_ERR_CANCELLED, "{t} ran to the end in {:?}", start.elapsed());
         assert!(out.raster.is_null());
-        ok(unsafe { bk_img_control_reset(c) });
+        ok(unsafe { bk_control_reset(c) });
     }
     ok(unsafe { bk_img_raster_free(huge) });
     assert_eq!(bk_img_raster_live_handles(), r0);
-    ok(unsafe { bk_img_control_free(c) });
+    ok(unsafe { bk_control_free(c) });
     ok(unsafe { bk_img_raster_free(cr) });
 }
 
@@ -624,13 +624,13 @@ fn frees_keep_the_last_error() {
     let mut src = null_mut();
     ok(unsafe { bk_img_sources_new(&mut src) });
     let mut c = null_mut();
-    ok(unsafe { bk_img_control_new(&mut c) });
+    ok(unsafe { bk_control_new(&mut c) });
     let (code, msg) = c_apply(cr, null(), r#"{"gaussian_blur": {"sigma": 2}}"#, null()).unwrap_err();
     assert_eq!(code, BK_ERR_INVALID);
     ok(unsafe { bk_img_raster_free(spare) });
     ok(unsafe { bk_img_meta_free(m) });
     ok(unsafe { bk_img_sources_free(src) });
-    ok(unsafe { bk_img_control_free(c) });
+    ok(unsafe { bk_control_free(c) });
     assert_eq!(error_kind(), BK_IMG_E_TEXT);
     assert_eq!(message(), msg);
     let (mut line, mut col) = (0u32, 0u32);

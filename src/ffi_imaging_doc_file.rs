@@ -8,7 +8,7 @@ use crate::ffi_collide::{fail, lock, out, put};
 use crate::ffi_ecs::{add, find, table, Table};
 use crate::ffi_imaging::{
     ctl, format_num, free_keep, ierr, input, irun, meta_or_default, new_raster, opt_text, path_arg, raster, terr,
-    BkImgControl, BkImgMeta, BkImgRaster, WARNINGS,
+    BkControl, BkImgMeta, BkImgRaster, WARNINGS,
 };
 use crate::ffi_imaging_doc::{doc, new_doc, BkImgDoc};
 use crate::imaging::doc::{
@@ -69,7 +69,7 @@ struct Files(Vec<(ExportedLayer, Vec<u8>)>);
 
 static FILES: Mutex<Option<Table<Files>>> = Mutex::new(None);
 
-fn load_opts(p: *const c_char, len: usize, control: *const BkImgControl) -> Result<LoadOptions, i32> {
+fn load_opts(p: *const c_char, len: usize, control: *const BkControl) -> Result<LoadOptions, i32> {
     let mut o = match opt_text(p, len, "option text")? {
         Some(t) => LoadOptions::from_text(t).map_err(terr)?,
         None => LoadOptions::default(),
@@ -80,7 +80,7 @@ fn load_opts(p: *const c_char, len: usize, control: *const BkImgControl) -> Resu
     Ok(o)
 }
 
-fn save_opts(p: *const c_char, len: usize, control: *const BkImgControl) -> Result<SaveOptions, i32> {
+fn save_opts(p: *const c_char, len: usize, control: *const BkControl) -> Result<SaveOptions, i32> {
     let mut o = match opt_text(p, len, "option text")? {
         Some(t) => SaveOptions::from_text(t).map_err(terr)?,
         None => SaveOptions::default(),
@@ -89,7 +89,7 @@ fn save_opts(p: *const c_char, len: usize, control: *const BkImgControl) -> Resu
     Ok(o)
 }
 
-fn ora_opts(p: *const c_char, len: usize, control: *const BkImgControl) -> Result<OraOptions, i32> {
+fn ora_opts(p: *const c_char, len: usize, control: *const BkControl) -> Result<OraOptions, i32> {
     let mut o = match opt_text(p, len, "option text")? {
         Some(t) => OraOptions::from_text(t).map_err(terr)?,
         None => OraOptions::default(),
@@ -98,7 +98,7 @@ fn ora_opts(p: *const c_char, len: usize, control: *const BkImgControl) -> Resul
     Ok(o)
 }
 
-fn psd_opts(p: *const c_char, len: usize, control: *const BkImgControl) -> Result<PsdOptions, i32> {
+fn psd_opts(p: *const c_char, len: usize, control: *const BkControl) -> Result<PsdOptions, i32> {
     let mut o = match opt_text(p, len, "option text")? {
         Some(t) => PsdOptions::from_text(t).map_err(terr)?,
         None => PsdOptions::default(),
@@ -107,14 +107,14 @@ fn psd_opts(p: *const c_char, len: usize, control: *const BkImgControl) -> Resul
     Ok(o)
 }
 
-fn export_opts(p: *const c_char, len: usize, control: *const BkImgControl) -> Result<Option<ExportOptions>, i32> {
+fn export_opts(p: *const c_char, len: usize, control: *const BkControl) -> Result<Option<ExportOptions>, i32> {
     let Some(t) = opt_text(p, len, "option text")? else { return Ok(None) };
     let mut o = ExportOptions::from_text(t).map_err(terr)?;
     (o.threads, o.cancel) = ctl(control)?;
     Ok(Some(o))
 }
 
-fn layer_opts(p: *const c_char, len: usize, control: *const BkImgControl) -> Result<LayerExportOptions, i32> {
+fn layer_opts(p: *const c_char, len: usize, control: *const BkControl) -> Result<LayerExportOptions, i32> {
     let mut o = match opt_text(p, len, "option text")? {
         Some(t) => LayerExportOptions::from_text(t).map_err(terr)?,
         None => LayerExportOptions::default(),
@@ -153,7 +153,7 @@ pub unsafe extern "C" fn bk_img_doc_load(
     len: usize,
     options: *const c_char,
     options_len: usize,
-    control: *const BkImgControl,
+    control: *const BkControl,
     result: *mut BkImgLoaded,
 ) -> i32 {
     irun(|| {
@@ -172,7 +172,7 @@ pub unsafe extern "C" fn bk_img_doc_open(
     path_len: usize,
     options: *const c_char,
     options_len: usize,
-    control: *const BkImgControl,
+    control: *const BkControl,
     result: *mut BkImgLoaded,
 ) -> i32 {
     irun(|| {
@@ -209,7 +209,7 @@ pub unsafe extern "C" fn bk_img_doc_to_bkimage(
     doc: *const BkImgDoc,
     options: *const c_char,
     options_len: usize,
-    control: *const BkImgControl,
+    control: *const BkControl,
     data: *mut *mut u8,
     len: *mut usize,
 ) -> i32 {
@@ -228,7 +228,7 @@ pub unsafe extern "C" fn bk_img_doc_save(
     path_len: usize,
     options: *const c_char,
     options_len: usize,
-    control: *const BkImgControl,
+    control: *const BkControl,
 ) -> i32 {
     irun(|| {
         let p = path_arg(path, path_len)?;
@@ -247,7 +247,7 @@ pub unsafe extern "C" fn bk_img_doc_to_ora(
     doc: *const BkImgDoc,
     options: *const c_char,
     options_len: usize,
-    control: *const BkImgControl,
+    control: *const BkControl,
     data: *mut *mut u8,
     len: *mut usize,
 ) -> i32 {
@@ -269,7 +269,7 @@ pub unsafe extern "C" fn bk_img_doc_save_ora(
     path_len: usize,
     options: *const c_char,
     options_len: usize,
-    control: *const BkImgControl,
+    control: *const BkControl,
 ) -> i32 {
     irun(|| {
         let p = path_arg(path, path_len)?;
@@ -290,7 +290,7 @@ pub unsafe extern "C" fn bk_img_doc_to_psd(
     doc: *const BkImgDoc,
     options: *const c_char,
     options_len: usize,
-    control: *const BkImgControl,
+    control: *const BkControl,
     data: *mut *mut u8,
     len: *mut usize,
 ) -> i32 {
@@ -312,7 +312,7 @@ pub unsafe extern "C" fn bk_img_doc_save_psd(
     path_len: usize,
     options: *const c_char,
     options_len: usize,
-    control: *const BkImgControl,
+    control: *const BkControl,
 ) -> i32 {
     irun(|| {
         let p = path_arg(path, path_len)?;
@@ -354,7 +354,7 @@ pub unsafe extern "C" fn bk_img_doc_export(
     doc: *const BkImgDoc,
     options: *const c_char,
     options_len: usize,
-    control: *const BkImgControl,
+    control: *const BkControl,
     data: *mut *mut u8,
     len: *mut usize,
 ) -> i32 {
@@ -380,7 +380,7 @@ pub unsafe extern "C" fn bk_img_doc_export_to(
     path_len: usize,
     options: *const c_char,
     options_len: usize,
-    control: *const BkImgControl,
+    control: *const BkControl,
 ) -> i32 {
     irun(|| {
         let p = path_arg(path, path_len)?;
@@ -406,7 +406,7 @@ pub unsafe extern "C" fn bk_img_doc_export_layers(
     doc: *const BkImgDoc,
     options: *const c_char,
     options_len: usize,
-    control: *const BkImgControl,
+    control: *const BkControl,
     out_files: *mut *mut BkImgLayerFiles,
 ) -> i32 {
     irun(|| {
@@ -436,7 +436,7 @@ pub unsafe extern "C" fn bk_img_doc_export_layers_to(
     dir_len: usize,
     options: *const c_char,
     options_len: usize,
-    control: *const BkImgControl,
+    control: *const BkControl,
     count: *mut usize,
 ) -> i32 {
     irun(|| {

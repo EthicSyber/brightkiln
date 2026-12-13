@@ -33,6 +33,25 @@
   starts the New dialog at 64 by 48 pixels and types numbers of at most 3 digits into dialogs (a 1920 by 1080
   picture took 25 s under the fuzzer's instrumentation, and typed 8000-pixel pictures ran out of its 2 GB), so
   30-minute runs no longer do little but replay slow inputs. Python option text takes path-like values as their `str`.
+- 0.36 1b2: one control for long calls. C's `BkImgControl` is `BkControl` (`bk_control_new`, `_free`,
+  `_cancel`, `_reset`, `_cancelled`, `_threads`, `_set_threads`, `_progress`, `_live_handles`), and the long calls
+  outside imaging take one through `_ctl` forms for its cancel flag: `bk_data_parse_ctl`, `bk_data_load_ctl`,
+  `bk_deflate_ctl`, `bk_inflate_ctl`, `bk_zip_reader_open_ctl`, `bk_zip_reader_read_ctl`, `bk_zip_writer_add_ctl`,
+  `bk_zip_writer_save_ctl` and `bk_ecs_world_load_ctl` (a cancel is `BK_ERR_CANCELLED`, `BK_COMPRESS_E_CANCELLED`
+  for compress and zip). Rust has `brightkiln::Runner` (the imaging runner) and `_on` forms taking one:
+  `compress::deflate_on`, `inflate_on`, `ZipReader::open_on`, `new_on`, `read_on`, `ZipWriter::add_on`,
+  `finish_on`, `data::Document::read_on` and `load_on` (any `data::Format`) and `ecs::World::load_on`. Python's
+  `Control` is `brightkiln.Control` (`imaging.Control` the same class), with `brightkiln.Cancelled`
+  (`imaging.Cancelled` one too), and `control=` on `compress.deflate`, `inflate`, `ZipReader` from a path,
+  `ZipReader.read`, `ZipWriter.add`, `save`, the `data.loads_*` calls, `data.load`, `Document.parse`, `Document.load`
+  and `ecs.World.load`. The flag is checked as the work goes (every 64 KiB of data input or deflate output, 256 KiB
+  of inflate output, 1024 central directory entries or world text lines, 256 entities); a cancelled call leaves
+  nothing half made (no entry added, the world as it was), and with the flag not set the results are the plain
+  calls' byte for byte. Migration: `BkImgControl` and `bk_img_control_*` are `#define`s of the new names until 0.37
+  (`BK_NO_DEPRECATED` leaves them out); `compress::ErrorKind` gains `Cancelled`; `data::DataError` and
+  `ecs::WorldTextError` gain a `kind` (`data::ErrorKind`, `ecs::WorldTextErrorKind`: `Invalid`, `Io`, `Cancelled`)
+  and are `#[non_exhaustive]`, so they are made with `DataError::new` and `WorldTextError::new` (new), not
+  struct literals.
 
 ## 0.35.0 (2026-12-11)
 

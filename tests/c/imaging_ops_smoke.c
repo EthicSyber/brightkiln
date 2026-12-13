@@ -147,12 +147,12 @@ int main(void) {
     EXPECT(bk_img_apply(r, NULL, missing, strlen(missing), src, NULL, &out) == BK_ERR_INVALID);
 
     /* a cancelled control stops the step */
-    BkImgControl *c = NULL;
-    CHECK(bk_img_control_new(&c));
-    CHECK(bk_img_control_cancel(c));
+    BkControl *c = NULL;
+    CHECK(bk_control_new(&c));
+    CHECK(bk_control_cancel(c));
     const char *inv = "{\"invert\": {}}";
     EXPECT(bk_img_apply(r, NULL, inv, strlen(inv), NULL, c, &out) == BK_ERR_CANCELLED);
-    CHECK(bk_img_control_free(c));
+    CHECK(bk_control_free(c));
 
     /* two images and data out (5c2) */
     BkImgRaster *o2 = NULL;

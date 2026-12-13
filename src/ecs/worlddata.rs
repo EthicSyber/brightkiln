@@ -438,7 +438,7 @@ impl World {
             _ => return Err(data::expected(n, "a world object or a <world> element")),
         };
         let Reader { locs, paths, .. } = rd;
-        self.load_specs(prefabs, roots).map_err(|e| text_error(&locs, &paths, e))
+        self.load_specs(prefabs, roots, &crate::Runner::default()).map_err(|e| text_error(&locs, &paths, e))
     }
 
     /// Reads a world from JSON (see [`World::load_data`]), with [`MapOptions::strict`]: an unknown field is an

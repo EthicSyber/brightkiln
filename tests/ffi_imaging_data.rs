@@ -282,7 +282,7 @@ fn compositing_matches_rust() {
     assert_eq!(live(), l0);
 }
 
-fn c_hist(r: *const BkImgRaster, text: &str, control: *const BkImgControl) -> Result<*mut BkImgHistogram, i32> {
+fn c_hist(r: *const BkImgRaster, text: &str, control: *const BkControl) -> Result<*mut BkImgHistogram, i32> {
     let (p, n) = s(text);
     let mut h = null_mut();
     let code = unsafe { bk_img_histogram(r, p, n, control, &mut h) };
@@ -369,10 +369,10 @@ fn histograms_match_rust() {
         assert!(message().contains(msg), "{bad}: {}", message());
     }
     let mut c = null_mut();
-    ok(unsafe { bk_img_control_new(&mut c) });
-    ok(unsafe { bk_img_control_cancel(c) });
+    ok(unsafe { bk_control_new(&mut c) });
+    ok(unsafe { bk_control_cancel(c) });
     assert_eq!(c_hist(cr, "{}", c), Err(BK_ERR_CANCELLED));
-    ok(unsafe { bk_img_control_free(c) });
+    ok(unsafe { bk_control_free(c) });
     let mut info = BkImgHistogramInfo::default();
     assert_eq!(unsafe { bk_img_histogram_info(8 as *const BkImgHistogram, &mut info) }, BK_ERR_HANDLE);
     ok(unsafe { bk_img_histogram_free(null_mut()) });

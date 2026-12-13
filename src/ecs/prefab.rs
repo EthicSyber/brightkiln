@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 pub(crate) type Loc = (usize, usize);
 
 pub(crate) fn err_at(loc: Loc, message: impl Into<String>) -> WorldTextError {
-    WorldTextError { line: loc.0, column: loc.1, message: message.into() }
+    WorldTextError::new(loc.0, loc.1, message)
 }
 
 /// A field value: a plain value, or a reference to an entity by number (`#n`) or `none`.
@@ -1256,6 +1256,7 @@ impl World {
         &mut self,
         prefabs: Vec<(String, Spec, Loc)>,
         roots: Vec<Spec>,
+        runner: &crate::Runner,
     ) -> Result<Vec<Entity>, WorldTextError> {
         let mut specs: BTreeMap<String, Spec> =
             self.prefabs.map.iter().map(|(k, p)| (k.clone(), p.spec.clone())).collect();
@@ -1270,7 +1271,10 @@ impl World {
         let mut nodes = Vec::with_capacity(roots.len());
         {
             let mut ex = Expander::new(self, &built);
-            for s in &roots {
+            for (k, s) in roots.iter().enumerate() {
+                if k.is_multiple_of(256) && runner.cancelled() {
+                    return Err(WorldTextError::cancelled());
+                }
                 nodes.push(ex.expand(s)?);
             }
             ex.finish(&mut nodes)?;

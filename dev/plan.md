@@ -171,6 +171,23 @@ Also in 1b1: the browser's name dialogs act in the folder they were asked in (a 
 `AppOptions::files_root` keep a browser to one folder; the fuzz targets use them. Left for 1c: `files_root` from C
 and Python (`BkEditorOptions` gains it with the editor's other option changes).
 
+## 1b2: done
+
+One control for long calls: `BkControl` and `bk_control_*` (the imaging names `#define`s in a cbindgen trailer until
+0.37, left out with `BK_NO_DEPRECATED`), `_ctl` forms for data reads, whole-buffer compress, zip open, read, add
+and save, and world files; Rust's `brightkiln::Runner` with `_on` forms; Python's root `Control` and `Cancelled`
+with `control=`. Choices made with the maintainer: `bk_zip_writer_add_ctl` too (adding is where the deflating
+is); `data::DataError` and `ecs::WorldTextError` gain a `kind` and are `#[non_exhaustive]` (made with `new`), rather
+than a cancelled check on the message; the two 8-argument C calls (`bk_zip_writer_add_ctl`,
+`bk_ecs_world_load_ctl`) keep `#[allow(clippy::too_many_arguments)]`, as C cannot take a tuple.
+
+How it works: with a cancel flag the `_on` calls work in steps (deflate output 64 KiB, inflate output 256 KiB and
+input 1 MiB, zip reads 256 KiB, data reads their 64 KiB chunks) and check the flag between them; without one the
+plain path is unchanged. The `_ctl` calls run on one thread (`ffi_imaging::control_runner`: the control's flag
+on a one-thread runner, null for none). Left for 1c: `bk_audio_decode_file` and the stream calls, and
+`bk_ecs_world_load`'s path as bytes. Not given a control (fast or already stepwise): `bk_zip_reader_from_bytes`,
+`bk_zip_writer_finish`, the data streaming readers, `bk_ecs_world_load_text`.
+
 ## How pieces go (from 0.33)
 
 - One tarball per sub-piece, each on top of the one before, applied with `tar xmf`; each checked on the Mac with

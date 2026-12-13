@@ -4,6 +4,7 @@ use super::checksum::{adler32_update, crc32_update};
 use super::huffman::{rev_codes, LenBuilder};
 use super::inflate::{CLEN_ORDER, DBASE, DEXT, LBASE, LEXT};
 use super::{CompressError, DeflateOptions, ErrorKind, Flush, Format, Progress, Status, Strategy};
+use crate::imaging::Runner;
 
 /// The farthest a match may reach back, and how far the window slides.
 const W: usize = 1 << 15;
@@ -1111,15 +1112,48 @@ pub fn deflate(input: &[u8], format: Format, level: u8) -> Result<Vec<u8>, Compr
 /// assert_eq!(back.unwrap(), b"sprite tile sprite camera");
 /// ```
 pub fn deflate_with(input: &[u8], opts: &DeflateOptions) -> Result<Vec<u8>, CompressError> {
+    deflate_run(input, opts, &Runner::default())
+}
+
+/// [`deflate_with`] with a [`Runner`]'s cancel flag (its threads are not used): with a flag, the output is made in
+/// steps of at most 64 KiB, and once the flag is set the call stops with [`ErrorKind::Cancelled`]. The bytes are
+/// the same as [`deflate_with`]'s.
+///
+/// ```
+/// use brightkiln::compress::{deflate_on, deflate_with, DeflateOptions, ErrorKind, Format};
+/// use brightkiln::Runner;
+/// use std::sync::{atomic::AtomicBool, Arc};
+///
+/// let data = b"kiln ".repeat(50_000);
+/// let opts = DeflateOptions::new(Format::Gzip);
+/// let stop = Arc::new(AtomicBool::new(false));
+/// let run = Runner::new(1).with_cancel(stop.clone());
+/// assert_eq!(deflate_on(&data, &opts, &run).unwrap(), deflate_with(&data, &opts).unwrap());
+/// stop.store(true, std::sync::atomic::Ordering::Relaxed);
+/// assert_eq!(deflate_on(&data, &opts, &run).unwrap_err().kind, ErrorKind::Cancelled);
+/// ```
+pub fn deflate_on(input: &[u8], opts: &DeflateOptions, runner: &Runner) -> Result<Vec<u8>, CompressError> {
+    deflate_run(input, opts, runner)
+}
+
+/// The output step of [`deflate_on`] with a cancel flag.
+const CANCEL_STEP: usize = 64 << 10;
+
+fn deflate_run(input: &[u8], opts: &DeflateOptions, runner: &Runner) -> Result<Vec<u8>, CompressError> {
+    let step = if runner.has_cancel() { CANCEL_STEP } else { usize::MAX };
     let mut d = Deflater::new(opts)?;
     let mut out = Vec::with_capacity(input.len() / 2 + 64);
     let mut at = 0;
     loop {
+        if runner.cancelled() {
+            return Err(CompressError::new(ErrorKind::Cancelled, 0, "cancelled"));
+        }
         if out.capacity() - out.len() < 4096 {
             out.reserve(out.len().max(1 << 16));
         }
         let start = out.len();
-        out.resize(out.capacity(), 0);
+        let end = start + (out.capacity() - start).min(step);
+        out.resize(end, 0);
         let p = d.compress(&input[at..], &mut out[start..], Flush::Finish)?;
         at += p.consumed;
         out.truncate(start + p.written);

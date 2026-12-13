@@ -408,7 +408,7 @@ fn text_errors_have_lines_and_change_nothing() {
         assert_eq!((got.line, got.message.as_str()), (line, message), "{text:?}");
     }
     assert!(w.is_empty());
-    assert_eq!(WorldTextError { line: 3, column: 0, message: "m".into() }.to_string(), "line 3: m");
+    assert_eq!(WorldTextError::new(3, 0, "m").to_string(), "line 3: m");
     let dir = std::env::temp_dir().join(format!("bk_world_{}.txt", std::process::id()));
     let e = w.spawn();
     w.insert(e, Name::new("saved"));

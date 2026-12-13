@@ -24,7 +24,7 @@
 #define H 64
 
 static const char *out_dir;
-static BkImgControl *ctl;
+static BkControl *ctl;
 static char summary[8192];
 static size_t summary_len;
 
@@ -199,7 +199,7 @@ static const char *status_name(uint32_t s) {
 static int32_t progress(void *user, const BkImgItem *item) {
     (void)user;
     BkImgProgress p;
-    check(bk_img_control_progress(ctl, &p), "progress");
+    check(bk_control_progress(ctl, &p), "progress");
     printf("  batch: item %zu of %zu, %.*s: %s\n", item->index + 1, p.total, (int)item->name_len,
            (const char *)item->name, status_name(item->status));
     return 0;
@@ -379,7 +379,7 @@ static void lab(void) {
 
     /* 7. the same batch cancelled from on_item after its second item: nothing half-written is left */
     rep = run_batch("cancel.json", "cancelled", 1, stop_after_second);
-    check(bk_img_control_reset(ctl), "reset"); /* the flag stays set after a cancelled run */
+    check(bk_control_reset(ctl), "reset"); /* the flag stays set after a cancelled run */
     BkImgTotals t;
     check(bk_img_report_totals(rep, &t), "the totals");
     char *written[64], *expected[64];
@@ -436,10 +436,10 @@ int main(int argc, char **argv) {
         fprintf(stderr, "usage: image_lab OUT_FOLDER [--threads N]\n");
         return 2;
     }
-    check(bk_img_control_new(&ctl), "the control");
-    check(bk_img_control_set_threads(ctl, threads), "the threads");
+    check(bk_control_new(&ctl), "the control");
+    check(bk_control_set_threads(ctl, threads), "the threads");
     lab();
-    bk_img_control_free(ctl);
+    bk_control_free(ctl);
     printf("image_lab: done, files in %s\n", out_dir);
     return 0;
 }

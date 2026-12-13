@@ -198,14 +198,14 @@ fn errors() {
         assert_eq!(kind, BK_IMG_E_TEXT);
         // a cancelled control stops before starting
         let mut c = null_mut();
-        ok(bk_img_control_new(&mut c));
-        ok(bk_img_control_cancel(c));
+        ok(bk_control_new(&mut c));
+        ok(bk_control_cancel(c));
         let h = c_doc(&Document::new(4, 4, Depth::U8).unwrap());
         let (mut data, mut len) = (null_mut(), 0usize);
         assert_ne!(bk_img_doc_to_bkimage(h, null(), 0, c, &mut data, &mut len), BK_OK);
         bk_img_error(&mut kind, null_mut(), null_mut());
         assert_eq!(kind, BK_IMG_E_CANCELLED);
-        ok(bk_img_control_free(c));
+        ok(bk_control_free(c));
         // bad template, null results, dead handles
         let (p, n) = text(r#"{"names": "{nope}"}"#);
         let mut files = null_mut();

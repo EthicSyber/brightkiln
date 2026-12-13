@@ -4,6 +4,7 @@ use super::base64::base64_encode;
 use super::error::{DataError, Pos};
 use super::tree::{Data, Document, NodeId, NO_NODE};
 use super::{NonFinite, ReadOptions, WriteOptions};
+use crate::imaging::Runner;
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -695,7 +696,7 @@ impl Out<'_> {
         if let Some(w) = self.sink.as_mut() {
             if all || self.text.len() >= CHUNK {
                 w.write_all(self.text.as_bytes())
-                    .map_err(|e| DataError::plain(format!("could not write the output: {e}")))?;
+                    .map_err(|e| DataError::io(format!("could not write the output: {e}")))?;
                 self.text.clear();
             }
         }
@@ -818,8 +819,15 @@ impl Document {
 
     /// Reads JSON from bytes. The root is the value read (with [`ReadOptions::multiple`], an array of them).
     pub fn read_json(bytes: &[u8], opts: &ReadOptions) -> Result<Document, DataError> {
+        Document::read_json_run(bytes, opts, &Runner::default())
+    }
+
+    pub(crate) fn read_json_run(bytes: &[u8], opts: &ReadOptions, runner: &Runner) -> Result<Document, DataError> {
         let mut chunks = bytes.chunks(CHUNK);
         build(opts, |r| {
+            if runner.cancelled() {
+                return Err(DataError::cancelled(Pos::default()));
+            }
             match chunks.next() {
                 Some(c) => r.feed(c)?,
                 None => r.finish(),
@@ -829,14 +837,25 @@ impl Document {
     }
 
     /// Reads JSON from a stream (a file, a socket) a piece at a time.
-    pub fn read_json_from(mut src: impl std::io::Read, opts: &ReadOptions) -> Result<Document, DataError> {
+    pub fn read_json_from(src: impl std::io::Read, opts: &ReadOptions) -> Result<Document, DataError> {
+        Document::read_json_from_run(src, opts, &Runner::default())
+    }
+
+    pub(crate) fn read_json_from_run(
+        mut src: impl std::io::Read,
+        opts: &ReadOptions,
+        runner: &Runner,
+    ) -> Result<Document, DataError> {
         let mut chunk = vec![0u8; CHUNK];
         build(opts, |r| {
+            if runner.cancelled() {
+                return Err(DataError::cancelled(Pos::default()));
+            }
             let n = loop {
                 match src.read(&mut chunk) {
                     Ok(n) => break n,
                     Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                    Err(e) => return Err(DataError::plain(format!("could not read the input: {e}"))),
+                    Err(e) => return Err(DataError::io(format!("could not read the input: {e}"))),
                 }
             };
             if n == 0 {
@@ -851,8 +870,8 @@ impl Document {
     /// Reads a JSON file.
     pub fn load_json(path: impl AsRef<Path>, opts: &ReadOptions) -> Result<Document, DataError> {
         let path = path.as_ref();
-        let file = std::fs::File::open(path)
-            .map_err(|e| DataError::plain(format!("could not open {}: {e}", path.display())))?;
+        let file =
+            std::fs::File::open(path).map_err(|e| DataError::io(format!("could not open {}: {e}", path.display())))?;
         Document::read_json_from(file, opts)
     }
 
@@ -879,7 +898,7 @@ impl Document {
     pub fn write_json(&self, id: NodeId, mut dest: impl std::io::Write, opts: &WriteOptions) -> Result<(), DataError> {
         let mut out = Out { text: String::new(), sink: Some(&mut dest) };
         write_tree(self, id, opts, &mut out)?;
-        dest.flush().map_err(|e| DataError::plain(format!("could not write the output: {e}")))
+        dest.flush().map_err(|e| DataError::io(format!("could not write the output: {e}")))
     }
 
     /// Writes the whole document as a JSON file, ending with a newline.
@@ -891,6 +910,6 @@ impl Document {
         self.write_json(self.root(), &mut w, opts)?;
         std::io::Write::write_all(&mut w, b"\n")
             .and_then(|_| std::io::Write::flush(&mut w))
-            .map_err(|e| DataError::plain(format!("could not write {}: {e}", path.display())))
+            .map_err(|e| DataError::io(format!("could not write {}: {e}", path.display())))
     }
 }

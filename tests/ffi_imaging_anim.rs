@@ -473,13 +473,13 @@ fn canvases_and_compose_match_rust() {
         unsafe { bk_img_error(&mut kind, &mut has, &mut off) };
         assert_eq!(kind, BK_IMG_E_TEXT);
         let mut ctl = null_mut();
-        ok(unsafe { bk_img_control_new(&mut ctl) });
-        ok(unsafe { bk_img_control_cancel(ctl) });
+        ok(unsafe { bk_control_new(&mut ctl) });
+        ok(unsafe { bk_control_cancel(ctl) });
         assert_eq!(
             unsafe { bk_img_anim_canvases(h, null(), 0, ctl, hs.as_mut_ptr(), n, &mut count) },
             BK_ERR_CANCELLED
         );
-        ok(unsafe { bk_img_control_free(ctl) });
+        ok(unsafe { bk_control_free(ctl) });
         ok(unsafe { bk_img_anim_free(h) });
     }
 }
@@ -576,8 +576,8 @@ fn files_and_controls() {
     let a = animations().remove(0);
     let h = c_anim(&a);
     let mut ctl = null_mut();
-    ok(unsafe { bk_img_control_new(&mut ctl) });
-    ok(unsafe { bk_img_control_set_threads(ctl, 1) });
+    ok(unsafe { bk_control_new(&mut ctl) });
+    ok(unsafe { bk_control_set_threads(ctl, 1) });
     for (name, text) in [("a.gif", ""), ("b.png", ""), ("c.webp", r#"{"webp": {"lossy": {}}}"#)] {
         let path = dir.join(name);
         let (pp, pl) = s(path.to_str().unwrap());
@@ -597,7 +597,7 @@ fn files_and_controls() {
         );
         ok(unsafe { bk_img_anim_free(out.anim) });
     }
-    ok(unsafe { bk_img_control_cancel(ctl) });
+    ok(unsafe { bk_control_cancel(ctl) });
     let (op, ol) = s(r#"{"gif": {}}"#);
     let (mut d, mut len) = (null_mut(), 0);
     assert_eq!(unsafe { bk_img_encode_animated(h, op, ol, ctl, &mut d, &mut len) }, BK_ERR_CANCELLED);
@@ -606,7 +606,7 @@ fn files_and_controls() {
     let mut out = BkImgDecodedAnim { anim: null_mut(), format: 0 };
     assert_eq!(unsafe { bk_img_open_animated(pp, pl, null(), 0, null(), &mut out) }, BK_ERR_IO);
     assert_eq!(unsafe { bk_img_encode_animated(h, null(), 0, null(), &mut d, &mut len) }, BK_ERR_INVALID);
-    ok(unsafe { bk_img_control_free(ctl) });
+    ok(unsafe { bk_control_free(ctl) });
     ok(unsafe { bk_img_anim_free(h) });
     std::fs::remove_dir_all(&dir).unwrap();
 }

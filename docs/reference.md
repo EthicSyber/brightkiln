@@ -57,6 +57,29 @@ import brightkiln as bk
 
 An exception raised when the native library reports a failure. It subclasses `RuntimeError`.
 
+## Control(threads=0)
+
+The settings of long calls, safe to share between threads: given as `control=` to the imaging calls (threads,
+cancelling, progress) and to the long data, compress, zip and ECS calls (`data.loads_json` and the other loads_*,
+`data.load`, `data.Document.parse`, `data.Document.load`, `compress.deflate`, `compress.inflate`,
+`compress.ZipReader` from a path, `compress.ZipReader.read`, `compress.ZipWriter.add`, `compress.ZipWriter.save`,
+`ecs.World.load`), which use its cancel flag only: they run on one thread. `imaging.Control` is this class.
+
+- `Control.threads`: threads used by imaging calls given this control (0: one per core); settable. Results never
+  depend on it.
+- `Control.cancel()`: sets the cancel flag (any thread, any time). Calls given a cancelled control raise
+  `Cancelled`, and running ones stop soon (data reads every 64 KiB, inflating every 256 KiB of output).
+- `Control.reset()`: clears the flag (it stays set until then, also after a run it cancelled).
+- `Control.cancelled`: whether the flag is set.
+- `Control.progress`: the counts of the latest imaging batch run given this control, readable while it runs: an
+  `imaging.Progress` (`total`, `finished`, `done`, `skipped`, `failed`, `in_flight`, `bytes_in_flight`).
+
+## Cancelled
+
+Raised by a call given a cancelled `Control`; a `BrightkilnError`. A cancelled call changes nothing it was given:
+no entry is added, no document or archive is made, no entity is loaded. Imaging calls raise `imaging.Cancelled`,
+which is one too (and an `imaging.ImagingError`).
+
 ## Surface
 
 A grid of RGBA pixels in memory. Created fully transparent.
@@ -6128,9 +6151,10 @@ added: `WorldTextError`.
 
 Write the world text to a file (`OSError` if that fails).
 
-### ecs.World.load(path)
+### ecs.World.load(path, control=None)
 
-`load_text` with a file's text (`OSError` if it cannot be read).
+`load_text` with a file's text (`OSError` if it cannot be read). With a [`Control`](#controlthreads0) whose flag
+is set (checked every 1024 lines and 256 entities), `Cancelled`, and nothing is added.
 
 ### ecs.Commands(world)
 
@@ -6817,6 +6841,8 @@ Formats are named `"json"`, `"xml"`, `"csv"` and `"binary"`. Options are keyword
 ### data.loads_json(text, **options)
 
 Plain objects from JSON; `pairs=True` gives every object as a `data.Pairs` (needed with `duplicates="keep"`).
+`control=`, a [`Control`](#controlthreads0), can cancel a long read (`Cancelled`; checked every 64 KiB), here and
+in the other loads_* calls, `data.load`, `data.Document.parse` and `data.Document.load`.
 
 ### data.dumps_json(obj, *, lines=False, **options)
 
@@ -6881,13 +6907,13 @@ Elements compare equal by value. `data.Comment(text)`, `data.CData(text)` and `d
 A tree of nodes that keep where they were read from. `Document()` has a null root; `Document(obj)` holds plain
 objects. Use it with `with`, or call `close`, to free it at once.
 
-### data.Document.parse(src, format, **options)
+### data.Document.parse(src, format, control=None, **options)
 
-Reads text or bytes in a format.
+Reads text or bytes in a format; `control` as `data.loads_json`'s.
 
-### data.Document.load(path, format=None, **options)
+### data.Document.load(path, format=None, control=None, **options)
 
-Reads a file.
+Reads a file; `control` as `data.loads_json`'s.
 
 ### data.Document.root
 
@@ -7324,14 +7350,16 @@ assert r.names() == ["mimetype", "data/a.txt"] and r.read("data/a.txt") == b"hel
 assert compress.inflate(compress.deflate(b"abc" * 50, "gzip")) == b"abc" * 50
 ```
 
-### compress.deflate(data, format="zlib", level=6)
+### compress.deflate(data, format="zlib", level=6, control=None)
 
-`data` (bytes-like) compressed: `format` `"raw"`, `"zlib"` or `"gzip"`, `level` 0 (stored) to 9.
+`data` (bytes-like) compressed: `format` `"raw"`, `"zlib"` or `"gzip"`, `level` 0 (stored) to 9. With a
+[`Control`](#controlthreads0), setting its flag (from any thread) stops the call with `Cancelled`; the bytes are the
+same either way.
 
-### compress.inflate(data, format="auto", max_output=None)
+### compress.inflate(data, format="auto", max_output=None, control=None)
 
 `data` decompressed: `format` `"raw"`, `"zlib"`, `"gzip"` or `"auto"` (gzip or zlib, from the first byte); at most
-`max_output` bytes (default 1 GiB), else `CompressError` of kind `"limit"`.
+`max_output` bytes (default 1 GiB), else `CompressError` of kind `"limit"`. `control` as `compress.deflate`'s.
 
 ### compress.crc32(data, crc=0)
 
@@ -7360,18 +7388,20 @@ day, hour, minute, second)`), `modified` (the extended timestamp, seconds since 
 `compressed_size`, `size`, `offset`, `internal_attributes`, `external_attributes`, `local_extra` and
 `central_extra` (bytes), `comment`, `is_dir`, `encrypted`, `zip64`.
 
-### compress.ZipReader(source, max_entries=None, max_entry_size=None, max_total=None)
+### compress.ZipReader(source, max_entries=None, max_entry_size=None, max_total=None, control=None)
 
 An archive open for reading from bytes (copied) or a path (data read from the file when asked for). `entries` is
 the list of `ZipEntry` in the central directory's order, `comment` the archive's comment (bytes), `zip64` whether
 it has ZIP64 end records, `prefix_len` the bytes before it. Limits: `max_entries` (65 536), `max_entry_size`
 (1 GiB), `max_total` (all reads together, 4 GiB). `len(r)` and iterating give the entries; it is a context
-manager.
+manager. Opened from a path, a [`Control`](#controlthreads0) can cancel listing the entries (`Cancelled`; a
+`TypeError` with bytes, which are listed at once).
 
-### compress.ZipReader.read(which)
+### compress.ZipReader.read(which, control=None)
 
 An entry's data, by name (the last entry of that name) or index, inflated and checked against its size and CRC.
-Other methods and encrypted entries raise `CompressError` of kind `"unsupported"`.
+Other methods and encrypted entries raise `CompressError` of kind `"unsupported"`. With a
+[`Control`](#controlthreads0), setting its flag stops the call with `Cancelled`; the reader stays usable.
 
 ### compress.ZipReader.raw(which)
 
@@ -7393,11 +7423,12 @@ Frees the archive and closes its file; later reads raise `ValueError`.
 
 An archive written in memory. Names are unique and stored as UTF-8.
 
-### compress.ZipWriter.add(name, data, method="deflated", level=6, zip64="auto", time=None, modified=None, attributes=None, comment="")
+### compress.ZipWriter.add(name, data, method="deflated", level=6, zip64="auto", time=None, modified=None, attributes=None, comment="", control=None)
 
 Adds an entry holding `data`: `method` `"deflated"` or `"stored"`, `level` 0 to 9, `zip64` `"auto"` or
 `"always"`, `time` `(year, month, day, hour, minute, second)` (default 1980-01-01), `modified` (seconds since 1970,
-for an extended timestamp), `attributes` (the external attributes; default Unix mode 0o100644), `comment`.
+for an extended timestamp), `attributes` (the external attributes; default Unix mode 0o100644), `comment`. With a
+[`Control`](#controlthreads0), setting its flag stops compressing with `Cancelled`, and nothing is added.
 
 ### compress.ZipWriter.add_dir(name, zip64="auto", time=None, modified=None, attributes=None, comment="")
 
@@ -7416,9 +7447,11 @@ Sets the archive's comment (bytes or str, at most 65 535 bytes).
 
 Ends the archive and gives its bytes; the writer takes nothing more.
 
-### compress.ZipWriter.save(path)
+### compress.ZipWriter.save(path, control=None)
 
-Ends the archive and writes it at `path` (beside it first, then renamed onto it).
+Ends the archive and writes it at `path` (beside it first, then renamed onto it). With a
+[`Control`](#controlthreads0) already cancelled, `Cancelled` and the writer is as it was; cancelled while the archive
+is being ended, nothing is written and the writer takes nothing more.
 
 ## imaging
 
@@ -7443,7 +7476,7 @@ Options are keyword arguments named as the keys of brightkiln's option text, the
 (`quality=90`, `limits={"max_width": 4096}`, `lossy={"quality": 75}`); the Rust documentation of
 `brightkiln::imaging::batch` lists every key. A key or value the library refuses raises `brightkiln.data.DataError`
 with its line, column and path; other failures raise `imaging.ImagingError`. Long calls take `control=`, an
-`imaging.Control` (threads, cancelling, progress). Pixels: a raster is stored in shared tiles, so `to_numpy`,
+`imaging.Control`, which is [`brightkiln.Control`](#controlthreads0) (threads, cancelling, progress). Pixels: a raster is stored in shared tiles, so `to_numpy`,
 `tobytes` and `edit` give copies, and `from_numpy` and `from_bytes` copy in; 16-bit and float samples are in the
 machine's byte order. numpy is needed only by the numpy methods.
 
@@ -7470,16 +7503,8 @@ indexed) and `imaging.PixelFormat.bytes_per_pixel` the bytes. Presets: `imaging.
 
 ### imaging.Control(threads=0)
 
-The settings of long calls, safe to share between threads.
-
-- `imaging.Control.threads`: threads used by calls given this control (0: one per core); settable. Results never
-  depend on it.
-- `imaging.Control.cancel()`: sets the cancel flag (any thread, any time). Calls given a cancelled control raise
-  `imaging.Cancelled`, and running ones stop soon.
-- `imaging.Control.reset()`: clears the flag (it stays set until then, also after a run it cancelled).
-- `imaging.Control.cancelled`: whether the flag is set.
-- `imaging.Control.progress`: the counts of the latest batch run given this control, readable while it runs: an
-  `imaging.Progress` (`total`, `finished`, `done`, `skipped`, `failed`, `in_flight`, `bytes_in_flight`).
+The package root's [`Control`](#controlthreads0), under its 0.35 name: threads, cancelling and `progress`. Calls
+given a cancelled one raise `imaging.Cancelled` (a `brightkiln.Cancelled`).
 
 ### imaging.Raster
 

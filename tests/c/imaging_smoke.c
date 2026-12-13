@@ -145,20 +145,20 @@ int main(void) {
     bk_buffer_free(png, png_len);
 
     /* a control: threads, then cancelled */
-    BkImgControl *c = NULL;
-    CHECK(bk_img_control_new(&c));
-    CHECK(bk_img_control_set_threads(c, 1));
+    BkControl *c = NULL;
+    CHECK(bk_control_new(&c));
+    CHECK(bk_control_set_threads(c, 1));
     uint8_t *one = NULL;
     size_t one_len = 0;
     const char *webp = "{\"webp\": {\"lossy\": {}}}";
     CHECK(bk_img_encode(r, NULL, webp, strlen(webp), c, &one, &one_len));
     EXPECT(encode_fnv(r, webp, NULL, NULL) == fnv(one, one_len));
     bk_buffer_free(one, one_len);
-    CHECK(bk_img_control_cancel(c));
+    CHECK(bk_control_cancel(c));
     EXPECT(bk_img_encode(r, NULL, webp, strlen(webp), c, &one, &one_len) == BK_ERR_CANCELLED);
-    CHECK(bk_img_control_free(c));
+    CHECK(bk_control_free(c));
     EXPECT(bk_img_raster_info(r, &w, &h, &f) == BK_OK);
-    EXPECT(bk_img_control_set_threads(c, 1) == BK_ERR_HANDLE);
+    EXPECT(bk_control_set_threads(c, 1) == BK_ERR_HANDLE);
 
     /* an animation: a red canvas, then a blue 2 x 2 frame at (2, 1) */
     {
@@ -236,7 +236,7 @@ int main(void) {
     CHECK(bk_img_meta_free(d.meta));
     CHECK(bk_img_raster_free(r));
     EXPECT(bk_img_raster_live_handles() == 0 && bk_img_meta_live_handles() == 0);
-    EXPECT(bk_img_control_live_handles() == 0 && bk_img_anim_live_handles() == 0);
+    EXPECT(bk_control_live_handles() == 0 && bk_img_anim_live_handles() == 0);
     printf("imaging smoke ok\n");
     return 0;
 }

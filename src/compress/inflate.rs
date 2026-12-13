@@ -3,6 +3,7 @@
 use super::checksum::{adler32_update, crc32_update};
 use super::huffman::{Dec, Table};
 use super::{CompressError, ErrorKind, Format, GzipHeader, InflateOptions, Progress, Status};
+use crate::imaging::Runner;
 
 const WSIZE: usize = 1 << 15;
 const WMASK: usize = WSIZE - 1;
@@ -861,21 +862,59 @@ pub fn inflate(input: &[u8], format: Format) -> Result<Vec<u8>, CompressError> {
 /// assert_eq!(inflate_with(&[0x03, 0x22, 0x00], &opts).unwrap(), b"abc");
 /// ```
 pub fn inflate_with(input: &[u8], opts: &InflateOptions) -> Result<Vec<u8>, CompressError> {
+    inflate_run(input, opts, &Runner::default())
+}
+
+/// [`inflate_with`] with a [`Runner`]'s cancel flag (its threads are not used): with a flag, the work goes in steps
+/// of at most 256 KiB of output and 1 MiB of input, and once the flag is set it stops with
+/// [`ErrorKind::Cancelled`]. The result is the same as [`inflate_with`]'s.
+///
+/// ```
+/// use brightkiln::compress::{deflate, inflate_on, ErrorKind, Format, InflateOptions};
+/// use brightkiln::Runner;
+/// use std::sync::{atomic::AtomicBool, Arc};
+///
+/// let z = deflate(&[7u8; 100_000], Format::Zlib, 6).unwrap();
+/// let stop = Arc::new(AtomicBool::new(false));
+/// let run = Runner::new(1).with_cancel(stop.clone());
+/// assert_eq!(inflate_on(&z, &InflateOptions::new(Format::Zlib), &run).unwrap(), vec![7u8; 100_000]);
+/// stop.store(true, std::sync::atomic::Ordering::Relaxed);
+/// let e = inflate_on(&z, &InflateOptions::new(Format::Zlib), &run).unwrap_err();
+/// assert_eq!(e.kind, ErrorKind::Cancelled);
+/// ```
+pub fn inflate_on(input: &[u8], opts: &InflateOptions, runner: &Runner) -> Result<Vec<u8>, CompressError> {
+    inflate_run(input, opts, runner)
+}
+
+/// Output and input steps of [`inflate_on`] with a cancel flag.
+const CANCEL_OUT_STEP: usize = 256 << 10;
+const CANCEL_IN_STEP: usize = 1 << 20;
+
+fn inflate_run(input: &[u8], opts: &InflateOptions, runner: &Runner) -> Result<Vec<u8>, CompressError> {
+    let (out_step, in_step) =
+        if runner.has_cancel() { (CANCEL_OUT_STEP, CANCEL_IN_STEP) } else { (usize::MAX, usize::MAX) };
     let mut inf = Inflater::new(opts);
     let mut out: Vec<u8> = Vec::new();
     let mut at = 0;
     let mut chunk = (input.len().saturating_mul(4)).clamp(1 << 12, 1 << 24);
     loop {
+        if runner.cancelled() {
+            return Err(CompressError::new(ErrorKind::Cancelled, inf.total_in(), "cancelled"));
+        }
         let len = out.len();
         let grow = (chunk as u64).min(opts.limits.max_output.saturating_sub(len as u64).saturating_add(1)) as usize;
+        let grow = grow.min(out_step);
         if out.try_reserve(grow).is_err() {
             return Err(CompressError::new(ErrorKind::Limit, inf.total_in(), "out of memory for the output"));
         }
         out.resize(len + grow, 0);
-        let p = inf.decompress(&input[at..], &mut out[len..])?;
+        let end = at + (input.len() - at).min(in_step);
+        let p = inf.decompress(&input[at..end], &mut out[len..])?;
         at += p.consumed;
         out.truncate(len + p.written);
         match p.status {
+            // a gzip member ended exactly where this step's input did: the next step sees what follows
+            Status::Done if at == end && end < input.len() => {}
             Status::Done => {
                 let first_member_only = inf.fmt == Format::Gzip && !opts.all_members;
                 if at < input.len() && !first_member_only {
@@ -883,6 +922,7 @@ pub fn inflate_with(input: &[u8], opts: &InflateOptions) -> Result<Vec<u8>, Comp
                 }
                 return Ok(out);
             }
+            Status::NeedInput if at < input.len() => {}
             Status::NeedInput => {
                 inf.finish()?;
             }

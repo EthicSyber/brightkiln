@@ -40,8 +40,8 @@ mod io;
 pub mod zip;
 
 pub use checksum::{adler32_update, crc32_update};
-pub use deflate::{deflate, deflate_with, Deflater};
-pub use inflate::{inflate, inflate_with, Inflater};
+pub use deflate::{deflate, deflate_on, deflate_with, Deflater};
+pub use inflate::{inflate, inflate_on, inflate_with, Inflater};
 pub use io::{DeflateWriter, InflateReader};
 
 /// Which wrapper surrounds the DEFLATE data.
@@ -79,6 +79,8 @@ pub enum ErrorKind {
     /// Something valid that is not supported: a zip entry's compression method or its encryption, or an archive
     /// split over several disks.
     Unsupported,
+    /// The call was cancelled through its [`Runner`](crate::Runner)'s cancel flag (the `_on` forms).
+    Cancelled,
 }
 
 /// An error from the compress module.

@@ -1,6 +1,7 @@
 //! brightkiln's own binary form: every node kind kept exactly, written and read a piece at a time.
 
 use crate::compress::crc32_update;
+use crate::imaging::Runner;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -75,7 +76,7 @@ fn joins_table(s: &str, table_len: usize) -> bool {
 }
 
 fn write_err(e: std::io::Error) -> DataError {
-    DataError::plain(format!("could not write the output: {e}"))
+    DataError::io(format!("could not write the output: {e}"))
 }
 
 /// Writes events in the binary form into `out`.
@@ -1023,8 +1024,15 @@ impl Document {
     /// are line 0 with the byte offset); [`ReadOptions::duplicates`] and the limits apply, and whether the root is
     /// one value or an array of several comes from the data.
     pub fn read_binary(bytes: &[u8], opts: &ReadOptions) -> Result<Document, DataError> {
+        Document::read_binary_run(bytes, opts, &Runner::default())
+    }
+
+    pub(crate) fn read_binary_run(bytes: &[u8], opts: &ReadOptions, runner: &Runner) -> Result<Document, DataError> {
         let mut chunks = bytes.chunks(CHUNK);
         build(opts, |r| {
+            if runner.cancelled() {
+                return Err(DataError::cancelled(Pos::default()));
+            }
             match chunks.next() {
                 Some(c) => r.feed(c)?,
                 None => r.finish(),
@@ -1034,14 +1042,25 @@ impl Document {
     }
 
     /// Reads the binary form from a stream (a file, a socket) a piece at a time.
-    pub fn read_binary_from(mut src: impl std::io::Read, opts: &ReadOptions) -> Result<Document, DataError> {
+    pub fn read_binary_from(src: impl std::io::Read, opts: &ReadOptions) -> Result<Document, DataError> {
+        Document::read_binary_from_run(src, opts, &Runner::default())
+    }
+
+    pub(crate) fn read_binary_from_run(
+        mut src: impl std::io::Read,
+        opts: &ReadOptions,
+        runner: &Runner,
+    ) -> Result<Document, DataError> {
         let mut chunk = vec![0u8; CHUNK];
         build(opts, |r| {
+            if runner.cancelled() {
+                return Err(DataError::cancelled(Pos::default()));
+            }
             let n = loop {
                 match src.read(&mut chunk) {
                     Ok(n) => break n,
                     Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                    Err(e) => return Err(DataError::plain(format!("could not read the input: {e}"))),
+                    Err(e) => return Err(DataError::io(format!("could not read the input: {e}"))),
                 }
             };
             if n == 0 {
@@ -1056,8 +1075,8 @@ impl Document {
     /// Reads a binary file.
     pub fn load_binary(path: impl AsRef<Path>, opts: &ReadOptions) -> Result<Document, DataError> {
         let path = path.as_ref();
-        let file = std::fs::File::open(path)
-            .map_err(|e| DataError::plain(format!("could not open {}: {e}", path.display())))?;
+        let file =
+            std::fs::File::open(path).map_err(|e| DataError::io(format!("could not open {}: {e}", path.display())))?;
         Document::read_binary_from(file, opts)
     }
 }

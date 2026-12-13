@@ -10,7 +10,7 @@ use crate::ffi_collide::{fail, list, lock, out, put, yes};
 use crate::ffi_ecs::{add, find, table, Table};
 use crate::ffi_imaging::{
     bad, copy_out, ctl, free_keep, ierr, input, irun, meta_or_default, new_meta, new_raster, opt_text, pixel_format,
-    raster, terr, BkImgControl, BkImgMeta, BkImgPixelFormat, BkImgRaster, BkImgRect,
+    raster, terr, BkControl, BkImgMeta, BkImgPixelFormat, BkImgRaster, BkImgRect,
 };
 use crate::ffi_imaging_ops::sources_only;
 use crate::imaging::batch::{Sources, Step};
@@ -299,7 +299,7 @@ fn new_render(r: Raster, raster: *mut *mut BkImgRaster) -> Result<i32, i32> {
     Ok(BK_OK)
 }
 
-fn render_opts(control: *const BkImgControl) -> Result<RenderOptions, i32> {
+fn render_opts(control: *const BkControl) -> Result<RenderOptions, i32> {
     let (threads, cancel) = ctl(control)?;
     Ok(RenderOptions { threads, cancel })
 }
@@ -763,7 +763,7 @@ pub unsafe extern "C" fn bk_img_doc_layer_remove_mask(doc: *mut BkImgDoc, id: u6
 pub unsafe extern "C" fn bk_img_doc_render(
     doc: *const BkImgDoc,
     rect: *const BkImgRect,
-    control: *const BkImgControl,
+    control: *const BkControl,
     out_raster: *mut *mut BkImgRaster,
 ) -> i32 {
     irun(|| {
@@ -778,7 +778,7 @@ pub unsafe extern "C" fn bk_img_doc_render(
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_doc_flatten(
     doc: *const BkImgDoc,
-    control: *const BkImgControl,
+    control: *const BkControl,
     out_raster: *mut *mut BkImgRaster,
 ) -> i32 {
     unsafe { bk_img_doc_render(doc, std::ptr::null(), control, out_raster) }
@@ -997,7 +997,7 @@ pub unsafe extern "C" fn bk_img_renderer_render(
     renderer: *mut BkImgRenderer,
     doc: *const BkImgDoc,
     rect: *const BkImgRect,
-    control: *const BkImgControl,
+    control: *const BkControl,
     out_raster: *mut *mut BkImgRaster,
 ) -> i32 {
     irun(|| {

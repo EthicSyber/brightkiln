@@ -123,7 +123,7 @@ pub use mapping::EntityMap;
 pub use query::{Mut, Query, QueryIter, QueryMut, QueryRef, QueryTerm, ReadOnly};
 pub use schedule::{Schedule, System, SystemCtx};
 pub use sync::{AnimSync, CameraSync, EmitterSync, PhysicsSync};
-pub use text::WorldTextError;
+pub use text::{WorldTextError, WorldTextErrorKind};
 pub use transform::{propagate_transforms, GlobalTransform2D, Name, Transform2D};
 
 use entity::Entities;

@@ -19,7 +19,7 @@ def photo(w=37, h=23):
 
 
 def live():
-    return (_L.bk_img_raster_live_handles(), _L.bk_img_meta_live_handles(), _L.bk_img_control_live_handles())
+    return (_L.bk_img_raster_live_handles(), _L.bk_img_meta_live_handles(), _L.bk_control_live_handles())
 
 
 def test_pixel_formats():

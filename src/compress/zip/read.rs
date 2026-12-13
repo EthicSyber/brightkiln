@@ -5,6 +5,7 @@ use super::{
     END64_SIG, END_SIG, LOCAL_SIG, LOCATOR_SIG, TIMESTAMP_ID, UNICODE_COMMENT_ID, UNICODE_PATH_ID, ZIP64_ID,
 };
 use crate::compress::{crc32_update, CompressError, ErrorKind, Format, InflateOptions, Inflater, Limits, Status};
+use crate::imaging::Runner;
 use std::fs::File;
 use std::io::{self, BufReader, Cursor, Read, Seek, SeekFrom};
 use std::path::Path;
@@ -16,6 +17,10 @@ const CHUNK: usize = 64 << 10;
 
 fn err(kind: ErrorKind, at: u64, msg: impl Into<String>) -> CompressError {
     CompressError::new(kind, at, msg)
+}
+
+fn cancelled(at: u64) -> CompressError {
+    err(ErrorKind::Cancelled, at, "cancelled")
 }
 
 fn io_err(e: io::Error, at: u64) -> CompressError {
@@ -87,12 +92,36 @@ impl ZipReader<BufReader<File>> {
             .map_err(|e| err(ErrorKind::Io, 0, format!("cannot open {}: {e}", path.as_ref().display())))?;
         ZipReader::new(BufReader::new(f), limits)
     }
+
+    /// [`ZipReader::open`] with a [`Runner`]'s cancel flag (its threads are not used): listing the entries stops
+    /// with [`ErrorKind::Cancelled`] once the flag is set.
+    pub fn open_on(
+        path: impl AsRef<Path>,
+        limits: &ZipLimits,
+        runner: &Runner,
+    ) -> Result<ZipReader<BufReader<File>>, CompressError> {
+        if runner.cancelled() {
+            return Err(cancelled(0));
+        }
+        let f = File::open(path.as_ref())
+            .map_err(|e| err(ErrorKind::Io, 0, format!("cannot open {}: {e}", path.as_ref().display())))?;
+        ZipReader::new_on(BufReader::new(f), limits, runner)
+    }
 }
 
 impl<R: Read + Seek> ZipReader<R> {
     /// Opens an archive from any seekable source (the archive is everything up to the source's end; bytes before
     /// it, as in a self-extracting program, are allowed).
-    pub fn new(mut src: R, limits: &ZipLimits) -> Result<ZipReader<R>, CompressError> {
+    pub fn new(src: R, limits: &ZipLimits) -> Result<ZipReader<R>, CompressError> {
+        ZipReader::new_on(src, limits, &Runner::default())
+    }
+
+    /// [`ZipReader::new`] with a [`Runner`]'s cancel flag (its threads are not used), checked every 1024 entries
+    /// of the central directory: once it is set, the call stops with [`ErrorKind::Cancelled`].
+    pub fn new_on(mut src: R, limits: &ZipLimits, runner: &Runner) -> Result<ZipReader<R>, CompressError> {
+        if runner.cancelled() {
+            return Err(cancelled(0));
+        }
         let len = src.seek(SeekFrom::End(0)).map_err(|e| io_err(e, 0))?;
         if len < 22 {
             return Err(err(ErrorKind::Format, 0, "not a zip archive: too short for an end record"));
@@ -158,6 +187,9 @@ impl<R: Read + Seek> ZipReader<R> {
         let mut p = 0usize;
         for k in 0..count {
             let at = cd_at + p as u64;
+            if k.is_multiple_of(1024) && runner.cancelled() {
+                return Err(cancelled(at));
+            }
             if cd.len() - p < 46 {
                 return Err(err(ErrorKind::Truncated, at, format!("the central directory ends before entry {k}")));
             }
@@ -378,13 +410,44 @@ impl<R: Read + Seek> ZipReader<R> {
     /// Entry `i`'s data, inflated and checked (its size and CRC-32, and a data descriptor's CRC when there is
     /// one).
     pub fn read(&mut self, i: usize) -> Result<Vec<u8>, CompressError> {
+        self.read_on(i, &Runner::default())
+    }
+
+    /// [`ZipReader::read`] with a [`Runner`]'s cancel flag (its threads are not used): with a flag, the entry is
+    /// inflated in steps of at most 256 KiB, and once the flag is set the call stops with
+    /// [`ErrorKind::Cancelled`]. The data is the same as [`ZipReader::read`]'s.
+    ///
+    /// ```
+    /// use brightkiln::compress::zip::{EntryOptions, ZipLimits, ZipReader, ZipWriter};
+    /// use brightkiln::compress::ErrorKind;
+    /// use brightkiln::Runner;
+    /// use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
+    ///
+    /// let mut w = ZipWriter::new(Vec::new());
+    /// w.add("a.txt", &[b'a'; 300_000], &EntryOptions::default()).unwrap();
+    /// let zip = w.finish().unwrap();
+    /// let mut r = ZipReader::from_bytes(&zip, &ZipLimits::default()).unwrap();
+    /// let stop = Arc::new(AtomicBool::new(false));
+    /// let run = Runner::new(1).with_cancel(stop.clone());
+    /// assert_eq!(r.read_on(0, &run).unwrap(), [b'a'; 300_000]);
+    /// stop.store(true, Ordering::Relaxed);
+    /// assert_eq!(r.read_on(0, &run).unwrap_err().kind, ErrorKind::Cancelled);
+    /// ```
+    pub fn read_on(&mut self, i: usize, runner: &Runner) -> Result<Vec<u8>, CompressError> {
+        if runner.cancelled() {
+            return Err(cancelled(0));
+        }
+        let step = if runner.has_cancel() { 256 << 10 } else { usize::MAX };
         let mut r = self.reader(i)?;
         let size = usize::try_from(r.size).map_err(|_| err(ErrorKind::Limit, 0, "the entry is too large"))?;
         // grow as the data comes (a recorded size is only a claim), doubling from 64 KiB
         let mut out: Vec<u8> = Vec::new();
         loop {
             let len = out.len();
-            let room = (size - len).max(1).min(len.max(64 << 10));
+            if runner.cancelled() {
+                return Err(cancelled(r.pos));
+            }
+            let room = (size - len).max(1).min(len.max(64 << 10)).min(step);
             out.try_reserve_exact(room).map_err(|_| err(ErrorKind::Limit, 0, "out of memory for the entry"))?;
             out.resize(len + room, 0);
             let n = r.fill(&mut out[len..])?;

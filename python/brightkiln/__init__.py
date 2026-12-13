@@ -129,6 +129,9 @@ def _check(code):
         raise BrightkilnError(f"{msg}: {detail}" if detail else msg)
 
 
+from ._control import Cancelled, Control  # noqa: E402  (needs _L, BrightkilnError and _last_error above)
+
+
 def _i(v, name="value"):
     """Validate a coordinate/length as a C int32 (accepts ints and integral-ish floats)."""
     if isinstance(v, bool) or not isinstance(v, (int, float)):
@@ -1858,7 +1861,7 @@ from . import gamepad  # noqa: E402
 from . import actions  # noqa: E402
 
 __all__ = [
-    "Surface", "Font", "BrightkilnError", "SpriteSheet", "Animation", "draw", "image", "gpu", "audio", "gamepad", "actions", "display", "event", "Event", "Clock", "key", "mouse",
+    "Surface", "Font", "BrightkilnError", "Control", "Cancelled", "SpriteSheet", "Animation", "draw", "image", "gpu", "audio", "gamepad", "actions", "display", "event", "Event", "Clock", "key", "mouse",
     "Scheduler", "Timer", "timer", "TIMER",
     "QUIT", "KEYDOWN", "KEYUP", "MOUSEMOTION", "MOUSEBUTTONDOWN", "MOUSEBUTTONUP", "VIDEORESIZE", "MOUSEWHEEL",
     "MOUSEENTER", "MOUSELEAVE", "FOCUSGAINED", "FOCUSLOST", "TEXTINPUT", "DROPFILE",

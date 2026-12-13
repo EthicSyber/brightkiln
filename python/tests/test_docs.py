@@ -158,7 +158,7 @@ PUBLIC = [
     ("data.Document", data.Document), ("data.Node", data.Node), ("data.Reader", data.Reader),
     ("data.Writer", data.Writer),
     ("compress.ZipReader", compress.ZipReader), ("compress.ZipWriter", compress.ZipWriter),
-    ("imaging.Format", imaging.Format), ("imaging.Control", imaging.Control), ("imaging.Raster", imaging.Raster),
+    ("imaging.Format", imaging.Format), ("Control", bk.Control), ("imaging.Raster", imaging.Raster),
     ("imaging.Meta", imaging.Meta), ("imaging.Animation", imaging.Animation), ("imaging.Pipeline", imaging.Pipeline),
     ("imaging.Batch", imaging.Batch), ("imaging.Report", imaging.Report),
     ("imaging.Document", imaging.Document), ("imaging.Layer", imaging.Layer), ("imaging.Renderer", imaging.Renderer),
@@ -189,7 +189,7 @@ def test_the_reference_describes_every_public_name():
     # The software Window has display's methods (described once, under display.*): only what it adds needs its own.
     missing += [f"bk.Window.{n}" for n in public_members(bk.Window)
                 if f"bk.Window.{n}" not in reference and f"display.{n}" not in reference]
-    for name in ["BrightkilnError", "Event", "Clock", "Font", "Surface", "HAS_GPU", "HAS_WINDOW", "is_available", "default_context", "Scheduler", "Timer", "timer"]:
+    for name in ["BrightkilnError", "Control", "Cancelled", "Event", "Clock", "Font", "Surface", "HAS_GPU", "HAS_WINDOW", "is_available", "default_context", "Scheduler", "Timer", "timer"]:
         if name not in reference:
             missing.append(name)
     missing += [f"audio.{n}" for n in AUDIO_FUNCTIONS if f"audio.{n}" not in reference]

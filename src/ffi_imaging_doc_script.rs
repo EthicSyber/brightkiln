@@ -4,7 +4,7 @@
 
 use crate::ffi_collide::{lock, out, put, yes};
 use crate::ffi_ecs::{add, find, table, Table};
-use crate::ffi_imaging::{bad, ctl, free_keep, irun, opt_path, opt_text, path_arg, terr, BkImgControl};
+use crate::ffi_imaging::{bad, ctl, free_keep, irun, opt_path, opt_text, path_arg, terr, BkControl};
 use crate::ffi_imaging_doc::{new_doc, with_hist, BkImgDoc};
 use crate::imaging::batch::LoadOptions;
 use crate::imaging::doc::{PlayOptions, Script, ScriptSaveOptions};
@@ -138,7 +138,7 @@ pub unsafe extern "C" fn bk_img_script_save(
 pub unsafe extern "C" fn bk_img_script_play(
     script: *const BkImgScript,
     doc: *mut BkImgDoc,
-    control: *const BkImgControl,
+    control: *const BkControl,
 ) -> i32 {
     irun(|| {
         let s = self::script(script)?;

@@ -324,10 +324,10 @@ fn every_call_checks_what_it_is_given() {
         assert_eq!(bk_img_doc_render(doc, &outside, null(), &mut out), BK_ERR_INVALID);
         // a cancelled control
         let mut ctl = null_mut();
-        ok(bk_img_control_new(&mut ctl));
-        ok(bk_img_control_cancel(ctl));
+        ok(bk_control_new(&mut ctl));
+        ok(bk_control_cancel(ctl));
         assert_eq!(bk_img_doc_flatten(doc, ctl, &mut out), BK_ERR_CANCELLED);
-        ok(bk_img_control_free(ctl));
+        ok(bk_control_free(ctl));
         ok(bk_img_doc_free(doc));
         assert_eq!(bk_img_doc_free(doc), BK_ERR_HANDLE);
         assert_eq!(bk_img_doc_layer_count(doc, 0, &mut 0), BK_ERR_HANDLE);

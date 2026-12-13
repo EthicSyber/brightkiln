@@ -32,7 +32,7 @@ library, the Python ones in a temporary folder.
 | a file format | `Format` | `BK_IMG_FORMAT_*` | `Format` |
 | reading and writing | `decode`, `open`, `encode`, `save`, `probe` | `bk_img_decode`, `_open`, `_encode`, `_save`, `_probe` | `decode`, `open`, `encode`, `save`, `probe` |
 | options | structs (`OpenOptions`, `png::EncodeOptions`, ...) | JSON text | keyword arguments (made into the same text) |
-| threads, cancel, progress | `threads` fields, `Arc<AtomicBool>`, `Progress` | `BkImgControl *` | `Control` |
+| threads, cancel, progress | `threads` fields, `Arc<AtomicBool>`, `Progress` | `BkControl *` | `Control` |
 | one operation | a function (`filter::gaussian_blur`) or a `Step` | `bk_img_apply` with a step as text | a `Raster` method (`r.gaussian_blur(...)`) |
 | pictures a step needs | the step's fields | `BkImgSources *` | a `Raster` given as the option |
 | steps in order | `Pipeline` | `BkImgPipeline *` | `Pipeline` |
@@ -372,25 +372,25 @@ small = imaging.Raster.new(64, 64, imaging.RGB8).gaussian_blur(sigma_x=2, contro
 #include "brightkiln.h"
 
 int main(void) {
-    BkImgControl *ctl = NULL;
-    if (bk_img_control_new(&ctl) != BK_OK) return 1;
-    bk_img_control_set_threads(ctl, 2);
+    BkControl *ctl = NULL;
+    if (bk_control_new(&ctl) != BK_OK) return 1;
+    bk_control_set_threads(ctl, 2);
     BkImgPixelFormat rgb = {BK_IMG_MODE_RGB, BK_IMG_DEPTH_U8, BK_IMG_SPACE_SRGB};
     BkImgRaster *r = NULL;
     if (bk_img_raster_new(64, 64, &rgb, &r) != BK_OK) return 1;
     const char *blur = "{\"gaussian_blur\": {\"sigma_x\": 2}}";
 
-    bk_img_control_cancel(ctl);                    /* any thread may do this, at any time */
+    bk_control_cancel(ctl);                    /* any thread may do this, at any time */
     BkImgImage out;
     int32_t code = bk_img_apply(r, NULL, blur, strlen(blur), NULL, ctl, &out);
     int ok = code == BK_ERR_CANCELLED;             /* already set: the call does not start */
 
-    bk_img_control_reset(ctl);
+    bk_control_reset(ctl);
     ok = ok && bk_img_apply(r, NULL, blur, strlen(blur), NULL, ctl, &out) == BK_OK;
     bk_img_raster_free(out.raster);
     bk_img_meta_free(out.meta);
     bk_img_raster_free(r);
-    bk_img_control_free(ctl);
+    bk_control_free(ctl);
     return ok ? 0 : 1;
 }
 ```
@@ -774,7 +774,7 @@ assert!(report.items.iter().any(|i| matches!(i.status, ItemStatus::NotRun)));
 #include "brightkiln.h"
 
 typedef struct {
-    BkImgControl *ctl;
+    BkControl *ctl;
     size_t stop_after; /* cancel once this item is final */
 } Watch;
 
@@ -782,7 +782,7 @@ typedef struct {
 static int32_t on_item(void *user, const BkImgItem *item) {
     Watch *w = user;
     BkImgProgress p;
-    bk_img_control_progress(w->ctl, &p);
+    bk_control_progress(w->ctl, &p);
     printf("item %zu of %zu, %.*s: %u\n", item->index + 1, p.total, (int)item->name_len, item->name, item->status);
     return item->index == w->stop_after; /* non-zero cancels the run */
 }
@@ -801,8 +801,8 @@ int main(void) {
         if (bk_img_batch_add_input_raster(b, name, (size_t)n, r, NULL) != BK_OK) return 1;
         bk_img_raster_free(r); /* the batch keeps its own copy */
     }
-    BkImgControl *ctl = NULL;
-    bk_img_control_new(&ctl);
+    BkControl *ctl = NULL;
+    bk_control_new(&ctl);
     Watch all = {ctl, 99};
     BkImgReport *rep = NULL;
     if (bk_img_batch_run(b, NULL, 0, ctl, on_item, &all, &rep) != BK_OK) return 1;
@@ -819,9 +819,9 @@ int main(void) {
     bk_img_report_totals(rep, &t);
     ok = ok && t.cancelled && t.done >= 1 && t.not_run >= 1;
     bk_img_report_free(rep);
-    bk_img_control_reset(ctl); /* the cancel flag stays set after the run */
+    bk_control_reset(ctl); /* the cancel flag stays set after the run */
 
-    bk_img_control_free(ctl);
+    bk_control_free(ctl);
     bk_img_batch_free(b);
     return ok ? 0 : 1;
 }

@@ -30,6 +30,7 @@ from collections import namedtuple as _namedtuple
 from ctypes import POINTER, Structure, c_char_p, c_int32, c_int64, c_size_t, c_uint8, c_uint32, c_uint64, c_void_p
 
 from . import BrightkilnError, _L, _last_error
+from ._control import Cancelled, _ctl
 from ._paths import fspath as _fspath
 
 _P, _S, _B = c_void_p, c_size_t, c_char_p
@@ -56,25 +57,31 @@ class _Entry(Structure):
 _sig = {
     "bk_deflate": (c_int32, [_P, _S, c_uint32, c_uint32, _PB, _PS]),
     "bk_inflate": (c_int32, [_P, _S, c_uint32, c_uint64, _PB, _PS]),
+    "bk_deflate_ctl": (c_int32, [_P, _S, c_uint32, c_uint32, _P, _PB, _PS]),
+    "bk_inflate_ctl": (c_int32, [_P, _S, c_uint32, c_uint64, _P, _PB, _PS]),
     "bk_crc32": (c_uint32, [c_uint32, _P, _S]),
     "bk_adler32": (c_uint32, [c_uint32, _P, _S]),
     "bk_compress_error": (c_int32, [POINTER(c_uint32), POINTER(c_uint64)]),
     "bk_zip_reader_from_bytes": (c_int32, [_P, _S, _B, _S, _PP]),
     "bk_zip_reader_open": (c_int32, [_B, _S, _B, _S, _PP]),
+    "bk_zip_reader_open_ctl": (c_int32, [_B, _S, _B, _S, _P, _PP]),
     "bk_zip_reader_info": (c_int32, [_P, POINTER(_Archive)]),
     "bk_zip_reader_entry": (c_int32, [_P, _S, POINTER(_Entry)]),
     "bk_zip_reader_find": (c_int32, [_P, _B, _S, _PS]),
     "bk_zip_reader_read": (c_int32, [_P, _S, _PB, _PS]),
+    "bk_zip_reader_read_ctl": (c_int32, [_P, _S, _P, _PB, _PS]),
     "bk_zip_reader_raw": (c_int32, [_P, _S, _PB, _PS]),
     "bk_zip_reader_free": (c_int32, [_P]),
     "bk_zip_reader_live_handles": (c_size_t, []),
     "bk_zip_writer_new": (c_int32, [_PP]),
     "bk_zip_writer_add": (c_int32, [_P, _B, _S, _P, _S, _B, _S]),
+    "bk_zip_writer_add_ctl": (c_int32, [_P, _B, _S, _P, _S, _B, _S, _P]),
     "bk_zip_writer_add_dir": (c_int32, [_P, _B, _S, _B, _S]),
     "bk_zip_writer_add_raw": (c_int32, [_P, _P, _S, _B, _S]),
     "bk_zip_writer_set_comment": (c_int32, [_P, _P, _S]),
     "bk_zip_writer_finish": (c_int32, [_P, _PB, _PS]),
     "bk_zip_writer_save": (c_int32, [_P, _B, _S]),
+    "bk_zip_writer_save_ctl": (c_int32, [_P, _B, _S, _P]),
     "bk_zip_writer_free": (c_int32, [_P]),
     "bk_zip_writer_live_handles": (c_size_t, []),
     "bk_zip_safe_path": (c_int32, [_B, _S, c_void_p, _S, _PS]),
@@ -85,7 +92,7 @@ for _n, (_r, _a) in _sig.items():
 
 _FORMATS = {"raw": 1, "zlib": 2, "gzip": 3, "auto": 4}
 _KINDS = {1: "format", 2: "checksum", 3: "truncated", 4: "limit", 5: "dictionary", 6: "invalid", 7: "io",
-          8: "unsupported", 9: "text"}
+          8: "unsupported", 9: "text", 10: "cancelled"}
 _METHODS = {0: "stored", 8: "deflated"}
 
 
@@ -107,6 +114,8 @@ def _check(code):
     has = _L.bk_compress_error(ctypes.byref(k), ctypes.byref(off)) == 0
     msg = _last_error()
     kind = _KINDS.get(k.value) if has else None
+    if kind == "cancelled" or code == -12:
+        raise Cancelled(msg or "cancelled")
     if kind in ("invalid", "text") or (kind is None and code == -4):
         raise ValueError(msg)
     if kind == "io" or code == -9:
@@ -163,28 +172,30 @@ def adler32(data, adler=1):
     return v
 
 
-def deflate(data, format="zlib", level=6):
-    """`data` compressed: ``format`` ``"raw"``, ``"zlib"`` or ``"gzip"``, ``level`` 0 (stored) to 9."""
+def deflate(data, format="zlib", level=6, control=None):
+    """`data` compressed: ``format`` ``"raw"``, ``"zlib"`` or ``"gzip"``, ``level`` 0 (stored) to 9. With a
+    `brightkiln.Control`, setting its cancel flag (from any thread) stops the call with `brightkiln.Cancelled`."""
     f = _format(format, False)
     if isinstance(level, bool) or not isinstance(level, int) or not 0 <= level <= 9:
         raise ValueError(f"level must be 0 to 9, not {level!r}")
     p, n, keep = _buffer(data)
     out, ln = POINTER(c_uint8)(), c_size_t()
-    _check(_L.bk_deflate(p, n, f, level, ctypes.byref(out), ctypes.byref(ln)))
+    _check(_L.bk_deflate_ctl(p, n, f, level, _ctl(control), ctypes.byref(out), ctypes.byref(ln)))
     del keep
     return _take(out, ln)
 
 
-def inflate(data, format="auto", max_output=None):
+def inflate(data, format="auto", max_output=None, control=None):
     """`data` decompressed: ``format`` ``"raw"``, ``"zlib"``, ``"gzip"`` or ``"auto"`` (gzip or zlib from the first
-    byte); at most ``max_output`` bytes (default 1 GiB) or a `CompressError` of kind ``"limit"``."""
+    byte); at most ``max_output`` bytes (default 1 GiB) or a `CompressError` of kind ``"limit"``. ``control`` as
+    `deflate`'s."""
     f = _format(format, True)
     if max_output is not None and (isinstance(max_output, bool) or not isinstance(max_output, int)
                                    or max_output < 1):
         raise ValueError("max_output must be a positive int")
     p, n, keep = _buffer(data)
     out, ln = POINTER(c_uint8)(), c_size_t()
-    _check(_L.bk_inflate(p, n, f, max_output or 0, ctypes.byref(out), ctypes.byref(ln)))
+    _check(_L.bk_inflate_ctl(p, n, f, max_output or 0, _ctl(control), ctypes.byref(out), ctypes.byref(ln)))
     del keep
     return _take(out, ln)
 
@@ -238,14 +249,17 @@ class ZipReader:
     ``entries`` lists every `ZipEntry` in the central directory's order; ``comment`` is the archive's comment
     (bytes), ``zip64`` whether it has ZIP64 end records, ``prefix_len`` how many bytes come before it. Limits:
     ``max_entries`` (default 65 536), ``max_entry_size`` (default 1 GiB) and ``max_total`` (all reads together,
-    default 4 GiB). Use it as a context manager, or call `close`, to let go of the file at once."""
+    default 4 GiB). Use it as a context manager, or call `close`, to let go of the file at once. Opened from a
+    path, a `brightkiln.Control` given as ``control`` can cancel listing the entries (`brightkiln.Cancelled`)."""
 
-    def __init__(self, source, max_entries=None, max_entry_size=None, max_total=None):
+    def __init__(self, source, max_entries=None, max_entry_size=None, max_total=None, control=None):
         t = _limits(max_entries, max_entry_size, max_total)
         h = c_void_p()
         if isinstance(source, (str, _os.PathLike)):
             b = _fspath(source)
-            _check(_L.bk_zip_reader_open(b, len(b), t, len(t), ctypes.byref(h)))
+            _check(_L.bk_zip_reader_open_ctl(b, len(b), t, len(t), _ctl(control), ctypes.byref(h)))
+        elif control is not None:
+            raise TypeError("control is for an archive opened from a path (bytes are listed at once)")
         else:
             p, n, keep = _buffer(source, "source")
             _check(_L.bk_zip_reader_from_bytes(p, n, t, len(t), ctypes.byref(h)))
@@ -309,10 +323,12 @@ class ZipReader:
             raise IndexError(f"no entry {which} (there are {len(self.entries)})")
         return which
 
-    def read(self, which):
-        """An entry's data (by name or index), inflated and checked."""
+    def read(self, which, control=None):
+        """An entry's data (by name or index), inflated and checked. With a `brightkiln.Control`, setting its
+        cancel flag stops the call with `brightkiln.Cancelled` (the archive stays usable)."""
         out, ln = POINTER(c_uint8)(), c_size_t()
-        _check(_L.bk_zip_reader_read(self._live(), self._at(which), ctypes.byref(out), ctypes.byref(ln)))
+        _check(_L.bk_zip_reader_read_ctl(self._live(), self._at(which), _ctl(control), ctypes.byref(out),
+                                         ctypes.byref(ln)))
         return _take(out, ln)
 
     def raw(self, which):
@@ -369,12 +385,13 @@ class ZipWriter:
         return self._h
 
     def add(self, name, data, method="deflated", level=6, zip64="auto", time=None, modified=None,
-            attributes=None, comment=""):
-        """Adds an entry holding `data`."""
+            attributes=None, comment="", control=None):
+        """Adds an entry holding `data`. With a `brightkiln.Control`, setting its cancel flag stops compressing
+        with `brightkiln.Cancelled`, and nothing is added (the writer goes on)."""
         b = _utf8(name, "name")
         t = _entry_text(method, level, zip64, time, modified, attributes, comment)
         p, n, keep = _buffer(data)
-        _check(_L.bk_zip_writer_add(self._live(), b, len(b), p, n, t, len(t)))
+        _check(_L.bk_zip_writer_add_ctl(self._live(), b, len(b), p, n, t, len(t), _ctl(control)))
         del keep
 
     def add_dir(self, name, zip64="auto", time=None, modified=None, attributes=None, comment=""):
@@ -405,10 +422,12 @@ class ZipWriter:
         self._free()
         return _take(out, ln)
 
-    def save(self, path):
-        """Ends the archive and writes it at `path` (beside it first, then renamed onto it)."""
+    def save(self, path, control=None):
+        """Ends the archive and writes it at `path` (beside it first, then renamed onto it). With a
+        `brightkiln.Control` already cancelled, `brightkiln.Cancelled` and the writer is as it was; cancelled while
+        the archive is being ended, nothing is written and the writer can take nothing more."""
         b = _fspath(path)
-        _check(_L.bk_zip_writer_save(self._live(), b, len(b)))
+        _check(_L.bk_zip_writer_save_ctl(self._live(), b, len(b), _ctl(control)))
         self._free()
 
 

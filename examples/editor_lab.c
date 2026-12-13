@@ -93,7 +93,7 @@
 #define H 200
 
 static const char *out_dir;
-static BkImgControl *ctl;
+static BkControl *ctl;
 static char summary[32768];
 static size_t summary_len;
 
@@ -2701,8 +2701,8 @@ int main(int argc, char **argv) {
         fprintf(stderr, "usage: editor_lab OUT_FOLDER [--threads N]\n");
         return 2;
     }
-    check(bk_img_control_new(&ctl), "the control");
-    check(bk_img_control_set_threads(ctl, threads), "threads");
+    check(bk_control_new(&ctl), "the control");
+    check(bk_control_set_threads(ctl, threads), "threads");
     make_dir(out_dir);
     make_dir(at("document"));
 
@@ -2796,6 +2796,6 @@ int main(int argc, char **argv) {
     printf("editor_lab: done, files in %s\n", out_dir);
     bk_img_renderer_free(view);
     bk_img_doc_free(doc);
-    bk_img_control_free(ctl);
+    bk_control_free(ctl);
     return 0;
 }
