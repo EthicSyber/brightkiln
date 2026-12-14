@@ -393,7 +393,7 @@ proptest! {
                 prop_assert_eq!(b.save(), saved);
             }
             Err(e) => {
-                prop_assert!(e.starts_with("bindings text, line "), "{}", e);
+                prop_assert!(e.message.starts_with("bindings text, line "), "{}", e);
                 prop_assert_eq!(a.save(), before);
             }
         }

@@ -221,10 +221,10 @@ fn pad_button_ok(b: i32) -> Result<(), String> {
 
 impl Binding {
     /// Check that the binding names real inputs.
-    pub fn validate(&self) -> Result<(), String> {
+    pub fn validate(&self) -> Result<(), ActionsError> {
         match *self {
-            Binding::Key(k) => key_ok(k),
-            Binding::Mouse(m) => mouse_ok(m),
+            Binding::Key(k) => key_ok(k).map_err(ActionsError::from),
+            Binding::Mouse(m) => mouse_ok(m).map_err(ActionsError::from),
             Binding::KeyChord(mods, k) => {
                 mods_ok(mods)?;
                 key_ok(k)?;
@@ -235,11 +235,11 @@ impl Binding {
             }
             Binding::MouseChord(mods, m) => {
                 mods_ok(mods)?;
-                mouse_ok(m)
+                mouse_ok(m).map_err(ActionsError::from)
             }
-            Binding::PadButton(b) => pad_button_ok(b),
+            Binding::PadButton(b) => pad_button_ok(b).map_err(ActionsError::from),
             Binding::PadAxis(a, _) if (0..BK_PAD_AXIS_COUNT).contains(&a) => Ok(()),
-            Binding::PadAxis(a, _) => Err(format!("{a} is not a pad axis")),
+            Binding::PadAxis(a, _) => Err(format!("{a} is not a pad axis").into()),
             Binding::Keys(n, p) => {
                 key_ok(n)?;
                 key_ok(p)?;
@@ -452,13 +452,13 @@ impl Actions {
     }
 
     /// Add a button action with no bindings. Names are letters, digits, `_`, `-` and `.`, and must be unique.
-    pub fn add_button(&mut self, name: &str) -> Result<ActionId, String> {
-        self.add(name, ActionKind::Button)
+    pub fn add_button(&mut self, name: &str) -> Result<ActionId, ActionsError> {
+        self.add(name, ActionKind::Button).map_err(ActionsError::from)
     }
 
     /// Add an axis action with no bindings.
-    pub fn add_axis(&mut self, name: &str) -> Result<ActionId, String> {
-        self.add(name, ActionKind::Axis)
+    pub fn add_axis(&mut self, name: &str) -> Result<ActionId, ActionsError> {
+        self.add(name, ActionKind::Axis).map_err(ActionsError::from)
     }
 
     /// The action with this name.
@@ -505,17 +505,17 @@ impl Actions {
     }
 
     /// Add a binding. Binding an action to something it already has does nothing. Pairs only suit axis actions.
-    pub fn bind(&mut self, id: ActionId, b: Binding) -> Result<(), String> {
+    pub fn bind(&mut self, id: ActionId, b: Binding) -> Result<(), ActionsError> {
         b.validate()?;
         let a = self.need(id)?;
         if b.is_pair() && a.kind == ActionKind::Button {
-            return Err(format!("{:?} is a button action, and a pair of inputs only suits an axis", a.name));
+            return Err(format!("{:?} is a button action, and a pair of inputs only suits an axis", a.name).into());
         }
         if a.bindings.contains(&b) {
             return Ok(());
         }
         if a.bindings.len() >= BK_ACTION_MAX_BINDINGS {
-            return Err(format!("an action can have at most {BK_ACTION_MAX_BINDINGS} bindings"));
+            return Err(format!("an action can have at most {BK_ACTION_MAX_BINDINGS} bindings").into());
         }
         a.bindings.push(b);
         self.refresh();
@@ -544,7 +544,7 @@ impl Actions {
 
     /// Set an action's deadzone, from 0 up to but not including 1 (0 by default: the pads already have their own).
     /// Used by axis actions.
-    pub fn set_deadzone(&mut self, id: ActionId, dz: f32) -> Result<(), String> {
+    pub fn set_deadzone(&mut self, id: ActionId, dz: f32) -> Result<(), ActionsError> {
         if !(0.0..1.0).contains(&dz) {
             return Err("a deadzone must be at least 0 and less than 1".into());
         }
@@ -560,7 +560,7 @@ impl Actions {
 
     /// Set how far an axis must be pushed to count as down, above 0 and at most 1
     /// ([`BK_ACTION_DEFAULT_THRESHOLD`] by default).
-    pub fn set_threshold(&mut self, id: ActionId, t: f32) -> Result<(), String> {
+    pub fn set_threshold(&mut self, id: ActionId, t: f32) -> Result<(), ActionsError> {
         if !(t > 0.0 && t <= 1.0) {
             return Err("a threshold must be above 0 and at most 1".into());
         }
@@ -964,7 +964,7 @@ impl Actions {
     /// Like [`listen`](Self::listen), but what is heard suits the action `id`: for an axis action a stick is heard
     /// as the whole axis (`PadAxis(axis, Whole)`), for a button action as the half it was pushed along. Everything
     /// else is heard as by `listen`. An error (and no listening) for an unknown id.
-    pub fn listen_for(&mut self, id: ActionId) -> Result<(), String> {
+    pub fn listen_for(&mut self, id: ActionId) -> Result<(), ActionsError> {
         let kind = self.need(id)?.kind;
         self.listen();
         self.listen.want = Some(kind);
@@ -1028,3 +1028,9 @@ impl Listen {
         self.heard = Some(b);
     }
 }
+
+crate::error::area_error!(
+    /// What went wrong in an [`Actions`] call or reading actions text (0.36: was a `String`): a
+    /// [`kind`](crate::ErrorKind) and a message (always [`Invalid`](crate::ErrorKind::Invalid) so far).
+    ActionsError
+);

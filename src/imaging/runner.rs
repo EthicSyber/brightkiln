@@ -81,6 +81,12 @@ impl Runner {
         Runner { threads: n.max(1), cancel: self.cancel.clone() }
     }
 
+    /// The cancel flag, if the runner has one.
+    #[cfg_attr(not(feature = "audio"), allow(dead_code))]
+    pub(crate) fn cancel_flag(&self) -> Option<Arc<AtomicBool>> {
+        self.cancel.clone()
+    }
+
     pub(crate) fn cancelled(&self) -> bool {
         self.cancel.as_ref().is_some_and(|c| c.load(Ordering::Relaxed))
     }

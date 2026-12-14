@@ -26,7 +26,7 @@ Chords need modifiers held: ``"key ctrl+s"``, ``"mouse shift+left"``. For local 
 import ctypes
 from ctypes import POINTER, c_char_p, c_float, c_int32, c_size_t, c_uint32, c_void_p
 
-from . import BrightkilnError, Event, _L
+from . import BrightkilnError, Event, InputError, InvalidInputError, _L, _kinded
 from . import gamepad as _gamepad
 
 DEFAULT_THRESHOLD = 0.5
@@ -93,12 +93,14 @@ if _HAS_EVENTS:
 
 
 def _check(code):
-    """A negative code becomes an exception with the library's message (ValueError for an invalid argument); 0 and
-    1 (no / yes) pass."""
+    """A negative code becomes an `InputError` with the library's message (`InvalidInputError`, also a ValueError,
+    for an invalid argument, with the message alone as before); 0 and 1 (no / yes) pass."""
     if code == _INVALID:
-        raise ValueError(_gamepad._message())
+        e = InvalidInputError(_gamepad._message())
+        e.code, e.kind = code, "invalid"
+        raise e
     if code < 0:
-        raise BrightkilnError(f"brightkiln: {_ERR_NAMES.get(code, 'error')} (code {code}): {_gamepad._message()}")
+        raise _kinded(InputError, code, _ERR_NAMES)
     return code
 
 

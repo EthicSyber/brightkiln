@@ -51,9 +51,9 @@ fn hann(n: usize, size: usize) -> f64 {
 /// The magnitude spectrum of the first `size` samples (zero-padded if there are fewer), as `size / 2 + 1` values
 /// for the frequencies 0, rate/size, 2*rate/size, ... up to half the sample rate. A Hann window is applied and the
 /// scale is such that a full-scale sine wave reads about 1.0. `size` must be a power of two from 2 to 2^20.
-pub fn spectrum(samples: &[f32], size: usize) -> Result<Vec<f32>, String> {
+pub fn spectrum(samples: &[f32], size: usize) -> Result<Vec<f32>, super::AudioError> {
     if !size.is_power_of_two() || !(2..=BK_AUDIO_MAX_FFT_SIZE).contains(&size) {
-        return Err(format!("the FFT size must be a power of two from 2 to {BK_AUDIO_MAX_FFT_SIZE}, not {size}"));
+        return Err(format!("the FFT size must be a power of two from 2 to {BK_AUDIO_MAX_FFT_SIZE}, not {size}").into());
     }
     let mut re: Vec<f64> = (0..size).map(|i| samples.get(i).map_or(0.0, |&s| s as f64) * hann(i, size)).collect();
     let mut im = vec![0.0; size];

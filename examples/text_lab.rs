@@ -80,7 +80,7 @@ fn write(out: &Path, rel: &str, data: &[u8]) -> Result<(), String> {
 }
 
 fn write_png(out: &Path, rel: &str, s: &Surface) -> Result<(), String> {
-    write(out, rel, &encode_png(s)?)
+    write(out, rel, &encode_png(s).map_err(|e| e.to_string())?)
 }
 
 fn line_end(e: LineEnd) -> &'static str {

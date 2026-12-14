@@ -113,17 +113,17 @@ pub fn sort_video_modes(modes: &mut Vec<VideoMode>) {
 /// assert_eq!(pick_vsync(BK_VSYNC_IMMEDIATE, &[BK_VSYNC_FIFO, BK_VSYNC_IMMEDIATE]), Ok(BK_VSYNC_IMMEDIATE));
 /// assert!(pick_vsync(7, &[BK_VSYNC_FIFO]).is_err());
 /// ```
-pub fn pick_vsync(wanted: u32, offered: &[u32]) -> Result<u32, String> {
+pub fn pick_vsync(wanted: u32, offered: &[u32]) -> Result<u32, WindowError> {
     if wanted > BK_VSYNC_IMMEDIATE {
-        return Err(VSYNC_ERROR.to_string());
+        return Err(VSYNC_ERROR.into());
     }
     Ok(if offered.contains(&wanted) { wanted } else { BK_VSYNC_FIFO })
 }
 
 /// Check a window mode number.
-pub(crate) fn check_window_mode(mode: u32) -> Result<(), String> {
+pub(crate) fn check_window_mode(mode: u32) -> Result<(), WindowError> {
     if mode > BK_WINDOW_EXCLUSIVE {
-        Err(WINDOW_MODE_ERROR.to_string())
+        Err(WINDOW_MODE_ERROR.into())
     } else {
         Ok(())
     }
@@ -183,9 +183,9 @@ pub fn follow_size(physical: (u32, u32), scale: f64, high_dpi: bool) -> Option<(
 /// assert!(check_limits((320, 200), (640, 0)).is_ok());
 /// assert!(check_limits((320, 200), (300, 0)).is_err());
 /// ```
-pub fn check_limits(min: (u32, u32), max: (u32, u32)) -> Result<(), String> {
+pub fn check_limits(min: (u32, u32), max: (u32, u32)) -> Result<(), WindowError> {
     if (max.0 != 0 && min.0 > max.0) || (max.1 != 0 && min.1 > max.1) {
-        Err("the minimum size is larger than the maximum size".to_string())
+        Err("the minimum size is larger than the maximum size".into())
     } else {
         Ok(())
     }
@@ -250,20 +250,20 @@ impl WindowOptions {
 
     /// Check the options: a size of at least 1 x 1, a known surface mode, yes/no fields 0 or 1, limits that do
     /// not cross (see [`check_limits`]), a window mode a window can open in, and a known vsync mode.
-    pub fn validate(&self) -> Result<(), String> {
+    pub fn validate(&self) -> Result<(), WindowError> {
         if self.width == 0 || self.height == 0 {
-            return Err("the window size must be at least 1 x 1".to_string());
+            return Err("the window size must be at least 1 x 1".into());
         }
         if self.surface != BK_SURFACE_FIXED && self.surface != BK_SURFACE_FOLLOW {
-            return Err(SURFACE_MODE_ERROR.to_string());
+            return Err(SURFACE_MODE_ERROR.into());
         }
         if !matches!(self.high_dpi, 0 | 1) || !matches!(self.resizable, 0 | 1) {
-            return Err("high_dpi and resizable must be 0 or 1".to_string());
+            return Err("high_dpi and resizable must be 0 or 1".into());
         }
         check_limits((self.min_width, self.min_height), (self.max_width, self.max_height))?;
         check_window_mode(self.window_mode)?;
         if self.window_mode == BK_WINDOW_EXCLUSIVE {
-            return Err(OPEN_EXCLUSIVE_ERROR.to_string());
+            return Err(OPEN_EXCLUSIVE_ERROR.into());
         }
         pick_vsync(self.vsync, &[]).map(|_| ())
     }
@@ -318,7 +318,7 @@ mod tests {
         ];
         for (opts, want) in bad {
             let e = opts.validate().unwrap_err();
-            assert!(e.contains(want), "{opts:?}: {e}");
+            assert!(e.message.contains(want), "{opts:?}: {e}");
         }
         // A limit on one side only, or a minimum with no maximum, is fine.
         assert_eq!(WindowOptions { min_width: 500, max_height: 5, ..o }.validate(), Ok(()));
@@ -335,8 +335,8 @@ mod tests {
             assert_eq!(pick_vsync(w, &[BK_VSYNC_FIFO]), Ok(BK_VSYNC_FIFO));
             assert_eq!(pick_vsync(w, &[]), Ok(BK_VSYNC_FIFO));
         }
-        assert_eq!(pick_vsync(3, &all).unwrap_err(), VSYNC_ERROR);
-        assert_eq!(pick_vsync(u32::MAX, &all).unwrap_err(), VSYNC_ERROR);
+        assert_eq!(pick_vsync(3, &all).unwrap_err().message, VSYNC_ERROR);
+        assert_eq!(pick_vsync(u32::MAX, &all).unwrap_err().message, VSYNC_ERROR);
     }
 
     #[test]
@@ -344,7 +344,7 @@ mod tests {
         for m in [BK_WINDOW_WINDOWED, BK_WINDOW_BORDERLESS, BK_WINDOW_MAXIMIZED, BK_WINDOW_EXCLUSIVE] {
             assert_eq!(check_window_mode(m), Ok(()));
         }
-        assert_eq!(check_window_mode(4).unwrap_err(), WINDOW_MODE_ERROR);
+        assert_eq!(check_window_mode(4).unwrap_err().message, WINDOW_MODE_ERROR);
     }
 
     #[test]
@@ -366,5 +366,30 @@ mod tests {
         let mut one = vec![m(1, 1, 8, 0)];
         sort_video_modes(&mut one);
         assert_eq!(one, [m(1, 1, 8, 0)]);
+    }
+}
+
+crate::error::area_error!(
+    /// What went wrong in a window call (0.36: was a `String`): a [`kind`](crate::ErrorKind) and a message.
+    /// Arguments and options out of range are [`Invalid`](crate::ErrorKind::Invalid); the window system refusing
+    /// or failing (a cursor grab it cannot do included) is [`Display`](crate::ErrorKind::Display); a surface too
+    /// large is [`Limit`](crate::ErrorKind::Limit). Used by `Display`, `GpuDisplay`, [`WindowOptions`] and
+    /// [`cursor`](crate::cursor).
+    ///
+    /// ```
+    /// use brightkiln::window_size::check_limits;
+    /// use brightkiln::ErrorKind;
+    /// let e = check_limits((320, 200), (300, 0)).unwrap_err();
+    /// assert_eq!(e.kind, ErrorKind::Invalid);
+    /// assert_eq!(e.to_string(), "the minimum size is larger than the maximum size");
+    /// ```
+    WindowError
+);
+
+impl WindowError {
+    /// An error of kind [`Display`](crate::ErrorKind::Display).
+    #[allow(dead_code)]
+    pub(crate) fn display(message: impl Into<String>) -> WindowError {
+        WindowError::new(crate::ErrorKind::Display, message)
     }
 }

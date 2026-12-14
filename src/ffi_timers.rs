@@ -3,9 +3,9 @@
 //! The scheduler holds no function pointers: you add a timer, get an id, and ask `bk_timers_poll` which ids are
 //! due. Keep your own table of what each id means.
 
-use crate::ffi_collide::invalid;
 use crate::ffi_handle::{as_ptr, handle_table, out_ptr, out_ref, run};
 use crate::timers::Timers;
+use crate::timers::TimersError;
 use crate::BK_OK;
 
 handle_table!(TIMERS: Timers, "timer scheduler");
@@ -38,12 +38,12 @@ pub extern "C" fn bk_timers_live_handles() -> usize {
 }
 
 /// Start a timer that is first due `delay_ms` from now and then, if `repeat_ms` is not 0, every `repeat_ms`.
-/// Its id is written to `*out_id`. `BK_ERR_INVALID` if there are too many timers.
+/// Its id is written to `*out_id`. `BK_ERR_LIMIT` if there are too many timers (0.36; was `BK_ERR_INVALID`).
 #[no_mangle]
 pub unsafe extern "C" fn bk_timers_add(t: *mut Timers, delay_ms: u64, repeat_ms: u64, out_id: *mut u32) -> i32 {
     run(|| {
         let o = out_ref(out_id)?;
-        *o = with(t, |t| t.add(delay_ms, repeat_ms))?.map_err(invalid)?;
+        *o = with(t, |t| t.add(delay_ms, repeat_ms))?.map_err(TimersError::fail)?;
         Ok(BK_OK)
     })
 }
@@ -97,7 +97,7 @@ pub unsafe extern "C" fn bk_timers_now(t: *const Timers) -> u64 {
 /// Move a manual clock forward by `ms`. `BK_ERR_INVALID` for a scheduler that uses the real clock.
 #[no_mangle]
 pub unsafe extern "C" fn bk_timers_advance(t: *mut Timers, ms: u64) -> i32 {
-    run(|| with(t, |t| t.advance(ms))?.map(|()| BK_OK).map_err(invalid))
+    run(|| with(t, |t| t.advance(ms))?.map(|()| BK_OK).map_err(TimersError::fail))
 }
 
 /// How many timers are active (0 for a null or dead handle).

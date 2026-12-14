@@ -6,6 +6,7 @@
 use crate::cursor::{check_cursor, to_icon, BK_CURSOR_ARROW};
 use crate::keys;
 use crate::surface::Surface;
+use crate::window_size::WindowError;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashSet, VecDeque};
 use std::num::NonZeroU32;
@@ -247,8 +248,10 @@ pub(crate) fn unregister_window(id: WindowId) {
 }
 
 /// Take the event loop for a `run()` loop (give it back with [`return_event_loop`]).
-pub(crate) fn take_event_loop() -> Result<EventLoop<()>, String> {
-    SESSION.with(|s| s.borrow_mut().event_loop.take()).ok_or_else(|| "the event loop is already running".to_string())
+pub(crate) fn take_event_loop() -> Result<EventLoop<()>, WindowError> {
+    SESSION
+        .with(|s| s.borrow_mut().event_loop.take())
+        .ok_or_else(|| WindowError::display("the event loop is already running"))
 }
 
 pub(crate) fn return_event_loop(el: EventLoop<()>) {
@@ -383,7 +386,7 @@ pub(crate) fn current_monitor(w: &Window) -> Option<u32> {
     monitors(w).iter().position(|m| *m == cur).map(|i| i as u32)
 }
 
-pub(crate) fn monitor_info(w: &Window, i: u32) -> Result<MonitorInfo, String> {
+pub(crate) fn monitor_info(w: &Window, i: u32) -> Result<MonitorInfo, WindowError> {
     let m = monitor(w, i)?;
     let (p, s) = (m.position(), m.size());
     Ok(MonitorInfo {
@@ -396,7 +399,7 @@ pub(crate) fn monitor_info(w: &Window, i: u32) -> Result<MonitorInfo, String> {
     })
 }
 
-pub(crate) fn monitor_name(w: &Window, i: u32) -> Result<String, String> {
+pub(crate) fn monitor_name(w: &Window, i: u32) -> Result<String, WindowError> {
     Ok(monitor(w, i)?.name().unwrap_or_default())
 }
 
@@ -411,7 +414,7 @@ fn to_mode(v: &winit::monitor::VideoMode) -> VideoMode {
 }
 
 /// A monitor's video modes, largest first (see [`sort_video_modes`]).
-pub(crate) fn video_modes(w: &Window, i: u32) -> Result<Vec<VideoMode>, String> {
+pub(crate) fn video_modes(w: &Window, i: u32) -> Result<Vec<VideoMode>, WindowError> {
     let mut v: Vec<VideoMode> = monitor(w, i)?.video_modes().map(|m| to_mode(&m)).collect();
     sort_video_modes(&mut v);
     Ok(v)
@@ -878,7 +881,7 @@ fn resolve_mode(
     monitor_no: Option<u32>,
     video: Option<&VideoMode>,
 ) -> Result<ModeReq<ModeTarget>, String> {
-    check_window_mode(mode)?;
+    check_window_mode(mode).map_err(|e| e.message)?;
     let mon = match monitor_no {
         Some(i) => Some(monitor(w, i)?),
         None => None,
@@ -1494,7 +1497,7 @@ impl Input {
 }
 
 /// Show a cursor shape over a window (asking the window system only when it changes).
-pub(crate) fn set_cursor_shape(window: &Window, input: &RefCell<Input>, shape: u32) -> Result<(), String> {
+pub(crate) fn set_cursor_shape(window: &Window, input: &RefCell<Input>, shape: u32) -> Result<(), WindowError> {
     let shape = check_cursor(shape)?;
     let changed = {
         let mut inp = input.borrow_mut();
@@ -1507,15 +1510,15 @@ pub(crate) fn set_cursor_shape(window: &Window, input: &RefCell<Input>, shape: u
 }
 
 /// Apply a cursor grab mode to a window: 0 free, 1 confined to the window, 2 locked in place.
-pub(crate) fn set_grab(window: &Window, mode: u32) -> Result<(), String> {
+pub(crate) fn set_grab(window: &Window, mode: u32) -> Result<(), WindowError> {
     use winit::window::CursorGrabMode;
     let mode = match mode {
         0 => CursorGrabMode::None,
         1 => CursorGrabMode::Confined,
         2 => CursorGrabMode::Locked,
-        _ => return Err("the cursor grab mode must be 0 (free), 1 (confined) or 2 (locked)".to_string()),
+        _ => return Err("the cursor grab mode must be 0 (free), 1 (confined) or 2 (locked)".into()),
     };
-    window.set_cursor_grab(mode).map_err(|e| e.to_string())
+    window.set_cursor_grab(mode).map_err(|e| WindowError::display(e.to_string()))
 }
 
 /// What a running window hands to your handler.
@@ -1735,7 +1738,7 @@ fn with_driver<R>(id: WindowId, g: impl FnOnce(&mut dyn FrameDriver) -> R) -> Op
 }
 
 /// Give a driver for the shared window `this` (see `Display::set_on_frame`).
-pub(crate) fn join_shared<D: Shown + 'static>(this: &Rc<RefCell<D>>, f: FrameFn<D>) -> Result<(), String> {
+pub(crate) fn join_shared<D: Shown + 'static>(this: &Rc<RefCell<D>>, f: FrameFn<D>) -> Result<(), WindowError> {
     let id = this.try_borrow().map_err(|_| BUSY_ERROR.to_string())?.window_id();
     set_driver(id, Some(Box::new(Driver::new(Target::Shared(Rc::downgrade(this)), f))));
     Ok(())
@@ -2181,13 +2184,13 @@ impl Shown for Display {
         self.after_delivery(e);
     }
     fn present(&mut self) -> Result<(), String> {
-        self.present_now()
+        self.present_now().map_err(|e| e.message)
     }
 }
 
 impl Display {
     /// Open a `w` x `h` window (logical pixels) with a fixed surface of that size, scaled to fill the window.
-    pub fn open(w: u32, h: u32, title: &str) -> Result<Self, String> {
+    pub fn open(w: u32, h: u32, title: &str) -> Result<Self, WindowError> {
         Self::open_with(&WindowOptions::new(w, h), title)
     }
 
@@ -2202,9 +2205,9 @@ impl Display {
     /// let mut d = Display::open_with(&opts, "follows its size").unwrap();
     /// println!("scale {}, surface {}", d.scale_factor(), d.surface().width());
     /// ```
-    pub fn open_with(opts: &WindowOptions, title: &str) -> Result<Self, String> {
+    pub fn open_with(opts: &WindowOptions, title: &str) -> Result<Self, WindowError> {
         opts.validate()?;
-        let window = with_event_loop(|el| create_window(el, opts, title))?;
+        let window = with_event_loop(|el| create_window(el, opts, title)).map_err(WindowError::display)?;
         let made = (|| {
             let context = softbuffer::Context::new(window.clone()).map_err(|e| e.to_string())?;
             let sb = softbuffer::Surface::new(&context, window.clone()).map_err(|e| e.to_string())?;
@@ -2214,7 +2217,7 @@ impl Display {
             Ok(m) => m,
             Err(e) => {
                 window.set_visible(false);
-                return Err(e);
+                return Err(WindowError::display(e));
             }
         };
         let high_dpi = opts.high_dpi != 0;
@@ -2225,7 +2228,7 @@ impl Display {
             .unwrap_or((opts.width, opts.height));
         let Some(framebuffer) = Surface::try_new(fw, fh) else {
             window.set_visible(false);
-            return Err("window size too large".to_string());
+            return Err(WindowError::new(crate::ErrorKind::Limit, "window size too large"));
         };
         let mut input = Input::new();
         input.set_follow(follow);
@@ -2262,9 +2265,9 @@ impl Display {
     /// Switch the surface between fixed and following the window's size. Switching to `BK_SURFACE_FOLLOW` resizes
     /// it at once and queues a `BK_EV_RESIZED` event with its size; switching to `BK_SURFACE_FIXED` keeps its
     /// current size (scaled to fill the window from then on).
-    pub fn set_surface_mode(&mut self, mode: u32, high_dpi: bool) -> Result<(), String> {
+    pub fn set_surface_mode(&mut self, mode: u32, high_dpi: bool) -> Result<(), WindowError> {
         if mode != BK_SURFACE_FIXED && mode != BK_SURFACE_FOLLOW {
-            return Err(SURFACE_MODE_ERROR.to_string());
+            return Err(SURFACE_MODE_ERROR.into());
         }
         (self.st.mode, self.st.high_dpi) = (mode, high_dpi);
         let follow = (mode == BK_SURFACE_FOLLOW).then_some(high_dpi);
@@ -2302,7 +2305,7 @@ impl Display {
 
     /// The smallest size the user can make the window, in logical pixels (0 on a side: no limit there). Fails if
     /// it is larger than the maximum.
-    pub fn set_min_size(&mut self, w: u32, h: u32) -> Result<(), String> {
+    pub fn set_min_size(&mut self, w: u32, h: u32) -> Result<(), WindowError> {
         check_limits((w, h), self.st.max)?;
         self.st.min = (w, h);
         self.st.window.set_min_inner_size(min_limit((w, h)));
@@ -2311,7 +2314,7 @@ impl Display {
 
     /// The largest size the user can make the window, in logical pixels (0 on a side: no limit there). Fails if
     /// it is smaller than the minimum.
-    pub fn set_max_size(&mut self, w: u32, h: u32) -> Result<(), String> {
+    pub fn set_max_size(&mut self, w: u32, h: u32) -> Result<(), WindowError> {
         check_limits(self.st.min, (w, h))?;
         self.st.max = (w, h);
         self.st.window.set_max_inner_size(max_limit((w, h)));
@@ -2330,8 +2333,13 @@ impl Display {
     /// earlier one is still under way (a fullscreen animation, say) waits until the window has settled, and only the
     /// last one asked for is kept, so the window ends in the mode asked for last; see
     /// [`mode_changing`](Self::mode_changing).
-    pub fn set_window_mode(&self, mode: u32, monitor: Option<u32>, video: Option<&VideoMode>) -> Result<(), String> {
-        set_window_mode(&self.st.window, &self.st.input, mode, monitor, video)
+    pub fn set_window_mode(
+        &self,
+        mode: u32,
+        monitor: Option<u32>,
+        video: Option<&VideoMode>,
+    ) -> Result<(), WindowError> {
+        set_window_mode(&self.st.window, &self.st.input, mode, monitor, video).map_err(WindowError::from)
     }
 
     /// Whether a mode change from [`set_window_mode`](Self::set_window_mode) is still under way or waiting for an
@@ -2351,17 +2359,17 @@ impl Display {
     }
 
     /// Where monitor `i` is and how large.
-    pub fn monitor_info(&self, i: u32) -> Result<MonitorInfo, String> {
+    pub fn monitor_info(&self, i: u32) -> Result<MonitorInfo, WindowError> {
         monitor_info(&self.st.window, i)
     }
 
     /// Monitor `i`'s name ("" if the system gives none).
-    pub fn monitor_name(&self, i: u32) -> Result<String, String> {
+    pub fn monitor_name(&self, i: u32) -> Result<String, WindowError> {
         monitor_name(&self.st.window, i)
     }
 
     /// Monitor `i`'s video modes for exclusive fullscreen, largest first.
-    pub fn video_modes(&self, i: u32) -> Result<Vec<VideoMode>, String> {
+    pub fn video_modes(&self, i: u32) -> Result<Vec<VideoMode>, WindowError> {
         video_modes(&self.st.window, i)
     }
 
@@ -2430,7 +2438,7 @@ impl Display {
 
     /// Show the cursor as `shape` (a `BK_CURSOR_*` value) while it is over the window. Cheap to call every frame:
     /// the window system is asked only when the shape changes.
-    pub fn set_cursor(&self, shape: u32) -> Result<(), String> {
+    pub fn set_cursor(&self, shape: u32) -> Result<(), WindowError> {
         set_cursor_shape(&self.st.window, &self.st.input, shape)
     }
 
@@ -2447,7 +2455,7 @@ impl Display {
     }
 
     /// 0 free, 1 confined to the window, 2 locked in place. Not every platform supports every mode.
-    pub fn set_cursor_grab(&self, mode: u32) -> Result<(), String> {
+    pub fn set_cursor_grab(&self, mode: u32) -> Result<(), WindowError> {
         set_grab(&self.st.window, mode)
     }
 
@@ -2462,12 +2470,12 @@ impl Display {
     /// the loop too, and their events come to `handler` (check `InputEvent::window`); other windows' events wait
     /// in their queues (their `poll` returns them, from the handler or afterwards). Windows can be opened and
     /// closed from the handler. Calling `run` again from inside it fails.
-    pub fn run(&mut self, fps: u32, handler: impl FnMut(&mut Display, RunEvent) -> bool) -> Result<(), String> {
+    pub fn run(&mut self, fps: u32, handler: impl FnMut(&mut Display, RunEvent) -> bool) -> Result<(), WindowError> {
         let mut el = take_event_loop()?;
         let res = catch_unwind(AssertUnwindSafe(|| run_loop(self, &mut el, fps, handler)));
         return_event_loop(el);
         match res {
-            Ok(r) => r,
+            Ok(r) => r.map_err(WindowError::display),
             Err(p) => std::panic::resume_unwind(p),
         }
     }
@@ -2483,7 +2491,7 @@ impl Display {
 
     /// Present the framebuffer (nearest-neighbour scaled to the window). Inside a `run()` loop this does nothing
     /// for a window the loop presents itself (the one running it, and any with a frame callback).
-    pub fn flip(&mut self) -> Result<(), String> {
+    pub fn flip(&mut self) -> Result<(), WindowError> {
         if presented_by_loop(self.st.window.id()) {
             return Ok(());
         }
@@ -2528,7 +2536,7 @@ impl Display {
         this: &Rc<RefCell<Display>>,
         f: impl FnMut(&mut Display) -> bool + 'static,
     ) -> Result<(), String> {
-        join_shared(this, Box::new(f))
+        join_shared(this, Box::new(f)).map_err(|e| e.message)
     }
 
     /// Take away the window's frame callback: `run()` loops leave it alone again (its events queue).
@@ -2541,7 +2549,7 @@ impl Display {
         is_joined(self.st.window.id())
     }
 
-    pub(crate) fn present_now(&mut self) -> Result<(), String> {
+    pub(crate) fn present_now(&mut self) -> Result<(), WindowError> {
         let st = &mut self.st;
         let size = st.window.inner_size();
         let (ww, wh) = (size.width, size.height);
@@ -2549,7 +2557,7 @@ impl Display {
         st.sb.resize(nw, nh).map_err(|e| e.to_string())?;
         let mut buf = st.sb.buffer_mut().map_err(|e| e.to_string())?;
         crate::present::to_xrgb_scaled(&st.framebuffer, &mut buf, ww as usize);
-        buf.present().map_err(|e| e.to_string())
+        buf.present().map_err(|e| WindowError::display(e.to_string()))
     }
 }
 

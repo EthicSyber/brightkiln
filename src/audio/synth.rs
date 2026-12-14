@@ -14,6 +14,7 @@
 //! ```
 
 use super::buffer::{AudioBuffer, BK_AUDIO_MAX_SAMPLES, BK_AUDIO_MAX_SAMPLE_RATE, BK_AUDIO_MIN_SAMPLE_RATE};
+use super::AudioError;
 
 /// The shape of a periodic wave.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -138,7 +139,7 @@ fn check_wave(wave: Waveform) -> Result<(), String> {
 
 /// A steady tone of `freq` Hz for `secs` seconds, mono, with the given peak `amplitude` (1.0 is full scale).
 /// There is no fade in or out; shape it with [`Adsr`] or `AudioBuffer::fade_in`/`fade_out`.
-pub fn tone(wave: Waveform, freq: f64, secs: f64, sample_rate: u32, amplitude: f32) -> Result<AudioBuffer, String> {
+pub fn tone(wave: Waveform, freq: f64, secs: f64, sample_rate: u32, amplitude: f32) -> Result<AudioBuffer, AudioError> {
     let frames = frames_for(secs, sample_rate)?;
     check_frequency(freq, sample_rate, "the frequency")?;
     check_amplitude(amplitude)?;
@@ -165,7 +166,7 @@ pub fn sweep(
     sample_rate: u32,
     amplitude: f32,
     curve: SweepCurve,
-) -> Result<AudioBuffer, String> {
+) -> Result<AudioBuffer, AudioError> {
     let frames = frames_for(secs, sample_rate)?;
     check_frequency(from_hz, sample_rate, "the starting frequency")?;
     check_frequency(to_hz, sample_rate, "the ending frequency")?;
@@ -186,7 +187,7 @@ pub fn sweep(
             phase -= 1.0;
         }
     }
-    AudioBuffer::from_samples(sample_rate, 1, out)
+    AudioBuffer::from_samples(sample_rate, 1, out).map_err(|e| e.message).map_err(AudioError::from)
 }
 
 /// A small, fast, seeded random generator (xorshift64*).
@@ -208,7 +209,13 @@ impl Rng {
 }
 
 /// Noise for `secs` seconds, mono. The same `seed` always gives the same noise.
-pub fn noise(kind: NoiseKind, secs: f64, sample_rate: u32, amplitude: f32, seed: u64) -> Result<AudioBuffer, String> {
+pub fn noise(
+    kind: NoiseKind,
+    secs: f64,
+    sample_rate: u32,
+    amplitude: f32,
+    seed: u64,
+) -> Result<AudioBuffer, AudioError> {
     let frames = frames_for(secs, sample_rate)?;
     check_amplitude(amplitude)?;
     let mut rng = Rng::new(seed);
@@ -260,14 +267,14 @@ pub struct Adsr {
 
 impl Adsr {
     /// Multiply the audio by the envelope.
-    pub fn apply(&self, buf: &mut AudioBuffer) -> Result<(), String> {
+    pub fn apply(&self, buf: &mut AudioBuffer) -> Result<(), AudioError> {
         for (name, v) in [("attack", self.attack), ("decay", self.decay), ("release", self.release)] {
             if !v.is_finite() || v < 0.0 {
-                return Err(format!("the {name} time must be a finite number of seconds, 0 or more"));
+                return Err(format!("the {name} time must be a finite number of seconds, 0 or more").into());
             }
         }
         if !(0.0..=1.0).contains(&self.sustain) {
-            return Err("the sustain level must be from 0.0 to 1.0".to_string());
+            return Err("the sustain level must be from 0.0 to 1.0".into());
         }
         let rate = buf.sample_rate() as f64;
         let (a, d, r) = (
@@ -308,7 +315,7 @@ pub fn midi_frequency(note: f64) -> f64 {
 
 /// The frequency of a note given by name: a letter A to G, optional sharps (`#`) or flats (`b`), and an octave
 /// number, such as `"A4"` (440 Hz), `"C#3"`, `"Bb2"` or `"C-1"`. Octaves run from -2 to 10; middle C is `"C4"`.
-pub fn note_frequency(name: &str) -> Result<f64, String> {
+pub fn note_frequency(name: &str) -> Result<f64, AudioError> {
     let bad = || format!("{name:?} is not a note name (try something like \"A4\", \"C#3\" or \"Bb2\")");
     let name_trimmed = name.trim();
     let mut chars = name_trimmed.chars();
@@ -321,7 +328,7 @@ pub fn note_frequency(name: &str) -> Result<f64, String> {
         'G' => 7,
         'A' => 9,
         'B' => 11,
-        _ => return Err(bad()),
+        _ => return Err(bad().into()),
     };
     let rest = chars.as_str();
     let octave_text = rest.trim_start_matches(|c| {
@@ -337,7 +344,7 @@ pub fn note_frequency(name: &str) -> Result<f64, String> {
     });
     let octave: i32 = octave_text.parse().map_err(|_| bad())?;
     if !(-2..=10).contains(&octave) {
-        return Err(format!("the octave must be from -2 to 10, not {octave}"));
+        return Err(format!("the octave must be from -2 to 10, not {octave}").into());
     }
     Ok(midi_frequency((12 * (octave + 1) + semitone) as f64))
 }

@@ -229,3 +229,14 @@ def test_mapping_text(pads):
         pads.add_mappings(b"pad 054c:09cc")
     assert pads.mapping(pad) == text, "virtual pads keep the standard mapping"
     v.remove()
+
+
+def test_errors_are_input_errors():
+    """0.36: `InputError` (a `BrightkilnError`) with a kind; invalid text is an `InvalidInputError`, a ValueError
+    too."""
+    g = gp.Gamepads()
+    with pytest.raises(bk.InvalidInputError) as e:
+        g.add_mappings("pad 045e:0b13\nbogus = b1")
+    assert isinstance(e.value, ValueError) and isinstance(e.value, bk.InputError)
+    assert (e.value.kind, e.value.code) == ("invalid", -4)
+    g.close()

@@ -2,7 +2,7 @@
 //! A-law.
 
 use super::buffer::{AudioBuffer, BK_AUDIO_MAX_SAMPLES};
-use super::pcm::{convert, Codec, Layout, PcmKind};
+use super::pcm::{convert_checked, Codec, Layout, PcmKind};
 use super::source::{SliceSource, Source, Window};
 
 /// Is this a CAF file?
@@ -98,7 +98,11 @@ pub(crate) fn layout<S: Source>(w: &mut Window<S>) -> Result<Layout, String> {
 }
 
 /// Read a CAF file.
-pub fn decode_caf(data: &[u8]) -> Result<AudioBuffer, String> {
+pub fn decode_caf(data: &[u8]) -> Result<AudioBuffer, super::AudioError> {
+    decode_caf_text(data).map_err(super::AudioError::decode)
+}
+
+pub(crate) fn decode_caf_text(data: &[u8]) -> Result<AudioBuffer, String> {
     let layout = layout(&mut Window::new(SliceSource(data)))?;
     let Codec::Pcm(kind) = layout.codec else { unreachable!("CAF is read as PCM only") };
     let payload = &data[layout.offset as usize..(layout.offset + layout.len) as usize];
@@ -106,8 +110,8 @@ pub fn decode_caf(data: &[u8]) -> Result<AudioBuffer, String> {
     let samples =
         frames.checked_mul(layout.channels).filter(|n| *n <= BK_AUDIO_MAX_SAMPLES).ok_or("that is too much audio")?;
     let mut out = Vec::with_capacity(samples);
-    convert(kind, &payload[..samples * kind.bytes()], &mut out);
-    AudioBuffer::from_samples(layout.sample_rate, layout.channels as u16, out)
+    convert_checked(kind, &payload[..samples * kind.bytes()], &mut out)?;
+    AudioBuffer::from_samples(layout.sample_rate, layout.channels as u16, out).map_err(|e| e.message)
 }
 
 #[cfg(test)]
@@ -191,11 +195,11 @@ mod tests {
     #[test]
     fn unsupported_and_broken_files_are_clear_errors() {
         assert!(decode_caf(b"nope").is_err());
-        assert!(decode_caf(&build(b"aac ", 0, 1, 0, 8000.0, &[0; 4], 8)).unwrap_err().contains("aac"));
+        assert!(decode_caf(&build(b"aac ", 0, 1, 0, 8000.0, &[0; 4], 8)).unwrap_err().message.contains("aac"));
         assert!(decode_caf(&build(b"lpcm", 2, 0, 16, 8000.0, &[0; 4], 8)).is_err(), "no channels");
         assert!(decode_caf(&build(b"lpcm", 2, 1, 40, 8000.0, &[0; 8], 12)).is_err(), "too many bits");
         assert!(decode_caf(&build(b"lpcm", 2, 1, 16, f64::NAN, &[0; 4], 8)).is_err(), "no sample rate");
-        assert!(decode_caf(b"caff\0\x01\0\0").unwrap_err().contains("no description"));
+        assert!(decode_caf(b"caff\0\x01\0\0").unwrap_err().message.contains("no description"));
     }
 
     #[test]

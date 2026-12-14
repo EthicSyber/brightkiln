@@ -394,7 +394,7 @@ fn a_node_appears_when_udev_grants_access() {
     assert_eq!(kinds(&step(&mut g)), vec![BK_PAD_EV_ADDED]);
     let pad = g.pads()[0];
     // Read only: it works, but cannot rumble.
-    assert!(g.rumble(pad, 1.0, 1.0, 100).unwrap_err().contains("cannot rumble"));
+    assert!(g.rumble(pad, 1.0, 1.0, 100).unwrap_err().message.contains("cannot rumble"));
     assert_eq!(sys::with(|f| f.opens.clone()), vec![("event7".to_string(), false)]);
 }
 
@@ -459,7 +459,7 @@ fn rumble_uploads_one_effect_and_plays_it_for_its_time() {
     std::thread::sleep(Duration::from_millis(40));
     step(&mut g);
     assert_eq!(sys::with(|f| f.plays.last().cloned()), Some(("event3".to_string(), 0, false)));
-    assert!(g.rumble(other, 1.0, 1.0, 100).unwrap_err().contains("cannot rumble"), "no force feedback");
+    assert!(g.rumble(other, 1.0, 1.0, 100).unwrap_err().message.contains("cannot rumble"), "no force feedback");
     assert!(g.rumble(pad, 2.0, 0.0, 10).is_err());
     // Still rumbling when dropped: stopped, and every file closed (which frees the effect).
     g.rumble(pad, 1.0, 1.0, 10_000).unwrap();

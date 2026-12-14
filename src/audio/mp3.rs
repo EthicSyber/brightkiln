@@ -1090,7 +1090,11 @@ fn trusted(data: &[u8], at: usize, want: Option<&Header>, look_ahead: bool) -> O
 }
 
 /// Decodes an MP3 file (the whole file in memory).
-pub fn decode_mp3(data: &[u8]) -> Result<AudioBuffer, String> {
+pub fn decode_mp3(data: &[u8]) -> Result<AudioBuffer, super::AudioError> {
+    decode_mp3_text(data).map_err(super::AudioError::decode)
+}
+
+pub(crate) fn decode_mp3_text(data: &[u8]) -> Result<AudioBuffer, String> {
     decode_with_stats(data).map(|(b, _)| b)
 }
 
@@ -1110,6 +1114,9 @@ pub(crate) fn decode_with_stats(data: &[u8]) -> Result<(AudioBuffer, Stats), Str
     let mut stream: Option<Header> = None;
     let mut saw_other_layer = false;
     while pos + 4 <= data.len() {
+        if pos % 65536 == 0 {
+            super::cancel::check()?;
+        }
         if let Some(h) = trusted(data, pos, None, true) {
             stream = Some(h);
             break;
@@ -1134,6 +1141,7 @@ pub(crate) fn decode_with_stats(data: &[u8]) -> Result<(AudioBuffer, Stats), Str
     let mut first_frame = true;
     let mut in_sync = true;
     while pos + 4 <= data.len() {
+        super::cancel::check()?;
         let h = match trusted(data, pos, Some(&first), !in_sync) {
             Some(h) => {
                 in_sync = true;
@@ -1176,7 +1184,7 @@ pub(crate) fn decode_with_stats(data: &[u8]) -> Result<(AudioBuffer, Stats), Str
         _ => (0, total),
     };
     let samples = samples[skip * nch..end * nch].to_vec();
-    Ok((AudioBuffer::from_samples(first.sample_rate, nch as u16, samples)?, stats))
+    Ok((AudioBuffer::from_samples(first.sample_rate, nch as u16, samples).map_err(|e| e.message)?, stats))
 }
 
 /// The farthest a frame header and the next one can reach: the longest frame (1441 bytes) and four more.
@@ -1222,6 +1230,9 @@ impl<S: Source> Mp3Stream<S> {
         let mut stream: Option<Header> = None;
         let mut saw_other_layer = false;
         while pos + 4 <= len {
+            if pos % 65536 == 0 {
+                super::cancel::check()?;
+            }
             let d = win.get(pos, FRAME_REACH)?;
             if let Some(h) = trusted(d, 0, None, true) {
                 stream = Some(h);
@@ -1425,6 +1436,7 @@ impl<S: Source> Mp3Stream<S> {
                 None => self.pos = self.audio_start,
             }
             while (self.index.len() as u64) <= f {
+                super::cancel::check()?;
                 let Some((h, at)) = self.next_frame()? else { break };
                 self.index.push((at, Self::main_len(&h)));
             }
@@ -1770,11 +1782,11 @@ mod tests {
 
     #[test]
     fn things_that_are_not_mp3_say_so() {
-        assert!(decode_mp3(&[]).unwrap_err().contains("no MP3 frames"));
-        assert!(decode_mp3(&[0x55; 5000]).unwrap_err().contains("no MP3 frames"));
+        assert!(decode_mp3(&[]).unwrap_err().message.contains("no MP3 frames"));
+        assert!(decode_mp3(&[0x55; 5000]).unwrap_err().message.contains("no MP3 frames"));
         // a Layer II header (0xFFFD: MPEG-1, layer 2) repeated
         let layer2: Vec<u8> = [0xFF, 0xFD, 0x90, 0x64].repeat(400);
-        assert!(decode_mp3(&layer2).unwrap_err().contains("Layer I or II"));
+        assert!(decode_mp3(&layer2).unwrap_err().message.contains("Layer I or II"));
         // free format (bit rate index 0) is refused rather than guessed at
         let free: Vec<u8> = [0xFF, 0xFB, 0x00, 0x64].repeat(400);
         assert!(decode_mp3(&free).is_err());

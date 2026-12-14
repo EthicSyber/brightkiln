@@ -88,6 +88,31 @@
   re-exported from the crate root like the other areas'.
 - Fixed: a soundboard layout in a folder whose name is not UTF-8 loaded without its sounds (each pad's file was read
   through a lossy text form of its path).
+- 0.36 1c2a: typed errors and audio's control. The calls that gave `Result<_, String>` give an error with a kind
+  and a message: `audio::AudioError` (every audio call: buffers, decoding, synthesis, the mixer, streams, the
+  soundboard, outputs), `window_size::WindowError` (`Display`, `GpuDisplay`'s window calls, `WindowOptions`,
+  `cursor`), `actions::ActionsError`, `gamepad::GamepadError` and `timers::TimersError`, each `#[non_exhaustive]`
+  (made with `new`) with a `kind` of the new `brightkiln::ErrorKind` (`Invalid`, `Io`, `Decode`, `Unsupported`,
+  `Limit`, `Device`, `Display`, `Cancelled`) and the same message as before (what `Display` shows). `imageio::decode`
+  and `encode_png` give an `imaging::ImagingError`, `text::Font::from_bytes` a `TextError` and `ui::Chord::parse` a
+  `UiError::Shortcut`. C statuses come from the kind: decoding MP4, Matroska, Opus or MP3 Layer I/II is
+  `BK_ERR_UNSUPPORTED` (was `BK_ERR_DECODE`), more audio than a buffer holds or an audio file over 1 GiB
+  `BK_ERR_LIMIT`, a bad rate to `bk_audio_output_start_silent` `BK_ERR_INVALID` (was `BK_ERR_DEVICE`), too many
+  timers `BK_ERR_LIMIT` (was `BK_ERR_INVALID`), a cursor grab mode that is not 0, 1 or 2 `BK_ERR_INVALID` (was
+  `BK_ERR_DISPLAY`). Python: `audio.AudioError`, `brightkiln.WindowError` and `brightkiln.InputError` (actions and
+  gamepads) are `BrightkilnError`s with `kind` and `code`, raised where `BrightkilnError` itself was; invalid input to
+  actions and gamepads raises `InvalidInputError`, an `InputError` that is a `ValueError` as before. Long audio calls
+  can be cancelled: Rust `audio::decode::decode_on`, `decode_file_on`, `StreamDecoder::open_on`, `from_bytes_on` and
+  `seek_on` take a `brightkiln::Runner`; C `bk_audio_decode_ctl`, `bk_audio_decode_file_ctl`,
+  `bk_audio_stream_open_ctl`, `bk_audio_stream_open_memory_ctl` and `bk_audio_stream_seek_ctl` a `BkControl`;
+  Python `control=` on `audio.load`, `audio.loads`, `AudioStream.open`, `AudioStream.from_bytes` and
+  `AudioStream.seek`, raising `audio.Cancelled` (an `AudioError` and a `brightkiln.Cancelled`). The decoders check
+  the flag between frames, packets, ADPCM blocks and every megabyte of PCM, an MP3's search for its first frame
+  every 64 KiB and a seek's walk frame by frame; with the flag not set the samples are the plain calls' (tested for
+  every format). A seek cancelled under way leaves the stream at frame 0. Migration: code using an audio, window,
+  actions, gamepad or timers error as a `String` uses `.message` or `.to_string()` (no `From<_> for String`);
+  `Soundboard::press_key` gives an `Option<AudioError>`; `?` from these calls into a `String` error needs
+  `.map_err(|e| e.to_string())`.
 
 ## 0.35.0 (2026-12-11)
 

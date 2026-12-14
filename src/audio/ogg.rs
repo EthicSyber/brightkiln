@@ -65,13 +65,18 @@ pub struct Stream {
 }
 
 /// Read the first logical stream of an Ogg file.
-pub fn read_stream(data: &[u8]) -> Result<Stream, String> {
+pub fn read_stream(data: &[u8]) -> Result<Stream, super::AudioError> {
+    read_stream_text(data).map_err(super::AudioError::decode)
+}
+
+pub(crate) fn read_stream_text(data: &[u8]) -> Result<Stream, String> {
     if !is_ogg(data) {
         return Err("not an Ogg file".to_string());
     }
     let mut r = PacketReader::new(Window::new(SliceSource(data)), 0);
     let mut packets = Vec::new();
     while let Some(p) = r.next_packet()? {
+        super::cancel::check()?;
         packets.push(p);
     }
     let serial = r.serial.ok_or("the Ogg file holds no complete page")?;
@@ -371,9 +376,9 @@ pub(crate) mod tests {
 
     #[test]
     fn the_start_of_a_stream_must_be_marked() {
-        assert!(read_stream(&page(1, 0, 0, &[&[1]])).unwrap_err().contains("start"));
+        assert!(read_stream(&page(1, 0, 0, &[&[1]])).unwrap_err().message.contains("start"));
         assert!(read_stream(b"not ogg").is_err());
-        assert!(read_stream(b"OggS").unwrap_err().contains("no complete page"));
+        assert!(read_stream(b"OggS").unwrap_err().message.contains("no complete page"));
     }
 
     #[test]

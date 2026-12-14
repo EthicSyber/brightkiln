@@ -43,6 +43,7 @@ use super::buffer::{
 };
 use super::effects::{self, Chain, Effect, EffectId, BK_EFFECT_MAX_PER_TARGET};
 use super::stream::{self, Lookup, PreparedStream, StreamDecoder, StreamHandle, StreamOptions, StreamSource};
+use super::AudioError;
 use std::f64::consts::PI;
 use std::sync::Arc;
 
@@ -656,12 +657,12 @@ pub struct Mixer {
 
 impl Mixer {
     /// A mixer that renders at `sample_rate` Hz into 1 (mono) or 2 (stereo) channels, with room for 64 voices.
-    pub fn new(sample_rate: u32, channels: u16) -> Result<Mixer, String> {
+    pub fn new(sample_rate: u32, channels: u16) -> Result<Mixer, AudioError> {
         if !(BK_AUDIO_MIN_SAMPLE_RATE..=BK_AUDIO_MAX_SAMPLE_RATE).contains(&sample_rate) {
-            return Err(format!("the sample rate must be from {BK_AUDIO_MIN_SAMPLE_RATE} to {BK_AUDIO_MAX_SAMPLE_RATE} Hz, not {sample_rate}"));
+            return Err(format!("the sample rate must be from {BK_AUDIO_MIN_SAMPLE_RATE} to {BK_AUDIO_MAX_SAMPLE_RATE} Hz, not {sample_rate}").into());
         }
         if channels != 1 && channels != 2 {
-            return Err(format!("a mixer has 1 (mono) or 2 (stereo) channels, not {channels} (the most a buffer can have is {BK_AUDIO_MAX_CHANNELS})"));
+            return Err(format!("a mixer has 1 (mono) or 2 (stereo) channels, not {channels} (the most a buffer can have is {BK_AUDIO_MAX_CHANNELS})").into());
         }
         Ok(Mixer {
             sample_rate,
@@ -720,9 +721,9 @@ impl Mixer {
     }
 
     /// Sets the most voices that can play at once (1 to `BK_MIXER_MAX_VOICES`).
-    pub fn set_max_voices(&mut self, n: usize) -> Result<(), String> {
+    pub fn set_max_voices(&mut self, n: usize) -> Result<(), AudioError> {
         if n == 0 || n > BK_MIXER_MAX_VOICES {
-            return Err(format!("the number of voices must be from 1 to {BK_MIXER_MAX_VOICES}, not {n}"));
+            return Err(format!("the number of voices must be from 1 to {BK_MIXER_MAX_VOICES}, not {n}").into());
         }
         self.max_voices = n;
         Ok(())
@@ -738,9 +739,9 @@ impl Mixer {
     /// Converts a sound for a mixer that renders at `sample_rate`: to that rate, and to mono or stereo (more than two channels
     /// are mixed down). This is the slow part of loading, and it needs no mixer, so it can be done on one thread while
     /// another is playing; hand the result to [`Mixer::add_prepared`].
-    pub fn prepare_sound(sample_rate: u32, sound: &AudioBuffer) -> Result<PreparedSound, String> {
+    pub fn prepare_sound(sample_rate: u32, sound: &AudioBuffer) -> Result<PreparedSound, AudioError> {
         if sound.is_empty() {
-            return Err("that sound is empty".to_string());
+            return Err("that sound is empty".into());
         }
         let mut b = if sound.sample_rate() != sample_rate { sound.resampled(sample_rate)? } else { sound.clone() };
         if b.channels() > 2 {
@@ -751,23 +752,24 @@ impl Mixer {
 
     /// Loads a sound: it is converted once to the mixer's sample rate and to mono or stereo (more than two channels are
     /// mixed down), and kept, so playing it costs no conversion.
-    pub fn load(&mut self, sound: &AudioBuffer) -> Result<SoundId, String> {
+    pub fn load(&mut self, sound: &AudioBuffer) -> Result<SoundId, AudioError> {
         let prepared = Mixer::prepare_sound(self.sample_rate, sound)?;
         self.add_prepared(prepared)
     }
 
     /// Adds a sound made by [`Mixer::prepare_sound`] (for this mixer's sample rate).
-    pub fn add_prepared(&mut self, prepared: PreparedSound) -> Result<SoundId, String> {
+    pub fn add_prepared(&mut self, prepared: PreparedSound) -> Result<SoundId, AudioError> {
         let samples = prepared.0.data.len();
         if samples > BK_AUDIO_MAX_SAMPLES || self.total_samples + samples > self.max_total_samples {
             return Err(format!(
                 "the mixer cannot hold that much sound (the limit is {} samples in all)",
                 self.max_total_samples
-            ));
+            )
+            .into());
         }
         let free = self.sounds.iter().position(|s| s.data.is_none());
         if free.is_none() && self.sounds.len() >= BK_MIXER_MAX_SOUNDS {
-            return Err(format!("the mixer holds at most {BK_MIXER_MAX_SOUNDS} sounds"));
+            return Err(format!("the mixer holds at most {BK_MIXER_MAX_SOUNDS} sounds").into());
         }
         // nothing can fail from here on, so the accounting is only touched for a sound that is really added
         let data = Arc::new(prepared.0);
@@ -819,18 +821,18 @@ impl Mixer {
     // ---- buses
 
     /// Adds a bus that plays into `parent`. Names are unique, and "master" is taken.
-    pub fn add_bus(&mut self, name: &str, parent: BusId) -> Result<BusId, String> {
+    pub fn add_bus(&mut self, name: &str, parent: BusId) -> Result<BusId, AudioError> {
         if name.is_empty() || name.len() > 64 {
-            return Err("a bus name is 1 to 64 bytes".to_string());
+            return Err("a bus name is 1 to 64 bytes".into());
         }
         if self.buses.iter().any(|b| b.name == name) {
-            return Err(format!("there is already a bus called \"{name}\""));
+            return Err(format!("there is already a bus called \"{name}\"").into());
         }
         if parent.index() >= self.buses.len() {
-            return Err("the parent bus does not exist".to_string());
+            return Err("the parent bus does not exist".into());
         }
         if self.buses.len() >= BK_MIXER_MAX_BUSES {
-            return Err(format!("a mixer has at most {BK_MIXER_MAX_BUSES} buses"));
+            return Err(format!("a mixer has at most {BK_MIXER_MAX_BUSES} buses").into());
         }
         self.buses.push(Bus {
             name: name.to_string(),
@@ -880,7 +882,7 @@ impl Mixer {
     }
 
     /// Sets a bus's volume (0.0 to 16.0; it ramps over a few milliseconds).
-    pub fn set_bus_volume(&mut self, bus: BusId, volume: f32) -> Result<(), String> {
+    pub fn set_bus_volume(&mut self, bus: BusId, volume: f32) -> Result<(), AudioError> {
         check_finite("the volume", volume as f64)?;
         let b = self.buses.get_mut(bus.index()).ok_or("that bus does not exist")?;
         b.volume = volume.clamp(0.0, BK_MIXER_MAX_VOLUME);
@@ -888,24 +890,24 @@ impl Mixer {
     }
 
     /// Mutes or unmutes a bus.
-    pub fn set_bus_muted(&mut self, bus: BusId, muted: bool) -> Result<(), String> {
+    pub fn set_bus_muted(&mut self, bus: BusId, muted: bool) -> Result<(), AudioError> {
         self.buses.get_mut(bus.index()).ok_or("that bus does not exist")?.muted = muted;
         Ok(())
     }
 
     /// The volume of everything: the master bus's volume.
-    pub fn set_master_volume(&mut self, volume: f32) -> Result<(), String> {
+    pub fn set_master_volume(&mut self, volume: f32) -> Result<(), AudioError> {
         self.set_bus_volume(BusId::MASTER, volume)
     }
 
     /// Turns the limiter on or off. When on, the output never goes above `ceiling` (0.01 to 1.0): a peak is brought down at
     /// once, and the level comes back up over `release_secs` (0.001 to 10). Below the ceiling the sound is not touched.
-    pub fn set_limiter(&mut self, on: bool, ceiling: f32, release_secs: f64) -> Result<(), String> {
+    pub fn set_limiter(&mut self, on: bool, ceiling: f32, release_secs: f64) -> Result<(), AudioError> {
         if !(0.01..=1.0).contains(&ceiling) || !ceiling.is_finite() {
-            return Err(format!("the limiter ceiling must be from 0.01 to 1.0, not {ceiling}"));
+            return Err(format!("the limiter ceiling must be from 0.01 to 1.0, not {ceiling}").into());
         }
         if !(0.001..=10.0).contains(&release_secs) {
-            return Err(format!("the limiter release must be from 0.001 to 10 seconds, not {release_secs}"));
+            return Err(format!("the limiter release must be from 0.001 to 10 seconds, not {release_secs}").into());
         }
         self.limiter_on = on;
         self.limiter_ceiling = ceiling;
@@ -944,10 +946,10 @@ impl Mixer {
 
     /// Starts playing a sound. Returns the voice, or an error: the sound is not loaded, an option is not valid, or every
     /// voice is busy with something of higher priority.
-    pub fn play(&mut self, sound: SoundId, options: &PlayOptions) -> Result<VoiceId, String> {
+    pub fn play(&mut self, sound: SoundId, options: &PlayOptions) -> Result<VoiceId, AudioError> {
         let data = self.sound(sound).ok_or("that sound is not loaded")?.clone();
         let frames = data.frames;
-        self.start_voice(VoiceSound::Buffer(data), sound.index, Some(frames), options)
+        self.start_voice(VoiceSound::Buffer(data), sound.index, Some(frames), options).map_err(AudioError::from)
     }
 
     /// The checks every voice's options get; `frames` is the sound's length when it is known.
@@ -1063,9 +1065,9 @@ impl Mixer {
         stream: StreamDecoder,
         options: &PlayOptions,
         stream_options: &StreamOptions,
-    ) -> Result<PreparedStream, String> {
+    ) -> Result<PreparedStream, AudioError> {
         Self::check_stream(sample_rate, &stream, options, stream_options)?;
-        stream::prepare(stream, sample_rate, options, stream_options)
+        stream::prepare(stream, sample_rate, options, stream_options).map_err(AudioError::from)
     }
 
     /// The checks [`Mixer::prepare_stream`] makes before it takes the stream, so a caller can keep the stream when they
@@ -1096,12 +1098,13 @@ impl Mixer {
 
     /// Plays a stream made by [`Mixer::prepare_stream`] (for this mixer's sample rate). Returns the voice and the
     /// stream's handle.
-    pub fn add_prepared_stream(&mut self, prepared: PreparedStream) -> Result<(VoiceId, StreamHandle), String> {
+    pub fn add_prepared_stream(&mut self, prepared: PreparedStream) -> Result<(VoiceId, StreamHandle), AudioError> {
         if prepared.sample_rate != self.sample_rate {
             return Err(format!(
                 "that stream was prepared for {} Hz, but this mixer runs at {} Hz",
                 prepared.sample_rate, self.sample_rate
-            ));
+            )
+            .into());
         }
         let frames = prepared.total.map(|f| f.min(usize::MAX as u64) as usize);
         let handle = prepared.handle.clone();
@@ -1121,9 +1124,9 @@ impl Mixer {
         stream: StreamDecoder,
         options: &PlayOptions,
         stream_options: &StreamOptions,
-    ) -> Result<(VoiceId, StreamHandle), String> {
+    ) -> Result<(VoiceId, StreamHandle), AudioError> {
         if options.bus.index() >= self.buses.len() {
-            return Err("that bus does not exist".to_string());
+            return Err("that bus does not exist".into());
         }
         let prepared = Mixer::prepare_stream(self.sample_rate, stream, options, stream_options)?;
         self.add_prepared_stream(prepared)
@@ -1131,14 +1134,16 @@ impl Mixer {
 
     /// Moves a voice to frame `frame` of its sound (a stream starts reading again from there; until it has, the voice
     /// waits). Returns whether the voice was there.
-    pub fn seek(&mut self, voice: VoiceId, frame: usize) -> Result<bool, String> {
+    pub fn seek(&mut self, voice: VoiceId, frame: usize) -> Result<bool, AudioError> {
         let Some(v) = self.voice_mut(voice) else { return Ok(false) };
         match &v.sound {
             VoiceSound::Buffer(d) if frame >= d.frames => {
-                return Err(format!("frame {frame} is past the end of the sound ({} frames)", d.frames));
+                return Err(format!("frame {frame} is past the end of the sound ({} frames)", d.frames).into());
             }
             VoiceSound::Stream(s) if s.total.is_some_and(|t| frame as u64 >= t) => {
-                return Err(format!("frame {frame} is past the end of the stream ({} frames)", s.total.unwrap_or(0)));
+                return Err(
+                    format!("frame {frame} is past the end of the stream ({} frames)", s.total.unwrap_or(0)).into()
+                );
             }
             _ => {}
         }
@@ -1240,19 +1245,19 @@ impl Mixer {
     }
 
     /// Changes a voice's volume (0.0 to 16.0; it ramps over a few milliseconds).
-    pub fn set_volume(&mut self, voice: VoiceId, volume: f32) -> Result<bool, String> {
+    pub fn set_volume(&mut self, voice: VoiceId, volume: f32) -> Result<bool, AudioError> {
         check_finite("the volume", volume as f64)?;
         Ok(self.voice_mut(voice).map(|v| v.volume = volume.clamp(0.0, BK_MIXER_MAX_VOLUME)).is_some())
     }
 
     /// Changes a voice's pan (-1.0 to 1.0).
-    pub fn set_pan(&mut self, voice: VoiceId, pan: f32) -> Result<bool, String> {
+    pub fn set_pan(&mut self, voice: VoiceId, pan: f32) -> Result<bool, AudioError> {
         check_finite("the pan", pan as f64)?;
         Ok(self.voice_mut(voice).map(|v| v.pan = pan.clamp(-1.0, 1.0)).is_some())
     }
 
     /// Changes a voice's playback speed (1/16 to 16).
-    pub fn set_pitch(&mut self, voice: VoiceId, pitch: f64) -> Result<bool, String> {
+    pub fn set_pitch(&mut self, voice: VoiceId, pitch: f64) -> Result<bool, AudioError> {
         check_finite("the pitch", pitch)?;
         Ok(self.voice_mut(voice).map(|v| v.rate = pitch.clamp(BK_MIXER_MIN_PITCH, BK_MIXER_MAX_PITCH)).is_some())
     }
@@ -1299,7 +1304,7 @@ impl Mixer {
     /// The sound of a voice goes through its effects before its volume, pan and fades; when the sound ends, the voice
     /// stays (it is still playing) while its effects ring out, until they are quiet or for at most 30 seconds. A bus's
     /// effects work on everything that plays into it, before the bus's volume (and, on the master, before the limiter).
-    pub fn add_effect(&mut self, target: EffectTarget, effect: impl Into<Effect>) -> Result<EffectId, String> {
+    pub fn add_effect(&mut self, target: EffectTarget, effect: impl Into<Effect>) -> Result<EffectId, AudioError> {
         self.insert_effect(target, usize::MAX, effect)
     }
 
@@ -1309,7 +1314,7 @@ impl Mixer {
         target: EffectTarget,
         index: usize,
         effect: impl Into<Effect>,
-    ) -> Result<EffectId, String> {
+    ) -> Result<EffectId, AudioError> {
         let effect = effects::checked(&effect.into(), self.sample_rate)?;
         let id = EffectId(self.next_effect);
         let rate = self.sample_rate;
@@ -1318,7 +1323,7 @@ impl Mixer {
             EffectTarget::Voice(_) => "that voice is not playing",
         })?;
         if chain.slots.len() >= BK_EFFECT_MAX_PER_TARGET {
-            return Err(format!("a voice or bus has at most {BK_EFFECT_MAX_PER_TARGET} effects"));
+            return Err(format!("a voice or bus has at most {BK_EFFECT_MAX_PER_TARGET} effects").into());
         }
         let index = index.min(chain.slots.len());
         chain.insert(index, id, effect, rate, started);
@@ -1328,7 +1333,7 @@ impl Mixer {
 
     /// Changes an effect's settings (they glide to the new values). The effect must stay the same kind (a filter can
     /// change its `FilterKind`). Returns whether the effect was still there.
-    pub fn set_effect(&mut self, id: EffectId, effect: impl Into<Effect>) -> Result<bool, String> {
+    pub fn set_effect(&mut self, id: EffectId, effect: impl Into<Effect>) -> Result<bool, AudioError> {
         let effect = effects::checked(&effect.into(), self.sample_rate)?;
         let rate = self.sample_rate;
         let Some((chain, i)) = self.find_effect(id) else {
@@ -1336,7 +1341,7 @@ impl Mixer {
         };
         let slot = &mut chain.slots[i];
         if std::mem::discriminant(&slot.settings) != std::mem::discriminant(&effect) {
-            return Err(format!("that effect is a {}, not a {}", slot.settings.name(), effect.name()));
+            return Err(format!("that effect is a {}, not a {}", slot.settings.name(), effect.name()).into());
         }
         Chain::set(slot, effect, rate);
         Ok(true)
@@ -1394,10 +1399,10 @@ impl Mixer {
     // ---- rendering
 
     /// Renders the next `frames` frames.
-    pub fn render(&mut self, frames: usize) -> Result<AudioBuffer, String> {
+    pub fn render(&mut self, frames: usize) -> Result<AudioBuffer, AudioError> {
         match frames.checked_mul(self.channels) {
             Some(n) if n <= BK_AUDIO_MAX_SAMPLES => {}
-            _ => return Err(format!("that is too much audio to render at once ({frames} frames)")),
+            _ => return Err(format!("that is too much audio to render at once ({frames} frames)").into()),
         }
         let mut out = vec![0.0f32; frames * self.channels];
         self.render_into(&mut out);
@@ -1853,7 +1858,7 @@ mod tests {
     fn bus_rules_are_enforced() {
         let mut m = mixer(2);
         let a = m.add_bus("a", BusId::MASTER).unwrap();
-        assert!(m.add_bus("a", BusId::MASTER).unwrap_err().contains("already"));
+        assert!(m.add_bus("a", BusId::MASTER).unwrap_err().message.contains("already"));
         assert!(m.add_bus("master", BusId::MASTER).is_err());
         assert!(m.add_bus("", BusId::MASTER).is_err() && m.add_bus(&"x".repeat(65), BusId::MASTER).is_err());
         let missing = BusId(40);
@@ -1909,7 +1914,7 @@ mod tests {
         let d = play(&mut m, 15).unwrap();
         assert!(!m.is_playing(a) && m.is_playing(b) && m.is_playing(c) && m.is_playing(d), "the lowest priority went");
         assert_eq!(m.take_events(), vec![MixerEvent::Stolen(a)]);
-        assert!(play(&mut m, 5).unwrap_err().contains("more important"), "nothing less important to take");
+        assert!(play(&mut m, 5).unwrap_err().message.contains("more important"), "nothing less important to take");
         assert_eq!(m.voice_count(), 3);
         m.stop_all(0);
         let same: Vec<VoiceId> = (0..3).map(|_| play(&mut m, 50).unwrap()).collect();
@@ -1932,7 +1937,7 @@ mod tests {
         assert!((heard - 440.0).abs() < 2.0, "the pitch is kept: {heard}");
         let surround = AudioBuffer::from_samples(44100, 6, vec![0.1; 600]).unwrap();
         assert!(m.load(&surround).is_ok(), "more than two channels are mixed down");
-        assert!(m.load(&AudioBuffer::new(44100, 1).unwrap()).unwrap_err().contains("empty"));
+        assert!(m.load(&AudioBuffer::new(44100, 1).unwrap()).unwrap_err().message.contains("empty"));
         let v = m.play(id, &PlayOptions { looping: Loop::Forever, ..PlayOptions::default() }).unwrap();
         assert!(m.unload(id) && !m.is_playing(v), "its voices stop");
         assert!(!m.unload(id) && m.play(id, &PlayOptions::default()).is_err(), "and the handle is dead");
@@ -1989,7 +1994,7 @@ mod tests {
         let mut m = mixer(1);
         m.set_total_limit(1000);
         let a = m.load(&dc(600, 0.1)).unwrap();
-        assert!(m.load(&dc(600, 0.1)).unwrap_err().contains("cannot hold that much"));
+        assert!(m.load(&dc(600, 0.1)).unwrap_err().message.contains("cannot hold that much"));
         assert!(m.unload(a));
         let b = m.load(&dc(600, 0.1)).unwrap();
         let c = m.load(&dc(400, 0.1)).unwrap();
@@ -2001,7 +2006,7 @@ mod tests {
     fn the_number_of_sounds_a_mixer_holds_is_limited() {
         let mut m = mixer(1);
         let ids: Vec<SoundId> = (0..BK_MIXER_MAX_SOUNDS).map(|_| m.load(&dc(1, 0.1)).unwrap()).collect();
-        assert!(m.load(&dc(1, 0.1)).unwrap_err().contains("at most"));
+        assert!(m.load(&dc(1, 0.1)).unwrap_err().message.contains("at most"));
         assert!(m.unload(ids[100]) && m.load(&dc(1, 0.1)).is_ok(), "a freed place is reused");
         assert!(m.load(&dc(1, 0.1)).is_err());
     }

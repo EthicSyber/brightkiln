@@ -1071,7 +1071,7 @@ fn effect_calls_report_mistakes() {
     let fx = m.add_bus("fx", gone_bus).unwrap();
     assert!(m.add_effect(EffectTarget::Bus(m.bus_id(0).unwrap()), Filter::default()).is_ok());
     let id = m.add_effect(EffectTarget::Bus(fx), Filter::default()).unwrap();
-    assert!(m.set_effect(id, Delay::default()).unwrap_err().contains("filter"));
+    assert!(m.set_effect(id, Delay::default()).unwrap_err().message.contains("filter"));
     assert!(m.set_effect(id, Filter { q: f32::NAN, ..Filter::default() }).is_err());
     assert!(m.set_effect(id, Filter::high_pass(300.0)).unwrap());
     assert_eq!(m.effect(id), Some(Filter::high_pass(300.0).into()));

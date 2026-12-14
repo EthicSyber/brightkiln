@@ -413,10 +413,10 @@ impl Gamepads {
     }
 
     /// Set a pad's deadzones (each from 0 up to but not including 1). Takes effect at the next update.
-    pub fn set_deadzone(&mut self, pad: u32, stick: f32, trigger: f32) -> Result<(), String> {
+    pub fn set_deadzone(&mut self, pad: u32, stick: f32, trigger: f32) -> Result<(), GamepadError> {
         let ok = |v: f32| (0.0..1.0).contains(&v);
         if !ok(stick) || !ok(trigger) {
-            return Err("a deadzone must be at least 0 and less than 1".to_string());
+            return Err("a deadzone must be at least 0 and less than 1".into());
         }
         let l = self.live.iter_mut().find(|l| l.id == pad).ok_or("no such pad")?;
         l.stick_dz = stick;
@@ -428,7 +428,7 @@ impl Gamepads {
     /// later and, at once, for pads already connected (with events for any button or axis that changes). An entry
     /// replaces an earlier one for the same ids. A pad mapped this way is marked known. Returns how many entries
     /// there were; on an error nothing changes.
-    pub fn add_mappings(&mut self, text: &str) -> Result<usize, String> {
+    pub fn add_mappings(&mut self, text: &str) -> Result<usize, GamepadError> {
         let entries = usermap::parse(text)?;
         let n = entries.len();
         for e in entries {
@@ -471,15 +471,20 @@ impl Gamepads {
 
     /// Run the low- and high-frequency motors at `low` and `high` (0..1) for `ms` milliseconds; a new call
     /// replaces the old one, and 0, 0 stops. An error if the pad cannot rumble.
-    pub fn rumble(&mut self, pad: u32, low: f32, high: f32, ms: u32) -> Result<(), String> {
+    pub fn rumble(&mut self, pad: u32, low: f32, high: f32, ms: u32) -> Result<(), GamepadError> {
         if !(0.0..=1.0).contains(&low) || !(0.0..=1.0).contains(&high) {
-            return Err("rumble strengths must be from 0 to 1".to_string());
+            return Err("rumble strengths must be from 0 to 1".into());
         }
         let l = self.live_of(pad).ok_or("no such pad")?;
         let (src, key) = (l.src, l.key);
         match src {
-            SRC_VIRTUAL => self.virt.rumble(key, low, high, ms),
-            _ => self.system.as_mut().ok_or("no such pad")?.rumble(key, low, high, ms),
+            SRC_VIRTUAL => self.virt.rumble(key, low, high, ms).map_err(GamepadError::from),
+            _ => self
+                .system
+                .as_mut()
+                .ok_or("no such pad")?
+                .rumble(key, low, high, ms)
+                .map_err(|e| GamepadError::new(crate::ErrorKind::Unsupported, e)),
         }
     }
 
@@ -517,23 +522,23 @@ impl Gamepads {
     }
 
     /// Presses or releases a standard button of a virtual pad.
-    pub fn virtual_button(&mut self, handle: u64, button: i32, down: bool) -> Result<(), String> {
+    pub fn virtual_button(&mut self, handle: u64, button: i32, down: bool) -> Result<(), GamepadError> {
         self.check_virtual(handle)?;
         if !(0..BK_PAD_BUTTON_COUNT).contains(&button) {
-            return Err(format!("button must be from 0 to {}", BK_PAD_BUTTON_COUNT - 1));
+            return Err(format!("button must be from 0 to {}", BK_PAD_BUTTON_COUNT - 1).into());
         }
         self.virt.pending.push(RawEvent::Button(handle, button as u16, down));
         Ok(())
     }
 
     /// Sticks take -1..1 and triggers 0..1 (values outside are limited to the range).
-    pub fn virtual_axis(&mut self, handle: u64, axis: i32, value: f32) -> Result<(), String> {
+    pub fn virtual_axis(&mut self, handle: u64, axis: i32, value: f32) -> Result<(), GamepadError> {
         self.check_virtual(handle)?;
         if !(0..BK_PAD_AXIS_COUNT).contains(&axis) {
-            return Err(format!("axis must be from 0 to {}", BK_PAD_AXIS_COUNT - 1));
+            return Err(format!("axis must be from 0 to {}", BK_PAD_AXIS_COUNT - 1).into());
         }
         if value.is_nan() {
-            return Err("an axis value cannot be NaN".to_string());
+            return Err("an axis value cannot be NaN".into());
         }
         let lo = if axis >= BK_PAD_AXIS_TRIGGERLEFT { 0.0 } else { -1.0 };
         self.virt.pending.push(RawEvent::Axis(handle, axis as u16, value.clamp(lo, 1.0)));
@@ -546,7 +551,7 @@ impl Gamepads {
     }
 
     /// Unplugs a virtual pad (its removal arrives as an event).
-    pub fn remove_virtual(&mut self, handle: u64) -> Result<(), String> {
+    pub fn remove_virtual(&mut self, handle: u64) -> Result<(), GamepadError> {
         self.virt.alive.remove(&handle).ok_or("no such virtual pad")?;
         self.virt.pending.push(RawEvent::Removed(handle));
         Ok(())
@@ -727,3 +732,11 @@ fn system_backend() -> Option<Box<dyn Backend>> {
 fn system_backend() -> Option<Box<dyn Backend>> {
     None
 }
+
+crate::error::area_error!(
+    /// What went wrong in a [`Gamepads`] call or reading mappings (0.36: was a `String`): a
+    /// [`kind`](crate::ErrorKind) and a message. A pad that cannot rumble is
+    /// [`Unsupported`](crate::ErrorKind::Unsupported); arguments and mapping text are
+    /// [`Invalid`](crate::ErrorKind::Invalid).
+    GamepadError
+);

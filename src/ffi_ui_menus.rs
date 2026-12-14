@@ -28,7 +28,7 @@ fn cmd(u: &Ui, id: u32) -> Result<CommandId, i32> {
 }
 
 fn chord(s: *const c_char, len: usize) -> Result<Chord, i32> {
-    Chord::parse(text(s, len, "shortcut text")?).map_err(invalid)
+    Chord::parse(text(s, len, "shortcut text")?).map_err(|e| invalid(e.to_string()))
 }
 
 pub(crate) fn scope(u: &Ui, w: u32) -> Result<Scope, i32> {

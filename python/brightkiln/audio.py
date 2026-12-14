@@ -19,8 +19,8 @@ A long file plays while it is read (it is never decoded whole into memory)::
     music = out.mixer.play_stream(audio.AudioStream.open("music.ogg"), volume=0.6, loops=0)
 
 Objects free their native handles when garbage-collected, or at once with ``close()`` (or a ``with`` block). They can
-be used from any thread: each native call locks the object it works on. Errors are ``BrightkilnError``s carrying the
-library's own message; arguments that cannot be represented in C (a negative frame count, a huge integer) are refused
+be used from any thread: each native call locks the object it works on. Errors are `AudioError`s (``BrightkilnError``s
+with a ``kind``) carrying the library's own message; arguments that cannot be represented in C (a negative frame count, a huge integer) are refused
 in Python first with ``TypeError``/``ValueError``.
 """
 import array
@@ -29,7 +29,8 @@ import os
 from ctypes import POINTER, Structure, c_char, c_char_p, c_double, c_float, c_int16, c_int32, c_size_t
 from ctypes import c_uint8, c_uint16, c_uint32, c_uint64, c_void_p
 
-from . import BrightkilnError, _L
+from . import BrightkilnError, _L, _kinded
+from ._control import Cancelled as _RootCancelled, _ctl
 from ._paths import fsopt as _fsopt, fspath as _fspath
 
 if not hasattr(_L, "bk_mixer_new"):  # pragma: no cover - only for a library built without the "audio" feature
@@ -44,6 +45,9 @@ _ERR_NAMES = {
     -7: "not a live handle",
     -8: "sound device error",
     -9: "file error",
+    -10: "not supported",
+    -11: "limit exceeded",
+    -12: "cancelled",
 }
 WAV_FORMATS = {"pcm16": 0, "pcm24": 1, "float32": 2}
 WAVEFORMS = {"sine": 0, "square": 1, "triangle": 2, "saw": 3, "pulse": 4}
@@ -135,6 +139,8 @@ _sig = {
     "bk_audio_buffer_resample": [_P, c_uint32, _B],
     "bk_audio_decode": [c_char_p, c_size_t, _B],
     "bk_audio_decode_file": [c_char_p, c_size_t, _B],
+    "bk_audio_decode_ctl": [c_char_p, c_size_t, _P, _B],
+    "bk_audio_decode_file_ctl": [c_char_p, c_size_t, _P, _B],
     "bk_audio_encode_wav": [_P, c_int32, POINTER(_U8P), POINTER(c_size_t)],
     "bk_audio_save_wav": [_P, c_char_p, c_size_t, c_int32],
     "bk_audio_tone": [c_int32, c_float, c_double, c_double, c_uint32, c_float, _B],
@@ -211,11 +217,14 @@ _sig = {
     "bk_audio_output_mixer": [_P, _B],
     "bk_audio_stream_open": [c_char_p, c_size_t, _B],
     "bk_audio_stream_open_memory": [c_char_p, c_size_t, _B],
+    "bk_audio_stream_open_ctl": [c_char_p, c_size_t, _P, _B],
+    "bk_audio_stream_open_memory_ctl": [c_char_p, c_size_t, _P, _B],
     "bk_audio_stream_free": [_P],
     "bk_audio_stream_info": [_P, POINTER(c_uint32), POINTER(c_uint16), POINTER(ctypes.c_int64)],
     "bk_audio_stream_format": [_P, c_void_p, c_size_t, POINTER(c_size_t)],
     "bk_audio_stream_read": [_P, POINTER(c_float), c_size_t, POINTER(c_size_t)],
     "bk_audio_stream_seek": [_P, c_uint64],
+    "bk_audio_stream_seek_ctl": [_P, c_uint64, _P],
     "bk_audio_stream_error": [_P, c_void_p, c_size_t, POINTER(c_size_t)],
     "bk_audio_stream_status": [_P, POINTER(_CStreamStatus)],
     "bk_audio_stream_pump": [_P],
@@ -242,10 +251,25 @@ def _message():
     return buf.raw[:n].decode("utf-8", "replace")
 
 
+class AudioError(BrightkilnError):
+    """An audio call failed (0.36; was `BrightkilnError` itself, which this is one of): `kind` says how
+    (``"decode"`` for a damaged or unknown file, ``"unsupported"`` for a known format that is not supported, ``"io"``,
+    ``"limit"``, ``"device"``, ``"invalid"`` for an argument, ``"cancelled"``) and `code` is the C status."""
+
+    code = 0
+    kind = "error"
+
+
+class Cancelled(AudioError, _RootCancelled):
+    """A decode, stream open or seek given a `brightkiln.Control` was cancelled (an `AudioError` and a
+    `brightkiln.Cancelled`)."""
+
+
 def _check(code):
-    """A negative code becomes a BrightkilnError with the library's message; 0 and 1 (found / not found) pass."""
+    """A negative code becomes an `AudioError` with the library's message (`Cancelled` for a cancelled call); 0 and 1
+    (found / not found) pass."""
     if code < 0:
-        raise BrightkilnError(f"brightkiln: {_ERR_NAMES.get(code, 'error')} (code {code}): {_message()}")
+        raise _kinded(Cancelled if code == -12 else AudioError, code, _ERR_NAMES)
     return code
 
 
@@ -537,16 +561,17 @@ def _buf(b):
     return b
 
 
-def load(path):
-    """Read an audio file: WAV, AIFF, CAF, FLAC, Ogg Vorbis or MP3."""
+def load(path, control=None):
+    """Read an audio file: WAV, AIFF, CAF, FLAC, Ogg Vorbis or MP3. A `brightkiln.Control` given as ``control`` can
+    cancel the decode from another thread (`Cancelled`)."""
     p = _fspath(path)
-    return AudioBuffer._adopt(_new(_L.bk_audio_decode_file, p, len(p)))
+    return AudioBuffer._adopt(_new(_L.bk_audio_decode_file_ctl, p, len(p), _ctl(control)))
 
 
-def loads(data):
-    """Decode audio file bytes."""
+def loads(data, control=None):
+    """Decode audio file bytes (``control`` as in `load`)."""
     data = bytes(data)
-    return AudioBuffer._adopt(_new(_L.bk_audio_decode, data, len(data)))
+    return AudioBuffer._adopt(_new(_L.bk_audio_decode_ctl, data, len(data), _ctl(control)))
 
 
 def detect_format(data):
@@ -1211,27 +1236,28 @@ class AudioStream(_Handle):
     _free = _L.bk_audio_stream_free
     _what = "audio stream"
 
-    def __init__(self, path=None, *, _handle=None):
+    def __init__(self, path=None, *, control=None, _handle=None):
         if _handle is None:
             if path is None:
                 raise TypeError("AudioStream needs a path (or use AudioStream.from_bytes)")
             p = _fspath(path)
-            _handle = _new(_L.bk_audio_stream_open, p, len(p))
+            _handle = _new(_L.bk_audio_stream_open_ctl, p, len(p), _ctl(control))
         super().__init__(_handle)
 
     @classmethod
-    def open(cls, path):
-        """Open a file for streaming (the same as ``AudioStream(path)``). BrightkilnError if it cannot be opened or is
-        not audio this library streams."""
-        return cls(path)
+    def open(cls, path, control=None):
+        """Open a file for streaming (the same as ``AudioStream(path)``). `AudioError` if it cannot be opened or is
+        not audio this library streams. A `brightkiln.Control` given as ``control`` can cancel finding the first
+        frame of an MP3 past junk (`Cancelled`)."""
+        return cls(path, control=control)
 
     @classmethod
-    def from_bytes(cls, data):
-        """Stream from file bytes in memory (they are copied)."""
+    def from_bytes(cls, data, control=None):
+        """Stream from file bytes in memory (they are copied; ``control`` as in `open`)."""
         if not isinstance(data, (bytes, bytearray, memoryview)):
             raise TypeError(f"data must be bytes, not {type(data).__name__}")
         d = bytes(data)
-        return cls(_handle=_new(_L.bk_audio_stream_open_memory, d, len(d)))
+        return cls(_handle=_new(_L.bk_audio_stream_open_memory_ctl, d, len(d), _ctl(control)))
 
     def _info(self):
         r, c, f = c_uint32(), c_uint16(), ctypes.c_int64()
@@ -1284,10 +1310,11 @@ class AudioStream(_Handle):
             return None
         return AudioBuffer._adopt(_new(_L.bk_audio_buffer_from_samples, self.sample_rate, ch, arr, got.value * ch))
 
-    def seek(self, frame):
+    def seek(self, frame, control=None):
         """Go to frame `frame` (at the file's rate; past the end goes to the end). Only before the stream is played; a
-        playing stream is moved with `Mixer.seek`."""
-        _check(_L.bk_audio_stream_seek(self._handle, _u64(frame, "frame")))
+        playing stream is moved with `Mixer.seek`. A `brightkiln.Control` given as ``control`` can cancel walking to
+        the frame (`Cancelled`; the stream is then back at frame 0)."""
+        _check(_L.bk_audio_stream_seek_ctl(self._handle, _u64(frame, "frame"), _ctl(control)))
 
     def _status(self):
         st = _CStreamStatus()

@@ -24,7 +24,7 @@ import ctypes
 from ctypes import POINTER, Structure, c_char, c_char_p, c_float, c_int32, c_size_t, c_uint8, c_uint16, c_uint32
 from ctypes import c_uint64, c_void_p
 
-from . import BrightkilnError, _L
+from . import BrightkilnError, InputError, InvalidInputError, _L, _kinded
 
 if not hasattr(_L, "bk_gamepads_new"):  # pragma: no cover - only for a library older than 0.22
     raise ImportError("this libbrightkiln has no gamepad support (it is older than 0.22)")
@@ -110,9 +110,10 @@ def _message():
 
 
 def _check(code):
-    """A negative code becomes a BrightkilnError with the library's message; 0 and 1 (no / yes) pass."""
+    """A negative code becomes an `InputError` with the library's message (`InvalidInputError` for an invalid
+    argument); 0 and 1 (no / yes) pass."""
     if code < 0:
-        raise BrightkilnError(f"brightkiln: {_ERR_NAMES.get(code, 'error')} (code {code}): {_message()}")
+        raise _kinded(InvalidInputError if code == -4 else InputError, code, _ERR_NAMES)
     return code
 
 
@@ -374,13 +375,16 @@ class Gamepads:
     def add_mappings(self, text):
         """Read a mapping text (brightkiln's own format, in the reference: ``pad 054c:09cc playstation`` and lines
         such as ``south = b1``) and use its entries from now on, for pads already connected and those that come later.
-        Returns how many entries there were. A ValueError names the line if the text is wrong; then nothing changes."""
+        Returns how many entries there were. An `InvalidInputError` (a ValueError) names the line if the text is wrong;
+        then nothing changes."""
         if not isinstance(text, str):
             raise TypeError(f"text must be a string, not {type(text).__name__}")
         data, n = text.encode("utf-8"), c_uint32()
         code = _L.bk_gamepads_add_mappings(self._handle, data, len(data), ctypes.byref(n))
         if code == -4:
-            raise ValueError(_message())
+            e = InvalidInputError(_message())
+            e.code, e.kind = code, "invalid"
+            raise e
         _check(code)
         return n.value
 

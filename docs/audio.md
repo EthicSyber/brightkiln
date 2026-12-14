@@ -48,8 +48,10 @@ let bytes = encode_wav(&sound, WavFormat::Pcm16).unwrap();
 std::fs::write(std::env::temp_dir().join("brightkiln_doc_first.wav"), bytes).unwrap();
 ```
 
-Everything that can fail returns `Result<_, String>`: the `String` is a sentence that says what is wrong. Nothing in
-the audio code panics on bad input.
+Everything that can fail returns `Result<_, AudioError>`: an `AudioError` has a `kind` (`brightkiln::ErrorKind`:
+`Decode` for a damaged or unknown file, `Unsupported` for a known format that is not supported, `Io` for a file that
+cannot be read, `Limit`, `Device`, `Invalid` for arguments, `Cancelled`) and a `message`, a sentence that says what is
+wrong (what it shows when printed). Nothing in the audio code panics on bad input.
 
 ## Reading files
 
@@ -75,9 +77,30 @@ file is:
 
 ```rust
 use brightkiln::audio::decode::decode_file;
+use brightkiln::ErrorKind;
 
 let error = decode_file("tests/assets/audio/tone_aac.m4a").unwrap_err();
-assert!(error.contains("not supported yet"), "{error}");
+assert_eq!(error.kind, ErrorKind::Unsupported);
+assert!(error.message.contains("not supported yet"), "{error}");
+```
+
+**A long decode can be cancelled.** `decode_on`, `decode_file_on` and the stream's `open_on`, `from_bytes_on` and
+`seek_on` take a `brightkiln::Runner` whose cancel flag another thread may set; the decoders check it between frames,
+packets and blocks of samples, and the call then fails with `ErrorKind::Cancelled`. With the flag not set, the result
+is the plain call's. From C these are `bk_audio_decode_ctl`, `bk_audio_decode_file_ctl`, `bk_audio_stream_open_ctl`,
+`bk_audio_stream_open_memory_ctl` and `bk_audio_stream_seek_ctl` with a `BkControl`; from Python, `control=`.
+
+```rust
+use brightkiln::audio::decode::decode_file_on;
+use brightkiln::Runner;
+use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
+
+let stop = Arc::new(AtomicBool::new(false));
+let runner = Runner::new(1).with_cancel(stop.clone());
+let sound = decode_file_on("tests/assets/audio/tone.flac", &runner).unwrap();
+assert!(sound.frames() > 0);
+stop.store(true, Ordering::Relaxed); // as another thread would, to stop a decode under way
+assert!(decode_file_on("tests/assets/audio/tone.flac", &runner).unwrap_err().is_cancelled());
 ```
 
 **A damaged file** gives back what could be decoded before the damage when there is any, and an error when there is

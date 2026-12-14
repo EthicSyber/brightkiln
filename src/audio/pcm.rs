@@ -39,6 +39,16 @@ impl PcmKind {
     }
 }
 
+/// [`convert`] a megabyte at a time, checking the `_on` call's cancel flag between them (0.36; the same samples).
+pub(crate) fn convert_checked(kind: PcmKind, b: &[u8], out: &mut Vec<f32>) -> Result<(), String> {
+    let step = (1 << 20) / kind.bytes() * kind.bytes();
+    for part in b.chunks(step) {
+        super::cancel::check()?;
+        convert(kind, part, out);
+    }
+    Ok(())
+}
+
 /// Converts whole samples (`b.len()` a multiple of the sample size), appending to `out`.
 pub(crate) fn convert(kind: PcmKind, b: &[u8], out: &mut Vec<f32>) {
     match kind {
@@ -148,12 +158,12 @@ impl Layout {
                 Ok(())
             }
             Codec::Ima(block) => {
-                let s = adpcm::decode_ima(b, self.channels, *block)?;
+                let s = adpcm::decode_ima_text(b, self.channels, *block)?;
                 out.extend(s.iter().map(|&v| v as f32 / 32768.0));
                 Ok(())
             }
             Codec::Ms(block, pairs) => {
-                let s = adpcm::decode_ms(b, self.channels, *block, pairs)?;
+                let s = adpcm::decode_ms_text(b, self.channels, *block, pairs)?;
                 out.extend(s.iter().map(|&v| v as f32 / 32768.0));
                 Ok(())
             }

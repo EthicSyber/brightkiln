@@ -10425,7 +10425,9 @@ size_t bk_audio_detect_format(const uint8_t *data,
 
 #if defined(BK_AUDIO)
 /**
- * Decodes audio file bytes (WAV, AIFF, CAF, FLAC, Ogg Vorbis, MP3). `BK_ERR_DECODE` if they cannot be read.
+ * Decodes audio file bytes (WAV, AIFF, CAF, FLAC, Ogg Vorbis, MP3). `BK_ERR_DECODE` if they cannot be read,
+ * `BK_ERR_UNSUPPORTED` for a recognised format that is not supported (MP4, Matroska, Ogg Opus, MP3 Layer I and II),
+ * `BK_ERR_LIMIT` for more audio than a buffer holds.
  */
 int32_t bk_audio_decode(const uint8_t *data,
                         size_t len,
@@ -10434,12 +10436,33 @@ int32_t bk_audio_decode(const uint8_t *data,
 
 #if defined(BK_AUDIO)
 /**
- * Reads and decodes a file (`path` is `len` bytes of UTF-8). `BK_ERR_IO` if it cannot be read, `BK_ERR_DECODE` if it is
- * not audio this library reads.
+ * `bk_audio_decode` with a control (null: none): its cancel flag is checked between frames, packets and blocks of
+ * samples, and a cancelled call gives `BK_ERR_CANCELLED` (0.36).
+ */
+int32_t bk_audio_decode_ctl(const uint8_t *data,
+                            size_t len,
+                            const BkControl *control,
+                            BkAudioBuffer **out_buffer);
+#endif
+
+#if defined(BK_AUDIO)
+/**
+ * Reads and decodes a file (`path` is `len` bytes, the system's). `BK_ERR_IO` if it cannot be read, `BK_ERR_LIMIT`
+ * if it is over 1 GiB, and `bk_audio_decode`'s statuses for its contents.
  */
 int32_t bk_audio_decode_file(const char *path,
                              size_t len,
                              BkAudioBuffer **out_buffer);
+#endif
+
+#if defined(BK_AUDIO)
+/**
+ * `bk_audio_decode_file` with a control (null: none), as `bk_audio_decode_ctl` (0.36).
+ */
+int32_t bk_audio_decode_file_ctl(const char *path,
+                                 size_t len,
+                                 const BkControl *control,
+                                 BkAudioBuffer **out_buffer);
 #endif
 
 #if defined(BK_AUDIO)
@@ -11023,12 +11046,24 @@ int32_t bk_sound_board_is_active(const BkSoundboard *b, size_t index);
 
 #if defined(BK_AUDIO)
 /**
- * Opens a file for streaming (`path` is `len` bytes of UTF-8): WAV, AIFF, CAF, FLAC, Ogg Vorbis or MP3. Only the headers
- * are read now. `BK_ERR_IO` if the file cannot be opened, `BK_ERR_DECODE` if it is not audio this library streams.
+ * Opens a file for streaming (`path` is `len` bytes, the system's): WAV, AIFF, CAF, FLAC, Ogg Vorbis or MP3. Only
+ * the headers are read now. `BK_ERR_IO` if the file cannot be opened, `BK_ERR_DECODE` if it is not audio this library
+ * streams, `BK_ERR_UNSUPPORTED` for a recognised format that is not supported.
  */
 int32_t bk_audio_stream_open(const char *path,
                              size_t len,
                              BkAudioStream **out_stream);
+#endif
+
+#if defined(BK_AUDIO)
+/**
+ * `bk_audio_stream_open` with a control (null: none): finding an MP3's first frame past junk checks its cancel flag,
+ * and a cancelled call gives `BK_ERR_CANCELLED` (0.36).
+ */
+int32_t bk_audio_stream_open_ctl(const char *path,
+                                 size_t len,
+                                 const BkControl *control,
+                                 BkAudioStream **out_stream);
 #endif
 
 #if defined(BK_AUDIO)
@@ -11039,6 +11074,16 @@ int32_t bk_audio_stream_open(const char *path,
 int32_t bk_audio_stream_open_memory(const uint8_t *data,
                                     size_t len,
                                     BkAudioStream **out_stream);
+#endif
+
+#if defined(BK_AUDIO)
+/**
+ * `bk_audio_stream_open_memory` with a control (null: none), as `bk_audio_stream_open_ctl` (0.36).
+ */
+int32_t bk_audio_stream_open_memory_ctl(const uint8_t *data,
+                                        size_t len,
+                                        const BkControl *control,
+                                        BkAudioStream **out_stream);
 #endif
 
 #if defined(BK_AUDIO)
@@ -11090,6 +11135,17 @@ int32_t bk_audio_stream_read(BkAudioStream *s,
  */
 int32_t bk_audio_stream_seek(BkAudioStream *s,
                              uint64_t frame);
+#endif
+
+#if defined(BK_AUDIO)
+/**
+ * `bk_audio_stream_seek` with a control (null: none): walking an MP3's frames to the target and decoding up to it
+ * check its cancel flag. A cancelled seek gives `BK_ERR_CANCELLED`; one cancelled under way leaves the stream at
+ * frame 0, one cancelled before it starts where it was (0.36).
+ */
+int32_t bk_audio_stream_seek_ctl(BkAudioStream *s,
+                                 uint64_t frame,
+                                 const BkControl *control);
 #endif
 
 #if defined(BK_AUDIO)
@@ -13426,7 +13482,7 @@ size_t bk_timers_live_handles(void);
 
 /**
  * Start a timer that is first due `delay_ms` from now and then, if `repeat_ms` is not 0, every `repeat_ms`.
- * Its id is written to `*out_id`. `BK_ERR_INVALID` if there are too many timers.
+ * Its id is written to `*out_id`. `BK_ERR_LIMIT` if there are too many timers (0.36; was `BK_ERR_INVALID`).
  */
 int32_t bk_timers_add(BkTimers *t,
                       uint64_t delay_ms,
@@ -22824,7 +22880,8 @@ int32_t bk_gpu_window_drop_path(const BkGpuWindow *d,
 #if (defined(BK_GPU) && defined(BK_WINDOW))
 /**
  * Grab the mouse cursor: 0 free, 1 confined to the window, 2 locked in place. `BK_ERR_DISPLAY` (with a
- * message from `bk_last_error_message`) if the platform does not support that mode.
+ * message from `bk_last_error_message`) if the platform does not support that mode, `BK_ERR_INVALID` for
+ * another mode.
  */
 int32_t bk_gpu_window_set_cursor_grab(const BkGpuWindow *d,
                                       uint32_t mode);
@@ -23230,7 +23287,8 @@ int32_t bk_display_drop_path(const BkDisplay *d,
 #if defined(BK_WINDOW)
 /**
  * Grab the mouse cursor: 0 free, 1 confined to the window, 2 locked in place. `BK_ERR_DISPLAY` (with a
- * message from `bk_last_error_message`) if the platform does not support that mode.
+ * message from `bk_last_error_message`) if the platform does not support that mode, `BK_ERR_INVALID` for another
+ * mode.
  */
 int32_t bk_display_set_cursor_grab(const BkDisplay *d,
                                    uint32_t mode);

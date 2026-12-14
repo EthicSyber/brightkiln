@@ -2,7 +2,7 @@
 //! PNG/JPEG decode and PNG encode for surfaces, through the in-house codecs in [`crate::imaging`], with limits
 //! against decompression bombs.
 
-use crate::imaging::{jpeg, png, ColorSpace, ConvertOptions, Limits, Mode, PixelFormat, Raster};
+use crate::imaging::{jpeg, png, ColorSpace, ConvertOptions, ImagingError, Limits, Mode, PixelFormat, Raster};
 use crate::surface::{Surface, BK_MAX_PIXELS};
 
 /// The widest and tallest image accepted.
@@ -20,23 +20,27 @@ fn limits() -> Limits {
 /// Decodes PNG or JPEG bytes into a surface (8-bit sRGB RGBA), with limits on the size: at most 16384 pixels wide
 /// or tall and 2^27 pixels in all. The EXIF orientation is applied; grey, palette, 16-bit, 12-bit and CMYK images
 /// all end as RGBA; a PNG tagged as linear keeps its stored values. Metadata is not kept.
-pub fn decode(bytes: &[u8]) -> Result<Surface, String> {
+///
+/// Errors (0.36: were a `String`) are [`ImagingError`]s: [`Format`](crate::imaging::ErrorKind::Format) for a
+/// damaged or unknown file, [`Limit`](crate::imaging::ErrorKind::Limit) for one too large; the message names the
+/// format (`PNG: ...`).
+pub fn decode(bytes: &[u8]) -> Result<Surface, ImagingError> {
+    let named = |name: &str, e: ImagingError| ImagingError { message: format!("{name}: {}", e.message), ..e };
     let raster = if bytes.starts_with(&PNG_SIGNATURE) {
         let o = png::DecodeOptions { limits: limits(), keep_metadata: false, ..png::DecodeOptions::default() };
-        png::decode(bytes, &o).map_err(|e| format!("PNG: {e}"))?.raster
+        png::decode(bytes, &o).map_err(|e| named("PNG", e))?.raster
     } else if bytes.starts_with(&[0xFF, 0xD8]) {
         let o = jpeg::DecodeOptions { limits: limits(), keep_metadata: false, ..jpeg::DecodeOptions::default() };
-        jpeg::decode(bytes, &o).map_err(|e| format!("JPEG: {e}"))?.raster
+        jpeg::decode(bytes, &o).map_err(|e| named("JPEG", e))?.raster
     } else {
-        return Err("not a PNG or JPEG file".to_string());
+        return Err(ImagingError::format("not a PNG or JPEG file"));
     };
-    let raster = stored_values(raster).map_err(|e| e.to_string())?;
-    raster.to_surface(&ConvertOptions::default()).map_err(|e| e.to_string())
+    stored_values(raster)?.to_surface(&ConvertOptions::default())
 }
 
 /// The raster with its values read as sRGB, as surfaces have always loaded them (a PNG whose gamma says linear is
 /// not converted).
-fn stored_values(r: Raster) -> Result<Raster, crate::imaging::ImagingError> {
+fn stored_values(r: Raster) -> Result<Raster, ImagingError> {
     let fmt = r.format();
     if fmt.space != ColorSpace::Linear {
         return Ok(r);
@@ -50,9 +54,8 @@ fn stored_values(r: Raster) -> Result<Raster, crate::imaging::ImagingError> {
 }
 
 /// Encodes a surface as PNG (the default [`png::EncodeOptions`]: the smallest lossless form of its pixels).
-pub fn encode_png(s: &Surface) -> Result<Vec<u8>, String> {
-    let r = Raster::from_surface(s).map_err(|e| e.to_string())?;
-    png::encode(&r, &png::EncodeOptions::default()).map_err(|e| e.to_string())
+pub fn encode_png(s: &Surface) -> Result<Vec<u8>, ImagingError> {
+    png::encode(&Raster::from_surface(s)?, &png::EncodeOptions::default())
 }
 
 #[cfg(test)]
@@ -71,10 +74,10 @@ mod tests {
 
     #[test]
     fn garbage_is_an_error_not_a_panic() {
-        assert_eq!(decode(b"").unwrap_err(), "not a PNG or JPEG file");
-        assert_eq!(decode(b"not an image at all").unwrap_err(), "not a PNG or JPEG file");
-        assert!(decode(&PNG_SIGNATURE).unwrap_err().starts_with("PNG: "));
-        assert!(decode(&[0xFF, 0xD8, 0xFF]).unwrap_err().starts_with("JPEG: "));
+        assert_eq!(decode(b"").unwrap_err().message, "not a PNG or JPEG file");
+        assert_eq!(decode(b"not an image at all").unwrap_err().message, "not a PNG or JPEG file");
+        assert!(decode(&PNG_SIGNATURE).unwrap_err().message.starts_with("PNG: "));
+        assert!(decode(&[0xFF, 0xD8, 0xFF]).unwrap_err().message.starts_with("JPEG: "));
     }
 
     #[test]
@@ -89,7 +92,7 @@ mod tests {
             let crc = crate::compress::crc32_update(0, &f[12..29]);
             f[29..33].copy_from_slice(&crc.to_be_bytes());
             let e = decode(&f).unwrap_err();
-            assert!(e.starts_with("PNG: "), "{e}");
+            assert!(e.message.starts_with("PNG: "), "{e}");
         }
     }
 }

@@ -37,7 +37,11 @@ impl ImaChannel {
 
 /// Decode IMA ADPCM: `data` is the sound data, in blocks of `block_align` bytes. Returns interleaved 16-bit samples
 /// (whole blocks; the last block may run past the real end of the sound).
-pub fn decode_ima(data: &[u8], channels: usize, block_align: usize) -> Result<Vec<i16>, String> {
+pub fn decode_ima(data: &[u8], channels: usize, block_align: usize) -> Result<Vec<i16>, super::AudioError> {
+    decode_ima_text(data, channels, block_align).map_err(super::AudioError::decode)
+}
+
+pub(crate) fn decode_ima_text(data: &[u8], channels: usize, block_align: usize) -> Result<Vec<i16>, String> {
     if channels == 0 || block_align < 4 * channels + 4 * channels || (block_align - 4 * channels) % (4 * channels) != 0
     {
         return Err(format!("unsupported IMA ADPCM block size ({block_align} bytes for {channels} channels)"));
@@ -45,6 +49,7 @@ pub fn decode_ima(data: &[u8], channels: usize, block_align: usize) -> Result<Ve
     let groups = (block_align - 4 * channels) / (4 * channels);
     let mut out = Vec::with_capacity(data.len() * 2);
     for block in data.chunks(block_align) {
+        super::cancel::check()?;
         if block.len() < 4 * channels {
             break;
         }
@@ -101,6 +106,15 @@ pub fn decode_ms(
     channels: usize,
     block_align: usize,
     coefficients: &[(i32, i32)],
+) -> Result<Vec<i16>, super::AudioError> {
+    decode_ms_text(data, channels, block_align, coefficients).map_err(super::AudioError::decode)
+}
+
+pub(crate) fn decode_ms_text(
+    data: &[u8],
+    channels: usize,
+    block_align: usize,
+    coefficients: &[(i32, i32)],
 ) -> Result<Vec<i16>, String> {
     let header = 7 * channels;
     if channels == 0 || channels > 2 || block_align < header || coefficients.is_empty() {
@@ -108,6 +122,7 @@ pub fn decode_ms(
     }
     let mut out = Vec::with_capacity(data.len() * 4);
     for block in data.chunks(block_align) {
+        super::cancel::check()?;
         if block.len() < header {
             break;
         }

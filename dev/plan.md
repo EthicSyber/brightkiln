@@ -218,15 +218,33 @@ a hit under a shared borrow (no reference counts change). The drawing calls are 
 pay about 12 ns for the lookup and lock, which no checked handle avoids: per-pixel work goes through
 `bk_surface_pixels` (said in `docs/c-api.md`).
 
-## 1c2 and 1c3: next (agreed)
+## 1c2a: done
 
-- 1c2: typed Rust errors for the `Result<_, String>` calls (audio, windows, actions, gamepad, timers, cursor,
-  shortcuts, text editing), C statuses from their kind, Python classes under `BrightkilnError`; audio's control
-  (`AudioError` with a `Cancelled` kind, `bk_audio_decode_file_ctl` and the stream calls' `_ctl` forms, Rust `_on`
-  forms, Python `control=`); `WindowMode` / `SurfaceMode` enums in Rust; `_from_text` for the blit, tile-body and
-  window option structs (Python `.from_text`, window defaults taken from C); Python's typed ECS component
-  properties; Rust's `Ui::last_draw_list`, `layout_font`, `inspector_count`, `GeneralCategory::abbr` public;
-  `BkEditorOptions` with `files_root`, `thumbnail_cache`, `utc_offset` and the places as text; then
+Typed errors and audio's control. One shared `brightkiln::ErrorKind` (`src/error.rs`) and a macro, `area_error!`,
+that makes each area's error a `#[non_exhaustive]` struct of a kind and a message (`new`, `is_cancelled`, `Display`
+as the message, `From<String>` and `From<&str>` as `Invalid`, crate-private `fail()` setting C's last error and
+giving the kind's status): `AudioError`, `WindowError` (in `window_size`, also for `cursor` and `GpuDisplay`'s window
+calls), `ActionsError`, `GamepadError`, `TimersError`. The decoders keep `String` inside (`decode_*_text`, `read_stream`'s
+too) and their public forms map the message with `AudioError::decode` (cancelled while the flag is set,
+`Unsupported` for "not supported", `Limit` for "that is too much audio", else `Decode`); window-system failures are
+marked `Display` where they arise (event loop, softbuffer, present, cursor grab, run), sizes `Limit`. Internal
+streaming decoders (`FlacStream`, `Mp3Stream`, ... over a crate-private `Window`) stay on `String`.
+
+Audio's control: `audio::cancel` holds the `_on` call's flag in a thread-local for its duration (restored on drop,
+so nested calls and panics leave none), and the decoders call `cancel::check()?` in their loops; `_on` calls check
+the flag before starting and again after (`decode::cancelled_after`: a decoder that keeps what came before damage may
+have stopped at the cancel). C `_ctl` forms take a `BkControl` (`ffi_imaging::control_runner`), the plain calls are
+them with null. Choices made with the maintainer: the error is a struct with a kind (as 1b2's `DataError`), not an
+enum; `bk_audio_stream_read` takes no control (bounded by the frames asked for); Python's `InputError` covers actions
+and gamepads, timers keep `BrightkilnError`. Left: `Ui::check_text_field` (a fuzz check, `#[doc(hidden)]`) and
+`fontgen`'s calls keep `String`; the GPU window calls that give `GpuError` keep it.
+
+## 1c2b and 1c3: next (agreed)
+
+- 1c2b: `WindowMode` / `SurfaceMode` enums in Rust (and `VsyncMode`, `CursorGrab`, agreed); `_from_text` for the
+  blit, tile-body and window option structs (Python `.from_text`, window defaults taken from C); Python's typed ECS
+  component properties; Rust's `Ui::last_draw_list`, `layout_font`, `inspector_count`, `GeneralCategory::abbr`
+  public; `BkEditorOptions` with `files_root`, `thumbnail_cache`, `utc_offset` and the places as text; then
   `scripts/audit_api.py --check` with `tests/api_conventions.rs`.
 - 1c3: setters that cannot lose a change (C's layer setters, Python's `Meta`, `Animation` and `Layer` properties:
   a setter per field or one locked read-modify-write); C and Python parity with Rust (batch `output_format`,

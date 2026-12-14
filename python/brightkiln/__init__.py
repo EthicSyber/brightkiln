@@ -117,6 +117,48 @@ class BrightkilnError(RuntimeError):
     """Raised when the native library reports a failure."""
 
 
+# The kind of each C status, as `WindowError.kind`, `InputError.kind` and `audio.AudioError.kind` give it.
+_KINDS = {
+    -1: "null", -2: "panic", -3: "display", -4: "invalid", -5: "decode", -6: "gpu", -7: "handle", -8: "device",
+    -9: "io", -10: "unsupported", -11: "limit", -12: "cancelled",
+}
+
+
+def _kinded(cls, code, names=None):
+    """An exception of class `cls` for C status `code`, with the library's message, `code` and `kind`."""
+    e = cls(f"brightkiln: {(names or _ERRORS).get(code, 'error')} (code {code}): {_last_error()}")
+    e.code, e.kind = code, _KINDS.get(code, "error")
+    return e
+
+
+class WindowError(BrightkilnError):
+    """A window call failed (0.36; was `BrightkilnError` itself, which this is one of): `kind` says how
+    (``"display"`` for the window system, ``"invalid"`` for an argument, ``"limit"``, ...) and `code` is the C
+    status. Opening a window that cannot be opened raises one too."""
+
+    code = 0
+    kind = "error"
+
+
+class InputError(BrightkilnError):
+    """An `actions` or `gamepad` call failed (0.36): `kind` (``"invalid"``, ``"unsupported"`` for a pad that cannot
+    rumble, ...) and `code`, the C status. An invalid argument raises `InvalidInputError`, which is a `ValueError`
+    too, as before."""
+
+    code = 0
+    kind = "error"
+
+
+class InvalidInputError(InputError, ValueError):
+    """An `actions` or `gamepad` call given an invalid argument or text (`InputError` and `ValueError`)."""
+
+
+def _check_window(code):
+    """`_check` for the window calls: a `WindowError`."""
+    if code != 0:
+        raise _kinded(WindowError, code)
+
+
 def _last_error():
     """The native library's message for the most recent failure on this thread ('' if none)."""
     n = _L.bk_last_error_message(None, 0)
@@ -927,7 +969,7 @@ def _run_loop(native_run, handle, target, on_frame, on_event, fps, window=None):
         _flush_released()
     if errors:
         raise errors[0]
-    _check(code)
+    _check_window(code)
 
 
 class _CWindowOptions(ctypes.Structure):
@@ -1071,7 +1113,7 @@ class _WindowControls:
         _flush_released()
         native_set = self._c("set_on_frame")
         if on_frame is None:
-            _check(native_set(h, None))
+            _check_window(native_set(h, None))
             return
         target = self._frame_target()
 
@@ -1089,7 +1131,7 @@ class _WindowControls:
         code = native_set(h, ctypes.byref(_CFrameFn(token, cb, _RELEASE)))
         if code < 0:
             _frame_keep.pop(token, None)
-            _check(code)
+            _check_window(code)
 
     def has_on_frame(self):
         """True while the window has a frame callback (`set_on_frame`); False once it is closed."""
@@ -1098,7 +1140,7 @@ class _WindowControls:
 
     def _pointer_state(self):
         state = _CPointer()
-        _check(self._c("pointer_state")(self._need(), ctypes.byref(state)))
+        _check_window(self._c("pointer_state")(self._need(), ctypes.byref(state)))
         return state
 
     def has_focus(self):
@@ -1109,7 +1151,7 @@ class _WindowControls:
         """True while the key with this code (a `K_` constant) is held in this window (as of its last event)."""
         r = self._c("key_down")(self._need(), int(code))
         if r < 0:
-            _check(r)
+            _check_window(r)
         return r == 1
 
     def get_pressed_keys(self):
@@ -1136,7 +1178,7 @@ class _WindowControls:
         `win.set_cursor(ui.cursor())` once a frame. Cheap to call every frame (the window system is asked only when
         the shape changes); a hidden cursor keeps its shape for when it shows again."""
         shape = _cursor_shape(shape)
-        _check(self._c("set_cursor")(self._need(), shape))
+        _check_window(self._c("set_cursor")(self._need(), shape))
 
     def get_cursor(self):
         """The cursor shape set for this window (`CURSOR_ARROW` until `set_cursor`)."""
@@ -1146,7 +1188,7 @@ class _WindowControls:
         """True if the drawing surface (a GPU window's canvas) follows the window's size (see `set_follow`)."""
         m = self._c("surface_mode")(self._need())
         if m < 0:
-            _check(m)
+            _check_window(m)
         return m == 1
 
     def set_follow(self, follow, high_dpi=True):
@@ -1155,25 +1197,25 @@ class _WindowControls:
         pixels; the top-left pixels are kept) and queues a `VIDEORESIZE` event with its size; turning it off keeps
         the current size. The Surface or Canvas object stays the same."""
         h = self._need()
-        _check(self._c("set_surface_mode")(h, 1 if _flag(follow, "follow") else 0, int(_flag(high_dpi, "high_dpi"))))
+        _check_window(self._c("set_surface_mode")(h, 1 if _flag(follow, "follow") else 0, int(_flag(high_dpi, "high_dpi"))))
 
     def get_scale(self):
         """The window's scale factor: screen pixels per logical pixel (2.0 on most high-DPI screens). A UI drawn
         on a following high-DPI surface looks right at this scale (`Ui.scale`)."""
         v = ctypes.c_double()
-        _check(self._c("scale_factor")(self._need(), ctypes.byref(v)))
+        _check_window(self._c("scale_factor")(self._need(), ctypes.byref(v)))
         return v.value
 
     def get_window_size(self):
         """The window's size in screen pixels, (width, height)."""
         w, h = c_uint32(), c_uint32()
-        _check(self._c("window_size")(self._need(), ctypes.byref(w), ctypes.byref(h)))
+        _check_window(self._c("window_size")(self._need(), ctypes.byref(w), ctypes.byref(h)))
         return (w.value, h.value)
 
     def set_resizable(self, resizable):
         """Let the user resize the window (True) or not."""
         h = self._need()
-        _check(self._c("set_resizable")(h, int(_flag(resizable, "resizable"))))
+        _check_window(self._c("set_resizable")(h, int(_flag(resizable, "resizable"))))
 
     def set_min_size(self, size):
         """The smallest size the user can make the window, in logical pixels (None, or 0 on a side, for no limit).
@@ -1181,7 +1223,7 @@ class _WindowControls:
         h = self._need()
         lo = _limit(size)
         _check_limits(lo, self._max)
-        _check(self._c("set_min_size")(h, *lo))
+        _check_window(self._c("set_min_size")(h, *lo))
         self._min = lo
 
     def set_max_size(self, size):
@@ -1190,7 +1232,7 @@ class _WindowControls:
         h = self._need()
         hi = _limit(size)
         _check_limits(self._min, hi)
-        _check(self._c("set_max_size")(h, *hi))
+        _check_window(self._c("set_max_size")(h, *hi))
         self._max = hi
 
     def get_window_mode(self):
@@ -1198,7 +1240,7 @@ class _WindowControls:
         (the user may have changed it)."""
         m = self._c("window_mode")(self._need())
         if m < 0:
-            _check(m)
+            _check_window(m)
         return m
 
     def set_window_mode(self, mode, monitor=None, video_mode=None):
@@ -1221,7 +1263,7 @@ class _WindowControls:
         r = self._c("set_window_mode")(h, mode, mon, vm)
         if r == _ERR_INVALID:
             raise ValueError(_last_error())
-        _check(r)
+        _check_window(r)
 
     def is_mode_changing(self):
         """True while a mode change from `set_window_mode` is still under way or waiting for an earlier one to finish
@@ -1234,7 +1276,7 @@ class _WindowControls:
         h, out = self._need(), []
         n = self._c("monitor_count")(h)
         if n < 0:
-            _check(n)
+            _check_window(n)
         for i in range(n):
             info = _CMonitorInfo()
             if self._c("monitor_info")(h, i, ctypes.byref(info)) != 0:
@@ -1255,7 +1297,7 @@ class _WindowControls:
         r = self._c("current_monitor")(self._need(), ctypes.byref(v))
         if r == _ERR_INVALID:
             return None
-        _check(r)
+        _check_window(r)
         return v.value
 
     def list_modes(self, monitor=None):
@@ -1303,7 +1345,7 @@ class Window(_WindowControls):
             raise _window_open_error()
         self._h, (self._min, self._max) = h, (lo, hi)
         code, s = _made(_L.bk_display_surface, h)
-        _check(code)
+        _check_window(code)
         self.surface = Surface._borrow(s)
         _register_window("bk_display_", lambda ref=_weakref.ref(self): getattr(ref(), "_h", None), self)
         return self.surface
@@ -1357,7 +1399,7 @@ class Window(_WindowControls):
         """Ask for the window to be resized (logical pixels). The window system may decline. A fixed surface
         keeps its size and is scaled to fit; a following one takes the new size (see `set_follow`)."""
         w, h = _size(size)
-        _check(_L.bk_display_set_size(self._need(), w, h))
+        _check_window(_L.bk_display_set_size(self._need(), w, h))
 
     def run(self, on_frame, on_event=None, fps=60):
         """Run a callback-driven main loop instead of polling.
@@ -1376,19 +1418,21 @@ class Window(_WindowControls):
 
     def flip(self):
         """Show what you have drawn on the window's surface. Call it once per frame (not needed inside `run()`)."""
-        _check(_L.bk_display_flip(self._need()))
+        _check_window(_L.bk_display_flip(self._need()))
 
     update = flip
 
     def set_caption(self, title):
         """Change the window's title."""
-        _check(_L.bk_display_set_title(self._need(), str(title).encode()))
+        _check_window(_L.bk_display_set_title(self._need(), str(title).encode()))
 
 
 def _window_open_error():
     msg = _last_error()
     base = "could not open a window (is a display available?)"
-    return RuntimeError(f"{base}: {msg}" if msg else base)
+    e = WindowError(f"{base}: {msg}" if msg else base)
+    e.kind = "display"
+    return e
 
 
 class _Display(Window):
@@ -1894,7 +1938,7 @@ from . import gamepad  # noqa: E402
 from . import actions  # noqa: E402
 
 __all__ = [
-    "Surface", "Font", "BrightkilnError", "Control", "Cancelled", "SpriteSheet", "Animation", "draw", "image", "gpu", "audio", "gamepad", "actions", "display", "event", "Event", "Clock", "key", "mouse",
+    "Surface", "Font", "BrightkilnError", "WindowError", "InputError", "InvalidInputError", "Control", "Cancelled", "SpriteSheet", "Animation", "draw", "image", "gpu", "audio", "gamepad", "actions", "display", "event", "Event", "Clock", "key", "mouse",
     "Scheduler", "Timer", "timer", "TIMER",
     "QUIT", "KEYDOWN", "KEYUP", "MOUSEMOTION", "MOUSEBUTTONDOWN", "MOUSEBUTTONUP", "VIDEORESIZE", "MOUSEWHEEL",
     "MOUSEENTER", "MOUSELEAVE", "FOCUSGAINED", "FOCUSLOST", "TEXTINPUT", "DROPFILE",

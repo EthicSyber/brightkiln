@@ -75,7 +75,7 @@ impl Menus {
         for &(name, keys) in all {
             let c = command(ui, name)?;
             if !keys.is_empty() {
-                let chord = Chord::parse(keys).map_err(UiError::Shortcut)?;
+                let chord = Chord::parse(keys)?;
                 if !ui.shortcuts(c)?.iter().any(|&(k, s)| k == chord && s == Scope::Global) {
                     ui.bind_shortcut(c, chord, Scope::Global)?;
                 }

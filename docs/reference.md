@@ -6,7 +6,8 @@ or there.
 
 Contents, in the tutorial's order:
 
-- [Conventions](#conventions) and [BrightkilnError](#brightkilnerror)
+- [Conventions](#conventions), [BrightkilnError](#brightkilnerror), [WindowError](#windowerror) and
+  [InputError](#inputerror-invalidinputerror)
 - Pictures: [Surface](#surface), [draw](#draw), [image](#image), [Font](#font)
 - Text: [text](#text), [unicode](#unicode)
 - Windows and input: [display](#display), [Window (software)](#window-software),
@@ -44,8 +45,10 @@ import brightkiln as bk
 - **Targets.** Wherever a function takes a *target* it accepts a `Surface` or a `gpu.Canvas`.
 - **Errors.** Problems reported by the native library raise `BrightkilnError` (a `RuntimeError`), with the
   library's explanation in the message. Each module's own errors subclass it (`imaging.ImagingError`,
-  `data.DataError`, `compress.CompressError`, `text.TextError`, `ecs.WorldTextError`); those about bad input are
-  also `ValueError`s.
+  `data.DataError`, `compress.CompressError`, `text.TextError`, `ecs.WorldTextError`, `audio.AudioError`,
+  `WindowError`, `InputError`); those about bad input are also `ValueError`s. `audio.AudioError`, `WindowError`
+  and `InputError` carry `kind` (`"invalid"`, `"io"`, `"decode"`, `"unsupported"`, `"limit"`, `"device"`,
+  `"display"`, `"cancelled"`, ...) and `code` (the C status).
 - **Paths.** A path is a `str`, `bytes` or any path-like object (`pathlib.Path`), passed to the library as the
   system's bytes (`os.fsencode`), so a file name that is not UTF-8 works where the file system has one (Linux;
   macOS's take UTF-8 names only), as `os.listdir` gives it; paths the library gives back are `str` (`os.fsdecode`) and name the same file. Paths inside JSON
@@ -57,13 +60,26 @@ import brightkiln as bk
 
 An exception raised when the native library reports a failure. It subclasses `RuntimeError`.
 
+## WindowError
+
+A window call failed (software and GPU windows, `display`): a `BrightkilnError` with `kind` (`"display"` for the
+window system, `"invalid"` for an argument, `"limit"` for a surface too large) and `code`. Opening a window that
+cannot be opened raises one (`kind` `"display"`).
+
+## InputError, InvalidInputError
+
+An `actions` or `gamepad` call failed: a `BrightkilnError` with `kind` and `code` (`"unsupported"` for a pad that
+cannot rumble). An invalid argument or text raises `InvalidInputError`, an `InputError` that is also a `ValueError`
+(what these calls raised before 0.36).
+
 ## Control(threads=0)
 
 The settings of long calls, safe to share between threads: given as `control=` to the imaging calls (threads,
 cancelling, progress) and to the long data, compress, zip and ECS calls (`data.loads_json` and the other loads_*,
 `data.load`, `data.Document.parse`, `data.Document.load`, `compress.deflate`, `compress.inflate`,
 `compress.ZipReader` from a path, `compress.ZipReader.read`, `compress.ZipWriter.add`, `compress.ZipWriter.save`,
-`ecs.World.load`), which use its cancel flag only: they run on one thread. `imaging.Control` is this class.
+`ecs.World.load`, `audio.load`, `audio.loads`, `audio.AudioStream.open`, `audio.AudioStream.from_bytes`,
+`audio.AudioStream.seek`), which use its cancel flag only: they run on one thread. `imaging.Control` is this class.
 
 - `Control.threads`: threads used by imaging calls given this control (0: one per core); settable. Results never
   depend on it.
@@ -78,7 +94,7 @@ cancelling, progress) and to the long data, compress, zip and ECS calls (`data.l
 
 Raised by a call given a cancelled `Control`; a `BrightkilnError`. A cancelled call changes nothing it was given:
 no entry is added, no document or archive is made, no entity is loaded. Imaging calls raise `imaging.Cancelled`,
-which is one too (and an `imaging.ImagingError`).
+which is one too (and an `imaging.ImagingError`), and audio calls `audio.Cancelled` (an `audio.AudioError`).
 
 ## Surface
 
@@ -1590,7 +1606,8 @@ pads.close()
 - **Mappings.** A pad mapped wrongly, or not known, can be given a mapping of your own as text
   (`Gamepads.add_mappings`, format below); `Gamepads.mapping(pad)` writes a pad's current one in the same form, to
   start from.
-- **Errors** are `BrightkilnError`s with the library's message; buttons, axes and numbers that cannot be right raise
+- **Errors** are `InputError`s (`BrightkilnError`s with a `kind`) with the library's message; mapping text that is
+  wrong raises `InvalidInputError` (also a `ValueError`); buttons, axes and numbers that cannot be right raise
   `ValueError` or `TypeError` first. Asking for a pad that is not connected is not an error: its buttons are up and its
   axes 0, as for a pad at rest.
 
@@ -8176,21 +8193,25 @@ tutorial's [Sound and music](tutorial.md#19-sound-and-music) chapter and run `py
   refers to anything (a voice that has ended, an unloaded sound) is harmless: methods report it as not there (`False`,
   `None`).
 - **Threads.** Every object can be used from any thread; each native call locks the object it works on.
-- **Errors.** The library's checks raise `BrightkilnError` with its message ("invalid argument", "not a live handle",
-  "sound device error", "file error", "decode error"). Numbers that cannot reach C (negative counts, integers too large,
+- **Errors.** The library's checks raise `audio.AudioError` (a `BrightkilnError`) with its message ("invalid
+  argument", "not a live handle", "sound device error", "file error", "decode error", "not supported", "limit
+  exceeded") and a `kind` (`"invalid"`, `"handle"`, `"device"`, `"io"`, `"decode"`, `"unsupported"`, `"limit"`,
+  `"cancelled"`); a call given a cancelled `Control` raises `audio.Cancelled`, which is also `brightkiln.Cancelled`. Numbers that cannot reach C (negative counts, integers too large,
   a `bool` or a string for a number) raise `ValueError` or `TypeError` first.
 - **Choices** are strings: `audio.WAVEFORMS` (`"sine"`, `"square"`, `"triangle"`, `"saw"`, `"pulse"`), `audio.NOISES`
   (`"white"`, `"pink"`, `"brown"`), `audio.SWEEPS` (`"linear"`, `"exponential"`), `audio.WAV_FORMATS` (`"pcm16"`,
   `"pcm24"`, `"float32"`), `audio.FILTERS`, `audio.SHAPES`, `audio.PAD_MODES` (`"one-shot"`, `"loop"`, `"hold"`) and
   `audio.STREAM_READING` (`"thread"`, `"manual"`). Each is a dict from the name to the C constant.
 
-### audio.load(path)
+### audio.load(path, control=None)
 
-Read an audio file (WAV, AIFF, CAF, FLAC, Ogg Vorbis or MP3; the contents decide) into an `AudioBuffer`.
+Read an audio file (WAV, AIFF, CAF, FLAC, Ogg Vorbis or MP3; the contents decide) into an `AudioBuffer`. A
+[`Control`](#controlthreads0) given as `control` can cancel the decode from another thread (`audio.Cancelled`; the
+decoders check it between frames, packets and blocks of samples); with its flag not set the result is the same.
 
-### audio.loads(data)
+### audio.loads(data, control=None)
 
-Decode audio file bytes.
+Decode audio file bytes (`control` as in `audio.load`).
 
 ### audio.detect_format(data)
 
@@ -8448,11 +8469,12 @@ A pad's settings: `name`, `file`, `key` (`None` or an int), `mode` (`"one-shot"`
 A sound file read a piece at a time instead of decoded whole: memory use does not grow with the file's length. WAV, AIFF,
 CAF, FLAC, Ogg Vorbis and MP3 all stream (the formats `audio.load` reads, except those it refuses).
 
-### AudioStream(path)
+### AudioStream(path, control=None)
 
-Open a file for streaming; only its headers are read now (`AudioStream.open(path)` is the same).
-`AudioStream.from_bytes(data)` streams file bytes already in memory (they are copied). `BrightkilnError` ("file error" or
-"decode error") if the file cannot be opened or is not audio this library streams. `AudioStream.format` (`"wav"`,
+Open a file for streaming; only its headers are read now (`AudioStream.open(path, control=None)` is the same).
+`AudioStream.from_bytes(data, control=None)` streams file bytes already in memory (they are copied). `audio.AudioError`
+(`kind` `"io"`, `"decode"` or `"unsupported"`) if the file cannot be opened or is not audio this library streams. A
+`Control` given as `control` can cancel finding an MP3's first frame past junk (`audio.Cancelled`). `AudioStream.format` (`"wav"`,
 `"aiff"`, `"caf"`, `"flac"`, `"ogg"`, `"mp3"`), `AudioStream.sample_rate`, `AudioStream.channels`, `AudioStream.frames`
 and `AudioStream.duration` (seconds) are the file's; the last two are `None` if the file does not say.
 
@@ -8461,10 +8483,11 @@ and `AudioStream.duration` (seconds) are the file's; the last two are `None` if 
 Before it is played, a stream is a decoder: the next `frames` frames (1 to 2**20) as a new `AudioBuffer`, or `None` at the
 end. The samples are exactly those `audio.load` gives. `AudioStream.position` is the next frame `read` gives.
 
-### AudioStream.seek(frame)
+### AudioStream.seek(frame, control=None)
 
 Before it is played: go to frame `frame` (at the file's rate; past the end goes to the end). A playing stream is moved with
-`Mixer.seek`.
+`Mixer.seek`. A `Control` given as `control` can cancel walking to the frame (`audio.Cancelled`): one cancelled under way
+leaves the stream at frame 0, one cancelled before it starts where it was.
 
 ### AudioStream.state
 

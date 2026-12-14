@@ -18,6 +18,7 @@
 //! functions return 1 or 0. Text comes back as `bk_gamepads_mapping` gives it: written to `buf` without a terminating
 //! zero, cut to `cap` bytes, with its full length in `*len` (so a call with `cap` 0 asks for the length).
 
+use crate::actions::ActionsError;
 use crate::actions::{ActionId, ActionKind, Actions, Binding, RawInput};
 use crate::gamepad::{PadEvent, BK_PAD_KIND_NINTENDO};
 use crate::{
@@ -167,7 +168,7 @@ fn add(a: *mut BkActions, name: *const c_char, len: usize, id: *mut u32, kind: A
             ActionKind::Button => a.add_button(name),
             ActionKind::Axis => a.add_axis(name),
         }
-        .map_err(invalid)?;
+        .map_err(ActionsError::fail)?;
         put(id, new.index() as u32);
         Ok(BK_OK)
     })
@@ -387,7 +388,7 @@ pub unsafe extern "C" fn bk_actions_bind(a: *mut BkActions, id: u32, binding: *c
     with(a, |a| {
         let i = action(a, id)?;
         let b = self::binding(binding, len)?;
-        a.bind(i, b).map_err(invalid)?;
+        a.bind(i, b).map_err(ActionsError::fail)?;
         Ok(BK_OK)
     })
 }
@@ -446,7 +447,7 @@ pub unsafe extern "C" fn bk_actions_binding(
 pub unsafe extern "C" fn bk_actions_set_deadzone(a: *mut BkActions, id: u32, deadzone: f32) -> i32 {
     with(a, |a| {
         let i = action(a, id)?;
-        a.set_deadzone(i, deadzone).map_err(invalid)?;
+        a.set_deadzone(i, deadzone).map_err(ActionsError::fail)?;
         Ok(BK_OK)
     })
 }
@@ -467,7 +468,7 @@ pub unsafe extern "C" fn bk_actions_deadzone(a: *const BkActions, id: u32, deadz
 pub unsafe extern "C" fn bk_actions_set_threshold(a: *mut BkActions, id: u32, threshold: f32) -> i32 {
     with(a, |a| {
         let i = action(a, id)?;
-        a.set_threshold(i, threshold).map_err(invalid)?;
+        a.set_threshold(i, threshold).map_err(ActionsError::fail)?;
         Ok(BK_OK)
     })
 }
@@ -497,7 +498,7 @@ pub unsafe extern "C" fn bk_actions_save(a: *const BkActions, buf: *mut u8, cap:
 #[no_mangle]
 pub unsafe extern "C" fn bk_actions_load(a: *mut BkActions, text: *const c_char, len: usize) -> i32 {
     with(a, |a| {
-        a.load(self::text(text, len, "bindings text")?).map_err(invalid)?;
+        a.load(self::text(text, len, "bindings text")?).map_err(ActionsError::fail)?;
         Ok(BK_OK)
     })
 }
@@ -548,7 +549,7 @@ pub unsafe extern "C" fn bk_actions_listen(a: *mut BkActions) -> i32 {
 pub unsafe extern "C" fn bk_actions_listen_for(a: *mut BkActions, id: u32) -> i32 {
     with(a, |a| {
         let i = action(a, id)?;
-        a.listen_for(i).map_err(invalid)?;
+        a.listen_for(i).map_err(ActionsError::fail)?;
         Ok(BK_OK)
     })
 }

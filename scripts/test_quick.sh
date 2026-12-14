@@ -33,8 +33,13 @@ run "format" cargo fmt --check
 run "clippy (no default features)" cargo clippy --all-targets --no-default-features -- -D warnings
 
 LIBS=""; DOCS=""; TESTS=""; BENCHES=""; PROFILES=""; PYTESTS=""; CTESTS=""
+# "features default" (or "features gpu", ...) in the list: the lib, doc and integration tests are built with those
+# features instead of none (the audio and window tests need the default ones).
+FEAT="--no-default-features"; RELFEAT=""
 while IFS= read -r line; do
     case "$line" in
+        features\ default) FEAT=""; RELFEAT="" ;;
+        features\ *) FEAT="--features ${line#features }"; RELFEAT="$FEAT" ;;
         lib\ *) LIBS="$LIBS ${line#lib }" ;;
         doc\ *) DOCS="$DOCS ${line#doc }" ;;
         test\ *) TESTS="$TESTS --test ${line#test }" ;;
@@ -48,18 +53,21 @@ ${line#c }" ;;
 done < "$LIST"
 
 for f in $LIBS; do
-    run "lib tests: $f" cargo test --release --no-default-features --lib "$f"
+    # shellcheck disable=SC2086
+    run "lib tests: $f" cargo test --release $FEAT --lib "$f"
 done
 for f in $DOCS; do
-    run "doc tests: $f" cargo test --release --no-default-features --doc "$f"
+    # shellcheck disable=SC2086
+    run "doc tests: $f" cargo test --release $FEAT --doc "$f"
 done
 if [ -n "$TESTS" ]; then
     # shellcheck disable=SC2086
-    run "integration tests:$TESTS" cargo test --release --no-default-features $TESTS
+    run "integration tests:$TESTS" cargo test --release $FEAT $TESTS
 fi
 
 if [ -n "$PYTESTS" ] || [ -n "$CTESTS" ]; then
-    run "release library (for pytest and C tests)" cargo build --release
+    # shellcheck disable=SC2086
+    run "release library (for pytest and C tests)" cargo build --release $RELFEAT
 fi
 # C tests: "c <file in tests/c> [-D defines]", built against the release library and run
 echo "$CTESTS" | while read -r file defs; do

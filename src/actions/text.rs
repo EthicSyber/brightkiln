@@ -32,7 +32,9 @@
 //! id order, settings only where they differ from the defaults; loading that text into any set of actions gives each
 //! listed action the same settings and bindings, and saving again gives the same text.
 
-use super::{name_ok, ActionKind, Actions, Binding, Mods, BK_ACTION_DEFAULT_THRESHOLD, BK_ACTION_MAX_BINDINGS};
+use super::{
+    name_ok, ActionKind, Actions, ActionsError, Binding, Mods, BK_ACTION_DEFAULT_THRESHOLD, BK_ACTION_MAX_BINDINGS,
+};
 use crate::gamepad::{Half, AXIS_NAMES, BUTTON_NAMES};
 use crate::keys::KEYS;
 use std::collections::HashSet;
@@ -208,7 +210,7 @@ impl FromStr for Binding {
                 ))
             }
         };
-        b.validate()?;
+        b.validate().map_err(|e| e.message)?;
         Ok(b)
     }
 }
@@ -334,7 +336,7 @@ impl Actions {
     /// given, replacing its old bindings, and is added if it is not there yet; unlisted actions are left alone. Like
     /// every binding change, this makes no pressed or released edge. An error names the line (counted from 1, a `;`
     /// starting a new one) and what is wrong, and then nothing has changed.
-    pub fn load(&mut self, text: &str) -> Result<(), String> {
+    pub fn load(&mut self, text: &str) -> Result<(), ActionsError> {
         let mut entries = Vec::new();
         let mut seen = HashSet::new();
         let lines = text.split(['\n', ';']).map(|l| l.split('#').next().unwrap_or("").trim());
@@ -345,13 +347,13 @@ impl Actions {
             }
             let e = entry(line).map_err(at)?;
             if !seen.insert(e.name.clone()) {
-                return Err(at(format!("{:?} is listed twice", e.name)));
+                return Err(at(format!("{:?} is listed twice", e.name)).into());
             }
             if let Some(id) = self.id(&e.name) {
                 let have = self.actions[id.index()].kind;
                 if have != e.kind {
                     let word = |k| if k == ActionKind::Button { "a button" } else { "an axis" };
-                    return Err(at(format!("{:?} is {} action, not {}", e.name, word(have), word(e.kind))));
+                    return Err(at(format!("{:?} is {} action, not {}", e.name, word(have), word(e.kind))).into());
                 }
             }
             entries.push(e);

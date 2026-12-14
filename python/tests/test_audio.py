@@ -629,3 +629,60 @@ def test_streams_play_through_an_output_from_several_threads():
     out.mixer.close()  # an output's mixer outlives it, for rendering by hand
     gc.collect()
     assert audio.live_handles() == before
+
+
+def _asset(name):
+    return os.path.join(ROOT, "tests", "assets", "audio", name)
+
+
+def test_errors_are_audio_errors_with_a_kind():
+    """0.36: `AudioError` (a `BrightkilnError`) with the C status's kind."""
+    with pytest.raises(audio.AudioError) as e:
+        audio.load(_asset("tone_aac.m4a"))
+    assert (e.value.kind, e.value.code) == ("unsupported", -10)
+    with pytest.raises(audio.AudioError) as e:
+        audio.loads(b"not audio at all")
+    assert e.value.kind == "decode" and isinstance(e.value, bk.BrightkilnError)
+    with pytest.raises(audio.AudioError) as e:
+        audio.load("/no/such/file.wav")
+    assert e.value.kind == "io"
+    with pytest.raises(audio.AudioError) as e:
+        audio.Mixer(0, 2)
+    assert e.value.kind == "invalid"
+
+
+def test_a_control_cancels_decoding_and_streams():
+    """``control=``: with the flag not set the results are the plain calls'; set, `audio.Cancelled`, which is
+    `brightkiln.Cancelled` and an `AudioError` too."""
+    path = _asset("tone.flac")
+    with open(path, "rb") as f:
+        data = f.read()
+    c = bk.Control()
+    assert audio.load(path, control=c).samples() == audio.load(path).samples()
+    assert audio.loads(data, control=c).samples() == audio.loads(data).samples()
+    s = audio.AudioStream.open(path, control=c)
+    s.seek(1000, control=c)
+    assert s.position == 1000
+    c.cancel()
+    for call in (lambda: audio.load(path, control=c), lambda: audio.loads(data, control=c),
+                 lambda: audio.AudioStream.open(path, control=c), lambda: audio.AudioStream.from_bytes(data, control=c),
+                 lambda: s.seek(2000, control=c)):
+        with pytest.raises(audio.Cancelled) as e:
+            call()
+        assert isinstance(e.value, bk.Cancelled) and isinstance(e.value, audio.AudioError)
+        assert e.value.kind == "cancelled"
+    assert s.position == 1000
+    with pytest.raises(TypeError):
+        audio.load(path, control=object())
+    s.close()
+
+
+def test_a_decode_under_way_is_cancelled_from_another_thread():
+    with open(_asset("stereo_44k.mp3"), "rb") as f:
+        data = f.read() * 400
+    c = bk.Control()
+    t = threading.Timer(0.005, c.cancel)
+    t.start()
+    with pytest.raises(audio.Cancelled):
+        audio.loads(data, control=c)
+    t.join()

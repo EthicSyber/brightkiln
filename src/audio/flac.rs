@@ -383,10 +383,15 @@ fn decode_frame(bits: &mut Bits, info: &StreamInfo) -> Result<Frame, String> {
 }
 
 /// Read a FLAC file. If the data is damaged part way, everything before the damage is returned.
-pub fn decode_flac(data: &[u8]) -> Result<AudioBuffer, String> {
+pub fn decode_flac(data: &[u8]) -> Result<AudioBuffer, super::AudioError> {
+    decode_flac_text(data).map_err(super::AudioError::decode)
+}
+
+pub(crate) fn decode_flac_text(data: &[u8]) -> Result<AudioBuffer, String> {
     let mut stream = FlacStream::open(Window::new(SliceSource(data)))?;
     let mut out: Vec<f32> = Vec::new();
     loop {
+        super::cancel::check()?;
         let before = out.len();
         match stream.next(&mut out) {
             Ok(true) => {}
@@ -402,7 +407,7 @@ pub fn decode_flac(data: &[u8]) -> Result<AudioBuffer, String> {
     if out.is_empty() {
         return Err("the FLAC file holds no audio".to_string());
     }
-    AudioBuffer::from_samples(stream.info.sample_rate, stream.info.channels as u16, out)
+    AudioBuffer::from_samples(stream.info.sample_rate, stream.info.channels as u16, out).map_err(|e| e.message)
 }
 
 /// The first sample of the frame whose header starts `d`, if `d` starts with a whole frame header that passes its
@@ -714,7 +719,7 @@ mod tests {
         assert!(cut.frames() > 0 && cut.frames() < 11025);
         assert!(decode_flac(&good[..20]).is_err());
         assert!(decode_flac(b"fLaC").is_err());
-        assert!(decode_flac(b"not flac").unwrap_err().contains("not a FLAC"));
+        assert!(decode_flac(b"not flac").unwrap_err().message.contains("not a FLAC"));
     }
 
     #[test]

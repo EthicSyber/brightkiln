@@ -247,10 +247,10 @@ fn files_that_cannot_be_streamed_are_errors_when_opened() {
     for name in ["tone_aac.m4a", "tone_alac.m4a", "tone.mka", "tone.opus", "tone.wma"] {
         assert!(StreamDecoder::from_bytes(fixture(name)).is_err(), "{name}");
     }
-    assert!(StreamDecoder::from_bytes(Vec::new()).unwrap_err().contains("empty"));
+    assert!(StreamDecoder::from_bytes(Vec::new()).unwrap_err().message.contains("empty"));
     assert!(StreamDecoder::from_bytes(b"not audio at all, just some text".to_vec()).is_err());
     let missing = StreamDecoder::open("/no/such/file.wav").err().unwrap();
-    assert!(missing.contains("/no/such/file.wav"), "the message names the file: {missing}");
+    assert!(missing.message.contains("/no/such/file.wav"), "the message names the file: {missing}");
     // a header with no audio after it
     let wav = fixture("tone_pcm16.wav");
     let header_only = StreamDecoder::from_bytes(wav[..44].to_vec()).and_then(|mut d| d.read(&mut Vec::new(), 10));
@@ -496,7 +496,7 @@ fn bad_stream_options_are_errors() {
     }
     // prepared for one rate, played at another
     let p = Mixer::prepare_stream(48000, d(), &PlayOptions::default(), &so).unwrap();
-    assert!(m.add_prepared_stream(p).unwrap_err().contains("48000"));
+    assert!(m.add_prepared_stream(p).unwrap_err().message.contains("48000"));
     assert!(Mixer::prepare_stream(1, d(), &PlayOptions::default(), &so).is_err());
     assert_eq!(m.voice_count(), 0);
 }

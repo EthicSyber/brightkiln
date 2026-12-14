@@ -44,6 +44,7 @@ mod alsa;
 pub mod analysis;
 pub mod buffer;
 pub mod caf;
+mod cancel;
 // Apple's functions are declared in here; they are not part of this library's C interface (cbindgen: ignore)
 /// cbindgen:ignore
 #[cfg(any(target_os = "macos", test))]
@@ -78,3 +79,57 @@ pub mod wav;
 pub use buffer::{
     AudioBuffer, BK_AUDIO_MAX_CHANNELS, BK_AUDIO_MAX_SAMPLES, BK_AUDIO_MAX_SAMPLE_RATE, BK_AUDIO_MIN_SAMPLE_RATE,
 };
+
+crate::error::area_error!(
+    /// What went wrong in an audio call (0.36: was a `String`): a [`kind`](crate::ErrorKind) and a message.
+    ///
+    /// Decoding gives [`Decode`](crate::ErrorKind::Decode) for a damaged or unrecognised file,
+    /// [`Unsupported`](crate::ErrorKind::Unsupported) for a recognised one that is not supported (MP4, Opus, MP3 Layer
+    /// II, ...), [`Limit`](crate::ErrorKind::Limit) for too much audio, [`Io`](crate::ErrorKind::Io) for a file that
+    /// cannot be read and [`Cancelled`](crate::ErrorKind::Cancelled) for a cancelled `_on` call; sound devices give
+    /// [`Device`](crate::ErrorKind::Device); arguments out of range and bad layout text
+    /// [`Invalid`](crate::ErrorKind::Invalid).
+    ///
+    /// ```
+    /// use brightkiln::audio::decode::decode;
+    /// use brightkiln::ErrorKind;
+    /// let e = decode(b"not audio").unwrap_err();
+    /// assert_eq!(e.kind, ErrorKind::Decode);
+    /// assert!(e.to_string().starts_with("this is not a recognised audio file"));
+    /// ```
+    AudioError
+);
+
+impl AudioError {
+    /// A decoder's message as an error: [`Unsupported`](crate::ErrorKind::Unsupported) when it says something
+    /// is not supported, [`Limit`](crate::ErrorKind::Limit) for too much audio, [`Cancelled`](crate::ErrorKind::Cancelled)
+    /// when the call's cancel flag is set, else [`Decode`](crate::ErrorKind::Decode).
+    pub(crate) fn decode(message: String) -> AudioError {
+        use crate::ErrorKind;
+        let kind = if cancel::cancelled() {
+            return AudioError::cancelled();
+        } else if message.contains("not supported") {
+            ErrorKind::Unsupported
+        } else if message.starts_with("that is too much audio") {
+            ErrorKind::Limit
+        } else {
+            ErrorKind::Decode
+        };
+        AudioError::new(kind, message)
+    }
+
+    /// The same error with a file's path in front of its message (not for a cancel, whose message stays
+    /// "cancelled").
+    pub(crate) fn in_file(self, path: &std::path::Path) -> AudioError {
+        if self.is_cancelled() {
+            self
+        } else {
+            AudioError::new(self.kind, format!("{}: {}", path.display(), self.message))
+        }
+    }
+
+    /// An error of kind [`Device`](crate::ErrorKind::Device).
+    pub(crate) fn device(message: impl Into<String>) -> AudioError {
+        AudioError::new(crate::ErrorKind::Device, message)
+    }
+}

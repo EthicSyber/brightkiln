@@ -1,6 +1,7 @@
 //! [`AudioBuffer`]: a block of audio.
 
 use super::resample;
+use super::AudioError;
 
 /// The most channels a buffer can have.
 pub const BK_AUDIO_MAX_CHANNELS: u16 = 8;
@@ -41,19 +42,19 @@ pub struct AudioBuffer {
 
 impl AudioBuffer {
     /// An empty buffer.
-    pub fn new(sample_rate: u32, channels: u16) -> Result<Self, String> {
+    pub fn new(sample_rate: u32, channels: u16) -> Result<Self, AudioError> {
         check_format(sample_rate, channels)?;
         Ok(Self { sample_rate, channels, data: Vec::new() })
     }
 
     /// A buffer from interleaved samples. The number of samples must be a whole number of frames.
-    pub fn from_samples(sample_rate: u32, channels: u16, mut data: Vec<f32>) -> Result<Self, String> {
+    pub fn from_samples(sample_rate: u32, channels: u16, mut data: Vec<f32>) -> Result<Self, AudioError> {
         check_format(sample_rate, channels)?;
         if data.len() % channels as usize != 0 {
-            return Err(format!("{} samples is not a whole number of {channels}-channel frames", data.len()));
+            return Err(format!("{} samples is not a whole number of {channels}-channel frames", data.len()).into());
         }
         if data.len() > BK_AUDIO_MAX_SAMPLES {
-            return Err(too_long(data.len()));
+            return Err(too_long(data.len()).into());
         }
         for s in &mut data {
             if !s.is_finite() {
@@ -64,7 +65,7 @@ impl AudioBuffer {
     }
 
     /// `frames` frames of silence.
-    pub fn silence(sample_rate: u32, channels: u16, frames: usize) -> Result<Self, String> {
+    pub fn silence(sample_rate: u32, channels: u16, frames: usize) -> Result<Self, AudioError> {
         check_format(sample_rate, channels)?;
         let n = frames
             .checked_mul(channels as usize)
@@ -74,7 +75,7 @@ impl AudioBuffer {
     }
 
     /// 16-bit integer samples, interleaved.
-    pub fn from_i16(sample_rate: u32, channels: u16, samples: &[i16]) -> Result<Self, String> {
+    pub fn from_i16(sample_rate: u32, channels: u16, samples: &[i16]) -> Result<Self, AudioError> {
         Self::from_samples(sample_rate, channels, samples.iter().map(|&s| s as f32 / 32768.0).collect())
     }
 
@@ -147,9 +148,9 @@ impl AudioBuffer {
     // ---- changing levels
 
     /// Multiply every sample by `factor`.
-    pub fn gain(&mut self, factor: f32) -> Result<(), String> {
+    pub fn gain(&mut self, factor: f32) -> Result<(), AudioError> {
         if !factor.is_finite() {
-            return Err("the gain must be a finite number".to_string());
+            return Err("the gain must be a finite number".into());
         }
         for s in &mut self.data {
             *s *= factor;
@@ -158,18 +159,18 @@ impl AudioBuffer {
     }
 
     /// Change the level by `db` decibels (positive is louder).
-    pub fn gain_db(&mut self, db: f32) -> Result<(), String> {
+    pub fn gain_db(&mut self, db: f32) -> Result<(), AudioError> {
         if !db.is_finite() {
-            return Err("the gain must be a finite number of decibels".to_string());
+            return Err("the gain must be a finite number of decibels".into());
         }
         self.gain(10f32.powf(db / 20.0))
     }
 
     /// Scale so the loudest sample is `target_peak` (for example 1.0 for full scale). Returns the gain applied;
     /// silence is left alone (gain 1.0).
-    pub fn normalize(&mut self, target_peak: f32) -> Result<f32, String> {
+    pub fn normalize(&mut self, target_peak: f32) -> Result<f32, AudioError> {
         if !target_peak.is_finite() || target_peak < 0.0 {
-            return Err("the target peak must be a finite number, 0 or more".to_string());
+            return Err("the target peak must be a finite number, 0 or more".into());
         }
         let peak = self.peak();
         if peak <= 0.0 {
@@ -272,17 +273,17 @@ impl AudioBuffer {
     }
 
     /// Add `other` to the end. It must have the same sample rate and channel count.
-    pub fn append(&mut self, other: &AudioBuffer) -> Result<(), String> {
+    pub fn append(&mut self, other: &AudioBuffer) -> Result<(), AudioError> {
         self.require_same_format(other)?;
         if self.data.len() + other.data.len() > BK_AUDIO_MAX_SAMPLES {
-            return Err(too_long(self.data.len() + other.data.len()));
+            return Err(too_long(self.data.len() + other.data.len()).into());
         }
         self.data.extend_from_slice(&other.data);
         Ok(())
     }
 
     /// Join buffers end to end. They must all match, and there must be at least one.
-    pub fn concat(parts: &[AudioBuffer]) -> Result<AudioBuffer, String> {
+    pub fn concat(parts: &[AudioBuffer]) -> Result<AudioBuffer, AudioError> {
         let (first, rest) = parts.split_first().ok_or("there is nothing to join")?;
         let mut out = first.clone();
         for p in rest {
@@ -293,10 +294,10 @@ impl AudioBuffer {
 
     /// Add `other`, multiplied by `gain`, into this buffer starting at frame `offset`, making this buffer longer
     /// (with silence) if `other` runs past its end. They must have the same sample rate and channel count.
-    pub fn mix_in(&mut self, other: &AudioBuffer, offset: usize, gain: f32) -> Result<(), String> {
+    pub fn mix_in(&mut self, other: &AudioBuffer, offset: usize, gain: f32) -> Result<(), AudioError> {
         self.require_same_format(other)?;
         if !gain.is_finite() {
-            return Err("the gain must be a finite number".to_string());
+            return Err("the gain must be a finite number".into());
         }
         let c = self.channels as usize;
         let end = offset.checked_add(other.frames()).ok_or_else(|| too_long(usize::MAX))?;
@@ -315,7 +316,7 @@ impl AudioBuffer {
     /// The same audio with `n` channels. Mono becomes any number of channels by copying; any number becomes mono
     /// by averaging; going up from more than one channel keeps the channels you have and adds silent ones; going
     /// down to more than one channel keeps the first `n`.
-    pub fn to_channels(&self, n: u16) -> Result<AudioBuffer, String> {
+    pub fn to_channels(&self, n: u16) -> Result<AudioBuffer, AudioError> {
         check_format(self.sample_rate, n)?;
         let (from, to) = (self.channels as usize, n as usize);
         let frames = self.frames();
@@ -343,7 +344,7 @@ impl AudioBuffer {
 
     /// The same audio at another sample rate (windowed-sinc interpolation, with the anti-aliasing filter applied
     /// when going down). The pitch and duration are unchanged.
-    pub fn resampled(&self, sample_rate: u32) -> Result<AudioBuffer, String> {
+    pub fn resampled(&self, sample_rate: u32) -> Result<AudioBuffer, AudioError> {
         check_format(sample_rate, self.channels)?;
         if sample_rate == self.sample_rate {
             return Ok(self.clone());
@@ -351,7 +352,7 @@ impl AudioBuffer {
         let out_frames =
             (self.frames() as u128 * sample_rate as u128 + self.sample_rate as u128 / 2) / self.sample_rate as u128;
         if out_frames.saturating_mul(self.channels as u128) > BK_AUDIO_MAX_SAMPLES as u128 {
-            return Err(too_long(usize::MAX));
+            return Err(too_long(usize::MAX).into());
         }
         let data = resample::resample(&self.data, self.channels as usize, self.sample_rate, sample_rate);
         Ok(AudioBuffer { sample_rate, channels: self.channels, data })

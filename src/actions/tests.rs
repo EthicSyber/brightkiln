@@ -338,7 +338,11 @@ fn loading_replaces_listed_actions_and_keeps_the_rest() {
     assert_eq!(edges(&a, j), (true, false, false), "loading makes no edge");
     // a kind clash, or any error, changes nothing
     let before = a.save();
-    assert!(a.load("button other = key a\naxis fire = keys a d").unwrap_err().contains("line 2: \"fire\" is a button"));
+    assert!(a
+        .load("button other = key a\naxis fire = keys a d")
+        .unwrap_err()
+        .message
+        .contains("line 2: \"fire\" is a button"));
     assert_eq!(a.save(), before);
     assert_eq!(a.id("other"), None);
 }
@@ -372,14 +376,14 @@ fn bindings_text_errors_name_the_line() {
     ];
     for (text, want) in cases {
         let e = Actions::new().load(text).unwrap_err();
-        assert!(e.contains(want) && e.starts_with("bindings text, line"), "{text:?} gave {e:?}");
+        assert!(e.message.contains(want) && e.message.starts_with("bindings text, line"), "{text:?} gave {e:?}");
     }
     let many: Vec<String> = crate::keys::KEYS[..BK_ACTION_MAX_BINDINGS + 1]
         .iter()
         .map(|k| format!("key {}", key_name(k.code).unwrap()))
         .collect();
     let e = Actions::new().load(&format!("button b = {}", many.join(", "))).unwrap_err();
-    assert!(e.contains("at most"), "{e}");
+    assert!(e.message.contains("at most"), "{e}");
     // repeats count once
     Actions::new().load("button b = key a, key a").unwrap();
 }

@@ -69,24 +69,29 @@ impl Timers {
     }
 
     /// Move a manual clock forward. An error for a real clock.
-    pub fn advance(&mut self, ms: u64) -> Result<(), String> {
+    pub fn advance(&mut self, ms: u64) -> Result<(), TimersError> {
         match &mut self.clock {
             Clock::Manual(now) => {
                 *now = now.saturating_add(ms);
                 Ok(())
             }
-            Clock::Real(_) => Err("this scheduler uses the real clock; only a manual one can be advanced".to_string()),
+            Clock::Real(_) => Err("this scheduler uses the real clock; only a manual one can be advanced".into()),
         }
     }
 
     /// Start a timer that is first due `delay_ms` from now, and then, if `repeat_ms` is not 0, every `repeat_ms`.
     /// Returns its id (never reused by this scheduler).
-    pub fn add(&mut self, delay_ms: u64, repeat_ms: u64) -> Result<u32, String> {
+    pub fn add(&mut self, delay_ms: u64, repeat_ms: u64) -> Result<u32, TimersError> {
         if self.entries.len() >= BK_MAX_TIMERS {
-            return Err(format!("too many timers (the limit is {BK_MAX_TIMERS})"));
+            return Err(TimersError::new(
+                crate::ErrorKind::Limit,
+                format!("too many timers (the limit is {BK_MAX_TIMERS})"),
+            ));
         }
         let id = self.next_id;
-        self.next_id = id.checked_add(1).ok_or("the scheduler has run out of timer ids")?;
+        self.next_id = id
+            .checked_add(1)
+            .ok_or_else(|| TimersError::new(crate::ErrorKind::Limit, "the scheduler has run out of timer ids"))?;
         let due = self.now_ms().saturating_add(delay_ms);
         self.entries.insert(id, Entry { due, interval: repeat_ms });
         self.heap.push(Reverse((due, id)));
@@ -322,7 +327,7 @@ mod tests {
         for _ in 0..BK_MAX_TIMERS {
             t.add(1000, 0).unwrap();
         }
-        assert!(t.add(1, 0).unwrap_err().contains("too many timers"));
+        assert!(t.add(1, 0).unwrap_err().message.contains("too many timers"));
         t.clear();
         assert!(t.is_empty());
         t.add(1, 0).unwrap();
@@ -354,3 +359,10 @@ mod tests {
         assert!(t.heap.len() < 1000, "the heap holds {} stale items", t.heap.len());
     }
 }
+
+crate::error::area_error!(
+    /// What went wrong in a [`Timers`] call (0.36: was a `String`): a [`kind`](crate::ErrorKind) and a message.
+    /// Too many timers is [`Limit`](crate::ErrorKind::Limit); advancing a real clock is
+    /// [`Invalid`](crate::ErrorKind::Invalid).
+    TimersError
+);

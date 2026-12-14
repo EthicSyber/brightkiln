@@ -199,7 +199,7 @@ fn header(words: &[&str]) -> Result<UserMapping, String> {
 }
 
 /// Read a mapping text. An error names the line (counted from 1, a `;` starting a new one) and what is wrong.
-pub fn parse(text: &str) -> Result<Vec<UserMapping>, String> {
+pub fn parse(text: &str) -> Result<Vec<UserMapping>, super::GamepadError> {
     let mut out: Vec<UserMapping> = Vec::new();
     let lines = text.split(['\n', ';']).map(|l| l.split('#').next().unwrap_or("").trim());
     for (n, line) in lines.enumerate() {
@@ -298,7 +298,7 @@ mod tests {
         ];
         for (text, want) in cases {
             let e = parse(text).unwrap_err();
-            assert!(e.contains(want), "{text:?} gave {e:?}");
+            assert!(e.message.contains(want), "{text:?} gave {e:?}");
         }
     }
 

@@ -22,6 +22,7 @@
 //! before the damage is an error when it is first read.
 
 use super::buffer::{AudioBuffer, BK_AUDIO_MAX_CHANNELS};
+use super::decode::cancelled_after;
 use super::decode::detect_format;
 use super::flac::FlacStream;
 use super::mixer::{Loop, PlayOptions};
@@ -31,6 +32,8 @@ use super::resample::StreamResampler;
 use super::source::{FileSource, MemSource, Source, Window};
 use super::vorbis::VorbisStream;
 use super::{aiff, caf, wav};
+use super::{cancel, AudioError};
+use crate::Runner;
 use std::collections::VecDeque;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
@@ -102,15 +105,36 @@ fn guarded<T>(f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
 
 impl StreamDecoder {
     /// Opens a file for streaming. Only its headers are read now.
-    pub fn open(path: impl AsRef<std::path::Path>) -> Result<StreamDecoder, String> {
+    pub fn open(path: impl AsRef<std::path::Path>) -> Result<StreamDecoder, AudioError> {
         let path = path.as_ref();
-        let src = FileSource::open(path)?;
-        guarded(|| Self::from_source(Box::new(src))).map_err(|e| format!("{}: {e}", path.display()))
+        let src = FileSource::open(path).map_err(AudioError::io)?;
+        guarded(|| Self::from_source(Box::new(src))).map_err(|e| AudioError::decode(e).in_file(path))
+    }
+
+    /// [`open`](StreamDecoder::open) with a [`Runner`]'s cancel flag (0.36): finding the first frame of an MP3 past
+    /// junk or tags checks it as it goes; a cancelled call gives an error of kind
+    /// [`Cancelled`](crate::ErrorKind::Cancelled).
+    pub fn open_on(path: impl AsRef<std::path::Path>, runner: &Runner) -> Result<StreamDecoder, AudioError> {
+        if runner.cancelled() {
+            return Err(AudioError::cancelled());
+        }
+        let got = cancel::on(runner, || Self::open(path));
+        cancelled_after(got, runner)
     }
 
     /// Streams from bytes already in memory (mostly useful for testing: memory use is the file's size).
-    pub fn from_bytes(data: Vec<u8>) -> Result<StreamDecoder, String> {
-        guarded(|| Self::from_source(Box::new(MemSource(data))))
+    pub fn from_bytes(data: Vec<u8>) -> Result<StreamDecoder, AudioError> {
+        guarded(|| Self::from_source(Box::new(MemSource(data)))).map_err(AudioError::decode)
+    }
+
+    /// [`from_bytes`](StreamDecoder::from_bytes) with a [`Runner`]'s cancel flag, as
+    /// [`open_on`](StreamDecoder::open_on) (0.36).
+    pub fn from_bytes_on(data: Vec<u8>, runner: &Runner) -> Result<StreamDecoder, AudioError> {
+        if runner.cancelled() {
+            return Err(AudioError::cancelled());
+        }
+        let got = cancel::on(runner, || Self::from_bytes(data));
+        cancelled_after(got, runner)
     }
 
     fn from_source(src: Src) -> Result<StreamDecoder, String> {
@@ -162,7 +186,7 @@ impl StreamDecoder {
             return Err(format!("the file has {channels} channels (1 to {BK_AUDIO_MAX_CHANNELS} are handled)"));
         }
         // the same check every decoded buffer gets
-        AudioBuffer::new(sample_rate, channels as u16)?;
+        AudioBuffer::new(sample_rate, channels as u16).map_err(|e| e.message)?;
         Ok(StreamDecoder {
             inner,
             format,
@@ -259,9 +283,9 @@ impl StreamDecoder {
 
     /// Appends up to `max_frames` frames (interleaved) to `out`. Returns how many; 0 means the end. An error means the
     /// file could not be read at all (there was no audio before the damage).
-    pub fn read(&mut self, out: &mut Vec<f32>, max_frames: usize) -> Result<usize, String> {
+    pub fn read(&mut self, out: &mut Vec<f32>, max_frames: usize) -> Result<usize, AudioError> {
         let ch = self.channels as usize;
-        while self.buf.len() - self.at < ch && self.fill()? {}
+        while self.buf.len() - self.at < ch && self.fill().map_err(AudioError::decode)? {}
         let n = ((self.buf.len() - self.at) / ch).min(max_frames);
         out.extend_from_slice(&self.buf[self.at..self.at + n * ch]);
         self.at += n * ch;
@@ -270,7 +294,7 @@ impl StreamDecoder {
     }
 
     /// Reads up to `max_frames` frames as a buffer. None at the end.
-    pub fn read_buffer(&mut self, max_frames: usize) -> Result<Option<AudioBuffer>, String> {
+    pub fn read_buffer(&mut self, max_frames: usize) -> Result<Option<AudioBuffer>, AudioError> {
         let mut out = Vec::new();
         let n = self.read(&mut out, max_frames)?;
         if n == 0 {
@@ -280,7 +304,30 @@ impl StreamDecoder {
     }
 
     /// Goes to frame `frame` (a frame past the end goes to the end). The next read gives that frame.
-    pub fn seek(&mut self, frame: u64) -> Result<(), String> {
+    pub fn seek(&mut self, frame: u64) -> Result<(), AudioError> {
+        self.seek_text(frame).map_err(AudioError::decode)
+    }
+
+    /// [`seek`](StreamDecoder::seek) with a [`Runner`]'s cancel flag (0.36): walking an MP3's frames to the target
+    /// and decoding from the block before it check it as they go. A cancelled seek gives an error of kind
+    /// [`Cancelled`](crate::ErrorKind::Cancelled): one cancelled under way leaves the stream at its start (frame 0),
+    /// one cancelled before it starts where it was.
+    pub fn seek_on(&mut self, frame: u64, runner: &Runner) -> Result<(), AudioError> {
+        if runner.cancelled() {
+            return Err(AudioError::cancelled());
+        }
+        let got = cancel::on(runner, || self.seek(frame));
+        match cancelled_after(got, runner) {
+            Err(e) if e.is_cancelled() => {
+                // the decoder may have stopped anywhere: start again from the beginning (no walk, so no cancel)
+                let _ = self.seek(0);
+                Err(e)
+            }
+            other => other,
+        }
+    }
+
+    fn seek_text(&mut self, frame: u64) -> Result<(), String> {
         let inner = &mut self.inner;
         let got = guarded(|| inner.seek(frame))?;
         self.buf.clear();
@@ -292,6 +339,7 @@ impl StreamDecoder {
         let ch = self.channels as usize;
         // skip from the start of the block the decoder went to
         while self.position < frame {
+            cancel::check()?;
             if self.buf.len() - self.at < ch && !self.fill()? {
                 break;
             }
@@ -559,7 +607,7 @@ impl Feeder {
         let ok = match self.dec.seek(src) {
             Ok(()) => true,
             Err(e) => {
-                *lock(&self.ring.error) = Some(e);
+                *lock(&self.ring.error) = Some(e.message);
                 false
             }
         };
@@ -601,7 +649,8 @@ impl Feeder {
                 if self.in_channels > 2 {
                     // mixed down the way a loaded sound is (after the rate conversion)
                     let b = AudioBuffer::from_samples(self.res_rate(), self.in_channels as u16, self.scratch.clone())
-                        .and_then(|b| b.to_channels(2))?;
+                        .and_then(|b| b.to_channels(2))
+                        .map_err(|e| e.message)?;
                     self.ready.extend_from_slice(b.samples());
                 } else {
                     self.ready.extend_from_slice(&self.scratch);
@@ -619,7 +668,7 @@ impl Feeder {
             let got = match self.dec.read(&mut input, 4096) {
                 Ok(n) => n,
                 Err(e) => {
-                    *lock(&self.ring.error) = Some(e);
+                    *lock(&self.ring.error) = Some(e.message);
                     0
                 }
             };
@@ -664,7 +713,7 @@ impl Feeder {
     }
 
     /// Does reading work until the ring is full or the stream is done. Returns whether there is more to do later.
-    pub fn pump(&mut self) -> Result<bool, String> {
+    pub fn pump(&mut self) -> Result<bool, AudioError> {
         let ch = self.ring.channels;
         loop {
             let request = lock(&self.ring.request).take();
@@ -775,7 +824,7 @@ impl StreamHandle {
     /// With [`StreamReading::Thread`] the reader thread does this, and calling it as well is harmless.
     pub fn pump(&self) -> bool {
         let mut f = lock(&self.feeder);
-        match guarded(|| f.pump()) {
+        match guarded(|| f.pump().map_err(|e| e.message)) {
             Ok(more) => more,
             Err(e) => {
                 *lock(&self.ring.error) = Some(e);

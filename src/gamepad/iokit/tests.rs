@@ -389,12 +389,12 @@ fn the_xbox_pad_rumbles_through_its_output_report() {
     assert_eq!(sent, want);
     // A refusal is an error; a pad gone is "no such pad", and nothing is sent to it.
     sys::with(|f| f.report_result = 0xe000_02c0_u32 as i32);
-    assert!(g.rumble(1, 1.0, 1.0, 100).unwrap_err().contains("0xe00002c0"));
+    assert!(g.rumble(1, 1.0, 1.0, 100).unwrap_err().message.contains("0xe00002c0"));
     sys::with(|f| f.report_result = 0);
     sys::post(Cmd::Attach(1));
     sys::post(Cmd::Detach(0));
     step(&mut g);
-    assert_eq!(g.rumble(1, 1.0, 1.0, 100).unwrap_err(), "no such pad");
+    assert_eq!(g.rumble(1, 1.0, 1.0, 100).unwrap_err().message, "no such pad");
     g.rumble(2, 1.0, 0.0, 100).unwrap();
     assert_eq!(sys::with(|f| f.reports.last().unwrap().0), 1);
     drop(g);
@@ -442,7 +442,7 @@ fn other_pads_cannot_rumble() {
     let mut g = start(vec![bare, other], &[0, 1]);
     step(&mut g);
     for pad in [1, 2] {
-        assert_eq!(g.rumble(pad, 1.0, 1.0, 100).unwrap_err(), "this pad cannot rumble");
+        assert_eq!(g.rumble(pad, 1.0, 1.0, 100).unwrap_err().message, "this pad cannot rumble");
     }
     assert!(sys::with(|f| f.reports.is_empty()));
     drop(g);

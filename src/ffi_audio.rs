@@ -30,11 +30,11 @@ use crate::audio::soundboard::{Layout, PadMode, PadSpec, Soundboard};
 use crate::audio::stream::{StreamDecoder, StreamHandle, StreamOptions, StreamReading};
 use crate::audio::synth::{self, Adsr, NoiseKind, SweepCurve, Waveform};
 use crate::audio::wav::{self, WavFormat};
-use crate::audio::AudioBuffer;
-use crate::ffi_imaging::named_path;
+use crate::audio::{AudioBuffer, AudioError};
+use crate::ffi_imaging::{control_runner, named_path, BkControl};
 use crate::{
-    copy_out, next_handle, set_last_error, text_arg, BK_ERR_DECODE, BK_ERR_HANDLE, BK_ERR_INVALID, BK_ERR_IO,
-    BK_ERR_NULL, BK_ERR_PANIC, BK_OK,
+    copy_out, next_handle, set_last_error, text_arg, BK_ERR_HANDLE, BK_ERR_INVALID, BK_ERR_IO, BK_ERR_NULL,
+    BK_ERR_PANIC, BK_OK,
 };
 use std::collections::{HashMap, VecDeque};
 use std::os::raw::c_char;
@@ -584,7 +584,7 @@ pub unsafe extern "C" fn bk_audio_buffer_new(
 ) -> i32 {
     run(|| {
         let o = out(out_buffer, "the new buffer")?;
-        new_buffer(AudioBuffer::silence(sample_rate, channels, frames).map_err(invalid)?, o)
+        new_buffer(AudioBuffer::silence(sample_rate, channels, frames).map_err(AudioError::fail)?, o)
     })
 }
 
@@ -600,7 +600,7 @@ pub unsafe extern "C" fn bk_audio_buffer_from_samples(
     run(|| {
         let o = out(out_buffer, "the new buffer")?;
         let data = slice(samples, count, "the samples")?;
-        new_buffer(AudioBuffer::from_samples(sample_rate, channels, data.to_vec()).map_err(invalid)?, o)
+        new_buffer(AudioBuffer::from_samples(sample_rate, channels, data.to_vec()).map_err(AudioError::fail)?, o)
     })
 }
 
@@ -616,7 +616,7 @@ pub unsafe extern "C" fn bk_audio_buffer_from_i16(
     run(|| {
         let o = out(out_buffer, "the new buffer")?;
         let data = slice(samples, count, "the samples")?;
-        new_buffer(AudioBuffer::from_i16(sample_rate, channels, data).map_err(invalid)?, o)
+        new_buffer(AudioBuffer::from_i16(sample_rate, channels, data).map_err(AudioError::fail)?, o)
     })
 }
 
@@ -749,11 +749,11 @@ pub unsafe extern "C" fn bk_audio_buffer_level(buffer: *const BkAudioBuffer, pea
     })
 }
 
-fn edit(buffer: *mut BkAudioBuffer, f: impl FnOnce(&mut AudioBuffer) -> Result<(), String>) -> i32 {
+fn edit(buffer: *mut BkAudioBuffer, f: impl FnOnce(&mut AudioBuffer) -> Result<(), AudioError>) -> i32 {
     run(|| {
         let b = get_buffer(buffer)?;
         let mut b = lock(&b);
-        f(&mut b).map_err(invalid)?;
+        f(&mut b).map_err(AudioError::fail)?;
         Ok(BK_OK)
     })
 }
@@ -840,7 +840,7 @@ pub unsafe extern "C" fn bk_audio_buffer_append(buffer: *mut BkAudioBuffer, othe
     run(|| {
         let src = snapshot(other)?;
         let b = get_buffer(buffer)?;
-        lock(&b).append(&src).map_err(invalid)?;
+        lock(&b).append(&src).map_err(AudioError::fail)?;
         Ok(BK_OK)
     })
 }
@@ -856,7 +856,7 @@ pub unsafe extern "C" fn bk_audio_buffer_mix_in(
     run(|| {
         let src = snapshot(other)?;
         let b = get_buffer(buffer)?;
-        lock(&b).mix_in(&src, offset, gain).map_err(invalid)?;
+        lock(&b).mix_in(&src, offset, gain).map_err(AudioError::fail)?;
         Ok(BK_OK)
     })
 }
@@ -864,12 +864,12 @@ pub unsafe extern "C" fn bk_audio_buffer_mix_in(
 fn derive(
     buffer: *const BkAudioBuffer,
     out_buffer: *mut *mut BkAudioBuffer,
-    f: impl FnOnce(&AudioBuffer) -> Result<AudioBuffer, String>,
+    f: impl FnOnce(&AudioBuffer) -> Result<AudioBuffer, AudioError>,
 ) -> i32 {
     run(|| {
         let o = out(out_buffer, "the new buffer")?;
         let b = get_buffer(buffer)?;
-        let made = f(&lock(&b)).map_err(invalid)?;
+        let made = f(&lock(&b)).map_err(AudioError::fail)?;
         new_buffer(made, o)
     })
 }
@@ -928,40 +928,58 @@ pub unsafe extern "C" fn bk_audio_detect_format(data: *const u8, len: usize, buf
     .unwrap_or(0)
 }
 
-/// Decodes audio file bytes (WAV, AIFF, CAF, FLAC, Ogg Vorbis, MP3). `BK_ERR_DECODE` if they cannot be read.
+/// Decodes audio file bytes (WAV, AIFF, CAF, FLAC, Ogg Vorbis, MP3). `BK_ERR_DECODE` if they cannot be read,
+/// `BK_ERR_UNSUPPORTED` for a recognised format that is not supported (MP4, Matroska, Ogg Opus, MP3 Layer I and II),
+/// `BK_ERR_LIMIT` for more audio than a buffer holds.
 #[no_mangle]
 pub unsafe extern "C" fn bk_audio_decode(data: *const u8, len: usize, out_buffer: *mut *mut BkAudioBuffer) -> i32 {
+    bk_audio_decode_ctl(data, len, std::ptr::null(), out_buffer)
+}
+
+/// `bk_audio_decode` with a control (null: none): its cancel flag is checked between frames, packets and blocks of
+/// samples, and a cancelled call gives `BK_ERR_CANCELLED` (0.36).
+#[no_mangle]
+pub unsafe extern "C" fn bk_audio_decode_ctl(
+    data: *const u8,
+    len: usize,
+    control: *const BkControl,
+    out_buffer: *mut *mut BkAudioBuffer,
+) -> i32 {
     run(|| {
         let o = out(out_buffer, "the new buffer")?;
         if data.is_null() && len > 0 {
             return Err(fail(BK_ERR_NULL, "the data pointer is null"));
         }
         let d = crate::bytes(data, len).ok_or_else(|| invalid("that length is too large"))?;
-        new_buffer(decode::decode(d).map_err(|e| fail(BK_ERR_DECODE, e))?, o)
+        let run = control_runner(control)?;
+        new_buffer(decode::decode_on(d, &run).map_err(AudioError::fail)?, o)
     })
 }
 
-/// Reads and decodes a file (`path` is `len` bytes of UTF-8). `BK_ERR_IO` if it cannot be read, `BK_ERR_DECODE` if it is
-/// not audio this library reads.
+/// Reads and decodes a file (`path` is `len` bytes, the system's). `BK_ERR_IO` if it cannot be read, `BK_ERR_LIMIT`
+/// if it is over 1 GiB, and `bk_audio_decode`'s statuses for its contents.
 #[no_mangle]
 pub unsafe extern "C" fn bk_audio_decode_file(
     path: *const c_char,
     len: usize,
     out_buffer: *mut *mut BkAudioBuffer,
 ) -> i32 {
+    bk_audio_decode_file_ctl(path, len, std::ptr::null(), out_buffer)
+}
+
+/// `bk_audio_decode_file` with a control (null: none), as `bk_audio_decode_ctl` (0.36).
+#[no_mangle]
+pub unsafe extern "C" fn bk_audio_decode_file_ctl(
+    path: *const c_char,
+    len: usize,
+    control: *const BkControl,
+    out_buffer: *mut *mut BkAudioBuffer,
+) -> i32 {
     run(|| {
         let o = out(out_buffer, "the new buffer")?;
         let p = named_path(path, len, "path")?;
-        let path = p.display();
-        let meta = std::fs::metadata(&p).map_err(|e| fail(BK_ERR_IO, format!("could not open {path}: {e}")))?;
-        if !meta.is_file() {
-            return Err(fail(BK_ERR_IO, format!("{path} is not a file")));
-        }
-        if meta.len() > decode::BK_AUDIO_MAX_FILE_BYTES {
-            return Err(fail(BK_ERR_IO, format!("{path} is too big ({} bytes)", meta.len())));
-        }
-        let data = std::fs::read(&p).map_err(|e| fail(BK_ERR_IO, format!("could not read {path}: {e}")))?;
-        new_buffer(decode::decode(&data).map_err(|e| fail(BK_ERR_DECODE, format!("{path}: {e}")))?, o)
+        let run = control_runner(control)?;
+        new_buffer(decode::decode_file_on(&p, &run).map_err(AudioError::fail)?, o)
     })
 }
 
@@ -986,7 +1004,7 @@ pub unsafe extern "C" fn bk_audio_encode_wav(
         let (o, n) = (out(out_data, "the bytes")?, out(out_len, "the length")?);
         let format = wav_format(format)?;
         let b = get_buffer(buffer)?;
-        crate::ffi_handle::give_bytes(wav::encode_wav(&lock(&b), format).map_err(invalid)?, o, n);
+        crate::ffi_handle::give_bytes(wav::encode_wav(&lock(&b), format).map_err(AudioError::fail)?, o, n);
         Ok(BK_OK)
     })
 }
@@ -1006,7 +1024,7 @@ pub unsafe extern "C" fn bk_audio_save_wav(
         let bytes = {
             let b = get_buffer(buffer)?;
             let b = lock(&b);
-            wav::encode_wav(&b, format).map_err(invalid)?
+            wav::encode_wav(&b, format).map_err(AudioError::fail)?
         };
         std::fs::write(&p, bytes).map_err(|e| fail(BK_ERR_IO, format!("could not write {path}: {e}")))?;
         Ok(BK_OK)
@@ -1040,7 +1058,7 @@ pub unsafe extern "C" fn bk_audio_tone(
     run(|| {
         let o = out(out_buffer, "the new buffer")?;
         let w = waveform(wave, pulse_width)?;
-        new_buffer(synth::tone(w, freq, secs, sample_rate, amplitude).map_err(invalid)?, o)
+        new_buffer(synth::tone(w, freq, secs, sample_rate, amplitude).map_err(AudioError::fail)?, o)
     })
 }
 
@@ -1065,7 +1083,7 @@ pub unsafe extern "C" fn bk_audio_sweep(
             BK_SWEEP_EXPONENTIAL => SweepCurve::Exponential,
             _ => return Err(invalid(format!("{curve} is not a sweep curve"))),
         };
-        new_buffer(synth::sweep(w, from_hz, to_hz, secs, sample_rate, amplitude, c).map_err(invalid)?, o)
+        new_buffer(synth::sweep(w, from_hz, to_hz, secs, sample_rate, amplitude, c).map_err(AudioError::fail)?, o)
     })
 }
 
@@ -1087,7 +1105,7 @@ pub unsafe extern "C" fn bk_audio_noise(
             BK_NOISE_BROWN => NoiseKind::Brown,
             _ => return Err(invalid(format!("{kind} is not a kind of noise"))),
         };
-        new_buffer(synth::noise(k, secs, sample_rate, amplitude, seed).map_err(invalid)?, o)
+        new_buffer(synth::noise(k, secs, sample_rate, amplitude, seed).map_err(AudioError::fail)?, o)
     })
 }
 
@@ -1102,7 +1120,7 @@ pub extern "C" fn bk_audio_midi_frequency(note: f64) -> f64 {
 pub unsafe extern "C" fn bk_audio_note_frequency(name: *const c_char, len: usize, out_hz: *mut f64) -> i32 {
     run(|| {
         let o = out(out_hz, "the frequency")?;
-        *o = synth::note_frequency(text(name, len, "the note name")?).map_err(invalid)?;
+        *o = synth::note_frequency(text(name, len, "the note name")?).map_err(AudioError::fail)?;
         Ok(BK_OK)
     })
 }
@@ -1114,7 +1132,7 @@ pub unsafe extern "C" fn bk_audio_note_frequency(name: *const c_char, len: usize
 pub unsafe extern "C" fn bk_mixer_new(sample_rate: u32, channels: u16, out_mixer: *mut *mut BkMixer) -> i32 {
     run(|| {
         let o = out(out_mixer, "the new mixer")?;
-        let m = Mixer::new(sample_rate, channels).map_err(invalid)?;
+        let m = Mixer::new(sample_rate, channels).map_err(AudioError::fail)?;
         *o = new_mixer(MixerRef::Own(Box::new(Mutex::new(m))));
         Ok(BK_OK)
     })
@@ -1168,7 +1186,7 @@ pub unsafe extern "C" fn bk_mixer_voices(m: *const BkMixer, playing: *mut usize,
 #[no_mangle]
 pub unsafe extern "C" fn bk_mixer_set_max_voices(m: *mut BkMixer, n: usize) -> i32 {
     run(|| {
-        mixer(m)?.with(|m| m.set_max_voices(n)).map_err(invalid)?;
+        mixer(m)?.with(|m| m.set_max_voices(n)).map_err(AudioError::fail)?;
         Ok(BK_OK)
     })
 }
@@ -1183,9 +1201,9 @@ pub unsafe extern "C" fn bk_mixer_load(m: *mut BkMixer, buffer: *const BkAudioBu
         let prepared = {
             let rate = mx.with(|m| m.sample_rate());
             let b = lock(&src);
-            Mixer::prepare_sound(rate, &b).map_err(invalid)?
+            Mixer::prepare_sound(rate, &b).map_err(AudioError::fail)?
         };
-        *o = mx.with(|m| m.add_prepared(prepared)).map_err(invalid)?.to_raw();
+        *o = mx.with(|m| m.add_prepared(prepared)).map_err(AudioError::fail)?.to_raw();
         Ok(BK_OK)
     })
 }
@@ -1283,7 +1301,7 @@ pub unsafe extern "C" fn bk_mixer_play(
                 };
                 m.play(SoundId::from_raw(sound), &opts)
             })
-            .map_err(invalid)?;
+            .map_err(AudioError::fail)?;
         *o = v.to_raw();
         Ok(BK_OK)
     })
@@ -1340,19 +1358,19 @@ pub unsafe extern "C" fn bk_mixer_resume(m: *mut BkMixer, voice: u64) -> i32 {
 /// Changes a voice's volume (it glides): 1 if the voice was there, 0 if not.
 #[no_mangle]
 pub unsafe extern "C" fn bk_mixer_set_volume(m: *mut BkMixer, voice: u64, volume: f32) -> i32 {
-    run(|| bool_result(mixer(m)?.with(|m| m.set_volume(VoiceId::from_raw(voice), volume)).map_err(invalid)?))
+    run(|| bool_result(mixer(m)?.with(|m| m.set_volume(VoiceId::from_raw(voice), volume)).map_err(AudioError::fail)?))
 }
 
 /// Changes a voice's pan: 1 if the voice was there, 0 if not.
 #[no_mangle]
 pub unsafe extern "C" fn bk_mixer_set_pan(m: *mut BkMixer, voice: u64, pan: f32) -> i32 {
-    run(|| bool_result(mixer(m)?.with(|m| m.set_pan(VoiceId::from_raw(voice), pan)).map_err(invalid)?))
+    run(|| bool_result(mixer(m)?.with(|m| m.set_pan(VoiceId::from_raw(voice), pan)).map_err(AudioError::fail)?))
 }
 
 /// Changes a voice's pitch: 1 if the voice was there, 0 if not.
 #[no_mangle]
 pub unsafe extern "C" fn bk_mixer_set_pitch(m: *mut BkMixer, voice: u64, pitch: f64) -> i32 {
-    run(|| bool_result(mixer(m)?.with(|m| m.set_pitch(VoiceId::from_raw(voice), pitch)).map_err(invalid)?))
+    run(|| bool_result(mixer(m)?.with(|m| m.set_pitch(VoiceId::from_raw(voice), pitch)).map_err(AudioError::fail)?))
 }
 
 /// Writes what happened to voices since the last call (oldest first, at most `cap`) and their number to `*count`.
@@ -1406,7 +1424,7 @@ pub unsafe extern "C" fn bk_mixer_add_bus(
                 let p = m.bus_id(parent as usize).ok_or("the parent bus does not exist")?;
                 m.add_bus(name, p)
             })
-            .map_err(invalid)?;
+            .map_err(AudioError::fail)?;
         *o = id.index() as u32;
         Ok(BK_OK)
     })
@@ -1483,14 +1501,14 @@ pub unsafe extern "C" fn bk_mixer_bus_info(
     })
 }
 
-fn bus_call(m: *mut BkMixer, bus: u32, f: impl FnOnce(&mut Mixer, BusId) -> Result<(), String>) -> i32 {
+fn bus_call(m: *mut BkMixer, bus: u32, f: impl FnOnce(&mut Mixer, BusId) -> Result<(), AudioError>) -> i32 {
     run(|| {
         mixer(m)?
             .with(|m| {
-                let id = m.bus_id(bus as usize).ok_or_else(|| format!("there is no bus {bus}"))?;
+                let id = m.bus_id(bus as usize).ok_or_else(|| AudioError::invalid(format!("there is no bus {bus}")))?;
                 f(m, id)
             })
-            .map_err(invalid)?;
+            .map_err(AudioError::fail)?;
         Ok(BK_OK)
     })
 }
@@ -1524,7 +1542,7 @@ pub unsafe extern "C" fn bk_mixer_set_limiter(m: *mut BkMixer, on: i32, ceiling:
 pub unsafe extern "C" fn bk_mixer_render(m: *mut BkMixer, frames: usize, out_buffer: *mut *mut BkAudioBuffer) -> i32 {
     run(|| {
         let o = out(out_buffer, "the new buffer")?;
-        let b = mixer(m)?.with(|m| m.render(frames)).map_err(invalid)?;
+        let b = mixer(m)?.with(|m| m.render(frames)).map_err(AudioError::fail)?;
         new_buffer(b, o)
     })
 }
@@ -1821,7 +1839,7 @@ pub unsafe extern "C" fn bk_mixer_add_effect(
                 let t = target(m, target_kind, target_id)?;
                 m.insert_effect(t, index, e)
             })
-            .map_err(invalid)?;
+            .map_err(AudioError::fail)?;
         *o = effect_raw(made);
         Ok(BK_OK)
     })
@@ -1832,7 +1850,7 @@ pub unsafe extern "C" fn bk_mixer_add_effect(
 pub unsafe extern "C" fn bk_mixer_set_effect(m: *mut BkMixer, id: u64, effect: *const BkEffect) -> i32 {
     run(|| {
         let e = effect_in(effect.as_ref().ok_or_else(|| fail(BK_ERR_NULL, "the effect is null"))?)?;
-        bool_result(mixer(m)?.with(|m| m.set_effect(effect_from_raw(id), e)).map_err(invalid)?)
+        bool_result(mixer(m)?.with(|m| m.set_effect(effect_from_raw(id), e)).map_err(AudioError::fail)?)
     })
 }
 
@@ -1965,7 +1983,7 @@ pub unsafe extern "C" fn bk_sound_board_load(
     run(|| {
         let o = out(out_board, "the new soundboard")?;
         let path = named_path(path, len, "path")?;
-        let layout = Layout::load(&path).map_err(|e| fail(BK_ERR_IO, e))?;
+        let layout = Layout::load(&path).map_err(AudioError::fail)?;
         let base = path.parent().map(Path::to_path_buf).unwrap_or_default();
         build_board(m, &layout, &base, trusted != 0, o)
     })
@@ -1984,7 +2002,7 @@ pub unsafe extern "C" fn bk_sound_board_from_json(
 ) -> i32 {
     run(|| {
         let o = out(out_board, "the new soundboard")?;
-        let layout = Layout::from_json(text(json, json_len, "the layout")?).map_err(invalid)?;
+        let layout = Layout::from_json(text(json, json_len, "the layout")?).map_err(AudioError::fail)?;
         let base = crate::ffi_imaging::opt_path(base_dir, base_len, "folder")?.unwrap_or_default();
         build_board(m, &layout, &base, trusted != 0, o)
     })
@@ -1998,7 +2016,7 @@ fn build_board(
     o: &mut *mut BkSoundboard,
 ) -> Result<i32, i32> {
     let mx = mixer(m)?;
-    let (board, problems) = mx.with(|m| Soundboard::build(m, layout, base, trusted)).map_err(invalid)?;
+    let (board, problems) = mx.with(|m| Soundboard::build(m, layout, base, trusted)).map_err(AudioError::fail)?;
     *o = new_board(mx, board, problems);
     Ok(BK_OK)
 }
@@ -2045,7 +2063,7 @@ pub unsafe extern "C" fn bk_sound_board_to_json(
 pub unsafe extern "C" fn bk_sound_board_save(b: *const BkSoundboard, path: *const c_char, len: usize) -> i32 {
     run(|| {
         let path = named_path(path, len, "path")?;
-        board(b)?.with(|b, m| b.save(m, &path)).map_err(|e| fail(BK_ERR_IO, e))?;
+        board(b)?.with(|b, m| b.save(m, &path)).map_err(AudioError::fail)?;
         Ok(BK_OK)
     })
 }
@@ -2148,7 +2166,7 @@ pub unsafe extern "C" fn bk_sound_board_add_pad(
         let o = out(index, "the pad number")?;
         let spec = pad_in(pad.as_ref().ok_or_else(|| fail(BK_ERR_NULL, "the pad is null"))?)?;
         let snd = if sound.is_null() { None } else { Some(snapshot(sound)?) };
-        *o = board(b)?.with(|b, m| b.add_pad(m, spec, snd.as_ref())).map_err(invalid)?;
+        *o = board(b)?.with(|b, m| b.add_pad(m, spec, snd.as_ref())).map_err(AudioError::fail)?;
         Ok(BK_OK)
     })
 }
@@ -2170,7 +2188,7 @@ pub unsafe extern "C" fn bk_sound_board_get_pad(b: *const BkSoundboard, index: u
 pub unsafe extern "C" fn bk_sound_board_set_pad(b: *mut BkSoundboard, index: usize, pad: *const BkPad) -> i32 {
     run(|| {
         let spec = pad_in(pad.as_ref().ok_or_else(|| fail(BK_ERR_NULL, "the pad is null"))?)?;
-        board(b)?.with(|b, m| b.update_pad(m, index, |s| *s = spec)).map_err(invalid)?;
+        board(b)?.with(|b, m| b.update_pad(m, index, |s| *s = spec)).map_err(AudioError::fail)?;
         Ok(BK_OK)
     })
 }
@@ -2184,7 +2202,7 @@ pub unsafe extern "C" fn bk_sound_board_set_pad_sound(
 ) -> i32 {
     run(|| {
         let snd = snapshot(sound)?;
-        board(b)?.with(|b, m| b.set_pad_sound(m, index, &snd)).map_err(invalid)?;
+        board(b)?.with(|b, m| b.set_pad_sound(m, index, &snd)).map_err(AudioError::fail)?;
         Ok(BK_OK)
     })
 }
@@ -2199,7 +2217,7 @@ pub unsafe extern "C" fn bk_sound_board_has_sound(b: *const BkSoundboard, index:
 #[no_mangle]
 pub unsafe extern "C" fn bk_sound_board_remove_pad(b: *mut BkSoundboard, index: usize) -> i32 {
     run(|| {
-        board(b)?.with(|b, m| b.remove_pad(m, index)).map_err(invalid)?;
+        board(b)?.with(|b, m| b.remove_pad(m, index)).map_err(AudioError::fail)?;
         Ok(BK_OK)
     })
 }
@@ -2208,7 +2226,7 @@ pub unsafe extern "C" fn bk_sound_board_remove_pad(b: *mut BkSoundboard, index: 
 /// loop pad that this press stopped).
 #[no_mangle]
 pub unsafe extern "C" fn bk_sound_board_press(b: *mut BkSoundboard, index: usize, voice: *mut u64) -> i32 {
-    run(|| match board(b)?.with(|b, m| b.press(m, index)).map_err(invalid)? {
+    run(|| match board(b)?.with(|b, m| b.press(m, index)).map_err(AudioError::fail)? {
         Some(v) => {
             if let Some(o) = voice.as_mut() {
                 *o = v.to_raw();
@@ -2223,7 +2241,7 @@ pub unsafe extern "C" fn bk_sound_board_press(b: *mut BkSoundboard, index: usize
 #[no_mangle]
 pub unsafe extern "C" fn bk_sound_board_release(b: *mut BkSoundboard, index: usize) -> i32 {
     run(|| {
-        board(b)?.with(|b, m| b.release(m, index)).map_err(invalid)?;
+        board(b)?.with(|b, m| b.release(m, index)).map_err(AudioError::fail)?;
         Ok(BK_OK)
     })
 }
@@ -2250,7 +2268,7 @@ pub unsafe extern "C" fn bk_sound_board_press_key(
         }
         *n = pressed.len();
         match error {
-            Some(e) => Err(invalid(e)),
+            Some(e) => Err(e.fail()),
             None => Ok(BK_OK),
         }
     })
@@ -2269,7 +2287,7 @@ pub unsafe extern "C" fn bk_sound_board_release_key(b: *mut BkSoundboard, key: u
 #[no_mangle]
 pub unsafe extern "C" fn bk_sound_board_stop_pad(b: *mut BkSoundboard, index: usize) -> i32 {
     run(|| {
-        board(b)?.with(|b, m| b.stop_pad(m, index)).map_err(invalid)?;
+        board(b)?.with(|b, m| b.stop_pad(m, index)).map_err(AudioError::fail)?;
         Ok(BK_OK)
     })
 }
@@ -2297,12 +2315,25 @@ fn new_stream(d: StreamDecoder, o: &mut *mut BkAudioStream) -> Result<i32, i32> 
     Ok(BK_OK)
 }
 
-/// Opens a file for streaming (`path` is `len` bytes of UTF-8): WAV, AIFF, CAF, FLAC, Ogg Vorbis or MP3. Only the headers
-/// are read now. `BK_ERR_IO` if the file cannot be opened, `BK_ERR_DECODE` if it is not audio this library streams.
+/// Opens a file for streaming (`path` is `len` bytes, the system's): WAV, AIFF, CAF, FLAC, Ogg Vorbis or MP3. Only
+/// the headers are read now. `BK_ERR_IO` if the file cannot be opened, `BK_ERR_DECODE` if it is not audio this library
+/// streams, `BK_ERR_UNSUPPORTED` for a recognised format that is not supported.
 #[no_mangle]
 pub unsafe extern "C" fn bk_audio_stream_open(
     path: *const c_char,
     len: usize,
+    out_stream: *mut *mut BkAudioStream,
+) -> i32 {
+    bk_audio_stream_open_ctl(path, len, std::ptr::null(), out_stream)
+}
+
+/// `bk_audio_stream_open` with a control (null: none): finding an MP3's first frame past junk checks its cancel flag,
+/// and a cancelled call gives `BK_ERR_CANCELLED` (0.36).
+#[no_mangle]
+pub unsafe extern "C" fn bk_audio_stream_open_ctl(
+    path: *const c_char,
+    len: usize,
+    control: *const BkControl,
     out_stream: *mut *mut BkAudioStream,
 ) -> i32 {
     run(|| {
@@ -2313,7 +2344,8 @@ pub unsafe extern "C" fn bk_audio_stream_open(
         if !meta.is_file() {
             return Err(fail(BK_ERR_IO, format!("{path} is not a file")));
         }
-        new_stream(StreamDecoder::open(&p).map_err(|e| fail(BK_ERR_DECODE, e))?, o)
+        let run = control_runner(control)?;
+        new_stream(StreamDecoder::open_on(&p, &run).map_err(AudioError::fail)?, o)
     })
 }
 
@@ -2325,13 +2357,25 @@ pub unsafe extern "C" fn bk_audio_stream_open_memory(
     len: usize,
     out_stream: *mut *mut BkAudioStream,
 ) -> i32 {
+    bk_audio_stream_open_memory_ctl(data, len, std::ptr::null(), out_stream)
+}
+
+/// `bk_audio_stream_open_memory` with a control (null: none), as `bk_audio_stream_open_ctl` (0.36).
+#[no_mangle]
+pub unsafe extern "C" fn bk_audio_stream_open_memory_ctl(
+    data: *const u8,
+    len: usize,
+    control: *const BkControl,
+    out_stream: *mut *mut BkAudioStream,
+) -> i32 {
     run(|| {
         let o = out(out_stream, "the new stream")?;
         if data.is_null() && len > 0 {
             return Err(fail(BK_ERR_NULL, "the data pointer is null"));
         }
         let d = crate::bytes(data, len).ok_or_else(|| invalid("that length is too large"))?;
-        new_stream(StreamDecoder::from_bytes(d.to_vec()).map_err(|e| fail(BK_ERR_DECODE, e))?, o)
+        let run = control_runner(control)?;
+        new_stream(StreamDecoder::from_bytes_on(d.to_vec(), &run).map_err(AudioError::fail)?, o)
     })
 }
 
@@ -2426,7 +2470,7 @@ pub unsafe extern "C" fn bk_audio_stream_read(
                 return Err(invalid("that many frames cannot be held in memory"));
             }
             let mut got = Vec::with_capacity(cap_frames.min(65536) * ch);
-            let n = d.read(&mut got, cap_frames).map_err(|e| fail(BK_ERR_DECODE, e))?;
+            let n = d.read(&mut got, cap_frames).map_err(AudioError::fail)?;
             if n > 0 {
                 std::ptr::copy_nonoverlapping(got.as_ptr(), out_samples, n * ch);
             }
@@ -2440,7 +2484,18 @@ pub unsafe extern "C" fn bk_audio_stream_read(
 /// stream that has not been played (a playing stream is moved with `bk_mixer_seek`).
 #[no_mangle]
 pub unsafe extern "C" fn bk_audio_stream_seek(s: *mut BkAudioStream, frame: u64) -> i32 {
-    run(|| with_decoder(s, |d| d.seek(frame).map(|_| BK_OK).map_err(|e| fail(BK_ERR_DECODE, e))))
+    bk_audio_stream_seek_ctl(s, frame, std::ptr::null())
+}
+
+/// `bk_audio_stream_seek` with a control (null: none): walking an MP3's frames to the target and decoding up to it
+/// check its cancel flag. A cancelled seek gives `BK_ERR_CANCELLED`; one cancelled under way leaves the stream at
+/// frame 0, one cancelled before it starts where it was (0.36).
+#[no_mangle]
+pub unsafe extern "C" fn bk_audio_stream_seek_ctl(s: *mut BkAudioStream, frame: u64, control: *const BkControl) -> i32 {
+    run(|| {
+        let run = control_runner(control)?;
+        with_decoder(s, |d| d.seek_on(frame, &run).map(|_| BK_OK).map_err(AudioError::fail))
+    })
 }
 
 /// What ended the stream early, if anything (the file is damaged or cut short there, or reading it failed), copied to
@@ -2599,8 +2654,8 @@ pub unsafe extern "C" fn bk_mixer_play_stream(
                 Ok(BK_OK)
             }
             Err(e) => {
-                *st = StreamState::Failed(e.clone());
-                Err(invalid(e))
+                *st = StreamState::Failed(e.message.clone());
+                Err(e.fail())
             }
         }
     })
@@ -2610,13 +2665,13 @@ pub unsafe extern "C" fn bk_mixer_play_stream(
 /// Returns 1 if the voice was there, 0 if not; `BK_ERR_INVALID` for a frame past the end.
 #[no_mangle]
 pub unsafe extern "C" fn bk_mixer_seek(m: *mut BkMixer, voice: u64, frame: usize) -> i32 {
-    run(|| bool_result(mixer(m)?.with(|m| m.seek(VoiceId::from_raw(voice), frame)).map_err(invalid)?))
+    run(|| bool_result(mixer(m)?.with(|m| m.seek(VoiceId::from_raw(voice), frame)).map_err(AudioError::fail)?))
 }
 
 // ------------------------------------------------------------------ output
 
-fn new_output(r: Result<AudioOutput, String>, o: &mut *mut BkAudioOutput) -> Result<i32, i32> {
-    let a = r.map_err(|e| fail(BK_ERR_DEVICE, e))?;
+fn new_output(r: Result<AudioOutput, AudioError>, o: &mut *mut BkAudioOutput) -> Result<i32, i32> {
+    let a = r.map_err(AudioError::fail)?;
     *o = register(Obj::Output(Arc::new(Mutex::new(Some(a))))) as *mut BkAudioOutput;
     Ok(BK_OK)
 }

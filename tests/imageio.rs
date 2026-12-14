@@ -112,21 +112,21 @@ fn saved_pngs_read_back_the_same() {
 
 #[test]
 fn limits_and_messages() {
-    assert_eq!(imageio::decode(b"GIF89a").unwrap_err(), "not a PNG or JPEG file");
+    assert_eq!(imageio::decode(b"GIF89a").unwrap_err().message, "not a PNG or JPEG file");
     // a JPEG wider than 16384 pixels: refused from its header
     let f = encode(&Spec::new(8, 8, Color::Grey)).file;
     let sof = (0..f.len() - 1).find(|&i| f[i] == 0xFF && f[i + 1] == 0xC0).unwrap();
     let mut g = f.clone();
     g[sof + 7..sof + 9].copy_from_slice(&16385u16.to_be_bytes());
     let e = imageio::decode(&g).unwrap_err();
-    assert!(e.starts_with("JPEG: ") && e.contains("limits"), "{e}");
+    assert!(e.message.starts_with("JPEG: ") && e.message.contains("limits"), "{e}");
     // and one within each side's limit but over 2^27 pixels in all
     let mut g = f.clone();
     g[sof + 5..sof + 7].copy_from_slice(&16384u16.to_be_bytes());
     g[sof + 7..sof + 9].copy_from_slice(&8193u16.to_be_bytes());
     let e = imageio::decode(&g).unwrap_err();
-    assert!(e.starts_with("JPEG: "), "{e}");
+    assert!(e.message.starts_with("JPEG: "), "{e}");
     // a damaged file says what went wrong
     let e = imageio::decode(&f[..f.len() / 2]).unwrap_err();
-    assert!(e.starts_with("JPEG: ") && e.len() > 10, "{e}");
+    assert!(e.message.starts_with("JPEG: ") && e.message.len() > 10, "{e}");
 }

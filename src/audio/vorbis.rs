@@ -1055,8 +1055,12 @@ impl Decoder {
 }
 
 /// Decode an Ogg Vorbis file.
-pub fn decode_ogg_vorbis(data: &[u8]) -> Result<AudioBuffer, String> {
-    let stream = ogg::read_stream(data)?;
+pub fn decode_ogg_vorbis(data: &[u8]) -> Result<AudioBuffer, super::AudioError> {
+    decode_ogg_vorbis_text(data).map_err(super::AudioError::decode)
+}
+
+pub(crate) fn decode_ogg_vorbis_text(data: &[u8]) -> Result<AudioBuffer, String> {
+    let stream = ogg::read_stream(data).map_err(|e| e.message)?;
     let packets = &stream.packets;
     let first = packets.first().ok_or("the Ogg stream holds no packets")?;
     if !first.data.starts_with(b"\x01vorbis") {
@@ -1090,6 +1094,7 @@ pub fn decode_ogg_vorbis(data: &[u8]) -> Result<AudioBuffer, String> {
     let packet_count = packets.len() - 3;
     let (mut offset, mut have_first, mut last_granule) = (0usize, false, None);
     for (index, packet) in packets[3..].iter().enumerate() {
+        super::cancel::check()?;
         if packet.data.is_empty() || packet.data[0] & 1 != 0 {
             continue;
         }
@@ -1124,7 +1129,7 @@ pub fn decode_ogg_vorbis(data: &[u8]) -> Result<AudioBuffer, String> {
     for i in 0..end {
         interleaved.extend(columns.iter().map(|column| column[i]));
     }
-    AudioBuffer::from_samples(rate, channels as u16, interleaved)
+    AudioBuffer::from_samples(rate, channels as u16, interleaved).map_err(|e| e.message)
 }
 
 /// The error for an Ogg stream whose first packet is not Vorbis.
@@ -1783,12 +1788,19 @@ mod tests {
 
     #[test]
     fn streams_that_are_not_vorbis_say_what_they_are() {
-        assert!(decode_ogg_vorbis(&fixture("tone.opus")).unwrap_err().contains("Opus"));
-        assert!(decode_ogg_vorbis(&ogg::tests::page(1, 2, 0, &[b"\x7fFLAC and so on"])).unwrap_err().contains("FLAC"));
+        assert!(decode_ogg_vorbis(&fixture("tone.opus")).unwrap_err().message.contains("Opus"));
+        assert!(decode_ogg_vorbis(&ogg::tests::page(1, 2, 0, &[b"\x7fFLAC and so on"]))
+            .unwrap_err()
+            .message
+            .contains("FLAC"));
         assert!(decode_ogg_vorbis(&ogg::tests::page(1, 2, 0, &[b"something else entirely"]))
             .unwrap_err()
+            .message
             .contains("not Vorbis"));
-        assert!(decode_ogg_vorbis(&ogg::tests::page(1, 2, 0, &[b"\x01vorbis"])).unwrap_err().contains("headers"));
+        assert!(decode_ogg_vorbis(&ogg::tests::page(1, 2, 0, &[b"\x01vorbis"]))
+            .unwrap_err()
+            .message
+            .contains("headers"));
     }
 
     // ---- ground truth that does not depend on ffmpeg: the files are known tones starting at phase 0

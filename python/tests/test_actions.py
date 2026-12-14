@@ -255,6 +255,7 @@ def test_labels():
 
 
 def test_handles_are_freed():
+    gc.collect()  # earlier tests' objects, else collected mid-test (dev/sandbox.md)
     before = actions.live_handles()
     a = actions.Actions()
     assert actions.live_handles() == before + 1
@@ -324,3 +325,13 @@ def test_one_pad_per_player(pads):
     p2.pad = None
     p2.update()
     assert p2.down("jump") and not p2.pad_lost
+
+
+def test_errors_are_input_errors():
+    """0.36: an invalid argument is an `InvalidInputError`: a ValueError (as before) and a `BrightkilnError`."""
+    a = actions.Actions()
+    with pytest.raises(bk.InvalidInputError) as e:
+        a.load("nonsense")
+    assert isinstance(e.value, ValueError) and isinstance(e.value, bk.InputError)
+    assert e.value.kind == "invalid"
+    a.close()

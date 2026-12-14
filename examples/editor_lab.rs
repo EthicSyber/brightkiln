@@ -1367,7 +1367,7 @@ fn editor_ui(out: &Path, lines: &mut Vec<String>) -> Result<(), String> {
         (grid, "primary+quote", Scope::Global),
         (brush, "b", Scope::Widget(canvas)),
     ] {
-        ui.bind_shortcut(c, Chord::parse(k)?, scope).map_err(u)?;
+        ui.bind_shortcut(c, Chord::parse(k).map_err(|e| e.to_string())?, scope).map_err(u)?;
     }
     let file = ui.add_menu(bar, "&File").map_err(u)?;
     ui.add_menu_item(file, "&Open...", Some(open)).map_err(u)?;

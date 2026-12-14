@@ -276,7 +276,7 @@ fn target(app: &mut App, w: &[String]) -> Result<((i32, i32), usize), String> {
 
 /// A chord's key and modifiers on the app's platform.
 fn chord(app: &App, w: Option<&String>) -> Result<(i32, Mods), String> {
-    let c = Chord::parse(w.ok_or("the key is missing")?)?;
+    let c = Chord::parse(w.ok_or("the key is missing")?).map_err(|e| e.to_string())?;
     Ok(c.resolve(app.ui().platform()))
 }
 

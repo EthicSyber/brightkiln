@@ -39,6 +39,7 @@ from . import (
     _L,
     _blit_args,
     _check,
+    _check_window,
     _clip_out,
     _list_out,
     _made,
@@ -455,7 +456,7 @@ class Window(_WindowControls):
         if code:
             raise _fail("could not open a GPU window (is a display available?)")
         code, c = _made(_L.bk_gpu_window_canvas, self._h)
-        _check(code)
+        _check_window(code)
         self.canvas = Canvas._borrow(c, self)
         _register_window("bk_gpu_window_", lambda ref=weakref.ref(self): getattr(ref(), "_h", None), self)
 
@@ -498,7 +499,7 @@ class Window(_WindowControls):
         """How frames are presented now: `VSYNC_FIFO`, `VSYNC_MAILBOX` or `VSYNC_IMMEDIATE`."""
         m = _L.bk_gpu_window_vsync(self._handle)
         if m < 0:
-            _check(m)
+            _check_window(m)
         return m
 
     def set_vsync(self, mode):
@@ -508,7 +509,7 @@ class Window(_WindowControls):
         mode now in use."""
         m = _L.bk_gpu_window_set_vsync(self._handle, _choice(mode, "vsync", VSYNC_IMMEDIATE))
         if m < 0:
-            _check(m)
+            _check_window(m)
         return m
 
     def get_vsync_modes(self):
@@ -543,7 +544,7 @@ class Window(_WindowControls):
 
     def flip(self):
         """Present the canvas (with `VSYNC_FIFO`, the default, it waits for the display's refresh)."""
-        _check(_L.bk_gpu_window_flip(self._handle))
+        _check_window(_L.bk_gpu_window_flip(self._handle))
 
     def events(self):
         """This window's pending input events, as a list of `brightkiln.Event` (each with `window` set to this
@@ -558,13 +559,13 @@ class Window(_WindowControls):
 
     def set_caption(self, title):
         """Change the window's title."""
-        _check(_L.bk_gpu_window_set_title(self._handle, str(title).encode()))
+        _check_window(_L.bk_gpu_window_set_title(self._handle, str(title).encode()))
 
     def set_size(self, size):
         """Ask for the window to be resized (logical pixels). The window system may decline. A fixed canvas
         keeps its size and is scaled to fit; a following one takes the new size (see `set_follow`)."""
         w, h = _size(size)
-        _check(_L.bk_gpu_window_set_size(self._handle, w, h))
+        _check_window(_L.bk_gpu_window_set_size(self._handle, w, h))
 
     def run(self, on_frame, on_event=None, fps=0):
         """Run a callback-driven main loop instead of polling.

@@ -151,7 +151,7 @@ fn rumble_sets_the_motors_and_stops_them_on_time() {
     assert_eq!(sys::with(|f| f.sets.last().copied()), Some((1, 0, 0)), "0 ms stops");
     // A pad gone between updates: XInput's error.
     sys::with(|f| f.disconnect(1));
-    assert!(g.rumble(pad, 1.0, 1.0, 10).unwrap_err().contains("1167"));
+    assert!(g.rumble(pad, 1.0, 1.0, 10).unwrap_err().message.contains("1167"));
     sys::with(|f| f.connect(1, XInputGamepad::default()));
     // Dropped while rumbling: stopped.
     g.rumble(pad, 0.2, 0.2, 60_000).unwrap();

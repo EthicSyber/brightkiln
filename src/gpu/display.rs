@@ -16,6 +16,7 @@ use crate::display::{
     set_driver, set_grab, set_window_mode, take_event_loop, unregister_window, video_modes, window_closing,
     window_mode, with_event_loop, Input, InputEvent, PointerState, RunEvent, Shown, BK_EV_RESIZED,
 };
+use crate::window_size::WindowError;
 use crate::window_size::{
     check_limits, pick_vsync, MonitorInfo, VideoMode, WindowOptions, BK_SURFACE_FIXED, BK_SURFACE_FOLLOW,
     BK_VSYNC_FIFO, BK_VSYNC_IMMEDIATE, BK_VSYNC_MAILBOX, SURFACE_MODE_ERROR,
@@ -137,7 +138,7 @@ impl GpuDisplay {
     }
 
     fn open_impl(opts: &WindowOptions, title: &str, ctx: Option<&Arc<GpuContext>>) -> Result<Self, GpuError> {
-        opts.validate().map_err(GpuError::Device)?;
+        opts.validate().map_err(|e| GpuError::Device(e.message))?;
         let window = with_event_loop(|el| create_window(el, opts, title).map_err(GpuError::Device))?;
         // If anything below fails, the window must not linger on screen.
         let d = Self::build_on(window.clone(), opts, ctx).inspect_err(|_| window.set_visible(false))?;
@@ -193,7 +194,7 @@ impl GpuDisplay {
             .find(|f| !f.is_srgb())
             .ok_or_else(|| GpuError::Device("the surface offers only sRGB formats".into()))?;
         let vsync_offered: Vec<u32> = caps.present_modes.iter().filter_map(|m| vsync_of(*m)).collect();
-        let vsync = pick_vsync(opts.vsync, &vsync_offered).map_err(GpuError::Device)?;
+        let vsync = pick_vsync(opts.vsync, &vsync_offered).map_err(|e| GpuError::Device(e.message))?;
         config.present_mode = present_mode(vsync);
         if caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::Opaque) {
             config.alpha_mode = wgpu::CompositeAlphaMode::Opaque;
@@ -354,7 +355,7 @@ impl GpuDisplay {
 
     /// The smallest size the user can make the window, in logical pixels (0 on a side: no limit there). Fails if
     /// it is larger than the maximum.
-    pub fn set_min_size(&mut self, w: u32, h: u32) -> Result<(), String> {
+    pub fn set_min_size(&mut self, w: u32, h: u32) -> Result<(), WindowError> {
         check_limits((w, h), self.max)?;
         self.min = (w, h);
         self.window.set_min_inner_size(crate::display::min_limit((w, h)));
@@ -363,7 +364,7 @@ impl GpuDisplay {
 
     /// The largest size the user can make the window, in logical pixels (0 on a side: no limit there). Fails if
     /// it is smaller than the minimum.
-    pub fn set_max_size(&mut self, w: u32, h: u32) -> Result<(), String> {
+    pub fn set_max_size(&mut self, w: u32, h: u32) -> Result<(), WindowError> {
         check_limits(self.min, (w, h))?;
         self.max = (w, h);
         self.window.set_max_inner_size(crate::display::max_limit((w, h)));
@@ -380,8 +381,13 @@ impl GpuDisplay {
     /// window's own); exclusive fullscreen needs one of that monitor's [`video_modes`](Self::video_modes). A change
     /// asked for while an earlier one is still under way (a fullscreen animation, say) waits until the window has
     /// settled, and only the last one asked for is kept; see [`mode_changing`](Self::mode_changing).
-    pub fn set_window_mode(&self, mode: u32, monitor: Option<u32>, video: Option<&VideoMode>) -> Result<(), String> {
-        set_window_mode(&self.window, &self.input, mode, monitor, video)
+    pub fn set_window_mode(
+        &self,
+        mode: u32,
+        monitor: Option<u32>,
+        video: Option<&VideoMode>,
+    ) -> Result<(), WindowError> {
+        set_window_mode(&self.window, &self.input, mode, monitor, video).map_err(WindowError::from)
     }
 
     /// Whether a mode change from [`set_window_mode`](Self::set_window_mode) is still under way or waiting for an
@@ -401,17 +407,17 @@ impl GpuDisplay {
     }
 
     /// Where monitor `i` is and how large.
-    pub fn monitor_info(&self, i: u32) -> Result<MonitorInfo, String> {
+    pub fn monitor_info(&self, i: u32) -> Result<MonitorInfo, WindowError> {
         monitor_info(&self.window, i)
     }
 
     /// Monitor `i`'s name ("" if the system gives none).
-    pub fn monitor_name(&self, i: u32) -> Result<String, String> {
+    pub fn monitor_name(&self, i: u32) -> Result<String, WindowError> {
         monitor_name(&self.window, i)
     }
 
     /// Monitor `i`'s video modes for exclusive fullscreen, largest first.
-    pub fn video_modes(&self, i: u32) -> Result<Vec<VideoMode>, String> {
+    pub fn video_modes(&self, i: u32) -> Result<Vec<VideoMode>, WindowError> {
         video_modes(&self.window, i)
     }
 
@@ -432,7 +438,7 @@ impl GpuDisplay {
     /// Choose how frames are presented: `BK_VSYNC_FIFO` waits for the display's refresh (never tears; always
     /// available), `BK_VSYNC_MAILBOX` waits too but drops a waiting frame for a newer one, `BK_VSYNC_IMMEDIATE`
     /// presents at once (may tear). A mode the system lacks falls back to `BK_VSYNC_FIFO`. Returns the mode in use.
-    pub fn set_vsync(&mut self, mode: u32) -> Result<u32, String> {
+    pub fn set_vsync(&mut self, mode: u32) -> Result<u32, WindowError> {
         let got = pick_vsync(mode, &self.vsync_offered)?;
         if got != self.vsync {
             self.vsync = got;
@@ -503,7 +509,7 @@ impl GpuDisplay {
 
     /// Show the cursor as `shape` (a `BK_CURSOR_*` value) while it is over the window. Cheap to call every frame:
     /// the window system is asked only when the shape changes.
-    pub fn set_cursor(&self, shape: u32) -> Result<(), String> {
+    pub fn set_cursor(&self, shape: u32) -> Result<(), WindowError> {
         set_cursor_shape(&self.window, &self.input, shape)
     }
 
@@ -519,7 +525,7 @@ impl GpuDisplay {
     }
 
     /// 0 free, 1 confined to the window, 2 locked in place. Not every platform supports every mode.
-    pub fn set_cursor_grab(&self, mode: u32) -> Result<(), String> {
+    pub fn set_cursor_grab(&self, mode: u32) -> Result<(), WindowError> {
         set_grab(&self.window, mode)
     }
 
@@ -535,7 +541,7 @@ impl GpuDisplay {
     /// the loop too, and their events come to `handler` (check `InputEvent::window`). Windows can be opened and
     /// closed from the handler.
     pub fn run(&mut self, fps: u32, handler: impl FnMut(&mut GpuDisplay, RunEvent) -> bool) -> Result<(), GpuError> {
-        let mut el = take_event_loop().map_err(GpuError::Device)?;
+        let mut el = take_event_loop().map_err(|e| GpuError::Device(e.message))?;
         let res = catch_unwind(AssertUnwindSafe(|| run_loop(self, &mut el, fps, handler)));
         return_event_loop(el);
         match res {
@@ -582,7 +588,7 @@ impl GpuDisplay {
         this: &Rc<RefCell<GpuDisplay>>,
         f: impl FnMut(&mut GpuDisplay) -> bool + 'static,
     ) -> Result<(), GpuError> {
-        join_shared(this, Box::new(f)).map_err(GpuError::Device)
+        join_shared(this, Box::new(f)).map_err(|e| GpuError::Device(e.message))
     }
 
     /// Take away the window's frame callback: `run()` loops leave it alone again (its events queue).

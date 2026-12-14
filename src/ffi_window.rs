@@ -9,8 +9,7 @@
 use crate::display::{close_raw, join_raw, leave_loop, CRelease};
 use crate::display_ffi::{forget_display, handle_of, win};
 use crate::{
-    set_last_error, Display, InputEvent, RunEvent, BK_ERR_DISPLAY, BK_ERR_INVALID, BK_ERR_NULL, BK_ERR_PANIC,
-    BK_EV_QUIT, BK_OK,
+    set_last_error, Display, InputEvent, RunEvent, BK_ERR_INVALID, BK_ERR_NULL, BK_ERR_PANIC, BK_EV_QUIT, BK_OK,
 };
 use std::ffi::c_void;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -52,10 +51,7 @@ pub unsafe extern "C" fn bk_display_run(
     }));
     match r {
         Ok(Ok(())) => BK_OK,
-        Ok(Err(e)) => {
-            set_last_error(e);
-            BK_ERR_DISPLAY
-        }
+        Ok(Err(e)) => e.fail(),
         Err(_) => {
             set_last_error("a callback panicked");
             BK_ERR_PANIC
@@ -131,10 +127,7 @@ pub unsafe extern "C" fn bk_display_set_cursor(d: *const Display, shape: u32) ->
     let d = crate::display_ffi::win_or!(d);
     match d.set_cursor(shape) {
         Ok(()) => BK_OK,
-        Err(e) => {
-            set_last_error(e);
-            BK_ERR_INVALID
-        }
+        Err(e) => e.fail(),
     }
 }
 
@@ -182,16 +175,14 @@ pub(crate) fn drop_path_out(
 }
 
 /// Grab the mouse cursor: 0 free, 1 confined to the window, 2 locked in place. `BK_ERR_DISPLAY` (with a
-/// message from `bk_last_error_message`) if the platform does not support that mode.
+/// message from `bk_last_error_message`) if the platform does not support that mode, `BK_ERR_INVALID` for another
+/// mode.
 #[no_mangle]
 pub unsafe extern "C" fn bk_display_set_cursor_grab(d: *const Display, mode: u32) -> i32 {
     let d = crate::display_ffi::win_or!(d);
     match d.set_cursor_grab(mode) {
         Ok(()) => BK_OK,
-        Err(e) => {
-            crate::set_last_error(e);
-            crate::BK_ERR_DISPLAY
-        }
+        Err(e) => e.fail(),
     }
 }
 

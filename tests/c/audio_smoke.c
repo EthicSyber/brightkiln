@@ -86,6 +86,24 @@ int main(void) {
   CHECK(bk_audio_detect_format(wav, wav_len, name, sizeof name) == 3 && !memcmp(name, "wav", 3), 16);
   printf("synthesis and WAV ok\n");
 
+  /* 0.36: a control's cancel flag stops a decode, a stream open and a seek; statuses come from what went wrong */
+  {
+    BkControl *c = NULL;
+    CHECK(bk_control_new(&c) == BK_OK, 220);
+    BkAudioBuffer *again = NULL;
+    CHECK(bk_audio_decode_ctl(wav, wav_len, c, &again) == BK_OK && bk_audio_buffer_free(again) == BK_OK, 221);
+    BkAudioStream *st = NULL;
+    CHECK(bk_audio_stream_open_memory_ctl(wav, wav_len, NULL, &st) == BK_OK, 222);
+    CHECK(bk_control_cancel(c) == BK_OK, 223);
+    again = NULL;
+    CHECK(bk_audio_decode_ctl(wav, wav_len, c, &again) == BK_ERR_CANCELLED && again == NULL, 224);
+    CHECK(bk_audio_stream_seek_ctl(st, 100, c) == BK_ERR_CANCELLED, 225);
+    CHECK(bk_audio_stream_free(st) == BK_OK && bk_control_free(c) == BK_OK, 226);
+    static const uint8_t mp4[16] = { 0, 0, 0, 16, 'f', 't', 'y', 'p', 'M', '4', 'A', ' ', 0, 0, 0, 0 };
+    CHECK(bk_audio_decode(mp4, sizeof mp4, &again) == BK_ERR_UNSUPPORTED, 227);
+    CHECK(bk_audio_decode((const uint8_t *)"not audio at all", 16, &again) == BK_ERR_DECODE, 228);
+  }
+
   /* streaming the same WAV bytes: every sample checked against the 16-bit values read by hand above */
   {
     BkAudioStream *st = NULL;

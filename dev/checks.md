@@ -34,7 +34,10 @@ focused check covers what only the Mac shows (NEON code, Metal, timings).
 `scripts/test_quick.sh` runs `cargo fmt --check`, clippy without default features, and what `dev/quick.txt` lists
 for the sub-piece: lib test filters, doc test filters (`doc ImagingGuide`), integration tests, C tests, pytest
 files, bench rows with the FNV-1a each file must show, and `tests/imaging_profile.rs` workloads sampled with `sample`. It writes one report, `~/prof/quick.txt` (to send back),
-and ends with `QUICK OK` or what failed. Each tarball rewrites `dev/quick.txt` for its own changes.
+and ends with `QUICK OK` or what failed. Each tarball rewrites `dev/quick.txt` for its own changes. A `features default`
+(or `features gpu`, ...) line builds the lib, doc and integration tests with those features instead of none,
+and the release library for the C tests and pytest with them: the audio and window tests are compiled out without
+them, and `run_smoke.c -DBK_GPU` needs the `gpu` feature (0.36 1c2a).
 
 ## Setup job (background, rerunnable)
 

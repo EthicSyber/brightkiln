@@ -53,7 +53,11 @@ impl Chord {
     /// Read a chord's text: modifiers and the key joined by `+` (`primary+s`, `ctrl+shift+z`, `f5`). The modifiers
     /// are `primary`, `ctrl`, `shift`, `alt` and `super`; the key is named as in bindings text (its Python constant in
     /// lower case without `K_`: `s`, `f10`, `pageup`, `kp_plus`).
-    pub fn parse(text: &str) -> Result<Chord, String> {
+    pub fn parse(text: &str) -> Result<Chord, super::UiError> {
+        Chord::parse_text(text).map_err(super::UiError::Shortcut)
+    }
+
+    fn parse_text(text: &str) -> Result<Chord, String> {
         let word = text.trim();
         let mut parts: Vec<&str> = word.split('+').collect();
         let last = parts.pop().unwrap_or("");
@@ -401,7 +405,7 @@ impl Ui {
             let mut chords = Vec::new();
             if right != "none" {
                 for word in right.split(',') {
-                    let c = Chord::parse(word).map_err(|m| fail(line_no, m))?;
+                    let c = Chord::parse_text(word).map_err(|m| fail(line_no, m))?;
                     if chords.contains(&c) {
                         return Err(fail(line_no, format!("{c} is given twice")));
                     }

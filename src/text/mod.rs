@@ -205,8 +205,9 @@ impl Font {
 
     /// Loads a font from the bytes of a TrueType or OpenType file (its first face), as
     /// [`font::Face::new`](crate::font::Face::new) reads it.
-    pub fn from_bytes(data: &[u8]) -> Result<Self, String> {
-        let face = Face::new(data.to_vec(), 0).map_err(|e| format!("not a valid font file ({})", e.message()))?;
+    pub fn from_bytes(data: &[u8]) -> Result<Self, TextError> {
+        let face = Face::new(data.to_vec(), 0)
+            .map_err(|e| TextError::new(format!("not a valid font file ({})", e.message())))?;
         Ok(Self { id: set::next_uid(), face, cache: HashMap::new(), cached: 0 })
     }
 

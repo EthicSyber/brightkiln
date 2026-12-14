@@ -553,10 +553,7 @@ mod window {
         let d = gwin_or!(d);
         match d.set_cursor(shape) {
             Ok(()) => BK_OK,
-            Err(e) => {
-                set_last_error(e);
-                BK_ERR_INVALID
-            }
+            Err(e) => e.fail(),
         }
     }
 
@@ -583,16 +580,14 @@ mod window {
     }
 
     /// Grab the mouse cursor: 0 free, 1 confined to the window, 2 locked in place. `BK_ERR_DISPLAY` (with a
-    /// message from `bk_last_error_message`) if the platform does not support that mode.
+    /// message from `bk_last_error_message`) if the platform does not support that mode, `BK_ERR_INVALID` for
+    /// another mode.
     #[no_mangle]
     pub unsafe extern "C" fn bk_gpu_window_set_cursor_grab(d: *const GpuDisplay, mode: u32) -> i32 {
         let d = gwin_or!(d);
         match d.set_cursor_grab(mode) {
             Ok(()) => BK_OK,
-            Err(e) => {
-                crate::set_last_error(e);
-                crate::BK_ERR_DISPLAY
-            }
+            Err(e) => e.fail(),
         }
     }
 
@@ -641,7 +636,7 @@ mod window {
         out_ptr(out_window, "out_window")?;
         let fail = |code: i32, e: String| crate::ffi_collide::fail(code, format!("GPU window open failed: {e}"));
         let o = opts.as_ref().ok_or_else(|| fail(BK_ERR_NULL, "the options are null".to_string()))?;
-        o.validate().map_err(|e| fail(BK_ERR_INVALID, e))?;
+        o.validate().map_err(crate::WindowError::fail)?;
         let t = if title.is_null() {
             if title_len != 0 {
                 return Err(fail(BK_ERR_NULL, "the title is null".to_string()));
@@ -731,10 +726,7 @@ mod window {
         let d = gwin_or!(d);
         match d.set_min_size(w, h) {
             Ok(()) => BK_OK,
-            Err(e) => {
-                set_last_error(e);
-                BK_ERR_INVALID
-            }
+            Err(e) => e.fail(),
         }
     }
 
@@ -745,10 +737,7 @@ mod window {
         let d = gwin_or!(d);
         match d.set_max_size(w, h) {
             Ok(()) => BK_OK,
-            Err(e) => {
-                set_last_error(e);
-                BK_ERR_INVALID
-            }
+            Err(e) => e.fail(),
         }
     }
 
@@ -765,10 +754,7 @@ mod window {
         let d = gwin_or!(d);
         match catch_unwind(AssertUnwindSafe(|| d.set_vsync(mode))) {
             Ok(Ok(m)) => m as i32,
-            Ok(Err(e)) => {
-                set_last_error(e);
-                BK_ERR_INVALID
-            }
+            Ok(Err(e)) => e.fail(),
             Err(_) => BK_ERR_PANIC,
         }
     }
@@ -819,10 +805,7 @@ mod window {
         };
         match catch_unwind(AssertUnwindSafe(|| d.set_window_mode(mode, mon, video.as_ref()))) {
             Ok(Ok(())) => BK_OK,
-            Ok(Err(e)) => {
-                set_last_error(e);
-                BK_ERR_INVALID
-            }
+            Ok(Err(e)) => e.fail(),
             Err(_) => BK_ERR_PANIC,
         }
     }
@@ -869,10 +852,7 @@ mod window {
                 *out = m;
                 BK_OK
             }
-            Err(e) => {
-                set_last_error(e);
-                BK_ERR_INVALID
-            }
+            Err(e) => e.fail(),
         }
     }
 
@@ -894,7 +874,7 @@ mod window {
                 crate::ffi_imaging::copy_out(n.as_bytes(), buf, cap, out_len);
                 BK_OK
             }
-            Err(e) => crate::ffi_collide::invalid(e),
+            Err(e) => e.fail(),
         }
     }
 
@@ -913,7 +893,7 @@ mod window {
         let d = gwin_or!(d);
         match d.video_modes(i) {
             Ok(modes) => crate::ffi_collide::list(&modes, out, cap, out_count).unwrap_or_else(|e| e),
-            Err(e) => crate::ffi_collide::invalid(e),
+            Err(e) => e.fail(),
         }
     }
 

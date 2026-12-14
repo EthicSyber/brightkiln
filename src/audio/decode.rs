@@ -18,6 +18,8 @@
 
 use super::buffer::AudioBuffer;
 use super::{aiff, caf, flac, mp3, vorbis, wav};
+use super::{cancel, AudioError};
+use crate::{ErrorKind, Runner};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 /// The biggest file read from disk (1 GiB).
@@ -60,30 +62,81 @@ fn looks_like_mp3_frame(d: &[u8]) -> bool {
 }
 
 /// Decode an audio file's bytes.
-pub fn decode(data: &[u8]) -> Result<AudioBuffer, String> {
+pub fn decode(data: &[u8]) -> Result<AudioBuffer, AudioError> {
     // The decoders parse untrusted bytes: if one has a bug, that is an error for this file, not a crash.
-    catch_unwind(AssertUnwindSafe(|| decode_inner(data)))
-        .unwrap_or_else(|_| Err("the audio file could not be read (the decoder failed on it)".to_string()))
+    catch_unwind(AssertUnwindSafe(|| decode_inner(data))).unwrap_or_else(|_| {
+        Err(AudioError::new(ErrorKind::Decode, "the audio file could not be read (the decoder failed on it)"))
+    })
+}
+
+/// [`decode`] with a [`Runner`]'s cancel flag (0.36): the decoders check it between frames, packets and blocks of
+/// samples, and a cancelled call gives an error of kind [`Cancelled`](crate::ErrorKind::Cancelled). With the flag
+/// not set the result is [`decode`]'s.
+///
+/// ```
+/// use brightkiln::audio::decode::decode_on;
+/// use brightkiln::audio::synth::{tone, Waveform};
+/// use brightkiln::audio::wav::{encode_wav, WavFormat};
+/// use brightkiln::Runner;
+/// use std::sync::{atomic::AtomicBool, Arc};
+///
+/// let wav = encode_wav(&tone(Waveform::Sine, 440.0, 0.1, 8000, 0.5).unwrap(), WavFormat::Pcm16).unwrap();
+/// let stop = Arc::new(AtomicBool::new(true));
+/// assert!(decode_on(&wav, &Runner::new(1).with_cancel(stop)).unwrap_err().is_cancelled());
+/// assert_eq!(decode_on(&wav, &Runner::new(1)).unwrap().frames(), 800);
+/// ```
+pub fn decode_on(data: &[u8], runner: &Runner) -> Result<AudioBuffer, AudioError> {
+    if runner.cancelled() {
+        return Err(AudioError::cancelled());
+    }
+    let got = cancel::on(runner, || decode(data));
+    cancelled_after(got, runner)
+}
+
+/// A call's result, or the cancelled error when the flag was set during it (a decoder that keeps what came before
+/// damage may have stopped at the cancel and given what it had).
+pub(crate) fn cancelled_after<T>(got: Result<T, AudioError>, runner: &Runner) -> Result<T, AudioError> {
+    if runner.cancelled() {
+        Err(AudioError::cancelled())
+    } else {
+        got
+    }
 }
 
 /// Read and decode a file.
-pub fn decode_file(path: impl AsRef<std::path::Path>) -> Result<AudioBuffer, String> {
-    let p = path.as_ref();
-    let path = p.display();
-    let meta = std::fs::metadata(p).map_err(|e| format!("could not open {path}: {e}"))?;
-    if !meta.is_file() {
-        return Err(format!("{path} is not a file"));
-    }
-    if meta.len() > BK_AUDIO_MAX_FILE_BYTES {
-        return Err(format!("{path} is too big ({} bytes; the limit is {BK_AUDIO_MAX_FILE_BYTES})", meta.len()));
-    }
-    let data = std::fs::read(p).map_err(|e| format!("could not read {path}: {e}"))?;
-    decode(&data).map_err(|e| format!("{path}: {e}"))
+pub fn decode_file(path: impl AsRef<std::path::Path>) -> Result<AudioBuffer, AudioError> {
+    let data = read_file(path.as_ref())?;
+    decode(&data).map_err(|e| e.in_file(path.as_ref()))
 }
 
-fn decode_inner(data: &[u8]) -> Result<AudioBuffer, String> {
+/// [`decode_file`] with a [`Runner`]'s cancel flag, as [`decode_on`] (0.36).
+pub fn decode_file_on(path: impl AsRef<std::path::Path>, runner: &Runner) -> Result<AudioBuffer, AudioError> {
+    if runner.cancelled() {
+        return Err(AudioError::cancelled());
+    }
+    let data = read_file(path.as_ref())?;
+    decode_on(&data, runner).map_err(|e| e.in_file(path.as_ref()))
+}
+
+/// Reads a file of at most [`BK_AUDIO_MAX_FILE_BYTES`].
+pub(crate) fn read_file(p: &std::path::Path) -> Result<Vec<u8>, AudioError> {
+    let path = p.display();
+    let meta = std::fs::metadata(p).map_err(|e| AudioError::io(format!("could not open {path}: {e}")))?;
+    if !meta.is_file() {
+        return Err(AudioError::io(format!("{path} is not a file")));
+    }
+    if meta.len() > BK_AUDIO_MAX_FILE_BYTES {
+        return Err(AudioError::new(
+            ErrorKind::Limit,
+            format!("{path} is too big ({} bytes; the limit is {BK_AUDIO_MAX_FILE_BYTES})", meta.len()),
+        ));
+    }
+    std::fs::read(p).map_err(|e| AudioError::io(format!("could not read {path}: {e}")))
+}
+
+fn decode_inner(data: &[u8]) -> Result<AudioBuffer, AudioError> {
     if data.is_empty() {
-        return Err("the audio file is empty".to_string());
+        return Err(AudioError::new(ErrorKind::Decode, "the audio file is empty"));
     }
     match detect_format(data) {
         Some("wav") => wav::decode_wav(data),
@@ -92,12 +145,12 @@ fn decode_inner(data: &[u8]) -> Result<AudioBuffer, String> {
         Some("flac") => flac::decode_flac(data),
         Some("ogg") => vorbis::decode_ogg_vorbis(data),
         Some("mp3") => mp3::decode_mp3(data),
-        Some("mp4") => Err("MP4/M4A files (AAC, ALAC) are not supported yet".to_string()),
-        Some("matroska") => Err("Matroska/WebM files are not supported yet".to_string()),
-        _ => {
-            Err("this is not a recognised audio file (WAV, AIFF, CAF, FLAC, Ogg Vorbis and MP3 are supported)"
-                .to_string())
-        }
+        Some("mp4") => Err(AudioError::new(ErrorKind::Unsupported, "MP4/M4A files (AAC, ALAC) are not supported yet")),
+        Some("matroska") => Err(AudioError::new(ErrorKind::Unsupported, "Matroska/WebM files are not supported yet")),
+        _ => Err(AudioError::new(
+            ErrorKind::Decode,
+            "this is not a recognised audio file (WAV, AIFF, CAF, FLAC, Ogg Vorbis and MP3 are supported)",
+        )),
     }
 }
 
@@ -191,11 +244,11 @@ mod tests {
     fn formats_not_supported_yet_say_so_and_do_not_pretend() {
         for name in ["tone.opus", "tone_aac.m4a", "tone_alac.m4a", "tone.mka"] {
             let e = decode(&fixture(name)).unwrap_err();
-            assert!(e.contains("not supported yet"), "{name}: {e}");
+            assert!(e.message.contains("not supported yet"), "{name}: {e}");
         }
-        assert!(decode(&fixture("tone.wma")).unwrap_err().contains("not a recognised"));
-        assert!(decode(b"just some text, long enough to be tested").unwrap_err().contains("not a recognised"));
-        assert!(decode(&[]).unwrap_err().contains("empty"));
+        assert!(decode(&fixture("tone.wma")).unwrap_err().message.contains("not a recognised"));
+        assert!(decode(b"just some text, long enough to be tested").unwrap_err().message.contains("not a recognised"));
+        assert!(decode(&[]).unwrap_err().message.contains("empty"));
     }
 
     #[test]
@@ -230,9 +283,9 @@ mod tests {
     fn files_can_be_read_from_disk_with_clear_errors() {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/assets/audio/tone_pcm16.wav");
         assert_eq!(decode_file(path).unwrap().frames(), 11025);
-        assert!(decode_file("/no/such/file.wav").unwrap_err().contains("/no/such/file.wav"));
-        assert!(decode_file(env!("CARGO_MANIFEST_DIR")).unwrap_err().contains("not a file"));
+        assert!(decode_file("/no/such/file.wav").unwrap_err().message.contains("/no/such/file.wav"));
+        assert!(decode_file(env!("CARGO_MANIFEST_DIR")).unwrap_err().message.contains("not a file"));
         let opus = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/assets/audio/tone.opus");
-        assert!(decode_file(opus).unwrap_err().contains("tone.opus"), "an error names the file");
+        assert!(decode_file(opus).unwrap_err().message.contains("tone.opus"), "an error names the file");
     }
 }

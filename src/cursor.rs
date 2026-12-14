@@ -64,11 +64,11 @@ const NAMES: [&str; CURSOR_COUNT as usize] = [
 ];
 
 /// `shape` if it is a cursor shape, else [`CURSOR_ERROR`].
-pub fn check_cursor(shape: u32) -> Result<u32, String> {
+pub fn check_cursor(shape: u32) -> Result<u32, crate::window_size::WindowError> {
     if shape < CURSOR_COUNT {
         Ok(shape)
     } else {
-        Err(CURSOR_ERROR.to_string())
+        Err(CURSOR_ERROR.into())
     }
 }
 
@@ -121,7 +121,7 @@ mod tests {
             assert!(cursor_name(s).is_some());
         }
         for s in [CURSOR_COUNT, BK_CURSOR_AUTO, u32::MAX] {
-            assert_eq!(check_cursor(s), Err(CURSOR_ERROR.to_string()));
+            assert_eq!(check_cursor(s), Err(crate::WindowError::invalid(CURSOR_ERROR)));
             assert_eq!(cursor_name(s), None);
         }
         assert_eq!(cursor_name(BK_CURSOR_GRABBING), Some("grabbing"));

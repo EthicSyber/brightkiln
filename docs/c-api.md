@@ -30,7 +30,11 @@ The GPU and window functions sit behind `#if defined(BK_GPU)` and `#if defined(B
   data input), `BK_ERR_GPU`, `BK_ERR_HANDLE` (a freed, never-made or wrong-kind handle: see below),
   `BK_ERR_DEVICE` (the sound card), `BK_ERR_IO` (a file), `BK_ERR_UNSUPPORTED` (a device that cannot do that,
   such as a pad that cannot rumble), `BK_ERR_LIMIT` (a size or memory limit, such as an image larger than the
-  limits given) and `BK_ERR_CANCELLED` (work stopped through a control handle). After a failure, `bk_last_error_message` copies a human-readable explanation
+  limits given) and `BK_ERR_CANCELLED` (work stopped through a control handle). Since 0.36 the audio, window,
+  actions, gamepad and timer calls give the status of what went wrong rather than one code per call: decoding a
+  known but unsupported format (MP4, Opus) is `BK_ERR_UNSUPPORTED`, too many timers `BK_ERR_LIMIT`, an argument
+  out of range `BK_ERR_INVALID` (`bk_audio_output_start_silent` with a bad rate, a cursor grab mode that is not 0,
+  1 or 2), the sound card `BK_ERR_DEVICE`, the window system `BK_ERR_DISPLAY`. After a failure, `bk_last_error_message` copies a human-readable explanation
   into your buffer.
 - **Checked handles.** Every object is a handle: a number in a table, never reused, so a freed or made-up handle
   (or one of another kind) is `BK_ERR_HANDLE` rather than a crash, and freeing one twice is an error. Each kind has a
@@ -77,8 +81,9 @@ The GPU and window functions sit behind `#if defined(BK_GPU)` and `#if defined(B
   `_threads`). The imaging calls take one (see [Imaging](#imaging)); the long data, compress, zip and ECS calls
   have `_ctl` forms taking one after their other inputs (`bk_data_parse_ctl`, `bk_data_load_ctl`, `bk_deflate_ctl`,
   `bk_inflate_ctl`, `bk_zip_reader_open_ctl`, `bk_zip_reader_read_ctl`, `bk_zip_writer_add_ctl`,
-  `bk_zip_writer_save_ctl`, `bk_ecs_world_load_ctl`), which use its flag only, as they run on one thread. Null is
-  the plain call. A call given a control whose flag is set fails with `BK_ERR_CANCELLED`, and one running stops
+  `bk_zip_writer_save_ctl`, `bk_ecs_world_load_ctl`, and audio's `bk_audio_decode_ctl`, `bk_audio_decode_file_ctl`,
+  `bk_audio_stream_open_ctl`, `bk_audio_stream_open_memory_ctl`, `bk_audio_stream_seek_ctl`), which use its flag
+  only, as they run on one thread. Null is the plain call. A call given a control whose flag is set fails with `BK_ERR_CANCELLED`, and one running stops
   soon after it is set (data reads every 64 KiB of input, inflating every 256 KiB of output, deflating every 64 KiB,
   world text every 1024 lines), leaving nothing half made. Before 0.36 this was imaging's `BkImgControl` with
   `bk_img_control_*` calls: those names are `#define`s of the new ones until 0.37 (define `BK_NO_DEPRECATED` before

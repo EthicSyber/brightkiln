@@ -15,12 +15,12 @@
 //! "is it there" functions return 1 (yes) or 0 (no). Asking for the state of a pad that is not connected is not an
 //! error: buttons are up and axes are 0, as for a pad at rest, so a game loop needs no checks.
 
+use crate::gamepad::GamepadError;
 use crate::gamepad::{
     Gamepads, PadEvent, PadInfo, BK_PAD_AXIS_COUNT, BK_PAD_BUTTON_COUNT, BK_PAD_KIND_NINTENDO, BK_PAD_KIND_UNKNOWN,
 };
 use crate::{
-    copy_out, next_handle, set_last_error, text_arg, BK_ERR_HANDLE, BK_ERR_INVALID, BK_ERR_NULL, BK_ERR_PANIC,
-    BK_ERR_UNSUPPORTED, BK_OK,
+    copy_out, next_handle, set_last_error, text_arg, BK_ERR_HANDLE, BK_ERR_INVALID, BK_ERR_NULL, BK_ERR_PANIC, BK_OK,
 };
 use std::collections::HashMap;
 use std::os::raw::c_char;
@@ -340,7 +340,7 @@ pub unsafe extern "C" fn bk_gamepads_raw_hat(g: *const BkGamepads, pad: u32, ind
 #[no_mangle]
 pub unsafe extern "C" fn bk_gamepads_set_deadzone(g: *mut BkGamepads, pad: u32, stick: f32, trigger: f32) -> i32 {
     with(g, |g| {
-        g.set_deadzone(pad, stick, trigger).map_err(invalid)?;
+        g.set_deadzone(pad, stick, trigger).map_err(GamepadError::fail)?;
         Ok(BK_OK)
     })
 }
@@ -374,7 +374,7 @@ pub unsafe extern "C" fn bk_gamepads_rumble(g: *mut BkGamepads, pad: u32, low: f
         if g.deadzone(pad).is_none() {
             return Err(invalid(format!("no pad has the id {pad}")));
         }
-        g.rumble(pad, low, high, ms).map_err(|e| fail(BK_ERR_UNSUPPORTED, e))?;
+        g.rumble(pad, low, high, ms).map_err(GamepadError::fail)?;
         Ok(BK_OK)
     })
 }
@@ -397,7 +397,7 @@ pub unsafe extern "C" fn bk_gamepads_add_mappings(
             return Err(fail(BK_ERR_NULL, "the mapping text is null"));
         }
         let text = text_arg(text, len).ok_or_else(|| invalid("the mapping text is not UTF-8"))?;
-        let n = g.add_mappings(text).map_err(invalid)?;
+        let n = g.add_mappings(text).map_err(GamepadError::fail)?;
         put(count, n as u32);
         Ok(BK_OK)
     })
@@ -457,7 +457,7 @@ pub unsafe extern "C" fn bk_gamepads_virtual_button(
     down: i32,
 ) -> i32 {
     with(g, |g| {
-        g.virtual_button(virtual_pad, button, down != 0).map_err(invalid)?;
+        g.virtual_button(virtual_pad, button, down != 0).map_err(GamepadError::fail)?;
         Ok(BK_OK)
     })
 }
@@ -467,7 +467,7 @@ pub unsafe extern "C" fn bk_gamepads_virtual_button(
 #[no_mangle]
 pub unsafe extern "C" fn bk_gamepads_virtual_axis(g: *mut BkGamepads, virtual_pad: u64, axis: i32, value: f32) -> i32 {
     with(g, |g| {
-        g.virtual_axis(virtual_pad, axis, value).map_err(invalid)?;
+        g.virtual_axis(virtual_pad, axis, value).map_err(GamepadError::fail)?;
         Ok(BK_OK)
     })
 }
@@ -498,7 +498,7 @@ pub unsafe extern "C" fn bk_gamepads_virtual_rumble(
 #[no_mangle]
 pub unsafe extern "C" fn bk_gamepads_remove_virtual(g: *mut BkGamepads, virtual_pad: u64) -> i32 {
     with(g, |g| {
-        g.remove_virtual(virtual_pad).map_err(invalid)?;
+        g.remove_virtual(virtual_pad).map_err(GamepadError::fail)?;
         Ok(BK_OK)
     })
 }

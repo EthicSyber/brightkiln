@@ -38,6 +38,7 @@ use super::buffer::AudioBuffer;
 use super::decode::decode_file;
 use super::json::{self, Json};
 use super::mixer::{BusId, Loop, Mixer, PlayOptions, SoundId, VoiceId, BK_MIXER_MAX_BUSES, BK_MIXER_MAX_VOLUME};
+use super::AudioError;
 use std::path::{Component, Path, PathBuf};
 
 /// The most pads in a soundboard.
@@ -191,44 +192,49 @@ impl Layout {
     }
 
     /// Checks everything: ranges, names, that buses are listed after their parents, that pads name buses that exist.
-    pub fn validate(&self) -> Result<(), String> {
+    pub fn validate(&self) -> Result<(), AudioError> {
         if self.name.len() > 64 {
-            return Err("a layout name is at most 64 bytes".to_string());
+            return Err("a layout name is at most 64 bytes".into());
         }
         if !self.master_volume.is_finite() || !(0.0..=BK_MIXER_MAX_VOLUME).contains(&self.master_volume) {
             return Err(format!(
                 "the master volume must be from 0 to {BK_MIXER_MAX_VOLUME}, not {}",
                 self.master_volume
-            ));
+            )
+            .into());
         }
         if self.pads.len() > BK_SOUNDBOARD_MAX_PADS {
-            return Err(format!("a soundboard has at most {BK_SOUNDBOARD_MAX_PADS} pads, not {}", self.pads.len()));
+            return Err(
+                format!("a soundboard has at most {BK_SOUNDBOARD_MAX_PADS} pads, not {}", self.pads.len()).into()
+            );
         }
         if self.buses.len() >= BK_MIXER_MAX_BUSES {
-            return Err(format!("a layout has at most {} buses besides the master", BK_MIXER_MAX_BUSES - 1));
+            return Err(format!("a layout has at most {} buses besides the master", BK_MIXER_MAX_BUSES - 1).into());
         }
         for (i, b) in self.buses.iter().enumerate() {
             let at = |why: &str| format!("bus {} (\"{}\"): {why}", i + 1, b.name);
             if b.name.is_empty() || b.name.len() > 64 {
-                return Err(at("a bus name is 1 to 64 bytes"));
+                return Err(at("a bus name is 1 to 64 bytes").into());
             }
             if b.name == "master" {
-                return Err(at("\"master\" is the name of the master bus, which is always there"));
+                return Err(at("\"master\" is the name of the master bus, which is always there").into());
             }
             if self.buses[..i].iter().any(|o| o.name == b.name) {
-                return Err(at("there is another bus with this name"));
+                return Err(at("there is another bus with this name").into());
             }
             if b.parent != "master" && !self.buses[..i].iter().any(|o| o.name == b.parent) {
-                return Err(at(&format!("its parent \"{}\" must be \"master\" or a bus listed before it", b.parent)));
+                return Err(
+                    at(&format!("its parent \"{}\" must be \"master\" or a bus listed before it", b.parent)).into()
+                );
             }
             if !b.volume.is_finite() || !(0.0..=BK_MIXER_MAX_VOLUME).contains(&b.volume) {
-                return Err(at(&format!("the volume must be from 0 to {BK_MIXER_MAX_VOLUME}, not {}", b.volume)));
+                return Err(at(&format!("the volume must be from 0 to {BK_MIXER_MAX_VOLUME}, not {}", b.volume)).into());
             }
         }
         for (i, p) in self.pads.iter().enumerate() {
             p.validate().map_err(|e| format!("pad {} (\"{}\"): {e}", i + 1, p.name))?;
             if p.bus != "master" && !self.buses.iter().any(|b| b.name == p.bus) {
-                return Err(format!("pad {} (\"{}\"): there is no bus called \"{}\"", i + 1, p.name, p.bus));
+                return Err(format!("pad {} (\"{}\"): there is no bus called \"{}\"", i + 1, p.name, p.bus).into());
             }
         }
         Ok(())
@@ -280,23 +286,24 @@ impl Layout {
 
     /// Reads a layout from JSON text and validates it. Fields that are missing take their usual values; unknown fields
     /// are ignored (so a newer file with extras still loads); a file made by a newer version is refused.
-    pub fn from_json(text: &str) -> Result<Layout, String> {
+    pub fn from_json(text: &str) -> Result<Layout, AudioError> {
         let root = json::parse(text)?;
         if !matches!(root, Json::Obj(_)) {
-            return Err("this is not a soundboard layout: the top level must be an object".to_string());
+            return Err("this is not a soundboard layout: the top level must be an object".into());
         }
         if root.get("format") != Some(&Json::Str(BK_SOUNDBOARD_FORMAT.to_string())) {
             return Err(format!(
                 "this is not a soundboard layout (it does not say \"format\": \"{BK_SOUNDBOARD_FORMAT}\")"
-            ));
+            )
+            .into());
         }
         match root.get("version") {
             Some(Json::Num(v)) if *v == v.trunc() && *v >= 1.0 => {
                 if *v > BK_SOUNDBOARD_VERSION as f64 {
-                    return Err(format!("this layout was made by a newer version (file version {v}; this reads up to {BK_SOUNDBOARD_VERSION})"));
+                    return Err(format!("this layout was made by a newer version (file version {v}; this reads up to {BK_SOUNDBOARD_VERSION})").into());
                 }
             }
-            _ => return Err("the layout's \"version\" must be a whole number".to_string()),
+            _ => return Err("the layout's \"version\" must be a whole number".into()),
         }
         let mut layout = Layout::new(&text_field(&root, "name", "")?);
         layout.master_volume = number_field(&root, "master_volume", 1.0)?;
@@ -332,20 +339,23 @@ impl Layout {
     }
 
     /// Writes the layout to a file.
-    pub fn save(&self, path: impl AsRef<Path>) -> Result<(), String> {
+    pub fn save(&self, path: impl AsRef<Path>) -> Result<(), AudioError> {
         self.validate()?;
         std::fs::write(path.as_ref(), self.to_json())
-            .map_err(|e| format!("could not write {}: {e}", path.as_ref().display()))
+            .map_err(|e| AudioError::io(format!("could not write {}: {e}", path.as_ref().display())))
     }
 
     /// Reads a layout from a file.
-    pub fn load(path: impl AsRef<Path>) -> Result<Layout, String> {
+    pub fn load(path: impl AsRef<Path>) -> Result<Layout, AudioError> {
         let path = path.as_ref();
-        let size = std::fs::metadata(path).map_err(|e| format!("could not read {}: {e}", path.display()))?.len();
+        let size = std::fs::metadata(path)
+            .map_err(|e| AudioError::io(format!("could not read {}: {e}", path.display())))?
+            .len();
         if size > json::MAX_TEXT as u64 {
-            return Err(format!("{} is too large to be a layout ({size} bytes)", path.display()));
+            return Err(format!("{} is too large to be a layout ({size} bytes)", path.display()).into());
         }
-        let text = std::fs::read_to_string(path).map_err(|e| format!("could not read {}: {e}", path.display()))?;
+        let text = std::fs::read_to_string(path)
+            .map_err(|e| AudioError::io(format!("could not read {}: {e}", path.display())))?;
         Layout::from_json(&text)
     }
 }
@@ -443,13 +453,18 @@ impl Soundboard {
     }
 
     /// Adds a pad, loading `sound` into the mixer for it (or none, for a pad that gets its sound later). Returns the pad's number.
-    pub fn add_pad(&mut self, mixer: &mut Mixer, spec: PadSpec, sound: Option<&AudioBuffer>) -> Result<usize, String> {
+    pub fn add_pad(
+        &mut self,
+        mixer: &mut Mixer,
+        spec: PadSpec,
+        sound: Option<&AudioBuffer>,
+    ) -> Result<usize, AudioError> {
         spec.validate()?;
         if self.pads.len() >= BK_SOUNDBOARD_MAX_PADS {
-            return Err(format!("a soundboard has at most {BK_SOUNDBOARD_MAX_PADS} pads"));
+            return Err(format!("a soundboard has at most {BK_SOUNDBOARD_MAX_PADS} pads").into());
         }
         if mixer.bus_by_name(&spec.bus).is_none() {
-            return Err(format!("the mixer has no bus called \"{}\"", spec.bus));
+            return Err(format!("the mixer has no bus called \"{}\"", spec.bus).into());
         }
         let sound = sound.map(|s| mixer.load(s)).transpose()?;
         self.pads.push(Pad { spec, sound, voices: Vec::new() });
@@ -457,9 +472,9 @@ impl Soundboard {
     }
 
     /// Gives a pad a new sound (the old one is unloaded, and its voices stop).
-    pub fn set_pad_sound(&mut self, mixer: &mut Mixer, index: usize, sound: &AudioBuffer) -> Result<(), String> {
+    pub fn set_pad_sound(&mut self, mixer: &mut Mixer, index: usize, sound: &AudioBuffer) -> Result<(), AudioError> {
         if index >= self.pads.len() {
-            return Err(format!("there is no pad {index}"));
+            return Err(format!("there is no pad {index}").into());
         }
         let new = mixer.load(sound)?;
         if let Some(old) = self.pads[index].sound.replace(new) {
@@ -470,22 +485,27 @@ impl Soundboard {
     }
 
     /// Changes a pad's settings (the new settings are checked; if they are not valid nothing changes).
-    pub fn update_pad(&mut self, mixer: &Mixer, index: usize, change: impl FnOnce(&mut PadSpec)) -> Result<(), String> {
+    pub fn update_pad(
+        &mut self,
+        mixer: &Mixer,
+        index: usize,
+        change: impl FnOnce(&mut PadSpec),
+    ) -> Result<(), AudioError> {
         let pad = self.pads.get_mut(index).ok_or_else(|| format!("there is no pad {index}"))?;
         let mut spec = pad.spec.clone();
         change(&mut spec);
         spec.validate()?;
         if mixer.bus_by_name(&spec.bus).is_none() {
-            return Err(format!("the mixer has no bus called \"{}\"", spec.bus));
+            return Err(format!("the mixer has no bus called \"{}\"", spec.bus).into());
         }
         pad.spec = spec;
         Ok(())
     }
 
     /// Removes a pad: its voices stop and its sound is unloaded. Later pads move up by one.
-    pub fn remove_pad(&mut self, mixer: &mut Mixer, index: usize) -> Result<(), String> {
+    pub fn remove_pad(&mut self, mixer: &mut Mixer, index: usize) -> Result<(), AudioError> {
         if index >= self.pads.len() {
-            return Err(format!("there is no pad {index}"));
+            return Err(format!("there is no pad {index}").into());
         }
         let pad = self.pads.remove(index);
         for v in pad.voices {
@@ -512,9 +532,9 @@ impl Soundboard {
 
     /// Presses a pad. Returns the voice it started, or None if it started nothing (it has no sound, or it was a loop pad
     /// that this press stopped). An error means the mixer refused: every voice is busy with something more important.
-    pub fn press(&mut self, mixer: &mut Mixer, index: usize) -> Result<Option<VoiceId>, String> {
+    pub fn press(&mut self, mixer: &mut Mixer, index: usize) -> Result<Option<VoiceId>, AudioError> {
         if index >= self.pads.len() {
-            return Err(format!("there is no pad {index}"));
+            return Err(format!("there is no pad {index}").into());
         }
         self.prune(mixer);
         let spec = self.pads[index].spec.clone();
@@ -551,9 +571,9 @@ impl Soundboard {
     }
 
     /// Releases a pad: a hold pad stops; the others do nothing.
-    pub fn release(&mut self, mixer: &mut Mixer, index: usize) -> Result<(), String> {
+    pub fn release(&mut self, mixer: &mut Mixer, index: usize) -> Result<(), AudioError> {
         if index >= self.pads.len() {
-            return Err(format!("there is no pad {index}"));
+            return Err(format!("there is no pad {index}").into());
         }
         if self.pads[index].spec.mode == PadMode::Hold {
             self.stop_voices(mixer, index);
@@ -562,7 +582,7 @@ impl Soundboard {
     }
 
     /// Presses every pad bound to this key. Returns which pads were pressed, and the first error if the mixer refused any.
-    pub fn press_key(&mut self, mixer: &mut Mixer, key: u32) -> (Vec<usize>, Option<String>) {
+    pub fn press_key(&mut self, mixer: &mut Mixer, key: u32) -> (Vec<usize>, Option<AudioError>) {
         let mut pressed = Vec::new();
         let mut error = None;
         for i in 0..self.pads.len() {
@@ -586,9 +606,9 @@ impl Soundboard {
     }
 
     /// Stops a pad's sound (with the pad's fade-out).
-    pub fn stop_pad(&mut self, mixer: &mut Mixer, index: usize) -> Result<(), String> {
+    pub fn stop_pad(&mut self, mixer: &mut Mixer, index: usize) -> Result<(), AudioError> {
         if index >= self.pads.len() {
-            return Err(format!("there is no pad {index}"));
+            return Err(format!("there is no pad {index}").into());
         }
         self.stop_voices(mixer, index);
         Ok(())
@@ -626,7 +646,7 @@ impl Soundboard {
     }
 
     /// Saves the current setup to a file.
-    pub fn save(&self, mixer: &Mixer, path: impl AsRef<Path>) -> Result<(), String> {
+    pub fn save(&self, mixer: &Mixer, path: impl AsRef<Path>) -> Result<(), AudioError> {
         self.layout(mixer).save(path)
     }
 
@@ -641,7 +661,7 @@ impl Soundboard {
         layout: &Layout,
         base_dir: &Path,
         trusted: bool,
-    ) -> Result<(Soundboard, Vec<String>), String> {
+    ) -> Result<(Soundboard, Vec<String>), AudioError> {
         layout.validate()?;
         mixer.set_master_volume(layout.master_volume)?;
         for b in &layout.buses {
@@ -658,7 +678,7 @@ impl Soundboard {
             let sound = if spec.file.is_empty() {
                 None
             } else {
-                match resolve(base_dir, &spec.file, trusted).and_then(|p| decode_file(&p)) {
+                match resolve(base_dir, &spec.file, trusted).and_then(|p| decode_file(&p).map_err(|e| e.message)) {
                     Ok(buf) => Some(buf),
                     Err(e) => {
                         problems.push(format!("pad \"{}\": {e}", spec.name));
@@ -675,7 +695,11 @@ impl Soundboard {
     }
 
     /// Reads a layout file and builds the soundboard from it (see [`Soundboard::build`]); sound files are found next to it.
-    pub fn load(mixer: &mut Mixer, path: impl AsRef<Path>, trusted: bool) -> Result<(Soundboard, Vec<String>), String> {
+    pub fn load(
+        mixer: &mut Mixer,
+        path: impl AsRef<Path>,
+        trusted: bool,
+    ) -> Result<(Soundboard, Vec<String>), AudioError> {
         let path = path.as_ref();
         let layout = Layout::load(path)?;
         let base = path.parent().map_or_else(PathBuf::new, |p| p.to_path_buf());
@@ -941,7 +965,7 @@ mod tests {
         m.set_max_voices(1).unwrap();
         let id = m.load(&dc(1000, 0.5)).unwrap();
         m.play(id, &PlayOptions { priority: 255, ..PlayOptions::default() }).unwrap();
-        assert!(b.press(&mut m, i).unwrap_err().contains("more important"));
+        assert!(b.press(&mut m, i).unwrap_err().message.contains("more important"));
         assert_eq!(b.press_key(&mut m, 1), (vec![], None));
     }
 
@@ -978,7 +1002,7 @@ mod tests {
         for n in 0..BK_SOUNDBOARD_MAX_PADS {
             b.add_pad(&mut m, pad(&format!("p{n}")), None).unwrap();
         }
-        assert!(b.add_pad(&mut m, pad("one too many"), None).unwrap_err().contains("at most"));
+        assert!(b.add_pad(&mut m, pad("one too many"), None).unwrap_err().message.contains("at most"));
     }
 
     #[test]
@@ -1038,7 +1062,7 @@ mod tests {
             let mut l = sample_layout();
             change(&mut l);
             let e = l.validate().expect_err(what);
-            assert!(e.contains(expected), "{what}: {e}");
+            assert!(e.message.contains(expected), "{what}: {e}");
             assert!(
                 l.save(std::env::temp_dir().join("brightkiln_never_written.json")).is_err(),
                 "{what}: an invalid layout is not saved"
@@ -1083,7 +1107,7 @@ mod tests {
             ),
         ] {
             let e = Layout::from_json(&text).expect_err(&text);
-            assert!(e.contains(expected), "{text}\n  -> {e}");
+            assert!(e.message.contains(expected), "{text}\n  -> {e}");
         }
     }
 
@@ -1167,7 +1191,7 @@ mod tests {
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert!(Layout::load(sub.join("nope.json")).is_err());
         std::fs::write(sub.join("big.json"), vec![b' '; json::MAX_TEXT + 1]).unwrap();
-        assert!(Layout::load(sub.join("big.json")).unwrap_err().contains("too large"));
+        assert!(Layout::load(sub.join("big.json")).unwrap_err().message.contains("too large"));
         std::fs::write(sub.join("bad.json"), "{\"format\": ").unwrap();
         assert!(Layout::load(sub.join("bad.json")).is_err());
         let _ = std::fs::remove_dir_all(&dir);

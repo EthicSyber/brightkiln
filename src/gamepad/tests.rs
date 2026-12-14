@@ -453,7 +453,7 @@ fn a_user_mapping_remaps_a_connected_pad_at_once_with_events() {
 #[test]
 fn a_user_mapping_applies_to_pads_that_come_later_and_errors_change_nothing() {
     let mut g = Gamepads::with_backend(Some(Box::new(Fake(Default::default()))));
-    assert!(g.add_mappings("pad 045e:0b13\nsouth = b0\nbogus = b1").unwrap_err().contains("line 3"));
+    assert!(g.add_mappings("pad 045e:0b13\nsouth = b0\nbogus = b1").unwrap_err().message.contains("line 3"));
     assert!(g.user.is_empty(), "an error adds no entry");
     g.add_mappings("pad 1234:0001 nintendo; south = b2").unwrap();
     let mut d = desc(4, 0, 0, vec![]);

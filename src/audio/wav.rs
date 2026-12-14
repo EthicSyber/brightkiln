@@ -8,7 +8,7 @@ use super::adpcm;
 use super::buffer::{
     AudioBuffer, BK_AUDIO_MAX_CHANNELS, BK_AUDIO_MAX_SAMPLES, BK_AUDIO_MAX_SAMPLE_RATE, BK_AUDIO_MIN_SAMPLE_RATE,
 };
-use super::pcm::{convert, Codec, Layout, PcmKind};
+use super::pcm::{convert_checked, Codec, Layout, PcmKind};
 use super::source::{SliceSource, Source, Window};
 
 /// How to store samples when writing a WAV file.
@@ -231,7 +231,11 @@ fn fact_after<S: Source>(w: &mut Window<S>, mut pos: u64) -> Result<Option<u64>,
 }
 
 /// Read a WAV file.
-pub fn decode_wav(data: &[u8]) -> Result<AudioBuffer, String> {
+pub fn decode_wav(data: &[u8]) -> Result<AudioBuffer, super::AudioError> {
+    decode_wav_text(data).map_err(super::AudioError::decode)
+}
+
+pub(crate) fn decode_wav_text(data: &[u8]) -> Result<AudioBuffer, String> {
     let mut w = Window::new(SliceSource(data));
     let layout = layout(&mut w)?;
     let payload = &data[layout.offset as usize..(layout.offset + layout.len) as usize];
@@ -239,11 +243,11 @@ pub fn decode_wav(data: &[u8]) -> Result<AudioBuffer, String> {
     match &layout.codec {
         Codec::Ima(_) | Codec::Ms(_, _) => {
             let samples = match &layout.codec {
-                Codec::Ima(block) => adpcm::decode_ima(payload, layout.channels, *block)?,
-                Codec::Ms(block, pairs) => adpcm::decode_ms(payload, layout.channels, *block, pairs)?,
+                Codec::Ima(block) => adpcm::decode_ima_text(payload, layout.channels, *block)?,
+                Codec::Ms(block, pairs) => adpcm::decode_ms_text(payload, layout.channels, *block, pairs)?,
                 Codec::Pcm(_) => unreachable!(),
             };
-            let all = AudioBuffer::from_i16(layout.sample_rate, channels, &samples)?;
+            let all = AudioBuffer::from_i16(layout.sample_rate, channels, &samples).map_err(|e| e.message)?;
             Ok(match layout.frames {
                 Some(n) if n > 0 && (n as usize) < all.frames() => all.slice(0, n as usize),
                 _ => all,
@@ -257,14 +261,14 @@ pub fn decode_wav(data: &[u8]) -> Result<AudioBuffer, String> {
                 return Err(format!("that is too much audio ({samples} samples)"));
             }
             let mut out = Vec::with_capacity(samples);
-            convert(*kind, &payload[..samples * per], &mut out);
-            AudioBuffer::from_samples(layout.sample_rate, channels, out)
+            convert_checked(*kind, &payload[..samples * per], &mut out)?;
+            AudioBuffer::from_samples(layout.sample_rate, channels, out).map_err(|e| e.message)
         }
     }
 }
 
 /// Write audio as a WAV file.
-pub fn encode_wav(buf: &AudioBuffer, format: WavFormat) -> Result<Vec<u8>, String> {
+pub fn encode_wav(buf: &AudioBuffer, format: WavFormat) -> Result<Vec<u8>, super::AudioError> {
     let per = match format {
         WavFormat::Pcm16 => 2,
         WavFormat::Pcm24 => 3,
@@ -467,9 +471,12 @@ mod tests {
 
     #[test]
     fn unsupported_and_broken_files_are_errors_with_a_clear_start() {
-        assert!(decode_wav(b"nope").unwrap_err().contains("not a WAV"));
+        assert!(decode_wav(b"nope").unwrap_err().message.contains("not a WAV"));
         let mp3_in_wav = raw_wav(0x55, 16, 1, 8000, &[0; 16]);
-        assert!(decode_wav(&mp3_in_wav).unwrap_err().starts_with(UNSUPPORTED), "MP3 in a WAV wrapper is not decoded");
+        assert!(
+            decode_wav(&mp3_in_wav).unwrap_err().message.starts_with(UNSUPPORTED),
+            "MP3 in a WAV wrapper is not decoded"
+        );
         assert!(decode_wav(&raw_wav(2, 4, 1, 8000, &[0; 16])).is_err(), "an ADPCM file without a usable block size");
         assert!(decode_wav(&raw_wav(TAG_PCM, 16, 0, 8000, &[0; 4])).is_err(), "no channels");
         assert!(decode_wav(&raw_wav(TAG_PCM, 16, 9, 8000, &[0; 36])).is_err(), "too many channels");
@@ -477,7 +484,7 @@ mod tests {
         assert!(decode_wav(b"RIFF\0\0\0\0WAVEfmt ").is_err(), "cut inside the header");
         let mut no_data = raw_wav(TAG_PCM, 16, 1, 8000, &[]);
         no_data.truncate(36);
-        assert!(decode_wav(&no_data).unwrap_err().contains("no sound data"));
+        assert!(decode_wav(&no_data).unwrap_err().message.contains("no sound data"));
         let mut bad_block = raw_wav(TAG_PCM, 16, 1, 8000, &[0; 4]);
         bad_block[32] = 9; // the block size no longer fits
         assert!(decode_wav(&bad_block).is_err());

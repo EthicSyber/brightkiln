@@ -22,7 +22,7 @@ pub fn run(o: AppOptions, open: &[PathBuf]) -> Result<(), ImagingError> {
     let mut app = App::new(o)?;
     let [w, h] = app.window_size();
     let wo = WindowOptions { surface: BK_SURFACE_FOLLOW, min_width: 480, min_height: 320, ..WindowOptions::new(w, h) };
-    let win = |e: String| ImagingError::new(ErrorKind::Io, format!("the window: {e}"));
+    let win = |e: crate::WindowError| ImagingError::new(ErrorKind::Io, format!("the window: {e}"));
     let mut d = Display::open_with(&wo, "brightkiln image editor").map_err(win)?;
     let fit = |d: &mut Display, app: &mut App| {
         let (sw, sh) = (d.surface().width(), d.surface().height());

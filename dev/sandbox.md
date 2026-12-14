@@ -1795,3 +1795,32 @@ GitHub). None of this applies on the maintainer's Mac.
 - `tests/ffi_handles.rs` failed on the Mac (more cores) where it passed here: its two threaded tests made surfaces
   without the lock the counting tests hold, so a count could include theirs. In a test file that compares
   `*_live_handles`, every test that makes handles of that kind takes the same lock.
+
+## Typed errors and audio's control (0.36, 1c2a)
+
+- Changing ~130 `Result<_, String>` signatures went fastest with scripts driven by rustc's JSON diagnostics
+  (`cargo build --message-format=json`), run until they change nothing: "expected `XError`, found `String`" at
+  an `Err(...)` argument gets `.into()` after it; `Result<_, XError>` where `Result<_, String>` was expected gets
+  `.map_err(XError::from)` (or the other way, `.map_err(|e| e.message)`); "`?` couldn't convert" gets
+  `.map_err(|e| e.message)` before the `?`; a `format!` inside `Err(...)` is reported in the macro's own file,
+  so follow the span's `expansion` back to `src/` and add `.into()` after the call's closing parenthesis. In the
+  C files, `.map_err(invalid)` / `.map_err(|e| fail(BK_ERR_X, e))` on those lines became `.map_err(XError::fail)`.
+  Then review each kind by hand: the scripts make everything `Invalid`.
+- Tests asserting on the old `String` (`unwrap_err().contains(..)`, `assert_eq!(err, "...")`) get `.message`
+  inserted by the same kind of script ("no method named `contains` found for struct `...Error`"). `cargo test
+  --no-run` stops at the first target that fails: use `--keep-going` to see every target's errors.
+- Cancel checks inside decoders without threading a flag through them: a thread-local holding the `_on` call's
+  flag (`audio::cancel::on`, restored by a drop guard), checked with `cancel::check()?` between frames. Test each
+  decoder's own check by calling it inside `cancel::on` with the flag already set (the `_on` call's first check
+  would otherwise answer before the decoder runs); test "under way" with a 400-times repeated MP3 (MP3 frames stand
+  alone) and a thread setting the flag after 5 ms.
+- An MP3 test file with junk before its first frame needs an ID3 tag first (`ID3\x04\0\0\0\0\0\0`): without one,
+  format detection refuses the bytes before the decoder's search for a frame runs.
+- `python/tests/test_actions.py::test_handles_are_freed` failed when run after other test files: its `before`
+  count included earlier tests' objects collected mid-test. It calls `gc.collect()` first now.
+- Disk: the debug integration-test binaries of one feature set take about 45 GB (each of the ~190 test binaries
+  links the library), so debug tests with and without default features one after the other filled the disk.
+  Remove `target/debug` between the two runs and build them with `CARGO_INCREMENTAL=0`.
+- 1c2a's fuzz runs (4 minutes each, sandbox, read-only outside `/tmp`): `decode_audio` (now also checking that
+  `decode_on` with an unset flag gives `decode`'s result, errors included; no seeds folder, so random inputs),
+  `decode_image` and `shortcut_text` clean; every target built with `cargo fuzz build -O`.

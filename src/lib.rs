@@ -95,6 +95,8 @@ pub mod cursor;
 pub mod data;
 pub mod ecs;
 pub mod editor;
+mod error;
+pub use error::ErrorKind;
 pub mod font;
 pub mod fontgen;
 mod image_io;
@@ -274,10 +276,11 @@ pub use sprite::{BlendMode, BlitOptions, BK_MAX_COORD, BK_MAX_SCALE, BK_MIN_SCAL
 pub use surface::{Color, Rect, Surface, BK_MAX_PIXELS};
 pub use text::Font;
 pub use tiles::{SolidTiles, TileBodyOptions, TileCollider, TileError, TileLayer, TileSet};
-pub use timers::{Timers, BK_MAX_TIMERS};
+pub use timers::{Timers, TimersError, BK_MAX_TIMERS};
 pub use window_size::{
-    MonitorInfo, VideoMode, WindowOptions, BK_SURFACE_FIXED, BK_SURFACE_FOLLOW, BK_VSYNC_FIFO, BK_VSYNC_IMMEDIATE,
-    BK_VSYNC_MAILBOX, BK_WINDOW_BORDERLESS, BK_WINDOW_EXCLUSIVE, BK_WINDOW_MAXIMIZED, BK_WINDOW_WINDOWED,
+    MonitorInfo, VideoMode, WindowError, WindowOptions, BK_SURFACE_FIXED, BK_SURFACE_FOLLOW, BK_VSYNC_FIFO,
+    BK_VSYNC_IMMEDIATE, BK_VSYNC_MAILBOX, BK_WINDOW_BORDERLESS, BK_WINDOW_EXCLUSIVE, BK_WINDOW_MAXIMIZED,
+    BK_WINDOW_WINDOWED,
 };
 
 /// Image files: decoding PNG and JPEG into a surface, and encoding a surface as PNG.
@@ -540,10 +543,7 @@ pub unsafe extern "C" fn bk_window_options_check(opts: *const WindowOptions) -> 
     let Some(o) = opts.as_ref() else { return BK_ERR_NULL };
     match o.validate() {
         Ok(()) => BK_OK,
-        Err(e) => {
-            set_last_error(e);
-            BK_ERR_INVALID
-        }
+        Err(e) => e.fail(),
     }
 }
 
@@ -903,7 +903,7 @@ mod display_ffi {
             let t = bytes(title as *const u8, title_len)
                 .ok_or_else(|| ffi_collide::fail(BK_ERR_NULL, "the title is null"))?;
             let title = String::from_utf8_lossy(t).into_owned();
-            o.validate().map_err(ffi_collide::invalid)?;
+            o.validate().map_err(WindowError::fail)?;
             let d = Display::open_with(o, &title)
                 .map_err(|e| ffi_collide::fail(BK_ERR_DISPLAY, format!("display open failed: {e}")))?;
             display_out(d, out_display)
@@ -940,10 +940,7 @@ mod display_ffi {
         }
         match d.set_surface_mode(mode, high_dpi == 1) {
             Ok(()) => BK_OK,
-            Err(e) => {
-                set_last_error(e);
-                BK_ERR_INVALID
-            }
+            Err(e) => e.fail(),
         }
     }
 
@@ -980,10 +977,7 @@ mod display_ffi {
         let d = win_or!(d);
         match d.set_min_size(w, h) {
             Ok(()) => BK_OK,
-            Err(e) => {
-                set_last_error(e);
-                BK_ERR_INVALID
-            }
+            Err(e) => e.fail(),
         }
     }
 
@@ -994,10 +988,7 @@ mod display_ffi {
         let d = win_or!(d);
         match d.set_max_size(w, h) {
             Ok(()) => BK_OK,
-            Err(e) => {
-                set_last_error(e);
-                BK_ERR_INVALID
-            }
+            Err(e) => e.fail(),
         }
     }
 
@@ -1031,10 +1022,7 @@ mod display_ffi {
         };
         match catch_unwind(AssertUnwindSafe(|| d.set_window_mode(mode, mon, video.as_ref()))) {
             Ok(Ok(())) => BK_OK,
-            Ok(Err(e)) => {
-                set_last_error(e);
-                BK_ERR_INVALID
-            }
+            Ok(Err(e)) => e.fail(),
             Err(_) => BK_ERR_PANIC,
         }
     }
@@ -1081,10 +1069,7 @@ mod display_ffi {
                 *out = m;
                 BK_OK
             }
-            Err(e) => {
-                set_last_error(e);
-                BK_ERR_INVALID
-            }
+            Err(e) => e.fail(),
         }
     }
 
@@ -1107,7 +1092,7 @@ mod display_ffi {
                 ffi_imaging::copy_out(n.as_bytes(), buf, cap, out_len);
                 BK_OK
             }
-            Err(e) => ffi_collide::invalid(e),
+            Err(e) => e.fail(),
         }
     }
 
@@ -1128,7 +1113,7 @@ mod display_ffi {
         let d = win_or!(d);
         match d.video_modes(i) {
             Ok(modes) => ffi_collide::list(&modes, out, cap, out_count).unwrap_or_else(|e| e),
-            Err(e) => ffi_collide::invalid(e),
+            Err(e) => e.fail(),
         }
     }
 

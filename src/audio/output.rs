@@ -16,6 +16,7 @@
 use super::buffer::AudioBuffer;
 use super::mixer::{Mixer, PlayOptions, SoundId, VoiceId};
 use super::stream::{StreamDecoder, StreamHandle, StreamOptions};
+use super::AudioError;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, TryLockError};
@@ -118,31 +119,34 @@ pub struct AudioOutput {
 impl AudioOutput {
     /// Opens the system's default sound output and starts it. The mixer is created at the device's sample rate.
     #[cfg(target_os = "macos")]
-    pub fn start_default() -> Result<AudioOutput, String> {
-        AudioOutput::start_with_device(Box::new(super::coreaudio::CoreAudioDevice::open()?))
+    pub fn start_default() -> Result<AudioOutput, AudioError> {
+        AudioOutput::start_with_device(Box::new(super::coreaudio::CoreAudioDevice::open().map_err(AudioError::device)?))
     }
 
     /// Opens the system's default sound output and starts it. The mixer is created at the device's sample rate.
     #[cfg(target_os = "linux")]
-    pub fn start_default() -> Result<AudioOutput, String> {
-        AudioOutput::start_with_device(Box::new(super::alsa::AlsaDevice::open_default()?))
+    pub fn start_default() -> Result<AudioOutput, AudioError> {
+        AudioOutput::start_with_device(Box::new(super::alsa::AlsaDevice::open_default().map_err(AudioError::device)?))
     }
 
     /// Opens the system's default sound output and starts it. The mixer is created at the device's sample rate.
     #[cfg(windows)]
-    pub fn start_default() -> Result<AudioOutput, String> {
-        AudioOutput::start_with_device(Box::new(super::wasapi::WasapiDevice::open()?))
+    pub fn start_default() -> Result<AudioOutput, AudioError> {
+        AudioOutput::start_with_device(Box::new(super::wasapi::WasapiDevice::open().map_err(AudioError::device)?))
     }
 
     /// Opens the system's default sound output and starts it.
     #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
-    pub fn start_default() -> Result<AudioOutput, String> {
-        Err("sound output is not available on this platform: it works on macOS, Linux and Windows".to_string())
+    pub fn start_default() -> Result<AudioOutput, AudioError> {
+        Err(AudioError::new(
+            crate::ErrorKind::Unsupported,
+            "sound output is not available on this platform: it works on macOS, Linux and Windows",
+        ))
     }
 
     /// Starts an output with no sound card behind it: blocks are pulled from the mixer in real time and discarded. Use it where
     /// there is no audio device, or to run the same code path without making a sound.
-    pub fn start_silent(sample_rate: u32, channels: u16) -> Result<AudioOutput, String> {
+    pub fn start_silent(sample_rate: u32, channels: u16) -> Result<AudioOutput, AudioError> {
         AudioOutput::start_with_device(Box::new(SilentDevice {
             sample_rate,
             channels,
@@ -151,10 +155,10 @@ impl AudioOutput {
         }))
     }
 
-    pub(crate) fn start_with_device(mut device: Box<dyn Device>) -> Result<AudioOutput, String> {
+    pub(crate) fn start_with_device(mut device: Box<dyn Device>) -> Result<AudioOutput, AudioError> {
         let (sample_rate, channels) = device.format();
         let shared = Arc::new(Shared::new(Mixer::new(sample_rate, channels)?));
-        device.start(shared.clone())?;
+        device.start(shared.clone()).map_err(AudioError::device)?;
         Ok(AudioOutput { shared, device: Some(device), sample_rate, channels })
     }
 
@@ -180,7 +184,7 @@ impl AudioOutput {
     }
 
     /// Loads a sound into the mixer. The conversion (the slow part) happens before the mixer is locked, so playing is not interrupted.
-    pub fn load(&self, sound: &AudioBuffer) -> Result<SoundId, String> {
+    pub fn load(&self, sound: &AudioBuffer) -> Result<SoundId, AudioError> {
         let prepared = Mixer::prepare_sound(self.sample_rate, sound)?;
         self.with_mixer(|mixer| mixer.add_prepared(prepared))
     }
@@ -194,7 +198,7 @@ impl AudioOutput {
         stream: StreamDecoder,
         options: &PlayOptions,
         stream_options: &StreamOptions,
-    ) -> Result<(VoiceId, StreamHandle), String> {
+    ) -> Result<(VoiceId, StreamHandle), AudioError> {
         let prepared = Mixer::prepare_stream(self.sample_rate, stream, options, stream_options)?;
         self.with_mixer(|mixer| mixer.add_prepared_stream(prepared))
     }
