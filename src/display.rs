@@ -3,10 +3,10 @@
 //! The input handling, event-loop reuse and window creation here are shared with the GPU window
 //! (`gpu::GpuDisplay`); only the way pixels reach the screen differs.
 
-use crate::cursor::{check_cursor, to_icon, BK_CURSOR_ARROW};
+use crate::cursor::{to_icon, CursorShape, BK_CURSOR_ARROW};
 use crate::keys;
 use crate::surface::Surface;
-use crate::window_size::WindowError;
+use crate::window_size::{CursorGrab, SurfaceMode, WindowError, WindowMode};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashSet, VecDeque};
 use std::num::NonZeroU32;
@@ -26,8 +26,8 @@ use winit::window::{Window, WindowBuilder, WindowId};
 
 use crate::window_size::{
     check_limits, check_window_mode, follow_size, logical_size, sort_video_modes, MonitorInfo, VideoMode,
-    WindowOptions, BK_SURFACE_FIXED, BK_SURFACE_FOLLOW, BK_WINDOW_BORDERLESS, BK_WINDOW_EXCLUSIVE, BK_WINDOW_MAXIMIZED,
-    BK_WINDOW_WINDOWED, NEED_VIDEO_MODE_ERROR, NO_MONITOR_ERROR, SURFACE_MODE_ERROR, UNKNOWN_VIDEO_MODE_ERROR,
+    WindowOptions, BK_SURFACE_FOLLOW, BK_WINDOW_BORDERLESS, BK_WINDOW_EXCLUSIVE, BK_WINDOW_MAXIMIZED,
+    BK_WINDOW_WINDOWED, NEED_VIDEO_MODE_ERROR, NO_MONITOR_ERROR, UNKNOWN_VIDEO_MODE_ERROR,
 };
 use winit::monitor::MonitorHandle;
 use winit::window::Fullscreen;
@@ -1497,8 +1497,8 @@ impl Input {
 }
 
 /// Show a cursor shape over a window (asking the window system only when it changes).
-pub(crate) fn set_cursor_shape(window: &Window, input: &RefCell<Input>, shape: u32) -> Result<(), WindowError> {
-    let shape = check_cursor(shape)?;
+pub(crate) fn set_cursor_shape(window: &Window, input: &RefCell<Input>, shape: CursorShape) {
+    let shape = u32::from(shape);
     let changed = {
         let mut inp = input.borrow_mut();
         std::mem::replace(&mut inp.cursor, shape) != shape
@@ -1506,17 +1506,15 @@ pub(crate) fn set_cursor_shape(window: &Window, input: &RefCell<Input>, shape: u
     if changed {
         window.set_cursor_icon(to_icon(shape));
     }
-    Ok(())
 }
 
-/// Apply a cursor grab mode to a window: 0 free, 1 confined to the window, 2 locked in place.
-pub(crate) fn set_grab(window: &Window, mode: u32) -> Result<(), WindowError> {
+/// Apply a cursor grab mode to a window.
+pub(crate) fn set_grab(window: &Window, mode: CursorGrab) -> Result<(), WindowError> {
     use winit::window::CursorGrabMode;
     let mode = match mode {
-        0 => CursorGrabMode::None,
-        1 => CursorGrabMode::Confined,
-        2 => CursorGrabMode::Locked,
-        _ => return Err("the cursor grab mode must be 0 (free), 1 (confined) or 2 (locked)".into()),
+        CursorGrab::Free => CursorGrabMode::None,
+        CursorGrab::Confined => CursorGrabMode::Confined,
+        CursorGrab::Locked => CursorGrabMode::Locked,
     };
     window.set_cursor_grab(mode).map_err(|e| WindowError::display(e.to_string()))
 }
@@ -2252,9 +2250,9 @@ impl Display {
         })
     }
 
-    /// `BK_SURFACE_FIXED` or `BK_SURFACE_FOLLOW`.
-    pub fn surface_mode(&self) -> u32 {
-        self.st.mode
+    /// Whether the surface is fixed or follows the window's size.
+    pub fn surface_mode(&self) -> SurfaceMode {
+        SurfaceMode::try_from(self.st.mode).unwrap_or_default()
     }
 
     /// Whether a following surface has one pixel per screen pixel (see [`WindowOptions::high_dpi`]).
@@ -2262,13 +2260,11 @@ impl Display {
         self.st.high_dpi
     }
 
-    /// Switch the surface between fixed and following the window's size. Switching to `BK_SURFACE_FOLLOW` resizes
-    /// it at once and queues a `BK_EV_RESIZED` event with its size; switching to `BK_SURFACE_FIXED` keeps its
+    /// Switch the surface between fixed and following the window's size. Switching to [`SurfaceMode::Follow`] resizes
+    /// it at once and queues a `BK_EV_RESIZED` event with its size; switching to [`SurfaceMode::Fixed`] keeps its
     /// current size (scaled to fill the window from then on).
-    pub fn set_surface_mode(&mut self, mode: u32, high_dpi: bool) -> Result<(), WindowError> {
-        if mode != BK_SURFACE_FIXED && mode != BK_SURFACE_FOLLOW {
-            return Err(SURFACE_MODE_ERROR.into());
-        }
+    pub fn set_surface_mode(&mut self, mode: SurfaceMode, high_dpi: bool) -> Result<(), WindowError> {
+        let mode = u32::from(mode);
         (self.st.mode, self.st.high_dpi) = (mode, high_dpi);
         let follow = (mode == BK_SURFACE_FOLLOW).then_some(high_dpi);
         self.st.input.borrow_mut().set_follow(follow);
@@ -2321,10 +2317,9 @@ impl Display {
         Ok(())
     }
 
-    /// The window's mode now: `BK_WINDOW_WINDOWED`, `BK_WINDOW_BORDERLESS`, `BK_WINDOW_MAXIMIZED` or
-    /// `BK_WINDOW_EXCLUSIVE` (as the system reports it: the user may have changed it).
-    pub fn window_mode(&self) -> u32 {
-        window_mode(&self.st.window)
+    /// The window's mode now, as the system reports it (the user may have changed it).
+    pub fn window_mode(&self) -> WindowMode {
+        WindowMode::try_from(window_mode(&self.st.window)).unwrap_or_default()
     }
 
     /// Change the window's mode. `monitor` picks the monitor for borderless and exclusive fullscreen (`None`: the
@@ -2335,11 +2330,11 @@ impl Display {
     /// [`mode_changing`](Self::mode_changing).
     pub fn set_window_mode(
         &self,
-        mode: u32,
+        mode: WindowMode,
         monitor: Option<u32>,
         video: Option<&VideoMode>,
     ) -> Result<(), WindowError> {
-        set_window_mode(&self.st.window, &self.st.input, mode, monitor, video).map_err(WindowError::from)
+        set_window_mode(&self.st.window, &self.st.input, mode.into(), monitor, video).map_err(WindowError::from)
     }
 
     /// Whether a mode change from [`set_window_mode`](Self::set_window_mode) is still under way or waiting for an
@@ -2436,15 +2431,15 @@ impl Display {
         self.st.window.set_cursor_visible(visible);
     }
 
-    /// Show the cursor as `shape` (a `BK_CURSOR_*` value) while it is over the window. Cheap to call every frame:
-    /// the window system is asked only when the shape changes.
-    pub fn set_cursor(&self, shape: u32) -> Result<(), WindowError> {
+    /// Show the cursor as `shape` while it is over the window. Cheap to call every frame: the window system is
+    /// asked only when the shape changes.
+    pub fn set_cursor(&self, shape: CursorShape) {
         set_cursor_shape(&self.st.window, &self.st.input, shape)
     }
 
-    /// The cursor shape set for the window (`BK_CURSOR_ARROW` until [`set_cursor`](Self::set_cursor)).
-    pub fn cursor(&self) -> u32 {
-        self.st.input.borrow().cursor()
+    /// The cursor shape set for the window ([`CursorShape::Arrow`] until [`set_cursor`](Self::set_cursor)).
+    pub fn cursor(&self) -> CursorShape {
+        CursorShape::try_from(self.st.input.borrow().cursor()).unwrap_or_default()
     }
 
     /// The full path of a file dropped on (or dragged over) the window, by the serial in its event's `c`. The
@@ -2454,8 +2449,9 @@ impl Display {
         self.st.input.borrow().drop_path(serial)
     }
 
-    /// 0 free, 1 confined to the window, 2 locked in place. Not every platform supports every mode.
-    pub fn set_cursor_grab(&self, mode: u32) -> Result<(), WindowError> {
+    /// Free the pointer, confine it to the window or lock it in place. Not every platform supports every mode (an
+    /// error of kind `Display`).
+    pub fn set_cursor_grab(&self, mode: CursorGrab) -> Result<(), WindowError> {
         set_grab(&self.st.window, mode)
     }
 

@@ -18,10 +18,14 @@ pub const BK_EDITOR_PLATFORM_MAC: u32 = 1;
 /// `BkEditorOptions.platform`: the conventions of the other systems.
 pub const BK_EDITOR_PLATFORM_OTHER: u32 = 2;
 
-/// How the editor app starts (`bk_editor_options_defaults` fills it).
+/// How the editor app starts (`bk_editor_options_defaults` fills it, `struct_size` included: start from it and
+/// change what you need). `struct_size` lets later versions add fields at the end: the library reads the fields
+/// that fit in it, and gives the newer ones their defaults.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct BkEditorOptions {
+    /// `sizeof(BkEditorOptions)` as the caller's header has it (`bk_editor_options_defaults` sets it).
+    pub struct_size: usize,
     /// The settings folder (`settings_len` bytes, the system's; null with 0: none, nothing is written; for scripts, a
     /// `settings` folder inside the output folder).
     pub settings: *const c_char,
@@ -46,7 +50,25 @@ pub struct BkEditorOptions {
     pub base: *const c_char,
     /// See `base`.
     pub base_len: usize,
+    /// A folder the file dialogs keep to and start in (`files_root_len` bytes, the system's; null with 0: anywhere).
+    pub files_root: *const c_char,
+    /// See `files_root`.
+    pub files_root_len: usize,
+    /// The thumbnails' disk cache folder (`thumbnail_cache_len` bytes, the system's; null with 0: in memory only).
+    pub thumbnail_cache: *const c_char,
+    /// See `thumbnail_cache`.
+    pub thumbnail_cache_len: usize,
+    /// The local time's offset from UTC in seconds, for the dialogs' dates (within 26 hours; 0 by default).
+    pub utc_offset: i32,
+    /// The places the file dialogs show, as `places_len` bytes of the JSON `bk_img_places` gives (an array of
+    /// `name`, `path` and `kind`); null with 0: the system's.
+    pub places: *const c_char,
+    /// See `places`.
+    pub places_len: usize,
 }
+
+/// The size of the first `BkEditorOptions` with `struct_size` (0.36): smaller sizes are refused.
+const OPTIONS_SIZE_0_36: usize = std::mem::size_of::<BkEditorOptions>();
 
 /// What `bk_editor_run_script` did.
 #[repr(C)]
@@ -60,11 +82,13 @@ pub struct BkEditorReport {
     pub quit: i32,
 }
 
-/// Fills `o` with the defaults: no settings folder, threads 0, the native platform, 1280 x 800 at scale 1.
+/// Fills `o` with the defaults: `struct_size` set, no settings folder, threads 0, the native platform, 1280 x 800 at
+/// scale 1, no files root, no thumbnail cache, UTC offset 0, the system's places.
 #[no_mangle]
 pub unsafe extern "C" fn bk_editor_options_defaults(o: *mut BkEditorOptions) -> i32 {
     irun(|| {
         *out(o, "the options")? = BkEditorOptions {
+            struct_size: std::mem::size_of::<BkEditorOptions>(),
             settings: std::ptr::null(),
             settings_len: 0,
             threads: 0,
@@ -76,16 +100,46 @@ pub unsafe extern "C" fn bk_editor_options_defaults(o: *mut BkEditorOptions) -> 
             out_len: 0,
             base: std::ptr::null(),
             base_len: 0,
+            files_root: std::ptr::null(),
+            files_root_len: 0,
+            thumbnail_cache: std::ptr::null(),
+            thumbnail_cache_len: 0,
+            utc_offset: 0,
+            places: std::ptr::null(),
+            places_len: 0,
         };
         Ok(BK_OK)
     })
 }
 
+/// The caller's options, checked for their size: `Ok(None)` for null.
+fn options_ref<'a>(o: *const BkEditorOptions) -> Result<Option<&'a BkEditorOptions>, i32> {
+    // SAFETY: the caller promises a valid options struct or null.
+    let Some(o) = (unsafe { o.as_ref() }) else { return Ok(None) };
+    let have = std::mem::size_of::<BkEditorOptions>();
+    if o.struct_size < OPTIONS_SIZE_0_36 || o.struct_size > have {
+        return Err(bad(format!(
+            "BkEditorOptions.struct_size is {} (this library reads {OPTIONS_SIZE_0_36} to {have}): fill the options \
+             with bk_editor_options_defaults first",
+            o.struct_size
+        )));
+    }
+    Ok(Some(o))
+}
+
 fn app_options(o: *const BkEditorOptions) -> Result<AppOptions, i32> {
     let mut a = AppOptions::default();
-    // SAFETY: the caller promises a valid options struct or null.
-    let Some(o) = (unsafe { o.as_ref() }) else { return Ok(a) };
+    let Some(o) = options_ref(o)? else { return Ok(a) };
     a.settings = opt_path(o.settings, o.settings_len, "settings folder")?;
+    a.files_root = opt_path(o.files_root, o.files_root_len, "files root")?;
+    a.thumbnail_cache = opt_path(o.thumbnail_cache, o.thumbnail_cache_len, "thumbnail cache folder")?;
+    if o.utc_offset.unsigned_abs() > 26 * 3600 {
+        return Err(bad("a UTC offset is within 26 hours (93600 seconds)"));
+    }
+    a.utc_offset = o.utc_offset;
+    if let Some(t) = opt_text(o.places, o.places_len, "places")? {
+        a.system_places = Some(crate::imaging::browse::places_from_text(t).map_err(|e| bad(e.to_string()))?);
+    }
     a.threads = o.threads as usize;
     a.platform = match o.platform {
         BK_EDITOR_PLATFORM_NATIVE => Platform::native(),
@@ -116,8 +170,7 @@ pub unsafe extern "C" fn bk_editor_run_script(
     irun(|| {
         let text = std::str::from_utf8(input(script as *const u8, len, "script")?)
             .map_err(|_| bad("the script is not UTF-8"))?;
-        // SAFETY: the caller promises a valid options struct or null.
-        let o = unsafe { opts.as_ref() }.ok_or_else(|| bad("a script needs its options (the output folder)"))?;
+        let o = options_ref(opts)?.ok_or_else(|| bad("a script needs its options (the output folder)"))?;
         let out_dir = named_path(o.out, o.out_len, "output folder")?;
         let base = opt_path(o.base, o.base_len, "base folder")?.unwrap_or_default();
         let app = app_options(opts)?;

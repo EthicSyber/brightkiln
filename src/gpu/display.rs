@@ -10,6 +10,7 @@
 //! in place, whenever you are given a `BK_EV_RESIZED` event, so the event, the canvas and mouse positions agree.
 
 use super::{Canvas, GpuContext, GpuError};
+use crate::cursor::CursorShape;
 use crate::display::{
     create_window, current_monitor, is_joined, join_shared, mode_changing, monitor_count, monitor_info, monitor_name,
     next_window_id, poll_input, presented_by_loop, register_window, return_event_loop, run_loop, set_cursor_shape,
@@ -18,8 +19,8 @@ use crate::display::{
 };
 use crate::window_size::WindowError;
 use crate::window_size::{
-    check_limits, pick_vsync, MonitorInfo, VideoMode, WindowOptions, BK_SURFACE_FIXED, BK_SURFACE_FOLLOW,
-    BK_VSYNC_FIFO, BK_VSYNC_IMMEDIATE, BK_VSYNC_MAILBOX, SURFACE_MODE_ERROR,
+    check_limits, pick_vsync, CursorGrab, MonitorInfo, SurfaceMode, VideoMode, VsyncMode, WindowMode, WindowOptions,
+    BK_SURFACE_FOLLOW,
 };
 use std::cell::RefCell;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -72,8 +73,8 @@ pub struct GpuDisplay {
     high_dpi: bool,
     min: (u32, u32),
     max: (u32, u32),
-    vsync_offered: Vec<u32>,
-    vsync: u32,
+    vsync_offered: Vec<VsyncMode>,
+    vsync: VsyncMode,
     window: Arc<Window>,
 }
 
@@ -117,10 +118,14 @@ impl GpuDisplay {
     ///
     /// ```no_run
     /// use brightkiln::gpu::GpuDisplay;
-    /// use brightkiln::{WindowOptions, BK_SURFACE_FOLLOW, BK_VSYNC_MAILBOX};
-    /// let opts = WindowOptions { surface: BK_SURFACE_FOLLOW, vsync: BK_VSYNC_MAILBOX, ..WindowOptions::new(800, 450) };
+    /// use brightkiln::{SurfaceMode, VsyncMode, WindowOptions};
+    /// let opts = WindowOptions {
+    ///     surface: SurfaceMode::Follow.into(),
+    ///     vsync: VsyncMode::Mailbox.into(),
+    ///     ..WindowOptions::new(800, 450)
+    /// };
     /// let mut d = GpuDisplay::open_with(&opts, "follows its size").unwrap();
-    /// println!("scale {}, canvas {} wide, vsync {}", d.scale_factor(), d.canvas().width(), d.vsync());
+    /// println!("scale {}, canvas {} wide, vsync {:?}", d.scale_factor(), d.canvas().width(), d.vsync());
     /// ```
     ///
     /// A window opened while other GPU windows are open shares the context (the device) of the first of them
@@ -193,8 +198,9 @@ impl GpuDisplay {
             .copied()
             .find(|f| !f.is_srgb())
             .ok_or_else(|| GpuError::Device("the surface offers only sRGB formats".into()))?;
-        let vsync_offered: Vec<u32> = caps.present_modes.iter().filter_map(|m| vsync_of(*m)).collect();
-        let vsync = pick_vsync(opts.vsync, &vsync_offered).map_err(|e| GpuError::Device(e.message))?;
+        let vsync_offered: Vec<VsyncMode> = caps.present_modes.iter().filter_map(|m| vsync_of(*m)).collect();
+        let wanted = VsyncMode::try_from(opts.vsync).map_err(|e| GpuError::Device(e.message))?;
+        let vsync = pick_vsync(wanted, &vsync_offered);
         config.present_mode = present_mode(vsync);
         if caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::Opaque) {
             config.alpha_mode = wgpu::CompositeAlphaMode::Opaque;
@@ -302,9 +308,9 @@ impl GpuDisplay {
         &mut self.canvas
     }
 
-    /// `BK_SURFACE_FIXED` or `BK_SURFACE_FOLLOW`.
-    pub fn surface_mode(&self) -> u32 {
-        self.mode
+    /// Whether the surface is fixed or follows the window's size.
+    pub fn surface_mode(&self) -> SurfaceMode {
+        SurfaceMode::try_from(self.mode).unwrap_or_default()
     }
 
     /// Whether a following canvas has one pixel per screen pixel (see [`WindowOptions::high_dpi`]).
@@ -312,13 +318,11 @@ impl GpuDisplay {
         self.high_dpi
     }
 
-    /// Switch the canvas between fixed and following the window's size. Switching to `BK_SURFACE_FOLLOW` resizes
-    /// it at once and queues a `BK_EV_RESIZED` event with its size; switching to `BK_SURFACE_FIXED` keeps its
+    /// Switch the canvas between fixed and following the window's size. Switching to [`SurfaceMode::Follow`] resizes
+    /// it at once and queues a `BK_EV_RESIZED` event with its size; switching to [`SurfaceMode::Fixed`] keeps its
     /// current size (scaled to fill the window from then on). Resizing keeps the top-left pixels.
-    pub fn set_surface_mode(&mut self, mode: u32, high_dpi: bool) -> Result<(), GpuError> {
-        if mode != BK_SURFACE_FIXED && mode != BK_SURFACE_FOLLOW {
-            return Err(GpuError::Device(SURFACE_MODE_ERROR.to_string()));
-        }
+    pub fn set_surface_mode(&mut self, mode: SurfaceMode, high_dpi: bool) -> Result<(), GpuError> {
+        let mode = u32::from(mode);
         (self.mode, self.high_dpi) = (mode, high_dpi);
         let follow = (mode == BK_SURFACE_FOLLOW).then_some(high_dpi);
         self.input.borrow_mut().set_follow(follow);
@@ -371,10 +375,9 @@ impl GpuDisplay {
         Ok(())
     }
 
-    /// The window's mode now: `BK_WINDOW_WINDOWED`, `BK_WINDOW_BORDERLESS`, `BK_WINDOW_MAXIMIZED` or
-    /// `BK_WINDOW_EXCLUSIVE` (as the system reports it: the user may have changed it).
-    pub fn window_mode(&self) -> u32 {
-        window_mode(&self.window)
+    /// The window's mode now, as the system reports it (the user may have changed it).
+    pub fn window_mode(&self) -> WindowMode {
+        WindowMode::try_from(window_mode(&self.window)).unwrap_or_default()
     }
 
     /// Change the window's mode. `monitor` picks the monitor for borderless and exclusive fullscreen (`None`: the
@@ -383,11 +386,11 @@ impl GpuDisplay {
     /// settled, and only the last one asked for is kept; see [`mode_changing`](Self::mode_changing).
     pub fn set_window_mode(
         &self,
-        mode: u32,
+        mode: WindowMode,
         monitor: Option<u32>,
         video: Option<&VideoMode>,
     ) -> Result<(), WindowError> {
-        set_window_mode(&self.window, &self.input, mode, monitor, video).map_err(WindowError::from)
+        set_window_mode(&self.window, &self.input, mode.into(), monitor, video).map_err(WindowError::from)
     }
 
     /// Whether a mode change from [`set_window_mode`](Self::set_window_mode) is still under way or waiting for an
@@ -421,25 +424,26 @@ impl GpuDisplay {
         video_modes(&self.window, i)
     }
 
-    /// How frames are presented now: `BK_VSYNC_FIFO`, `BK_VSYNC_MAILBOX` or `BK_VSYNC_IMMEDIATE`.
-    pub fn vsync(&self) -> u32 {
+    /// How frames are presented now.
+    pub fn vsync(&self) -> VsyncMode {
         self.vsync
     }
 
-    /// The vsync modes this window's system offers (always including `BK_VSYNC_FIFO`), in number order.
-    pub fn vsync_modes(&self) -> Vec<u32> {
+    /// The vsync modes this window's system offers (always including [`VsyncMode::Fifo`]), in number order.
+    pub fn vsync_modes(&self) -> Vec<VsyncMode> {
         let mut v = self.vsync_offered.clone();
-        v.push(BK_VSYNC_FIFO);
-        v.sort_unstable();
+        v.push(VsyncMode::Fifo);
+        v.sort_unstable_by_key(|&m| u32::from(m));
         v.dedup();
         v
     }
 
-    /// Choose how frames are presented: `BK_VSYNC_FIFO` waits for the display's refresh (never tears; always
-    /// available), `BK_VSYNC_MAILBOX` waits too but drops a waiting frame for a newer one, `BK_VSYNC_IMMEDIATE`
-    /// presents at once (may tear). A mode the system lacks falls back to `BK_VSYNC_FIFO`. Returns the mode in use.
-    pub fn set_vsync(&mut self, mode: u32) -> Result<u32, WindowError> {
-        let got = pick_vsync(mode, &self.vsync_offered)?;
+    /// Choose how frames are presented: [`VsyncMode::Fifo`] waits for the display's refresh (never tears; always
+    /// available), [`VsyncMode::Mailbox`] waits too but drops a waiting frame for a newer one,
+    /// [`VsyncMode::Immediate`] presents at once (may tear). A mode the system lacks falls back to
+    /// [`VsyncMode::Fifo`]. Returns the mode in use.
+    pub fn set_vsync(&mut self, mode: VsyncMode) -> VsyncMode {
+        let got = pick_vsync(mode, &self.vsync_offered);
         if got != self.vsync {
             self.vsync = got;
             self.config.present_mode = present_mode(got);
@@ -447,7 +451,7 @@ impl GpuDisplay {
                 self.surface.configure(&self.ctx.device, &self.config);
             }
         }
-        Ok(got)
+        got
     }
 
     /// A following canvas takes its new size when the program is given the `BK_EV_RESIZED` event.
@@ -507,15 +511,15 @@ impl GpuDisplay {
         self.window.set_cursor_visible(visible);
     }
 
-    /// Show the cursor as `shape` (a `BK_CURSOR_*` value) while it is over the window. Cheap to call every frame:
-    /// the window system is asked only when the shape changes.
-    pub fn set_cursor(&self, shape: u32) -> Result<(), WindowError> {
+    /// Show the cursor as `shape` while it is over the window. Cheap to call every frame: the window system is
+    /// asked only when the shape changes.
+    pub fn set_cursor(&self, shape: CursorShape) {
         set_cursor_shape(&self.window, &self.input, shape)
     }
 
-    /// The cursor shape set for the window (`BK_CURSOR_ARROW` until [`set_cursor`](Self::set_cursor)).
-    pub fn cursor(&self) -> u32 {
-        self.input.borrow().cursor()
+    /// The cursor shape set for the window ([`CursorShape::Arrow`] until [`set_cursor`](Self::set_cursor)).
+    pub fn cursor(&self) -> CursorShape {
+        CursorShape::try_from(self.input.borrow().cursor()).unwrap_or_default()
     }
 
     /// The full path of a file dropped on (or dragged over) the window, by the serial in its event's `c`. The
@@ -524,8 +528,9 @@ impl GpuDisplay {
         self.input.borrow().drop_path(serial)
     }
 
-    /// 0 free, 1 confined to the window, 2 locked in place. Not every platform supports every mode.
-    pub fn set_cursor_grab(&self, mode: u32) -> Result<(), WindowError> {
+    /// Free the pointer, confine it to the window or lock it in place. Not every platform supports every mode (an
+    /// error of kind `Display`).
+    pub fn set_cursor_grab(&self, mode: CursorGrab) -> Result<(), WindowError> {
         set_grab(&self.window, mode)
     }
 
@@ -701,21 +706,21 @@ impl Shown for GpuDisplay {
     }
 }
 
-/// The vsync number for a present mode we offer, if it is one.
-fn vsync_of(m: wgpu::PresentMode) -> Option<u32> {
+/// The vsync mode for a present mode we offer, if it is one.
+fn vsync_of(m: wgpu::PresentMode) -> Option<VsyncMode> {
     match m {
-        wgpu::PresentMode::Fifo => Some(BK_VSYNC_FIFO),
-        wgpu::PresentMode::Mailbox => Some(BK_VSYNC_MAILBOX),
-        wgpu::PresentMode::Immediate => Some(BK_VSYNC_IMMEDIATE),
+        wgpu::PresentMode::Fifo => Some(VsyncMode::Fifo),
+        wgpu::PresentMode::Mailbox => Some(VsyncMode::Mailbox),
+        wgpu::PresentMode::Immediate => Some(VsyncMode::Immediate),
         _ => None,
     }
 }
 
-fn present_mode(vsync: u32) -> wgpu::PresentMode {
+fn present_mode(vsync: VsyncMode) -> wgpu::PresentMode {
     match vsync {
-        BK_VSYNC_MAILBOX => wgpu::PresentMode::Mailbox,
-        BK_VSYNC_IMMEDIATE => wgpu::PresentMode::Immediate,
-        _ => wgpu::PresentMode::Fifo,
+        VsyncMode::Fifo => wgpu::PresentMode::Fifo,
+        VsyncMode::Mailbox => wgpu::PresentMode::Mailbox,
+        VsyncMode::Immediate => wgpu::PresentMode::Immediate,
     }
 }
 
@@ -725,7 +730,7 @@ mod tests {
 
     #[test]
     fn vsync_numbers_and_present_modes_match() {
-        for v in [BK_VSYNC_FIFO, BK_VSYNC_MAILBOX, BK_VSYNC_IMMEDIATE] {
+        for v in [VsyncMode::Fifo, VsyncMode::Mailbox, VsyncMode::Immediate] {
             assert_eq!(vsync_of(present_mode(v)), Some(v));
         }
         assert_eq!(vsync_of(wgpu::PresentMode::FifoRelaxed), None);

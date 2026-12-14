@@ -9080,9 +9080,15 @@ typedef struct {
 } BkImgCacheStats;
 
 /**
- * How the editor app starts (`bk_editor_options_defaults` fills it).
+ * How the editor app starts (`bk_editor_options_defaults` fills it, `struct_size` included: start from it and
+ * change what you need). `struct_size` lets later versions add fields at the end: the library reads the fields
+ * that fit in it, and gives the newer ones their defaults.
  */
 typedef struct {
+  /**
+   * `sizeof(BkEditorOptions)` as the caller's header has it (`bk_editor_options_defaults` sets it).
+   */
+  size_t struct_size;
   /**
    * The settings folder (`settings_len` bytes, the system's; null with 0: none, nothing is written; for scripts, a
    * `settings` folder inside the output folder).
@@ -9129,6 +9135,35 @@ typedef struct {
    * See `base`.
    */
   size_t base_len;
+  /**
+   * A folder the file dialogs keep to and start in (`files_root_len` bytes, the system's; null with 0: anywhere).
+   */
+  const char *files_root;
+  /**
+   * See `files_root`.
+   */
+  size_t files_root_len;
+  /**
+   * The thumbnails' disk cache folder (`thumbnail_cache_len` bytes, the system's; null with 0: in memory only).
+   */
+  const char *thumbnail_cache;
+  /**
+   * See `thumbnail_cache`.
+   */
+  size_t thumbnail_cache_len;
+  /**
+   * The local time's offset from UTC in seconds, for the dialogs' dates (within 26 hours; 0 by default).
+   */
+  int32_t utc_offset;
+  /**
+   * The places the file dialogs show, as `places_len` bytes of the JSON `bk_img_places` gives (an array of
+   * `name`, `path` and `kind`); null with 0: the system's.
+   */
+  const char *places;
+  /**
+   * See `places`.
+   */
+  size_t places_len;
 } BkEditorOptions;
 
 /**
@@ -10071,6 +10106,27 @@ BkWindowOptions bk_window_options(uint32_t w,
  * Check window options without opening a window: `BK_OK`, or `BK_ERR_INVALID` with the reason in `bk_last_error`.
  */
 int32_t bk_window_options_check(const BkWindowOptions *opts);
+
+/**
+ * Reads window options from JSON text (`len` bytes of UTF-8; see `WindowOptions::from_text` in the Rust guide:
+ * `width` and `height` needed, then `surface` (`"fixed"`, `"follow"`), `high_dpi`, `resizable`, `min_width`,
+ * `min_height`, `max_width`, `max_height`, `window_mode` (`"windowed"`, `"borderless"`, `"maximized"`) and `vsync`
+ * (`"fifo"`, `"mailbox"`, `"immediate"`)) into `*out_options`, checked as `bk_window_options_check` checks them.
+ * `BK_ERR_INVALID` (with the reason) if the text is wrong; `*out_options` is then unchanged.
+ */
+int32_t bk_window_options_from_text(const char *text,
+                                    size_t len,
+                                    BkWindowOptions *out_options);
+
+/**
+ * Writes window options as one line of JSON (defaults left out; what `bk_window_options_from_text` reads): up to
+ * `cap` bytes into `buf` (null with 0 to learn the length), the full length to `*out_len`. `BK_ERR_INVALID` for
+ * options `bk_window_options_check` refuses.
+ */
+int32_t bk_window_options_to_text(const BkWindowOptions *options,
+                                  uint8_t *buf,
+                                  size_t cap,
+                                  size_t *out_len);
 
 /**
  * A surface's width in pixels (0 for a null or dead handle).
@@ -12599,6 +12655,25 @@ size_t bk_tile_layer_live_handles(void);
 int32_t bk_tile_body_options_default(BkTileBodyOptions *options);
 
 /**
+ * Reads body options from JSON text (`len` bytes of UTF-8: `layer`, `mask`, `friction`, `restitution`,
+ * `user_data`; keys left out keep the defaults of `bk_tile_body_options_default`) into `*out_options`.
+ * `BK_ERR_INVALID` (with the reason) if the text is wrong; `*out_options` is then unchanged.
+ */
+int32_t bk_tile_body_options_from_text(const char *text,
+                                       size_t len,
+                                       BkTileBodyOptions *out_options);
+
+/**
+ * Writes body options as one line of JSON (defaults left out; what `bk_tile_body_options_from_text` reads): up to
+ * `cap` bytes into `buf` (null with 0 to learn the length), the full length to `*out_len`. `BK_ERR_INVALID` for a
+ * friction or restitution that is negative or not finite.
+ */
+int32_t bk_tile_body_options_to_text(const BkTileBodyOptions *options,
+                                     uint8_t *buf,
+                                     size_t cap,
+                                     size_t *out_len);
+
+/**
  * Makes a collider for `layer`'s solid cells merged into rectangles within chunks of `chunk` x `chunk` cells (0: the
  * whole layer is one chunk; 16 suits most levels). `mode` says which cells are solid: `BK_TILE_SOLID_ANY` (every
  * non-empty cell; `items` may be null), `BK_TILE_SOLID_FRAMES` (cells showing one of the `count` frames in `items`)
@@ -12929,6 +13004,26 @@ size_t bk_gamepads_live_handles(void);
  * alpha blending.
  */
 int32_t bk_blit_options_init(BkBlitOptions *out);
+
+/**
+ * Reads blit options from JSON text (`len` bytes of UTF-8: `area` `[x, y, w, h]`, `pivot` and `scale` `[x, y]`,
+ * `angle`, `flip_x`, `flip_y`, `alpha` 0 to 255, `tint` `[r, g, b, a]`, `blend` `"alpha"` or `"add"`; keys left out
+ * keep the defaults of `bk_blit_options_init`) into `*out_options`, for settings files. `BK_ERR_INVALID` (with the
+ * reason) if the text is wrong; `*out_options` is then unchanged.
+ */
+int32_t bk_blit_options_from_text(const char *text,
+                                  size_t len,
+                                  BkBlitOptions *out_options);
+
+/**
+ * Writes blit options as one line of JSON (defaults left out; what `bk_blit_options_from_text` reads): up to `cap`
+ * bytes into `buf` (null with 0 to learn the length), the full length to `*out_len`. `BK_ERR_INVALID` for unknown
+ * flag bits or a number that is not finite.
+ */
+int32_t bk_blit_options_to_text(const BkBlitOptions *options,
+                                uint8_t *buf,
+                                size_t cap,
+                                size_t *out_len);
 
 /**
  * Draw `src` (or part of it) onto `dst` with its pivot at (`x`, `y`), scaled, rotated, flipped and faded as
@@ -21371,7 +21466,8 @@ int32_t bk_img_renderer_render_level(BkImgRenderer *renderer,
                                      BkImgRaster **out_raster);
 
 /**
- * Fills `o` with the defaults: no settings folder, threads 0, the native platform, 1280 x 800 at scale 1.
+ * Fills `o` with the defaults: `struct_size` set, no settings folder, threads 0, the native platform, 1280 x 800 at
+ * scale 1, no files root, no thumbnail cache, UTC offset 0, the system's places.
  */
 int32_t bk_editor_options_defaults(BkEditorOptions *o);
 

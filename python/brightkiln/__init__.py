@@ -9,6 +9,7 @@ import os
 import sys
 import time as _time
 import weakref as _weakref
+from collections import abc as _abc
 from collections import namedtuple as _namedtuple
 from ctypes import POINTER, c_char_p, c_float, c_int32, c_size_t, c_uint8, c_uint32, c_void_p
 
@@ -350,6 +351,127 @@ def _blit_args(src_size, dest, area, scale, angle, flip, pivot, alpha, tint=None
     elif pivot is not None:
         o.pivot_x, o.pivot_y = _pair(pivot, "pivot", _f)
     return x, y, o
+
+
+_L.bk_blit_options_init.argtypes = [POINTER(_CBlitOptions)]
+_L.bk_blit_options_init.restype = c_int32
+_L.bk_blit_options_from_text.argtypes = [c_char_p, c_size_t, POINTER(_CBlitOptions)]
+_L.bk_blit_options_from_text.restype = c_int32
+_L.bk_blit_options_to_text.argtypes = [POINTER(_CBlitOptions), c_char_p, c_size_t, POINTER(c_size_t)]
+_L.bk_blit_options_to_text.restype = c_int32
+
+
+class _Options(_abc.Mapping):
+    """Options a call takes as keywords, kept as one object that reads and writes the C API's option text: pass
+    them with ``**options``. As a mapping it holds the keywords that differ from C's defaults (and the ones a call
+    needs), so ``**options`` passes only those. Attributes hold every keyword; `__init__` takes them by name."""
+
+    _names = ()  # the keywords, in order
+    _always = ()  # keywords passed even at their default
+    _what = "options"
+
+    def __init__(self, **kw):
+        unknown = [k for k in kw if k not in self._names]
+        if unknown:
+            raise TypeError(f"unknown {self._what} keyword {unknown[0]!r} (known: {', '.join(self._names)})")
+        self._set(self._from_c(self._default_c(kw)))
+        for k, v in kw.items():
+            setattr(self, k, v)
+        self._c()  # check them now (ValueError / TypeError)
+
+    def _set(self, values):
+        for k, v in values.items():
+            setattr(self, k, v)
+
+    @classmethod
+    def from_text(cls, text):
+        """Options read from the C API's option text (one JSON object; keys left out keep their defaults).
+        Raises ValueError (with the reason) for text that is wrong."""
+        if not isinstance(text, str):
+            raise TypeError(f"text must be a str, not {type(text).__name__}")
+        b = text.encode("utf-8")
+        o = cls._ctype()
+        if cls._from_text_fn()(b, len(b), ctypes.byref(o)) != 0:
+            raise ValueError(_last_error())
+        return cls(**cls._from_c(o))
+
+    def to_text(self):
+        """The options as the C API's option text: one line of JSON, defaults left out."""
+        o = self._c()
+        fn = self._to_text_fn()
+        n = c_size_t()
+        if fn(ctypes.byref(o), None, 0, ctypes.byref(n)) != 0:
+            raise ValueError(_last_error())
+        buf = ctypes.create_string_buffer(max(n.value, 1))
+        _check(fn(ctypes.byref(o), buf, n.value, ctypes.byref(n)))
+        return buf.raw[:n.value].decode("utf-8")
+
+    def _all(self):
+        return {k: getattr(self, k) for k in self._names}
+
+    def _keys(self):
+        d = self._from_c(self._default_c(self._all()))
+        return [k for k in self._names if k in self._always or getattr(self, k) != d[k]]
+
+    def __getitem__(self, k):
+        if k in self._keys():
+            return getattr(self, k)
+        raise KeyError(k)
+
+    def __iter__(self):
+        return iter(self._keys())
+
+    def __len__(self):
+        return len(self._keys())
+
+    def __eq__(self, o):
+        return type(o) is type(self) and o._all() == self._all()
+
+    __hash__ = None
+
+    def __repr__(self):
+        return f"{type(self).__name__}({', '.join(f'{k}={getattr(self, k)!r}' for k in self._keys())})"
+
+
+class BlitOptions(_Options):
+    """`Surface.blit`'s (and `gpu.Canvas.blit`'s) keywords as one object, for settings files:
+    ``BlitOptions.from_text('{"scale": [2, 2], "blend": "add"}')``, then ``surface.blit(img, dest, **options)``.
+    Attributes: `area` (None: the whole image), `scale`, `angle`, `flip`, `pivot`, `alpha`, `tint` (None: none) and
+    `blend`, with the C API's defaults (`bk_blit_options_init`). The text is C's (`bk_blit_options_from_text`):
+    `area`, `pivot`, `scale`, `angle`, `flip_x`, `flip_y`, `alpha`, `tint` (``[r, g, b, a]``) and `blend`."""
+
+    _names = ("area", "scale", "angle", "flip", "pivot", "alpha", "tint", "blend")
+    _what = "blit"
+    _ctype = _CBlitOptions
+
+    @staticmethod
+    def _from_text_fn():
+        return _L.bk_blit_options_from_text
+
+    @staticmethod
+    def _to_text_fn():
+        return _L.bk_blit_options_to_text
+
+    @staticmethod
+    def _default_c(kw):
+        o = _CBlitOptions()
+        _check(_L.bk_blit_options_init(ctypes.byref(o)))
+        return o
+
+    @staticmethod
+    def _from_c(o):
+        area = (o.area_x, o.area_y, o.area_w, o.area_h) if o.flags & _BLIT_AREA else None
+        t = o.tint
+        tint = ((t >> 24) & 255, (t >> 16) & 255, (t >> 8) & 255, t & 255) if o.flags & _BLIT_TINT else None
+        return {"area": area, "scale": (o.scale_x, o.scale_y), "angle": o.angle,
+                "flip": (bool(o.flags & _BLIT_FLIP_X), bool(o.flags & _BLIT_FLIP_Y)), "pivot": (o.pivot_x, o.pivot_y),
+                "alpha": o.alpha, "tint": tint, "blend": {v: k for k, v in _BLENDS.items()}.get(o.blend, "alpha")}
+
+    def _c(self):
+        if isinstance(self.pivot, str):
+            raise ValueError("BlitOptions takes the pivot as an (x, y) pair ('center' depends on the image)")
+        return _blit_args((0, 0), (0, 0), self.area, self.scale, self.angle, self.flip, self.pivot, self.alpha,
+                          self.tint, self.blend)[2]
 
 
 def _clip_out(fn, handle):
@@ -1061,21 +1183,77 @@ def _choice(v, name, top):
     return v
 
 
-def _window_options(size, follow, high_dpi, resizable, min_size, max_size, window_mode, vsync=0):
-    """The C window options for `display.set_mode` / `gpu.Window`, checked (ValueError / TypeError)."""
+_L.bk_window_options.argtypes = [c_uint32, c_uint32]
+_L.bk_window_options.restype = _CWindowOptions
+_L.bk_window_options_check.argtypes = [POINTER(_CWindowOptions)]
+_L.bk_window_options_check.restype = c_int32
+_L.bk_window_options_from_text.argtypes = [c_char_p, c_size_t, POINTER(_CWindowOptions)]
+_L.bk_window_options_from_text.restype = c_int32
+_L.bk_window_options_to_text.argtypes = [POINTER(_CWindowOptions), c_char_p, c_size_t, POINTER(c_size_t)]
+_L.bk_window_options_to_text.restype = c_int32
+# The window keywords' defaults are C's (`bk_window_options`).
+_WD = _L.bk_window_options(1, 1)
+_DEF_FOLLOW, _DEF_HIGH_DPI, _DEF_RESIZABLE = _WD.surface == 1, _WD.high_dpi == 1, _WD.resizable == 1
+_DEF_WINDOW_MODE, _DEF_VSYNC = _WD.window_mode, _WD.vsync
+
+
+def _window_options(size, follow, high_dpi, resizable, min_size, max_size, window_mode, vsync=_DEF_VSYNC):
+    """The C window options for `display.set_mode` / `gpu.Window`, checked by C (`bk_window_options_check`:
+    ValueError with its reason) after Python's type checks (TypeError)."""
     w, h = _size(size)
-    if w < 1 or h < 1:
-        raise ValueError("the window size must be at least 1 x 1")
-    opts = _CWindowOptions(w, h, 1 if _flag(follow, "follow") else 0, int(_flag(high_dpi, "high_dpi")),
-                           int(_flag(resizable, "resizable")))
+    opts = _L.bk_window_options(w, h)
+    opts.surface = 1 if _flag(follow, "follow") else 0
+    opts.high_dpi, opts.resizable = int(_flag(high_dpi, "high_dpi")), int(_flag(resizable, "resizable"))
     lo, hi = _limit(min_size), _limit(max_size)
-    _check_limits(lo, hi)
     (opts.min_width, opts.min_height), (opts.max_width, opts.max_height) = lo, hi
-    if _choice(window_mode, "window_mode", EXCLUSIVE) == EXCLUSIVE:
-        raise ValueError("a window cannot open in exclusive fullscreen: open it, then call set_window_mode with "
-                         "one of list_modes()")
-    opts.window_mode, opts.vsync = window_mode, _choice(vsync, "vsync", 2)
+    opts.window_mode = _choice(window_mode, "window_mode", 2**32 - 1)
+    opts.vsync = _choice(vsync, "vsync", 2**32 - 1)
+    if _L.bk_window_options_check(ctypes.byref(opts)) != 0:
+        raise ValueError(_last_error())
     return opts, lo, hi
+
+
+class WindowOptions(_Options):
+    """The window keywords of `display.set_mode`, `Window` and `gpu.Window` as one object, for settings files:
+    ``WindowOptions.from_text('{"width": 800, "height": 450, "surface": "follow"}')``, then
+    ``display.set_mode(caption="game", **options)``. Attributes: `size` (needed), `follow`, `high_dpi`,
+    `resizable`, `min_size`, `max_size` (None: no limit), `window_mode` and `vsync`, with the C API's defaults
+    (`bk_window_options`). The text is C's (`bk_window_options_from_text`): `width` and `height`, then `surface`
+    (``"fixed"``, ``"follow"``), `high_dpi`, `resizable`, `min_width`, `min_height`, `max_width`, `max_height`,
+    `window_mode` (``"windowed"``, ``"borderless"``, ``"maximized"``) and `vsync` (``"fifo"``, ``"mailbox"``,
+    ``"immediate"``)."""
+
+    _names = ("size", "follow", "high_dpi", "resizable", "min_size", "max_size", "window_mode", "vsync")
+    _always = ("size",)
+    _what = "window"
+    _ctype = _CWindowOptions
+
+    def __init__(self, size, **kw):
+        super().__init__(size=size, **kw)
+
+    @staticmethod
+    def _from_text_fn():
+        return _L.bk_window_options_from_text
+
+    @staticmethod
+    def _to_text_fn():
+        return _L.bk_window_options_to_text
+
+    @staticmethod
+    def _default_c(kw):
+        w, h = _size(kw.get("size", (1, 1)))
+        return _L.bk_window_options(w, h)
+
+    @staticmethod
+    def _from_c(o):
+        lim = lambda a, b: None if (a, b) == (0, 0) else (a, b)  # noqa: E731
+        return {"size": (o.width, o.height), "follow": o.surface == 1, "high_dpi": o.high_dpi == 1,
+                "resizable": o.resizable == 1, "min_size": lim(o.min_width, o.min_height),
+                "max_size": lim(o.max_width, o.max_height), "window_mode": o.window_mode, "vsync": o.vsync}
+
+    def _c(self):
+        return _window_options(self.size, self.follow, self.high_dpi, self.resizable, self.min_size, self.max_size,
+                               self.window_mode, self.vsync)[0]
 
 
 class _WindowControls:
@@ -1329,14 +1507,14 @@ class Window(_WindowControls):
 
     _pfx = "bk_display_"
 
-    def __init__(self, size, caption="brightkiln", *, follow=False, high_dpi=True, resizable=True, min_size=None,
-                 max_size=None, window_mode=WINDOWED):
+    def __init__(self, size, caption="brightkiln", *, follow=_DEF_FOLLOW, high_dpi=_DEF_HIGH_DPI,
+                 resizable=_DEF_RESIZABLE, min_size=None, max_size=None, window_mode=_DEF_WINDOW_MODE, vsync=_DEF_VSYNC):
         self._h = self.surface = None
         self._min = self._max = (0, 0)
-        self._open(size, caption, follow, high_dpi, resizable, min_size, max_size, window_mode)
+        self._open(size, caption, follow, high_dpi, resizable, min_size, max_size, window_mode, vsync)
 
-    def _open(self, size, caption, follow, high_dpi, resizable, min_size, max_size, window_mode):
-        opts, lo, hi = _window_options(size, follow, high_dpi, resizable, min_size, max_size, window_mode)
+    def _open(self, size, caption, follow, high_dpi, resizable, min_size, max_size, window_mode, vsync=_DEF_VSYNC):
+        opts, lo, hi = _window_options(size, follow, high_dpi, resizable, min_size, max_size, window_mode, vsync)
         if not hasattr(_L, "bk_display_open_ex"):
             raise RuntimeError("this build of libbrightkiln has no window support")
         title = str(caption).encode()
@@ -1442,8 +1620,8 @@ class _Display(Window):
         self._h = self.surface = None
         self._min = self._max = (0, 0)
 
-    def set_mode(self, size, caption="brightkiln", *, follow=False, high_dpi=True, resizable=True, min_size=None,
-                 max_size=None, window_mode=WINDOWED):
+    def set_mode(self, size, caption="brightkiln", *, follow=_DEF_FOLLOW, high_dpi=_DEF_HIGH_DPI,
+                 resizable=_DEF_RESIZABLE, min_size=None, max_size=None, window_mode=_DEF_WINDOW_MODE, vsync=_DEF_VSYNC):
         """Open the main window, of `size` (logical pixels), and return its drawing Surface. Calling it again
         replaces it (more windows at once: `Window`).
 
@@ -1452,11 +1630,13 @@ class _Display(Window):
         in screen pixels with `high_dpi=True` (sharp on high-DPI screens), else in logical pixels. `resizable`
         says whether the user may resize the window; `min_size` / `max_size` limit how far (logical pixels, None
         or 0 on a side for no limit). `window_mode` opens it `WINDOWED`, `BORDERLESS` or `MAXIMIZED` (exclusive
-        fullscreen is chosen once it is open: `set_window_mode`). Raises ValueError for a bad size, limits or mode,
+        fullscreen is chosen once it is open: `set_window_mode`). `vsync` is taken for `gpu.Window`'s sake and checked;
+        the software window paces by frame rate. The keywords' defaults are C's (`bk_window_options`), and a
+        `WindowOptions` passes them all at once (``**options``). Raises ValueError for a bad size, limits or mode,
         RuntimeError if no window can be opened."""
-        _window_options(size, follow, high_dpi, resizable, min_size, max_size, window_mode)  # check before closing
+        _window_options(size, follow, high_dpi, resizable, min_size, max_size, window_mode, vsync)  # check first
         self.quit()
-        return self._open(size, caption, follow, high_dpi, resizable, min_size, max_size, window_mode)
+        return self._open(size, caption, follow, high_dpi, resizable, min_size, max_size, window_mode, vsync)
 
     def _need(self):
         if not self._h:
@@ -1948,7 +2128,7 @@ __all__ = [
     "KMOD_NONE", "KMOD_SHIFT", "KMOD_CTRL", "KMOD_ALT", "KMOD_SUPER",
     "BUTTON_LEFT", "BUTTON_MIDDLE", "BUTTON_RIGHT", "BUTTON_BACK", "BUTTON_FORWARD",
     "GRAB_NONE", "GRAB_CONFINED", "GRAB_LOCKED", "WHEEL_PIXELS_PER_LINE", "KEY_NAMES",
-    "WINDOWED", "BORDERLESS", "MAXIMIZED", "EXCLUSIVE", "VideoMode", "Monitor",
+    "WINDOWED", "BORDERLESS", "MAXIMIZED", "EXCLUSIVE", "VideoMode", "Monitor", "BlitOptions", "WindowOptions",
 ]
 from . import collide  # noqa: E402
 from . import camera  # noqa: E402

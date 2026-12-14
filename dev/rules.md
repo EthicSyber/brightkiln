@@ -12,6 +12,16 @@ A piece's prompt can add rules or lift one for that piece; otherwise these hold.
   needed goes in `[export] exclude` in `cbindgen.toml`, and one holding a struct or array literal is built through a
   private `const fn` (an excluded literal still leaves blank lines in the header).
 - The cbindgen 0.26.0 header must stay as committed unless the piece changes the C API (`scripts/check_header.sh`).
+- The C API keeps the conventions `scripts/audit_api.py --check` checks (run by `tests/api_conventions.rs`): a call
+  that can fail returns a status, a `_new` has a `_free`, handle out-parameters are `out_*`, Python names every C
+  call (or the script's `C_ONLY` lists it with the reason). A new value-returning call goes in its `VALUE_CALLS` only
+  if it truly cannot fail.
+- An options struct that is likely to grow (the editor's, a service's settings) starts with `size_t struct_size`
+  that its `_defaults` call sets, and the library reads only the fields that size covers (0.36 1c2b,
+  `BkEditorOptions`); small structs passed often (blit, tile body, window options) stay fixed.
+- Rust takes and gives modes as enums (`#[repr(u32)]`, `From`/`TryFrom<u32>` with the C numbers); C and Python
+  keep the numbers (0.36 1c2b). A `#[repr(C)]` struct C fills keeps `u32` fields: a bad number in an enum field
+  would be undefined behaviour.
 
 ## Safety
 

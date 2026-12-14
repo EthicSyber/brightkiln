@@ -161,6 +161,26 @@ int main(void){
     if (bk_surface_free(g) || bk_surface_free(g) != BK_ERR_HANDLE || bk_surface_fill(g, 0) != BK_ERR_HANDLE) return 93;
     if (bk_surface_live_handles() != live) return 94;
   }
+  /* Option structs as text (0.36): read, write back, and refuse wrong text without changing the struct. */
+  {
+    const char *t = "{\"scale\": [2.0, 2.0], \"blend\": \"add\"}";
+    BkBlitOptions o;
+    bk_blit_options_init(&o);
+    if (bk_blit_options_from_text(t, strlen(t), &o) || o.scale_x != 2.0f || o.blend != BK_BLEND_ADD) return 95;
+    char back[128];
+    size_t len = 0;
+    if (bk_blit_options_to_text(&o, (uint8_t *)back, sizeof back, &len) || len != strlen(t) ||
+        memcmp(back, t, len) != 0) return 96;
+    const char *bad = "{\"alpha\": 300}";
+    if (bk_blit_options_from_text(bad, strlen(bad), &o) != BK_ERR_INVALID || o.scale_x != 2.0f) return 97;
+    const char *w = "{\"width\": 320, \"height\": 200, \"surface\": \"follow\"}";
+    BkWindowOptions wo = bk_window_options(1, 1);
+    if (bk_window_options_from_text(w, strlen(w), &wo) || wo.width != 320 || wo.surface != BK_SURFACE_FOLLOW ||
+        bk_window_options_check(&wo)) return 98;
+    BkTileBodyOptions tb;
+    const char *b = "{\"friction\": 0.0}";
+    if (bk_tile_body_options_from_text(b, strlen(b), &tb) || tb.friction != 0.0f || tb.restitution != 0.0f) return 99;
+  }
   /* The text engine's structs (0.35): sizes fixed on 64-bit targets, as tests/ffi_text.rs checks from Rust. */
   if (sizeof(void *) == 8) {
     if (sizeof(BkTextRect) != 16 || sizeof(BkTextLine) != 56 || sizeof(BkTextGlyph) != 96) return 80;

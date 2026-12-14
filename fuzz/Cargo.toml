@@ -402,3 +402,9 @@ name = "text_ffi_calls"
 path = "fuzz_targets/text_ffi_calls.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "option_text"
+path = "fuzz_targets/option_text.rs"
+test = false
+doc = false

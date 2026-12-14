@@ -184,7 +184,14 @@ const GC_ALL: [GeneralCategory; 30] = {
 };
 
 impl GeneralCategory {
-    /// Unicode's short name: `"Lu"`, `"Mn"`, `"Cn"`…
+    /// Unicode's short name: `"Lu"`, `"Mn"`, `"Cn"`… (what C and Python give).
+    ///
+    /// ```
+    /// use brightkiln::unicode::{general_category, GeneralCategory};
+    /// assert_eq!(general_category('A').abbr(), "Lu");
+    /// assert_eq!(general_category('\u{301}').abbr(), "Mn");
+    /// assert_eq!(GeneralCategory::Unassigned.abbr(), "Cn");
+    /// ```
     pub fn abbr(self) -> &'static str {
         const NAMES: [&str; 30] = [
             "Lu", "Ll", "Lt", "Lm", "Lo", "Mn", "Mc", "Me", "Nd", "Nl", "No", "Pc", "Pd", "Ps", "Pe", "Pi", "Pf", "Po",

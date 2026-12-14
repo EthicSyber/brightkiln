@@ -34,7 +34,7 @@ pub fn run(o: AppOptions, open: &[PathBuf]) -> Result<(), ImagingError> {
     }
     let start = std::time::Instant::now();
     let mut title = String::new();
-    let mut shape = u32::MAX;
+    let mut shape = None;
     d.run(60, |d, ev| {
         match ev {
             RunEvent::Input(e) => {
@@ -55,9 +55,9 @@ pub fn run(o: AppOptions, open: &[PathBuf]) -> Result<(), ImagingError> {
                     title = t;
                 }
                 let c = app.cursor();
-                if c != shape {
-                    let _ = d.set_cursor(c);
-                    shape = c;
+                if Some(c) != shape {
+                    d.set_cursor(c);
+                    shape = Some(c);
                 }
                 app.draw_frame(d.surface());
             }

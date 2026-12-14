@@ -79,3 +79,20 @@ def test_tabs_are_made_closable():
     assert not u.tab_closable(page)
     u.set_tab_closable(page)
     assert u.tab_closable(page)
+
+
+def test_scripts_take_the_dialogs_options(tmp_path):
+    """0.36 1c2b: `files_root`, `thumbnail_cache`, `utc_offset` and `places` reach C's `BkEditorOptions`."""
+    from brightkiln import browse
+    root = tmp_path / "root"
+    root.mkdir()
+    places = [browse.Place("Root", str(root), "bookmark")]
+    r = editor.run_script(SCRIPT, out=tmp_path / "out", files_root=root, thumbnail_cache=tmp_path / "thumbs",
+                          utc_offset=-3600, places=places)
+    assert r.lines == 7
+    with pytest.raises(ValueError, match="26 hours"):
+        editor.run_script(SCRIPT, out=tmp_path / "o2", utc_offset=26 * 3600 + 1)
+    with pytest.raises(ImagingError, match="attic"):
+        editor.run_script(SCRIPT, out=tmp_path / "o3", places=[("x", "/x", "attic")])
+    with pytest.raises(TypeError):
+        editor.run_script(SCRIPT, out=tmp_path / "o4", places="nowhere")

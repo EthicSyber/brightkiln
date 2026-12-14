@@ -121,8 +121,18 @@ fn field_value(kind: &FieldKind, value: &PropValue) -> Option<Value> {
     })
 }
 
-/// How many inspector rows `e` has: a group per component plus its fields.
-pub(crate) fn inspector_count(w: &World, e: Entity) -> usize {
+/// How many rows an [`EntityInspector`] of `e` shows: a group per component plus one per field (0 for an entity
+/// that is not alive).
+///
+/// ```
+/// use brightkiln::ecs::{inspector_count, Transform2D, World};
+/// let mut world = World::new();
+/// let e = world.spawn();
+/// assert_eq!(inspector_count(&world, e), 0);
+/// world.insert(e, Transform2D::default());
+/// assert_eq!(inspector_count(&world, e), 1 + world.component_info(world.component_id::<Transform2D>().unwrap()).unwrap().fields().len());
+/// ```
+pub fn inspector_count(w: &World, e: Entity) -> usize {
     w.components_of(e).into_iter().map(|id| 1 + w.component_info(id).map_or(0, |i| i.fields().len())).sum()
 }
 

@@ -233,6 +233,25 @@ class _Body(Structure):
     _fields_ = [("body", c_uint32), ("entity", c_uint64)]
 
 
+class _Velocity(Structure):
+    _fields_ = [("linear", _V), ("angular", c_float)]
+
+
+class _Sprite(Structure):
+    _fields_ = [("image", c_uint32), ("frame", c_uint32), ("pivot", _V), ("tint", c_uint32), ("flip_x", c_int32),
+                ("flip_y", c_int32), ("z", c_int32), ("visible", c_int32)]
+
+
+class _Collider(Structure):
+    _fields_ = [("shape", c_uint32), ("size", _V), ("offset", _V), ("kind", c_uint32), ("density", c_float),
+                ("mass", c_float), ("restitution", c_float), ("friction", c_float), ("gravity_scale", c_float),
+                ("layer", c_uint32), ("mask", c_uint32), ("sensor", c_int32)]
+
+
+class _CameraFollow(Structure):
+    _fields_ = [("offset", _V), ("priority", c_int32), ("active", c_int32)]
+
+
 class _SpriteDraw(Structure):
     _fields_ = [("entity", c_uint64), ("image", c_uint32), ("frame", c_uint32), ("z", c_int32), ("pos", _V),
                 ("opts", _CBlitOptions)]
@@ -289,6 +308,22 @@ _sig.update({
     "bk_ecs_inspector_set_entity": [_H, c_uint64],
     "bk_ecs_inspector_source": [_H, c_void_p],
     "bk_ecs_outliner_source": [_H, c_void_p],
+    "bk_ecs_get_velocity": [_H, c_uint64, POINTER(_Velocity)],
+    "bk_ecs_set_velocity": [_H, c_uint64, POINTER(_Velocity)],
+    "bk_ecs_sprite_init": [POINTER(_Sprite), c_uint32],
+    "bk_ecs_get_sprite": [_H, c_uint64, POINTER(_Sprite)],
+    "bk_ecs_set_sprite": [_H, c_uint64, POINTER(_Sprite)],
+    "bk_ecs_collider_init": [POINTER(_Collider)],
+    "bk_ecs_collider_rect": [POINTER(_Collider), c_uint32, c_float, c_float],
+    "bk_ecs_collider_circle": [POINTER(_Collider), c_uint32, c_float],
+    "bk_ecs_get_collider": [_H, c_uint64, POINTER(_Collider)],
+    "bk_ecs_set_collider": [_H, c_uint64, POINTER(_Collider)],
+    "bk_ecs_camera_follow_init": [POINTER(_CameraFollow)],
+    "bk_ecs_get_camera_follow": [_H, c_uint64, POINTER(_CameraFollow)],
+    "bk_ecs_set_camera_follow": [_H, c_uint64, POINTER(_CameraFollow)],
+    "bk_ecs_get_body": [_H, c_uint64, _U32P],
+    "bk_ecs_get_name": [_H, c_uint64] + _TXT,
+    "bk_ecs_set_name": [_H, c_uint64, c_char_p, _S],
 })
 if hasattr(_L, "bk_ecs_draw_sprites_gpu"):
     _sig["bk_ecs_draw_sprites_gpu"] = [_H, POINTER(_SpriteDraw), _S, _H, POINTER(_SpriteImage), _S]
@@ -504,6 +539,182 @@ class Transform:
 
     def __repr__(self):
         return f"Transform({self.pos}, {self.angle}, {self.scale})"
+
+
+_SHAPES = ("rect", "circle", "segment")
+_BODY_KINDS = ("static", "kinematic", "dynamic")
+
+
+def _choice_of(v, name, names):
+    if v not in names:
+        raise ValueError(f"{name} must be one of {', '.join(map(repr, names))}, not {v!r}")
+    return names.index(v)
+
+
+def _color32(c, name):
+    try:
+        parts = tuple(c)
+    except TypeError:
+        raise TypeError(f"{name} must be an (r, g, b, a) sequence") from None
+    if len(parts) != 4 or any(isinstance(x, bool) or not isinstance(x, int) or not 0 <= x <= 255 for x in parts):
+        raise ValueError(f"{name} must be four ints 0 to 255")
+    r, g, b, a = parts
+    return (r << 24) | (g << 16) | (b << 8) | a
+
+
+def _bool(v, name):
+    if not isinstance(v, bool):
+        raise TypeError(f"{name} must be a bool, not {type(v).__name__}")
+    return int(v)
+
+
+class _ComponentValue:
+    """A built-in component's fields as attributes (the names and values `World.get` gives), made with keywords;
+    those left out take the C API's defaults."""
+
+    _fields = ()
+
+    def __init__(self, **kw):
+        for k, v in self._from_c(self._default_c()).items():
+            setattr(self, k, v)
+        for k, v in kw.items():
+            if k not in self._fields:
+                raise TypeError(f"{type(self).__name__} has no field {k!r} (fields: {', '.join(self._fields)})")
+            setattr(self, k, v)
+        self._c()  # check them now
+
+    @classmethod
+    def _of(cls, c):
+        return cls(**cls._from_c(c))
+
+    def __eq__(self, o):
+        return type(o) is type(self) and all(getattr(o, k) == getattr(self, k) for k in self._fields)
+
+    __hash__ = None
+
+    def __repr__(self):
+        return f"{type(self).__name__}({', '.join(f'{k}={getattr(self, k)!r}' for k in self._fields)})"
+
+
+class VelocityValue(_ComponentValue):
+    """The fields of a `Velocity`: `linear` (units per second, an (x, y) pair) and `angular` (degrees per second,
+    clockwise on screen). For `World.velocity` and `World.set_velocity`."""
+
+    _fields = ("linear", "angular")
+
+    @staticmethod
+    def _default_c():
+        return _Velocity()
+
+    @staticmethod
+    def _from_c(c):
+        return {"linear": _tup(c.linear), "angular": c.angular}
+
+    def _c(self):
+        return _Velocity(_pair(self.linear, "linear"), _num(self.angular, "angular"))
+
+
+class SpriteValue(_ComponentValue):
+    """The fields of a `Sprite`: `image` (the app's key for a picture), `frame`, `pivot` (x, y), `tint`
+    (r, g, b, a), `flip_x`, `flip_y`, `z` (lower drawn first) and `visible`; defaults from `bk_ecs_sprite_init`."""
+
+    _fields = ("image", "frame", "pivot", "tint", "flip_x", "flip_y", "z", "visible")
+
+    def __init__(self, image=0, **kw):
+        self._image = _int(image, "image", 0, _U32 - 1)
+        super().__init__(image=image, **kw)
+
+    def _default_c(self):
+        c = _Sprite()
+        _check(_L.bk_ecs_sprite_init(ctypes.byref(c), self._image))
+        return c
+
+    @staticmethod
+    def _from_c(c):
+        t = c.tint
+        return {"image": c.image, "frame": c.frame, "pivot": _tup(c.pivot),
+                "tint": (t >> 24 & 255, t >> 16 & 255, t >> 8 & 255, t & 255), "flip_x": bool(c.flip_x),
+                "flip_y": bool(c.flip_y), "z": c.z, "visible": bool(c.visible)}
+
+    def _c(self):
+        return _Sprite(_int(self.image, "image", 0, _U32 - 1), _int(self.frame, "frame", 0, _U32 - 1),
+                       _pair(self.pivot, "pivot"), _color32(self.tint, "tint"), _bool(self.flip_x, "flip_x"),
+                       _bool(self.flip_y, "flip_y"), _int(self.z, "z", _I32_MIN, _I32_MAX),
+                       _bool(self.visible, "visible"))
+
+
+class ColliderValue(_ComponentValue):
+    """The fields of a `Collider`: `shape` (``"rect"``, ``"circle"`` or ``"segment"``), `size` and `offset` (x, y),
+    `kind` (``"static"``, ``"kinematic"`` or ``"dynamic"``), `density`, `mass`, `restitution`, `friction`,
+    `gravity_scale`, `layer`, `mask` and `sensor`; defaults from `bk_ecs_collider_init`. `rect` and `circle` make
+    the usual ones."""
+
+    _fields = ("shape", "size", "offset", "kind", "density", "mass", "restitution", "friction", "gravity_scale",
+               "layer", "mask", "sensor")
+
+    @staticmethod
+    def _default_c():
+        c = _Collider()
+        _check(_L.bk_ecs_collider_init(ctypes.byref(c)))
+        return c
+
+    @classmethod
+    def rect(cls, kind, width, height, **kw):
+        """A `kind` rectangle `width` by `height`, other fields default (or as given)."""
+        c = _Collider()
+        _check(_L.bk_ecs_collider_rect(ctypes.byref(c), _choice_of(kind, "kind", _BODY_KINDS),
+                                       _num(width, "width"), _num(height, "height")))
+        return cls(**{**cls._from_c(c), **kw})
+
+    @classmethod
+    def circle(cls, kind, radius, **kw):
+        """A `kind` circle of radius `radius`, other fields default (or as given)."""
+        c = _Collider()
+        _check(_L.bk_ecs_collider_circle(ctypes.byref(c), _choice_of(kind, "kind", _BODY_KINDS),
+                                         _num(radius, "radius")))
+        return cls(**{**cls._from_c(c), **kw})
+
+    @staticmethod
+    def _from_c(c):
+        return {"shape": _SHAPES[c.shape] if c.shape < len(_SHAPES) else c.shape, "size": _tup(c.size),
+                "offset": _tup(c.offset), "kind": _BODY_KINDS[c.kind] if c.kind < len(_BODY_KINDS) else c.kind,
+                "density": c.density, "mass": c.mass, "restitution": c.restitution, "friction": c.friction,
+                "gravity_scale": c.gravity_scale, "layer": c.layer, "mask": c.mask, "sensor": bool(c.sensor)}
+
+    def _c(self):
+        return _Collider(_choice_of(self.shape, "shape", _SHAPES), _pair(self.size, "size"),
+                         _pair(self.offset, "offset"), _choice_of(self.kind, "kind", _BODY_KINDS),
+                         _num(self.density, "density"), _num(self.mass, "mass"), _num(self.restitution, "restitution"),
+                         _num(self.friction, "friction"), _num(self.gravity_scale, "gravity_scale"),
+                         _int(self.layer, "layer", 0, _U32 - 1), _int(self.mask, "mask", 0, _U32 - 1),
+                         _bool(self.sensor, "sensor"))
+
+
+class CameraFollowValue(_ComponentValue):
+    """The fields of a `CameraFollow`: `offset` (x, y: where the camera looks from the entity), `priority` (of the
+    active follows, the highest wins) and `active`; defaults from `bk_ecs_camera_follow_init`."""
+
+    _fields = ("offset", "priority", "active")
+
+    @staticmethod
+    def _default_c():
+        c = _CameraFollow()
+        _check(_L.bk_ecs_camera_follow_init(ctypes.byref(c)))
+        return c
+
+    @staticmethod
+    def _from_c(c):
+        return {"offset": _tup(c.offset), "priority": c.priority, "active": bool(c.active)}
+
+    def _c(self):
+        return _CameraFollow(_pair(self.offset, "offset"), _int(self.priority, "priority", _I32_MIN, _I32_MAX),
+                             _bool(self.active, "active"))
+
+
+def _value(v, cls, name):
+    if not isinstance(v, cls):
+        raise TypeError(f"{name} must be a {cls.__name__}, not {type(v).__name__}")
+    return v._c()
 
 
 def _tf(t, name="transform"):
@@ -1131,6 +1342,73 @@ class World:
     def propagate_transforms(self):
         """Set every `GlobalTransform2D` from the `Transform2D`s down the hierarchy."""
         _check(_L.bk_ecs_propagate_transforms(self._handle))
+
+    # the other built-in components, typed (0.36), as transform is
+
+    def velocity(self, entity):
+        """`entity`'s `Velocity` as a `VelocityValue`, or None if it has none."""
+        c = _Velocity()
+        return VelocityValue._of(c) if _check(_L.bk_ecs_get_velocity(self._handle, _ent(entity), ctypes.byref(c))) \
+            else None
+
+    def set_velocity(self, entity, velocity):
+        """Give `entity` the `Velocity` `velocity` (a `VelocityValue`; added if missing)."""
+        c = _value(velocity, VelocityValue, "velocity")
+        _check(_L.bk_ecs_set_velocity(self._handle, _ent(entity), ctypes.byref(c)))
+
+    def sprite(self, entity):
+        """`entity`'s `Sprite` as a `SpriteValue`, or None if it has none."""
+        c = _Sprite()
+        return SpriteValue._of(c) if _check(_L.bk_ecs_get_sprite(self._handle, _ent(entity), ctypes.byref(c))) \
+            else None
+
+    def set_sprite(self, entity, sprite):
+        """Give `entity` the `Sprite` `sprite` (a `SpriteValue`; added if missing)."""
+        c = _value(sprite, SpriteValue, "sprite")
+        _check(_L.bk_ecs_set_sprite(self._handle, _ent(entity), ctypes.byref(c)))
+
+    def collider(self, entity):
+        """`entity`'s `Collider` as a `ColliderValue`, or None if it has none."""
+        c = _Collider()
+        ok = _check(_L.bk_ecs_get_collider(self._handle, _ent(entity), ctypes.byref(c)))
+        return ColliderValue._of(c) if ok else None
+
+    def set_collider(self, entity, collider):
+        """Give `entity` the `Collider` `collider` (a `ColliderValue`; added if missing). A physics sync applies it
+        at its next push."""
+        c = _value(collider, ColliderValue, "collider")
+        _check(_L.bk_ecs_set_collider(self._handle, _ent(entity), ctypes.byref(c)))
+
+    def camera_follow(self, entity):
+        """`entity`'s `CameraFollow` as a `CameraFollowValue`, or None if it has none."""
+        c = _CameraFollow()
+        ok = _check(_L.bk_ecs_get_camera_follow(self._handle, _ent(entity), ctypes.byref(c)))
+        return CameraFollowValue._of(c) if ok else None
+
+    def set_camera_follow(self, entity, follow):
+        """Give `entity` the `CameraFollow` `follow` (a `CameraFollowValue`; added if missing)."""
+        c = _value(follow, CameraFollowValue, "follow")
+        _check(_L.bk_ecs_set_camera_follow(self._handle, _ent(entity), ctypes.byref(c)))
+
+    def name(self, entity):
+        """`entity`'s `Name` as a str, or None if it has none."""
+        e = _ent(entity)
+        n = c_size_t()
+        if not _check(_L.bk_ecs_get_name(self._handle, e, None, 0, ctypes.byref(n))):
+            return None
+        buf = ctypes.create_string_buffer(max(n.value, 1))
+        _check(_L.bk_ecs_get_name(self._handle, e, buf, n.value, ctypes.byref(n)))
+        return buf.raw[:n.value].decode("utf-8")
+
+    def set_name(self, entity, name):
+        """Give `entity` the `Name` `name` (a str; added if missing)."""
+        b = _b(name, "name")
+        _check(_L.bk_ecs_set_name(self._handle, _ent(entity), b, len(b)))
+
+    def body(self, entity):
+        """The id of `entity`'s physics body (its `Body`, kept by a `PhysicsSync`), or None if it has none."""
+        b = c_uint32()
+        return b.value if _check(_L.bk_ecs_get_body(self._handle, _ent(entity), ctypes.byref(b))) else None
 
     # world text
 

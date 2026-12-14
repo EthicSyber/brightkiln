@@ -6,6 +6,7 @@ use crate::ffi_collide::{fail, invalid};
 use crate::ffi_handle::{as_ptr, handle_table, out_ptr, out_ref, run};
 use crate::sprite::{BlendMode, BlitOptions};
 use crate::{bytes, set_last_error, with_surface, Color, Rect, Surface, BK_ERR_INVALID, BK_ERR_NULL, BK_OK, SURFACES};
+use std::os::raw::c_char;
 
 /// `BkBlitOptions.flags`: mirror the image left to right.
 pub const BK_BLIT_FLIP_X: u32 = 1;
@@ -153,6 +154,43 @@ pub unsafe extern "C" fn bk_blit_options_init(out: *mut CBlitOptions) -> i32 {
     let Some(out) = out.as_mut() else { return BK_ERR_NULL };
     *out = CBlitOptions::default();
     BK_OK
+}
+
+/// Reads blit options from JSON text (`len` bytes of UTF-8: `area` `[x, y, w, h]`, `pivot` and `scale` `[x, y]`,
+/// `angle`, `flip_x`, `flip_y`, `alpha` 0 to 255, `tint` `[r, g, b, a]`, `blend` `"alpha"` or `"add"`; keys left out
+/// keep the defaults of `bk_blit_options_init`) into `*out_options`, for settings files. `BK_ERR_INVALID` (with the
+/// reason) if the text is wrong; `*out_options` is then unchanged.
+#[no_mangle]
+pub unsafe extern "C" fn bk_blit_options_from_text(
+    text: *const c_char,
+    len: usize,
+    out_options: *mut CBlitOptions,
+) -> i32 {
+    run(|| {
+        let o = out_ref(out_options)?;
+        let t = crate::ffi_tiles::text(text, len, "options text")?;
+        *o = c_blit_options(&BlitOptions::from_text(t).map_err(crate::text_error)?);
+        Ok(BK_OK)
+    })
+}
+
+/// Writes blit options as one line of JSON (defaults left out; what `bk_blit_options_from_text` reads): up to `cap`
+/// bytes into `buf` (null with 0 to learn the length), the full length to `*out_len`. `BK_ERR_INVALID` for unknown
+/// flag bits or a number that is not finite.
+#[no_mangle]
+pub unsafe extern "C" fn bk_blit_options_to_text(
+    options: *const CBlitOptions,
+    buf: *mut u8,
+    cap: usize,
+    out_len: *mut usize,
+) -> i32 {
+    run(|| {
+        if options.is_null() {
+            return Err(fail(BK_ERR_NULL, "the options are null"));
+        }
+        let o = blit_options(options)?;
+        crate::text_to_c(&o.to_text().map_err(crate::text_error)?, buf, cap, out_len)
+    })
 }
 
 /// Draw `src` (or part of it) onto `dst` with its pivot at (`x`, `y`), scaled, rotated, flipped and faded as

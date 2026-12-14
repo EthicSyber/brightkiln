@@ -125,8 +125,11 @@ pub unsafe extern "C" fn bk_display_set_cursor_visible(d: *const Display, visibl
 #[no_mangle]
 pub unsafe extern "C" fn bk_display_set_cursor(d: *const Display, shape: u32) -> i32 {
     let d = crate::display_ffi::win_or!(d);
-    match d.set_cursor(shape) {
-        Ok(()) => BK_OK,
+    match crate::cursor::CursorShape::try_from(shape) {
+        Ok(s) => {
+            d.set_cursor(s);
+            BK_OK
+        }
         Err(e) => e.fail(),
     }
 }
@@ -134,7 +137,7 @@ pub unsafe extern "C" fn bk_display_set_cursor(d: *const Display, shape: u32) ->
 /// The cursor shape set for the window (`BK_CURSOR_ARROW` until `bk_display_set_cursor`, and for a null window).
 #[no_mangle]
 pub unsafe extern "C" fn bk_display_cursor(d: *const Display) -> u32 {
-    win(d).map_or(0, |d| d.cursor())
+    win(d).map_or(0, |d| d.cursor().into())
 }
 
 /// The full path of a file dropped on (`BK_EV_DROPFILE`) or dragged over (`BK_EV_DROPHOVER`) the window, by the
@@ -180,7 +183,7 @@ pub(crate) fn drop_path_out(
 #[no_mangle]
 pub unsafe extern "C" fn bk_display_set_cursor_grab(d: *const Display, mode: u32) -> i32 {
     let d = crate::display_ffi::win_or!(d);
-    match d.set_cursor_grab(mode) {
+    match crate::window_size::CursorGrab::try_from(mode).and_then(|m| d.set_cursor_grab(m)) {
         Ok(()) => BK_OK,
         Err(e) => e.fail(),
     }

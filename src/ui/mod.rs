@@ -380,7 +380,8 @@ pub use dock::{DockLayoutError, DockSide, DockTarget};
 pub use draw::DrawCmd;
 pub use focus::UiNav;
 pub use inspector::{PropValue, Property, PropertySource};
-pub(crate) use label::layout_font;
+pub use label::layout_font;
+pub(crate) use label::layout_font_num;
 pub use label::TextOverflow;
 pub use menus::{CommandCheck, CommandId, Platform};
 pub use panels::Orientation;
@@ -1976,8 +1977,19 @@ impl Ui {
         &self.cmds
     }
 
-    /// The draw list as last built (by [`Ui::draw_list`], [`Ui::draw`] or `draw_canvas`), without ending the frame.
-    pub(crate) fn last_draw_list(&self) -> &[DrawCmd] {
+    /// The draw list as last built (by [`Ui::draw_list`], [`Ui::draw`] or `draw_canvas`), without ending the frame
+    /// or building it again: for a renderer that reads the list more than once in a frame (C's renderers copy it
+    /// again with it when a buffer was too small).
+    ///
+    /// ```
+    /// use brightkiln::ui::Ui;
+    /// let mut ui = Ui::new(200, 100);
+    /// ui.add_button(ui.root(), "OK").unwrap();
+    /// assert!(ui.last_draw_list().is_empty()); // nothing built yet
+    /// let n = ui.draw_list().len();
+    /// assert_eq!(ui.last_draw_list().len(), n);
+    /// ```
+    pub fn last_draw_list(&self) -> &[DrawCmd] {
         &self.cmds
     }
 

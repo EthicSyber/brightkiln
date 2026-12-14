@@ -3683,8 +3683,11 @@ if std::env::args().any(|a| a == "--window") {
 ```
 
 From C, `BkEditorOptions` (filled by `bk_editor_options_defaults`) holds the settings folder, the threads, the
-platform (`BK_EDITOR_PLATFORM_NATIVE`, `BK_EDITOR_PLATFORM_MAC`, `BK_EDITOR_PLATFORM_OTHER`) and, for scripts, the
-window's size and scale and the output and base folders. `bk_editor_run(opts, paths, lens, n)` opens the window and
+platform (`BK_EDITOR_PLATFORM_NATIVE`, `BK_EDITOR_PLATFORM_MAC`, `BK_EDITOR_PLATFORM_OTHER`), for scripts the
+window's size and scale and the output and base folders, and for the file dialogs a folder they keep to
+(`files_root`), a thumbnail cache folder, the UTC offset of their dates and their places (`places`, as JSON). Start
+from `bk_editor_options_defaults`: it sets `struct_size`, which later versions use to read options made with an
+older header. `bk_editor_run(opts, paths, lens, n)` opens the window and
 blocks until the app quits; `bk_editor_run_script(script, len, opts, report)` runs a script and fills a
 `BkEditorReport` (`lines`, `screenshots`, `quit`).
 

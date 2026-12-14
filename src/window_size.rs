@@ -44,6 +44,117 @@ pub const BK_VSYNC_MAILBOX: u32 = 1;
 /// Present at once: least delay, may tear.
 pub const BK_VSYNC_IMMEDIATE: u32 = 2;
 
+/// Make a mode enum: `#[repr(u32)]` with the C numbers, `From<Enum> for u32`, and `TryFrom<u32>` giving
+/// a [`WindowError`] of kind `Invalid` with `$err` for any other number.
+macro_rules! mode_enum {
+    ($(#[$m:meta])* $name:ident, $err:expr, { $($(#[$vm:meta])* $v:ident = $c:expr),+ $(,)? }) => {
+        $(#[$m])*
+        #[repr(u32)]
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+        pub enum $name {
+            $($(#[$vm])* $v = $c),+
+        }
+
+        impl From<$name> for u32 {
+            fn from(m: $name) -> u32 {
+                m as u32
+            }
+        }
+
+        impl TryFrom<u32> for $name {
+            type Error = $crate::window_size::WindowError;
+            fn try_from(v: u32) -> Result<Self, $crate::window_size::WindowError> {
+                $(if v == $c {
+                    return Ok($name::$v);
+                })+
+                Err($err.into())
+            }
+        }
+    };
+}
+pub(crate) use mode_enum;
+
+mode_enum!(
+    /// How a window's drawing surface (or GPU canvas) follows the window: [`BK_SURFACE_FIXED`] and
+    /// [`BK_SURFACE_FOLLOW`] in C and Python. `u32::from` and `SurfaceMode::try_from` convert.
+    ///
+    /// ```
+    /// use brightkiln::window_size::{SurfaceMode, BK_SURFACE_FOLLOW};
+    /// assert_eq!(u32::from(SurfaceMode::Follow), BK_SURFACE_FOLLOW);
+    /// assert_eq!(SurfaceMode::try_from(0), Ok(SurfaceMode::Fixed));
+    /// assert!(SurfaceMode::try_from(2).is_err());
+    /// ```
+    SurfaceMode, SURFACE_MODE_ERROR, {
+        /// The surface keeps the size it was opened at and is scaled to fill the window (the default).
+        #[default]
+        Fixed = BK_SURFACE_FIXED,
+        /// The surface takes the window's size whenever the window is resized.
+        Follow = BK_SURFACE_FOLLOW,
+    }
+);
+
+mode_enum!(
+    /// A window's mode: [`BK_WINDOW_WINDOWED`] and the other `BK_WINDOW_*` numbers in C and Python.
+    ///
+    /// ```
+    /// use brightkiln::window_size::{WindowMode, BK_WINDOW_BORDERLESS};
+    /// assert_eq!(WindowMode::try_from(BK_WINDOW_BORDERLESS), Ok(WindowMode::Borderless));
+    /// assert_eq!(u32::from(WindowMode::Exclusive), 3);
+    /// ```
+    WindowMode, WINDOW_MODE_ERROR, {
+        /// An ordinary window with a frame (the default).
+        #[default]
+        Windowed = BK_WINDOW_WINDOWED,
+        /// A frameless window covering a whole monitor, at the monitor's own video mode.
+        Borderless = BK_WINDOW_BORDERLESS,
+        /// A framed window as large as the monitor's work area allows.
+        Maximized = BK_WINDOW_MAXIMIZED,
+        /// The monitor switched to a video mode of your choice, with the window covering it.
+        Exclusive = BK_WINDOW_EXCLUSIVE,
+    }
+);
+
+mode_enum!(
+    /// How a GPU window presents frames: [`BK_VSYNC_FIFO`] and the other `BK_VSYNC_*` numbers in C and Python.
+    ///
+    /// ```
+    /// use brightkiln::window_size::VsyncMode;
+    /// assert_eq!(VsyncMode::default(), VsyncMode::Fifo);
+    /// assert_eq!(VsyncMode::try_from(2), Ok(VsyncMode::Immediate));
+    /// ```
+    VsyncMode, VSYNC_ERROR, {
+        /// Wait for the display's refresh; never tears (the default; always available).
+        #[default]
+        Fifo = BK_VSYNC_FIFO,
+        /// Wait for the refresh, but replace a waiting frame with a newer one.
+        Mailbox = BK_VSYNC_MAILBOX,
+        /// Present at once: least delay, may tear.
+        Immediate = BK_VSYNC_IMMEDIATE,
+    }
+);
+
+mode_enum!(
+    /// Whether a window holds the mouse pointer: 0 (free), 1 (confined) and 2 (locked) in C and Python. Not every
+    /// platform supports every mode.
+    ///
+    /// ```
+    /// use brightkiln::window_size::CursorGrab;
+    /// assert_eq!(CursorGrab::try_from(1), Ok(CursorGrab::Confined));
+    /// assert!(CursorGrab::try_from(3).is_err());
+    /// ```
+    CursorGrab, CURSOR_GRAB_ERROR, {
+        /// The pointer moves freely (the default).
+        #[default]
+        Free = 0,
+        /// The pointer cannot leave the window.
+        Confined = 1,
+        /// The pointer stays in place (its movement still reported).
+        Locked = 2,
+    }
+);
+
+pub(crate) const CURSOR_GRAB_ERROR: &str = "the cursor grab mode must be 0 (free), 1 (confined) or 2 (locked)";
+
 pub(crate) const WINDOW_MODE_ERROR: &str = "the window mode must be BK_WINDOW_WINDOWED (0), BK_WINDOW_BORDERLESS (1), \
      BK_WINDOW_MAXIMIZED (2) or BK_WINDOW_EXCLUSIVE (3)";
 pub(crate) const OPEN_EXCLUSIVE_ERROR: &str =
@@ -105,19 +216,19 @@ pub fn sort_video_modes(modes: &mut Vec<VideoMode>) {
 }
 
 /// The vsync mode a GPU window gets when it asks for `wanted` and the system offers `offered`: `wanted` if offered,
-/// else [`BK_VSYNC_FIFO`] (every system has it). `Err` for an unknown mode.
+/// else [`VsyncMode::Fifo`] (every system has it).
 ///
 /// ```
-/// use brightkiln::window_size::{pick_vsync, BK_VSYNC_FIFO, BK_VSYNC_IMMEDIATE, BK_VSYNC_MAILBOX};
-/// assert_eq!(pick_vsync(BK_VSYNC_MAILBOX, &[BK_VSYNC_FIFO, BK_VSYNC_IMMEDIATE]), Ok(BK_VSYNC_FIFO));
-/// assert_eq!(pick_vsync(BK_VSYNC_IMMEDIATE, &[BK_VSYNC_FIFO, BK_VSYNC_IMMEDIATE]), Ok(BK_VSYNC_IMMEDIATE));
-/// assert!(pick_vsync(7, &[BK_VSYNC_FIFO]).is_err());
+/// use brightkiln::window_size::{pick_vsync, VsyncMode};
+/// assert_eq!(pick_vsync(VsyncMode::Mailbox, &[VsyncMode::Fifo, VsyncMode::Immediate]), VsyncMode::Fifo);
+/// assert_eq!(pick_vsync(VsyncMode::Immediate, &[VsyncMode::Fifo, VsyncMode::Immediate]), VsyncMode::Immediate);
 /// ```
-pub fn pick_vsync(wanted: u32, offered: &[u32]) -> Result<u32, WindowError> {
-    if wanted > BK_VSYNC_IMMEDIATE {
-        return Err(VSYNC_ERROR.into());
+pub fn pick_vsync(wanted: VsyncMode, offered: &[VsyncMode]) -> VsyncMode {
+    if offered.contains(&wanted) {
+        wanted
+    } else {
+        VsyncMode::Fifo
     }
-    Ok(if offered.contains(&wanted) { wanted } else { BK_VSYNC_FIFO })
 }
 
 /// Check a window mode number.
@@ -265,7 +376,7 @@ impl WindowOptions {
         if self.window_mode == BK_WINDOW_EXCLUSIVE {
             return Err(OPEN_EXCLUSIVE_ERROR.into());
         }
-        pick_vsync(self.vsync, &[]).map(|_| ())
+        VsyncMode::try_from(self.vsync).map(|_| ())
     }
 }
 
@@ -329,22 +440,34 @@ mod tests {
 
     #[test]
     fn vsync_falls_back_to_fifo() {
-        let all = [BK_VSYNC_FIFO, BK_VSYNC_MAILBOX, BK_VSYNC_IMMEDIATE];
+        let all = [VsyncMode::Fifo, VsyncMode::Mailbox, VsyncMode::Immediate];
         for w in all {
-            assert_eq!(pick_vsync(w, &all), Ok(w));
-            assert_eq!(pick_vsync(w, &[BK_VSYNC_FIFO]), Ok(BK_VSYNC_FIFO));
-            assert_eq!(pick_vsync(w, &[]), Ok(BK_VSYNC_FIFO));
+            assert_eq!(pick_vsync(w, &all), w);
+            assert_eq!(pick_vsync(w, &[VsyncMode::Fifo]), VsyncMode::Fifo);
+            assert_eq!(pick_vsync(w, &[]), VsyncMode::Fifo);
         }
-        assert_eq!(pick_vsync(3, &all).unwrap_err().message, VSYNC_ERROR);
-        assert_eq!(pick_vsync(u32::MAX, &all).unwrap_err().message, VSYNC_ERROR);
     }
 
     #[test]
-    fn window_modes_are_checked() {
+    fn modes_convert_both_ways_and_refuse_other_numbers() {
         for m in [BK_WINDOW_WINDOWED, BK_WINDOW_BORDERLESS, BK_WINDOW_MAXIMIZED, BK_WINDOW_EXCLUSIVE] {
             assert_eq!(check_window_mode(m), Ok(()));
+            assert_eq!(u32::from(WindowMode::try_from(m).unwrap()), m);
         }
         assert_eq!(check_window_mode(4).unwrap_err().message, WINDOW_MODE_ERROR);
+        assert_eq!(WindowMode::try_from(4).unwrap_err().message, WINDOW_MODE_ERROR);
+        for v in 0..3 {
+            assert_eq!(u32::from(VsyncMode::try_from(v).unwrap()), v);
+            assert_eq!(u32::from(CursorGrab::try_from(v).unwrap()), v);
+        }
+        for v in 0..2 {
+            assert_eq!(u32::from(SurfaceMode::try_from(v).unwrap()), v);
+        }
+        assert_eq!(VsyncMode::try_from(3).unwrap_err().message, VSYNC_ERROR);
+        assert_eq!(VsyncMode::try_from(u32::MAX).unwrap_err().message, VSYNC_ERROR);
+        assert_eq!(SurfaceMode::try_from(2).unwrap_err().message, SURFACE_MODE_ERROR);
+        let e = CursorGrab::try_from(3).unwrap_err();
+        assert_eq!((e.kind, e.message.as_str()), (crate::ErrorKind::Invalid, CURSOR_GRAB_ERROR));
     }
 
     #[test]

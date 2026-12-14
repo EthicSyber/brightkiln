@@ -313,3 +313,42 @@ def test_handles_are_released():
     s.close()
     w.close()
     assert (ecs.World.live_handles(), ecs.Schedule.live_handles()) == before
+
+
+def test_built_in_components_have_typed_getters_and_setters():
+    """0.36 1c2b: the built-in components besides `Transform2D` as values (defaults from C's `_init` calls)."""
+    w = ecs.World()
+    e = w.spawn()
+    assert (w.velocity(e), w.sprite(e), w.collider(e), w.camera_follow(e), w.name(e), w.body(e)) == \
+        (None,) * 6
+    w.set_velocity(e, ecs.VelocityValue(linear=(1, -2), angular=30))
+    assert w.velocity(e) == ecs.VelocityValue(linear=(1.0, -2.0), angular=30.0)
+    assert w.get(e, ecs.Velocity) == {"linear": (1.0, -2.0), "angular": 30.0}
+    s = ecs.SpriteValue(7, frame=2, tint=(1, 2, 3, 4), flip_y=True, z=-3)
+    assert (s.visible, s.pivot, s.flip_x) == (True, (0.0, 0.0), False)
+    w.set_sprite(e, s)
+    assert w.sprite(e) == s
+    assert w.get(e, ecs.Sprite)["tint"] == (1, 2, 3, 4)
+    k = ecs.ColliderValue.circle("dynamic", 5, sensor=True)
+    assert (k.shape, k.kind, k.size, k.sensor) == ("circle", "dynamic", (5.0, 0.0), True)
+    w.set_collider(e, k)
+    assert w.collider(e) == k
+    r = ecs.ColliderValue.rect("static", 4, 6)
+    assert (r.shape, r.size) == ("rect", (4.0, 6.0))
+    d = ecs.ColliderValue()
+    assert d.shape == "rect" and d.kind == "static"
+    w.set_camera_follow(e, ecs.CameraFollowValue(offset=(0, -10), priority=3))
+    assert w.camera_follow(e) == ecs.CameraFollowValue(offset=(0.0, -10.0), priority=3, active=True)
+    w.set_name(e, "héro")
+    assert w.name(e) == "héro" and w.get(e, ecs.Name) == {"name": "héro"}
+    with pytest.raises(TypeError):
+        w.set_velocity(e, {"linear": (0, 0)})
+    with pytest.raises(ValueError):
+        ecs.ColliderValue(kind="floating")
+    with pytest.raises(TypeError):
+        ecs.SpriteValue(1, colour=(1, 2, 3, 4))
+    with pytest.raises(ValueError):
+        ecs.SpriteValue(1, tint=(1, 2, 3))
+    w.destroy(e)
+    with pytest.raises(ValueError, match="not alive"):
+        w.velocity(e)

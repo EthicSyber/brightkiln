@@ -41,6 +41,54 @@ pub const BK_CURSOR_GRABBING: u32 = 12;
 /// For a UI widget's cursor only: no shape of its own, so the widget kind's usual one applies.
 pub const BK_CURSOR_AUTO: u32 = 255;
 
+crate::window_size::mode_enum!(
+    /// A mouse cursor shape: the `BK_CURSOR_*` numbers in C and Python (`u32::from` and `CursorShape::try_from`
+    /// convert). [`BK_CURSOR_AUTO`] is not a shape: a UI widget with no cursor of its own has `None`.
+    ///
+    /// ```
+    /// use brightkiln::cursor::{CursorShape, BK_CURSOR_HAND};
+    /// assert_eq!(CursorShape::try_from(BK_CURSOR_HAND), Ok(CursorShape::Hand));
+    /// assert_eq!(CursorShape::ResizeEw.name(), "resize_ew");
+    /// assert!(CursorShape::try_from(13).is_err());
+    /// ```
+    CursorShape, CURSOR_ERROR, {
+        /// The usual pointer (the default).
+        #[default]
+        Arrow = BK_CURSOR_ARROW,
+        /// An I-beam, for text that can be selected or edited.
+        Text = BK_CURSOR_TEXT,
+        /// A pointing hand, for links and things to click.
+        Hand = BK_CURSOR_HAND,
+        /// A cross, for picking a point precisely.
+        Crosshair = BK_CURSOR_CROSSHAIR,
+        /// Busy: the program is working and cannot take input.
+        Wait = BK_CURSOR_WAIT,
+        /// Resize left and right.
+        ResizeEw = BK_CURSOR_RESIZE_EW,
+        /// Resize up and down.
+        ResizeNs = BK_CURSOR_RESIZE_NS,
+        /// Resize along the diagonal from top-left to bottom-right.
+        ResizeNwse = BK_CURSOR_RESIZE_NWSE,
+        /// Resize along the diagonal from top-right to bottom-left.
+        ResizeNesw = BK_CURSOR_RESIZE_NESW,
+        /// Move something in any direction.
+        Move = BK_CURSOR_MOVE,
+        /// What is under the pointer cannot be used, or dropped here.
+        NotAllowed = BK_CURSOR_NOT_ALLOWED,
+        /// An open hand: something can be grabbed and dragged.
+        Grab = BK_CURSOR_GRAB,
+        /// A closed hand: something is being dragged.
+        Grabbing = BK_CURSOR_GRABBING,
+    }
+);
+
+impl CursorShape {
+    /// The shape's name in lower case (`"resize_ew"`), as [`cursor_name`] gives it.
+    pub fn name(self) -> &'static str {
+        NAMES[self as usize]
+    }
+}
+
 /// The number of cursor shapes (`BK_CURSOR_ARROW` to `BK_CURSOR_GRABBING`).
 pub(crate) const CURSOR_COUNT: u32 = 13;
 

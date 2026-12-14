@@ -132,6 +132,16 @@ fn new_collider(
     Ok(BK_OK)
 }
 
+fn c_body_options(d: &TileBodyOptions) -> BkTileBodyOptions {
+    BkTileBodyOptions {
+        layer: d.layer,
+        mask: d.mask,
+        friction: d.friction,
+        restitution: d.restitution,
+        user_data: d.user_data,
+    }
+}
+
 fn body_options(p: *const BkTileBodyOptions) -> TileBodyOptions {
     // SAFETY: the caller promises a null or readable pointer.
     match unsafe { p.as_ref() } {
@@ -182,15 +192,43 @@ fn sync_error(e: TileError) -> i32 {
 pub unsafe extern "C" fn bk_tile_body_options_default(options: *mut BkTileBodyOptions) -> i32 {
     run(|| {
         let o = out(options, "the options")?;
-        let d = TileBodyOptions::default();
-        *o = BkTileBodyOptions {
-            layer: d.layer,
-            mask: d.mask,
-            friction: d.friction,
-            restitution: d.restitution,
-            user_data: d.user_data,
-        };
+        *o = c_body_options(&TileBodyOptions::default());
         Ok(BK_OK)
+    })
+}
+
+/// Reads body options from JSON text (`len` bytes of UTF-8: `layer`, `mask`, `friction`, `restitution`,
+/// `user_data`; keys left out keep the defaults of `bk_tile_body_options_default`) into `*out_options`.
+/// `BK_ERR_INVALID` (with the reason) if the text is wrong; `*out_options` is then unchanged.
+#[no_mangle]
+pub unsafe extern "C" fn bk_tile_body_options_from_text(
+    text: *const std::os::raw::c_char,
+    len: usize,
+    out_options: *mut BkTileBodyOptions,
+) -> i32 {
+    run(|| {
+        let o = out(out_options, "the options")?;
+        let t = crate::ffi_tiles::text(text, len, "options text")?;
+        *o = c_body_options(&TileBodyOptions::from_text(t).map_err(crate::text_error)?);
+        Ok(BK_OK)
+    })
+}
+
+/// Writes body options as one line of JSON (defaults left out; what `bk_tile_body_options_from_text` reads): up to
+/// `cap` bytes into `buf` (null with 0 to learn the length), the full length to `*out_len`. `BK_ERR_INVALID` for a
+/// friction or restitution that is negative or not finite.
+#[no_mangle]
+pub unsafe extern "C" fn bk_tile_body_options_to_text(
+    options: *const BkTileBodyOptions,
+    buf: *mut u8,
+    cap: usize,
+    out_len: *mut usize,
+) -> i32 {
+    run(|| {
+        if options.is_null() {
+            return Err(fail(BK_ERR_NULL, "the options are null"));
+        }
+        crate::text_to_c(&body_options(options).to_text().map_err(crate::text_error)?, buf, cap, out_len)
     })
 }
 

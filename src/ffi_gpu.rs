@@ -391,7 +391,7 @@ mod window {
     use crate::gpu::GpuDisplay;
     use crate::window_size::{MonitorInfo, VideoMode, WindowOptions};
     use crate::InputEvent;
-    use crate::{RunEvent, BK_ERR_PANIC, BK_SURFACE_FIXED, BK_SURFACE_FOLLOW};
+    use crate::{RunEvent, BK_ERR_PANIC};
     use std::ffi::{c_char, c_void, CStr};
     use std::panic::{catch_unwind, AssertUnwindSafe};
 
@@ -551,8 +551,11 @@ mod window {
     #[no_mangle]
     pub unsafe extern "C" fn bk_gpu_window_set_cursor(d: *const GpuDisplay, shape: u32) -> i32 {
         let d = gwin_or!(d);
-        match d.set_cursor(shape) {
-            Ok(()) => BK_OK,
+        match crate::cursor::CursorShape::try_from(shape) {
+            Ok(s) => {
+                d.set_cursor(s);
+                BK_OK
+            }
             Err(e) => e.fail(),
         }
     }
@@ -560,7 +563,7 @@ mod window {
     /// The cursor shape set for the window (`BK_CURSOR_ARROW` until `bk_gpu_window_set_cursor`, and for a null window).
     #[no_mangle]
     pub unsafe extern "C" fn bk_gpu_window_cursor(d: *const GpuDisplay) -> u32 {
-        gwin(d).map_or(0, |d| d.cursor())
+        gwin(d).map_or(0, |d| d.cursor().into())
     }
 
     /// `bk_display_drop_path` for a GPU window.
@@ -585,7 +588,7 @@ mod window {
     #[no_mangle]
     pub unsafe extern "C" fn bk_gpu_window_set_cursor_grab(d: *const GpuDisplay, mode: u32) -> i32 {
         let d = gwin_or!(d);
-        match d.set_cursor_grab(mode) {
+        match crate::window_size::CursorGrab::try_from(mode).and_then(|m| d.set_cursor_grab(m)) {
             Ok(()) => BK_OK,
             Err(e) => e.fail(),
         }
@@ -686,10 +689,10 @@ mod window {
             set_last_error("high_dpi must be 0 or 1");
             return BK_ERR_INVALID;
         }
-        if mode != BK_SURFACE_FIXED && mode != BK_SURFACE_FOLLOW {
-            set_last_error("the surface mode must be BK_SURFACE_FIXED (0) or BK_SURFACE_FOLLOW (1)");
-            return BK_ERR_INVALID;
-        }
+        let mode = match crate::window_size::SurfaceMode::try_from(mode) {
+            Ok(m) => m,
+            Err(e) => return e.fail(),
+        };
         run(|| d.set_surface_mode(mode, high_dpi == 1).map(|()| BK_OK).map_err(|e| failed(&e)))
     }
 
@@ -744,7 +747,7 @@ mod window {
     /// How frames are presented now: `BK_VSYNC_FIFO`, `BK_VSYNC_MAILBOX` or `BK_VSYNC_IMMEDIATE`; negative on error.
     #[no_mangle]
     pub unsafe extern "C" fn bk_gpu_window_vsync(d: *const GpuDisplay) -> i32 {
-        gwin(d).map_or_else(|e| e, |d| d.vsync() as i32)
+        gwin(d).map_or_else(|e| e, |d| u32::from(d.vsync()) as i32)
     }
 
     /// Choose how frames are presented (see `BK_VSYNC_FIFO`). A mode the system lacks falls back to
@@ -752,9 +755,12 @@ mod window {
     #[no_mangle]
     pub unsafe extern "C" fn bk_gpu_window_set_vsync(d: *mut GpuDisplay, mode: u32) -> i32 {
         let d = gwin_or!(d);
+        let mode = match crate::window_size::VsyncMode::try_from(mode) {
+            Ok(m) => m,
+            Err(e) => return e.fail(),
+        };
         match catch_unwind(AssertUnwindSafe(|| d.set_vsync(mode))) {
-            Ok(Ok(m)) => m as i32,
-            Ok(Err(e)) => e.fail(),
+            Ok(m) => u32::from(m) as i32,
             Err(_) => BK_ERR_PANIC,
         }
     }
@@ -772,14 +778,15 @@ mod window {
             return BK_ERR_NULL;
         }
         let d = gwin_or!(d);
-        crate::ffi_collide::list(&d.vsync_modes(), out, cap, out_count).unwrap_or_else(|e| e)
+        let modes: Vec<u32> = d.vsync_modes().into_iter().map(u32::from).collect();
+        crate::ffi_collide::list(&modes, out, cap, out_count).unwrap_or_else(|e| e)
     }
 
     /// The window's mode now: `BK_WINDOW_WINDOWED`, `BK_WINDOW_BORDERLESS`, `BK_WINDOW_MAXIMIZED` or
     /// `BK_WINDOW_EXCLUSIVE`, as the system reports it (the user may have changed it); negative on error.
     #[no_mangle]
     pub unsafe extern "C" fn bk_gpu_window_window_mode(d: *const GpuDisplay) -> i32 {
-        gwin(d).map_or_else(|e| e, |d| d.window_mode() as i32)
+        gwin(d).map_or_else(|e| e, |d| u32::from(d.window_mode()) as i32)
     }
 
     /// Change the window's mode. `monitor` (borderless and exclusive fullscreen) is a monitor number from 0, or -1
@@ -802,6 +809,10 @@ mod window {
                 set_last_error("the monitor must be a number from 0, or -1 for the window's own");
                 return BK_ERR_INVALID;
             }
+        };
+        let mode = match crate::window_size::WindowMode::try_from(mode) {
+            Ok(m) => m,
+            Err(e) => return e.fail(),
         };
         match catch_unwind(AssertUnwindSafe(|| d.set_window_mode(mode, mon, video.as_ref()))) {
             Ok(Ok(())) => BK_OK,

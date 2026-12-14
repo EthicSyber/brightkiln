@@ -113,6 +113,36 @@
   actions, gamepad or timers error as a `String` uses `.message` or `.to_string()` (no `From<_> for String`);
   `Soundboard::press_key` gives an `Option<AudioError>`; `?` from these calls into a `String` error needs
   `.map_err(|e| e.to_string())`.
+- 0.36 1c2b: modes as enums, option structs as text, Rust's C-only calls public, the editor's dialog options and
+  a check of the C API's conventions. Rust's windows take and give `SurfaceMode`, `WindowMode`, `VsyncMode`,
+  `CursorGrab` and `cursor::CursorShape` (`#[repr(u32)]` with the C numbers, `u32::from` and `try_from` between
+  them), and so do the UI's and the image tools' cursors (`Ui::cursor`, `ToolCursor::shape`, `editor::App::cursor`);
+  C and Python keep their numbers. The blit, tile body and window options read and write one JSON object, defaults
+  left out, for settings files: Rust `BlitOptions::from_text` / `to_text` (and `str::parse`), `TileBodyOptions`'s,
+  `WindowOptions`'s (checked as `validate` checks); C `bk_blit_options_from_text` / `_to_text`,
+  `bk_tile_body_options_from_text` / `_to_text`, `bk_window_options_from_text` / `_to_text`; Python
+  `bk.BlitOptions`, `bk.WindowOptions` and `tiles.TileBodyOptions`, objects passed with `**options` to `blit`,
+  `display.set_mode`, `Window`, `gpu.Window` and `TileCollider.sync`, whose keyword defaults now come from C
+  (`bk_window_options`, `bk_tile_body_options_default`; the values are unchanged), and Python's window options are
+  checked by C's `bk_window_options_check` (its messages). `display.set_mode` and `bk.Window` take `vsync=` too
+  (checked; the software window ignores it). Python's ECS has the built-in components typed, as `transform` was:
+  `World.velocity`, `sprite`, `collider`, `camera_follow`, `name`, `body` and their setters, with
+  `ecs.VelocityValue`, `SpriteValue`, `ColliderValue` (`.rect`, `.circle`) and `CameraFollowValue` (defaults from
+  C's `_init` calls). Rust gains `Ui::last_draw_list`, `ui::layout_font`, `ecs::inspector_count` and
+  `imaging::browse::places_from_text` (and a doc example for `GeneralCategory::abbr`). `BkEditorOptions` gains
+  `files_root`, `thumbnail_cache`, `utc_offset` and `places` (the dialogs' folder root, disk cache, dates' UTC
+  offset and places, as JSON), with Python keywords on `editor.run` and `run_script`, and starts with
+  `struct_size`, so later versions can add fields without breaking options made with this header.
+  `scripts/audit_api.py --check` (run by `tests/api_conventions.rs`) fails on a C call that can fail without a
+  status, a `_new` without a `_free`, a handle out-parameter not named `out_*` or a C call Python never names; a new
+  fuzz target, `option_text`, checks the texts' round trips and that C reads them as Rust does. Migration (Rust):
+  `set_surface_mode(SurfaceMode::Follow, ..)`, `set_window_mode(WindowMode::Borderless, ..)`,
+  `set_vsync(VsyncMode::Mailbox)` (gives the mode, no longer a `Result`), `vsync_modes()` gives `Vec<VsyncMode>`,
+  `set_cursor_grab(CursorGrab::Confined)`, `set_cursor(CursorShape::Hand)` (no longer a `Result`),
+  `Ui::set_widget_cursor(id, Some(shape))` (`None` for `BK_CURSOR_AUTO`), `widget_cursor` gives an `Option`, and
+  `pick_vsync` takes and gives `VsyncMode` (no error); `WindowOptions` keeps its `u32` fields
+  (`SurfaceMode::Follow.into()`). Migration (C): `BkEditorOptions` begins with `struct_size` and has new fields at
+  the end: options filled by `bk_editor_options_defaults` need only a rebuild, options made by hand set them.
 
 ## 0.35.0 (2026-12-11)
 

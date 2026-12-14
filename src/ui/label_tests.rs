@@ -232,7 +232,8 @@ fn registered_fonts_join_the_set() {
             _ => None,
         })
         .unwrap();
-    assert_eq!(label::layout_font(&layout), (2, ui.theme.label.text_px));
+    assert_eq!(label::layout_font_num(&layout), (2, ui.theme.label.text_px));
+    assert_eq!(label::layout_font(&layout), (Some(f), ui.theme.label.text_px));
     let fid = layout.glyphs()[0].face_id;
     assert_eq!(ui.font_set().family_of(fid), "bk-ui-font-2");
 }

@@ -239,13 +239,32 @@ enum; `bk_audio_stream_read` takes no control (bounded by the frames asked for);
 and gamepads, timers keep `BrightkilnError`. Left: `Ui::check_text_field` (a fuzz check, `#[doc(hidden)]`) and
 `fontgen`'s calls keep `String`; the GPU window calls that give `GpuError` keep it.
 
-## 1c2b and 1c3: next (agreed)
+## 1c2b: done
 
-- 1c2b: `WindowMode` / `SurfaceMode` enums in Rust (and `VsyncMode`, `CursorGrab`, agreed); `_from_text` for the
-  blit, tile-body and window option structs (Python `.from_text`, window defaults taken from C); Python's typed ECS
-  component properties; Rust's `Ui::last_draw_list`, `layout_font`, `inspector_count`, `GeneralCategory::abbr`
-  public; `BkEditorOptions` with `files_root`, `thumbnail_cache`, `utc_offset` and the places as text; then
-  `scripts/audit_api.py --check` with `tests/api_conventions.rs`.
+Modes, options, public calls, editor options and the convention check. Rust's windows take and give enums
+(`window_size::SurfaceMode`, `WindowMode`, `VsyncMode`, `CursorGrab`, `cursor::CursorShape`: `#[repr(u32)]` with
+C's numbers, `From` and `TryFrom<u32>`, made by one crate-private `mode_enum!`); `WindowOptions` keeps its `u32`
+fields (C fills it). `CursorShape` reaches past the windows to every Rust cursor (`Ui::cursor`,
+`Ui::set_widget_cursor` / `widget_cursor` with `Option<CursorShape>` for `BK_CURSOR_AUTO`, `ToolCursor::shape`,
+`editor::App::cursor`), else every loop would convert `ui.cursor()`; with typed arguments `set_cursor` and
+`set_vsync` cannot fail and give `()` and the mode. Option text (`src/option_text.rs`): one JSON object through the
+imaging text machinery (`read_obj` / `write_obj`, `text_names!`), defaults left out; C `bk_*_options_from_text` /
+`_to_text`, Python `bk.BlitOptions`, `bk.WindowOptions`, `tiles.TileBodyOptions` (an `_Options` base: a mapping of
+the non-default keywords, for `**options`), with the calls' keyword defaults read from C. Python's ECS gets
+`VelocityValue`, `SpriteValue`, `ColliderValue`, `CameraFollowValue` and `World.velocity` ... `body`. Public:
+`Ui::last_draw_list`, `ui::layout_font` (`Option<FontId>`), `ecs::inspector_count`, `imaging::browse::places_from_text`.
+`BkEditorOptions` starts with `struct_size` (sizes from the 0.36 one up to the library's own are read; later fields
+read only when the size covers them) and gains `files_root`, `thumbnail_cache`, `utc_offset`, `places` (JSON).
+`scripts/audit_api.py --check` (with `VALUE_CALLS`, `NO_FREE`, `C_ONLY` and their reasons) runs from
+`tests/api_conventions.rs`; `fuzz/fuzz_targets/option_text.rs` checks the texts' round trips and C against Rust.
+
+Choices made in the piece: `bk_ecs_field_index` and `bk_ecs_event_field_index` are C-only (Python reads a type's
+layout once and finds fields by name in it); `display.set_mode` and `bk.Window` take `vsync=` (checked, ignored by
+the software window) so a `WindowOptions` passes to either; `bk.BlitOptions` refuses `pivot="center"` (it depends on
+the image).
+
+## 1c3: next (agreed)
+
 - 1c3: setters that cannot lose a change (C's layer setters, Python's `Meta`, `Animation` and `Layer` properties:
   a setter per field or one locked read-modify-write); C and Python parity with Rust (batch `output_format`,
   `existing` and `open` setters, `export_layers_to` giving the paths, public Rust forms of the quantizing calls
@@ -253,6 +272,9 @@ and gamepads, timers keep `BrightkilnError`. Left: `Ui::check_text_field` (a fuz
   engine, timers, animations, tiles and particles with stale and freed handles.
 - Later (after 0.36): the codecs' cancel checks inside decoding, encoding, conversion and the steps that check only
   before they start (each codec's inner loops, with a bench). `scripts/test_all.sh` runs after 1c3.
+- For 1c3 or 5a (agreed in 1c2b, not done there): words for modes in Python (`window_mode="borderless"`,
+  `vsync="mailbox"`, as the option text writes them) beside the numbers, deciding then what getters give and
+  whether blend modes, body kinds and the like follow.
 
 ## How pieces go (from 0.33)
 

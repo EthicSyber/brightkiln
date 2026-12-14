@@ -20,10 +20,7 @@ pub use xform::TransformNumbers;
 
 use super::{Combine, Document, History, LayerId, Overlay, View};
 use crate::actions::Mods;
-use crate::cursor::{
-    BK_CURSOR_ARROW, BK_CURSOR_CROSSHAIR, BK_CURSOR_GRAB, BK_CURSOR_GRABBING, BK_CURSOR_MOVE, BK_CURSOR_NOT_ALLOWED,
-    BK_CURSOR_RESIZE_EW, BK_CURSOR_RESIZE_NESW, BK_CURSOR_RESIZE_NS, BK_CURSOR_RESIZE_NWSE, BK_CURSOR_TEXT,
-};
+use crate::cursor::CursorShape;
 use crate::imaging::ImagingError;
 use crate::keys::{
     BK_K_0, BK_K_1, BK_K_9, BK_K_A, BK_K_B, BK_K_BACKSPACE, BK_K_C, BK_K_D, BK_K_DELETE, BK_K_DOWN, BK_K_E,
@@ -404,10 +401,10 @@ pub enum ToolCursor {
 }
 
 impl ToolCursor {
-    /// The nearest of brightkiln's standard shapes (`BK_CURSOR_*`), for apps without pictures of their own.
-    pub fn shape(self) -> u32 {
+    /// The nearest of brightkiln's standard shapes, for apps without pictures of their own.
+    pub fn shape(self) -> CursorShape {
         match self {
-            ToolCursor::Arrow => BK_CURSOR_ARROW,
+            ToolCursor::Arrow => CursorShape::Arrow,
             ToolCursor::Crosshair
             | ToolCursor::Brush
             | ToolCursor::Eyedropper
@@ -416,16 +413,16 @@ impl ToolCursor {
             | ToolCursor::CrosshairSubtract
             | ToolCursor::CrosshairIntersect
             | ToolCursor::ZoomIn
-            | ToolCursor::ZoomOut => BK_CURSOR_CROSSHAIR,
-            ToolCursor::Move => BK_CURSOR_MOVE,
-            ToolCursor::Grab | ToolCursor::Rotate => BK_CURSOR_GRAB,
-            ToolCursor::Grabbing => BK_CURSOR_GRABBING,
-            ToolCursor::ResizeEw => BK_CURSOR_RESIZE_EW,
-            ToolCursor::ResizeNs => BK_CURSOR_RESIZE_NS,
-            ToolCursor::ResizeNwse => BK_CURSOR_RESIZE_NWSE,
-            ToolCursor::ResizeNesw => BK_CURSOR_RESIZE_NESW,
-            ToolCursor::NotAllowed => BK_CURSOR_NOT_ALLOWED,
-            ToolCursor::Text => BK_CURSOR_TEXT,
+            | ToolCursor::ZoomOut => CursorShape::Crosshair,
+            ToolCursor::Move => CursorShape::Move,
+            ToolCursor::Grab | ToolCursor::Rotate => CursorShape::Grab,
+            ToolCursor::Grabbing => CursorShape::Grabbing,
+            ToolCursor::ResizeEw => CursorShape::ResizeEw,
+            ToolCursor::ResizeNs => CursorShape::ResizeNs,
+            ToolCursor::ResizeNwse => CursorShape::ResizeNwse,
+            ToolCursor::ResizeNesw => CursorShape::ResizeNesw,
+            ToolCursor::NotAllowed => CursorShape::NotAllowed,
+            ToolCursor::Text => CursorShape::Text,
         }
     }
 }

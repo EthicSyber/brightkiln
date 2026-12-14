@@ -73,6 +73,47 @@ fn scripts_run_through_c_as_from_rust() {
         s.width = 0;
         assert!(bk_editor_run_script(SCRIPT.as_ptr() as *const c_char, SCRIPT.len(), &s, null_mut()) < 0);
         assert!(bk_editor_options_defaults(null_mut()) < 0);
+        // 0.36: struct_size, the dialogs' folder root, thumbnail cache, UTC offset and places
+        assert_eq!(o.struct_size, std::mem::size_of::<BkEditorOptions>());
+        assert_eq!((o.files_root_len, o.thumbnail_cache_len, o.utc_offset, o.places_len), (0, 0, 0, 0));
+        for size in [0, o.struct_size - 1, o.struct_size + 8] {
+            let mut z = o;
+            z.struct_size = size;
+            assert_eq!(
+                bk_editor_run_script(SCRIPT.as_ptr() as *const c_char, SCRIPT.len(), &z, null_mut()),
+                BK_ERR_INVALID
+            );
+            assert!(last().contains("struct_size"), "{}", last());
+        }
+        for off in [93_601, -93_601, i32::MIN] {
+            let mut z = o;
+            z.utc_offset = off;
+            assert_eq!(
+                bk_editor_run_script(SCRIPT.as_ptr() as *const c_char, SCRIPT.len(), &z, null_mut()),
+                BK_ERR_INVALID
+            );
+        }
+        let bad_places = r#"[{"name": "x", "path": "/x", "kind": "attic"}]"#;
+        let mut z = o;
+        (z.places, z.places_len) = (bad_places.as_ptr() as *const c_char, bad_places.len());
+        assert_eq!(
+            bk_editor_run_script(SCRIPT.as_ptr() as *const c_char, SCRIPT.len(), &z, null_mut()),
+            BK_ERR_INVALID
+        );
+        assert!(last().contains("attic"), "{}", last());
+        let root = dir.join("root");
+        let cache = dir.join("thumbs");
+        std::fs::create_dir_all(&root).unwrap();
+        let (rs, cs) = (root.to_str().unwrap(), cache.to_str().unwrap());
+        let places = format!(r#"[{{"name": "Root", "path": "{rs}", "kind": "bookmark"}}]"#);
+        let mut z = o;
+        (z.files_root, z.files_root_len) = (rs.as_ptr() as *const c_char, rs.len());
+        (z.thumbnail_cache, z.thumbnail_cache_len) = (cs.as_ptr() as *const c_char, cs.len());
+        (z.places, z.places_len) = (places.as_ptr() as *const c_char, places.len());
+        z.utc_offset = -5 * 3600;
+        let mut r = BkEditorReport::default();
+        ok(bk_editor_run_script(SCRIPT.as_ptr() as *const c_char, SCRIPT.len(), &z, &mut r));
+        assert_eq!(r.lines, 7);
         if !cfg!(feature = "window") {
             assert_eq!(bk_editor_run(&o, null(), null(), 0), BK_ERR_UNSUPPORTED);
         }

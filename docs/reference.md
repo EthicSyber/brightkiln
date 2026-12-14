@@ -130,6 +130,8 @@ whole pixels, as before):
 - `blend`: `"alpha"` (the default, see-through "over") or `"add"` (colour times alpha added to what is there,
   saturating: glows, fire, sparks). Anything else is `ValueError`.
 
+The keywords can come from a settings file as a `bk.BlitOptions` (below): `surface.blit(img, dest, **options)`.
+
 Sampling is nearest-pixel, and a GPU `Canvas` draws exactly the same pixels (within 2 per channel when the
 image is translucent or faded).
 
@@ -503,9 +505,15 @@ and invalidates the old surface.
 - `window_mode` opens the window `WINDOWED` (the default), `BORDERLESS` or `MAXIMIZED` (see
   `display.set_window_mode`). Exclusive fullscreen needs a video mode, so it is chosen once the window is open.
 
-Raises `ValueError` for a size below 1 x 1, a minimum larger than the maximum or an unknown window mode
-(`EXCLUSIVE` included), `TypeError` if `follow`, `high_dpi` or `resizable` is not a bool or `window_mode` not an int,
-and `RuntimeError` if no window can be opened.
+- `vsync` (0.36) is taken for `gpu.Window`'s sake and checked (`VSYNC_FIFO`, `VSYNC_MAILBOX`, `VSYNC_IMMEDIATE`);
+  the software window paces by frame rate.
+
+The keywords' defaults are the C API's (`bk_window_options`), and a `bk.WindowOptions` (below) passes them all at
+once: `display.set_mode(caption="game", **options)`.
+
+Raises `ValueError` (with the C API's reason, from `bk_window_options_check`) for a size below 1 x 1, a minimum larger
+than the maximum or an unknown window or vsync mode (`EXCLUSIVE` included), `TypeError` if `follow`, `high_dpi` or
+`resizable` is not a bool or `window_mode` or `vsync` not an int, and `RuntimeError` if no window can be opened.
 
 ### display.get_surface()
 
@@ -740,6 +748,35 @@ value that is not a shape raises `ValueError` (`CURSOR_AUTO` too: it is only for
 ### display.get_cursor()
 
 The cursor shape set for this window: `CURSOR_ARROW` until `set_cursor`.
+
+## BlitOptions, WindowOptions
+
+`bk.BlitOptions(**keywords)` holds `Surface.blit`'s (and `gpu.Canvas.blit`'s) keywords, and
+`bk.WindowOptions(size, **keywords)` those of `display.set_mode`, `bk.Window` and `gpu.Window`, as one object each
+(0.36), for settings files. Their attributes are the keywords, with the C API's defaults (`bk_blit_options_init`,
+`bk_window_options`; a `BlitOptions`' `area` and `tint` are None when not set, and its `pivot` is an (x, y) pair).
+`from_text(text)` reads the C API's option text, one JSON object (`ValueError` with the reason when it is wrong),
+and `to_text()` writes it back on one line with the defaults left out:
+
+- blit options: `area` (`[x, y, w, h]`), `pivot` and `scale` (`[x, y]`), `angle`, `flip_x`, `flip_y`, `alpha`, `tint`
+  (`[r, g, b, a]`), `blend` (`"alpha"`, `"add"`);
+- window options: `width` and `height` (needed), `surface` (`"fixed"`, `"follow"`), `high_dpi`, `resizable`,
+  `min_width`, `min_height`, `max_width`, `max_height`, `window_mode` (`"windowed"`, `"borderless"`,
+  `"maximized"`), `vsync` (`"fifo"`, `"mailbox"`, `"immediate"`).
+
+As a mapping each holds the keywords that differ from the defaults (a `WindowOptions` always its `size`), so
+``**options`` passes only those: `surface.blit(img, dest, **blit_options)`,
+`display.set_mode(caption="game", **window_options)`.
+
+```python
+import brightkiln as bk
+
+glow = bk.BlitOptions.from_text('{"scale": [2, 2], "blend": "add"}')
+print(dict(glow), glow.to_text())
+win = bk.WindowOptions.from_text('{"width": 800, "height": 450, "surface": "follow"}')
+print(win.size, win.follow, dict(win))
+print(bk.WindowOptions((640, 360), vsync=bk.gpu.VSYNC_MAILBOX).to_text())
+```
 
 ## Window (software)
 
@@ -3231,6 +3268,24 @@ nothing).
 
 A collider feeds one grid or world: syncing with another one while it is open raises `ValueError` until you
 `detach` (one that was closed is simply forgotten).
+
+The keywords' defaults are the C API's (`bk_tile_body_options_default`); a `tiles.TileBodyOptions` passes them all at
+once: `collider.sync(layer, world, **options)`.
+
+### tiles.TileBodyOptions(**keywords)
+
+`TileCollider.sync`'s keywords as one object (0.36), for settings files: attributes `layer_bits`, `mask`,
+`friction`, `restitution` and `data`, with the C API's defaults. `tiles.TileBodyOptions.from_text(text)` reads the C
+API's option text (one JSON object: `layer`, `mask`, `friction`, `restitution`, `user_data`; keys left out keep their
+defaults; `ValueError` with the reason for text that is wrong) and `to_text()` writes it back, defaults left out. As a
+mapping it holds the keywords that differ from the defaults, so `**options` passes only those.
+
+```python
+from brightkiln import tiles
+
+ice = tiles.TileBodyOptions.from_text('{"friction": 0, "layer": 2}')
+print(dict(ice), ice.to_text())
+```
 
 ### TileCollider.detach(target)
 
@@ -6143,6 +6198,53 @@ child of itself or of a descendant is ValueError.
 
 Give `entity` the `Transform2D` `transform` (added if missing).
 
+### ecs.World.velocity(entity), ecs.World.set_velocity(entity, velocity)
+
+`entity`'s `Velocity` as an `ecs.VelocityValue`, or None; set it (added if missing) from one (0.36).
+
+### ecs.World.sprite(entity), ecs.World.set_sprite(entity, sprite)
+
+`entity`'s `Sprite` as an `ecs.SpriteValue`, or None; set it from one.
+
+### ecs.World.collider(entity), ecs.World.set_collider(entity, collider)
+
+`entity`'s `Collider` as an `ecs.ColliderValue`, or None; set it from one (a physics sync applies it at its next
+push).
+
+### ecs.World.camera_follow(entity), ecs.World.set_camera_follow(entity, follow)
+
+`entity`'s `CameraFollow` as an `ecs.CameraFollowValue`, or None; set it from one.
+
+### ecs.World.name(entity), ecs.World.set_name(entity, name)
+
+`entity`'s `Name` as a str, or None; give it one (added if missing).
+
+### ecs.World.body(entity)
+
+The id of `entity`'s physics body (its `Body`, kept by a `PhysicsSync`), or None.
+
+### ecs.VelocityValue, ecs.SpriteValue, ecs.ColliderValue, ecs.CameraFollowValue
+
+The built-in components' fields as attributes, with the names and values `World.get` gives, made with keywords
+(those left out take the C API's defaults: `bk_ecs_sprite_init`, `bk_ecs_collider_init`, `bk_ecs_camera_follow_init`):
+`ecs.VelocityValue(linear=(0, 0), angular=0)`, `ecs.SpriteValue(image=0, frame=..., pivot=..., tint=..., flip_x=...,
+flip_y=..., z=..., visible=...)`, `ecs.ColliderValue(shape="rect", size=..., offset=..., kind="static",
+density=..., mass=..., restitution=..., friction=..., gravity_scale=..., layer=..., mask=..., sensor=...)` with
+`ecs.ColliderValue.rect(kind, width, height, **fields)` and `ecs.ColliderValue.circle(kind, radius, **fields)`, and
+`ecs.CameraFollowValue(offset=(0, 0), priority=0, active=True)`. Values are checked when made (`TypeError`,
+`ValueError`) and compare equal field by field.
+
+```python
+from brightkiln import ecs
+
+w = ecs.World()
+e = w.spawn()
+w.set_collider(e, ecs.ColliderValue.circle("dynamic", 8, restitution=0.5))
+w.set_velocity(e, ecs.VelocityValue(linear=(30, 0)))
+w.set_name(e, "ball")
+print(w.name(e), w.collider(e).kind, w.velocity(e).linear)
+```
+
 ### ecs.World.global_transform(entity)
 
 `entity`'s `GlobalTransform2D` as a `Transform`, or None.
@@ -8107,6 +8209,9 @@ Option and document text errors are `brightkiln.data.DataError`.
   renderer), files answered to file dialogs and the settings folder (``settings`` inside `out` unless given) go into
   `out`; ``open`` paths are relative to `base`. Returns an `editor.ScriptReport` (`lines` run, `screenshots` written,
   whether it `quit`); an error (`imaging.ImagingError`) names the line.
+- Both take (0.36) `files_root` (a folder the file dialogs keep to and start in; None: anywhere),
+  `thumbnail_cache` (a folder for the thumbnails' disk cache; None: memory only), `utc_offset` (seconds from UTC
+  for the dialogs' dates, within 26 hours) and `places` (a list of `browse.Place`; None: the system's), as keywords.
 - `editor.PLATFORMS`: ``("native", "mac", "other")``, whose shortcuts the app follows.
 
 ## browse

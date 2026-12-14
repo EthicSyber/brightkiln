@@ -891,7 +891,7 @@ fn layout_line(c: &DrawCmd, i: usize) -> Option<(BkUiDrawCmd, &str)> {
     let line = layout.lines().get(li)?;
     let t = &layout.text()[line.range.clone()];
     let text = t.strip_suffix('\n').unwrap_or(t);
-    let (font, px) = crate::ui::layout_font(layout);
+    let (font, px) = crate::ui::layout_font_num(layout);
     let at = |o: i32, v: f32| (o as f64 + v as f64).round().clamp(i32::MIN as f64, i32::MAX as f64) as i32;
     let cmd = BkUiDrawCmd {
         kind: BK_UI_DRAW_LAYOUT,
@@ -1367,7 +1367,7 @@ pub unsafe extern "C" fn bk_ui_is_pressed(ui: *const BkUi, id: u32) -> i32 {
 #[no_mangle]
 pub unsafe extern "C" fn bk_ui_cursor(ui: *const BkUi, shape: *mut u32) -> i32 {
     with(ui, |u| {
-        *out(shape, "the shape")? = u.cursor();
+        *out(shape, "the shape")? = u.cursor_num();
         Ok(BK_OK)
     })
 }
@@ -1376,14 +1376,24 @@ pub unsafe extern "C" fn bk_ui_cursor(ui: *const BkUi, shape: *mut u32) -> i32 {
 /// none of their own or of their kind; `BK_CURSOR_AUTO` takes it away.
 #[no_mangle]
 pub unsafe extern "C" fn bk_ui_set_widget_cursor(ui: *mut BkUi, id: u32, shape: u32) -> i32 {
-    with(ui, |u| ok(u.set_widget_cursor(WidgetId(id), shape)))
+    with(ui, |u| {
+        let shape = match shape {
+            crate::cursor::BK_CURSOR_AUTO => None,
+            s => Some(
+                crate::cursor::CursorShape::try_from(s)
+                    .map_err(|_| invalid("invalid value: cursor shape (a BK_CURSOR_* value, or BK_CURSOR_AUTO)"))?,
+            ),
+        };
+        ok(u.set_widget_cursor(WidgetId(id), shape))
+    })
 }
 
 /// A widget's own cursor shape to `*shape`, or `BK_CURSOR_AUTO` if it has none.
 #[no_mangle]
 pub unsafe extern "C" fn bk_ui_widget_cursor(ui: *const BkUi, id: u32, shape: *mut u32) -> i32 {
     with(ui, |u| {
-        *out(shape, "the shape")? = u.widget_cursor(WidgetId(id)).map_err(err)?;
+        *out(shape, "the shape")? =
+            u.widget_cursor(WidgetId(id)).map_err(err)?.map_or(crate::cursor::BK_CURSOR_AUTO, u32::from);
         Ok(BK_OK)
     })
 }

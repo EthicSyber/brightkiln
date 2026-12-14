@@ -40,7 +40,7 @@ mod watch;
 #[cfg(test)]
 mod tests;
 
-pub use crate::imaging::batch::text::browse::places_text as places_to_text;
+pub use crate::imaging::batch::text::browse::{places_from_text, places_text as places_to_text};
 pub use dialog::{
     Browser, BrowserEvent, BrowserOptions, BrowserParts, BrowserState, BrowserView, FileDialog, FileDialogMode,
     FileDialogOptions, FileDialogParts, FileDialogResult,

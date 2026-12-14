@@ -487,7 +487,7 @@ fn event_of(e: ToolEvent, text: &mut Vec<u8>) -> BkImgToolEvent {
             (o.kind, o.tool, o.temporary) = (BK_IMG_TOOL_EVENT_TOOL_CHANGED, tool_num(tool), yes(temporary));
         }
         ToolEvent::CursorChanged(c) => {
-            (o.kind, o.cursor, o.cursor_shape) = (BK_IMG_TOOL_EVENT_CURSOR_CHANGED, cursor_num(c), c.shape());
+            (o.kind, o.cursor, o.cursor_shape) = (BK_IMG_TOOL_EVENT_CURSOR_CHANGED, cursor_num(c), c.shape().into());
         }
         ToolEvent::LayerChosen(id) => (o.kind, o.layer) = (BK_IMG_TOOL_EVENT_LAYER_CHOSEN, id.get()),
         ToolEvent::GuidesChanged => o.kind = BK_IMG_TOOL_EVENT_GUIDES_CHANGED,
@@ -808,7 +808,7 @@ pub unsafe extern "C" fn bk_img_tools_cursor(tools: *const BkImgTools, cursor: *
     with_tools(tools, |t| {
         let c = t.tools.cursor();
         put(cursor, cursor_num(c));
-        put(shape, c.shape());
+        put(shape, u32::from(c.shape()));
         Ok(BK_OK)
     })
 }

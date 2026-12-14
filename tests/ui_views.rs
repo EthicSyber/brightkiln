@@ -683,7 +683,6 @@ proptest! {
 
 #[test]
 fn table_column_edges_show_a_resize_arrow() {
-    use brightkiln::cursor::{BK_CURSOR_ARROW, BK_CURSOR_RESIZE_EW};
     let (mut ui, t) = view_ui(WidgetKind::Table, Tree::flat(30));
     ui.add_table_column(t, "Name", FILL).unwrap();
     ui.add_table_column(t, "Value", Size::Fixed(80.0)).unwrap();
@@ -691,11 +690,11 @@ fn table_column_edges_show_a_resize_arrow() {
     let r = ui.rect(t).unwrap();
     let edge = r.x + 1 + 208;
     ui.pointer_moved(edge, r.y + 10);
-    assert_eq!(ui.cursor(), BK_CURSOR_RESIZE_EW);
+    assert_eq!(ui.cursor(), brightkiln::cursor::CursorShape::ResizeEw);
     ui.pointer_moved(r.x + 20, r.y + 10);
-    assert_eq!(ui.cursor(), BK_CURSOR_ARROW, "over a header");
+    assert_eq!(ui.cursor(), brightkiln::cursor::CursorShape::Arrow, "over a header");
     ui.pointer_button(1, true, edge, r.y + 10);
     ui.pointer_moved(edge - 50, r.y + 60);
-    assert_eq!(ui.cursor(), BK_CURSOR_RESIZE_EW, "while dragged, wherever the pointer is");
+    assert_eq!(ui.cursor(), brightkiln::cursor::CursorShape::ResizeEw, "while dragged, wherever the pointer is");
     ui.pointer_button(1, false, edge - 50, r.y + 60);
 }

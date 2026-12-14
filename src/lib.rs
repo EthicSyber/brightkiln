@@ -228,6 +228,7 @@ pub use ffi_imaging_color::*;
 mod ffi_imaging_browse;
 pub use ffi_imaging_browse::*;
 pub mod gamepad;
+mod option_text;
 mod particle_draw;
 mod particle_text;
 pub mod particles;
@@ -263,9 +264,9 @@ pub use display::*;
 pub use anim::{Animation, Playback, SpriteSheet, BK_MAX_FRAME_TIME};
 pub use camera::{Camera2D, CameraError};
 pub use cursor::{
-    BK_CURSOR_ARROW, BK_CURSOR_AUTO, BK_CURSOR_CROSSHAIR, BK_CURSOR_GRAB, BK_CURSOR_GRABBING, BK_CURSOR_HAND,
-    BK_CURSOR_MOVE, BK_CURSOR_NOT_ALLOWED, BK_CURSOR_RESIZE_EW, BK_CURSOR_RESIZE_NESW, BK_CURSOR_RESIZE_NS,
-    BK_CURSOR_RESIZE_NWSE, BK_CURSOR_TEXT, BK_CURSOR_WAIT,
+    CursorShape, BK_CURSOR_ARROW, BK_CURSOR_AUTO, BK_CURSOR_CROSSHAIR, BK_CURSOR_GRAB, BK_CURSOR_GRABBING,
+    BK_CURSOR_HAND, BK_CURSOR_MOVE, BK_CURSOR_NOT_ALLOWED, BK_CURSOR_RESIZE_EW, BK_CURSOR_RESIZE_NESW,
+    BK_CURSOR_RESIZE_NS, BK_CURSOR_RESIZE_NWSE, BK_CURSOR_TEXT, BK_CURSOR_WAIT,
 };
 pub use keys::{KeyInfo, KEYS};
 pub use particles::{
@@ -278,9 +279,9 @@ pub use text::Font;
 pub use tiles::{SolidTiles, TileBodyOptions, TileCollider, TileError, TileLayer, TileSet};
 pub use timers::{Timers, TimersError, BK_MAX_TIMERS};
 pub use window_size::{
-    MonitorInfo, VideoMode, WindowError, WindowOptions, BK_SURFACE_FIXED, BK_SURFACE_FOLLOW, BK_VSYNC_FIFO,
-    BK_VSYNC_IMMEDIATE, BK_VSYNC_MAILBOX, BK_WINDOW_BORDERLESS, BK_WINDOW_EXCLUSIVE, BK_WINDOW_MAXIMIZED,
-    BK_WINDOW_WINDOWED,
+    CursorGrab, MonitorInfo, SurfaceMode, VideoMode, VsyncMode, WindowError, WindowMode, WindowOptions,
+    BK_SURFACE_FIXED, BK_SURFACE_FOLLOW, BK_VSYNC_FIFO, BK_VSYNC_IMMEDIATE, BK_VSYNC_MAILBOX, BK_WINDOW_BORDERLESS,
+    BK_WINDOW_EXCLUSIVE, BK_WINDOW_MAXIMIZED, BK_WINDOW_WINDOWED,
 };
 
 /// Image files: decoding PNG and JPEG into a surface, and encoding a surface as PNG.
@@ -372,6 +373,22 @@ pub(crate) fn set_last_error(msg: impl Into<String>) {
 }
 
 /// Copy `s` into `buf` (at most `cap` bytes, no terminator) and return the full length of `s`.
+/// Gives `s` out as text the C way: up to `cap` bytes into `buf` (null with 0 to learn the length), the full
+/// length to `*out_len`.
+pub(crate) unsafe fn text_to_c(s: &str, buf: *mut u8, cap: usize, out_len: *mut usize) -> Result<i32, i32> {
+    let n = crate::ffi_collide::out(out_len, "the length")?;
+    if buf.is_null() && cap > 0 {
+        return Err(crate::ffi_collide::fail(BK_ERR_NULL, "the buffer is null"));
+    }
+    *n = copy_out(s, buf, cap);
+    Ok(BK_OK)
+}
+
+/// A data error (an option text that is wrong) as `BK_ERR_INVALID` with its message.
+pub(crate) fn text_error(e: crate::data::DataError) -> i32 {
+    crate::ffi_collide::invalid(e.to_string())
+}
+
 pub(crate) unsafe fn copy_out(s: &str, buf: *mut u8, cap: usize) -> usize {
     let b = s.as_bytes();
     if !buf.is_null() && cap > 0 {
@@ -545,6 +562,41 @@ pub unsafe extern "C" fn bk_window_options_check(opts: *const WindowOptions) -> 
         Ok(()) => BK_OK,
         Err(e) => e.fail(),
     }
+}
+
+/// Reads window options from JSON text (`len` bytes of UTF-8; see `WindowOptions::from_text` in the Rust guide:
+/// `width` and `height` needed, then `surface` (`"fixed"`, `"follow"`), `high_dpi`, `resizable`, `min_width`,
+/// `min_height`, `max_width`, `max_height`, `window_mode` (`"windowed"`, `"borderless"`, `"maximized"`) and `vsync`
+/// (`"fifo"`, `"mailbox"`, `"immediate"`)) into `*out_options`, checked as `bk_window_options_check` checks them.
+/// `BK_ERR_INVALID` (with the reason) if the text is wrong; `*out_options` is then unchanged.
+#[no_mangle]
+pub unsafe extern "C" fn bk_window_options_from_text(
+    text: *const c_char,
+    len: usize,
+    out_options: *mut WindowOptions,
+) -> i32 {
+    ffi_handle::run(|| {
+        let o = crate::ffi_collide::out(out_options, "the options")?;
+        let t = crate::ffi_tiles::text(text, len, "options text")?;
+        *o = WindowOptions::from_text(t).map_err(text_error)?;
+        Ok(BK_OK)
+    })
+}
+
+/// Writes window options as one line of JSON (defaults left out; what `bk_window_options_from_text` reads): up to
+/// `cap` bytes into `buf` (null with 0 to learn the length), the full length to `*out_len`. `BK_ERR_INVALID` for
+/// options `bk_window_options_check` refuses.
+#[no_mangle]
+pub unsafe extern "C" fn bk_window_options_to_text(
+    options: *const WindowOptions,
+    buf: *mut u8,
+    cap: usize,
+    out_len: *mut usize,
+) -> i32 {
+    ffi_handle::run(|| {
+        let o = options.as_ref().ok_or_else(|| crate::ffi_collide::fail(BK_ERR_NULL, "the options are null"))?;
+        text_to_c(&o.to_text().map_err(text_error)?, buf, cap, out_len)
+    })
 }
 
 /// A surface's width in pixels (0 for a null or dead handle).
@@ -938,7 +990,7 @@ mod display_ffi {
             set_last_error("high_dpi must be 0 or 1");
             return BK_ERR_INVALID;
         }
-        match d.set_surface_mode(mode, high_dpi == 1) {
+        match crate::window_size::SurfaceMode::try_from(mode).and_then(|m| d.set_surface_mode(m, high_dpi == 1)) {
             Ok(()) => BK_OK,
             Err(e) => e.fail(),
         }
@@ -1019,6 +1071,10 @@ mod display_ffi {
                 set_last_error("the monitor must be a number from 0, or -1 for the window's own");
                 return BK_ERR_INVALID;
             }
+        };
+        let mode = match crate::window_size::WindowMode::try_from(mode) {
+            Ok(m) => m,
+            Err(e) => return e.fail(),
         };
         match catch_unwind(AssertUnwindSafe(|| d.set_window_mode(mode, mon, video.as_ref()))) {
             Ok(Ok(())) => BK_OK,

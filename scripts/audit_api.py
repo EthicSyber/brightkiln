@@ -1,7 +1,14 @@
 #!/usr/bin/env python3
 """Report where the C API, the Rust sources and the Python bindings stray from brightkiln's API conventions.
 
-    python3 scripts/audit_api.py        # from the repo: prints the report (dev/plan.md's inventory came from it)
+    python3 scripts/audit_api.py           # from the repo: prints the report (dev/plan.md's inventory came from it)
+    python3 scripts/audit_api.py --check   # exits 1, naming each call, if a C call breaks the conventions
+
+`--check` (0.36 1c2b; run by tests/api_conventions.rs) holds the C API to the conventions 0.36 set: every call returns
+a status (`int32_t`) unless it is a `*_live_handles` count or listed in VALUE_CALLS (calls that cannot fail on a
+valid handle, as the 0.36 audit found them: add a new one there only if it truly cannot fail); every `_new` has a
+`_free` (but NO_FREE); every `_free` returns a status; handle out-parameters are named `out_*`; and Python names every
+C call (but C_ONLY, each with its reason).
 
 It reads include/brightkiln.h, src/ffi_*.rs and python/brightkiln. Its groups are leads, checked by hand: a
 crate-private function the C API calls may only be a helper, and names are matched as words.
@@ -11,7 +18,9 @@ import os
 import re
 import sys
 
-root = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+args = [a for a in sys.argv[1:] if a != "--check"]
+check = "--check" in sys.argv[1:]
+root = args[0] if args else os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 hdr = open(os.path.join(root, "include/brightkiln.h")).read()
 hdr_nc = re.sub(r"/\*.*?\*/", "", hdr, flags=re.S)
 hdr_nc = re.sub(r"//[^\n]*", "", hdr_nc)
@@ -76,7 +85,14 @@ prefixes = set(re.findall(r'["\'](bk_\w+_)["\']', py))
 quoted = set(re.findall(r'["\'](\w+)["\']', py))
 # C calls Python does without on purpose: it builds the struct itself, generates its key table from the same source,
 # or takes every output's bytes when it makes a report.
-C_ONLY = {"bk_blit_options_init", "bk_key_count", "bk_key_info", "bk_img_report_item_output_bytes"}
+C_ONLY = {
+    # keys.py is generated from the same table by scripts/gen_keys.py
+    "bk_key_count", "bk_key_info",
+    # Python takes every output's bytes when it makes a Report
+    "bk_img_report_item_output_bytes",
+    # Python reads a type's layout once (names, kinds, options) and finds fields by name in it
+    "bk_ecs_field_index", "bk_ecs_event_field_index",
+}
 
 
 def named(n):
@@ -106,6 +122,41 @@ for name, where in sorted(pubcrate.items()):
     users = [f for f, s in ffi_src.items() if re.search(r"[.:]" + name + r"\s*[(:<]", s)]
     if users and len(name) > 3:
         out["crate-private fns the C API calls (Rust may lack them)"].append(f"{name} [{', '.join(sorted(set(where)))}] <- {', '.join(sorted(users))}")
+
+# Calls that may return a value rather than a status: they cannot fail on a valid handle (0.36's audit).
+VALUE_CALLS = {
+    "bk_adler32", "bk_audio_detect_format", "bk_audio_midi_frequency", "bk_crc32", "bk_display_cursor",
+    "bk_display_window_id", "bk_font_builtin_data", "bk_gpu_canvas_height", "bk_gpu_canvas_width",
+    "bk_gpu_image_height", "bk_gpu_image_width", "bk_gpu_window_cursor", "bk_gpu_window_id", "bk_img_step_count",
+    "bk_img_view_live_threads", "bk_img_warning_count", "bk_key_count", "bk_last_error_message",
+    "bk_surface_height", "bk_surface_pixels", "bk_surface_width", "bk_timers_count", "bk_timers_next_due",
+    "bk_timers_now", "bk_timers_poll", "bk_version", "bk_window_options",
+}
+# `_new` calls whose objects another call frees (documented with the call).
+NO_FREE = {"bk_gpu_window_image"}  # freed with bk_gpu_image_free
+
+if check:
+    problems = []
+    for n, (ret, ps) in sorted(funcs.items()):
+        if ret != "int32_t" and not n.endswith("_live_handles") and n not in VALUE_CALLS:
+            problems.append(f"{n} returns {ret}, not a status (int32_t); results go through out_* pointers")
+        for p in ps:
+            pn = p.split()[-1].lstrip("*")
+            pt = p[: p.rfind(pn)].strip()
+            if pt.endswith("**") and "Bk" in pt and not pn.startswith("out"):
+                problems.append(f"{n}: the handle out-parameter {pn} is not named out_*")
+    for t in out["_new without _free"]:
+        if t not in NO_FREE:
+            problems.append(f"{t}_new has no {t}_free")
+    for n in out["C functions Python never calls"]:
+        problems.append(f"{n} is not named by the Python bindings (call it, or list it in C_ONLY with the reason)")
+    stale = [n for n in VALUE_CALLS | C_ONLY if n not in funcs] + [t for t in NO_FREE if t + "_new" not in funcs]
+    for n in sorted(stale):
+        problems.append(f"{n} is listed in audit_api.py but not in the header: take it off the list")
+    for x in problems:
+        print(x)
+    print(f"{len(funcs)} C functions checked: {len(problems)} problem(s)")
+    sys.exit(1 if problems else 0)
 
 print(f"{len(funcs)} C functions in the header\n")
 for k, v in out.items():

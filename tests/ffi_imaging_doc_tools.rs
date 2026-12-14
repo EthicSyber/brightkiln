@@ -169,7 +169,7 @@ fn rust_event(e: &ToolEvent) -> String {
         }
         ToolEvent::StepMade(n) => format!("step {n}"),
         ToolEvent::ToolChanged { tool, temporary } => format!("tool {} {temporary}", tool.name()),
-        ToolEvent::CursorChanged(c) => format!("cursor {}", c.shape()),
+        ToolEvent::CursorChanged(c) => format!("cursor {}", u32::from(c.shape())),
         ToolEvent::LayerChosen(id) => format!("layer {}", id.get()),
         ToolEvent::GuidesChanged => "guides".into(),
         ToolEvent::ViewChanged => "view".into(),
@@ -463,7 +463,7 @@ fn a_session_through_c_matches_rust() {
             assert_eq!(pts, want);
             let (mut cur, mut shape) = (0, 0);
             ok(bk_img_tools_cursor(ct, &mut cur, &mut shape));
-            assert_eq!(shape, tools.cursor().shape());
+            assert_eq!(shape, u32::from(tools.cursor().shape()));
             let (mut data, mut len) = (null_mut(), 0);
             ok(bk_img_tools_options(ct, &mut data, &mut len));
             assert_eq!(String::from_utf8(take(data, len)).unwrap(), tools.settings().to_text());

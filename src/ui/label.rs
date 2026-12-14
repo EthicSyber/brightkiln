@@ -76,9 +76,33 @@ pub(super) fn family_name(font: FontId) -> String {
     }
 }
 
-/// The UI font a layout the UI made starts from (its id, 0 if it names another family) and its size: what a C
-/// renderer drawing its lines as plain text uses.
-pub(crate) fn layout_font(layout: &Layout) -> (u32, f32) {
+/// The UI font a layout the UI made starts from (`None` if it names a family the UI did not register) and its
+/// size in pixels: what a renderer drawing a [`DrawCmd::Layout`](super::DrawCmd::Layout)'s lines as plain text with
+/// the UI's fonts uses (C's draw list gives the same).
+///
+/// ```
+/// use brightkiln::text::Font;
+/// use brightkiln::ui::{layout_font, DrawCmd, Ui};
+/// let mut ui = Ui::new(200, 60);
+/// let f = ui.register_font(Font::builtin()).unwrap();
+/// let label = ui.add_label(ui.root(), "a label long enough to wrap onto more lines").unwrap();
+/// ui.set_font(label, f).unwrap();
+/// ui.set_wrap_width(label, Some(80.0)).unwrap();
+/// let layout = ui.draw_list().iter().find_map(|c| match c {
+///     DrawCmd::Layout { layout, .. } => Some(layout.clone()),
+///     _ => None,
+/// });
+/// let (font, px) = layout_font(&layout.unwrap());
+/// assert_eq!(font, Some(f));
+/// assert!(px > 0.0);
+/// ```
+pub fn layout_font(layout: &Layout) -> (Option<FontId>, f32) {
+    let (id, px) = layout_font_num(layout);
+    ((id != 0).then_some(FontId(id)), px)
+}
+
+/// [`layout_font`] with the font as its number (0: none of the UI's), as C gives it.
+pub(crate) fn layout_font_num(layout: &Layout) -> (u32, f32) {
     let root = layout.root_style();
     let id = match root.font_family.first() {
         Some(Family::Named(n)) if n == "bk_sans" => 1,

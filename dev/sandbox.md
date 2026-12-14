@@ -1824,3 +1824,22 @@ GitHub). None of this applies on the maintainer's Mac.
 - 1c2a's fuzz runs (4 minutes each, sandbox, read-only outside `/tmp`): `decode_audio` (now also checking that
   `decode_on` with an unset flag gives `decode`'s result, errors included; no seeds folder, so random inputs),
   `decode_image` and `shortcut_text` clean; every target built with `cargo fuzz build -O`.
+
+## Modes, option text and the convention check (0.36, 1c2b)
+
+- cbindgen writes a `#[repr(u32)]` enum into the header only when an exported function uses it: the Rust-only mode
+  enums (`SurfaceMode`, ...) stay out of it, and `check_header.sh` showed only the new calls and fields.
+- The option texts' writer gives every `f32` with a point (`"scale": [2.0, 2.0]`, `"friction": 0.0`) even when the
+  text read had `2`: doc examples that compare written text expect the point.
+- clippy 1.97 flags `|c, n| Vec::<T>::get(c, n)` as a redundant closure (pass `Vec::<T>::get`). Never edit sources
+  while the check job's clippy runs: kill its process group, fix, check that configuration by hand, restart.
+- Python: the defaults of keyword arguments can come from C at import (`_WD = _L.bk_window_options(1, 1)`, then
+  `follow=_WD.surface == 1` in the signature), so `inspect.signature` shows C's values and a test compares them.
+- Debug tests in batches: `cargo test` over 40 `--test` targets at a time, deleting `target/debug/deps/<name>-*`
+  after each batch, then `--lib`, `--doc` and `--no-run --benches --examples` (`/home/claude/jobs/check.sh`'s
+  `tests_batched`), so a feature set never holds every test binary at once (the 48 GB this sandbox had free was
+  about one set's worth).
+- `tests/image_editor.rs`'s demo script ("still busy after the most frames", line 95) failed once in the release
+  `--features gpu` batch, where its 40 neighbours ran at the same time on 2 cores (20 s against 1.3 s alone), and
+  passed alone and in the other three runs: the script waits a fixed number of frames for background work. Rerun
+  such a test alone before suspecting the piece.

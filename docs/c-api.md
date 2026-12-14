@@ -507,6 +507,31 @@ int main(void) {
 }
 ```
 
+Options can also come from a settings file (0.36): `bk_window_options_from_text(text, len, &o)` reads one JSON
+object, `width` and `height` needed and the other keys keeping `bk_window_options`'s defaults: `surface`
+(`"fixed"`, `"follow"`), `high_dpi` and `resizable` (`true`, `false`), `min_width`, `min_height`, `max_width`,
+`max_height`, `window_mode` (`"windowed"`, `"borderless"`, `"maximized"`) and `vsync` (`"fifo"`, `"mailbox"`,
+`"immediate"`). The options read pass `bk_window_options_check`; wrong text is `BK_ERR_INVALID` with the reason and
+leaves `o` as it was. `bk_window_options_to_text(&o, buf, cap, &len)` writes them back (the size always, other
+defaults left out).
+
+```c
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+int main(void) {
+  const char *t = "{\"width\": 800, \"height\": 450, \"surface\": \"follow\", \"vsync\": \"mailbox\"}";
+  BkWindowOptions o = bk_window_options(1, 1);
+  if (bk_window_options_from_text(t, strlen(t), &o) != BK_OK) return 1;
+  char back[256];
+  size_t len = 0;
+  if (bk_window_options_to_text(&o, (uint8_t *)back, sizeof back, &len) != BK_OK) return 2;
+  printf("%u x %u, follows: %d; %.*s\n", o.width, o.height, o.surface == BK_SURFACE_FOLLOW, (int)len, back);
+  return 0;
+}
+```
+
 With `BK_SURFACE_FOLLOW` the surface is resized when you are given the `BK_EV_RESIZED` event (by `bk_display_poll`
 or the run loop's event callback), so the event and the surface always agree: `a` and `b` are its new size, `c` and
 `d` the window's size in logical pixels and `fx` the scale factor. The `BkSurface` pointer stays valid; pointers from
@@ -917,6 +942,13 @@ the `BK_BLIT_TINT` flag (multiplied into every texel, alpha included; ignored wi
 draws untinted), and `blend` (`BK_BLEND_ALPHA` or `BK_BLEND_ADD`, additive for glows). Scales outside
 `BK_MIN_SCALE`..`BK_MAX_SCALE` and positions or pivots beyond `BK_MAX_COORD` draw nothing; unknown flag bits are
 `BK_ERR_INVALID`.
+
+For settings files (0.36), `bk_blit_options_from_text(text, len, &o)` fills the struct from one JSON object, keys
+left out keeping `bk_blit_options_init`'s defaults: `area` (`[x, y, w, h]`), `pivot` and `scale` (`[x, y]`),
+`angle`, `flip_x`, `flip_y`, `alpha` (0 to 255), `tint` (`[r, g, b, a]`) and `blend` (`"alpha"` or `"add"`).
+`bk_blit_options_to_text(&o, buf, cap, &len)` writes it back on one line with the defaults left out (null with 0 to
+learn the length). Wrong text is `BK_ERR_INVALID` with the reason, and the struct is left as it was. Rust and Python
+read and write the same text (`BlitOptions::from_text`, `bk.BlitOptions.from_text`).
 
 A clip rectangle limits all drawing, fills and clears included: `bk_surface_set_clip`, `bk_surface_reset_clip`,
 `bk_surface_clip`, and `bk_gpu_canvas_set_clip`, `bk_gpu_canvas_reset_clip`, `bk_gpu_canvas_clip`.
@@ -1544,7 +1576,10 @@ Its shapes stay in the grid or world; detach first to remove them.
 - **Syncing.** `bk_tile_collider_sync_grid(c, layer, grid, &options)` or `_sync_world(c, layer, world, &options)`
   rebuilds what is out of date and brings the grid or world in line. `options` is a `BkTileBodyOptions`
   `{layer, mask, friction, restitution, user_data}`, filled with the defaults (layer 1, all layers, 0.5, 0, 0) by
-  `bk_tile_body_options_default`; `NULL` means the defaults. Changed options re-add every shape.
+  `bk_tile_body_options_default`; `NULL` means the defaults. Changed options re-add every shape. For settings files,
+  `bk_tile_body_options_from_text(text, len, &options)` reads them from one JSON object (`layer`, `mask`,
+  `friction`, `restitution`, `user_data`; keys left out keep the defaults) and `bk_tile_body_options_to_text`
+  writes them back (defaults left out).
   `bk_tile_collider_ids` lists the shapes' (or bodies') ids in the order of the rectangles, and
   `bk_tile_collider_owns(c, id)` (1/0) tells whether an id is one of them: whether a slide hit or contact was the level.
 - **Edits.** After changing cells, call `bk_tile_collider_invalidate(c, x, y, w, h)` with them (clipped to the layer),
@@ -4239,7 +4274,12 @@ The editor app itself runs from C ([the editor guide](editor.md#the-app) describ
 by `bk_editor_options_defaults`) holds the settings folder (`settings`, `settings_len`; none: nothing is kept),
 `threads`, the platform whose shortcuts it follows (`BK_EDITOR_PLATFORM_NATIVE`, `BK_EDITOR_PLATFORM_MAC`,
 `BK_EDITOR_PLATFORM_OTHER`), and for scripts the window's `width`, `height` and `scale`, the output folder (`out`,
-`out_len`) and the folder `open` paths are relative to (`base`, `base_len`).
+`out_len`) and the folder `open` paths are relative to (`base`, `base_len`). For the file dialogs (0.36): a folder
+they keep to (`files_root`, `files_root_len`), the thumbnails' disk cache folder (`thumbnail_cache`,
+`thumbnail_cache_len`), the UTC offset of their dates in seconds (`utc_offset`) and the places they show (`places`,
+`places_len`: the JSON `bk_img_places` gives; none: the system's). Its first field, `struct_size`, is the struct's
+size as your header has it: `bk_editor_options_defaults` sets it, so always start from that call, and a later
+version that adds fields still reads options made with this header.
 
 - `bk_editor_run(opts, paths, lens, n)` opens the editor in a window (the `window` feature; `BK_ERR_UNSUPPORTED`
   without it) and runs it until it quits, then writes its settings; the `n` paths are opened at start. Call it on the

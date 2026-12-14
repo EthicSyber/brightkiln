@@ -1135,8 +1135,8 @@ impl App {
         views || dialogs || self.step_previewing()
     }
 
-    /// The pointer's shape (`BK_CURSOR_*`): the tool's over a canvas (with no dialog open), else the `Ui`'s.
-    pub fn cursor(&self) -> u32 {
+    /// The pointer's shape: the tool's over a canvas (with no dialog open), else the `Ui`'s.
+    pub fn cursor(&self) -> crate::cursor::CursorShape {
         if !self.blocked() {
             let over = self.held.map(|h| h.0).or(self.hover);
             if let Some(d) = over.and_then(|id| self.doc(id)) {

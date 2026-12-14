@@ -1055,7 +1055,7 @@ fn the_status_follows_the_pointer() {
     let q = r.at((15.0, 15.0));
     r.send(Input::drag(q.0, q.1, 6.0, false, N));
     assert_eq!(r.tools.cursor(), ToolCursor::Move);
-    assert_eq!(ToolCursor::Move.shape(), brightkiln::cursor::BK_CURSOR_MOVE);
+    assert_eq!(ToolCursor::Move.shape(), brightkiln::cursor::CursorShape::Move);
 }
 
 #[test]

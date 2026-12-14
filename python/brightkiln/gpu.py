@@ -55,7 +55,11 @@ from . import (
     _window_options,
     _WindowControls,
     _choice,
-    WINDOWED as _WINDOWED,
+    _DEF_FOLLOW,
+    _DEF_HIGH_DPI,
+    _DEF_RESIZABLE,
+    _DEF_WINDOW_MODE,
+    _DEF_VSYNC,
 )
 
 _P = c_void_p
@@ -438,8 +442,9 @@ class Window(_WindowControls):
 
     _pfx = "bk_gpu_window_"
 
-    def __init__(self, size, caption="brightkiln", *, follow=False, high_dpi=True, resizable=True, min_size=None,
-                 max_size=None, window_mode=_WINDOWED, vsync=VSYNC_FIFO, context=None):
+    def __init__(self, size, caption="brightkiln", *, follow=_DEF_FOLLOW, high_dpi=_DEF_HIGH_DPI,
+                 resizable=_DEF_RESIZABLE, min_size=None, max_size=None, window_mode=_DEF_WINDOW_MODE,
+                 vsync=_DEF_VSYNC, context=None):
         _require()
         if context is not None and not isinstance(context, Context):
             raise TypeError("context must be a gpu.Context or None")

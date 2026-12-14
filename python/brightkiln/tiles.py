@@ -35,10 +35,10 @@ import ctypes
 from ctypes import CFUNCTYPE as _CFUNCTYPE
 from ctypes import POINTER, Structure, c_char_p, c_float, c_int32, c_size_t, c_uint8, c_uint32, c_uint64, c_void_p
 
-from . import BrightkilnError, Surface, SpriteSheet, _CSpriteSheet, _L, _last_error
+from . import BrightkilnError, Surface, SpriteSheet, _CSpriteSheet, _L, _last_error, _Options
 from ._paths import fspath as _fspath
 from .camera import Camera, _aabb, _CAabb, _rect_out
-from .collide import ALL_LAYERS as _ALL, DEFAULT_LAYER as _DEFAULT, SpatialGrid, World, _V, _num, _vec
+from .collide import SpatialGrid, World, _V, _num, _vec
 
 FLIP_X = 0x8000_0000
 FLIP_Y = 0x4000_0000
@@ -107,6 +107,9 @@ _sig = {
     "bk_tile_collider_sync_world": [_P, _P, _P, POINTER(_CBodyOptions)],
     "bk_tile_collider_detach_grid": [_P, _P],
     "bk_tile_collider_detach_world": [_P, _P],
+    "bk_tile_body_options_default": [POINTER(_CBodyOptions)],
+    "bk_tile_body_options_from_text": [c_char_p, c_size_t, POINTER(_CBodyOptions)],
+    "bk_tile_body_options_to_text": [POINTER(_CBodyOptions), c_char_p, c_size_t, POINTER(c_size_t)],
 }
 for _n, _a in _sig.items():
     try:
@@ -117,6 +120,9 @@ for _n, _a in _sig.items():
 _L.bk_tile_layer_live_handles.restype, _L.bk_tile_layer_live_handles.argtypes = c_size_t, []
 _L.bk_tile_collider_live_handles.restype, _L.bk_tile_collider_live_handles.argtypes = c_size_t, []
 _layer_free = _L.bk_tile_layer_free
+# The body options' defaults are C's (`bk_tile_body_options_default`).
+_BD = _CBodyOptions()
+_L.bk_tile_body_options_default(ctypes.byref(_BD))
 
 
 class TileParseError(ValueError):
@@ -153,6 +159,51 @@ def _cell(x, y):
         if isinstance(v, bool) or not isinstance(v, int):
             raise TypeError(f"{n} must be an int, not {type(v).__name__}")
     return x, y
+
+
+def _body_c(layer_bits, mask, friction, restitution, data):
+    """The C body options, checked."""
+    if isinstance(data, bool) or not isinstance(data, int) or not 0 <= data < 2**64:
+        raise ValueError("data must be an int 0 to 2**64 - 1")
+    o = _CBodyOptions(_u32(layer_bits, "layer_bits"), _u32(mask, "mask"), _num(friction, "friction"),
+                      _num(restitution, "restitution"), data)
+    if o.friction < 0 or o.restitution < 0:
+        raise ValueError("friction and restitution must be 0 or more")
+    return o
+
+
+class TileBodyOptions(_Options):
+    """`TileCollider.sync`'s keywords as one object, for settings files:
+    ``TileBodyOptions.from_text('{"friction": 0, "layer": 2}')``, then ``collider.sync(layer, world, **options)``.
+    Attributes: `layer_bits`, `mask`, `friction`, `restitution` and `data`, with the C API's defaults
+    (`bk_tile_body_options_default`). The text is C's (`bk_tile_body_options_from_text`): `layer`, `mask`,
+    `friction`, `restitution` and `user_data`."""
+
+    _names = ("layer_bits", "mask", "friction", "restitution", "data")
+    _what = "tile body"
+    _ctype = _CBodyOptions
+
+    @staticmethod
+    def _from_text_fn():
+        return _L.bk_tile_body_options_from_text
+
+    @staticmethod
+    def _to_text_fn():
+        return _L.bk_tile_body_options_to_text
+
+    @staticmethod
+    def _default_c(kw):
+        o = _CBodyOptions()
+        _check(_L.bk_tile_body_options_default(ctypes.byref(o)))
+        return o
+
+    @staticmethod
+    def _from_c(o):
+        return {"layer_bits": o.layer, "mask": o.mask, "friction": o.friction, "restitution": o.restitution,
+                "data": o.user_data}
+
+    def _c(self):
+        return _body_c(self.layer_bits, self.mask, self.friction, self.restitution, self.data)
 
 
 def _text_arg(s, name):
@@ -645,19 +696,17 @@ class TileCollider:
             return False
         return bool(_check(_L.bk_tile_collider_owns(self._handle, id)))
 
-    def sync(self, layer, target, *, layer_bits=_DEFAULT, mask=_ALL, friction=0.5, restitution=0.0,
-             data=0):
+    def sync(self, layer, target, *, layer_bits=_BD.layer, mask=_BD.mask, friction=_BD.friction,
+             restitution=_BD.restitution, data=_BD.user_data):
         """Rebuild what is out of date and bring `target` (a `collide.SpatialGrid` or `collide.World`) in line:
         changed chunks' old shapes are removed and their new rectangles added, on layers `layer_bits` colliding with
         `mask`, with user data `data` (0 to 2**64 - 1). In a World they are static bodies with this `friction` and
         `restitution`. Changed options re-add every shape.
 
         A collider feeds one grid or world: syncing with another one while it is open raises ``ValueError`` until
-        you `detach` (one that was closed is simply forgotten)."""
-        if isinstance(data, bool) or not isinstance(data, int) or not 0 <= data < 2**64:
-            raise ValueError("data must be an int 0 to 2**64 - 1")
-        o = _CBodyOptions(_u32(layer_bits, "layer_bits"), _u32(mask, "mask"), _num(friction, "friction"),
-                          _num(restitution, "restitution"), data)
+        you `detach` (one that was closed is simply forgotten). The keywords' defaults are C's
+        (`bk_tile_body_options_default`); a `TileBodyOptions` passes them all at once (``**options``)."""
+        o = _body_c(layer_bits, mask, friction, restitution, data)
         if isinstance(target, World):
             fn = _L.bk_tile_collider_sync_world
         elif isinstance(target, SpatialGrid):

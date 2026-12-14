@@ -1,6 +1,6 @@
 //! The browser's text forms: the app's own places.
 
-use super::doc::{read_obj, write_obj};
+use super::doc::{read_obj, read_root, write_obj};
 use super::io::{text_names, text_struct, Ctx, Obj, Text};
 use crate::data::{DataError, Node, Value};
 use crate::imaging::browse::{
@@ -238,6 +238,22 @@ pub fn places_text(places: &[Place]) -> Result<String, DataError> {
     let t = write_obj(&all, fields)?;
     // the array alone
     Ok(t.strip_prefix("{\"places\": ").and_then(|t| t.strip_suffix('}')).unwrap_or(&t).to_string())
+}
+
+/// Places from the text [`places_to_text`](crate::imaging::browse::places_to_text) writes: a JSON array of
+/// objects with `name`, `path` and `kind` (C's editor options take a place list this way).
+///
+/// ```
+/// use brightkiln::imaging::browse::{places_from_text, places_to_text, Place, PlaceKind};
+/// let text = r#"[{"name": "Photos", "path": "/photos", "kind": "pictures"}]"#;
+/// let places = places_from_text(text).unwrap();
+/// assert_eq!(places, [Place { name: "Photos".into(), path: "/photos".into(), kind: PlaceKind::Pictures }]);
+/// assert_eq!(places_to_text(&places).unwrap(), text);
+/// assert!(places_from_text(r#"[{"name": "x", "path": "/x", "kind": "attic"}]"#).is_err());
+/// ```
+pub fn places_from_text(text: &str) -> Result<Vec<Place>, DataError> {
+    let v = read_root(text.as_bytes(), Vec::<PlaceRec>::get)?;
+    Ok(v.into_iter().map(|p| Place { name: p.name, path: p.path, kind: p.kind }).collect())
 }
 
 /// A filter as text: `"openable"`, `"images"`, `"documents"`, `"all"`, or extensions separated by commas
