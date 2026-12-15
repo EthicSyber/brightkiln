@@ -5,6 +5,7 @@ wraps out-of-range ints), every status code becomes an exception, and surfaces o
 display are invalidated when the display closes so a stale handle can never be dereferenced.
 """
 import ctypes
+import enum as _enum
 import os
 import sys
 import time as _time
@@ -1111,7 +1112,64 @@ class _CMonitorInfo(ctypes.Structure):
                 ("refresh_millihertz", c_uint32), ("scale", ctypes.c_double)]
 
 
-WINDOWED, BORDERLESS, MAXIMIZED, EXCLUSIVE = 0, 1, 2, 3
+class _Mode(_enum.IntEnum):
+    """A mode: equal to C's number (so the old constants and numbers still compare equal), with the word the
+    option text writes as its `str` and `word`."""
+
+    @property
+    def word(self):
+        """The mode's word, as the option text writes it (``"borderless"``)."""
+        return self.name.lower()
+
+    def __str__(self):
+        return self.word
+
+    @classmethod
+    def _arg(cls, v, name):
+        """C's number for a member, a number or a word (numbers C does not know are left for C to refuse)."""
+        if isinstance(v, str):
+            for m in cls:
+                if m.word == v:
+                    return int(m)
+            raise ValueError(f"unknown {name} {v!r}: one of {', '.join(m.word for m in cls)}")
+        if isinstance(v, bool) or not isinstance(v, int):
+            raise TypeError(f"{name} must be a word ({', '.join(m.word for m in cls)}) or an int")
+        if not 0 <= v <= 2**32 - 1:
+            raise ValueError(f"{name} must be in 0..{2**32 - 1}")
+        return int(v)
+
+    @classmethod
+    def _out(cls, v):
+        """The member for C's number (an int C gave that Python does not know stays an int)."""
+        try:
+            return cls(v)
+        except ValueError:
+            return v
+
+
+class WindowMode(_Mode):
+    """A window's mode (`display.set_mode`'s and `gpu.Window`'s `window_mode`, `set_window_mode`,
+    `get_window_mode`): ``"windowed"``, ``"borderless"`` (fullscreen at the monitor's own video mode),
+    ``"maximized"`` or ``"exclusive"`` (fullscreen at a chosen video mode). Calls take the word, the member or the
+    number; getters give the member, equal to the number."""
+
+    WINDOWED = 0
+    BORDERLESS = 1
+    MAXIMIZED = 2
+    EXCLUSIVE = 3
+
+
+class VsyncMode(_Mode):
+    """How a GPU window presents frames (`vsync`, `gpu.Window.set_vsync`): ``"fifo"``, ``"mailbox"`` or
+    ``"immediate"``. Calls take the word, the member or the number; getters give the member, equal to the
+    number."""
+
+    FIFO = 0
+    MAILBOX = 1
+    IMMEDIATE = 2
+
+
+WINDOWED, BORDERLESS, MAXIMIZED, EXCLUSIVE = WindowMode
 
 VideoMode = _namedtuple("VideoMode", "size bit_depth refresh_millihertz")
 VideoMode.__doc__ = """One of a monitor's video modes, for exclusive fullscreen: `size` (width, height) in screen pixels,
@@ -1194,7 +1252,7 @@ _L.bk_window_options_to_text.restype = c_int32
 # The window keywords' defaults are C's (`bk_window_options`).
 _WD = _L.bk_window_options(1, 1)
 _DEF_FOLLOW, _DEF_HIGH_DPI, _DEF_RESIZABLE = _WD.surface == 1, _WD.high_dpi == 1, _WD.resizable == 1
-_DEF_WINDOW_MODE, _DEF_VSYNC = _WD.window_mode, _WD.vsync
+_DEF_WINDOW_MODE, _DEF_VSYNC = WindowMode(_WD.window_mode), VsyncMode(_WD.vsync)
 
 
 def _window_options(size, follow, high_dpi, resizable, min_size, max_size, window_mode, vsync=_DEF_VSYNC):
@@ -1206,8 +1264,8 @@ def _window_options(size, follow, high_dpi, resizable, min_size, max_size, windo
     opts.high_dpi, opts.resizable = int(_flag(high_dpi, "high_dpi")), int(_flag(resizable, "resizable"))
     lo, hi = _limit(min_size), _limit(max_size)
     (opts.min_width, opts.min_height), (opts.max_width, opts.max_height) = lo, hi
-    opts.window_mode = _choice(window_mode, "window_mode", 2**32 - 1)
-    opts.vsync = _choice(vsync, "vsync", 2**32 - 1)
+    opts.window_mode = WindowMode._arg(window_mode, "window_mode")
+    opts.vsync = VsyncMode._arg(vsync, "vsync")
     if _L.bk_window_options_check(ctypes.byref(opts)) != 0:
         raise ValueError(_last_error())
     return opts, lo, hi
@@ -1221,7 +1279,8 @@ class WindowOptions(_Options):
     (`bk_window_options`). The text is C's (`bk_window_options_from_text`): `width` and `height`, then `surface`
     (``"fixed"``, ``"follow"``), `high_dpi`, `resizable`, `min_width`, `min_height`, `max_width`, `max_height`,
     `window_mode` (``"windowed"``, ``"borderless"``, ``"maximized"``) and `vsync` (``"fifo"``, ``"mailbox"``,
-    ``"immediate"``)."""
+    ``"immediate"``). The attributes take those words, the numbers or `WindowMode` / `VsyncMode` members, and
+    give the members (equal to the numbers; their `str` is the word)."""
 
     _names = ("size", "follow", "high_dpi", "resizable", "min_size", "max_size", "window_mode", "vsync")
     _always = ("size",)
@@ -1230,6 +1289,14 @@ class WindowOptions(_Options):
 
     def __init__(self, size, **kw):
         super().__init__(size=size, **kw)
+
+    def __setattr__(self, k, v):
+        # Modes are kept as members, whether given as words, members or numbers.
+        if k == "window_mode":
+            v = WindowMode._out(WindowMode._arg(v, k))
+        elif k == "vsync":
+            v = VsyncMode._out(VsyncMode._arg(v, k))
+        super().__setattr__(k, v)
 
     @staticmethod
     def _from_text_fn():
@@ -1249,7 +1316,8 @@ class WindowOptions(_Options):
         lim = lambda a, b: None if (a, b) == (0, 0) else (a, b)  # noqa: E731
         return {"size": (o.width, o.height), "follow": o.surface == 1, "high_dpi": o.high_dpi == 1,
                 "resizable": o.resizable == 1, "min_size": lim(o.min_width, o.min_height),
-                "max_size": lim(o.max_width, o.max_height), "window_mode": o.window_mode, "vsync": o.vsync}
+                "max_size": lim(o.max_width, o.max_height), "window_mode": WindowMode._out(o.window_mode),
+                "vsync": VsyncMode._out(o.vsync)}
 
     def _c(self):
         return _window_options(self.size, self.follow, self.high_dpi, self.resizable, self.min_size, self.max_size,
@@ -1414,20 +1482,22 @@ class _WindowControls:
         self._max = hi
 
     def get_window_mode(self):
-        """The window's mode now: `WINDOWED`, `BORDERLESS`, `MAXIMIZED` or `EXCLUSIVE`, as the system reports it
-        (the user may have changed it)."""
+        """The window's mode now, a `WindowMode` (``WindowMode.BORDERLESS``: equal to `BORDERLESS`, its `str`
+        ``"borderless"``), as the system reports it (the user may have changed it)."""
         m = self._c("window_mode")(self._need())
         if m < 0:
             _check_window(m)
-        return m
+        return WindowMode._out(m)
 
     def set_window_mode(self, mode, monitor=None, video_mode=None):
-        """Change the window's mode: `WINDOWED`, `BORDERLESS` (fullscreen at the monitor's own video mode),
-        `MAXIMIZED` or `EXCLUSIVE` (fullscreen at `video_mode`, one of `list_modes(monitor)`). `monitor` is a
+        """Change the window's mode: ``"windowed"``, ``"borderless"`` (fullscreen at the monitor's own video
+        mode), ``"maximized"`` or ``"exclusive"`` (fullscreen at `video_mode`, one of `list_modes(monitor)`), as the
+        word, a `WindowMode` or its number (`WINDOWED`, ...). `monitor` is a
         monitor number from `get_monitors()` (None: the window's own). Raises ValueError for an unknown mode,
         monitor or video mode. A `VIDEORESIZE` event follows once the window's size has changed. A change asked for
         while an earlier one is still under way waits until the window has settled (`is_mode_changing`)."""
         h = self._need()
+        mode = WindowMode._arg(mode, "mode")
         _choice(mode, "mode", EXCLUSIVE)
         mon = -1 if monitor is None else _choice(monitor, "monitor", 2**31 - 1)
         vm = None
@@ -1629,7 +1699,8 @@ class _Display(Window):
         it takes the window's size instead, whenever the window is resized (a `VIDEORESIZE` event says so):
         in screen pixels with `high_dpi=True` (sharp on high-DPI screens), else in logical pixels. `resizable`
         says whether the user may resize the window; `min_size` / `max_size` limit how far (logical pixels, None
-        or 0 on a side for no limit). `window_mode` opens it `WINDOWED`, `BORDERLESS` or `MAXIMIZED` (exclusive
+        or 0 on a side for no limit). `window_mode` opens it ``"windowed"``, ``"borderless"`` or ``"maximized"``
+        (or `WINDOWED`, `BORDERLESS`, `MAXIMIZED`; exclusive
         fullscreen is chosen once it is open: `set_window_mode`). `vsync` is taken for `gpu.Window`'s sake and checked;
         the software window paces by frame rate. The keywords' defaults are C's (`bk_window_options`), and a
         `WindowOptions` passes them all at once (``**options``). Raises ValueError for a bad size, limits or mode,
@@ -2128,6 +2199,7 @@ __all__ = [
     "KMOD_NONE", "KMOD_SHIFT", "KMOD_CTRL", "KMOD_ALT", "KMOD_SUPER",
     "BUTTON_LEFT", "BUTTON_MIDDLE", "BUTTON_RIGHT", "BUTTON_BACK", "BUTTON_FORWARD",
     "GRAB_NONE", "GRAB_CONFINED", "GRAB_LOCKED", "WHEEL_PIXELS_PER_LINE", "KEY_NAMES",
+    "WindowMode", "VsyncMode",
     "WINDOWED", "BORDERLESS", "MAXIMIZED", "EXCLUSIVE", "VideoMode", "Monitor", "BlitOptions", "WindowOptions",
 ]
 from . import collide  # noqa: E402

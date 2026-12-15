@@ -16,10 +16,7 @@ use crate::imaging::batch::text_options as topt;
 use crate::imaging::batch::{Sources, Step};
 use crate::imaging::composite::{self, Composite};
 use crate::imaging::filter::{self, EdgeDetect};
-use crate::imaging::{
-    grey_palette, quantize_on, uniform_palette, ConvertOptions, Depth, ImagingError, PixelFormat, QuantizeOptions,
-    Raster, Runner,
-};
+use crate::imaging::{grey_palette, quantize_all_on, uniform_palette, Depth, QuantizeOptions, Raster, Runner};
 use crate::{BK_ERR_NULL, BK_OK};
 use std::os::raw::c_char;
 use std::sync::atomic::AtomicBool;
@@ -373,10 +370,8 @@ pub unsafe extern "C" fn bk_img_quantize(
         let q = topt::quantize_from_text(text(options, options_len)?).map_err(terr)?;
         let (threads, cancel) = ctl(control)?;
         let run = runner(threads, &cancel);
-        let co = ConvertOptions { threads, ..ConvertOptions::default() };
-        let pixels = |k: usize| Ok::<_, ImagingError>(rs[k].convert_on(PixelFormat::RGBA8, &co, &run)?.to_bytes());
         let q = QuantizeOptions { threads, ..q };
-        let pal = quantize_on(rs.len(), pixels, &q, &run).map_err(ierr)?;
+        let pal = quantize_all_on(&rs, &q, &run).map_err(ierr)?;
         palette_out(&pal, colors, palette_count)
     })
 }

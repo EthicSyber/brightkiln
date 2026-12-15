@@ -930,6 +930,39 @@ pub unsafe extern "C" fn bk_img_batch_set_output(
     })
 }
 
+/// Sets the batch's settings from an object holding any of `output_format`, `existing`, `animation_in`,
+/// `animation_out` and `open`, as the batch document writes them (`{"output_format": {"fixed": {"webp": {}}},
+/// "existing": "skip"}`). Keys left out keep their values; nothing changes when the text is refused. One call
+/// under the handle's lock, so calls from several threads setting different keys never lose one.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_batch_set_settings(
+    batch: *mut BkImgBatch,
+    text: *const c_char,
+    text_len: usize,
+) -> i32 {
+    with_batch(batch, |b| {
+        topt::settings_from_text(b, text_arg(text, text_len, "settings text")?).map_err(terr)?;
+        Ok(BK_OK)
+    })
+}
+
+/// The batch's settings as text, every key written (`output_format`, `existing`, `animation_in`, `animation_out`
+/// and `open`, defaults too), into `(buf, cap)`; `*out_len` is the full length.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_batch_settings(
+    batch: *const BkImgBatch,
+    buf: *mut u8,
+    cap: usize,
+    out_len: *mut usize,
+) -> i32 {
+    irun(|| {
+        let s = find(&BATCHES, batch as usize, "batch")?;
+        let t = topt::settings_to_text(&lock(&s)).map_err(terr)?;
+        copy_out(t.as_bytes(), buf, cap, out_len);
+        Ok(BK_OK)
+    })
+}
+
 /// A user pointer handed to C callbacks, which the caller promises may be used from the calling thread.
 struct User(*mut c_void);
 // SAFETY: `on_item` runs only on the thread that called `bk_img_batch_run`, during that call.

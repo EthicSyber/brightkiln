@@ -927,3 +927,60 @@ pub(super) fn read(doc: &Document, node: NodeId, o: &LoadOptions, sources: Sourc
 pub(super) fn write(b: &Batch, base: &Path) -> Result<Value, DataError> {
     write_with(b, base, &b.pipeline.sources, batch_doc)
 }
+
+// ---- a batch's settings (C and Python) ----
+
+/// The settings a batch document gives besides its inputs, steps and output.
+#[derive(Clone)]
+struct Settings {
+    format: OutputFormat,
+    existing: Existing,
+    animation_in: AnimationIn,
+    animation_out: AnimationOut,
+    open: OpenOptions,
+}
+
+impl Settings {
+    fn of(b: &Batch) -> Settings {
+        Settings {
+            format: b.format.clone(),
+            existing: b.existing,
+            animation_in: b.animation_in,
+            animation_out: b.animation_out,
+            open: b.open,
+        }
+    }
+}
+
+/// The settings' keys, as the batch document writes them.
+fn settings(o: &mut Obj<'_, '_, '_>, v: &mut Settings) {
+    let d = Settings::of(&Batch::new(Pipeline::new(), Output::Memory));
+    o.opt("output_format", &mut v.format, &d.format);
+    o.opt("existing", &mut v.existing, &d.existing);
+    o.opt("animation_in", &mut v.animation_in, &d.animation_in);
+    o.opt("animation_out", &mut v.animation_out, &d.animation_out);
+    o.opt("open", &mut v.open, &d.open);
+}
+
+/// Sets the keys `text` gives of `output_format`, `existing`, `animation_in`, `animation_out` and `open` (as the
+/// batch document writes them); keys left out keep their values, and nothing changes when the text is refused.
+pub(crate) fn settings_from_text(b: &mut Batch, text: &str) -> Result<(), DataError> {
+    let s = super::doc::read_obj(text, Settings::of(b), settings)?;
+    (b.format, b.existing, b.animation_in, b.animation_out, b.open) =
+        (s.format, s.existing, s.animation_in, s.animation_out, s.open);
+    Ok(())
+}
+
+/// Every key of the settings, defaults included (for writing).
+fn all_settings(o: &mut Obj<'_, '_, '_>, v: &mut Settings) {
+    o.req("output_format", &mut v.format);
+    o.req("existing", &mut v.existing);
+    o.req("animation_in", &mut v.animation_in);
+    o.req("animation_out", &mut v.animation_out);
+    o.req("open", &mut v.open);
+}
+
+/// The batch's settings as text, every key written (defaults too).
+pub(crate) fn settings_to_text(b: &Batch) -> Result<String, DataError> {
+    super::doc::write_obj(&Settings::of(b), all_settings)
+}

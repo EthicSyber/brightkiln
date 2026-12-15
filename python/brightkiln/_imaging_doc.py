@@ -152,6 +152,7 @@ _sig = {
     "bk_img_doc_duplicate": [_P, c_uint64, _PQ],
     "bk_img_doc_layer_info": [_P, c_uint64, _I],
     "bk_img_doc_layer_set_info": [_P, c_uint64, _I],
+    "bk_img_doc_layer_update": [_P, c_uint64, _I, _U],
     "bk_img_doc_layer_name": [_P, c_uint64, _P, _S, _PS],
     "bk_img_doc_layer_set_name": [_P, c_uint64, _B, _S],
     "bk_img_doc_layer_pixels": [_P, c_uint64, _PP],
@@ -366,6 +367,8 @@ _sig.update({
     "bk_img_doc_export_to": [_P, _B, _S, _B, _S, _P],
     "bk_img_doc_export_layers": [_P, _B, _S, _P, _PP],
     "bk_img_doc_export_layers_to": [_P, _B, _S, _B, _S, _P, _PS],
+    "bk_img_doc_export_layers_to_files": [_P, _B, _S, _B, _S, _P, _PP],
+    "bk_img_layer_files_path": [_P, _S, _P, _S, _PS],
     "bk_img_layer_files_count": [_P, _PS],
     "bk_img_layer_files_get": [_P, _S, POINTER(_LayerFile)],
     "bk_img_layer_files_free": [_P],
@@ -1445,12 +1448,18 @@ class Document:
     def export_layers_to(self, folder, format="png", background=None, names=None, trim=False, groups=False,
                          hidden=True, control=None, profile=None, **options):
         """Writes `export_layers`' files into `folder` (made if missing; files of the same names are replaced)
-        and returns how many it wrote."""
+        and returns their paths (a list of `str`, in `export_layers`' order; 0.36: was how many it wrote)."""
         b = _fspath(folder, "folder")
         t = _layers_text(format, background, names, trim, groups, hidden, options, profile)
-        n = c_size_t()
-        _check(_L.bk_img_doc_export_layers_to(self._handle, b, len(b), t, len(t), _ctl(control), ctypes.byref(n)))
-        return n.value
+        h = c_void_p()
+        _check(_L.bk_img_doc_export_layers_to_files(self._handle, b, len(b), t, len(t), _ctl(control),
+                                                    ctypes.byref(h)))
+        try:
+            n = c_size_t()
+            _check(_L.bk_img_layer_files_count(h, ctypes.byref(n)))
+            return [_os.fsdecode(_out(_L.bk_img_layer_files_path, h, i)) for i in range(n.value)]
+        finally:
+            _L.bk_img_layer_files_free(h)
 
     def __repr__(self):
         w, h, d = self._info()
@@ -1488,11 +1497,17 @@ class Layer:
         _check(_L.bk_img_doc_layer_info(self._doc._handle, self._id, ctypes.byref(i)))
         return i
 
+    # BK_IMG_LAYER_SET_* by field
+    _BITS = {"visible": 1, "locked": 2, "clip": 4, "blend": 8, "opacity": 16, "x": 32, "y": 32, "pass_through": 64}
+
     def _set(self, **fields):
-        i = self._info()
+        # Only the named fields are written, in one call under the document's lock: setting two properties of a
+        # layer from two threads at once cannot lose either.
+        i, which = _LayerInfo(), 0
         for k, v in fields.items():
             setattr(i, k, v)
-        _check(_L.bk_img_doc_layer_set_info(self._doc._handle, self._id, ctypes.byref(i)))
+            which |= self._BITS[k]
+        _check(_L.bk_img_doc_layer_update(self._doc._handle, self._id, ctypes.byref(i), which))
 
     @property
     def kind(self):

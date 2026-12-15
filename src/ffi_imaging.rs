@@ -135,6 +135,25 @@ pub const BK_IMG_BACKGROUND_GREY: u32 = 2;
 /// An RGB colour (`background[0..3]`).
 pub const BK_IMG_BACKGROUND_RGB: u32 = 3;
 
+/// Group of `bk_img_meta_update_fields` (a bit of its `which`): `orientation`.
+pub const BK_IMG_META_SET_ORIENTATION: u32 = 1;
+/// `has_gamma` and `gamma`.
+pub const BK_IMG_META_SET_GAMMA: u32 = 2;
+/// `has_chromaticities` and `chromaticities`.
+pub const BK_IMG_META_SET_CHROMATICITIES: u32 = 4;
+/// `has_srgb_intent` and `srgb_intent`.
+pub const BK_IMG_META_SET_SRGB_INTENT: u32 = 8;
+/// `has_density`, `density_x`, `density_y` and `density_unit`.
+pub const BK_IMG_META_SET_DENSITY: u32 = 16;
+/// `has_modified` and `modified`.
+pub const BK_IMG_META_SET_MODIFIED: u32 = 32;
+/// `has_significant_bits` and `significant_bits`.
+pub const BK_IMG_META_SET_SIGNIFICANT_BITS: u32 = 64;
+/// `background_kind` and `background`.
+pub const BK_IMG_META_SET_BACKGROUND: u32 = 128;
+/// Every group (`bk_img_meta_set_fields`).
+pub const BK_IMG_META_SET_ALL: u32 = 255;
+
 // ------------------------------------------------------------------ types
 
 /// A raster: an image in any pixel format, stored as shared tiles (copying one is cheap). Free with
@@ -731,70 +750,86 @@ fn fields_c(m: &ImageMeta) -> BkImgMetaFields {
 }
 
 /// Applies the fields to `m`, all checked before any is set.
-fn fields_in(f: &BkImgMetaFields, m: &mut ImageMeta) -> Result<(), i32> {
-    let orientation = u16::try_from(f.orientation)
-        .ok()
-        .and_then(Orientation::from_exif)
-        .ok_or_else(|| bad(format!("orientation must be 1 to 8, not {}", f.orientation)))?;
-    let gamma = flag(f.has_gamma, "has_gamma")?.then_some(f.gamma);
+/// Sets the groups of `m` that `which` names (`BK_IMG_META_SET_*`) from `f`, checking every named group before any
+/// is set (the others are not read).
+fn fields_in(f: &BkImgMetaFields, m: &mut ImageMeta, which: u32) -> Result<(), i32> {
+    if which & !BK_IMG_META_SET_ALL != 0 {
+        return Err(bad(format!("unknown metadata fields {which:#x} (BK_IMG_META_SET_*)")));
+    }
+    let has = |bit: u32| which & bit != 0;
+    let mut n = m.clone();
+    if has(BK_IMG_META_SET_ORIENTATION) {
+        n.orientation = u16::try_from(f.orientation)
+            .ok()
+            .and_then(Orientation::from_exif)
+            .ok_or_else(|| bad(format!("orientation must be 1 to 8, not {}", f.orientation)))?;
+    }
+    if has(BK_IMG_META_SET_GAMMA) {
+        n.gamma = flag(f.has_gamma, "has_gamma")?.then_some(f.gamma);
+    }
     let c = f.chromaticities;
-    let chromaticities = flag(f.has_chromaticities, "has_chromaticities")?.then_some(Chromaticities {
-        white: [c[0], c[1]],
-        red: [c[2], c[3]],
-        green: [c[4], c[5]],
-        blue: [c[6], c[7]],
-    });
-    let srgb_intent = if flag(f.has_srgb_intent, "has_srgb_intent")? {
-        Some(match f.srgb_intent {
-            BK_IMG_INTENT_PERCEPTUAL => RenderingIntent::Perceptual,
-            BK_IMG_INTENT_RELATIVE => RenderingIntent::RelativeColorimetric,
-            BK_IMG_INTENT_SATURATION => RenderingIntent::Saturation,
-            BK_IMG_INTENT_ABSOLUTE => RenderingIntent::AbsoluteColorimetric,
-            v => return Err(bad(format!("unknown rendering intent {v} (BK_IMG_INTENT_*)"))),
-        })
-    } else {
-        None
-    };
-    let density = if flag(f.has_density, "has_density")? {
-        let unit = match f.density_unit {
-            BK_IMG_DENSITY_UNKNOWN => DensityUnit::Unknown,
-            BK_IMG_DENSITY_METER => DensityUnit::Meter,
-            BK_IMG_DENSITY_INCH => DensityUnit::Inch,
-            v => return Err(bad(format!("unknown density unit {v} (BK_IMG_DENSITY_*)"))),
+    if has(BK_IMG_META_SET_CHROMATICITIES) {
+        n.chromaticities = flag(f.has_chromaticities, "has_chromaticities")?.then_some(Chromaticities {
+            white: [c[0], c[1]],
+            red: [c[2], c[3]],
+            green: [c[4], c[5]],
+            blue: [c[6], c[7]],
+        });
+    }
+    if has(BK_IMG_META_SET_SRGB_INTENT) {
+        n.srgb_intent = if flag(f.has_srgb_intent, "has_srgb_intent")? {
+            Some(match f.srgb_intent {
+                BK_IMG_INTENT_PERCEPTUAL => RenderingIntent::Perceptual,
+                BK_IMG_INTENT_RELATIVE => RenderingIntent::RelativeColorimetric,
+                BK_IMG_INTENT_SATURATION => RenderingIntent::Saturation,
+                BK_IMG_INTENT_ABSOLUTE => RenderingIntent::AbsoluteColorimetric,
+                v => return Err(bad(format!("unknown rendering intent {v} (BK_IMG_INTENT_*)"))),
+            })
+        } else {
+            None
         };
-        Some(Density { x: f.density_x, y: f.density_y, unit })
-    } else {
-        None
-    };
+    }
+    if has(BK_IMG_META_SET_DENSITY) {
+        n.density = if flag(f.has_density, "has_density")? {
+            let unit = match f.density_unit {
+                BK_IMG_DENSITY_UNKNOWN => DensityUnit::Unknown,
+                BK_IMG_DENSITY_METER => DensityUnit::Meter,
+                BK_IMG_DENSITY_INCH => DensityUnit::Inch,
+                v => return Err(bad(format!("unknown density unit {v} (BK_IMG_DENSITY_*)"))),
+            };
+            Some(Density { x: f.density_x, y: f.density_y, unit })
+        } else {
+            None
+        };
+    }
     let t = f.modified;
-    let modified = flag(f.has_modified, "has_modified")?.then_some(Timestamp {
-        year: t.year,
-        month: t.month,
-        day: t.day,
-        hour: t.hour,
-        minute: t.minute,
-        second: t.second,
-    });
-    let significant_bits = flag(f.has_significant_bits, "has_significant_bits")?.then_some(f.significant_bits);
+    if has(BK_IMG_META_SET_MODIFIED) {
+        n.modified = flag(f.has_modified, "has_modified")?.then_some(Timestamp {
+            year: t.year,
+            month: t.month,
+            day: t.day,
+            hour: t.hour,
+            minute: t.minute,
+            second: t.second,
+        });
+    }
+    if has(BK_IMG_META_SET_SIGNIFICANT_BITS) {
+        n.significant_bits = flag(f.has_significant_bits, "has_significant_bits")?.then_some(f.significant_bits);
+    }
     let b = f.background;
-    let background = match f.background_kind {
-        BK_IMG_BACKGROUND_NONE => None,
-        BK_IMG_BACKGROUND_INDEX => {
-            let i = u8::try_from(b[0]).map_err(|_| bad(format!("a background index is 0 to 255, not {}", b[0])))?;
-            Some(Background::Index(i))
-        }
-        BK_IMG_BACKGROUND_GREY => Some(Background::Grey(b[0])),
-        BK_IMG_BACKGROUND_RGB => Some(Background::Rgb(b)),
-        v => return Err(bad(format!("unknown background kind {v} (BK_IMG_BACKGROUND_*)"))),
-    };
-    m.orientation = orientation;
-    m.gamma = gamma;
-    m.chromaticities = chromaticities;
-    m.srgb_intent = srgb_intent;
-    m.density = density;
-    m.modified = modified;
-    m.significant_bits = significant_bits;
-    m.background = background;
+    if has(BK_IMG_META_SET_BACKGROUND) {
+        n.background = match f.background_kind {
+            BK_IMG_BACKGROUND_NONE => None,
+            BK_IMG_BACKGROUND_INDEX => {
+                let i = u8::try_from(b[0]).map_err(|_| bad(format!("a background index is 0 to 255, not {}", b[0])))?;
+                Some(Background::Index(i))
+            }
+            BK_IMG_BACKGROUND_GREY => Some(Background::Grey(b[0])),
+            BK_IMG_BACKGROUND_RGB => Some(Background::Rgb(b)),
+            v => return Err(bad(format!("unknown background kind {v} (BK_IMG_BACKGROUND_*)"))),
+        };
+    }
+    *m = n;
     Ok(())
 }
 
@@ -1427,7 +1462,25 @@ pub unsafe extern "C" fn bk_img_meta_set_fields(meta: *mut BkImgMeta, fields: *c
     with_meta(meta, |m| {
         // SAFETY: the caller promises a non-null pointer is valid for reads.
         let f = unsafe { fields.as_ref() }.ok_or_else(|| fail(BK_ERR_NULL, "the fields are null"))?;
-        fields_in(f, m)?;
+        fields_in(f, m, BK_IMG_META_SET_ALL)?;
+        Ok(BK_OK)
+    })
+}
+
+/// Sets only the groups of fields that `which` names (`BK_IMG_META_SET_*` bits) from `*fields`, under the
+/// handle's lock, so calls from several threads changing different fields never lose one
+/// (`bk_img_meta_set_fields` sets them all). Every named group is checked before any is set; the others are not
+/// read.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_meta_update_fields(
+    meta: *mut BkImgMeta,
+    fields: *const BkImgMetaFields,
+    which: u32,
+) -> i32 {
+    with_meta(meta, |m| {
+        // SAFETY: the caller promises a non-null pointer is valid for reads.
+        let f = unsafe { fields.as_ref() }.ok_or_else(|| fail(BK_ERR_NULL, "the fields are null"))?;
+        fields_in(f, m, which)?;
         Ok(BK_OK)
     })
 }

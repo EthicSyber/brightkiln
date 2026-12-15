@@ -74,6 +74,23 @@ pub const BK_IMG_LAYER_BLEND_COLOR: u32 = 17;
 /// Luminosity.
 pub const BK_IMG_LAYER_BLEND_LUMINOSITY: u32 = 18;
 
+/// Field of `bk_img_doc_layer_update` (a bit of its `fields`): `visible`.
+pub const BK_IMG_LAYER_SET_VISIBLE: u32 = 1;
+/// `locked`.
+pub const BK_IMG_LAYER_SET_LOCKED: u32 = 2;
+/// `clip`.
+pub const BK_IMG_LAYER_SET_CLIP: u32 = 4;
+/// `blend`.
+pub const BK_IMG_LAYER_SET_BLEND: u32 = 8;
+/// `opacity`.
+pub const BK_IMG_LAYER_SET_OPACITY: u32 = 16;
+/// `x` and `y` (pixel layers; ignored for other kinds).
+pub const BK_IMG_LAYER_SET_OFFSET: u32 = 32;
+/// `pass_through` (groups; ignored for other kinds).
+pub const BK_IMG_LAYER_SET_PASS_THROUGH: u32 = 64;
+/// Every field `bk_img_doc_layer_set_info` sets.
+pub const BK_IMG_LAYER_SET_ALL: u32 = 127;
+
 // ------------------------------------------------------------------ types
 
 /// A layered document. Free with `bk_img_doc_free`.
@@ -572,6 +589,52 @@ pub unsafe extern "C" fn bk_img_doc_layer_set_info(doc: *mut BkImgDoc, id: u64, 
         match &mut l.content {
             Content::Pixels { x, y, .. } => (*x, *y) = (i.x, i.y),
             Content::Group { pass_through, .. } => *pass_through = i.pass_through != 0,
+            _ => {}
+        }
+        Ok(())
+    })
+}
+
+/// Sets only the settings that `fields` names (`BK_IMG_LAYER_SET_*` bits) from `*info`, reading and writing the
+/// layer under the document's lock, so calls from several threads changing different fields never lose one
+/// (`bk_img_doc_layer_set_info` sets every field). Nothing changes when a named value is out of range or `fields`
+/// has an unknown bit; `fields` 0 changes nothing (one history step either way, as `bk_img_doc_layer_set_info`).
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_doc_layer_update(
+    doc: *mut BkImgDoc,
+    id: u64,
+    info: *const BkImgLayerInfo,
+    fields: u32,
+) -> i32 {
+    // SAFETY: the caller promises a non-null pointer is valid for reads.
+    let Some(i) = (unsafe { info.as_ref() }).copied() else {
+        return fail(BK_ERR_NULL, "the layer info is null");
+    };
+    if fields & !BK_IMG_LAYER_SET_ALL != 0 {
+        return bad(format!("unknown layer fields {fields:#x} (BK_IMG_LAYER_SET_*)"));
+    }
+    let has = |bit: u32| fields & bit != 0;
+    edit(doc, id, |l| {
+        if has(BK_IMG_LAYER_SET_BLEND) {
+            l.blend = blend_in(i.blend)?;
+        }
+        if has(BK_IMG_LAYER_SET_VISIBLE) {
+            l.visible = i.visible != 0;
+        }
+        if has(BK_IMG_LAYER_SET_LOCKED) {
+            l.locked = i.locked != 0;
+        }
+        if has(BK_IMG_LAYER_SET_CLIP) {
+            l.clip = i.clip != 0;
+        }
+        if has(BK_IMG_LAYER_SET_OPACITY) {
+            l.opacity = i.opacity;
+        }
+        match &mut l.content {
+            Content::Pixels { x, y, .. } if has(BK_IMG_LAYER_SET_OFFSET) => (*x, *y) = (i.x, i.y),
+            Content::Group { pass_through, .. } if has(BK_IMG_LAYER_SET_PASS_THROUGH) => {
+                *pass_through = i.pass_through != 0
+            }
             _ => {}
         }
         Ok(())

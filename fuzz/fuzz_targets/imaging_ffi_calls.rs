@@ -308,17 +308,30 @@ fuzz_target!(|data: &[u8]| {
                 }
             }
             7 => {
-                let Some(i) = pool.pick(&mut b) else { continue };
+                // One raster, or up to three together (one palette for all, as for an animation's frames).
+                let many = 1 + b.get() as usize % 3;
+                let mut picked = Vec::new();
+                for _ in 0..many {
+                    if let Some(i) = pool.pick(&mut b) {
+                        picked.push(i);
+                    }
+                }
+                if picked.is_empty() {
+                    continue;
+                }
                 let colors = 1 + b.get() as u16;
                 let refine = b.get() as u32 % 4;
                 let t = format!(r#"{{"colors": {colors}, "refine": {refine}}}"#);
                 let (p, n) = s(&t);
                 let mut buf = [0u8; 1024];
                 let mut count = 0;
-                let one = [pool.c[i] as *const BkImgRaster];
-                let code = unsafe { bk_img_quantize(one.as_ptr(), 1, p, n, null(), buf.as_mut_ptr(), &mut count) };
+                let hs: Vec<*const BkImgRaster> = picked.iter().map(|&i| pool.c[i] as *const BkImgRaster).collect();
+                let code =
+                    unsafe { bk_img_quantize(hs.as_ptr(), hs.len(), p, n, null(), buf.as_mut_ptr(), &mut count) };
                 let q = QuantizeOptions { colors, refine, ..Default::default() };
-                match imaging::quantize(&pool.r[i], &q) {
+                let rs: Vec<imaging::Raster> = picked.iter().map(|&i| pool.r[i].clone()).collect();
+                let want = if rs.len() == 1 { imaging::quantize(&rs[0], &q) } else { imaging::quantize_all(&rs, &q) };
+                match want {
                     Ok(w) => {
                         assert_eq!(code, BK_OK, "{}", message());
                         assert_eq!(buf[..count * 4].as_chunks::<4>().0.to_vec(), w);

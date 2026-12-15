@@ -656,7 +656,7 @@ def files(doc, out, control, lines):
     lines.append('imported flat.png: %d layer "%s", %dx%d, %d-bit'
                  % (len(d.layers), d.layers[0].name, d.width, d.height, d.depth))
 
-    n = doc.export_layers_to(os.path.join(folder, "layers"), names="{index:2}-{name}", trim=True, control=control)
+    n = len(doc.export_layers_to(os.path.join(folder, "layers"), names="{index:2}-{name}", trim=True, control=control))
     lines.append("layers: %d files" % n)
 
 

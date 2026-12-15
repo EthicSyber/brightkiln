@@ -1843,3 +1843,30 @@ GitHub). None of this applies on the maintainer's Mac.
   `--features gpu` batch, where its 40 neighbours ran at the same time on 2 cores (20 s against 1.3 s alone), and
   passed alone and in the other three runs: the script waits a fixed number of frames for background work. Rerun
   such a test alone before suspecting the piece.
+
+## Setters, batch settings and the game fuzz target (0.36, 1c3)
+
+- A read-modify-write setter loses changes when two threads set different fields; the fix is a masked update under
+  the handle's own lock (`bk_*_update*` with `BK_*_SET_*` bits), with every named field checked before any is set.
+  The Python properties then fill a fresh struct with only their field (the others zero, never read): a test of it
+  sets three properties from three threads (`threading.Barrier`, 300 rounds) and checks each ends at its last value.
+- Finding the pattern in the bindings: look for a C getter and a C setter of the same struct in one Python function
+  (`_info()` / `_settings()` then `_set_info` / `_set_settings`); 1c3 found `collide.World`'s settings this way.
+- `Obj::opt` leaves a value as it is when its key is missing, so `read_obj(text, current, visit)` gives "keys left
+  out keep their values"; for a getter that writes every key (defaults too), use a second visitor with `o.req`.
+- The batch document's `output_format.fixed` takes `"png"`-style names only for formats without options:
+  `{"fixed": "webp"}` is refused ("is written as an object"); write `{"fixed": {"webp": {}}}`.
+- `game_ffi_calls` (sandbox, 3 minutes): about 2 100 runs/s from an empty corpus (no seeds), 374 000 runs clean
+  after three harness fixes found in the first seconds: a 0 x 0 surface does not encode as PNG; `bk_timers_cancel`
+  gives 1 or 0 (a yes/no, not a status); the "is it still live" probe must not change what it probes (it filled the
+  surface, so the Rust shadow differed). `imaging_ffi_calls` (3 minutes, quantizing up to three rasters) clean.
+- The fuzz crate builds brightkiln with `window` since 1c3 (display calls for `game_ffi_calls`): winit and softbuffer
+  load X11 at run time, so nothing new is needed to build. The first `cargo fuzz build -O` after the session
+  came back was killed for memory with the swap file off again: check `swapon --show` right before each fuzz build.
+- `cargo fuzz build` takes one target (or none for all): build two with a loop.
+- The full pytest run failed 22 input tests (`test_input.py`, `test_keys.py`, `test_window.py`) that passed alone
+  and in every smaller group, and the base commit's full run passed: `test_gpu_window_options_are_checked`
+  expected `vsync="fifo"` to raise, so with mode words it opened a GPU window that stayed open for the rest of the
+  run. A test that fails with "DID NOT RAISE" on a window call leaves a window behind: fix it first, then rerun the
+  full suite before suspecting later failures. Bisecting by groups of files (each group plus `test_input.py`) and
+  one full run on a `git worktree` of the base commit (its own target dir) found it in about 40 minutes.

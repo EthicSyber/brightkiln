@@ -113,6 +113,14 @@ class _Text(Structure):
                 ("translated_key_len", c_size_t), ("kind", c_uint32), ("compressed", c_uint8)]
 
 
+class _Chunk(Structure):
+    _fields_ = [("name", c_uint8 * 4), ("place", c_uint32), ("data", c_char_p), ("len", c_size_t)]
+
+
+class _Segment(Structure):
+    _fields_ = [("marker", c_uint8), ("data", c_char_p), ("len", c_size_t)]
+
+
 class _Image(Structure):
     _fields_ = [("raster", c_void_p), ("meta", c_void_p)]
 
@@ -156,6 +164,10 @@ _sig = {
     "bk_img_meta_equal": [_P, _P],
     "bk_img_meta_fields": [_P, POINTER(_Fields)],
     "bk_img_meta_set_fields": [_P, POINTER(_Fields)],
+    "bk_img_meta_update_fields": [_P, POINTER(_Fields), _U],
+    "bk_img_meta_set_texts": [_P, POINTER(_Text), _S],
+    "bk_img_meta_set_chunks": [_P, POINTER(_Chunk), _S],
+    "bk_img_meta_set_segments": [_P, POINTER(_Segment), _S],
     "bk_img_meta_icc": [_P, _P, _S, _PS, _P, _S, _PS],
     "bk_img_meta_set_icc": [_P, _B, _S, _B, _S],
     "bk_img_meta_exif": [_P, _P, _S, _PS],
@@ -173,6 +185,7 @@ _sig = {
     "bk_img_anim_equal": [_P, _P],
     "bk_img_anim_info": [_P, POINTER(_AnimInfo)],
     "bk_img_anim_set_info": [_P, POINTER(_AnimInfo)],
+    "bk_img_anim_update_info": [_P, POINTER(_AnimInfo), _U],
     "bk_img_anim_frame": [_P, _S, POINTER(_Frame), _PP],
     "bk_img_anim_set_frame": [_P, _S, POINTER(_Frame), _P],
     "bk_img_anim_insert_frame": [_P, _S, POINTER(_Frame), _P],
@@ -830,10 +843,12 @@ class Meta:
         _check(_L.bk_img_meta_fields(self._h, ctypes.byref(f)))
         return f
 
-    def _set(self, change):
-        f = self._get()
+    def _set(self, change, which):
+        # Only the group `which` (a BK_IMG_META_SET_* bit) is written, in one locked call: setting two properties
+        # from two threads at once cannot lose either.
+        f = _Fields()
         change(f)
-        _check(_L.bk_img_meta_set_fields(self._h, ctypes.byref(f)))
+        _check(_L.bk_img_meta_update_fields(self._h, ctypes.byref(f), which))
 
     def __repr__(self):
         parts = [f"orientation={self.orientation}"]
@@ -855,7 +870,7 @@ class Meta:
     @orientation.setter
     def orientation(self, v):
         v = _uint(v, "orientation")
-        self._set(lambda f: setattr(f, "orientation", v))
+        self._set(lambda f: setattr(f, "orientation", v), 1)
 
     @property
     def gamma(self):
@@ -869,7 +884,7 @@ class Meta:
 
         def change(f):
             f.has_gamma, f.gamma = int(v is not None), g
-        self._set(change)
+        self._set(change, 2)
 
     @property
     def chromaticities(self):
@@ -886,7 +901,7 @@ class Meta:
         def change(f):
             f.has_chromaticities = int(v is not None)
             f.chromaticities[:] = vals
-        self._set(change)
+        self._set(change, 4)
 
     @property
     def srgb_intent(self):
@@ -901,7 +916,7 @@ class Meta:
 
         def change(f):
             f.has_srgb_intent, f.srgb_intent = int(v is not None), 0 if v is None else _INTENTS.index(v)
-        self._set(change)
+        self._set(change, 8)
 
     @property
     def density(self):
@@ -921,7 +936,7 @@ class Meta:
 
         def change(f):
             f.has_density, f.density_x, f.density_y, f.density_unit = int(v is not None), x, y, u
-        self._set(change)
+        self._set(change, 16)
 
     @property
     def modified(self):
@@ -945,7 +960,7 @@ class Meta:
         def change(f):
             f.has_modified = int(v is not None)
             f.modified = _Timestamp(*vals)
-        self._set(change)
+        self._set(change, 32)
 
     @property
     def significant_bits(self):
@@ -962,7 +977,7 @@ class Meta:
         def change(f):
             f.has_significant_bits = int(v is not None)
             f.significant_bits[:] = vals
-        self._set(change)
+        self._set(change, 64)
 
     @property
     def background(self):
@@ -990,7 +1005,7 @@ class Meta:
         def change(f):
             f.background_kind = kind
             f.background[:] = vals
-        self._set(change)
+        self._set(change, 128)
 
     @property
     def icc(self):
@@ -1053,13 +1068,9 @@ class Meta:
         entries = [e if isinstance(e, TextEntry) else TextEntry(*e) for e in entries]
         for e in entries:
             e._c()
-        n = c_size_t()
-        _check(_L.bk_img_meta_text_count(self._h, ctypes.byref(n)))
-        for _ in range(n.value):
-            _check(_L.bk_img_meta_remove_text(self._h, 0))
-        for i, e in enumerate(entries):
-            c, keep = e._c()
-            _check(_L.bk_img_meta_insert_text(self._h, i, ctypes.byref(c)))
+        made = [e._c() for e in entries]
+        arr = (_Text * max(len(made), 1))(*[c for c, _ in made])
+        _check(_L.bk_img_meta_set_texts(self._h, arr, len(made)))  # one locked call: every entry or none
 
     def add_text(self, key, value, language="", translated_key="", kind=None, compressed=False, index=None):
         """Adds a text entry (at the end, or before entry `index`). `kind` is ``"latin1"`` or ``"utf8"``; by
@@ -1108,14 +1119,12 @@ class Meta:
                 raise ValueError(f"unknown chunk place {c.place!r} (expected one of {', '.join(_PLACES)})")
             if len(str(c.name)) != 4:
                 raise ValueError(f"a chunk name is four letters, not {c.name!r}")
-        n = c_size_t()
-        _check(_L.bk_img_meta_chunk_count(self._h, ctypes.byref(n)))
-        for _ in range(n.value):
-            _check(_L.bk_img_meta_remove_chunk(self._h, 0))
-        for i, c in enumerate(chunks):
-            d = bytes(c.data)
-            _check(_L.bk_img_meta_insert_chunk(self._h, i, str(c.name).encode("ascii", "replace"),
-                                               _PLACES.index(c.place), d, len(d)))
+        datas = [bytes(c.data) for c in chunks]
+        arr = (_Chunk * max(len(chunks), 1))()
+        for a, c, d in zip(arr, chunks, datas):
+            a.name[:] = list(str(c.name).encode("ascii", "replace"))
+            a.place, a.data, a.len = _PLACES.index(c.place), d, len(d)
+        _check(_L.bk_img_meta_set_chunks(self._h, arr, len(chunks)))  # one locked call: every chunk or none
 
     @property
     def jpeg_segments(self):
@@ -1135,13 +1144,11 @@ class Meta:
         segments = [x if isinstance(x, Segment) else Segment(*x) for x in segments]
         for x in segments:
             _uint(x.marker, "marker", 8)
-        n = c_size_t()
-        _check(_L.bk_img_meta_segment_count(self._h, ctypes.byref(n)))
-        for _ in range(n.value):
-            _check(_L.bk_img_meta_remove_segment(self._h, 0))
-        for i, x in enumerate(segments):
-            d = bytes(x.data)
-            _check(_L.bk_img_meta_insert_segment(self._h, i, x.marker, d, len(d)))
+        datas = [bytes(x.data) for x in segments]
+        arr = (_Segment * max(len(segments), 1))()
+        for a, x, d in zip(arr, segments, datas):
+            a.marker, a.data, a.len = x.marker, d, len(d)
+        _check(_L.bk_img_meta_set_segments(self._h, arr, len(segments)))  # one locked call
 
 
 class TextEntry(_namedtuple("TextEntry", "key value language translated_key kind compressed")):
@@ -1415,10 +1422,11 @@ class Animation:
         _check(_L.bk_img_anim_info(self._h, ctypes.byref(i)))
         return i
 
-    def _set(self, change):
-        i = self._info()
+    def _set(self, change, which):
+        # Only the field `which` (a BK_IMG_ANIM_SET_* bit) is written, in one locked call.
+        i = _AnimInfo()
         change(i)
-        _check(_L.bk_img_anim_set_info(self._h, ctypes.byref(i)))
+        _check(_L.bk_img_anim_update_info(self._h, ctypes.byref(i), which))
 
     def __repr__(self):
         i = self._info()
@@ -1432,7 +1440,7 @@ class Animation:
     @width.setter
     def width(self, v):
         v = _uint(v, "width")
-        self._set(lambda i: setattr(i, "width", v))
+        self._set(lambda i: setattr(i, "width", v), 1)
 
     @property
     def height(self):
@@ -1442,7 +1450,7 @@ class Animation:
     @height.setter
     def height(self, v):
         v = _uint(v, "height")
-        self._set(lambda i: setattr(i, "height", v))
+        self._set(lambda i: setattr(i, "height", v), 2)
 
     @property
     def size(self):
@@ -1458,7 +1466,7 @@ class Animation:
     @plays.setter
     def plays(self, v):
         v = _uint(v, "plays")
-        self._set(lambda i: setattr(i, "plays", v))
+        self._set(lambda i: setattr(i, "plays", v), 4)
 
     @property
     def background(self):
@@ -1475,7 +1483,7 @@ class Animation:
         def change(i):
             i.has_background = int(v is not None)
             i.background[:] = vals
-        self._set(change)
+        self._set(change, 8)
 
     @property
     def still(self):
@@ -2150,6 +2158,8 @@ _sig3 = {
     "bk_img_batch_add_input_anim": [_P, _B, _S, _P],
     "bk_img_batch_clear_inputs": [_P],
     "bk_img_batch_set_output": [_P, _B, _S, _B, _S],
+    "bk_img_batch_set_settings": [_P, _B, _S],
+    "bk_img_batch_settings": [_P, _P, _S, _PS],
     "bk_img_batch_run": [_P, _B, _S, _P, _ON_ITEM_FN, _P, _PP],
     "bk_img_report_free": [_P],
     "bk_img_report_totals": [_P, POINTER(_Totals)],
@@ -2632,6 +2642,35 @@ class Batch:
         t = _text(output)
         b = _fsopt(base, "base")
         _check(_L.bk_img_batch_set_output(self._h, t, len(t), b, len(b)))
+
+    @property
+    def settings(self):
+        """The batch's settings as the batch document writes them, every key included: a dict of
+        ``output_format``, ``existing``, ``animation_in``, ``animation_out`` and ``open``."""
+        return _json.loads(_out(_L.bk_img_batch_settings, self._h).decode("utf-8"))
+
+    def set_settings(self, **settings):
+        """Sets any of the settings (keywords ``output_format``, ``existing``, ``animation_in``,
+        ``animation_out``, ``open``, with the batch document's values: ``output_format={"fixed": {"webp": {}}}``,
+        ``existing="skip"``); the others keep theirs. One call, checked whole: nothing changes when a value is
+        refused (ValueError), and threads setting different keys at once never lose one."""
+        t = _text(settings)
+        _check(_L.bk_img_batch_set_settings(self._h, t, len(t)))
+
+    def _setting(name, doc):  # noqa: N805 - builds the properties below
+        return property(lambda self: self.settings[name], lambda self, v: self.set_settings(**{name: v}), None, doc)
+
+    output_format = _setting("output_format", """Which format to write, as the batch document writes it:
+        ``{"fixed": {"webp": {}}}``, ``{"same_as_input": {...}}`` or ``{"by_input": {...}}``.""")
+    existing = _setting("existing", """What to do about existing files: ``"error"`` (the default), ``"skip"``,
+        ``"replace"`` or ``"skip_up_to_date"``.""")
+    animation_in = _setting("animation_in", """How animated inputs are read: ``"keep"`` (the default) or
+        ``"first_frame"``.""")
+    animation_out = _setting("animation_out", """What happens to animations written to a format that cannot hold
+        them: ``"first_frame"`` (the default), ``"error"`` or ``"frames"``.""")
+    open = _setting("open", """How files are read (``limits``, ``keep_metadata``, ``strict``, ``allow_partial``,
+        ``expand_palette``, ``max_file_bytes``, ``page``), as a dict of the non-default keys.""")
+    del _setting
 
     def run(self, control=None, on_item=None, **options):
         """Runs the batch: a `Report`. Keyword arguments are the run options (``in_flight``,

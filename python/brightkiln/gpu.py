@@ -60,6 +60,7 @@ from . import (
     _DEF_RESIZABLE,
     _DEF_WINDOW_MODE,
     _DEF_VSYNC,
+    VsyncMode,
 )
 
 _P = c_void_p
@@ -112,7 +113,7 @@ _sig = {
     "bk_gpu_canvas_resize": (c_int32, [_P, c_uint32, c_uint32]),
 }
 
-VSYNC_FIFO, VSYNC_MAILBOX, VSYNC_IMMEDIATE = 0, 1, 2
+VSYNC_FIFO, VSYNC_MAILBOX, VSYNC_IMMEDIATE = VsyncMode
 for _n, (_r, _a) in _sig.items():
     try:
         _f = getattr(_L, _n)
@@ -429,8 +430,8 @@ class Window(_WindowControls):
     """A window showing a GPU canvas. Open it on the main thread; any number of windows (software and GPU) can be
     open at once, each with its own events (`events()`), key and pointer state, canvas and `flip()`.
 
-    The keywords are those of `display.set_mode`, plus `vsync` (`VSYNC_FIFO`, `VSYNC_MAILBOX` or
-    `VSYNC_IMMEDIATE`; see `set_vsync`). By default the canvas keeps the size you gave here and is scaled to fit
+    The keywords are those of `display.set_mode`, plus `vsync` (``"fifo"``, ``"mailbox"`` or ``"immediate"``, or
+    `VSYNC_FIFO`, ... ; see `set_vsync`). By default the canvas keeps the size you gave here and is scaled to fit
     the window; with `follow=True` it takes the window's size whenever the window is resized (a `VIDEORESIZE`
     event says so), in screen pixels with `high_dpi=True`. The `canvas` object stays the same throughout.
 
@@ -501,26 +502,31 @@ class Window(_WindowControls):
         return self._handle
 
     def get_vsync(self):
-        """How frames are presented now: `VSYNC_FIFO`, `VSYNC_MAILBOX` or `VSYNC_IMMEDIATE`."""
+        """How frames are presented now, a `VsyncMode` (``VsyncMode.FIFO``: equal to `VSYNC_FIFO`, its `str`
+        ``"fifo"``)."""
         m = _L.bk_gpu_window_vsync(self._handle)
         if m < 0:
             _check_window(m)
-        return m
+        return VsyncMode._out(m)
 
     def set_vsync(self, mode):
         """Choose how frames are presented: `VSYNC_FIFO` waits for the display's refresh (never tears; always
         available), `VSYNC_MAILBOX` waits too but replaces a waiting frame with a newer one, `VSYNC_IMMEDIATE`
-        presents at once (least delay; may tear). A mode the system lacks falls back to `VSYNC_FIFO`. Returns the
-        mode now in use."""
-        m = _L.bk_gpu_window_set_vsync(self._handle, _choice(mode, "vsync", VSYNC_IMMEDIATE))
+        presents at once (least delay; may tear). A mode the system lacks falls back to `VSYNC_FIFO`. `mode` is
+        the word (``"fifo"``, ``"mailbox"``, ``"immediate"``), a `VsyncMode` or its number. Returns the mode now in
+        use, a `VsyncMode`."""
+        mode = _choice(VsyncMode._arg(mode, "vsync"), "vsync", VSYNC_IMMEDIATE)
+        m = _L.bk_gpu_window_set_vsync(self._handle, mode)
         if m < 0:
             _check_window(m)
-        return m
+        return VsyncMode._out(m)
 
     def get_vsync_modes(self):
-        """The vsync modes this window's system offers, in number order (always including `VSYNC_FIFO`)."""
+        """The vsync modes this window's system offers (`VsyncMode`s), in number order (always including
+        `VSYNC_FIFO`)."""
         h = self._handle
-        return list(_list_out(lambda buf, cap, n: _L.bk_gpu_window_vsync_modes(h, buf, cap, n), c_uint32))
+        got = _list_out(lambda buf, cap, n: _L.bk_gpu_window_vsync_modes(h, buf, cap, n), c_uint32)
+        return [VsyncMode._out(m) for m in got]
 
     @property
     def adapter(self):
@@ -592,4 +598,4 @@ class Window(_WindowControls):
 
 
 __all__ = ["Context", "Canvas", "Image", "Window", "default_context", "is_available", "HAS_GPU", "HAS_WINDOW",
-           "VSYNC_FIFO", "VSYNC_MAILBOX", "VSYNC_IMMEDIATE"]
+           "VSYNC_FIFO", "VSYNC_MAILBOX", "VSYNC_IMMEDIATE", "VsyncMode"]

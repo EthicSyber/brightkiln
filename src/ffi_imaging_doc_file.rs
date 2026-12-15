@@ -7,10 +7,11 @@
 use crate::ffi_collide::{fail, lock, out, put};
 use crate::ffi_ecs::{add, find, table, Table};
 use crate::ffi_imaging::{
-    ctl, format_num, free_keep, ierr, input, irun, meta_or_default, new_raster, opt_text, path_arg, raster, terr,
-    BkControl, BkImgMeta, BkImgRaster, WARNINGS,
+    copy_out, ctl, format_num, free_keep, ierr, input, irun, meta_or_default, new_raster, opt_text, path_arg, raster,
+    terr, BkControl, BkImgMeta, BkImgRaster, WARNINGS,
 };
 use crate::ffi_imaging_doc::{doc, new_doc, BkImgDoc};
+use crate::ffi_path::path_out;
 use crate::imaging::doc::{
     self, DocFormat, Document, ExportOptions, ExportedLayer, LayerExportOptions, LoadOptions, Loaded, OraOptions,
     PsdOptions, SaveOptions,
@@ -64,8 +65,9 @@ pub struct BkImgLayerFile {
     pub len: usize,
 }
 
-/// Exported files with their names NUL-terminated for C.
-struct Files(Vec<(ExportedLayer, Vec<u8>)>);
+/// Exported files with their names NUL-terminated for C and, when written to a folder, their paths (the system's
+/// bytes).
+struct Files(Vec<(ExportedLayer, Vec<u8>, Option<Vec<u8>>)>);
 
 static FILES: Mutex<Option<Table<Files>>> = Mutex::new(None);
 
@@ -414,7 +416,7 @@ pub unsafe extern "C" fn bk_img_doc_export_layers(
             .map(|f| {
                 let mut n = f.name.clone().into_bytes();
                 n.push(0);
-                (f, n)
+                (f, n, None)
             })
             .collect();
         *of = add(&FILES, Files(held)) as *mut BkImgLayerFiles;
@@ -444,6 +446,63 @@ pub unsafe extern "C" fn bk_img_doc_export_layers_to(
     })
 }
 
+/// Writes each layer to its own file in the folder `dir`, as `bk_img_doc_export_layers_to` does, and gives the
+/// files in `*out_files` as `bk_img_doc_export_layers` does, but without their bytes (`data` null, `len` 0): each
+/// file's id and name, and its path through `bk_img_layer_files_path`. Free with `bk_img_layer_files_free`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_doc_export_layers_to_files(
+    doc: *const BkImgDoc,
+    dir: *const c_char,
+    dir_len: usize,
+    options: *const c_char,
+    options_len: usize,
+    control: *const BkControl,
+    out_files: *mut *mut BkImgLayerFiles,
+) -> i32 {
+    irun(|| {
+        let of = out(out_files, "the files")?;
+        let p = path_arg(dir, dir_len)?;
+        let o = layer_opts(options, options_len, control)?;
+        let d = self::doc(doc)?;
+        let held = d
+            .export_layers_written(&p, &o)
+            .map_err(ierr)?
+            .into_iter()
+            .map(|(f, path)| {
+                let mut n = f.name.clone().into_bytes();
+                n.push(0);
+                (f, n, Some(path_out(&path)))
+            })
+            .collect();
+        *of = add(&FILES, Files(held)) as *mut BkImgLayerFiles;
+        Ok(BK_OK)
+    })
+}
+
+/// The path file `index` was written to (the system's bytes, not terminated) into `(buf, cap)`; `*out_len` is
+/// its full length. `BK_ERR_INVALID` for files made in memory (`bk_img_doc_export_layers`), which have none.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_layer_files_path(
+    files: *const BkImgLayerFiles,
+    index: usize,
+    buf: *mut u8,
+    cap: usize,
+    out_len: *mut usize,
+) -> i32 {
+    irun(|| {
+        let s = find(&FILES, files as usize, "layer files")?;
+        let g = lock(&s);
+        let Some((_, _, p)) = g.0.get(index) else {
+            return Err(fail(BK_ERR_INVALID, format!("no file {index} (there are {})", g.0.len())));
+        };
+        let Some(p) = p else {
+            return Err(fail(BK_ERR_INVALID, "these files were made in memory: they have no paths"));
+        };
+        copy_out(p, buf, cap, out_len);
+        Ok(BK_OK)
+    })
+}
+
 /// How many files the handle holds.
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_layer_files_count(files: *const BkImgLayerFiles, count: *mut usize) -> i32 {
@@ -466,7 +525,7 @@ pub unsafe extern "C" fn bk_img_layer_files_get(
         let o = out(file, "the file")?;
         let s = find(&FILES, files as usize, "layer files")?;
         let g = lock(&s);
-        let Some((f, n)) = g.0.get(index) else {
+        let Some((f, n, _)) = g.0.get(index) else {
             return Err(fail(BK_ERR_INVALID, format!("no file {index} (there are {})", g.0.len())));
         };
         *o = BkImgLayerFile {

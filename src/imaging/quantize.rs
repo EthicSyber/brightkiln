@@ -188,17 +188,47 @@ const MERGE_ABOVE: usize = 32768;
 /// assert_eq!(pal, vec![[0, 0, 0, 0], [255, 0, 0, 255], [0, 0, 255, 255]]);
 /// ```
 pub fn quantize(img: &Raster, opts: &QuantizeOptions) -> Result<Vec<[u8; 4]>, ImagingError> {
-    quantize_raster_on(img, opts, &Runner::new(opts.threads))
+    quantize_on(img, opts, &Runner::new(opts.threads))
 }
 
-/// [`quantize`] on `run`'s threads, stopping when its cancel flag is set.
-pub(crate) fn quantize_raster_on(
-    img: &Raster,
-    opts: &QuantizeOptions,
-    run: &Runner,
-) -> Result<Vec<[u8; 4]>, ImagingError> {
+/// [`quantize`] on `run`'s threads, stopping with an error of kind
+/// [`ErrorKind::Cancelled`](super::ErrorKind::Cancelled) when its cancel flag is set (between refinement passes; the
+/// palette is the same as without a flag).
+///
+/// ```
+/// use brightkiln::imaging::{quantize, quantize_on, PixelFormat, QuantizeOptions, Raster};
+/// use brightkiln::Runner;
+/// let px = [255, 0, 0, 255, 0, 0, 255, 255];
+/// let img = Raster::from_bytes(2, 1, PixelFormat::RGBA8, &px).unwrap();
+/// let o = QuantizeOptions::default();
+/// assert_eq!(quantize_on(&img, &o, &Runner::new(1)).unwrap(), quantize(&img, &o).unwrap());
+/// ```
+pub fn quantize_on(img: &Raster, opts: &QuantizeOptions, run: &Runner) -> Result<Vec<[u8; 4]>, ImagingError> {
+    quantize_all_on(std::slice::from_ref(img), opts, run)
+}
+
+/// One palette for several rasters together (the frames of an animation), as [`quantize`] chooses one for one
+/// raster: colours are counted over every raster, in order. Each raster is converted to 8-bit RGBA in turn, so
+/// only one converted copy is held at a time.
+///
+/// ```
+/// use brightkiln::imaging::{quantize_all, PixelFormat, QuantizeOptions, Raster};
+/// let a = Raster::from_bytes(1, 1, PixelFormat::RGBA8, &[255, 0, 0, 255]).unwrap();
+/// let b = Raster::from_bytes(1, 1, PixelFormat::RGBA8, &[0, 0, 255, 255]).unwrap();
+/// let pal = quantize_all(&[a, b], &QuantizeOptions::default()).unwrap();
+/// assert_eq!(pal, vec![[255, 0, 0, 255], [0, 0, 255, 255]]);
+/// ```
+pub fn quantize_all(rasters: &[Raster], opts: &QuantizeOptions) -> Result<Vec<[u8; 4]>, ImagingError> {
+    quantize_all_on(rasters, opts, &Runner::new(opts.threads))
+}
+
+/// [`quantize_all`] on `run`'s threads, stopping with an error of kind
+/// [`ErrorKind::Cancelled`](super::ErrorKind::Cancelled) between rasters and refinement passes when its cancel flag is
+/// set (the palette is the same as without a flag).
+pub fn quantize_all_on(rasters: &[Raster], opts: &QuantizeOptions, run: &Runner) -> Result<Vec<[u8; 4]>, ImagingError> {
     let co = ConvertOptions { threads: opts.threads, ..ConvertOptions::default() };
-    quantize_on(1, |_| Ok(img.convert_on(PixelFormat::RGBA8, &co, run)?.to_bytes()), opts, run)
+    let pixels = |k: usize| Ok(rasters[k].convert_on(PixelFormat::RGBA8, &co, run)?.to_bytes());
+    quantize_pixels_on(rasters.len(), pixels, opts, run)
 }
 
 /// [`quantize`] over the pixels of several images together (one palette for all of them, as for the frames of an
@@ -208,12 +238,12 @@ pub(crate) fn quantize_with(
     pixels: impl FnMut(usize) -> Result<Vec<u8>, ImagingError>,
     opts: &QuantizeOptions,
 ) -> Result<Vec<[u8; 4]>, ImagingError> {
-    quantize_on(count, pixels, opts, &Runner::new(1))
+    quantize_pixels_on(count, pixels, opts, &Runner::new(1))
 }
 
-/// [`quantize_with`], stopping with [`ImagingError::cancelled`] between images and refinement passes when
-/// `run`'s cancel flag is set (the palette is the same as without a flag).
-pub(crate) fn quantize_on(
+/// [`quantize_with`], stopping with an error of kind [`ErrorKind::Cancelled`](super::ErrorKind::Cancelled) between
+/// images and refinement passes when `run`'s cancel flag is set (the palette is the same as without a flag).
+pub(crate) fn quantize_pixels_on(
     count: usize,
     mut pixels: impl FnMut(usize) -> Result<Vec<u8>, ImagingError>,
     opts: &QuantizeOptions,
@@ -355,9 +385,11 @@ impl Raster {
         self.to_indexed_on(opts, &Runner::new(opts.threads))
     }
 
-    /// [`Raster::to_indexed`] on `run`'s threads, stopping when its cancel flag is set.
-    pub(crate) fn to_indexed_on(&self, opts: &QuantizeOptions, run: &Runner) -> Result<Raster, ImagingError> {
-        let pal = quantize_raster_on(self, opts, run)?;
+    /// [`Raster::to_indexed`] on `run`'s threads, stopping with an error of kind
+    /// [`ErrorKind::Cancelled`](super::ErrorKind::Cancelled) when its cancel flag is set (the result is the same as
+    /// without a flag).
+    pub fn to_indexed_on(&self, opts: &QuantizeOptions, run: &Runner) -> Result<Raster, ImagingError> {
+        let pal = quantize_on(self, opts, run)?;
         let co = ConvertOptions {
             palette: Some(pal),
             dither: opts.dither,

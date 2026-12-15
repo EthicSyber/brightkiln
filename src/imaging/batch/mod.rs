@@ -235,7 +235,7 @@ pub(crate) use text::STEP_NAMES;
 pub use text::{FileFn, LoadOptions, Sources};
 
 use super::adjust::histogram::{apply_auto, auto_many, equalize_many};
-use super::quantize::quantize_on;
+use super::quantize::quantize_pixels_on;
 use super::{
     AnimatedRaster, ComposeOptions, ConvertOptions, Depth, ErrorKind, ImageMeta, ImagingError, Limits, Mode,
     PixelFormat, QuantizeOptions, Raster, Runner,
@@ -460,7 +460,7 @@ impl Pipeline {
                     let rgba = ConvertOptions { threads: o.threads, ..ConvertOptions::default() };
                     let run = o.runner();
                     let pixels = |k: usize| Ok(canv[k].convert_on(PixelFormat::RGBA8, &rgba, &run)?.to_bytes());
-                    let pal = quantize_on(canv.len(), pixels, &q, &run).map_err(joint)?;
+                    let pal = quantize_pixels_on(canv.len(), pixels, &q, &run).map_err(joint)?;
                     let co = ConvertOptions {
                         palette: Some(pal),
                         dither: q.dither,

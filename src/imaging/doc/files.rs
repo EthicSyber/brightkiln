@@ -517,17 +517,27 @@ impl Document {
         dir: impl AsRef<Path>,
         o: &LayerExportOptions,
     ) -> Result<Vec<PathBuf>, ImagingError> {
-        let dir = dir.as_ref();
+        Ok(self.export_layers_written(dir.as_ref(), o)?.into_iter().map(|(_, p)| p).collect())
+    }
+
+    /// [`Document::export_layers_to`] giving each file (its bytes dropped once written) with its path, for C's
+    /// ids.
+    pub(crate) fn export_layers_written(
+        &self,
+        dir: &Path,
+        o: &LayerExportOptions,
+    ) -> Result<Vec<(ExportedLayer, PathBuf)>, ImagingError> {
         std::fs::create_dir_all(dir)
             .map_err(|e| ImagingError::new(imaging::ErrorKind::Io, format!("cannot make {}: {e}", dir.display())))?;
         let files = self.export_layers(o)?;
-        let mut paths = Vec::with_capacity(files.len());
-        for f in files {
+        let mut out = Vec::with_capacity(files.len());
+        for mut f in files {
             let p = dir.join(&f.name);
             write_file(&p, &f.data)?;
-            paths.push(p);
+            f.data = Vec::new();
+            out.push((f, p));
         }
-        Ok(paths)
+        Ok(out)
     }
 
     /// A layer drawn alone (see [`Document::export_layers`]): `None` when trimmed to nothing.

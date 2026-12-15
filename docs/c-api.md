@@ -73,7 +73,12 @@ The GPU and window functions sit behind `#if defined(BK_GPU)` and `#if defined(B
   and never lets a panic cross into your code.
 - **Threads.** Windows must be used from the main thread; several can be open at once (see [More than one
   window](#more-than-one-window)). Checked handles lock on every call, so they can be used from any thread (see
-  [Audio](#audio)). The message of `bk_last_error_message` belongs to the calling thread.
+  [Audio](#audio)). The message of `bk_last_error_message` belongs to the calling thread. A settings struct read,
+  changed and written back with two calls (`bk_img_doc_layer_info` then `_set_info`) can lose another thread's
+  change made in between: the `_update` calls (`bk_img_doc_layer_update`, `bk_img_meta_update_fields`,
+  `bk_img_anim_update_info`, `bk_physics_world_update_settings`, 0.36) write only the fields their mask names
+  (`BK_IMG_LAYER_SET_*`, `BK_IMG_META_SET_*`, `BK_IMG_ANIM_SET_*`, `BK_PHYSICS_SET_*`) in one locked call, and
+  `bk_img_meta_set_texts`, `_set_chunks` and `_set_segments` replace a whole list at once.
 - **Version.** `bk_version()` gives the library's version as `0x00MMmmpp` (major, minor, patch), to check against the
   header you built with.
 - **Long calls and cancelling.** A `BkControl` (`bk_control_new`, `_free`, `_live_handles`) holds the threads to
@@ -3997,7 +4002,8 @@ The reference list (every `bk_img_` function, grouped):
   `bk_control_progress` and `BkImgProgress`): `bk_img_batch_new`, `_from_text`, `_load`, `_to_text`, `_save`,
   `_clone`, `_free`, `_live_handles`, `_pipeline`, `_set_pipeline`, `_input_count`, `_add_input` (a document
   input as text), `_add_input_bytes`, `_add_input_raster`, `_add_input_anim`, `_clear_inputs`, `_set_output`,
-  `_run`.
+  `_run`, `bk_img_batch_set_settings` and `bk_img_batch_settings` (0.36: `output_format`, `existing`,
+  `animation_in`, `animation_out` and `open` as one text object, as the batch document writes them).
 - Reports (`BkImgTotals`, `BkImgItem` with `BK_IMG_ITEM_*` and `BK_IMG_SKIP_*`, `BkImgOutput`; a written
   `brightkiln_report` document): `bk_img_report_free`, `_live_handles`, `_totals`, `_error`, `_warning`,
   `_summary`, `_item_count`, `_item`, `_item_path`, `_item_warning`, `_item_output`, `_item_output_bytes`,
@@ -4153,8 +4159,10 @@ The reference list (every `bk_img_` function, grouped):
   `_to_bkimage`, `_save`, `_to_ora`, `_save_ora` (OpenRaster, what it cannot hold baked into pixels with a
   warning each), `_to_psd`, `_save_psd` (PSD, options as `PsdOptions` text: `compression`, `grey`; what it cannot
   hold baked or left out with a warning each), `_read_preview` (a null raster when the file has none), `_export`, `_export_to`,
-  `_export_layers`, `_export_layers_to`; the files of `bk_img_doc_export_layers` (`BkImgLayerFile`: id, name,
-  bytes, valid while the handle lives): `bk_img_layer_files_count`, `_get`, `_free`, `_live_handles`.
+  `_export_layers`, `_export_layers_to`, `bk_img_doc_export_layers_to_files` (0.36: the files written, with
+  their paths and no bytes); the files of `bk_img_doc_export_layers` (`BkImgLayerFile`: id, name, bytes, valid
+  while the handle lives): `bk_img_layer_files_count`, `_get`, `_free`, `_live_handles`, `bk_img_layer_files_path`
+  (the system's bytes; files from `_export_layers_to_files` only).
 - Colour management (0.34; `BkImgProfile *` and `BkImgTransform *` handles, immutable once made; `BkImgCurve`
   with `BK_IMG_CURVE_IDENTITY`, `BK_IMG_CURVE_GAMMA`, `BK_IMG_CURVE_SAMPLED`, `BK_IMG_CURVE_PARAMETRIC`;
   `BkImgPrimaries`, `BkImgProfileInfo`, `BkImgIccHeader`): `bk_img_profile_parse`, `_builtin` (`"srgb"`,

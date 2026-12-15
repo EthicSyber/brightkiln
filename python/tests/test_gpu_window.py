@@ -211,7 +211,8 @@ def test_a_following_canvas_takes_the_window_size():
 
 
 def test_gpu_window_options_are_checked():
-    for kw, err in [({"vsync": 3}, ValueError), ({"vsync": "fifo"}, TypeError), ({"follow": 1}, TypeError),
+    for kw, err in [({"vsync": 3}, ValueError), ({"vsync": "fast"}, ValueError), ({"vsync": True}, TypeError),
+                    ({"follow": 1}, TypeError),
                     ({"window_mode": bk.EXCLUSIVE}, ValueError), ({"min_size": (9, 9), "max_size": (5, 5)}, ValueError)]:
         with pytest.raises(err):
             gpu.Window((64, 64), "kilnbad", **kw)

@@ -9,7 +9,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-brightkiln = { path = "..", default-features = false, features = ["audio"] }
+brightkiln = { path = "..", default-features = false, features = ["audio", "window"] }
 
 [[bin]]
 name = "decode_image"
@@ -400,6 +400,12 @@ doc = false
 [[bin]]
 name = "text_ffi_calls"
 path = "fuzz_targets/text_ffi_calls.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "game_ffi_calls"
+path = "fuzz_targets/game_ffi_calls.rs"
 test = false
 doc = false
 

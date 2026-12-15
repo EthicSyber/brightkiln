@@ -143,6 +143,36 @@
   `pick_vsync` takes and gives `VsyncMode` (no error); `WindowOptions` keeps its `u32` fields
   (`SurfaceMode::Follow.into()`). Migration (C): `BkEditorOptions` begins with `struct_size` and has new fields at
   the end: options filled by `bk_editor_options_defaults` need only a rebuild, options made by hand set them.
+- 0.36 1c3: setters that cannot lose a change, C and Python parity with Rust, a fuzz target for the game layer and
+  mode words in Python. Settings read, changed and written back in two calls lost another thread's change made in
+  between (Python's `imaging.Layer`, `Meta` and `Animation` properties and `collide.World`'s settings did so): new C
+  calls write only the fields a mask names, in one locked call, `bk_img_doc_layer_update` (`BK_IMG_LAYER_SET_*`),
+  `bk_img_meta_update_fields` (`BK_IMG_META_SET_*`), `bk_img_anim_update_info` (`BK_IMG_ANIM_SET_*`) and
+  `bk_physics_world_update_settings` (`BK_PHYSICS_SET_*`); every named field is checked before any is set, an
+  unknown bit is refused, and the `_set_info` / `_set_fields` / `_set_settings` calls are the same with every bit.
+  `bk_img_meta_set_texts`, `_set_chunks` and `_set_segments` (new `BkImgChunk`, `BkImgSegment`) replace a whole
+  list in one call, all or nothing. Python's properties use them, so threads setting different properties keep
+  every change, and setting `Meta.text`, `png_chunks` or `jpeg_segments` with a bad entry now leaves the old list
+  (it was half replaced). Batch settings from C and Python (they were batch documents only):
+  `bk_img_batch_set_settings` takes an object of any of `output_format`, `existing`, `animation_in`,
+  `animation_out` and `open`, as the batch document writes them (keys left out keep their values; nothing changes
+  when one is refused), and `bk_img_batch_settings` gives all five; Python's `Batch.settings`, `set_settings(**keys)`
+  and a property for each key. `bk_img_doc_export_layers_to_files` writes the layer files as
+  `bk_img_doc_export_layers_to` does and gives their ids, names and paths (`bk_img_layer_files_path`, the system's
+  bytes; the bytes are not kept); Python's `Document.export_layers_to` returns the paths, as Rust's does. Rust
+  gains `imaging::quantize_on`, `quantize_all` and `quantize_all_on` (one palette for several rasters, as
+  `bk_img_quantize` chooses one) and a public `Raster::to_indexed_on`; `imaging_ffi_calls` compares quantizing up
+  to three rasters together. Python takes modes as words beside the numbers, as the option text writes them:
+  `window_mode="borderless"` (`display.set_mode`, `Window`, `gpu.Window`, `set_window_mode`, `WindowOptions`) and
+  `vsync="mailbox"` (`gpu.Window`, `set_vsync`, `WindowOptions`), and the getters give `bk.WindowMode` /
+  `bk.VsyncMode` members (`IntEnum`s: equal to the numbers and to the old constants, which are now those members,
+  with the word as their `str` and `.word`); blits already took `blend="add"`. A new fuzz target, `game_ffi_calls`,
+  drives surfaces (checked pixel for pixel against Rust), the built-in font, font sets, rich texts and layouts,
+  timers, sprite animations, tile layers and colliders, particle sets and buffers through the C API, and gives every
+  kind's calls freed, made-up, null and other kinds' handles, displays included (never opened: headless), checking
+  each is refused and that every kind's live count is back where it started after each input (the fuzz crate builds
+  brightkiln with `window` for the display calls). Migration (Python): `Document.export_layers_to` returns a list of
+  paths, not a count (`len()` of it is the count).
 
 ## 0.35.0 (2026-12-11)
 

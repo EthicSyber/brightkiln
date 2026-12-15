@@ -685,7 +685,11 @@ without writing); threads, the cancel flag and progress come from the control. `
 final result, in item order, on the calling thread; from C and Python its return value can cancel the run.
 
 A batch is built in code (inputs in memory have no text form) or read from a `brightkiln_batch` document, which
-adds `inputs`, `output`, `output_format`, `existing` and `open` to the pipeline's `steps`:
+adds `inputs`, `output`, `output_format`, `existing` and `open` to the pipeline's `steps`. A batch built in code
+sets those keys (and `animation_in`, `animation_out`) as the document writes them: Rust through its fields, C with
+`bk_img_batch_set_settings(batch, "{\"existing\": \"skip\"}", len)` (and `bk_img_batch_settings` to read them),
+Python with `batch.existing = "skip"`, `batch.output_format = {"fixed": {"webp": {}}}` or
+`batch.set_settings(existing="skip", ...)` (0.36):
 
 ```python
 import os

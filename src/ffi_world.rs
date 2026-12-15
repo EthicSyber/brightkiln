@@ -30,6 +30,19 @@ pub const BK_BODY_KINEMATIC: u32 = 1;
 /// Falls, bounces and is pushed.
 pub const BK_BODY_DYNAMIC: u32 = 2;
 
+/// Setting of `bk_physics_world_update_settings` (a bit of its `which`): `gravity`.
+pub const BK_PHYSICS_SET_GRAVITY: u32 = 1;
+/// `fixed_step`.
+pub const BK_PHYSICS_SET_FIXED_STEP: u32 = 2;
+/// `max_substeps`.
+pub const BK_PHYSICS_SET_MAX_SUBSTEPS: u32 = 4;
+/// `iterations`.
+pub const BK_PHYSICS_SET_ITERATIONS: u32 = 8;
+/// `bounce_threshold`.
+pub const BK_PHYSICS_SET_BOUNCE_THRESHOLD: u32 = 16;
+/// Every setting (`bk_physics_world_set_settings`).
+pub const BK_PHYSICS_SET_ALL: u32 = 31;
+
 /// What `bk_physics_world_add` makes; `bk_body_def_defaults` fills in the defaults.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -283,19 +296,49 @@ pub unsafe extern "C" fn bk_physics_world_set_settings(
     w: *mut BkPhysicsWorld,
     settings: *const BkPhysicsSettings,
 ) -> i32 {
+    update_settings(w, settings, BK_PHYSICS_SET_ALL)
+}
+
+/// Changes only the settings that `which` names (`BK_PHYSICS_SET_*` bits) from `*settings`, under the world's
+/// lock, so calls from several threads changing different settings never lose one (none of them change if a
+/// named one is invalid or `which` has an unknown bit). Changing the fixed step keeps the time saved up.
+#[no_mangle]
+pub unsafe extern "C" fn bk_physics_world_update_settings(
+    w: *mut BkPhysicsWorld,
+    settings: *const BkPhysicsSettings,
+    which: u32,
+) -> i32 {
+    update_settings(w, settings, which)
+}
+
+fn update_settings(w: *mut BkPhysicsWorld, settings: *const BkPhysicsSettings, which: u32) -> i32 {
     with(w, |w| {
         // SAFETY: the caller promises a non-null pointer to readable settings.
         let s = unsafe { settings.as_ref() }.ok_or_else(|| fail(BK_ERR_NULL, "the settings are null"))?;
-        let gravity = finite(s.gravity, "gravity")?;
-        if !s.fixed_step.is_finite() || s.fixed_step <= 0.0 {
+        if which & !BK_PHYSICS_SET_ALL != 0 {
+            return Err(invalid(format!("unknown physics settings {which:#x} (BK_PHYSICS_SET_*)")));
+        }
+        let has = |bit: u32| which & bit != 0;
+        let gravity = if has(BK_PHYSICS_SET_GRAVITY) { finite(s.gravity, "gravity")? } else { w.gravity() };
+        let step = if has(BK_PHYSICS_SET_FIXED_STEP) { s.fixed_step } else { w.fixed_step() };
+        if !step.is_finite() || step <= 0.0 {
             return Err(invalid("the fixed step must be a finite number above 0"));
         }
-        let threshold = amount(s.bounce_threshold, "bounce threshold")?;
-        if !(w.set_gravity(gravity) && w.set_fixed_step(s.fixed_step) && w.set_bounce_threshold(threshold)) {
+        let threshold = if has(BK_PHYSICS_SET_BOUNCE_THRESHOLD) {
+            amount(s.bounce_threshold, "bounce threshold")?
+        } else {
+            w.bounce_threshold()
+        };
+        // Checked above, so none of these refuses (the unnamed ones are set to what they are).
+        if !(w.set_gravity(gravity) && w.set_fixed_step(step) && w.set_bounce_threshold(threshold)) {
             return Err(invalid("a setting is out of range"));
         }
-        w.set_max_substeps(s.max_substeps.max(1));
-        w.set_iterations(s.iterations.max(1));
+        if has(BK_PHYSICS_SET_MAX_SUBSTEPS) {
+            w.set_max_substeps(s.max_substeps.max(1));
+        }
+        if has(BK_PHYSICS_SET_ITERATIONS) {
+            w.set_iterations(s.iterations.max(1));
+        }
         Ok(BK_OK)
     })
 }

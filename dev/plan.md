@@ -263,18 +263,27 @@ layout once and finds fields by name in it); `display.set_mode` and `bk.Window` 
 the software window) so a `WindowOptions` passes to either; `bk.BlitOptions` refuses `pivot="center"` (it depends on
 the image).
 
-## 1c3: next (agreed)
+## 1c3: done
 
-- 1c3: setters that cannot lose a change (C's layer setters, Python's `Meta`, `Animation` and `Layer` properties:
-  a setter per field or one locked read-modify-write); C and Python parity with Rust (batch `output_format`,
-  `existing` and `open` setters, `export_layers_to` giving the paths, public Rust forms of the quantizing calls
-  `imaging_ffi_calls` compares); a `game_ffi_calls` fuzz target calling surfaces, displays (headless), the text
-  engine, timers, animations, tiles and particles with stale and freed handles.
-- Later (after 0.36): the codecs' cancel checks inside decoding, encoding, conversion and the steps that check only
-  before they start (each codec's inner loops, with a bench). `scripts/test_all.sh` runs after 1c3.
-- For 1c3 or 5a (agreed in 1c2b, not done there): words for modes in Python (`window_mode="borderless"`,
-  `vsync="mailbox"`, as the option text writes them) beside the numbers, deciding then what getters give and
-  whether blend modes, body kinds and the like follow.
+Setters that cannot lose a change, parity, `game_ffi_calls`, mode words. Masked updates under one lock
+(`bk_img_doc_layer_update`, `bk_img_meta_update_fields`, `bk_img_anim_update_info`,
+`bk_physics_world_update_settings`, with `BK_*_SET_*` bits; the whole-struct setters are the same with every bit)
+and whole-list replaces (`bk_img_meta_set_texts`, `_set_chunks`, `_set_segments`), used by Python's properties;
+batch settings (`bk_img_batch_set_settings` / `_settings`: `output_format`, `existing`, `animation_in`,
+`animation_out`, `open` as the document writes them; Python properties); `bk_img_doc_export_layers_to_files` and
+`bk_img_layer_files_path` (Python's `export_layers_to` gives the paths); Rust's `imaging::quantize_on`,
+`quantize_all`, `quantize_all_on`, public `Raster::to_indexed_on`; `fuzz/fuzz_targets/game_ffi_calls.rs`; Python's
+`bk.WindowMode` and `bk.VsyncMode` (`IntEnum`s; calls take the word, the member or the number).
+
+Choices made with the maintainer: one masked call per struct rather than a setter per field; the metadata lists'
+replaces and the physics settings (found reviewing the bindings for the same pattern) included; settings as one
+text object, every key written when read back; `export_layers_to` in Python returns the paths (a break, in the
+migration notes); displays in the fuzz target are never opened (no window system under the fuzzer; the fuzz crate
+builds brightkiln with `window` for the display calls). Mode words now only where the option text has words
+(window modes, vsync; blits already took `blend` words). Left for 5a: words for cursor shapes, cursor grab, body
+kinds, particle spawn shapes and the ECS kinds (C has no words for them yet; the same `_Mode` helper). Later (after
+0.36): the codecs' cancel checks inside decoding, encoding, conversion and the steps that check only before they
+start. `scripts/test_all.sh` runs after 1c3; then piece 2 (one text unit, rich text areas) from the 1c3 commit.
 
 ## How pieces go (from 0.33)
 
@@ -294,33 +303,30 @@ Carried as they were at the release; the imaging points are where the editor may
 
 - The C API (5a1): decoding and encoding check a control's cancel flag only before they start (the codecs take no
   cancel flag); conversion likewise. Reading and writing pixels converts with the default conversion options only
-  (convert first for dithering or a background). Paths are UTF-8. Python: `Meta` property setters read the
-  fields and write them back, so two threads setting fields of one `Meta` at once can lose one change (the same
-  for `Animation`'s `plays`, `background` and canvas size). 5b: `bk_img_anim_compose` checks the cancel flag only
-  before it starts (`bk_img_anim_canvases` checks it before each canvas); Python's `Meta.text`, `png_chunks` and
-  `jpeg_segments` setters replace every entry, one call each. 5c1: orient, crop, pad, `alpha_to_grey` and metadata
-  steps check the cancel flag only before they start (tile copies); quantizing counts an image's colours without
-  checking it (between images and refinement passes it does). A newer pipeline document using the 5c steps read by
-  an older brightkiln gives "unknown step", not a version error (the document stays version 1). Python step methods
-  take keyword arguments only (every step's text is an object), and their signatures are generic
+  (convert first for dithering or a background). Paths are UTF-8 (the system's bytes since 0.36 1b1). Python's `Meta`
+  and `Animation` property setters write one field in one locked call since 0.36 1c3. 5b: `bk_img_anim_compose` checks
+  the cancel flag only before it starts (`bk_img_anim_canvases` checks it before each canvas); Python's `Meta.text`,
+  `png_chunks` and `jpeg_segments` setters replace every entry in one call since 0.36 1c3. 5c1: orient, crop, pad,
+  `alpha_to_grey` and metadata steps check the cancel flag only before they start (tile copies); quantizing counts an
+  image's colours without checking it (between images and refinement passes it does). A newer pipeline document using
+  the 5c steps read by an older brightkiln gives "unknown step", not a version error (the document stays version 1).
+  Python step methods take keyword arguments only (every step's text is an object), and their signatures are generic
   (`**options`). 5c2: `bk_img_auto_levels_settings` applied with the levels step differs from auto levels on CMYK
   images (auto levels measures and applies them as RGB); `BK_IMG_OPTIONS_COMPOSITE`'s normal form cannot read a mask
-  (no sources there); `imaging_ffi_calls` compares quantizing one raster only (several have no public Rust call;
-  `tests/ffi_imaging_data.rs` checks them against the quantize step on an animation). 5d1: `on_item` cancels
-  through the control's flag (or the run's own without a control), which stays set after the run (reset the
-  control to use it again); a report's text pointers (`BkImgItem`, `BkImgOutput`) live as long as the report; the
-  output sink stays Rust-only; a custom step's `run` gets fresh handles for every call (a copy of the image, tiles
-  shared). 5d2: Python custom steps run one at a time (each call takes the GIL), and the library keeps their
-  ctypes callbacks in `imaging._HELD` until it calls `release`; `on_item` gets each `Item` with the counts of its
-  outputs and warnings (the report has the lists); memory outputs' bytes are moved into `Output.data` when the
+  (no sources there); `imaging_ffi_calls` compares quantizing up to three rasters (`imaging::quantize_all`, public
+  since 0.36 1c3). 5d1: `on_item` cancels through the control's flag (or the run's own without a control), which stays
+  set after the run (reset the control to use it again); a report's text pointers (`BkImgItem`, `BkImgOutput`) live as
+  long as the report; the output sink stays Rust-only; a custom step's `run` gets fresh handles for every call (a copy
+  of the image, tiles shared). 5d2: Python custom steps run one at a time (each call takes the GIL), and the library
+  keeps their ctypes callbacks in `imaging._HELD` until it calls `release`; `on_item` gets each `Item` with the counts
+  of its outputs and warnings (the report has the lists); memory outputs' bytes are moved into `Output.data` when the
   `Report` is made.
 - image_lab (6b): the C demo is POSIX only (`mkdir`, `opendir`). (`EncodeOptions::with_threads` is public since
   0.36 1b1, and the Rust demo uses it.) The demos are run by the tests, not by
   `scripts/test_all.sh` on their own (`test_image_lab.py` builds and runs the C one).
-- Docs (6a): batch documents are the only way to set a batch's `output_format`, `existing` and `open` options
-  from C and Python (no setters; inputs in memory are added after `bk_img_batch_from_text` / `Batch.from_text`).
-  The guide's examples show the calls, not every option: the Rust documentation of `imaging::batch` is the full
-  list of steps and keys.
+- Docs (6a): a batch's `output_format`, `existing` and `open` options are set from C and Python with
+  `bk_img_batch_set_settings` / `Batch.set_settings` since 0.36 1c3. The guide's examples show the calls, not every
+  option: the Rust documentation of `imaging::batch` is the full list of steps and keys.
 - TIFF JPEG (4k1) is written at 8 bits only and baseline only: our TIFF reader, default libtiff builds and Pillow
   read no 12-bit JPEG pages, and progressive or arithmetic strips are poorly supported by readers.
 - JPEG writing: no DAC segment is written (the default conditioning only); scan scripts hold up to 32 scans; a
@@ -384,20 +390,20 @@ Carried as they were at the release; the imaging points are where the editor may
 ## Left open from 0.34
 
 - 1a: the drawing rules are brightkiln's own (`imaging::doc`), close to the usual editors' but not copies of any:
-  clipped layers blend with their base only (not with what is under the base), a pass-through group's opacity and
-  mask mix inside the rectangle its layers cover, an adjustment layer is never a clipping base, and documents work
-  on the stored sRGB values (no linear light). A group's extent is the bounding box of its layers' rectangles, so a
-  change inside a group marks no more than that box; an adjustment layer marks the whole canvas. The renderer keeps
-  only finished canvas tiles unless made with a `RenderCache` (3a1), which keeps isolated groups' tiles too. The C API's layer setters read the settings and write
-  them back (`bk_img_doc_layer_info` / `_set_info`), so two threads setting fields of one layer at once can lose one
-  change (Python's `Layer` properties likewise).
-- 1b1: `.bkimage` files are read whole into memory (`open` reads the file, then parses it); tiles load all at once
-  (no lazy loading of layers yet). A manifest key a newer version adds needs a version bump (version 1 readers
-  refuse unknown keys, as made by a newer brightkiln). Importing an animation keeps each frame's composed canvas,
-  not the frames as stored (their offsets, disposal and blending): exporting back to an animation is not done
-  yet. Layer export names come from brightkiln's own template (not `batch::Template`), with no `{ext}` or folders.
-  The preview is drawn by flattening the whole document again at save (no reuse of a renderer's tiles). Python's
-  `export_layers_to` gives how many files it wrote (the C call gives no paths); Rust's gives the paths.
+  clipped layers blend with their base only (not with what is under the base), a pass-through group's opacity and mask
+  mix inside the rectangle its layers cover, an adjustment layer is never a clipping base, and documents work on the
+  stored sRGB values (no linear light). A group's extent is the bounding box of its layers' rectangles, so a change
+  inside a group marks no more than that box; an adjustment layer marks the whole canvas. The renderer keeps only
+  finished canvas tiles unless made with a `RenderCache` (3a1), which keeps isolated groups' tiles too. Two threads
+  setting fields of one layer at once keep both through `bk_img_doc_layer_update` (0.36 1c3; Python's `Layer`
+  properties use it); `_set_info` writes every field.
+- 1b1: `.bkimage` files are read whole into memory (`open` reads the file, then parses it); tiles load all at once (no
+  lazy loading of layers yet). A manifest key a newer version adds needs a version bump (version 1 readers refuse
+  unknown keys, as made by a newer brightkiln). Importing an animation keeps each frame's composed canvas, not the
+  frames as stored (their offsets, disposal and blending): exporting back to an animation is not done yet. Layer
+  export names come from brightkiln's own template (not `batch::Template`), with no `{ext}` or folders. The preview is
+  drawn by flattening the whole document again at save (no reuse of a renderer's tiles). Python's `export_layers_to`
+  gives the paths, as Rust's does (`bk_img_doc_export_layers_to_files`, 0.36 1c3).
 - 1b2a: reading checks a data descriptor's CRC only (not its sizes), and does not compare a local header's CRC and
   sizes with the central directory's (the central ones are used, as other readers do). Names differing only in
   case are not caught by `safe_path`. The archive comment is raw bytes (no encoding is defined for it). Archives

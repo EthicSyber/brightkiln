@@ -14,6 +14,8 @@ use crate::imaging::{
 };
 use std::path::{Path, PathBuf};
 
+pub(crate) use super::batch::{settings_from_text, settings_to_text};
+
 /// Option text names no files: a visitor asking for a picture not in the sources gets this error.
 fn no_files(p: &Path) -> std::io::Result<Vec<u8>> {
     Err(std::io::Error::new(

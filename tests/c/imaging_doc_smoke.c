@@ -176,6 +176,29 @@ int main(void) {
     bk_img_meta_free(dec.meta);
     bk_buffer_free(file, file_len);
 
+    /* 1c3: one field set without touching the others; the batch's settings as text */
+    BkImgLayerInfo lu, set = {0};
+    CHECK(bk_img_doc_layer_info(doc, paper, &lu));
+    set.opacity = 0.5f;
+    set.blend = 999; /* not named, not read */
+    CHECK(bk_img_doc_layer_update(doc, paper, &set, BK_IMG_LAYER_SET_OPACITY));
+    BkImgLayerInfo li2;
+    CHECK(bk_img_doc_layer_info(doc, paper, &li2));
+    EXPECT(li2.opacity == 0.5f && li2.blend == lu.blend && li2.visible == lu.visible);
+    set.opacity = lu.opacity;
+    CHECK(bk_img_doc_layer_update(doc, paper, &set, BK_IMG_LAYER_SET_OPACITY));
+    BkImgBatch *batch = NULL;
+    CHECK(bk_img_batch_new(NULL, &batch));
+    const char *st = "{\"existing\": \"skip\"}";
+    CHECK(bk_img_batch_set_settings(batch, st, strlen(st)));
+    char sbuf[512];
+    size_t slen = 0;
+    CHECK(bk_img_batch_settings(batch, (uint8_t *)sbuf, sizeof sbuf - 1, &slen));
+    EXPECT(slen < sizeof sbuf);
+    sbuf[slen] = 0;
+    EXPECT(strstr(sbuf, "\"existing\": \"skip\"") != NULL);
+    bk_img_batch_free(batch);
+
     /* an unknown layer is an error with a message */
     EXPECT(bk_img_doc_remove(doc, 999) == BK_ERR_INVALID);
     char m[128];

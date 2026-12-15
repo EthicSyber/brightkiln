@@ -746,6 +746,7 @@ _wsig = {
     "bk_physics_world_free": [_P],
     "bk_physics_world_settings": [_P, POINTER(_Settings)],
     "bk_physics_world_set_settings": [_P, POINTER(_Settings)],
+    "bk_physics_world_update_settings": [_P, POINTER(_Settings), _U],
     "bk_physics_world_set_gravity": [_P, _V],
     "bk_physics_world_add": [_P, POINTER(_BodyDef), _PU],
     "bk_physics_world_remove": [_P, _U, _S],
@@ -924,10 +925,15 @@ class World:
         _check(_L.bk_physics_world_settings(self._handle, ctypes.byref(s)))
         return s
 
+    # BK_PHYSICS_SET_* by field
+    _BITS = {"gravity": 1, "fixed_step": 2, "max_substeps": 4, "iterations": 8, "bounce_threshold": 16}
+
     def _set(self, field, value):
-        s = self._settings()
+        # Only `field` is written, in one call under the world's lock: setting two settings from two threads at
+        # once cannot lose either.
+        s = _Settings()
         setattr(s, field, value)
-        _check(_L.bk_physics_world_set_settings(self._handle, ctypes.byref(s)))
+        _check(_L.bk_physics_world_update_settings(self._handle, ctypes.byref(s), self._BITS[field]))
 
     @property
     def gravity(self):

@@ -1719,6 +1719,36 @@
 #define BK_BODY_DYNAMIC 2
 
 /**
+ * Setting of `bk_physics_world_update_settings` (a bit of its `which`): `gravity`.
+ */
+#define BK_PHYSICS_SET_GRAVITY 1
+
+/**
+ * `fixed_step`.
+ */
+#define BK_PHYSICS_SET_FIXED_STEP 2
+
+/**
+ * `max_substeps`.
+ */
+#define BK_PHYSICS_SET_MAX_SUBSTEPS 4
+
+/**
+ * `iterations`.
+ */
+#define BK_PHYSICS_SET_ITERATIONS 8
+
+/**
+ * `bounce_threshold`.
+ */
+#define BK_PHYSICS_SET_BOUNCE_THRESHOLD 16
+
+/**
+ * Every setting (`bk_physics_world_set_settings`).
+ */
+#define BK_PHYSICS_SET_ALL 31
+
+/**
  * Every non-empty cell is solid.
  */
 #define BK_TILE_SOLID_ANY 0
@@ -3356,6 +3386,51 @@
 #define BK_IMG_BACKGROUND_RGB 3
 
 /**
+ * Group of `bk_img_meta_update_fields` (a bit of its `which`): `orientation`.
+ */
+#define BK_IMG_META_SET_ORIENTATION 1
+
+/**
+ * `has_gamma` and `gamma`.
+ */
+#define BK_IMG_META_SET_GAMMA 2
+
+/**
+ * `has_chromaticities` and `chromaticities`.
+ */
+#define BK_IMG_META_SET_CHROMATICITIES 4
+
+/**
+ * `has_srgb_intent` and `srgb_intent`.
+ */
+#define BK_IMG_META_SET_SRGB_INTENT 8
+
+/**
+ * `has_density`, `density_x`, `density_y` and `density_unit`.
+ */
+#define BK_IMG_META_SET_DENSITY 16
+
+/**
+ * `has_modified` and `modified`.
+ */
+#define BK_IMG_META_SET_MODIFIED 32
+
+/**
+ * `has_significant_bits` and `significant_bits`.
+ */
+#define BK_IMG_META_SET_SIGNIFICANT_BITS 64
+
+/**
+ * `background_kind` and `background`.
+ */
+#define BK_IMG_META_SET_BACKGROUND 128
+
+/**
+ * Every group (`bk_img_meta_set_fields`).
+ */
+#define BK_IMG_META_SET_ALL 255
+
+/**
  * Frame disposal (`BkImgFrame.dispose`): leave the frame on the canvas.
  */
 #define BK_IMG_DISPOSE_NONE 0
@@ -3424,6 +3499,31 @@
  * After the image data.
  */
 #define BK_IMG_CHUNK_AFTER_IDAT 2
+
+/**
+ * Field of `bk_img_anim_update_info` (a bit of its `which`): `width`.
+ */
+#define BK_IMG_ANIM_SET_WIDTH 1
+
+/**
+ * `height`.
+ */
+#define BK_IMG_ANIM_SET_HEIGHT 2
+
+/**
+ * `plays`.
+ */
+#define BK_IMG_ANIM_SET_PLAYS 4
+
+/**
+ * `has_background` and `background`.
+ */
+#define BK_IMG_ANIM_SET_BACKGROUND 8
+
+/**
+ * Every field `bk_img_anim_set_info` sets.
+ */
+#define BK_IMG_ANIM_SET_ALL 15
 
 /**
  * The luma counts of a histogram (`bk_img_histogram_bins`, `bk_img_histogram_channel`), when it has them.
@@ -3589,6 +3689,46 @@
  * Luminosity.
  */
 #define BK_IMG_LAYER_BLEND_LUMINOSITY 18
+
+/**
+ * Field of `bk_img_doc_layer_update` (a bit of its `fields`): `visible`.
+ */
+#define BK_IMG_LAYER_SET_VISIBLE 1
+
+/**
+ * `locked`.
+ */
+#define BK_IMG_LAYER_SET_LOCKED 2
+
+/**
+ * `clip`.
+ */
+#define BK_IMG_LAYER_SET_CLIP 4
+
+/**
+ * `blend`.
+ */
+#define BK_IMG_LAYER_SET_BLEND 8
+
+/**
+ * `opacity`.
+ */
+#define BK_IMG_LAYER_SET_OPACITY 16
+
+/**
+ * `x` and `y` (pixel layers; ignored for other kinds).
+ */
+#define BK_IMG_LAYER_SET_OFFSET 32
+
+/**
+ * `pass_through` (groups; ignored for other kinds).
+ */
+#define BK_IMG_LAYER_SET_PASS_THROUGH 64
+
+/**
+ * Every field `bk_img_doc_layer_set_info` sets.
+ */
+#define BK_IMG_LAYER_SET_ALL 127
 
 /**
  * What a document was read from (`BkImgLoaded.kind`): a `.bkimage` file.
@@ -8461,6 +8601,46 @@ typedef struct {
 } BkImgText;
 
 /**
+ * A raw PNG chunk for `bk_img_meta_set_chunks`.
+ */
+typedef struct {
+  /**
+   * The four-letter name (ASCII letters).
+   */
+  uint8_t name[4];
+  /**
+   * Where it goes (`BK_IMG_CHUNK_*`).
+   */
+  uint32_t place;
+  /**
+   * The chunk's data (may be null when `len` is 0).
+   */
+  const uint8_t *data;
+  /**
+   * Its length in bytes.
+   */
+  size_t len;
+} BkImgChunk;
+
+/**
+ * A raw JPEG application segment for `bk_img_meta_set_segments`.
+ */
+typedef struct {
+  /**
+   * The marker's second byte, 0xE0 to 0xEF (APP0 to APP15).
+   */
+  uint8_t marker;
+  /**
+   * The contents (may be null when `len` is 0).
+   */
+  const uint8_t *data;
+  /**
+   * Their length in bytes, up to 65 533.
+   */
+  size_t len;
+} BkImgSegment;
+
+/**
  * An image a call made (`bk_img_apply`, `bk_img_auto_orient`): two new handles; the caller frees both.
  */
 typedef struct {
@@ -11924,6 +12104,15 @@ int32_t bk_physics_world_settings(const BkPhysicsWorld *w, BkPhysicsSettings *se
  */
 int32_t bk_physics_world_set_settings(BkPhysicsWorld *w,
                                       const BkPhysicsSettings *settings);
+
+/**
+ * Changes only the settings that `which` names (`BK_PHYSICS_SET_*` bits) from `*settings`, under the world's
+ * lock, so calls from several threads changing different settings never lose one (none of them change if a
+ * named one is invalid or `which` has an unknown bit). Changing the fixed step keeps the time saved up.
+ */
+int32_t bk_physics_world_update_settings(BkPhysicsWorld *w,
+                                         const BkPhysicsSettings *settings,
+                                         uint32_t which);
 
 /**
  * Sets the gravity (finite), in units per second squared.
@@ -18781,6 +18970,16 @@ int32_t bk_img_meta_fields(const BkImgMeta *meta, BkImgMetaFields *fields);
 int32_t bk_img_meta_set_fields(BkImgMeta *meta, const BkImgMetaFields *fields);
 
 /**
+ * Sets only the groups of fields that `which` names (`BK_IMG_META_SET_*` bits) from `*fields`, under the
+ * handle's lock, so calls from several threads changing different fields never lose one
+ * (`bk_img_meta_set_fields` sets them all). Every named group is checked before any is set; the others are not
+ * read.
+ */
+int32_t bk_img_meta_update_fields(BkImgMeta *meta,
+                                  const BkImgMetaFields *fields,
+                                  uint32_t which);
+
+/**
  * The ICC profile: 1 with its name (`name_cap` bytes into `name`, the full length in `*name_len`) and data
  * (`data_cap` bytes into `data`, the full length in `*data_len`), 0 when there is none.
  */
@@ -18929,6 +19128,15 @@ int32_t bk_img_anim_info(const BkImgAnim *anim, BkImgAnimInfo *info);
  */
 int32_t bk_img_anim_set_info(BkImgAnim *anim,
                              const BkImgAnimInfo *info);
+
+/**
+ * Sets only the fields that `which` names (`BK_IMG_ANIM_SET_*` bits) from `*info`, under the handle's lock, so
+ * calls from several threads changing different fields never lose one (`bk_img_anim_set_info` sets them all).
+ * Nothing changes when a named value is invalid or `which` has an unknown bit.
+ */
+int32_t bk_img_anim_update_info(BkImgAnim *anim,
+                                const BkImgAnimInfo *info,
+                                uint32_t which);
 
 /**
  * Frame `index`: its fields into `*frame` and, when `out_raster` is not null, a new handle to a copy of its pixels.
@@ -19187,6 +19395,30 @@ int32_t bk_img_meta_insert_segment(BkImgMeta *meta,
  * Removes raw JPEG segment `index`.
  */
 int32_t bk_img_meta_remove_segment(BkImgMeta *meta, size_t index);
+
+/**
+ * Replaces every text entry with the `count` entries at `texts`, in one call under the handle's lock (every
+ * entry is checked first; nothing changes if one is refused).
+ */
+int32_t bk_img_meta_set_texts(BkImgMeta *meta,
+                              const BkImgText *texts,
+                              size_t count);
+
+/**
+ * Replaces every raw PNG chunk with the `count` chunks at `chunks`, in one call under the handle's lock (every
+ * chunk is checked first; nothing changes if one is refused).
+ */
+int32_t bk_img_meta_set_chunks(BkImgMeta *meta,
+                               const BkImgChunk *chunks,
+                               size_t count);
+
+/**
+ * Replaces every raw JPEG application segment with the `count` segments at `segments`, in one call under the
+ * handle's lock (every segment is checked first; nothing changes if one is refused).
+ */
+int32_t bk_img_meta_set_segments(BkImgMeta *meta,
+                                 const BkImgSegment *segments,
+                                 size_t count);
 
 /**
  * Makes an empty set of sources. Free with `bk_img_sources_free`.
@@ -19684,6 +19916,25 @@ int32_t bk_img_batch_set_output(BkImgBatch *batch,
                                 size_t base_len);
 
 /**
+ * Sets the batch's settings from an object holding any of `output_format`, `existing`, `animation_in`,
+ * `animation_out` and `open`, as the batch document writes them (`{"output_format": {"fixed": {"webp": {}}},
+ * "existing": "skip"}`). Keys left out keep their values; nothing changes when the text is refused. One call
+ * under the handle's lock, so calls from several threads setting different keys never lose one.
+ */
+int32_t bk_img_batch_set_settings(BkImgBatch *batch,
+                                  const char *text,
+                                  size_t text_len);
+
+/**
+ * The batch's settings as text, every key written (`output_format`, `existing`, `animation_in`, `animation_out`
+ * and `open`, defaults too), into `(buf, cap)`; `*out_len` is the full length.
+ */
+int32_t bk_img_batch_settings(const BkImgBatch *batch,
+                              uint8_t *buf,
+                              size_t cap,
+                              size_t *out_len);
+
+/**
  * Runs the batch with run options as text (`in_flight`, `max_in_flight_bytes`, `stop_on_error`, `dry_run`; empty:
  * the defaults) on the control's threads. The control's cancel flag stops the run (items not yet written are
  * not written) and its progress counts (`bk_control_progress`) can be read from any thread while it goes.
@@ -19943,6 +20194,17 @@ int32_t bk_img_doc_layer_info(const BkImgDoc *doc, uint64_t id, BkImgLayerInfo *
 int32_t bk_img_doc_layer_set_info(BkImgDoc *doc,
                                   uint64_t id,
                                   const BkImgLayerInfo *info);
+
+/**
+ * Sets only the settings that `fields` names (`BK_IMG_LAYER_SET_*` bits) from `*info`, reading and writing the
+ * layer under the document's lock, so calls from several threads changing different fields never lose one
+ * (`bk_img_doc_layer_set_info` sets every field). Nothing changes when a named value is out of range or `fields`
+ * has an unknown bit; `fields` 0 changes nothing (one history step either way, as `bk_img_doc_layer_set_info`).
+ */
+int32_t bk_img_doc_layer_update(BkImgDoc *doc,
+                                uint64_t id,
+                                const BkImgLayerInfo *info,
+                                uint32_t fields);
 
 /**
  * The layer's name (UTF-8, not terminated) into `(buf, cap)`; `*len` is its full length.
@@ -20314,6 +20576,29 @@ int32_t bk_img_doc_export_layers_to(const BkImgDoc *doc,
                                     size_t options_len,
                                     const BkControl *control,
                                     size_t *count);
+
+/**
+ * Writes each layer to its own file in the folder `dir`, as `bk_img_doc_export_layers_to` does, and gives the
+ * files in `*out_files` as `bk_img_doc_export_layers` does, but without their bytes (`data` null, `len` 0): each
+ * file's id and name, and its path through `bk_img_layer_files_path`. Free with `bk_img_layer_files_free`.
+ */
+int32_t bk_img_doc_export_layers_to_files(const BkImgDoc *doc,
+                                          const char *dir,
+                                          size_t dir_len,
+                                          const char *options,
+                                          size_t options_len,
+                                          const BkControl *control,
+                                          BkImgLayerFiles **out_files);
+
+/**
+ * The path file `index` was written to (the system's bytes, not terminated) into `(buf, cap)`; `*out_len` is
+ * its full length. `BK_ERR_INVALID` for files made in memory (`bk_img_doc_export_layers`), which have none.
+ */
+int32_t bk_img_layer_files_path(const BkImgLayerFiles *files,
+                                size_t index,
+                                uint8_t *buf,
+                                size_t cap,
+                                size_t *out_len);
 
 /**
  * How many files the handle holds.

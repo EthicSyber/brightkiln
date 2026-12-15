@@ -84,7 +84,8 @@ def test_exports_to_disk(tmp_path):
     assert imaging.open(tmp_path / "flat.webp").format == imaging.Format.WEBP
     doc.export_to(tmp_path / "flat.bin", "png", background=(0, 0, 0))
     assert (tmp_path / "flat.bin").read_bytes() == doc.export("png", background=(0, 0, 0))
-    assert doc.export_layers_to(tmp_path / "layers", names="{id}") == 2
+    paths = doc.export_layers_to(tmp_path / "layers", names="{id}")
+    assert paths == [str(tmp_path / "layers" / "1.png"), str(tmp_path / "layers" / "3.png")]
     assert sorted(p.name for p in (tmp_path / "layers").iterdir()) == ["1.png", "3.png"]
 
 

@@ -52,6 +52,17 @@ pub const BK_IMG_CHUNK_BEFORE_IDAT: u32 = 1;
 /// After the image data.
 pub const BK_IMG_CHUNK_AFTER_IDAT: u32 = 2;
 
+/// Field of `bk_img_anim_update_info` (a bit of its `which`): `width`.
+pub const BK_IMG_ANIM_SET_WIDTH: u32 = 1;
+/// `height`.
+pub const BK_IMG_ANIM_SET_HEIGHT: u32 = 2;
+/// `plays`.
+pub const BK_IMG_ANIM_SET_PLAYS: u32 = 4;
+/// `has_background` and `background`.
+pub const BK_IMG_ANIM_SET_BACKGROUND: u32 = 8;
+/// Every field `bk_img_anim_set_info` sets.
+pub const BK_IMG_ANIM_SET_ALL: u32 = 15;
+
 // ------------------------------------------------------------------ types
 
 /// An animation: a canvas size, frames (each a raster at a place on the canvas, with a delay, disposal and
@@ -191,6 +202,32 @@ pub struct BkImgText {
     pub kind: u32,
     /// 1 to store the value compressed.
     pub compressed: u8,
+}
+
+/// A raw PNG chunk for `bk_img_meta_set_chunks`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct BkImgChunk {
+    /// The four-letter name (ASCII letters).
+    pub name: [u8; 4],
+    /// Where it goes (`BK_IMG_CHUNK_*`).
+    pub place: u32,
+    /// The chunk's data (may be null when `len` is 0).
+    pub data: *const u8,
+    /// Its length in bytes.
+    pub len: usize,
+}
+
+/// A raw JPEG application segment for `bk_img_meta_set_segments`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct BkImgSegment {
+    /// The marker's second byte, 0xE0 to 0xEF (APP0 to APP15).
+    pub marker: u8,
+    /// The contents (may be null when `len` is 0).
+    pub data: *const u8,
+    /// Their length in bytes, up to 65 533.
+    pub len: usize,
 }
 
 static ANIMS: Mutex<Option<Table<AnimatedRaster>>> = Mutex::new(None);
@@ -415,6 +452,38 @@ pub unsafe extern "C" fn bk_img_anim_set_info(anim: *mut BkImgAnim, info: *const
         a.height = i.height;
         a.plays = i.plays;
         a.background = bg;
+        Ok(BK_OK)
+    })
+}
+
+/// Sets only the fields that `which` names (`BK_IMG_ANIM_SET_*` bits) from `*info`, under the handle's lock, so
+/// calls from several threads changing different fields never lose one (`bk_img_anim_set_info` sets them all).
+/// Nothing changes when a named value is invalid or `which` has an unknown bit.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_anim_update_info(anim: *mut BkImgAnim, info: *const BkImgAnimInfo, which: u32) -> i32 {
+    with_anim(anim, |a| {
+        // SAFETY: the caller promises a non-null pointer is valid for reads.
+        let i = unsafe { info.as_ref() }.ok_or_else(|| fail(BK_ERR_NULL, "the info is null"))?;
+        if which & !BK_IMG_ANIM_SET_ALL != 0 {
+            return Err(bad(format!("unknown animation fields {which:#x} (BK_IMG_ANIM_SET_*)")));
+        }
+        let has = |bit: u32| which & bit != 0;
+        if has(BK_IMG_ANIM_SET_BACKGROUND) {
+            a.background = match i.has_background {
+                0 => None,
+                1 => Some(i.background),
+                v => return Err(bad(format!("has_background must be 0 or 1, not {v}"))),
+            };
+        }
+        if has(BK_IMG_ANIM_SET_WIDTH) {
+            a.width = i.width;
+        }
+        if has(BK_IMG_ANIM_SET_HEIGHT) {
+            a.height = i.height;
+        }
+        if has(BK_IMG_ANIM_SET_PLAYS) {
+            a.plays = i.plays;
+        }
         Ok(BK_OK)
     })
 }
@@ -849,28 +918,7 @@ pub unsafe extern "C" fn bk_img_meta_insert_text(meta: *mut BkImgMeta, index: us
     with_meta(meta, |m| {
         // SAFETY: the caller promises a non-null pointer is valid for reads.
         let t = unsafe { text.as_ref() }.ok_or_else(|| fail(BK_ERR_NULL, "the text is null"))?;
-        let kind = match t.kind {
-            BK_IMG_TEXT_LATIN1 => TextKind::Latin1,
-            BK_IMG_TEXT_UTF8 => TextKind::Utf8,
-            v => return Err(bad(format!("unknown text kind {v} (BK_IMG_TEXT_LATIN1 or _UTF8)"))),
-        };
-        let compressed = match t.compressed {
-            0 => false,
-            1 => true,
-            v => return Err(bad(format!("compressed must be 0 or 1, not {v}"))),
-        };
-        let key = str_arg(t.key, t.key_len, "key")?;
-        if key.is_empty() {
-            return Err(bad("a text entry's key may not be empty"));
-        }
-        let e = TextEntry {
-            key,
-            value: str_arg(t.value, t.value_len, "value")?,
-            language: str_arg(t.language, t.language_len, "language")?,
-            translated_key: str_arg(t.translated_key, t.translated_key_len, "translated key")?,
-            kind,
-            compressed,
-        };
+        let e = text_in(t)?;
         let i = insert_at(index, m.text.len(), "text entry")?;
         m.text.insert(i, e);
         Ok(BK_OK)
@@ -956,16 +1004,7 @@ pub unsafe extern "C" fn bk_img_meta_insert_chunk(
 ) -> i32 {
     with_meta(meta, |m| {
         let n = input(name, 4, "chunk name")?;
-        if !n.iter().all(u8::is_ascii_alphabetic) {
-            return Err(bad("a chunk name is four ASCII letters"));
-        }
-        let place = match place {
-            BK_IMG_CHUNK_BEFORE_PLTE => ChunkPlace::BeforePlte,
-            BK_IMG_CHUNK_BEFORE_IDAT => ChunkPlace::BeforeIdat,
-            BK_IMG_CHUNK_AFTER_IDAT => ChunkPlace::AfterIdat,
-            v => return Err(bad(format!("unknown chunk place {v} (BK_IMG_CHUNK_*)"))),
-        };
-        let c = RawChunk { name: [n[0], n[1], n[2], n[3]], data: input(data, len, "chunk data")?.to_vec(), place };
+        let c = chunk_in([n[0], n[1], n[2], n[3]], place, data, len)?;
         let i = insert_at(index, m.png_chunks.len(), "chunk")?;
         m.png_chunks.insert(i, c);
         Ok(BK_OK)
@@ -1021,13 +1060,7 @@ pub unsafe extern "C" fn bk_img_meta_insert_segment(
     len: usize,
 ) -> i32 {
     with_meta(meta, |m| {
-        if !(0xE0..=0xEF).contains(&marker) {
-            return Err(bad(format!("an application segment's marker is 0xE0 to 0xEF, not {marker:#04X}")));
-        }
-        if len > 65533 {
-            return Err(bad(format!("a JPEG segment holds up to 65 533 bytes, not {len}")));
-        }
-        let s = RawSegment { marker, data: input(data, len, "segment data")?.to_vec() };
+        let s = segment_in(marker, data, len)?;
         let i = insert_at(index, m.jpeg_segments.len(), "segment")?;
         m.jpeg_segments.insert(i, s);
         Ok(BK_OK)
@@ -1040,6 +1073,113 @@ pub unsafe extern "C" fn bk_img_meta_remove_segment(meta: *mut BkImgMeta, index:
     with_meta(meta, |m| {
         let i = index_in(index, m.jpeg_segments.len(), "segment")?;
         m.jpeg_segments.remove(i);
+        Ok(BK_OK)
+    })
+}
+
+/// A text entry from C, checked.
+fn text_in(t: &BkImgText) -> Result<TextEntry, i32> {
+    let kind = match t.kind {
+        BK_IMG_TEXT_LATIN1 => TextKind::Latin1,
+        BK_IMG_TEXT_UTF8 => TextKind::Utf8,
+        v => return Err(bad(format!("unknown text kind {v} (BK_IMG_TEXT_LATIN1 or _UTF8)"))),
+    };
+    let compressed = match t.compressed {
+        0 => false,
+        1 => true,
+        v => return Err(bad(format!("compressed must be 0 or 1, not {v}"))),
+    };
+    let key = str_arg(t.key, t.key_len, "key")?;
+    if key.is_empty() {
+        return Err(bad("a text entry's key may not be empty"));
+    }
+    let e = TextEntry {
+        key,
+        value: str_arg(t.value, t.value_len, "value")?,
+        language: str_arg(t.language, t.language_len, "language")?,
+        translated_key: str_arg(t.translated_key, t.translated_key_len, "translated key")?,
+        kind,
+        compressed,
+    };
+    Ok(e)
+}
+
+/// A raw PNG chunk from C, checked.
+fn chunk_in(name: [u8; 4], place: u32, data: *const u8, len: usize) -> Result<RawChunk, i32> {
+    if !name.iter().all(u8::is_ascii_alphabetic) {
+        return Err(bad("a chunk name is four ASCII letters"));
+    }
+    let place = match place {
+        BK_IMG_CHUNK_BEFORE_PLTE => ChunkPlace::BeforePlte,
+        BK_IMG_CHUNK_BEFORE_IDAT => ChunkPlace::BeforeIdat,
+        BK_IMG_CHUNK_AFTER_IDAT => ChunkPlace::AfterIdat,
+        v => return Err(bad(format!("unknown chunk place {v} (BK_IMG_CHUNK_*)"))),
+    };
+    Ok(RawChunk { name, data: input(data, len, "chunk data")?.to_vec(), place })
+}
+
+/// A raw JPEG segment from C, checked.
+fn segment_in(marker: u8, data: *const u8, len: usize) -> Result<RawSegment, i32> {
+    if !(0xE0..=0xEF).contains(&marker) {
+        return Err(bad(format!("an application segment's marker is 0xE0 to 0xEF, not {marker:#04X}")));
+    }
+    if len > 65533 {
+        return Err(bad(format!("a JPEG segment holds up to 65 533 bytes, not {len}")));
+    }
+    Ok(RawSegment { marker, data: input(data, len, "segment data")?.to_vec() })
+}
+
+/// `count` items at `p` (null is fine when `count` is 0).
+fn items<'a, T>(p: *const T, count: usize, what: &str) -> Result<&'a [T], i32> {
+    if count == 0 {
+        return Ok(&[]);
+    }
+    if p.is_null() {
+        return Err(fail(BK_ERR_NULL, format!("the {what} array is null")));
+    }
+    // SAFETY: the caller promises `count` readable items at a non-null `p`.
+    Ok(unsafe { std::slice::from_raw_parts(p, count) })
+}
+
+/// Replaces every text entry with the `count` entries at `texts`, in one call under the handle's lock (every
+/// entry is checked first; nothing changes if one is refused).
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_meta_set_texts(meta: *mut BkImgMeta, texts: *const BkImgText, count: usize) -> i32 {
+    with_meta(meta, |m| {
+        let v = items(texts, count, "text")?.iter().map(text_in).collect::<Result<Vec<_>, _>>()?;
+        m.text = v;
+        Ok(BK_OK)
+    })
+}
+
+/// Replaces every raw PNG chunk with the `count` chunks at `chunks`, in one call under the handle's lock (every
+/// chunk is checked first; nothing changes if one is refused).
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_meta_set_chunks(meta: *mut BkImgMeta, chunks: *const BkImgChunk, count: usize) -> i32 {
+    with_meta(meta, |m| {
+        let v = items(chunks, count, "chunk")?
+            .iter()
+            .map(|c| chunk_in(c.name, c.place, c.data, c.len))
+            .collect::<Result<Vec<_>, _>>()?;
+        m.png_chunks = v;
+        Ok(BK_OK)
+    })
+}
+
+/// Replaces every raw JPEG application segment with the `count` segments at `segments`, in one call under the
+/// handle's lock (every segment is checked first; nothing changes if one is refused).
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_meta_set_segments(
+    meta: *mut BkImgMeta,
+    segments: *const BkImgSegment,
+    count: usize,
+) -> i32 {
+    with_meta(meta, |m| {
+        let v = items(segments, count, "segment")?
+            .iter()
+            .map(|x| segment_in(x.marker, x.data, x.len))
+            .collect::<Result<Vec<_>, _>>()?;
+        m.jpeg_segments = v;
         Ok(BK_OK)
     })
 }

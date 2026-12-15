@@ -502,11 +502,16 @@ and invalidates the old surface.
   screens (draw a UI at `Ui.scale = display.get_scale()`); with `high_dpi=False` one pixel per logical pixel.
 - `resizable=False` stops the user resizing the window. `min_size` and `max_size` limit how far they can, in logical
   pixels (`None`, or 0 on a side, for no limit).
-- `window_mode` opens the window `WINDOWED` (the default), `BORDERLESS` or `MAXIMIZED` (see
-  `display.set_window_mode`). Exclusive fullscreen needs a video mode, so it is chosen once the window is open.
+- `window_mode` opens the window `"windowed"` (the default), `"borderless"` or `"maximized"` (or the constants
+  `WINDOWED`, `BORDERLESS`, `MAXIMIZED`; see `display.set_window_mode`). Exclusive fullscreen needs a video mode, so
+  it is chosen once the window is open.
 
-- `vsync` (0.36) is taken for `gpu.Window`'s sake and checked (`VSYNC_FIFO`, `VSYNC_MAILBOX`, `VSYNC_IMMEDIATE`);
-  the software window paces by frame rate.
+- `vsync` (0.36) is taken for `gpu.Window`'s sake and checked (`"fifo"`, `"mailbox"`, `"immediate"`, or
+  `VSYNC_FIFO`, ...); the software window paces by frame rate.
+
+Modes (0.36): calls take a mode as its word (as the option text writes it), as a member of `bk.WindowMode` /
+`bk.VsyncMode`, or as its number; getters (`get_window_mode`, `get_vsync`, `WindowOptions.window_mode`, ...) give the
+member, which equals the number and the old constants (`bk.BORDERLESS == 1`) and whose `str` is the word.
 
 The keywords' defaults are the C API's (`bk_window_options`), and a `bk.WindowOptions` (below) passes them all at
 once: `display.set_mode(caption="game", **options)`.
@@ -1398,7 +1403,8 @@ list if there is no such monitor or it lists no modes.
 
 ### Window.get_vsync()
 
-How frames are presented now: `VSYNC_FIFO`, `VSYNC_MAILBOX` or `VSYNC_IMMEDIATE`.
+How frames are presented now: a `bk.VsyncMode` (`VSYNC_FIFO`, `VSYNC_MAILBOX` or `VSYNC_IMMEDIATE`; `str` gives
+`"fifo"`, ...).
 
 ### Window.set_vsync(mode)
 
@@ -1406,12 +1412,12 @@ Choose how frames are presented, and return the mode now in use:
 
 | `mode` | What it does |
 |---|---|
-| `gpu.VSYNC_FIFO` | wait for the display's refresh: never tears, may queue one frame (the default; every system has it) |
-| `gpu.VSYNC_MAILBOX` | wait for the refresh, but replace a waiting frame with a newer one: no tearing, less delay |
-| `gpu.VSYNC_IMMEDIATE` | present at once: the least delay, but may tear |
+| `"fifo"`, `gpu.VSYNC_FIFO` | wait for the display's refresh: never tears, may queue one frame (the default; every system has it) |
+| `"mailbox"`, `gpu.VSYNC_MAILBOX` | wait for the refresh, but replace a waiting frame with a newer one: no tearing, less delay |
+| `"immediate"`, `gpu.VSYNC_IMMEDIATE` | present at once: the least delay, but may tear |
 
-A mode the system lacks falls back to `VSYNC_FIFO`. Raises `ValueError` for an unknown mode, `TypeError` for a
-non-int. The software window has no vsync setting: it paces frames by the `fps` you give `run()`.
+A mode the system lacks falls back to `VSYNC_FIFO`. Raises `ValueError` for an unknown mode, `TypeError` for
+anything but a word or an int. The software window has no vsync setting: it paces frames by the `fps` you give `run()`.
 
 ### Window.get_vsync_modes()
 
@@ -7848,6 +7854,11 @@ output format, what to do with files already there and the open options; `imagin
   `imaging.Batch.clear_inputs()`, `imaging.Batch.input_count`.
 - `imaging.Batch.pipeline`: a copy of its pipeline; settable. `imaging.Batch.set_output(output, base="")`;
   `imaging.Batch.copy()`.
+- `imaging.Batch.settings` (0.36): the batch document's `output_format`, `existing`, `animation_in`,
+  `animation_out` and `open`, as a dict with every key; `imaging.Batch.set_settings(**keys)` sets any of them in
+  one call (checked whole: nothing changes when one is refused), and `imaging.Batch.output_format`,
+  `imaging.Batch.existing`, `imaging.Batch.animation_in`, `imaging.Batch.animation_out` and `imaging.Batch.open`
+  read and set one each (`batch.existing = "skip"`, `batch.output_format = {"fixed": {"webp": {}}}`).
 - `imaging.Batch.run(control=None, on_item=None, **options)`: runs it and gives an `imaging.Report`. Keyword
   arguments are the run options (`in_flight`, `max_in_flight_bytes`, `stop_on_error`, `dry_run`); the control
   gives threads, cancelling and `progress`. `on_item(item)` is called with each `imaging.Item`, in item order, on
@@ -7903,7 +7914,8 @@ guide and the Rust documentation of `brightkiln::imaging::doc`; every result is 
   `imaging.Document.export_to(path, format=None, background=None, control=None, profile=None, **options)` (no
   format: from the extension); `imaging.Document.export_layers(format="png", background=None, names=None,
   trim=False, groups=False, hidden=True, control=None, profile=None, **options)` (a list of `imaging.LayerFile`:
-  `id`, `name`, `data`) and `imaging.Document.export_layers_to(folder, ...)` (how many files it wrote).
+  `id`, `name`, `data`) and `imaging.Document.export_layers_to(folder, ...)` (the paths it wrote, a list of
+  `str`; before 0.36 how many).
 - Colour (0.34): `imaging.Document.profile` (the working profile, an `imaging.Profile`: the metadata's, sRGB when
   none; raises for one brightkiln cannot apply), `imaging.Document.assign_profile(profile)` (None: none; the pixels
   keep their values), `imaging.Document.convert_profile(profile)` (every pixel layer and text colour converted, then
