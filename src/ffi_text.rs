@@ -736,6 +736,38 @@ pub unsafe extern "C" fn bk_rich_text_push_span(
     })
 }
 
+/// Adds a span with a tag (0.36), as `bk_rich_text_push_span` adds one: `tag` is a number of your own (0: none)
+/// that layout ignores and hit testing reports (`bk_layout_span_at`); in a UI label, a tagged span is a link.
+#[no_mangle]
+pub unsafe extern "C" fn bk_rich_text_push_span_tagged(
+    rich: *mut BkRichText,
+    start: usize,
+    end: usize,
+    css: *const c_char,
+    len: usize,
+    tag: u64,
+) -> i32 {
+    with_rich(rich, |r| {
+        let style = css_arg(css, len, "span's style")?;
+        let range = range_ok(r.text(), start, end)?;
+        r.push_tagged_span(range, style, tag).map_err(|e| invalid(e.message().to_string()))?;
+        Ok(BK_OK)
+    })
+}
+
+/// Span `index`'s tag (0: none; 0.36) to `*tag`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_rich_text_span_tag(rich: *const BkRichText, index: usize, tag: *mut u64) -> i32 {
+    with_rich(rich as *mut BkRichText, |r| {
+        let o = out(tag, "the tag")?;
+        let n = r.spans().len();
+        let s =
+            r.spans().get(index).ok_or_else(|| invalid(format!("the rich text has {n} spans, not {}", index + 1)))?;
+        *o = s.tag;
+        Ok(BK_OK)
+    })
+}
+
 /// Replaces the root style (CSS declaration text).
 #[no_mangle]
 pub unsafe extern "C" fn bk_rich_text_set_root(rich: *mut BkRichText, css: *const c_char, len: usize) -> i32 {
@@ -972,6 +1004,35 @@ pub unsafe extern "C" fn bk_layout_offset_at(
         *o = at;
         put(affinity, c_affinity(a));
         Ok(BK_OK)
+    })
+}
+
+/// The innermost tagged span under a point (pixels from the top-left corner; 0.36): the grapheme cluster whose box
+/// holds the point, then of the tagged spans holding it the innermost. Its tag to `*tag` and its whole range to
+/// `*start` and `*end` (any may be null), returning 1; 0 when no tagged span lies under the point (between a line's
+/// end and the box's edge, above or below the lines, over a line break). `BK_ERR_INVALID` for NaN.
+#[no_mangle]
+pub unsafe extern "C" fn bk_layout_span_at(
+    layout: *const BkLayout,
+    x: f32,
+    y: f32,
+    tag: *mut u64,
+    start: *mut usize,
+    end: *mut usize,
+) -> i32 {
+    with_layout(layout, |l| {
+        if x.is_nan() || y.is_nan() {
+            return Err(invalid("the point is not a number"));
+        }
+        match l.layout.span_at(x, y) {
+            Some(s) => {
+                put(tag, s.tag);
+                put(start, s.range.start);
+                put(end, s.range.end);
+                Ok(1)
+            }
+            None => Ok(0),
+        }
     })
 }
 

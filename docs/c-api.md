@@ -185,7 +185,9 @@ into UTF-8 text (an offset inside a UTF-8 sequence, or text that is not UTF-8, g
 - **Rich text** (`BkRichText`): `bk_rich_text_new` (text and a root style), `_clone`, `_push_span` (a byte range
   and its style; spans nest as elements do, one with the same range as another overriding it), `_set_root`,
   `_replace_range` (spans move with the text as in an editor: edges inside the range go to the new text's end, so
-  typing at a span's end joins it; spans left empty go), `_text`, `_root`, `_span_count` and `_span`.
+  typing at a span's end joins it; spans left empty go), `_text`, `_root`, `_span_count` and `_span`. A span can
+  carry a tag (0.36): `bk_rich_text_push_span_tagged(rich, start, end, css, len, tag)` adds one with a number of
+  yours (0 for none; a link's target in a table you keep, say), `bk_rich_text_span_tag` reads it back.
 - **Layouts** (`BkLayout`, from `bk_font_set_layout(set, rich, options)`): options are text, `{"width": 200,
   "align": "center", "tab_size": 4}` (`width` in pixels, left out for no wrapping; `align` one of `start` or
   `left`, `end` or `right`, `center`, `justify`; tab stops every `tab_size` spaces, 8 by default). A layout owns a
@@ -196,7 +198,9 @@ into UTF-8 text (an offset inside a UTF-8 sequence, or text that is not UTF-8, g
   `_decorations` (`BkTextDecoration`: `kind` a `BK_TEXT_UNDERLINE`, `_OVERLINE` or `_LINE_THROUGH`, `style` a
   `BK_TEXT_DECORATION_*`, its span, top, thickness and colour) fill arrays. Hit testing: `bk_layout_offset_at`
   (the nearest grapheme boundary to a point, with its affinity, `BK_TEXT_UPSTREAM` past a wrapped line's end),
-  `_caret` (a rectangle one pixel wide) and `_selection_rects` (one per line). `bk_layout_draw` draws onto a
+  `_caret` (a rectangle one pixel wide), `_selection_rects` (one per line) and `bk_layout_span_at(layout, x, y,
+  &tag, &start, &end)` (0.36: the innermost tagged span under a point, its tag and whole range, returning 1; 0 off
+  the text or over untagged text; layout ignores tags). `bk_layout_draw` draws onto a
   surface; `bk_gpu_draw_layout` (`BK_GPU`) onto a GPU canvas. Layout positions are pixels from the top-left
   corner of the first line box.
 - **Glyphs for your own renderer**: each `BkTextGlyph` gives its face, glyph id, size, synthesis (`oblique`
@@ -1953,9 +1957,12 @@ viewport, and a removed or never-made id is `BK_ERR_INVALID` (as is a call that 
 - **Look**: `BkUiStyle` holds four `BkUiStateColors` (normal, hovered, pressed, disabled; `0xRRGGBBAA`), the default
   padding, `text_px` and `border_width`; `BkUiTheme` holds one style per kind and part (panels, splits, tabs, scroll
   boxes and scrollbars, docks, floating windows and drop targets, views, rows and column headers, menus, dialogs and
-  their title bars, colour pickers), the focus, selection and `dim` colours, the theme-wide lengths, and the text
-  caret's `caret_blink` (seconds per phase on `bk_ui_step`'s clock, 0.5; 0 steady) and `caret_width` (logical
-  pixels, 1). `bk_ui_theme_default` fills one; `bk_ui_set_theme` / `bk_ui_theme(ui,
+  their title bars, colour pickers), the focus, selection (`selection_inactive` while the window is unfocused) and
+  `dim` colours, the theme-wide lengths, and the text caret's `caret_blink` (seconds per phase on `bk_ui_step`'s
+  clock, 0.5; 0 steady) and `caret_width` (logical pixels, 1). Its first field, `struct_size`, is set by the caller
+  before any call (`BkUiTheme t = {.struct_size = sizeof(BkUiTheme)};`), so later versions can add fields at the
+  end (0.36).
+  `bk_ui_theme_default` fills one; `bk_ui_set_theme` / `bk_ui_theme(ui,
   &theme)`, `bk_ui_set_style` (null goes back to the theme) / `bk_ui_style(ui, id, &style)` (its own style, or the
   theme's for its kind) and `_style` read and change them. `bk_ui_register_font` copies a `BkFont` (it stays yours;
   the built-in font is `BK_UI_BUILTIN_FONT`), `_set_font` picks one per widget; `bk_ui_register_image` copies a
@@ -1963,7 +1970,7 @@ viewport, and a removed or never-made id is `BK_ERR_INVALID` (as is a call that 
   viewports, and `_set_gpu_image` (`BK_GPU`) draws an image from a `BkGpuImage` of the same size on canvases of its
   context.
 - **Controls**: `bk_ui_checked` (1 or 0)/`_set_checked`; `bk_ui_value`/`_set_value`, `_slider_range`,
-  `_set_slider_step` (null for none)/`_slider_step` (1 with the step, 0 for none); `bk_ui_caret` (a character offset),
+  `_set_slider_step` (null for none)/`_slider_step` (1 with the step, 0 for none); `bk_ui_caret` (a byte offset),
   `_set_max_chars` (null for no limit)/`_max_chars`, `_type_text`; `bk_ui_viewport_point` maps a physical pixel to
   image pixels (1 inside, 0 outside). Your own `set` calls queue no events.
 - **Focus and input**: `bk_ui_focus`, `_focused` (1 with the id, 0 for none), `_clear_focus`,
@@ -2018,8 +2025,14 @@ int main(void) {
   rich labels from a `BkRichText`, copied: `bk_ui_add_rich_label`, `bk_ui_set_rich_text` and `bk_ui_rich_text` (a
   new handle, or null for a plain label); `bk_ui_set_placeholder` and `bk_ui_placeholder` (a text input's or area's
   text shown while it is empty); `bk_ui_set_window_focus` (the window lost or got the keyboard focus: the caret is
-  hidden meanwhile; `bk_ui_handle_event` does it for the focus events). The UI's text calls count characters, the
-  text engine's bytes.
+  hidden meanwhile; `bk_ui_handle_event` does it for the focus events). The UI's text calls count bytes, as the
+  text engine does (0.36; see [Text editing](#text-editing)).
+- **Links** (0.36): a rich label's tagged spans (`bk_rich_text_push_span_tagged`) are links, drawn in the theme's
+  `link` colour where their own style sets none (`link_hover` under the pointer). Over one the cursor is
+  `BK_CURSOR_HAND` and `bk_ui_hovered_link(ui, &label, &tag)` gives 1 (0 over none); a click on it (pressed and
+  released on the same link) queues `BK_UI_EVENT_LINK` with the tag in `data`. A label with links takes the
+  keyboard focus: Tab walks its links one by one (the focus outline goes around the link), and Enter, Space or
+  accept opens the focused one. Links are hit tested where the label was last drawn.
 
 ```c
 #include <stdint.h>
@@ -2100,7 +2113,7 @@ int main(void) {
       "button.normal.background = 120 60 40\n"
       "button.hovered.background = 150 80 50\n"
       "button.text_px = 18\n";
-  BkUiTheme warm;
+  BkUiTheme warm = {.struct_size = sizeof(BkUiTheme)};
   uint32_t line = 0;
   if (bk_ui_theme_from_text(text, strlen(text), &line, &warm) != BK_OK) return 1;
   int ok = warm.button.normal.background == 0x783c28ffu && warm.button.text_px == 18.0f;
@@ -2113,7 +2126,7 @@ int main(void) {
   if (bk_ui_theme_to_text(&warm, NULL, 0, &len) != BK_OK) return 3;
   char *buf = malloc(len);
   if (!buf || bk_ui_theme_to_text(&warm, (uint8_t *)buf, len, &len) != BK_OK) return 4;
-  BkUiTheme copy;
+  BkUiTheme copy = {.struct_size = sizeof(BkUiTheme)};
   ok = ok && bk_ui_theme_from_text(buf, len, NULL, &copy) == BK_OK;
   ok = ok && memcmp(&copy, &warm, sizeof copy) == 0;
   free(buf);
@@ -2524,11 +2537,16 @@ int main(void) {
 ### Text editing
 
 Text inputs (one line) and text areas (`bk_ui_add_text_area`, many lines) share one editor: selection, undo,
-the clipboard, word and line keys, double and triple clicks, and IME composition. Positions are character offsets
-into the whole text (a line break counts 1).
+the clipboard, word and line keys, double and triple clicks, and IME composition. Positions are byte offsets into
+the whole text's UTF-8, on character boundaries, as the text engine counts (a line break is 1; 0.36: before, they were
+character offsets). An offset inside a character is refused with `BK_ERR_INVALID`.
+
+- `bk_ui_text_chars` gives the length in characters (what `bk_ui_set_max_chars` limits, the one count in characters),
+  and `bk_ui_text_bytes_to_chars` / `bk_ui_text_chars_to_bytes` turn offsets from one unit to the other (a language
+  whose strings count characters, as Python's do, uses them; each counts within one line).
 
 - `bk_ui_text`/`_set_text` read and replace the whole text; `bk_ui_caret`, `bk_ui_text_selection(ui, id, &anchor,
-  &caret)`, `_set_text_selection`, `_selected_text`, `_text_len`, `_text_line_count`.
+  &caret)`, `_set_text_selection`, `_selected_text`, `_text_len` (bytes), `_text_line_count`.
 - `bk_ui_replace_range(ui, id, start, end, s, len)` edits (undoable on its own, no event); `bk_ui_type_text` types
   into the focused one, replacing its selection. `bk_ui_set_max_chars`/`_max_chars`, `bk_ui_set_wrap` /
   `bk_ui_wrap(ui, id)` (text areas, and labels since 0.35, which then wrap at the width the layout gives them and
@@ -2540,7 +2558,7 @@ into the whole text (a line break counts 1).
   empty; it is called again with a larger buffer when the text did not fit), and `set(user, s, len)`. Null goes back to
   the Ui's own. The same callback rules as for row sources apply ("inside a clipboard callback").
 - IME: `bk_ui_ime_wanted` (1 while a text widget has focus: turn the platform's text input on),
-  `bk_ui_ime_preedit(ui, s, len, &range)` (the composition and its cursor range, a `BkUiRange`, or null),
+  `bk_ui_ime_preedit(ui, s, len, &range)` (the composition and its cursor range in bytes of `s`, a `BkUiRange`, or null),
   `_ime_commit`, `_ime_cancel`, and `bk_ui_ime_rect` (the caret's rectangle as of the last draw, for the IME window).
 
 ```c
@@ -2755,7 +2773,7 @@ int main(void) {
   BkUi *ui = NULL;
   uint32_t play, fade, panel;
   BkUiEvent e;
-  BkUiTheme theme;
+  BkUiTheme theme = {.struct_size = sizeof(BkUiTheme)};
   float v[4];
   const float gone[4] = {0, 0, 0, 0};
   const float right[4] = {40, 0, 0, 0};

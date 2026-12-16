@@ -70,14 +70,6 @@ pub(super) struct Ctx<'a> {
     pub scale: f32,
 }
 
-/// A line's place in the text, by bytes and characters (see [`TextEditor::byte_of`]).
-#[derive(Clone, Copy, Debug, Default)]
-pub(super) struct Mark {
-    pub line: usize,
-    pub col: usize,
-    pub byte: usize,
-}
-
 /// The layouts and rows of an editor.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Lines {
@@ -175,71 +167,11 @@ impl TextEditor {
         self.multi && self.wrap
     }
 
-    /// Byte offset of character `col` of line `l`, counted from the nearest of the line's ends, the caret and the
-    /// anchor.
-    pub(super) fn byte_of(&self, l: usize, col: usize) -> usize {
-        let line = &self.lines[l];
-        let len = self.line_len(l);
-        let col = col.min(len);
-        let mut best = (0usize, 0usize, col); // (col, byte, distance)
-        if len - col < best.2 {
-            best = (len, line.len(), len - col);
-        }
-        for m in self.marks.get() {
-            if m.line == l && m.col <= len && m.byte <= line.len() && line.is_char_boundary(m.byte) {
-                let d = m.col.abs_diff(col);
-                if d < best.2 {
-                    best = (m.col, m.byte, d);
-                }
-            }
-        }
-        let (c0, b0, _) = best;
-        if col >= c0 {
-            line[b0..].char_indices().nth(col - c0).map_or(line.len(), |(b, _)| b0 + b)
-        } else {
-            line[..b0].char_indices().rev().nth(c0 - col - 1).map_or(0, |(b, _)| b)
-        }
-    }
-
-    /// The character offset of byte `b` (a character boundary) of line `l`, counted as [`Self::byte_of`] does.
-    pub(super) fn col_of(&self, l: usize, b: usize) -> usize {
-        let line = &self.lines[l];
-        let b = b.min(line.len());
-        let len = self.line_len(l);
-        let mut best = (0usize, 0usize, b);
-        if line.len() - b < best.2 {
-            best = (len, line.len(), line.len() - b);
-        }
-        for m in self.marks.get() {
-            if m.line == l && m.col <= len && m.byte <= line.len() && line.is_char_boundary(m.byte) {
-                let d = m.byte.abs_diff(b);
-                if d < best.2 {
-                    best = (m.col, m.byte, d);
-                }
-            }
-        }
-        let (c0, b0, _) = best;
-        if b >= b0 {
-            c0 + line[b0..b].chars().count()
-        } else {
-            c0 - line[b..b0].chars().count()
-        }
-    }
-
-    /// Note where a position is in bytes (slot 0: the caret, 1: the anchor).
-    pub(super) fn remember(&self, slot: usize, pos: usize) {
-        let (l, c) = self.lc(pos.min(self.total));
-        let b = self.byte_of(l, c);
-        let mut m = self.marks.get();
-        m[slot] = Mark { line: l, col: c, byte: b };
-        self.marks.set(m);
-    }
-
     /// The caret's byte in its line, and the composition's length in bytes, while composing.
     fn composing(&self) -> Option<(usize, usize, usize)> {
         let (p, _) = self.preedit.as_ref()?;
-        let (l, c) = self.lc(self.caret);
-        Some((l, self.byte_of(l, c), p.len()))
+        let (l, b) = self.lc(self.caret);
+        Some((l, b, p.len()))
     }
 
     /// A byte of line `l` as a byte of its layout (after the composition, on the caret's line).
@@ -585,12 +517,12 @@ impl TextEditor {
     /// (row, line, row within the line) of a position with an affinity (at a wrap point, upstream is the row
     /// before).
     pub(super) fn pos_row(&self, pos: usize, aff: Affinity) -> (usize, usize, usize) {
-        let (l, c) = self.lc(pos.min(self.total));
+        let (l, b) = self.lc(pos.min(self.total));
         let rows = self.line_rows(l);
         if rows.len() == 1 {
             return (self.first_row(l), l, 0);
         }
-        let b = self.byte_of(l, c) as u32;
+        let b = b as u32;
         let mut k = rows.partition_point(|&o| o <= b).saturating_sub(1);
         if aff == Affinity::Upstream && k > 0 && rows[k] == b {
             k -= 1;
@@ -618,12 +550,10 @@ impl TextEditor {
     pub(super) fn caret_at(&mut self, ctx: &Ctx) -> (f32, usize) {
         let (row, l, k) = self.pos_row(self.caret, self.affinity);
         let lay = self.lay(ctx, l);
-        let c = self.caret - self.starts[l];
-        let mut b = self.lay_byte(l, self.byte_of(l, c));
+        let mut b = self.lay_byte(l, self.caret - self.starts[l]);
         let mut aff = self.affinity;
         if let Some((p, cursor)) = &self.preedit {
-            let end = cursor.map_or(p.chars().count(), |c| c.1);
-            b += p.char_indices().nth(end).map_or(p.len(), |(i, _)| i);
+            b += cursor.map_or(p.len(), |c| c.1);
             aff = Affinity::Downstream;
         }
         let r = lay.caret(b, aff);
@@ -640,8 +570,7 @@ impl TextEditor {
             return (self.starts[l], Affinity::Downstream);
         };
         let (b, aff) = lay.offset_at(x - self.shift(l) as f32, line.top + line.height * 0.5);
-        let b = self.line_byte(l, b);
-        (self.starts[l] + self.col_of(l, b), aff)
+        (self.starts[l] + self.line_byte(l, b), aff)
     }
 
     /// Move the caret `delta` rows (keeping the x it aims at); past the first or last row, to the very start or
@@ -692,7 +621,7 @@ impl TextEditor {
             rows[k + 1] as usize
         };
         let aff = if end && !last { Affinity::Upstream } else { Affinity::Downstream };
-        (self.starts[l] + self.col_of(l, b), aff)
+        (self.starts[l] + b, aff)
     }
 
     /// The widest line laid out so far, after laying out the lines `first..last` and the caret's line (lines that
@@ -731,19 +660,30 @@ impl TextEditor {
                 self.anchor
             ));
         }
-        // Positions convert as counting from the line's start does.
+        // Positions on character boundaries, and the character counts as counted.
         for pos in [self.caret, self.anchor] {
-            let (l, c) = self.lc(pos);
-            if self.lines[l].len() <= 1 << 14 {
-                let b = self.byte_of(l, c);
-                let want = self.lines[l].char_indices().nth(c).map_or(self.lines[l].len(), |(b, _)| b);
-                if b != want || self.col_of(l, b) != c {
-                    return Err(format!("position {pos}: byte {b}, counted {want}"));
+            let (l, b) = self.lc(pos);
+            if !self.lines[l].is_char_boundary(b) {
+                return Err(format!("position {pos}: byte {b} of line {l} inside a character"));
+            }
+        }
+        if self.cstarts.len() != n {
+            return Err(format!("{} character starts for {n} lines", self.cstarts.len()));
+        }
+        if self.total <= 1 << 16 {
+            let mut cs = 0;
+            for (l, line) in self.lines.iter().enumerate() {
+                if self.cstarts[l] != cs {
+                    return Err(format!("line {l} starts at character {} not {cs}", self.cstarts[l]));
                 }
+                cs += line.chars().count() + 1;
+            }
+            if cs - 1 != self.chars {
+                return Err(format!("{} characters, counted {}", self.chars, cs - 1));
             }
         }
         let (a, b) = self.sel();
-        if a > b || self.slice(a, b).chars().count() != b - a {
+        if a > b || self.slice(a, b).len() != b - a {
             return Err(format!("selection {a}..{b}"));
         }
         if self.geo.lh != ctx.lh || self.geo.font != ctx.font.0 || self.geo.px.to_bits() != ctx.px.to_bits() {
@@ -770,7 +710,7 @@ impl TextEditor {
             return Err(format!("line {l}'s rows {:?}, laid out {:?}", self.line_rows(l), fresh));
         }
         let lay = self.lay(ctx, l);
-        let bt = self.byte_of(l, self.caret - self.starts[l]);
+        let bt = self.caret - self.starts[l];
         if !crate::unicode::is_grapheme_boundary(&self.lines[l], bt) {
             return Ok(());
         }
@@ -848,8 +788,8 @@ fn draw_rows(
         if selecting {
             let (ls, le) = (e.starts[l], e.line_end(l));
             if a <= le && b >= ls {
-                let ba = e.lay_byte(l, e.byte_of(l, a.max(ls) - ls));
-                let bb = e.lay_byte(l, e.byte_of(l, b.min(le) - ls));
+                let ba = e.lay_byte(l, a.max(ls) - ls);
+                let bb = e.lay_byte(l, b.min(le) - ls);
                 let mut rects: Vec<(usize, Rect)> = Vec::new();
                 for rect in lay.selection_rects(ba..bb) {
                     let Some(k) = lay.lines().iter().position(|ln| (ln.top - rect.y).abs() < 1e-3) else { continue };

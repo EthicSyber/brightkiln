@@ -18,7 +18,11 @@
 //! and alignments changed from code, the text fields' alignment, placeholders, IME compositions, the window's focus
 //! and the caret's theme keys; after every step each text field checks itself (`Ui::check_text_field`: positions
 //! that convert as counting does, the selection in order, rows in order and matching the caret line's layout, the
-//! caret found again by hit testing).
+//! caret found again by hit testing). 0.36 2a: positions are bytes; selections and replacements set from code at
+//! fuzzed offsets (inside characters too, which must be refused, and only those), the converters to characters and
+//! back checked against counting. 0.36 2b1: the rich label holds links (tagged spans, set again from code over
+//! fuzzed ranges), hovered, clicked and walked by Tab; the hovered link and every link event name a link the label
+//! has.
 use brightkiln::actions::Mods;
 use brightkiln::keys::*;
 use brightkiln::text::{Align, RichText, Style};
@@ -129,7 +133,9 @@ fn build() -> (Ui, Vec<WidgetId>, Vec<CommandId>, WidgetId, WidgetId) {
     ui.set_text_overflow(fixed, TextOverflow::Ellipsis).unwrap();
     ui.set_max_lines(fixed, Some(2)).unwrap();
     let mut rich = RichText::new(TEXTS[1], Style::new());
-    rich.push_span(2..9, Style::new().size_px(24.0)).unwrap();
+    rich.push_tagged_span(2..9, Style::new().size_px(24.0), 7).unwrap();
+    rich.push_tagged_span(4..6, Style::new(), 8).unwrap();
+    rich.push_tagged_span(30..40, Style::new().color([0.5, 0.5, 0.5, 1.0]), 9).unwrap();
     let rich_label = ui.add_rich_label(col, &rich).unwrap();
     ui.set_wrap(rich_label, true).unwrap();
     ui.set_placeholder(input, "Type here").unwrap();
@@ -186,14 +192,19 @@ fn check(ui: &mut Ui, grid: WidgetId, given: &[u64], ws: &[WidgetId]) {
             panic!("text field {w:?}: {e}");
         }
         let _ = ui.is_truncated(w);
-        if let Some((a, c)) = ui.text_selection(w) {
-            let (lo, hi) = (a.min(c), a.max(c));
-            let sel: String = ui.text(w).unwrap().chars().skip(lo).take(hi - lo).collect();
-            assert_eq!(ui.selected_text(w), Some(sel), "the selection is the text between its ends");
-        }
         if let (Some((a, c)), Some(len)) = (ui.text_selection(w), ui.text_len(w)) {
+            let text = ui.text(w).unwrap().to_string();
             assert!(a <= len && c <= len, "selection {a}, {c} of {len}");
-            assert_eq!(ui.text(w).map(|t| t.chars().count()), Some(len));
+            assert!(text.is_char_boundary(a) && text.is_char_boundary(c), "selection {a}, {c} in {text:?}");
+            let (lo, hi) = (a.min(c), a.max(c));
+            assert_eq!(ui.selected_text(w).as_deref(), Some(&text[lo..hi]), "the selection is the text between its ends");
+            assert_eq!(len, text.len());
+            assert_eq!(ui.text_chars(w), Some(text.chars().count()));
+            for at in [a, c] {
+                let chars = text[..at].chars().count();
+                assert_eq!(ui.text_bytes_to_chars(w, at), Some(chars));
+                assert_eq!(ui.text_chars_to_bytes(w, chars), Some(at));
+            }
         }
     }
     let (vw, vh) = ui.viewport();
@@ -214,6 +225,10 @@ fn check(ui: &mut Ui, grid: WidgetId, given: &[u64], ws: &[WidgetId]) {
     }
     if let Some(f) = ui.focused() {
         assert!(ui.contains(f));
+    }
+    if let Some((w, tag)) = ui.hovered_link() {
+        let has = ui.rich_text(w).is_some_and(|r| r.spans().iter().any(|s| s.tag == tag && !s.range.is_empty()));
+        assert!(has, "hovered link {tag} of {w:?}");
     }
     let dialogs = ui.dialogs();
     for &d in &dialogs {
@@ -369,7 +384,7 @@ fuzz_target!(|data: &[u8]| {
                     let _ = ui.set_color_picker_depth(w, if b(3) & 1 == 0 { 8 } else { 16 });
                 }
             },
-            _ if b(3) & 1 == 1 => match b(2) % 8 {
+            _ if b(3) & 1 == 1 => match b(2) % 11 {
                 0 => {
                     let _ = ui.set_wrap(ws[4], b(1) & 1 == 0);
                 }
@@ -400,6 +415,29 @@ fuzz_target!(|data: &[u8]| {
                     };
                 }
                 6 => ui.set_window_focus(b(1) & 1 == 0),
+                10 => {
+                    // The rich label's links again, over fuzzed ranges of one of the texts.
+                    let t = TEXTS[b(1) as usize % TEXTS.len()];
+                    let mut rich = RichText::new(t, Style::new());
+                    let cut = |v: u8| (0..=usize::from(v) % (t.len() + 1)).rev().find(|&i| t.is_char_boundary(i));
+                    let (p, q) = (cut(b(0)).unwrap_or(0), cut(b(1) >> 1).unwrap_or(0));
+                    let _ = rich.push_tagged_span(p.min(q)..p.max(q), Style::new(), u64::from(b(1)) + 1);
+                    let _ = rich.push_tagged_span(0..p.min(q), Style::new().size_px(18.0), 1000);
+                    let _ = ui.set_rich_text(ws[7], &rich);
+                }
+                8 | 9 => {
+                    // Byte offsets from code: accepted exactly on character boundaries within the text.
+                    let w = ws[[2, 4][b(1) as usize & 1]];
+                    let text = ui.text(w).unwrap_or("").to_string();
+                    let (p, q) = (usize::from(b(1) >> 1) % (text.len() + 3), usize::from(b(0)) % (text.len() + 3));
+                    let on = |i: usize| i <= text.len() && text.is_char_boundary(i);
+                    if b(2) % 10 == 8 {
+                        assert_eq!(ui.set_text_selection(w, p, q).is_ok(), on(p) && on(q), "{text:?} {p} {q}");
+                    } else {
+                        let ok = ui.replace_range(w, p.min(q), p.max(q), "é").is_ok();
+                        assert_eq!(ok, on(p) && on(q), "{text:?} {p} {q}");
+                    }
+                }
                 _ => {
                     let mut t = *ui.theme();
                     t.caret_blink = [0.0, 0.5, 0.01, 2.0][b(1) as usize % 4];
@@ -420,6 +458,11 @@ fuzz_target!(|data: &[u8]| {
         while let Some(e) = ui.poll() {
             if let UiEventKind::RowMoved { index, .. } = e.kind {
                 assert!((index as usize) < items.max(1), "a moved item's index {index} of {items}");
+            }
+            if let UiEventKind::LinkActivated { tag } = e.kind {
+                assert_eq!(ui.kind(e.widget), Some(WidgetKind::Label));
+                let has = ui.rich_text(e.widget).is_some_and(|r| r.spans().iter().any(|s| s.tag == tag));
+                assert!(has, "link {tag} of {:?}", e.widget);
             }
         }
         if n % 8 == 7 {

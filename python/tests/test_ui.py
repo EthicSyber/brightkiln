@@ -1026,6 +1026,12 @@ def test_text_area_and_clipboard():
     assert u.undo(area) and u.can_redo(area) and u.redo(area)
     u.replace_range(area, 0, 3, "ONE")
     assert u.text(area).startswith("ONEone")
+    # str indices whatever the text (C counts bytes since 0.36)
+    u.replace_range(area, 0, 0, "é😀")
+    u.set_text_selection(area, 1, 2)
+    assert u.selected_text(area) == "😀" and u.text_selection(area) == (1, 2) and u.caret(area) == 2
+    u.replace_range(area, 0, 2, "")
+    u.set_text_selection(area, 3, 3)
     with pytest.raises(ValueError):
         u.replace_range(area, 5, 2, "x")
     u.set_wrap(area, True)
@@ -1058,6 +1064,9 @@ def test_theme_has_the_panel_styles():
     t = ui.Theme()
     assert t.split_width == 6 and t.scrollbar_width == 10 and t.tree_indent == 16
     assert t.selection == (66, 120, 220, 128)
+    assert t.selection_inactive == (128, 128, 136, 96)
+    t.selection_inactive = (1, 2, 3, 4)
+    assert ui.Theme.from_text(t.to_text()).selection_inactive == (1, 2, 3, 4)
     t.row = ui.WidgetStyle(text_px=13)
     t.split_width = 9
     back = ui.Theme.from_text(t.to_text())
@@ -1067,8 +1076,9 @@ def test_theme_has_the_panel_styles():
 
 @settings(max_examples=40, deadline=None)
 @given(st.lists(st.tuples(st.sampled_from(["type", "replace", "undo", "redo", "select"]), st.integers(0, 30),
-                          st.integers(0, 30), st.text(alphabet="ab \n", max_size=4)), max_size=30))
+                          st.integers(0, 30), st.text(alphabet="aé😀 \n", max_size=4)), max_size=30))
 def test_text_area_edits_keep_counts(ops):
+    # Positions are str indices (C counts bytes since 0.36; the binding converts), so slicing works on any text.
     u = ui.Ui(300, 200)
     area = u.add_text_area(u.root, "start")
     u.focus(area)
@@ -1090,6 +1100,8 @@ def test_text_area_edits_keep_counts(ops):
         assert u.text_line_count(area) == text.count("\n") + 1
         anchor, caret = u.text_selection(area)
         assert max(anchor, caret) <= len(text)
+        assert u.selected_text(area) == text[min(anchor, caret):max(anchor, caret)]
+        assert u.caret(area) == caret
     while u.undo(area):
         pass
     assert u.text(area) == "start"
@@ -1190,3 +1202,37 @@ def test_immediate_dock_panels():
     first = frame()
     u.dock_move(b, ui.DockTarget.float((40, 40, 200, 120)))
     assert frame() == first
+
+
+def test_label_links():
+    # 0.36 2b1: a rich label's tagged spans are links: hovered (the hand cursor), opened by a click or by Enter.
+    from brightkiln import text
+    u = ui.Ui(400, 100)
+    rich = text.RichText("Read the guide or the FAQ.")
+    rich.push_span(9, 14, "", tag=10)
+    rich.push_span(22, 25, "", tag=20)
+    label = u.add_rich_label(u.root, rich)
+    after = u.add_button(u.root, "After")
+    s = bk.Surface((400, 100))
+    u.draw(s)
+    r = u.rect(label)
+    hit = None
+    for x in range(r[0], r[0] + r[2]):
+        u.pointer_moved((x, r[1] + r[3] // 2))
+        if u.hovered_link() == (label, 10):
+            hit = x
+            break
+    assert hit is not None and u.cursor() == bk.CURSOR_HAND
+    u.pointer_button(1, True, (hit, r[1] + r[3] // 2))
+    u.pointer_button(1, False, (hit, r[1] + r[3] // 2))
+    e = u.poll()
+    assert (e.widget, e.kind, e.tag) == (label, "link", 10)
+    u.key(bk.K_TAB, True, 0)
+    u.key(bk.K_RETURN, True, 0)
+    assert [(e.kind, e.tag) for e in iter(u.poll, None)] == [("link", 20)]
+    u.key(bk.K_TAB, True, 0)
+    assert u.focused == after
+    t = ui.Theme()
+    assert t.link == (110, 168, 255, 255) and t.link_hover == (166, 204, 255, 255)
+    t.link = (1, 2, 3, 4)
+    assert ui.Theme.from_text(t.to_text()).link == (1, 2, 3, 4)

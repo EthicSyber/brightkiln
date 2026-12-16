@@ -1,9 +1,13 @@
 //! Labels on the text engine (0.35): wrapping at a fixed width or at the width the layout gives (height for
 //! width), alignment, an ellipsis or a line limit, and rich labels. Labels that need none of it keep
-//! [`DrawCmd::Text`](super::DrawCmd::Text), drawn by [`Font`](crate::text::Font) as before.
+//! [`DrawCmd::Text`](super::DrawCmd::Text), drawn by [`Font`](crate::text::Font) as before. Tagged spans of a
+//! rich label are links (0.36): drawn in the theme's link colours, hovered with the hand cursor, clicked or reached
+//! by Tab and Enter, each queuing [`UiEventKind::LinkActivated`](super::UiEventKind::LinkActivated).
 
 use super::{check, len_ok, Content, FontId, Ui, UiError, WidgetId};
-use crate::text::{Align, Family, FontSet, Layout, LayoutOptions, Length, LineHeight, RichText, Style, INHERIT};
+use crate::text::{
+    Align, Family, FontSet, Layout, LayoutOptions, Length, LineHeight, RichText, Style, TaggedSpan, INHERIT,
+};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -36,6 +40,27 @@ pub(super) struct LabelText {
     /// Height for width: the content width (physical pixels) the layout last gave it, measured at.
     pub given_w: Option<i32>,
     cache: Vec<(Key, Arc<Shown>)>,
+    /// How its links are coloured now (set each time the label is taken out to be laid out).
+    look: LinkLook,
+    /// The link that has the keyboard focus while the label has it: an index into [`Ui::label_links`].
+    pub focus_link: usize,
+    /// Where (physical pixels) and what it was last drawn as, for hit testing its links.
+    drawn: Option<(i32, i32, Arc<Shown>)>,
+}
+
+/// How a label's links are coloured: the theme's link colours, and the tag under the pointer (0: none).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct LinkLook {
+    color: crate::Color,
+    hover: crate::Color,
+    hot: u64,
+}
+
+impl Default for LinkLook {
+    fn default() -> LinkLook {
+        let none = crate::Color::new(0, 0, 0, 0);
+        LinkLook { color: none, hover: none, hot: 0 }
+    }
 }
 
 /// What a laid-out label shows: the layout, the lines drawn, whether anything was left out or cut, its size in
@@ -57,6 +82,7 @@ struct Key {
     width: Option<i32>,
     /// The box (physical pixels) an ellipsis has to fit, if any.
     fit: Option<(i32, i32)>,
+    look: LinkLook,
 }
 
 /// How far (whole pixels) to move a UI layout down so its baselines fall on the pixel rows `Font` draws them on:
@@ -145,17 +171,25 @@ pub(super) fn with_ui_root(rich: &RichText, font: FontId, px: f32, lh: i32) -> R
     );
     let mut out = RichText::new(rich.text(), root);
     for s in rich.spans() {
-        let _ = out.push_span(s.range.clone(), s.style.clone());
+        let _ = out.push_tagged_span(s.range.clone(), s.style.clone(), s.tag);
     }
     out
 }
 
-/// The text a label lays out: its rich text, else its plain text, over the UI's root.
+/// The text a label lays out: its rich text, else its plain text, over the UI's root; its links (tagged spans) in
+/// the link colours where their own style leaves the colour unset.
 fn rich_of(label: Option<&LabelText>, text: &str, font: FontId, px: f32, lh: i32) -> RichText {
-    match label.and_then(|l| l.rich.as_ref()) {
-        Some(r) => with_ui_root(r, font, px, lh),
-        None => RichText::new(text, ui_root(font, px, lh)),
+    let Some((r, look)) = label.and_then(|l| l.rich.as_ref().map(|r| (r, l.look))) else {
+        return RichText::new(text, ui_root(font, px, lh));
+    };
+    let mut out = with_ui_root(r, font, px, lh);
+    let rgba = |c: crate::Color| [c.r, c.g, c.b, c.a].map(|v| f32::from(v) / 255.0);
+    for s in r.spans().iter().filter(|s| s.tag != 0 && s.style.color.is_none()) {
+        let c = if s.tag == look.hot { look.hover } else { look.color };
+        // The same range, pushed later: inside the link's span, so it colours it (spans inside it keep theirs).
+        let _ = out.push_span(s.range.clone(), Style::new().color(rgba(c)));
     }
+    out
 }
 
 impl LabelText {
@@ -176,6 +210,7 @@ impl LabelText {
 
     pub fn clear(&mut self) {
         self.cache.clear();
+        self.drawn = None;
     }
 }
 
@@ -196,7 +231,8 @@ pub(super) fn shown(
         label.as_deref().map_or((Align::Start, TextOverflow::Clip, None), |l| (l.align, l.overflow, l.max_lines));
     // The box matters only to an ellipsis, and to aligning lines that do not wrap.
     let fit = fit.filter(|_| overflow == TextOverflow::Ellipsis || (width.is_none() && align != Align::Start));
-    let key = Key { font: font.0, px: px.to_bits(), lh, width, fit };
+    let look = label.as_deref().map(|l| l.look).unwrap_or_default();
+    let key = Key { font: font.0, px: px.to_bits(), lh, width, fit, look };
     if let Some(l) = &label {
         if let Some((_, s)) = l.cache.iter().find(|(k, _)| *k == key) {
             return s.clone();
@@ -389,7 +425,7 @@ fn excerpt(
             let begin = o + a.min(e) - s;
             let end = o + b.max(a.min(e)) - s + if mark_too { mark.len() } else { 0 };
             if begin < end {
-                let _ = ex.push_span(begin..end, span.style.clone());
+                let _ = ex.push_tagged_span(begin..end, span.style.clone(), span.tag);
             }
         }
     }
@@ -406,6 +442,133 @@ fn size_of(layout: &Layout, lines: Range<usize>) -> (i32, i32) {
 }
 
 impl Ui {
+    /// Whether a label has links: rich text with a tagged span that is not empty.
+    pub(super) fn has_links(&self, id: WidgetId) -> bool {
+        self.label(id)
+            .and_then(|l| l.rich.as_ref())
+            .is_some_and(|r| r.spans().iter().any(|s| s.tag != 0 && !s.range.is_empty()))
+    }
+
+    /// A label's links, one per tag (its first span, by where it starts), in text order: as last drawn (only those
+    /// on the lines it showed), or from its rich text before its first draw.
+    pub(super) fn label_links(&self, id: WidgetId) -> Vec<TaggedSpan> {
+        let Some(l) = self.label(id) else { return Vec::new() };
+        let mut spans: Vec<TaggedSpan> = match &l.drawn {
+            Some((_, _, s)) => {
+                let end = s.lines.end.checked_sub(1).and_then(|k| s.layout.lines().get(k)).map_or(0, |ln| ln.range.end);
+                s.layout.tagged_spans().iter().filter(|t| t.range.start < end).cloned().collect()
+            }
+            None => l.rich.as_ref().map(|r| r.tagged_spans()).unwrap_or_default(),
+        };
+        spans.sort_by_key(|t| (t.range.start, std::cmp::Reverse(t.range.end)));
+        let mut seen: Vec<u64> = Vec::new();
+        spans.retain(|t| {
+            let first = !seen.contains(&t.tag);
+            seen.push(t.tag);
+            first
+        });
+        spans
+    }
+
+    /// The link (its tag) under window pixel (x, y) of an enabled label, as last drawn.
+    pub(super) fn link_at(&self, id: WidgetId, x: i32, y: i32) -> Option<u64> {
+        let n = self.node(id).ok()?;
+        if !matches!(n.content, Content::Label(_)) || !super::contains(super::intersect(n.rect, n.clip), x, y) {
+            return None;
+        }
+        let (ox, oy, s) = n.label.as_ref()?.drawn.as_ref()?;
+        let last = s.layout.lines().get(s.lines.end.checked_sub(1)?)?;
+        let (lx, ly) = ((x - ox) as f32 + 0.5, (y - oy) as f32 + 0.5);
+        if ly >= last.top + last.height || !self.enabled_here(id) {
+            return None;
+        }
+        s.layout.span_at(lx, ly).map(|t| t.tag)
+    }
+
+    /// The tag of a label's focused link.
+    pub(super) fn focused_link_tag(&self, id: WidgetId) -> Option<u64> {
+        let i = self.label(id)?.focus_link;
+        self.label_links(id).get(i).map(|t| t.tag)
+    }
+
+    fn set_focus_link(&mut self, id: WidgetId, i: usize) {
+        if let Some(l) = self.node_mut(id).ok().and_then(|n| n.label.as_mut()) {
+            if l.focus_link != i {
+                l.focus_link = i;
+                self.draw_dirty = true;
+            }
+        }
+    }
+
+    /// A label taking the focus: its first link (its last, going back), or the link with `tag`.
+    pub(super) fn link_enter(&mut self, id: WidgetId, back: bool, tag: Option<u64>) {
+        let links = self.label_links(id);
+        let i = match tag {
+            Some(t) => links.iter().position(|l| l.tag == t).unwrap_or(0),
+            None if back => links.len().saturating_sub(1),
+            None => 0,
+        };
+        self.set_focus_link(id, i);
+    }
+
+    /// Move the keyboard focus to a focused label's next link (`back`: the one before). Whether there was one.
+    pub(super) fn link_step(&mut self, id: WidgetId, back: bool) -> bool {
+        let n = self.label_links(id).len();
+        let Some(i) = self.label(id).map(|l| l.focus_link.min(n.saturating_sub(1))) else { return false };
+        let to = if back { i.checked_sub(1) } else { Some(i + 1).filter(|&j| j < n) };
+        match to {
+            Some(j) => {
+                self.set_focus_link(id, j);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The rectangle (window pixels) around a label's focused link as last drawn, a pixel out from its text.
+    pub(super) fn link_focus_rect(&self, id: WidgetId) -> Option<crate::Rect> {
+        let l = self.label(id)?;
+        let (ox, oy, s) = l.drawn.as_ref()?;
+        let link = self.label_links(id).get(l.focus_link)?.clone();
+        let end = s.layout.lines().get(s.lines.end.checked_sub(1)?)?.range.end;
+        let rects = s.layout.selection_rects(link.range.start..link.range.end.min(end));
+        let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for r in rects.iter().filter(|r| r.w > 0.0) {
+            (x0, y0, x1, y1) = (x0.min(r.x), y0.min(r.y), x1.max(r.x + r.w), y1.max(r.y + r.h));
+        }
+        if x0 > x1 {
+            return None;
+        }
+        let (x, y) = (ox + x0.floor() as i32 - 1, oy + y0.floor() as i32 - 1);
+        Some(crate::Rect { x, y, w: (ox + x1.ceil() as i32 + 1) - x, h: (oy + y1.ceil() as i32 + 1) - y })
+    }
+
+    /// The link under the pointer (0.36): the label and the link's tag ([`RichText::push_tagged_span`]), as of the
+    /// last pointer move. A status bar can show where it goes.
+    ///
+    /// ```
+    /// use brightkiln::text::{RichText, Style};
+    /// use brightkiln::ui::{Ui, UiEventKind};
+    ///
+    /// let mut ui = Ui::new(300, 60);
+    /// let mut rich = RichText::plain("Read the guide");
+    /// rich.push_tagged_span(9..14, Style::new(), 42).unwrap();
+    /// let label = ui.add_rich_label(ui.root(), &rich).unwrap();
+    /// ui.draw_list(); // links are hit tested where they were last drawn
+    /// let r = ui.rect(label).unwrap();
+    /// let x = r.x + r.w - 4; // over "guide"
+    /// ui.pointer_moved(x, r.y + r.h / 2);
+    /// assert_eq!(ui.hovered_link(), Some((label, 42)));
+    /// ui.pointer_button(1, true, x, r.y + r.h / 2);
+    /// ui.pointer_button(1, false, x, r.y + r.h / 2);
+    /// assert_eq!(ui.poll().map(|e| e.kind), Some(UiEventKind::LinkActivated { tag: 42 }));
+    /// ```
+    pub fn hovered_link(&self) -> Option<(WidgetId, u64)> {
+        // Still there: not removed, hidden, disabled or changed since the pointer moved.
+        let (x, y) = self.pointer?;
+        self.hot_link.filter(|&(w, t)| self.link_at(w, x, y) == Some(t))
+    }
+
     pub(super) fn label_wraps(&self, id: WidgetId) -> bool {
         self.label(id).is_some_and(|l| l.wrap || l.wrap_width.is_some())
     }
@@ -558,7 +721,10 @@ fn take(ui: &mut Ui, id: WidgetId) -> Option<(String, FontId, f32, Box<LabelText
     }
     let style = n.style.unwrap_or(*ui.theme.for_kind(n.content.kind()));
     let (text, font, px) = (text.clone(), n.font, style.text_px * ui.scale);
-    let label = ui.node_mut(id).ok()?.label.take()?;
+    let hot = ui.hot_link.filter(|h| h.0 == id).map_or(0, |h| h.1);
+    let look = LinkLook { color: ui.theme.link, hover: ui.theme.link_hover, hot };
+    let mut label = ui.node_mut(id).ok()?.label.take()?;
+    label.look = look;
     Some((text, font, px, label))
 }
 
@@ -662,9 +828,10 @@ pub(super) fn draw(
                 None => None,
             };
             let shown = shown(&ui.set, Some(&mut l), &text, font, px, lh, width, Some((cb.w.max(0), cb.h.max(0))));
+            let fix = baseline_fix(&ui.fonts[font.0 as usize - 1], px, &shown.layout);
+            l.drawn = Some((cb.x, cb.y + fix, shown.clone()));
             put_back(ui, id, l);
             let overflow = shown.size.0 > cb.w || shown.size.1 > cb.h;
-            let fix = baseline_fix(&ui.fonts[font.0 as usize - 1], px, &shown.layout);
             let (layout, lines) = (shown.layout.clone(), shown.lines.clone());
             let cmd = DrawCmd::Layout { x: cb.x, y: cb.y + fix, layout, lines, color };
             push_clipped(cmds, overflow.then_some(rect), cmd);

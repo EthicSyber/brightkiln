@@ -112,15 +112,15 @@
 //! [`UiEventKind::Toggled`] (a row's check box), [`UiEventKind::Sorted`] and [`UiEventKind::ColumnResized`] events.
 //!
 //! **Text editing**: a text input ([`Ui::add_text_input`], one line) and a text area ([`Ui::add_text_area`], many
-//! lines, optionally wrapped with [`Ui::set_wrap`]) share one editor: a selection ([`Ui::text_selection`], positions
-//! in characters), word and line moves, mouse selection with double and triple clicks, undo and redo in steps
-//! ([`Ui::undo`], [`Ui::set_undo_limit`]), copy, cut and paste through a [`Clipboard`] ([`Ui::set_clipboard`]), and
-//! IME composition ([`Ui::ime_preedit`], [`Ui::ime_commit`], [`Ui::ime_rect`] for the candidate window). A text area
-//! measures and draws only the lines that show, so it holds long texts. Edits queue [`UiEventKind::Changed`]; Enter
-//! in a text input or Ctrl+Enter in a text area queues [`UiEventKind::Submitted`]. Selected text is underlaid with
-//! the theme's `selection` colour. The caret blinks on [`Ui::step`]'s clock (the theme's `caret_blink` and
-//! `caret_width`) and hides while the window is unfocused ([`Ui::set_window_focus`]); an empty field shows its
-//! placeholder ([`Ui::set_placeholder`]).
+//! lines, optionally wrapped with [`Ui::set_wrap`]) share one editor: a selection ([`Ui::text_selection`], positions in
+//! bytes, as the text engine counts), word and line moves, mouse selection with double and triple clicks, undo and redo
+//! in steps ([`Ui::undo`], [`Ui::set_undo_limit`]), copy, cut and paste through a [`Clipboard`]
+//! ([`Ui::set_clipboard`]), and IME composition ([`Ui::ime_preedit`], [`Ui::ime_commit`], [`Ui::ime_rect`] for the
+//! candidate window). A text area measures and draws only the lines that show, so it holds long texts. Edits queue
+//! [`UiEventKind::Changed`]; Enter in a text input or Ctrl+Enter in a text area queues [`UiEventKind::Submitted`].
+//! Selected text is underlaid with the theme's `selection` colour (`selection_inactive` while the window is unfocused).
+//! The caret blinks on [`Ui::step`]'s clock (the theme's `caret_blink` and `caret_width`) and hides while the window is
+//! unfocused ([`Ui::set_window_focus`]); an empty field shows its placeholder ([`Ui::set_placeholder`]).
 //!
 //! **Property inspectors** for editors: an inspector ([`Ui::add_inspector`]) shows the properties of a
 //! [`PropertySource`] (your data: a key, name, [`PropValue`], depth and read-only flag per row) in a name column and
@@ -302,17 +302,17 @@
 //! slider_length = 140
 //! ```
 //!
-//! The first line that is not blank or a comment is `brightkiln theme 1`; `#` starts a comment that runs to the end
-//! of the line. Each setting may come at most once, in any order. Styles are `panel`, `label`, `button`, `image`,
+//! The first line that is not blank or a comment is `brightkiln theme 1`; `#` starts a comment that runs to the end of
+//! the line. Each setting may come at most once, in any order. Styles are `panel`, `label`, `button`, `image`,
 //! `checkbox`, `slider`, `text_input`, `viewport`, `split`, `tabs`, `tab`, `scroll`, `scrollbar`, `dock`, `float`,
 //! `dock_preview`, `view`, `row`, `column_header`, `menu_bar`, `menu`, `menu_item`, `dialog`, `dialog_title`,
 //! `color_picker` and `thumbnail`, each with `STYLE.STATE.PART` colours (states `normal`, `hovered`, `pressed`,
 //! `disabled`; parts `background`, `border`, `text`), `STYLE.padding`, `STYLE.text_px` and `STYLE.border_width`;
 //! theme-wide are `focus`, `slider_length`, `text_input_length`, `split_width`, `scrollbar_width`, `dock_tear`,
-//! `float_border`, `dock_target`, `tree_indent`, `selection`, `dim`, `placeholder`, `thumbnail_gap`, `hover_fade`,
-//! `tab_slide`, `float_fade`, `caret_blink` and `caret_width`. A colour is 3 or 4 whole
-//! numbers from 0 to 255 (3 is opaque); other numbers are decimal (`2`, `0.5`, `1e3`). Values must be within the
-//! limits [`Theme`] and [`WidgetStyle`] list. Reading is all or nothing: a wrong line gives
+//! `float_border`, `dock_target`, `tree_indent`, `selection`, `selection_inactive`, `link`, `link_hover`, `dim`,
+//! `placeholder`, `thumbnail_gap`, `hover_fade`, `tab_slide`, `float_fade`, `caret_blink` and `caret_width`. A colour
+//! is 3 or 4 whole numbers from 0 to 255 (3 is opaque); other numbers are decimal (`2`, `0.5`, `1e3`). Values must be
+//! within the limits [`Theme`] and [`WidgetStyle`] list. Reading is all or nothing: a wrong line gives
 //! [`ThemeError::Parse`] with its line number (from 1). [`Theme::to_text`] writes every setting in a fixed order with
 //! numbers that read back exactly.
 //!
@@ -756,6 +756,13 @@ pub enum UiEventKind {
     },
     /// Tab was pressed in a text input that completes ([`Ui::set_tab_completes`]; 0.34): complete its text.
     Complete,
+    /// The user opened a link of a rich label (0.36): clicked it (pressed and released on the same link) or pressed
+    /// Enter, Space or the accept action while it had the keyboard focus. The widget is the label; `tag` is the
+    /// link's span's tag ([`RichText::push_tagged_span`](crate::text::RichText::push_tagged_span)).
+    LinkActivated {
+        /// The link's tag.
+        tag: u64,
+    },
     /// The user asked to close this tab page, made closable with [`Ui::set_tab_closable`] (0.34): its close
     /// mark was clicked, or its header middle-clicked. The page stays: remove it, or keep it (after asking, say).
     CloseRequested,
@@ -1028,7 +1035,9 @@ pub struct Ui {
     imm: imm::ImmState,
     drag: Option<panels::Drag>,
     hover_part: Option<(WidgetId, panels::PartKind)>,
-    reveal: bool, // scroll the focused widget into view at the next layout
+    hot_link: Option<(WidgetId, u64)>, // the label link under the pointer (`hovered_link`)
+    link_press: Option<(WidgetId, u64)>, // the label link a left press went down on
+    reveal: bool,                      // scroll the focused widget into view at the next layout
     view_sources: std::collections::BTreeMap<WidgetId, Box<dyn RowSource>>,
     mods: crate::actions::Mods, // modifier keys held, as of the last key
     time: f64,                  // seconds stepped
@@ -1102,6 +1111,8 @@ impl Ui {
             imm: imm::ImmState::default(),
             drag: None,
             hover_part: None,
+            hot_link: None,
+            link_press: None,
             reveal: false,
             view_sources: std::collections::BTreeMap::new(),
             mods: crate::actions::Mods::NONE,
@@ -1687,6 +1698,7 @@ impl Ui {
                 | Content::Float(_)
                 | Content::Dialog(_) => true,
                 Content::Image(..) if self.picker_hit_part(id) => true,
+                Content::Label(_) if self.link_at(id, x, y).is_some() => true,
                 Content::Split(_) | Content::Tabs(_) if self.part_at(id, x, y).is_some() => true,
                 Content::Split(_) => false,
                 _ => id != ROOT && n.style.unwrap_or(*self.theme.for_kind(n.content.kind())).normal.background.a > 0,
@@ -1730,6 +1742,14 @@ impl Ui {
         };
         if part != self.hover_part {
             self.hover_part = part;
+            self.draw_dirty = true;
+        }
+        let link = match self.capture {
+            Some(_) => None,
+            None => hit.and_then(|h| self.link_at(h, x, y).map(|t| (h, t))),
+        };
+        if link != self.hot_link {
+            self.hot_link = link;
             self.draw_dirty = true;
         }
         hit
@@ -1805,6 +1825,13 @@ impl Ui {
                 self.focus_changing();
                 self.draw_dirty = true;
             }
+            if let Some((w, tag)) = self.hot_link.filter(|&(w, _)| hit == Some(w)) {
+                // A press on a label's link: it takes the focus there, and releasing on the same link opens it.
+                self.link_enter(w, false, Some(tag));
+                self.link_press = Some((w, tag));
+                self.draw_dirty = true;
+                return true;
+            }
             if let Some(h) = hit.filter(|&h| self.interactive(h) && self.is_enabled(h)) {
                 match self.kind(h) {
                     Some(WidgetKind::TextInput | WidgetKind::TextArea) => {
@@ -1834,6 +1861,12 @@ impl Ui {
                 return true;
             }
         } else if button == 1 && !down {
+            if let Some(p) = self.link_press.take() {
+                if self.hot_link == Some(p) {
+                    self.push_event(UiEvent { widget: p.0, kind: UiEventKind::LinkActivated { tag: p.1 } });
+                }
+                return true;
+            }
             if let Some(c) = self.capture.take() {
                 if hit == Some(c) && self.is_enabled(c) {
                     self.activate(c);
@@ -1852,7 +1885,9 @@ impl Ui {
         self.pointer = None;
         let (hovered, capture) = (self.hovered.take(), self.capture.take());
         self.drag = None;
-        if hovered.is_some() || capture.is_some() || self.hover_part.take().is_some() {
+        self.link_press = None;
+        if hovered.is_some() || capture.is_some() || self.hover_part.take().is_some() || self.hot_link.take().is_some()
+        {
             self.draw_dirty = true;
         }
     }

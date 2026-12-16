@@ -221,6 +221,9 @@ fn apply(t: &mut Theme, name: &str, args: &[&str]) -> Result<(), String> {
         "dock_target" => t.dock_target = one(name, args)?,
         "tree_indent" => t.tree_indent = one(name, args)?,
         "selection" => t.selection = color_of(name, args)?,
+        "selection_inactive" => t.selection_inactive = color_of(name, args)?,
+        "link" => t.link = color_of(name, args)?,
+        "link_hover" => t.link_hover = color_of(name, args)?,
         "hover_fade" => t.hover_fade = one(name, args)?,
         "tab_slide" => t.tab_slide = one(name, args)?,
         "float_fade" => t.float_fade = one(name, args)?,
@@ -299,6 +302,9 @@ impl Theme {
         out += &format!("dock_target = {}\n", num(self.dock_target));
         out += &format!("tree_indent = {}\n", num(self.tree_indent));
         out += &format!("selection = {}\n", color_text(self.selection));
+        out += &format!("selection_inactive = {}\n", color_text(self.selection_inactive));
+        out += &format!("link = {}\n", color_text(self.link));
+        out += &format!("link_hover = {}\n", color_text(self.link_hover));
         out += &format!("dim = {}\n", color_text(self.dim));
         out += &format!("placeholder = {}\n", color_text(self.placeholder));
         out += &format!("thumbnail_gap = {}\n", num(self.thumbnail_gap));

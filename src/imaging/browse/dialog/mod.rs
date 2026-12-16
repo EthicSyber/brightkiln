@@ -440,8 +440,8 @@ impl FileDialog {
                 ui.focus(n)?;
                 let text = ui.text(n).unwrap_or("").to_string();
                 let stem = match text.rfind('.') {
-                    Some(i) if i > 0 => text[..i].chars().count(),
-                    _ => text.chars().count(),
+                    Some(i) if i > 0 => i,
+                    _ => text.len(),
                 };
                 ui.set_text_selection(n, 0, stem)?;
             }

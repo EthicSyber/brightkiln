@@ -278,6 +278,54 @@ fn rich_text_edits_as_rust_does() {
     }
 }
 
+#[test]
+fn span_tags_as_rust_has_them() {
+    unsafe {
+        let rich = new_rich("ab ab\nab", "font-size: 10px");
+        let (c, cl) = s("font-weight: bold");
+        ok(bk_rich_text_push_span_tagged(rich, 0, 2, c, cl, 1));
+        ok(bk_rich_text_push_span_tagged(rich, 3, 8, null(), 0, u64::MAX));
+        ok(bk_rich_text_push_span(rich, 3, 5, null(), 0));
+        fails(bk_rich_text_push_span_tagged(rich, 1, 4, null(), 0, 3), BK_ERR_INVALID, "nest");
+        fails(bk_rich_text_push_span_tagged(rich, 0, 99, null(), 0, 3), BK_ERR_INVALID, "");
+        let tags: Vec<u64> = (0..3)
+            .map(|i| {
+                let mut t = 7;
+                ok(bk_rich_text_span_tag(rich, i, &mut t));
+                t
+            })
+            .collect();
+        assert_eq!(tags, [1, u64::MAX, 0]);
+        let mut t = 0;
+        fails(bk_rich_text_span_tag(rich, 3, &mut t), BK_ERR_INVALID, "spans");
+        fails(bk_rich_text_span_tag(rich, 0, null_mut()), BK_ERR_NULL, "tag");
+        // Hit testing as Rust's.
+        let mut r = RichText::new("ab ab\nab", Style::from_css("font-size: 10px").unwrap());
+        r.push_tagged_span(0..2, Style::from_css("font-weight: bold").unwrap(), 1).unwrap();
+        r.push_tagged_span(3..8, Style::new(), u64::MAX).unwrap();
+        r.push_span(3..5, Style::new()).unwrap();
+        let (_set, rl) = rust_layout(&r, LayoutOptions::new());
+        let set = new_set();
+        let l = layout(set, rich, "");
+        for y in [-1.0f32, 3.0, 12.0, 30.0] {
+            for x in (0..60).map(|i| i as f32 * 0.5) {
+                let (mut tag, mut a, mut b) = (0, 0, 0);
+                let got = bk_layout_span_at(l, x, y, &mut tag, &mut a, &mut b);
+                match rl.span_at(x, y) {
+                    Some(sp) => assert_eq!((got, tag, a..b), (1, sp.tag, sp.range), "({x}, {y})"),
+                    None => assert_eq!(got, 0, "({x}, {y})"),
+                }
+            }
+        }
+        assert_eq!(bk_layout_span_at(l, 1.0, 3.0, null_mut(), null_mut(), null_mut()), 1);
+        fails(bk_layout_span_at(l, f32::NAN, 3.0, null_mut(), null_mut(), null_mut()), BK_ERR_INVALID, "number");
+        fails(bk_layout_span_at(null(), 1.0, 3.0, null_mut(), null_mut(), null_mut()), BK_ERR_NULL, "");
+        bk_layout_free(l);
+        bk_font_set_free(set);
+        bk_rich_text_free(rich);
+    }
+}
+
 /// The Rust layout a C one should match.
 fn rust_layout(text: &RichText, options: LayoutOptions) -> (FontSet, brightkiln::text::Layout) {
     let set = FontSet::new();

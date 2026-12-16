@@ -358,3 +358,57 @@ fn draw_list_indices_font_sets_placeholders_and_focus() {
         bk_ui_free(h);
     }
 }
+
+#[test]
+fn links_through_c() {
+    // 0.36 2b1: a rich label's tagged spans are links; hovering, clicking and the event as in Rust.
+    let mut rust = Ui::new(300, 60);
+    let mut r = RichText::plain("Read the guide");
+    r.push_tagged_span(9..14, Style::new(), 42).unwrap();
+    let rl = rust.add_rich_label(rust.root(), &r).unwrap();
+    let (x, y, l) = rust
+        .draw_list()
+        .iter()
+        .find_map(|c| match c {
+            DrawCmd::Layout { x, y, layout, .. } => Some((*x, *y, layout.clone())),
+            _ => None,
+        })
+        .unwrap();
+    let c = l.caret(11, text::Affinity::Downstream);
+    let (px, py) = (x + c.x as i32 + 1, y + (c.y + c.h / 2.0) as i32);
+    unsafe {
+        let mut ui = null_mut();
+        ok(bk_ui_new(300, 60, &mut ui));
+        let mut rich = null_mut();
+        let (t, tl) = s("Read the guide");
+        ok(bk_rich_text_new(t, tl, null(), 0, &mut rich));
+        ok(bk_rich_text_push_span_tagged(rich, 9, 14, null(), 0, 42));
+        let mut label = 0;
+        ok(bk_ui_add_rich_label(ui, BK_UI_ROOT, rich, &mut label));
+        assert_eq!(label, rl.0);
+        let mut n = 0;
+        ok(bk_ui_draw_list(ui, null_mut(), 0, &mut n));
+        let (mut w, mut tag) = (0u32, 0u64);
+        assert_eq!(bk_ui_hovered_link(ui, &mut w, &mut tag), 0);
+        assert_eq!(bk_ui_pointer_moved(ui, px, py), 1, "the link takes the pointer");
+        assert_eq!(bk_ui_hovered_link(ui, &mut w, &mut tag), 1);
+        assert_eq!((w, tag), (label, 42));
+        assert_eq!(bk_ui_hovered_link(ui, null_mut(), null_mut()), 1);
+        let mut shape = 0;
+        ok(bk_ui_cursor(ui, &mut shape));
+        assert_eq!(shape, cursor::BK_CURSOR_HAND);
+        bk_ui_pointer_button(ui, 1, 1, px, py);
+        bk_ui_pointer_button(ui, 1, 0, px, py);
+        let mut e = BkUiEvent::default();
+        assert_eq!(bk_ui_poll(ui, &mut e), 1);
+        assert_eq!((e.widget, e.kind, e.data), (label, BK_UI_EVENT_LINK, 42));
+        assert_eq!(bk_ui_hovered_link(null(), &mut w, &mut tag), BK_ERR_NULL);
+        // The theme's link colours.
+        let mut th = BkUiTheme::default();
+        ok(bk_ui_theme(ui, &mut th));
+        let d = ui::Theme::default();
+        assert_eq!((th.link, th.link_hover), (d.link.to_u32(), d.link_hover.to_u32()));
+        ok(bk_rich_text_free(rich));
+        ok(bk_ui_free(ui));
+    }
+}

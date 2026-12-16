@@ -63,6 +63,7 @@ impl Ui {
                     | WidgetKind::Thumbnails => true,
                     WidgetKind::Split => n.parts.iter().any(|p| matches!(p.kind, PartKind::Bar(_))),
                     WidgetKind::Image => self.picker_focus_part(id),
+                    WidgetKind::Label => self.has_links(id),
                     WidgetKind::Tabs => n.parts.iter().any(|p| matches!(p.kind, PartKind::Tab(_))),
                     _ => false,
                 }
@@ -70,7 +71,8 @@ impl Ui {
     }
 
     /// Give `id` the keyboard and gamepad focus. Only shown, enabled buttons, checkboxes, sliders, text inputs,
-    /// viewports, splits (with a bar showing) and tabs (with a page showing) take it ([`UiError::WrongKind`]
+    /// viewports, splits (with a bar showing), tabs (with a page showing) and labels with links (0.36: its first
+    /// link takes it; Tab walks its links before moving on) take it ([`UiError::WrongKind`]
     /// otherwise, or [`UiError::InvalidValue`] for a hidden or disabled one). Scroll boxes around it scroll to show
     /// it.
     ///
@@ -110,6 +112,7 @@ impl Ui {
                 | WidgetKind::Table
                 | WidgetKind::Thumbnails
         ) && !self.picker_focus_part(id)
+            && !self.has_links(id)
         {
             return Err(UiError::WrongKind);
         }
@@ -120,6 +123,9 @@ impl Ui {
             return Err(UiError::InvalidValue("only widgets inside the open dialog can take focus"));
         }
         self.set_focus(Some(id));
+        if self.kind(id) == Some(WidgetKind::Label) {
+            self.link_enter(id, false, None);
+        }
         Ok(())
     }
 
@@ -178,6 +184,9 @@ impl Ui {
             (Some(i), true) => (i + len - 1) % len,
         };
         self.set_focus(Some(list[next]));
+        if self.kind(list[next]) == Some(WidgetKind::Label) {
+            self.link_enter(list[next], back, None);
+        }
         true
     }
 
@@ -342,7 +351,14 @@ impl Ui {
             return false;
         }
         if code == BK_K_TAB {
-            return self.focus_step(mods.contains(Mods::SHIFT));
+            let back = mods.contains(Mods::SHIFT);
+            // Tab walks a focused label's links before leaving it.
+            if let Some(f) = self.focus.filter(|_| kind == Some(WidgetKind::Label)) {
+                if self.link_step(f, back) {
+                    return true;
+                }
+            }
+            return self.focus_step(back);
         }
         let Some(f) = self.focus.filter(|_| kind != Some(WidgetKind::Viewport)) else { return false };
         if kind == Some(WidgetKind::Image) && self.picker_key(f, code, mods.contains(Mods::SHIFT)) {

@@ -42,6 +42,7 @@ __all__ = [
     "RichText",
     "Span",
     "Style",
+    "TaggedSpan",
     "TextError",
 ]
 
@@ -92,6 +93,8 @@ _sig = {
     "bk_rich_text_new": _TEXT + _TEXT + [_PP],
     "bk_rich_text_clone": [_P, _PP],
     "bk_rich_text_push_span": [_P, _S, _S] + _TEXT,
+    "bk_rich_text_push_span_tagged": [_P, _S, _S] + _TEXT + [c_uint64],
+    "bk_rich_text_span_tag": [_P, _S, POINTER(c_uint64)],
     "bk_rich_text_set_root": [_P] + _TEXT,
     "bk_rich_text_replace_range": [_P, _S, _S] + _TEXT,
     "bk_rich_text_text": [_P] + _OUT,
@@ -107,6 +110,7 @@ _sig = {
     "bk_layout_glyphs": [_P, POINTER(_CGlyph), _S, _PS],
     "bk_layout_decorations": [_P, POINTER(_CDecoration), _S, _PS],
     "bk_layout_offset_at": [_P, c_float, c_float, _PS, _PU],
+    "bk_layout_span_at": [_P, c_float, c_float, POINTER(c_uint64), _PS, _PS],
     "bk_layout_caret": [_P, _S, _U, POINTER(_CRect)],
     "bk_layout_selection_rects": [_P, _S, _S, POINTER(_CRect), _S, _PS],
     "bk_layout_draw": [_P, _P, c_int32, c_int32],
@@ -437,11 +441,22 @@ def _style_text(style: Union[Style, str, None], what: str) -> bytes:
 
 @dataclass(frozen=True)
 class Span:
-    """A span of rich text: `str` indices `start` to `end` and its `style`."""
+    """A span of rich text: `str` indices `start` to `end`, its `style`, and its `tag` (0.36: a number of your
+    own that layout ignores and `Layout.span_at` reports, 0 for none; in a UI label a tagged span is a link)."""
 
     start: int
     end: int
     style: Style
+    tag: int = 0
+
+
+@dataclass(frozen=True)
+class TaggedSpan:
+    """A tagged span found by hit testing (`Layout.span_at`): its `tag` and its whole range as `str` indices."""
+
+    tag: int
+    start: int
+    end: int
 
 
 def _value(h: c_void_p) -> int:
@@ -529,15 +544,23 @@ class RichText(_Handle):
         for i in range(n.value):
             a, b = c_size_t(), c_size_t()
             css = _read_text(_L.bk_rich_text_span, h, i, ctypes.byref(a), ctypes.byref(b))
-            out.append(Span(self._index.char(a.value), self._index.char(b.value), Style.from_css(css)))
+            tag = c_uint64()
+            _check(_L.bk_rich_text_span_tag(h, i, ctypes.byref(tag)))
+            out.append(Span(self._index.char(a.value), self._index.char(b.value), Style.from_css(css), tag.value))
         return out
 
-    def push_span(self, start: int, end: int, style: Union[Style, str]) -> None:
+    def push_span(self, start: int, end: int, style: Union[Style, str], tag: int = 0) -> None:
         """Styles `start` to `end`. Spans nest: a new one lies apart from, inside or around each one there
-        (``TextError`` if it crosses one's edge); one with the same range as another overrides it."""
+        (``TextError`` if it crosses one's edge); one with the same range as another overrides it. `tag` (0.36) is
+        a number of your own, 0 to 2**64 - 1 (0: none), that layout ignores and `Layout.span_at` reports: in a UI
+        label a tagged span is a link."""
         a, b = self._index.byte(start, "start"), self._index.byte(end, "end")
         css = _style_text(style, "the span's style")
-        _check(_L.bk_rich_text_push_span(self._live(), a, b, css, len(css)))
+        if isinstance(tag, bool) or not isinstance(tag, int):
+            raise TypeError(f"tag must be an int, not {type(tag).__name__}")
+        if not 0 <= tag < 2**64:
+            raise ValueError("tag must be 0 to 2**64 - 1")
+        _check(_L.bk_rich_text_push_span_tagged(self._live(), a, b, css, len(css), tag))
 
     def replace_range(self, start: int, end: int, text: str) -> None:
         """Replaces `start` to `end` with `text`, carrying the spans along as an editor does: spans after the range
@@ -881,6 +904,16 @@ class Layout(_Handle):
         at, aff = c_size_t(), c_uint32()
         _check(_L.bk_layout_offset_at(self._live(), float(x), float(y), ctypes.byref(at), ctypes.byref(aff)))
         return self._index.char(at.value), Affinity(aff.value)
+
+    def span_at(self, x: float, y: float) -> Optional[TaggedSpan]:
+        """The innermost tagged span under a point (0.36): the grapheme cluster whose box holds it, then of the
+        tagged spans holding that the innermost; None between a line's end and the box's edge, above or below the
+        lines, or where no tagged span lies."""
+        tag, a, b = c_uint64(), c_size_t(), c_size_t()
+        if not _check(_L.bk_layout_span_at(self._live(), float(x), float(y), ctypes.byref(tag), ctypes.byref(a),
+                                           ctypes.byref(b))):
+            return None
+        return TaggedSpan(tag.value, self._index.char(a.value), self._index.char(b.value))
 
     def caret(self, index: int, affinity: Affinity = Affinity.DOWNSTREAM) -> Rect:
         """The caret at an index (inside a grapheme cluster it goes to the cluster's start): a rectangle one pixel

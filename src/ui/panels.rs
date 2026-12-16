@@ -917,6 +917,7 @@ impl Ui {
                 n.parts.iter().find(|p| p.kind == active).map(|p| p.rect)
             }
             Content::Tabs(_) => self.selected_tab(id).and_then(|p| self.tab_rect(p)),
+            Content::Label(_) => self.link_focus_rect(id).or(Some(n.rect)),
             _ => Some(n.rect),
         }
     }

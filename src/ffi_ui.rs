@@ -189,6 +189,9 @@ pub const BK_UI_EVENT_CLOSE_REQUESTED: u32 = 22;
 /// `parent` the new parent's key when `has_parent` is 1 (0: the top level): move it in the source's data, then
 /// `bk_ui_view_invalidate`.
 pub const BK_UI_EVENT_ROW_MOVED_TO: u32 = 23;
+/// The user opened a rich label's link (0.36): clicked it, or pressed Enter, Space or accept while it had the
+/// focus; `data` is the link's tag (`bk_rich_text_push_span_tagged`).
+pub const BK_UI_EVENT_LINK: u32 = 24;
 
 /// `BkUiDrawCmd.kind`: fill `rect` with `color`.
 pub const BK_UI_DRAW_RECT: u32 = 0;
@@ -288,11 +291,16 @@ pub struct BkUiStyle {
     pub border_width: f32,
 }
 
-/// One style per kind of widget (and part), plus the focus and selection colours and the theme-wide lengths. Fill it with
-/// `bk_ui_theme_default` (a dark theme) or `bk_ui_theme`.
+/// One style per kind of widget (and part), plus the focus and selection colours and the theme-wide lengths. Set
+/// `struct_size` to `sizeof(BkUiTheme)` first (`BkUiTheme t = {.struct_size = sizeof t};`), then fill it with
+/// `bk_ui_theme_default` (a dark theme) or `bk_ui_theme`. `struct_size` lets later versions add fields at the end
+/// (0.36): every call reads and writes only the fields that fit in it, and reading gives newer fields the default
+/// theme's values.
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BkUiTheme {
+    /// `sizeof(BkUiTheme)` as the caller's header has it: set it before any call that takes or fills a theme.
+    pub struct_size: usize,
     /// Rows, columns, grids and anchor boxes.
     pub panel: BkUiStyle,
     /// Labels.
@@ -381,7 +389,84 @@ pub struct BkUiTheme {
     pub caret_blink: f32,
     /// The caret's width in logical pixels (0.25 to 64).
     pub caret_width: f32,
+    /// What the selection is underlaid with while the window does not have the keyboard focus (`0xRRGGBBAA`;
+    /// 0.36).
+    pub selection_inactive: u32,
+    /// The colour of links in rich labels whose own style leaves the colour unset (`0xRRGGBBAA`; 0.36).
+    pub link: u32,
+    /// A link's colour while the pointer is over it (`0xRRGGBBAA`; 0.36).
+    pub link_hover: u32,
 }
+
+impl Default for BkUiTheme {
+    /// Every field zero but `struct_size`, which is set.
+    fn default() -> BkUiTheme {
+        // SAFETY: every field is a number (or a struct of numbers), for which zero bits are a value.
+        let mut t: BkUiTheme = unsafe { std::mem::zeroed() };
+        t.struct_size = std::mem::size_of::<BkUiTheme>();
+        t
+    }
+}
+
+/// The size of the first `BkUiTheme` with `struct_size` (0.36): smaller sizes are refused.
+const THEME_SIZE_0_36: usize = std::mem::size_of::<BkUiTheme>();
+
+/// The caller's `struct_size`, checked.
+fn theme_size(t: &BkUiTheme) -> Result<usize, i32> {
+    let have = std::mem::size_of::<BkUiTheme>();
+    if t.struct_size < THEME_SIZE_0_36 || t.struct_size > have {
+        return Err(invalid(format!(
+            "BkUiTheme.struct_size is {} (this library reads {THEME_SIZE_0_36} to {have}): set it to \
+             sizeof(BkUiTheme) first",
+            t.struct_size
+        )));
+    }
+    Ok(t.struct_size)
+}
+
+/// Reads a caller's theme: the fields its `struct_size` covers, the default theme's for the rest.
+fn read_theme(t: *const BkUiTheme) -> Result<Theme, i32> {
+    if t.is_null() {
+        return Err(fail(BK_ERR_NULL, "the theme is null"));
+    }
+    // SAFETY: the caller promises a theme of at least `struct_size` bytes, whose first field is that size.
+    let size = unsafe { std::ptr::read_unaligned(t.cast::<usize>()) };
+    let mut full = c_theme(&Theme::default());
+    full.struct_size = size;
+    theme_size(&full)?;
+    // SAFETY: as above; `size` is at most `BkUiTheme`'s own.
+    unsafe { std::ptr::copy_nonoverlapping(t.cast::<u8>(), (&mut full as *mut BkUiTheme).cast::<u8>(), size) };
+    Ok(theme(&full))
+}
+
+/// A theme to fill: not null, and its `struct_size` one this library reads.
+fn theme_out(t: *mut BkUiTheme) -> Result<usize, i32> {
+    if t.is_null() {
+        return Err(fail(BK_ERR_NULL, "the theme is null"));
+    }
+    // SAFETY: the caller promises a theme of at least `struct_size` bytes, whose first field is that size.
+    let size = unsafe { std::ptr::read_unaligned(t.cast::<usize>()) };
+    theme_size(&BkUiTheme { struct_size: size, ..BkUiTheme::default() })
+}
+
+/// Writes `th` into a caller's theme: the fields its `struct_size` covers (`struct_size` kept).
+fn write_theme(t: *mut BkUiTheme, th: &Theme) -> Result<(), i32> {
+    let size = theme_out(t)?;
+    let mut c = c_theme(th);
+    c.struct_size = size;
+    // The fields' bytes only: the padding after the last field is written as zeros, so two themes of the same
+    // settings compare equal byte for byte (`memcmp`).
+    let fields = size.min(THEME_FIELDS_END);
+    // SAFETY: as above; `size` is at most `BkUiTheme`'s own, and `fields` at most `size`.
+    unsafe {
+        std::ptr::copy_nonoverlapping((&c as *const BkUiTheme).cast::<u8>(), t.cast::<u8>(), fields);
+        std::ptr::write_bytes(t.cast::<u8>().add(fields), 0, size - fields);
+    }
+    Ok(())
+}
+
+/// Where `BkUiTheme`'s last field ends (padding may follow it).
+const THEME_FIELDS_END: usize = std::mem::offset_of!(BkUiTheme, link_hover) + std::mem::size_of::<u32>();
 
 /// The actions (ids from a `BkActions`) that move focus and press widgets, for `bk_ui_handle_actions`.
 #[repr(C)]
@@ -411,7 +496,8 @@ pub struct BkUiEvent {
     pub kind: u32,
     /// The property's key (`BK_UI_EVENT_EDITED`), the animation's id (`BK_UI_EVENT_ANIM_DONE`), or:
     /// The row's key (`BK_UI_EVENT_EXPANDED`, `_COLLAPSED`, `_TOGGLED`, `_ROW_MOVED`; the item's for `_THUMBNAIL_WANTED`) or the
-    /// column (`BK_UI_EVENT_SORTED`, `_COLUMN_RESIZED`); 0 for the other kinds.
+    /// column (`BK_UI_EVENT_SORTED`, `_COLUMN_RESIZED`), or the link's tag (`BK_UI_EVENT_LINK`); 0 for the other
+    /// kinds.
     pub data: u64,
     /// 1 if a `BK_UI_EVENT_SORTED` column sorts ascending, else 0; a `BK_UI_EVENT_ROW_MOVED` or
     /// `_ROW_MOVED_TO` row's new index.
@@ -671,6 +757,9 @@ fn theme(t: &BkUiTheme) -> Theme {
         dock_target: t.dock_target,
         tree_indent: t.tree_indent,
         selection: rgba(t.selection),
+        selection_inactive: rgba(t.selection_inactive),
+        link: rgba(t.link),
+        link_hover: rgba(t.link_hover),
         hover_fade: t.hover_fade,
         tab_slide: t.tab_slide,
         float_fade: t.float_fade,
@@ -681,6 +770,7 @@ fn theme(t: &BkUiTheme) -> Theme {
 
 fn c_theme(t: &Theme) -> BkUiTheme {
     BkUiTheme {
+        struct_size: std::mem::size_of::<BkUiTheme>(),
         panel: c_style(&t.panel),
         label: c_style(&t.label),
         button: c_style(&t.button),
@@ -720,6 +810,9 @@ fn c_theme(t: &Theme) -> BkUiTheme {
         dock_target: t.dock_target,
         tree_indent: t.tree_indent,
         selection: t.selection.to_u32(),
+        selection_inactive: t.selection_inactive.to_u32(),
+        link: t.link.to_u32(),
+        link_hover: t.link_hover.to_u32(),
         hover_fade: t.hover_fade,
         tab_slide: t.tab_slide,
         float_fade: t.float_fade,
@@ -803,6 +896,7 @@ fn c_event_kind(k: UiEventKind) -> u32 {
         UiEventKind::RowMovedTo { .. } => BK_UI_EVENT_ROW_MOVED_TO,
         UiEventKind::Complete => BK_UI_EVENT_COMPLETE,
         UiEventKind::CloseRequested => BK_UI_EVENT_CLOSE_REQUESTED,
+        UiEventKind::LinkActivated { .. } => BK_UI_EVENT_LINK,
     }
 }
 
@@ -838,6 +932,7 @@ pub(crate) fn rust_event(e: &BkUiEvent) -> Option<crate::ui::UiEvent> {
         }
         BK_UI_EVENT_COMPLETE => UiEventKind::Complete,
         BK_UI_EVENT_CLOSE_REQUESTED => UiEventKind::CloseRequested,
+        BK_UI_EVENT_LINK => UiEventKind::LinkActivated { tag: key },
         _ => return None,
     };
     Some(crate::ui::UiEvent { widget: WidgetId(e.widget), kind })
@@ -850,7 +945,8 @@ pub(crate) fn c_event(e: crate::ui::UiEvent) -> BkUiEvent {
         | UiEventKind::Collapsed { key }
         | UiEventKind::Toggled { key }
         | UiEventKind::Edited { key }
-        | UiEventKind::ThumbnailWanted { key } => (key, 0),
+        | UiEventKind::ThumbnailWanted { key }
+        | UiEventKind::LinkActivated { tag: key } => (key, 0),
         UiEventKind::Sorted { column, ascending } => (column as u64, ascending as u32),
         UiEventKind::RowMoved { key, index } | UiEventKind::RowMovedTo { key, index, .. } => (key, index),
         UiEventKind::AnimDone { anim } => (anim.0 as u64, 0),
@@ -1362,13 +1458,28 @@ pub unsafe extern "C" fn bk_ui_is_pressed(ui: *const BkUi, id: u32) -> i32 {
 }
 
 /// The mouse cursor shape the UI wants now (a `BK_CURSOR_*` value) to `*shape`: from a drag in progress, else the
-/// widget under the pointer (its own cursor, its kind's: resize arrows over bars and edges, an I-beam over text,
-/// then an ancestor's own), else `BK_CURSOR_ARROW`. Show it with the window's `set_cursor` once a frame.
+/// widget under the pointer (its own cursor, its kind's: resize arrows over bars and edges, an I-beam over text, a hand
+/// over a label's link, then an ancestor's own), else `BK_CURSOR_ARROW`. Show it with the window's `set_cursor` once a
+/// frame.
 #[no_mangle]
 pub unsafe extern "C" fn bk_ui_cursor(ui: *const BkUi, shape: *mut u32) -> i32 {
     with(ui, |u| {
         *out(shape, "the shape")? = u.cursor_num();
         Ok(BK_OK)
+    })
+}
+
+/// The link under the pointer (0.36): the rich label to `*widget` and the link's tag to `*tag` (either may be
+/// null), returning 1, or 0 when the pointer is over no link.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_hovered_link(ui: *const BkUi, widget: *mut u32, tag: *mut u64) -> i32 {
+    with(ui, |u| match u.hovered_link() {
+        Some((w, t)) => {
+            put(widget, w.0);
+            put(tag, t);
+            Ok(1)
+        }
+        None => Ok(0),
     })
 }
 
@@ -1448,11 +1559,11 @@ pub unsafe extern "C" fn bk_ui_style(ui: *const BkUi, id: u32, s: *mut BkUiStyle
     })
 }
 
-/// Fills `*theme` with the default (dark) theme.
+/// Fills `*theme` with the default (dark) theme (its `struct_size` set first).
 #[no_mangle]
 pub unsafe extern "C" fn bk_ui_theme_default(t: *mut BkUiTheme) -> i32 {
     run(|| {
-        *out(t, "the theme")? = c_theme(&Theme::default());
+        write_theme(t, &Theme::default())?;
         Ok(BK_OK)
     })
 }
@@ -1460,14 +1571,14 @@ pub unsafe extern "C" fn bk_ui_theme_default(t: *mut BkUiTheme) -> i32 {
 /// Sets the theme (every style and length checked).
 #[no_mangle]
 pub unsafe extern "C" fn bk_ui_set_theme(ui: *mut BkUi, t: *const BkUiTheme) -> i32 {
-    with(ui, |u| ok(u.set_theme(theme(read(t, "theme")?))))
+    with(ui, |u| ok(u.set_theme(read_theme(t)?)))
 }
 
-/// The theme to `*theme`.
+/// The theme to `*theme` (its `struct_size` set first).
 #[no_mangle]
 pub unsafe extern "C" fn bk_ui_theme(ui: *const BkUi, t: *mut BkUiTheme) -> i32 {
     with(ui, |u| {
-        *out(t, "the theme")? = c_theme(u.theme());
+        write_theme(t, u.theme())?;
         Ok(BK_OK)
     })
 }
@@ -1483,7 +1594,7 @@ fn theme_error(e: ThemeError, line: *mut u32) -> i32 {
 
 /// A theme argument, checked as `bk_ui_set_theme` checks it.
 fn valid_theme(t: *const BkUiTheme) -> Result<Theme, i32> {
-    let t = theme(read(t, "theme")?);
+    let t = read_theme(t)?;
     t.check().map_err(err)?;
     Ok(t)
 }
@@ -1517,9 +1628,9 @@ pub unsafe extern "C" fn bk_ui_theme_from_text(
     t: *mut BkUiTheme,
 ) -> i32 {
     run(|| {
-        let o = out(t, "the theme")?;
+        theme_out(t)?;
         let s = self::text(text, len, "theme text")?;
-        *o = c_theme(&Theme::from_text(s).map_err(|e| theme_error(e, line))?);
+        write_theme(t, &Theme::from_text(s).map_err(|e| theme_error(e, line))?)?;
         Ok(BK_OK)
     })
 }
@@ -1529,9 +1640,9 @@ pub unsafe extern "C" fn bk_ui_theme_from_text(
 #[no_mangle]
 pub unsafe extern "C" fn bk_ui_theme_load(path: *const c_char, len: usize, line: *mut u32, t: *mut BkUiTheme) -> i32 {
     run(|| {
-        let o = out(t, "the theme")?;
+        theme_out(t)?;
         let p = crate::ffi_imaging::named_path(path, len, "path")?;
-        *o = c_theme(&Theme::load(&p).map_err(|e| theme_error(e, line))?);
+        write_theme(t, &Theme::load(&p).map_err(|e| theme_error(e, line))?)?;
         Ok(BK_OK)
     })
 }
@@ -1663,7 +1774,8 @@ pub unsafe extern "C" fn bk_ui_slider_step(ui: *const BkUi, id: u32, step: *mut 
     })
 }
 
-/// Where a text input's or text area's caret is: a character offset into its text.
+/// Where a text input's or text area's caret is: a byte offset into its text (0.36: bytes, as the text engine
+/// counts; before, characters).
 #[no_mangle]
 pub unsafe extern "C" fn bk_ui_caret(ui: *const BkUi, id: u32, caret: *mut usize) -> i32 {
     with(ui, |u| {

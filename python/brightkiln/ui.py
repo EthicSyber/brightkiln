@@ -58,7 +58,7 @@ KINDS = ("row", "column", "grid", "anchor_box", "label", "button", "image", "che
 EVENT_KINDS = ("clicked", "changed", "submitted", "back", "scrolled", "reordered", "docked", "expanded", "collapsed",
                "toggled", "sorted", "column_resized", "edited", "anim_done", "command", "menu_opened", "menu_closed",
                "dialog_closed", "dialog_response", "thumbnail_wanted", "row_moved", "complete",
-               "close_requested", "row_moved_to")
+               "close_requested", "row_moved_to", "link")
 BUTTONS = ("ok", "ok_cancel", "yes_no", "yes_no_cancel")
 PICKER_PARTS = ("square", "hue", "alpha", "old", "new", "red", "green", "blue", "opacity", "hue_field", "saturation",
                 "value", "hex")
@@ -142,10 +142,15 @@ _TRANSITIONS = ("hover_fade", "tab_slide", "float_fade")
 
 
 class _CTheme(Structure):
-    _fields_ = [(n, _CStyle) for n in _STYLE_NAMES] + [("focus", c_uint32)] + [(n, c_float) for n in _LENGTHS] + [
+    _fields_ = [("struct_size", c_size_t)] + [(n, _CStyle) for n in _STYLE_NAMES] + [("focus", c_uint32)] + [
+        (n, c_float) for n in _LENGTHS] + [
         ("selection", c_uint32)] + [(n, c_float) for n in _TRANSITIONS] + [("dim", c_uint32)] + [
         ("thumbnail", _CStyle), ("placeholder", c_uint32), ("thumbnail_gap", c_float), ("caret_blink", c_float),
-        ("caret_width", c_float)]
+        ("caret_width", c_float), ("selection_inactive", c_uint32), ("link", c_uint32), ("link_hover", c_uint32)]
+
+    def __init__(self):
+        super().__init__()
+        self.struct_size = ctypes.sizeof(_CTheme)
 
 
 class _CNav(Structure):
@@ -234,6 +239,7 @@ _sig = {
     "bk_ui_is_enabled": [_P, _W],
     "bk_ui_is_hovered": [_P, _W],
     "bk_ui_cursor": [_P, POINTER(c_uint32)],
+    "bk_ui_hovered_link": [_P, POINTER(c_uint32), POINTER(c_uint64)],
     "bk_ui_set_widget_cursor": [_P, _W, c_uint32],
     "bk_ui_widget_cursor": [_P, _W, POINTER(c_uint32)],
     "bk_ui_is_pressed": [_P, _W],
@@ -388,6 +394,9 @@ _sig = {
     "bk_ui_set_text_selection": [_P, _W, c_size_t, c_size_t],
     "bk_ui_selected_text": [_P, _W, c_void_p, c_size_t, POINTER(c_size_t)],
     "bk_ui_text_len": [_P, _W, POINTER(c_size_t)],
+    "bk_ui_text_chars": [_P, _W, POINTER(c_size_t)],
+    "bk_ui_text_bytes_to_chars": [_P, _W, c_size_t, POINTER(c_size_t)],
+    "bk_ui_text_chars_to_bytes": [_P, _W, c_size_t, POINTER(c_size_t)],
     "bk_ui_text_line_count": [_P, _W, POINTER(c_size_t)],
     "bk_ui_replace_range": [_P, _W, c_size_t, c_size_t] + _TEXT,
     "bk_ui_set_wrap": [_P, _W, c_int32],
@@ -1401,11 +1410,16 @@ class Theme:
     style of a thumbnail grid's items (selected ones ``pressed``), `placeholder`, what fills a grid's box until its
     thumbnail comes (transparent for nothing), and `thumbnail_gap`, the space between a grid's items. Last
     `caret_blink`, seconds per phase of a focused text field's blinking caret (0.5; 0 for steady; on `Ui.step`'s
-    clock) and `caret_width`, the caret's width in logical pixels (1). `Theme()` is the default dark theme."""
+    clock) and `caret_width`, the caret's width in logical pixels (1). Then `selection_inactive` (0.36), what the
+    selection is underlaid with while the window is unfocused, and `link` and `link_hover`, the colours of a rich
+    label's links (where their own style sets none) and of the one under the pointer. `Theme()` is the default dark
+    theme."""
 
     __slots__ = _STYLE_NAMES + ("focus", "selection") + _LENGTHS + _TRANSITIONS + ("dim", "thumbnail", "placeholder",
                                                                                    "thumbnail_gap", "caret_blink",
-                                                                                   "caret_width")
+                                                                                   "caret_width",
+                                                                                   "selection_inactive", "link",
+                                                                                   "link_hover")
 
     def __init__(self):
         c = _CTheme()
@@ -1422,6 +1436,8 @@ class Theme:
         self.thumbnail = WidgetStyle._from_c(c.thumbnail)
         self.placeholder, self.thumbnail_gap = _color_out(c.placeholder), c.thumbnail_gap
         self.caret_blink, self.caret_width = c.caret_blink, c.caret_width
+        self.selection_inactive = _color_out(c.selection_inactive)
+        self.link, self.link_hover = _color_out(c.link), _color_out(c.link_hover)
 
     @staticmethod
     def _from_c(c):
@@ -1444,6 +1460,8 @@ class Theme:
         c.thumbnail = self.thumbnail._to_c()
         c.placeholder, c.thumbnail_gap = _rgba(self.placeholder), _num(self.thumbnail_gap, "thumbnail_gap")
         c.caret_blink, c.caret_width = _num(self.caret_blink, "caret_blink"), _num(self.caret_width, "caret_width")
+        c.selection_inactive = _rgba(self.selection_inactive)
+        c.link, c.link_hover = _rgba(self.link), _rgba(self.link_hover)
         return c
 
     def to_text(self):
@@ -1516,15 +1534,19 @@ class UiEvent:
     focused one or the root), `result` (a dialog's, for ``"dialog_closed"`` and ``"dialog_response"``) and `index`
     (for ``"row_moved"``: the row `key` dragged to this index among its siblings, counted with it taken out; move it
     in the source's data and call `Ui.view_invalidate`; for ``"row_moved_to"``, its index among the rows of its new
-    parent) and `parent` (for ``"row_moved_to"``: the new parent's key, None for the top level); None where they do
-    not apply. ``"menu_opened"`` and ``"menu_closed"`` name a menu."""
+    parent) and `parent` (for ``"row_moved_to"``: the new parent's key, None for the top level), and `tag` (for
+    ``"link"``, 0.36: a rich label's link opened by a click or Enter, the widget being the label; the tag of its
+    span, `text.RichText.push_span`'s `tag`); None where they do not apply. ``"menu_opened"`` and ``"menu_closed"``
+    name a menu."""
 
-    __slots__ = ("widget", "kind", "key", "column", "ascending", "anim", "command", "result", "index", "parent")
+    __slots__ = ("widget", "kind", "key", "column", "ascending", "anim", "command", "result", "index", "parent",
+                 "tag")
 
     def __init__(self, widget, kind, key=None, column=None, ascending=None, anim=None, command=None, result=None,
-                 index=None, parent=None):
+                 index=None, parent=None, tag=None):
         self.widget, self.kind, self.key, self.column, self.ascending = widget, kind, key, column, ascending
         self.anim, self.command, self.result, self.index, self.parent = anim, command, result, index, parent
+        self.tag = tag
 
     def __eq__(self, other):
         return isinstance(other, UiEvent) and all(getattr(self, n) == getattr(other, n) for n in self.__slots__)
@@ -1826,10 +1848,19 @@ class Ui:
         floating-window edges, `CURSOR_MOVE` for a moved panel or floating window, `CURSOR_GRABBING` for panned
         content, `CURSOR_TEXT` for a text selection); else the widget under the pointer: its own cursor
         (`set_widget_cursor`), then its kind's (the same resize arrows over bars and edges, `CURSOR_TEXT` over an
-        enabled text input or text area), then the nearest ancestor's own. Otherwise `CURSOR_ARROW`."""
+        enabled text input or text area, `CURSOR_HAND` over a label's link), then the nearest ancestor's own.
+        Otherwise `CURSOR_ARROW`."""
         shape = c_uint32()
         _check(_L.bk_ui_cursor(self._handle, ctypes.byref(shape)))
         return shape.value
+
+    def hovered_link(self):
+        """The link under the pointer (0.36): ``(label, tag)``, the rich label and its link's span's tag, or None.
+        Links are tagged spans of a rich label (`text.RichText.push_span`'s `tag`), hit tested where they were last
+        drawn; a click on one, or Enter on it with the keyboard focus, queues ``"link"``."""
+        w, t = c_uint32(), c_uint64()
+        found = _check(_L.bk_ui_hovered_link(self._handle, ctypes.byref(w), ctypes.byref(t)))
+        return (w.value, t.value) if found else None
 
     def set_widget_cursor(self, widget, shape):
         """Give a widget a cursor shape of its own (a `CURSOR_` constant), shown over it and over its descendants
@@ -1963,11 +1994,23 @@ class Ui:
         return s.value if _check(_L.bk_ui_slider_step(self._handle, _id(widget), ctypes.byref(s))) else None
 
     def caret(self, widget):
-        """Where a text input's or text area's caret is, as a character offset into its text (``text[:caret]`` is the text
-        before it)."""
+        """Where a text input's or text area's caret is, as a ``str`` index into its text (``text[:caret]`` is the
+        text before it; C and Rust count bytes)."""
         c = c_size_t()
         _check(_L.bk_ui_caret(self._handle, _id(widget), ctypes.byref(c)))
+        return self._to_index(widget, c.value)
+
+    def _to_index(self, widget, byte):
+        # A byte offset from C as a str index (counted within its line by the library).
+        c = c_size_t()
+        _check(_L.bk_ui_text_bytes_to_chars(self._handle, _id(widget), byte, ctypes.byref(c)))
         return c.value
+
+    def _to_byte(self, widget, index, name):
+        # A str index as the byte offset C takes (ValueError past the end).
+        b = c_size_t()
+        _check(_L.bk_ui_text_chars_to_bytes(self._handle, _id(widget), _usize(index, name), ctypes.byref(b)))
+        return b.value
 
     def set_max_chars(self, widget, max_chars):
         """Limit a text input or text area to `max_chars` characters (longer text is cut at once), or lift the limit with None."""
@@ -2142,6 +2185,8 @@ class Ui:
             return UiEvent(e.widget, kind, key=e.data, index=e.ascending)
         if kind == "row_moved_to":
             return UiEvent(e.widget, kind, key=e.data, index=e.ascending, parent=e.parent if e.has_parent else None)
+        if kind == "link":
+            return UiEvent(e.widget, kind, tag=e.data)
         return UiEvent(e.widget, kind)
 
     def clicked(self, widget):
@@ -2745,25 +2790,27 @@ class Ui:
         return self._add(_L.bk_ui_add_text_area, parent, t, len(t))
 
     def text_selection(self, widget):
-        """A text input's or text area's selection, ``(anchor, caret)`` as character offsets (equal when nothing is
+        """A text input's or text area's selection, ``(anchor, caret)`` as ``str`` indices (equal when nothing is
         selected)."""
         a, c = c_size_t(), c_size_t()
         _check(_L.bk_ui_text_selection(self._handle, _id(widget), ctypes.byref(a), ctypes.byref(c)))
-        return (a.value, c.value)
+        return (self._to_index(widget, a.value), self._to_index(widget, c.value))
 
     def set_text_selection(self, widget, anchor, caret):
-        """Select from character `anchor` to `caret` (equal: just place the caret)."""
-        _check(_L.bk_ui_set_text_selection(self._handle, _id(widget), _usize(anchor, "anchor"),
-                                           _usize(caret, "caret")))
+        """Select from ``str`` index `anchor` to `caret` (equal: just place the caret); ``ValueError`` past the
+        end."""
+        a, c = self._to_byte(widget, anchor, "anchor"), self._to_byte(widget, caret, "caret")
+        _check(_L.bk_ui_set_text_selection(self._handle, _id(widget), a, c))
 
     def selected_text(self, widget):
         """The selected text (empty when nothing is selected)."""
         return _read_text(_L.bk_ui_selected_text, self._handle, _id(widget))
 
     def text_len(self, widget):
-        """The length of a text input's or text area's text in characters (a line break counts 1)."""
+        """The length of a text input's or text area's text as ``len()`` counts it (characters; a line break counts
+        1). What `set_max_chars` limits."""
         n = c_size_t()
-        _check(_L.bk_ui_text_len(self._handle, _id(widget), ctypes.byref(n)))
+        _check(_L.bk_ui_text_chars(self._handle, _id(widget), ctypes.byref(n)))
         return n.value
 
     def text_line_count(self, widget):
@@ -2773,10 +2820,10 @@ class Ui:
         return n.value
 
     def replace_range(self, widget, start, end, text):
-        """Replace characters `start` to `end` with `text` (undoable on its own; no event is queued)."""
+        """Replace ``str`` indices `start` to `end` with `text` (undoable on its own; no event is queued)."""
         t = _text(text)
-        _check(_L.bk_ui_replace_range(self._handle, _id(widget), _usize(start, "start"), _usize(end, "end"), t,
-                                      len(t)))
+        a, b = self._to_byte(widget, start, "start"), self._to_byte(widget, end, "end")
+        _check(_L.bk_ui_replace_range(self._handle, _id(widget), a, b, t, len(t)))
 
     def set_wrap(self, widget, wrap):
         """Wrap a text area's lines at its width, or let them run on (scrolling sideways; the default). A label (0.35)
@@ -2973,12 +3020,13 @@ class Ui:
 
     def ime_preedit(self, text, cursor=None):
         """Show `text` being composed by an IME at the caret of the focused text widget, with its `cursor` range
-        ``(start, end)`` in characters (None: at its end); empty text ends the composition. Returns whether a text
-        widget has focus."""
+        ``(start, end)`` as ``str`` indices of `text` (None: at its end); empty text ends the composition. Returns
+        whether a text widget has focus."""
         t = _text(text)
         r = None
         if cursor is not None:
             s, e = self._pair_int(cursor, "cursor")
+            s, e = (len(text[:i].encode("utf-8")) for i in (s, e))
             r = ctypes.byref(_CRange(s, e))
         return _check(_L.bk_ui_ime_preedit(self._handle, t, len(t), r)) == 1
 

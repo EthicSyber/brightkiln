@@ -186,8 +186,8 @@ fuzz_target!(|data: &[u8]| {
                 let ui = a.ui();
                 let in_dialog = !ui.dialogs().is_empty();
                 let room = ui.focused().filter(|_| in_dialog).map_or(3, |f| {
-                    let len = ui.text_len(f).unwrap_or(0);
-                    let sel = ui.text_selection(f).map_or(0, |(x, y)| x.abs_diff(y));
+                    let len = ui.text_chars(f).unwrap_or(0);
+                    let sel = ui.selected_text(f).map_or(0, |t| t.chars().count());
                     3usize.saturating_sub(len - sel.min(len))
                 });
                 let s: String = c[1..].iter().take(room).map(|&v| char::from(b'0' + v % 10)).collect();

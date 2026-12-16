@@ -199,6 +199,10 @@ impl Ui {
                 self.picker_click(id);
                 return;
             }
+            Some(WidgetKind::Label) => match self.focused_link_tag(id) {
+                Some(tag) => UiEventKind::LinkActivated { tag },
+                None => return,
+            },
             Some(k) if k.is_view() && self.view_submit(id) => {
                 self.submits.push(id);
                 UiEventKind::Submitted

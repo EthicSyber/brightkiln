@@ -95,7 +95,7 @@ fn text_inputs_select_copy_and_paste() {
     assert_eq!(ui.set_wrap(t, true), Err(UiError::WrongKind));
     assert_eq!(
         ui.set_text_selection(t, 0, 9),
-        Err(UiError::InvalidValue("text positions are at most the text's length in characters"))
+        Err(UiError::InvalidValue("a text position is at most the text's length in bytes"))
     );
 }
 
@@ -215,8 +215,9 @@ fn words_by_uax29() {
         key(&mut ui, BK_K_RIGHT, CTRL);
         stops.push(ui.caret(t).unwrap());
     }
-    // Ideographs are a word each (no dictionary); an emoji and the punctuation after it are one run.
-    assert_eq!(stops, [5, 9, 11, 15, 19, 27, 29, 30, 34]);
+    // Ideographs are a word each (no dictionary); an emoji and the punctuation after it are one run. Bytes: each
+    // ideograph is 3, the thumb and its skin tone 8.
+    assert_eq!(stops, [5, 9, 11, 15, 19, 27, 31, 34, 44]);
 }
 
 /// A focused text input holding `text`.
@@ -231,8 +232,8 @@ fn input(ui: &mut Ui, text: &str) -> WidgetId {
 #[test]
 fn moves_and_deletes_go_by_grapheme_cluster() {
     let mut ui = Ui::new(400, 100);
-    // a, e and a combining acute, a family (three people joined by ZWJ), a flag, x: in characters 0, 1..3, 3..8,
-    // 8..10, 10.
+    // a, e and a combining acute, a family (three people joined by ZWJ), a flag, x: in bytes 0, 1..4, 4..22,
+    // 22..30, 30.
     let text = "ae\u{301}👨\u{200D}👩\u{200D}👧🇫🇷x";
     let t = input(&mut ui, text);
     ui.set_text_selection(t, 0, 0).unwrap();
@@ -241,14 +242,14 @@ fn moves_and_deletes_go_by_grapheme_cluster() {
         key(&mut ui, BK_K_RIGHT, Mods::NONE);
         stops.push(ui.caret(t).unwrap());
     }
-    assert_eq!(stops, [1, 3, 8, 10, 11, 11]);
+    assert_eq!(stops, [1, 4, 22, 30, 31, 31]);
     stops.clear();
     for _ in 0..6 {
         key(&mut ui, BK_K_LEFT, SHIFT);
         stops.push(ui.caret(t).unwrap());
     }
-    assert_eq!(stops, [10, 8, 3, 1, 0, 0]);
-    assert_eq!(ui.text_selection(t), Some((11, 0)), "Shift extends by clusters too");
+    assert_eq!(stops, [30, 22, 4, 1, 0, 0]);
+    assert_eq!(ui.text_selection(t), Some((31, 0)), "Shift extends by clusters too");
     // Delete takes the whole cluster after the caret.
     ui.set_text_selection(t, 1, 1).unwrap();
     key(&mut ui, BK_K_DELETE, Mods::NONE);
@@ -298,7 +299,7 @@ fn clicks_land_on_cluster_boundaries() {
         click(&mut ui, r.x + i, r.y + r.h / 2);
         ui.step(1.0).unwrap();
         let c = ui.caret(t).unwrap();
-        assert!([0, 1, 6, 7].contains(&c), "x {i}: caret {c} inside the family");
+        assert!([0, 1, 19, 20].contains(&c), "x {i}: caret {c} inside the family");
     }
 }
 
@@ -387,7 +388,7 @@ fn undo_groups_typing_and_deleting() {
     assert!(!ui.can_undo(t) && !ui.can_redo(t));
     assert_eq!(
         ui.replace_range(t, 2, 9, ""),
-        Err(UiError::InvalidValue("a text range is start <= end <= the text's length"))
+        Err(UiError::InvalidValue("a text position is at most the text's length in bytes"))
     );
 }
 
@@ -524,7 +525,7 @@ fn ime_composition_shows_but_is_not_text() {
     assert!(!ui.ime_preedit("x", None) && ui.ime_rect().is_none());
     ui.focus(t).unwrap();
     key(&mut ui, BK_K_LEFT, Mods::NONE);
-    assert!(ui.ime_preedit("にほ", Some((0, 1))));
+    assert!(ui.ime_preedit("にほ", Some((0, 3)))); // bytes of the composition (0.36)
     assert_eq!(ui.text(t), Some("ab"));
     assert_eq!(texts(ui.draw_list()), ["aにほb"]);
     let caret = ui.ime_rect().unwrap();
@@ -539,7 +540,7 @@ fn ime_composition_shows_but_is_not_text() {
     assert_eq!(texts(ui.draw_list()), ["ab"]);
     ui.ime_preedit("日本", None);
     assert!(ui.ime_commit("日本"));
-    assert_eq!((ui.text(t), ui.caret(t)), (Some("a日本b"), Some(3)));
+    assert_eq!((ui.text(t), ui.caret(t)), (Some("a日本b"), Some(7)));
     assert_eq!(texts(ui.draw_list()), ["a日本b"]);
     ui.undo(t).unwrap();
     assert_eq!(ui.text(t), Some("ab"));
@@ -562,8 +563,39 @@ fn selection_draws_in_the_theme_colour() {
     assert_eq!(rects.len(), 2);
     assert!(rects[0].w > width("bc"), "the line break shows as a little more");
     assert!((rects[1].w - width("d")).abs() <= 1, "{} vs {}", rects[1].w, width("d"));
+    // An unfocused window: the same rectangles in the inactive colour (0.36), and back on focus.
+    let inactive = ui.theme().selection_inactive;
+    assert_ne!(inactive, sel);
+    let count = |ui: &mut Ui, c0: Color| {
+        ui.draw_list().iter().filter(|c| matches!(c, DrawCmd::Rect { color, .. } if *color == c0)).count()
+    };
+    ui.set_window_focus(false);
+    assert_eq!((count(&mut ui, sel), count(&mut ui, inactive)), (0, 2));
+    ui.set_window_focus(true);
+    assert_eq!((count(&mut ui, sel), count(&mut ui, inactive)), (2, 0));
     ui.clear_focus();
     assert!(!ui.draw_list().iter().any(|c| matches!(c, DrawCmd::Rect { color, .. } if *color == sel)));
+}
+
+#[test]
+fn ime_cursor_counts_bytes_of_the_composition() {
+    // 0.36: the cursor is bytes of the text given (as winit gives it), mapped past dropped control characters; an
+    // offset inside a character counts as the next one's start.
+    let mut ui = Ui::new(300, 100);
+    let t = input(&mut ui, "ab");
+    key(&mut ui, BK_K_LEFT, Mods::NONE);
+    let at = |ui: &mut Ui, text: &str, cursor| {
+        ui.ime_preedit(text, Some(cursor));
+        ui.draw_list();
+        ui.ime_rect().unwrap().x
+    };
+    let whole = at(&mut ui, "にほ", (0, 6));
+    let first = at(&mut ui, "にほ", (0, 3));
+    assert!(first < whole);
+    assert_eq!(at(&mut ui, "に\tほ", (0, 4)), at(&mut ui, "にほ", (0, 3)), "the tab dropped: the cursor after に");
+    assert_eq!(at(&mut ui, "にほ", (0, 1)), first, "inside に: its end");
+    assert_eq!(at(&mut ui, "にほ", (0, 99)), whole, "past the end: the end");
+    assert_eq!(ui.text(t), Some("ab"));
 }
 
 fn golden_scene() -> Ui {
@@ -663,15 +695,15 @@ proptest! {
                 }
             }
             let text = ui.text(t).unwrap().to_string();
-            let len = text.chars().count();
+            let len = text.len();
             let (a, c) = ui.text_selection(t).unwrap();
-            prop_assert!(a <= len && c <= len);
+            prop_assert!(a <= len && c <= len && text.is_char_boundary(a) && text.is_char_boundary(c));
             if op == 1 && matches!(KEYS[n % KEYS.len()], BK_K_LEFT | BK_K_RIGHT) {
                 // Moves land on cluster boundaries.
-                let b = text.char_indices().nth(c).map_or(text.len(), |(b, _)| b);
-                prop_assert!(brightkiln::unicode::is_grapheme_boundary(&text, b), "{text:?} at {c}");
+                prop_assert!(brightkiln::unicode::is_grapheme_boundary(&text, c), "{text:?} at {c}");
             }
             prop_assert_eq!(ui.text_len(t), Some(len));
+            prop_assert_eq!(ui.text_chars(t), Some(text.chars().count()));
             prop_assert_eq!(ui.text_line_count(t), Some(text.matches('\n').count() + 1));
             prop_assert!(!text.chars().any(|ch| ch.is_control() && !(multi && ch == '\n')));
             prop_assert!(!ui.draw_list().is_empty());

@@ -704,7 +704,6 @@ why Cargo.toml's license is `(MIT OR Apache-2.0) AND Unicode-3.0`.
   forms, Arabic and Indic shaping), no mark attachment, no vertical text and no hyphenation; Thai, Lao, Khmer and
   Myanmar break only at spaces (these come with Type II and III). bk_sans has one weight (bold and italic are
   synthesized) and no kerning yet, and covers Latin, Greek, Cyrillic and common symbols; add a font for the rest.
-  The UI's text calls count characters while layouts count bytes (one unit for both in 0.36).
 - Bodies in the physics world do not rotate.
 - A world of any hierarchy depth saves and loads (world text and every data format, flat or with prefabs) without
   recursion. Indented output (world text, pretty JSON and XML) grows with the square of the depth, though: for

@@ -171,11 +171,11 @@ fn game_files_with_names_that_are_not_utf8() {
         // A UI theme.
         let path = bytes_in(&dir, b"th\xe8me.txt", "thème.txt");
         let (p, n) = arg(&path);
-        let mut t = std::mem::zeroed::<BkUiTheme>();
+        let mut t = BkUiTheme::default();
         ok(bk_ui_theme_default(&mut t));
         ok(bk_ui_theme_save(&t, p, n));
         assert!(exists(&path));
-        let mut back = std::mem::zeroed::<BkUiTheme>();
+        let mut back = BkUiTheme::default();
         let mut line = 0;
         ok(bk_ui_theme_load(p, n, &mut line, &mut back));
         // A tile layer.

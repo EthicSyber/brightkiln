@@ -1,16 +1,17 @@
 //! Text editing behind text inputs (one line) and text areas (many lines): one editor with a selection, undo and
 //! redo, a clipboard hook and IME composition, and how it is laid out, drawn and driven by keys and the pointer.
 //!
-//! Positions are character offsets into the whole text (a line break counts as one character). The buffer keeps
-//! one `String` per line with cached line starts, so an edit touches only its own lines. Lines are laid out by the
+//! Positions are byte offsets into the whole text (UTF-8; a line break is one byte), as the text engine counts.
+//! The buffer keeps one `String` per line with cached line starts (in bytes and in characters, for callers that
+//! count characters), so an edit touches only its own lines. Lines are laid out by the
 //! text engine, one layout per line (`text_geo.rs`): only the lines that show are laid out and drawn (with wrapping
 //! on, every line is laid out once and its row starts kept until it is edited or the width changes).
 
 #[path = "text_geo.rs"]
 mod geo;
 
-use geo::{Ctx, Lines, Mark};
-use std::cell::{Cell, OnceCell};
+use geo::{Ctx, Lines};
+use std::cell::OnceCell;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
@@ -132,9 +133,13 @@ struct Geo {
 pub(super) struct TextEditor {
     pub multi: bool,
     lines: Vec<String>,
-    /// Where each line starts (characters before it, line breaks included).
+    /// Where each line starts (bytes before it, line breaks included).
     starts: Vec<usize>,
+    /// Where each line starts in characters (for [`Ui::text_bytes_to_chars`] and back).
+    cstarts: Vec<usize>,
+    /// The text's length in bytes and in characters.
     total: usize,
+    chars: usize,
     joined: OnceCell<String>,
     anchor: usize,
     caret: usize,
@@ -155,8 +160,6 @@ pub(super) struct TextEditor {
     reveal: bool,
     /// The lines' layouts, widths and rows.
     rows: Lines,
-    /// Where the caret and the anchor are in bytes of their lines (see `byte_of`).
-    marks: Cell<[Mark; 2]>,
     /// Which side of a wrap point the caret is on.
     affinity: Affinity,
     /// How lines sit in a text area (or a text input) that is wider than them.
@@ -257,7 +260,9 @@ impl TextEditor {
             multi,
             lines: vec![String::new()],
             starts: vec![0],
+            cstarts: vec![0],
             total: 0,
+            chars: 0,
             joined: OnceCell::new(),
             anchor: 0,
             caret: 0,
@@ -273,7 +278,6 @@ impl TextEditor {
             scroll: ScrollState { axes: [true, true], ..ScrollState::default() },
             reveal: false,
             rows: Lines::new(1),
-            marks: Cell::new([Mark::default(); 2]),
             affinity: Affinity::Downstream,
             align: Align::Start,
             caret_w: 1,
@@ -314,11 +318,14 @@ impl TextEditor {
         }
     }
 
-    /// `text` cleaned and cut to what the limit allows in place of `a..b`.
+    /// `text` cleaned and cut to what the character limit allows in place of bytes `a..b`.
     fn fit(&self, a: usize, b: usize, text: &str) -> String {
         let t = self.clean(text);
         match self.max_chars {
-            Some(m) => t.chars().take(m.saturating_sub(self.total - (b - a))).collect(),
+            Some(m) => {
+                let gone = self.slice(a, b).chars().count();
+                t.chars().take(m.saturating_sub(self.chars - gone)).collect()
+            }
             None => t,
         }
     }
@@ -336,7 +343,14 @@ impl TextEditor {
         }
     }
 
-    /// (line, column) of a position.
+    /// `Ok` for a position in the text on a character boundary (a line break is one).
+    fn check_pos(&self, pos: usize) -> Result<(), UiError> {
+        super::check(pos <= self.total, "a text position is at most the text's length in bytes")?;
+        let (l, b) = self.lc(pos);
+        super::check(self.lines[l].is_char_boundary(b), "a text position is on a character boundary (in bytes)")
+    }
+
+    /// (line, byte in the line) of a position.
     fn lc(&self, pos: usize) -> (usize, usize) {
         let l = self.starts.partition_point(|&s| s <= pos).saturating_sub(1);
         (l, pos - self.starts[l])
@@ -346,15 +360,15 @@ impl TextEditor {
         let ((l0, c0), (l1, c1)) = (self.lc(a), self.lc(b));
         let (first, last) = (&self.lines[l0], &self.lines[l1]);
         if l0 == l1 {
-            return first[self.byte_of(l0, c0)..self.byte_of(l0, c1)].to_string();
+            return first[c0..c1].to_string();
         }
-        let mut out = first[self.byte_of(l0, c0)..].to_string();
+        let mut out = first[c0..].to_string();
         for line in &self.lines[l0 + 1..l1] {
             out.push('\n');
             out.push_str(line);
         }
         out.push('\n');
-        out.push_str(&last[..self.byte_of(l1, c1)]);
+        out.push_str(&last[..c1]);
         out
     }
 
@@ -362,36 +376,36 @@ impl TextEditor {
     fn raw_replace(&mut self, a: usize, b: usize, text: &str) -> String {
         let removed = self.slice(a, b);
         let ((l0, c0), (l1, c1)) = (self.lc(a), self.lc(b));
-        let head = self.lines[l0][..self.byte_of(l0, c0)].to_string();
-        let tail = self.lines[l1][self.byte_of(l1, c1)..].to_string();
+        let head = self.lines[l0][..c0].to_string();
+        let tail = self.lines[l1][c1..].to_string();
         let mut new: Vec<String> = text.split('\n').map(str::to_string).collect();
         new[0].insert_str(0, &head);
         new.last_mut().expect("split gives one piece or more").push_str(&tail);
         let n = new.len();
-        let delta = text.chars().count() as isize - (b - a) as isize;
+        let delta = text.len() as isize - (b - a) as isize;
+        let cdelta = text.chars().count() as isize - removed.chars().count() as isize;
         for s in &mut self.starts[l1 + 1..] {
             *s = (*s as isize + delta) as usize;
         }
-        let end_mark = match n {
-            1 => Mark { line: l0, col: c0 + text.chars().count(), byte: head.len() + text.len() },
-            _ => {
-                let last = text.rsplit('\n').next().unwrap_or("");
-                Mark { line: l0 + n - 1, col: last.chars().count(), byte: last.len() }
-            }
-        };
+        for s in &mut self.cstarts[l1 + 1..] {
+            *s = (*s as isize + cdelta) as usize;
+        }
         self.lines.splice(l0..=l1, new);
         self.rows.splice(l0, l1, n);
-        let mut s = self.starts[l0];
+        let (mut s, mut cs) = (self.starts[l0], self.cstarts[l0]);
         let mut add = Vec::with_capacity(n - 1);
+        let mut cadd = Vec::with_capacity(n - 1);
         for line in &self.lines[l0..l0 + n - 1] {
-            s += line.chars().count() + 1;
+            s += line.len() + 1;
+            cs += line.chars().count() + 1;
             add.push(s);
+            cadd.push(cs);
         }
         self.starts.splice(l0 + 1..=l1, add);
+        self.cstarts.splice(l0 + 1..=l1, cadd);
         self.total = (self.total as isize + delta) as usize;
+        self.chars = (self.chars as isize + cdelta) as usize;
         self.joined = OnceCell::new();
-        // The end of the inserted text: where the caret usually goes next.
-        self.marks.set([end_mark; 2]);
         removed
     }
 
@@ -402,10 +416,8 @@ impl TextEditor {
     fn move_to(&mut self, pos: usize, extend: bool) {
         self.caret_line_change(pos);
         self.caret = pos.min(self.total);
-        self.remember(0, self.caret);
         if !extend {
             self.anchor = self.caret;
-            self.marks.set([self.marks.get()[0]; 2]);
         }
         (self.goal, self.merge, self.affinity) = (None, None, Affinity::Downstream);
         self.reveal = true;
@@ -414,8 +426,6 @@ impl TextEditor {
     fn select(&mut self, (a, b): (usize, usize)) {
         self.caret_line_change(b);
         (self.anchor, self.caret) = (a.min(self.total), b.min(self.total));
-        self.remember(0, self.caret);
-        self.remember(1, self.anchor);
         (self.goal, self.merge, self.affinity) = (None, None, Affinity::Downstream);
         self.reveal = true;
     }
@@ -440,7 +450,7 @@ impl TextEditor {
         }
         let before = (self.anchor, self.caret);
         let removed = self.raw_replace(a, b, &text);
-        let pos = a + text.chars().count();
+        let pos = a + text.len();
         (self.anchor, self.caret, self.goal, self.affinity) = (pos, pos, None, Affinity::Downstream);
         self.reveal = true;
         self.redo.clear();
@@ -470,7 +480,7 @@ impl TextEditor {
     fn undo(&mut self) -> bool {
         let Some(g) = self.undo.pop_back() else { return false };
         for e in g.edits.iter().rev() {
-            self.raw_replace(e.at, e.at + e.inserted.chars().count(), &e.removed);
+            self.raw_replace(e.at, e.at + e.inserted.len(), &e.removed);
         }
         self.select(g.before);
         self.redo.push(g);
@@ -480,7 +490,7 @@ impl TextEditor {
     fn redo(&mut self) -> bool {
         let Some(g) = self.redo.pop() else { return false };
         for e in &g.edits {
-            self.raw_replace(e.at, e.at + e.removed.chars().count(), &e.inserted);
+            self.raw_replace(e.at, e.at + e.removed.len(), &e.inserted);
         }
         self.select(g.after);
         self.undo.push_back(g);
@@ -497,11 +507,10 @@ impl TextEditor {
         }
         let (l, c) = self.lc(pos);
         let line = &self.lines[l];
-        let b = self.byte_of(l, c);
-        if b >= line.len() {
+        if c >= line.len() {
             return pos + 1;
         }
-        pos + line[b..unicode::next_grapheme_boundary(line, b)].chars().count()
+        self.starts[l] + unicode::next_grapheme_boundary(line, c)
     }
 
     /// The position before the grapheme cluster that ends at `pos` (a line break counts as one).
@@ -510,9 +519,7 @@ impl TextEditor {
         if c == 0 {
             return pos.min(self.total).saturating_sub(1);
         }
-        let line = &self.lines[l];
-        let b = self.byte_of(l, c);
-        self.starts[l] + c - line[unicode::prev_grapheme_boundary(line, b)..b].chars().count()
+        self.starts[l] + unicode::prev_grapheme_boundary(&self.lines[l], c)
     }
 
     /// Where the text Backspace removes before `pos` starts: one code point of the cluster before it, but the whole
@@ -524,12 +531,12 @@ impl TextEditor {
             return pos.min(self.total).saturating_sub(1);
         }
         let line = &self.lines[l];
-        let b = self.byte_of(l, c);
-        let cluster = &line[unicode::prev_grapheme_boundary(line, b)..b];
-        if cluster.chars().any(goes_whole) {
-            self.starts[l] + c - cluster.chars().count()
-        } else {
-            self.starts[l] + c - 1
+        let p = unicode::prev_grapheme_boundary(line, c);
+        let cluster = &line[p..c];
+        match cluster.char_indices().next_back() {
+            Some(_) if cluster.chars().any(goes_whole) => self.starts[l] + p,
+            Some((i, _)) => self.starts[l] + p + i,
+            None => self.starts[l] + c,
         }
     }
 
@@ -548,12 +555,11 @@ impl TextEditor {
     }
 
     fn word_right(&self, p: usize) -> usize {
-        let (mut l, c) = self.lc(p.min(self.total));
-        let mut b = self.byte_of(l, c);
+        let (mut l, mut b) = self.lc(p.min(self.total));
         loop {
             let line = &self.lines[l];
             if let Some(e) = word_end(line, b) {
-                return self.starts[l] + self.col_of(l, e);
+                return self.starts[l] + e;
             }
             if l + 1 == self.lines.len() {
                 return self.total;
@@ -564,12 +570,11 @@ impl TextEditor {
 
     /// The start of the previous word: [`Self::word_right`] going left.
     fn word_left(&self, p: usize) -> usize {
-        let (mut l, c) = self.lc(p.min(self.total));
-        let mut b = self.byte_of(l, c);
+        let (mut l, mut b) = self.lc(p.min(self.total));
         loop {
             let line = &self.lines[l];
             if let Some(s) = word_start(line, b) {
-                return self.starts[l] + self.col_of(l, s);
+                return self.starts[l] + s;
             }
             if l == 0 {
                 return 0;
@@ -587,7 +592,7 @@ impl TextEditor {
         if line.is_empty() {
             return (pos, pos);
         }
-        let b = self.byte_of(l, c).min(unicode::prev_grapheme_boundary(line, line.len()));
+        let b = c.min(unicode::prev_grapheme_boundary(line, line.len()));
         let mut a = if unicode::is_word_boundary(line, b) { b } else { unicode::prev_word_boundary(line, b) };
         let mut e = unicode::next_word_boundary(line, a);
         let kind = seg_kind(&line[a..e]);
@@ -608,7 +613,7 @@ impl TextEditor {
             }
         }
         let start = self.starts[l];
-        (start + self.col_of(l, a), start + self.col_of(l, e))
+        (start + a, start + e)
     }
 
     /// The line at a position, with its line break.
@@ -626,7 +631,7 @@ fn merge_into(g: &mut Group, kind: EditKind, a: usize, removed: &str, inserted: 
         EditKind::Typing => {
             let space_then_word =
                 last.inserted.ends_with(char::is_whitespace) && !inserted.starts_with(char::is_whitespace);
-            if !removed.is_empty() || a != last.at + last.inserted.chars().count() || space_then_word {
+            if !removed.is_empty() || a != last.at + last.inserted.len() || space_then_word {
                 return false;
             }
             last.inserted.push_str(inserted);
@@ -636,7 +641,7 @@ fn merge_into(g: &mut Group, kind: EditKind, a: usize, removed: &str, inserted: 
             if !inserted.is_empty() || !last.inserted.is_empty() {
                 return false;
             }
-            if a + removed.chars().count() == last.at {
+            if a + removed.len() == last.at {
                 last.at = a;
                 last.removed.insert_str(0, removed);
             } else if a == last.at {
@@ -680,7 +685,8 @@ impl Ui {
     /// area keeps tabs (set or pasted; the Tab key moves the focus), drawn to tab stops every eight spaces. Its
     /// `Fit` size is the theme's `text_input_length` by four lines; along a `Fill` axis it asks for nothing.
     ///
-    /// Editing (positions are character offsets into the whole text, a line break counting as one):
+    /// Editing (positions are byte offsets into the whole text, on character boundaries, as the text engine
+    /// counts; a line break is one byte):
     /// typed text ([`Ui::type_text`]) replaces the selection; Enter starts a new line and Ctrl+Enter queues
     /// [`UiEventKind::Submitted`]. Arrows move the caret (Up and Down by rows, aiming at the same x), Shift with a
     /// move extends the selection, Ctrl or Alt with Left/Right moves by words, Home/End (or Super+Left/Right) go to
@@ -809,22 +815,34 @@ impl Ui {
         self.window_focus
     }
 
-    /// Where a text input's or text area's caret is: a character offset into its text.
+    /// Where a text input's or text area's caret is: a byte offset into its text (0.36: bytes, as the text engine
+    /// counts; before, characters).
     pub fn caret(&self, id: WidgetId) -> Option<usize> {
         self.editor(id).map(|e| e.caret)
     }
 
-    /// A text input's or text area's selection as (anchor, caret), character offsets; they are equal when nothing
-    /// is selected. The anchor is the end that stays when Shift+arrows move the caret.
+    /// A text input's or text area's selection as (anchor, caret), byte offsets; they are equal when nothing is
+    /// selected. The anchor is the end that stays when Shift+arrows move the caret.
     pub fn text_selection(&self, id: WidgetId) -> Option<(usize, usize)> {
         self.editor(id).map(|e| (e.anchor, e.caret))
     }
 
-    /// Select from `anchor` to `caret` (character offsets, at most [`Ui::text_len`]) and scroll the caret into
-    /// view. Queues nothing.
+    /// Select from `anchor` to `caret` (byte offsets on character boundaries, at most [`Ui::text_len`]) and scroll
+    /// the caret into view. Queues nothing. [`UiError::InvalidValue`] for an offset past the end or inside a character.
+    ///
+    /// ```
+    /// use brightkiln::ui::Ui;
+    /// let mut ui = Ui::new(300, 100);
+    /// let t = ui.add_text_input(ui.root(), "café au lait").unwrap();
+    /// ui.set_text_selection(t, 0, 5).unwrap(); // "é" is two bytes
+    /// assert_eq!(ui.selected_text(t).as_deref(), Some("café"));
+    /// assert!(ui.set_text_selection(t, 0, 4).is_err()); // inside "é"
+    /// assert_eq!(ui.text_bytes_to_chars(t, 5), Some(4)); // Python's str index, say
+    /// ```
     pub fn set_text_selection(&mut self, id: WidgetId, anchor: usize, caret: usize) -> Result<(), UiError> {
         let e = self.editor_or(id)?;
-        super::check(anchor.max(caret) <= e.total, "text positions are at most the text's length in characters")?;
+        e.check_pos(anchor)?;
+        e.check_pos(caret)?;
         e.select((anchor, caret));
         self.edited(id, false, false);
         Ok(())
@@ -838,9 +856,38 @@ impl Ui {
         })
     }
 
-    /// How many characters a text input's or text area's text has (line breaks count one each).
+    /// How long a text input's or text area's text is in bytes (0.36: bytes; before, characters).
     pub fn text_len(&self, id: WidgetId) -> Option<usize> {
         self.editor(id).map(|e| e.total)
+    }
+
+    /// How many characters (Unicode scalar values) a text input's or text area's text has: what
+    /// [`Ui::set_max_chars`] limits, and its length as Python's `str` counts.
+    pub fn text_chars(&self, id: WidgetId) -> Option<usize> {
+        self.editor(id).map(|e| e.chars)
+    }
+
+    /// How many characters come before byte `byte` of a text input's or text area's text: a byte offset as a
+    /// character offset (Python's `str` index). `None` for other widgets, or a byte past the end or inside a
+    /// character. Takes the line's start from a table, so it counts only within one line.
+    pub fn text_bytes_to_chars(&self, id: WidgetId, byte: usize) -> Option<usize> {
+        let e = self.editor(id)?;
+        e.check_pos(byte).ok()?;
+        let (l, b) = e.lc(byte);
+        Some(e.cstarts[l] + e.lines[l][..b].chars().count())
+    }
+
+    /// The byte offset of character `chars` of a text input's or text area's text ([`Ui::text_bytes_to_chars`]
+    /// the other way). `None` for other widgets or past the end.
+    pub fn text_chars_to_bytes(&self, id: WidgetId, chars: usize) -> Option<usize> {
+        let e = self.editor(id)?;
+        if chars > e.chars {
+            return None;
+        }
+        let l = e.cstarts.partition_point(|&s| s <= chars).saturating_sub(1);
+        let line = &e.lines[l];
+        let b = line.char_indices().nth(chars - e.cstarts[l]).map_or(line.len(), |(b, _)| b);
+        Some(e.starts[l] + b)
     }
 
     /// How many lines a text area's text has (1 for an empty one, and always 1 for a text input).
@@ -848,12 +895,15 @@ impl Ui {
         self.editor(id).map(|e| e.lines.len())
     }
 
-    /// Replace the characters `start..end` of a text input's or text area's text with `text` (cleaned and limited
-    /// as typed text is), as one undo step; the caret goes after the new text. Queues nothing.
+    /// Replace bytes `start..end` of a text input's or text area's text with `text` (cleaned and limited as typed
+    /// text is), as one undo step; the caret goes after the new text. Queues nothing. [`UiError::InvalidValue`] unless
+    /// `start <= end <= ` [`Ui::text_len`], both on character boundaries.
     pub fn replace_range(&mut self, id: WidgetId, start: usize, end: usize, text: &str) -> Result<(), UiError> {
         let now = self.time;
         let e = self.editor_or(id)?;
-        super::check(start <= end && end <= e.total, "a text range is start <= end <= the text's length")?;
+        super::check(start <= end, "a text range is start <= end")?;
+        e.check_pos(start)?;
+        e.check_pos(end)?;
         let changed = e.edit(start, end, text, EditKind::Own, now);
         if !changed {
             e.move_to(end, false);
@@ -878,13 +928,17 @@ impl Ui {
         self.editor(id).is_some_and(|e| e.completes && !e.multi)
     }
 
-    /// The most characters a text input or text area holds (`None`, the default, for no limit). Longer text is cut
-    /// at once (which clears its undo history).
+    /// The most characters a text input or text area holds (`None`, the default, for no limit): a count of
+    /// characters (Unicode scalar values, as [`Ui::text_chars`] counts), the one count in the UI's text API that
+    /// is not in bytes. Longer text is cut at once (which clears its undo history).
     pub fn set_max_chars(&mut self, id: WidgetId, max: Option<usize>) -> Result<(), UiError> {
         let e = self.editor_or(id)?;
         e.max_chars = max;
-        let cut = max.is_some_and(|m| e.total > m);
+        let cut = max.is_some_and(|m| e.chars > m);
         if let Some(m) = max.filter(|_| cut) {
+            let l = e.cstarts.partition_point(|&s| s <= m).saturating_sub(1);
+            let line = &e.lines[l];
+            let m = e.starts[l] + line.char_indices().nth(m - e.cstarts[l]).map_or(line.len(), |(b, _)| b);
             e.raw_replace(m, e.total, "");
             (e.anchor, e.caret) = (e.anchor.min(m), e.caret.min(m));
             e.undo.clear();
@@ -1056,15 +1110,28 @@ impl Ui {
     }
 
     /// Show the IME's composition (`text`, not yet typed) at the focused editor's caret, underlined; `cursor` is
-    /// the part of it the IME is working on, (start, end) in characters of `text`, underlined more heavily, with
-    /// the caret at its end. An empty `text` removes it. The composition is not in the text or the undo history.
+    /// the part of it the IME is working on, (start, end) in bytes of `text` (as winit and the platforms give it;
+    /// 0.36: before, characters), underlined more heavily, with the caret at its end. An offset inside a character
+    /// counts as the next one's start. An empty `text` removes it. The composition is not in the text or the undo history.
     /// Returns whether a text input or text area has focus.
     pub fn ime_preedit(&mut self, text: &str, cursor: Option<(usize, usize)>) -> bool {
         let Some(f) = self.focused_editor() else { return false };
         let e = self.editor_mut(f).expect("a text widget");
-        let clean: String = text.chars().filter(|c| !c.is_control()).collect();
-        let n = clean.chars().count();
-        let cursor = cursor.map(|(a, b)| (a.min(b).min(n), a.max(b).min(n)));
+        // The cursor's bytes are of `text`: map them onto the text without its control characters.
+        let mut clean = String::with_capacity(text.len());
+        let mut kept = Vec::new();
+        for (i, c) in text.char_indices() {
+            if !c.is_control() {
+                kept.push((i, clean.len()));
+                clean.push(c);
+            }
+        }
+        let n = clean.len();
+        let to_clean = |p: usize| match kept.partition_point(|&(i, _)| i < p) {
+            k if k < kept.len() => kept[k].1,
+            _ => n,
+        };
+        let cursor = cursor.map(|(a, b)| (to_clean(a.min(b)), to_clean(a.max(b))));
         e.preedit = (!clean.is_empty()).then_some((clean, cursor));
         e.rows.line_stale(e.lc(e.caret).0);
         e.reveal = true;

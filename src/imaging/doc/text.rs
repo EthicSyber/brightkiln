@@ -604,7 +604,7 @@ impl TextLayer {
         root.color = Some(f(self.root().color));
         let mut t = RichText::new(self.text.text(), root);
         for sp in self.text.spans() {
-            let _ = t.push_span(sp.range.clone(), map(&sp.style));
+            let _ = t.push_tagged_span(sp.range.clone(), map(&sp.style), sp.tag);
         }
         self.text = t;
     }

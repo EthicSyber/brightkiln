@@ -173,6 +173,47 @@
   each is refused and that every kind's live count is back where it started after each input (the fuzz crate builds
   brightkiln with `window` for the display calls). Migration (Python): `Document.export_layers_to` returns a list of
   paths, not a count (`len()` of it is the count).
+- 0.36 2a: one text unit for the UI. Text inputs' and text areas' positions are byte offsets into the text's
+  UTF-8 on character boundaries, as the text engine's layouts and rich text count, in Rust and C: `Ui::caret`,
+  `text_selection`, `set_text_selection`, `replace_range` and `text_len` (`bk_ui_caret`, `bk_ui_text_selection`,
+  `_set_text_selection`, `_replace_range`, `_text_len`), and the IME composition's cursor (`Ui::ime_preedit`,
+  `bk_ui_ime_preedit`'s `BkUiRange`: bytes of the composition, as winit and the platforms give it). An offset past
+  the end or inside a character is refused (`UiError::InvalidValue`, `BK_ERR_INVALID`) rather than moved. The
+  editor counts bytes inside too (no more converting characters to bytes for every layout call) and keeps each
+  line's start in characters beside its start in bytes, so `Ui::text_bytes_to_chars` / `text_chars_to_bytes`
+  (`bk_ui_text_bytes_to_chars`, `_chars_to_bytes`) convert within one line, and `Ui::text_chars` /
+  `bk_ui_text_chars` give the length in characters; `max_chars` stays a count of characters (the one count not in
+  bytes). Python keeps `str` indices everywhere (`caret`, `text_selection`, `set_text_selection`, `replace_range`,
+  `ime_preedit`'s cursor; `text_len` is `len()` of the text), converting through those calls. The theme gains
+  `selection_inactive` (`Theme`, theme text, `BkUiTheme`, Python's `Theme`), the selection's colour while the window
+  is unfocused (`Ui::set_window_focus`), a grey by default. `BkUiTheme` starts with `size_t struct_size`, which the
+  caller sets before any call that reads or fills a theme (`BkUiTheme t = {.struct_size = sizeof(BkUiTheme)};`):
+  every call reads and writes only the fields that size covers (later versions add fields at the end), and refuses
+  a size this library does not read. The file dialogs, which select a name's stem and put the caret after a completed path,
+  count bytes too.
+  Migration: C and Rust code that counted characters in the UI's text API counts bytes (ASCII text is unchanged;
+  for other text an offset inside a character is now an error, so most such code fails loudly); C code fills a
+  `BkUiTheme` only after setting `struct_size` (`bk_ui_theme_default` and `bk_ui_theme` no longer take a zeroed or
+  uninitialised struct).
+- 0.36 2b1: span tags and links. A `RichText` span carries a tag (`Span::tag`, a `u64` of the program's own, 0 for
+  none): `RichText::push_tagged_span` (`push_span` is it with 0), carried by `replace_range` as the span is;
+  `RichText::tagged_span_at` and `tagged_spans`. Layout ignores tags (glyphs and lines as without them), and
+  `Layout::span_at(x, y)` gives the innermost tagged span under a point (`TaggedSpan`: the tag and the span's whole
+  range): the grapheme cluster whose box holds the point, `None` past a line's end, above or below the lines and over
+  a line break; `Layout::tagged_spans`. C: `bk_rich_text_push_span_tagged`, `bk_rich_text_span_tag`,
+  `bk_layout_span_at`; Python: `RichText.push_span(..., tag=)`, `Span.tag`, `text.TaggedSpan`, `Layout.span_at`.
+  In the UI a rich label's tagged spans are links: drawn in the theme's new `link` colour where their own style
+  sets none and in `link_hover` under the pointer; the hand cursor over them; `Ui::hovered_link` (the label and the
+  tag; C `bk_ui_hovered_link`, Python `Ui.hovered_link`); a click (pressed and released on the same link) queues
+  `UiEventKind::LinkActivated { tag }` (C `BK_UI_EVENT_LINK` with the tag in `data`, Python `"link"` with
+  `UiEvent.tag`). A label with links takes the keyboard focus (`Ui::focus`, a click on a link, Tab): Tab and
+  Shift+Tab walk its links one by one before moving on, the focus outline goes around the focused link, and Enter,
+  Space or accept opens it. Links are hit tested where the label was last drawn; a label changed since, disabled,
+  hidden or removed has none under the pointer. Links survive wrapping and an ellipsis (a link cut off by one takes
+  no focus). The `text_ffi_calls` fuzz target pushes tagged spans and hit tests them, `ui_events` gives its rich
+  label links (set again over fuzzed ranges) and checks that the hovered link and every link event name a link the
+  label has. Migration: `BkUiTheme` gains `link` and `link_hover` at its end, and `BK_UI_EVENT_LINK` is a new event
+  kind (a `match` on `UiEventKind` outside the crate already needs a `_` arm).
 
 ## 0.35.0 (2026-12-11)
 

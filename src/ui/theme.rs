@@ -164,6 +164,14 @@ pub struct Theme {
     pub tree_indent: f32,
     /// What selected text in text inputs and text areas is underlaid with.
     pub selection: Color,
+    /// What the selection is underlaid with while the window does not have the keyboard focus
+    /// ([`Ui::set_window_focus`](super::Ui::set_window_focus); 0.36), as macOS greys it.
+    pub selection_inactive: Color,
+    /// The colour of links in rich labels ([`Ui::hovered_link`](super::Ui::hovered_link); 0.36) whose own style
+    /// leaves the colour unset.
+    pub link: Color,
+    /// A link's colour while the pointer is over it.
+    pub link_hover: Color,
     /// Seconds a widget's colours take to blend into its new state's (normal, hovered, pressed, disabled); 0 (the
     /// default) switches at once. Runs on [`Ui::step`](super::Ui::step).
     pub hover_fade: f32,
@@ -461,6 +469,9 @@ impl Default for Theme {
             dock_target: 32.0,
             tree_indent: 16.0,
             selection: rgba(66, 120, 220, 128),
+            selection_inactive: rgba(128, 128, 136, 96),
+            link: rgba(110, 168, 255, 255),
+            link_hover: rgba(166, 204, 255, 255),
             hover_fade: 0.0,
             tab_slide: 0.0,
             float_fade: 0.0,

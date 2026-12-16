@@ -285,6 +285,52 @@ kinds, particle spawn shapes and the ECS kinds (C has no words for them yet; the
 0.36): the codecs' cancel checks inside decoding, encoding, conversion and the steps that check only before they
 start. `scripts/test_all.sh` runs after 1c3; then piece 2 (one text unit, rich text areas) from the 1c3 commit.
 
+## Piece 2: agreed
+
+From e6f6e97 (after 1c3's `test_all.sh`). Split: 2a (the UI's text API in bytes, the inactive selection colour),
+2b1 (span tags, `Layout::span_at`, links in labels), 2b2 (text areas holding `RichText`, styling a selection,
+links in text areas), 2b3 (long lines in chunks); `scripts/test_all.sh` after 2b3.
+
+Choices (agreed): the UI's offsets change meaning in place, names kept (Rust and C), an offset inside a character
+refused rather than moved; Python keeps `str` indices through C converters (`bk_ui_text_bytes_to_chars`,
+`_chars_to_bytes`); `max_chars` stays characters. `BkUiTheme` gains `struct_size` first. A span tag is a `u64` (0:
+none) that layout ignores; `Layout::span_at` gives the innermost tagged span (tag and whole range); the app keeps its
+own table from tag to target. In the UI every tagged span is a link: the theme's `link` / `link_hover` colours where
+the span's style leaves the colour unset, the hand cursor and hover colour, `Ui::hovered_link`,
+`UiEventKind::LinkActivated { tag }` (C `BK_UI_EVENT_LINK`, the tag in `data`) on a click or Enter on a focused link;
+a label with links takes Tab focus and Tab walks its links; in text areas Ctrl/Cmd+click opens one. Rich areas:
+`bk_ui_set_rich_text` / `bk_ui_rich_text` take text areas, `bk_ui_add_rich_text_area`, `Ui::apply_text_style`
+(CSS declarations from C, `text.Style` from Python), `style_selection`, `clear_text_style`, `text_style_at`; flat
+runs per line inside (a rich text read back is flattened); undo covers styling. Chunks: lines over 8 KiB shaped in
+about 4 KiB chunks cut at a line-break opportunity (a grapheme boundary when none within 16 KiB), wrapping across
+chunks, rewrapping after an edit until the breaks match again. Fuzz: `ui_events` (each sub-piece), `text_ffi_calls`
+(2b1), `editor_app` rerun, a new differential `text_chunks` (2b3).
+
+## 2a: done
+
+The UI's text API in bytes (Rust and C) and Python's `str` indices through the converters; the editor counts bytes
+inside (the `Mark` cache that turned characters into bytes is gone) and keeps character starts per line beside the
+byte starts (updated with them, so the same cost per edit). `Theme::selection_inactive`, drawn while
+`set_window_focus(false)`. `BkUiTheme.struct_size`: every call that fills a theme reads the caller's size first (so
+an older, smaller struct is never overrun), and the null and size checks come before parsing theme text, so a bad
+pointer is reported as such. Decided on the way: the outputs (`bk_ui_theme_default`, `bk_ui_theme`, `_from_text`,
+`_load`) take `struct_size` from the caller rather than setting it (setting it would overrun a smaller struct from
+an older header); `ime_preedit` maps an offset inside a character to the next one's start (the composition is
+display only, so it is not refused).
+
+## 2b1: done
+
+Span tags (`Span::tag`, `push_tagged_span`, `TaggedSpan`, `Layout::span_at`, `tagged_spans`) and links in rich
+labels (theme `link` / `link_hover`, the hand cursor, `Ui::hovered_link`, `UiEventKind::LinkActivated`, keyboard
+focus walking a label's links), in Rust, C and Python. Decided on the way: a label keeps where and what it last drew
+(`LabelText::drawn`, dropped when the label changes) and links are hit tested against it, so hovering needs no layout
+pass; `hovered_link` checks the remembered link against that each time (a label changed, disabled or removed since
+the pointer moved has none); the link colour is a span of the same range pushed over the link's (so spans inside the
+link keep their own colours), and the label's layout cache is keyed by the link colours and the hovered tag; a click
+on a link focuses the label at that link (as browsers focus a clicked link); a label's links for Tab are its
+drawn layout's tagged spans on the lines it shows, one per tag, in text order (a link cut off by an ellipsis is not
+reachable). Labels catch the pointer only over a link, so clicks on their plain text still pass through.
+
 ## How pieces go (from 0.33)
 
 - One tarball per sub-piece, each on top of the one before, applied with `tar xmf`; each checked on the Mac with
@@ -363,13 +409,13 @@ Carried as they were at the release; the imaging points are where the editor may
   the UI and Web Kiln. UI links (hover, the hand cursor, an event, keyboard focus inside a label, theme colours) go
   with 0.36's library pass; `<a href>` maps onto span tags in Web Kiln I or II (0.37, 0.38).
 - 4c: the UI's text API counts characters while `Layout` counts bytes; one unit for both is for 0.36's library pass
-  (a C and Python API change).
+  (a C and Python API change). Done in 0.36 2a.
 - 4c2: a text area reshapes a whole hard line on each edit (a keystroke in a 1 MB line takes 0.35 s on the sandbox,
   release); laying long lines out in chunks would bound it. (A width change in a big wrapped area rows only the
   lines near the view since 4c2b2.) The estimated rows make the scrollbar approximate in areas past a million
   characters.
 - 4c2b2: a selection keeps its colour in an unfocused window (macOS greys it): an inactive selection colour in the
-  theme is for 0.36's library pass (`set_window_focus` and `set_placeholder` reached C in 6b1).
+  theme is for 0.36's library pass (`set_window_focus` and `set_placeholder` reached C in 6b1). Done in 0.36 2a.
 - 5a: bk_sans has no kerning (a kern table with Type II, when fontgen writes GPOS); combining marks are placed by
   their own outlines, centred over an average lowercase letter (mark attachment comes with Type III's shaping); a
   soft hyphen is drawn as a hyphen by fonts that show it, but layout treats it as ignorable (a hyphen at a break

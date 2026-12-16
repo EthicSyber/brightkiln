@@ -3,7 +3,9 @@
 //! freed; layouts made with options text, laid out again, hit tested and drawn; glyph bitmaps with altered glyphs;
 //! CSS normalized; Unicode calls; fonts added under fuzzed family names) on a small pool of handles, with arguments
 //! from the next bytes. Nothing may panic; rich text must stay what the same edits give in Rust, CSS and Unicode
-//! answers must be Rust's, layouts must cover their text, and calls on freed handles must say so.
+//! answers must be Rust's, layouts must cover their text, and calls on freed handles must say so. 0.36 2b1: spans
+//! pushed with tags (kept as Rust keeps them), and hit testing by `bk_layout_span_at`, which must find one of the
+//! rich text's tagged spans holding the byte it hit.
 use brightkiln::text::{RichText, Style};
 use brightkiln::unicode;
 use brightkiln::*;
@@ -93,7 +95,7 @@ fuzz_target!(|data: &[u8]| {
     let mut set = null_mut();
     unsafe { assert_eq!(bk_font_set_new(&mut set), BK_OK) };
     let mut rich: Vec<(*mut BkRichText, RichText)> = Vec::new();
-    let mut layouts: Vec<(*mut BkLayout, String)> = Vec::new();
+    let mut layouts: Vec<(*mut BkLayout, String, Vec<brightkiln::text::TaggedSpan>)> = Vec::new();
     let mut freed: Vec<*mut BkRichText> = Vec::new();
     let mut steps = 0;
     while !b.done() && steps < 64 {
@@ -129,12 +131,13 @@ fuzz_target!(|data: &[u8]| {
                     let (lo, hi) = (x.min(y), x.max(y));
                     let ok_range = hi <= n && r.text().is_char_boundary(lo) && r.text().is_char_boundary(hi);
                     let push = b.get() & 1 == 0;
+                    let tag = [0, 1, 2, u64::MAX][b.get() as usize % 4];
                     let arg = bytes_or(&mut b, CSS);
                     let (ap, al) = ptr(&arg);
                     let code = if push {
-                        let c = bk_rich_text_push_span(*h, lo, hi, ap, al);
+                        let c = bk_rich_text_push_span_tagged(*h, lo, hi, ap, al, tag);
                         let want = match std::str::from_utf8(&arg).ok().map(Style::from_css) {
-                            Some(Ok(s)) if ok_range => r.push_span(lo..hi, s).is_ok(),
+                            Some(Ok(s)) if ok_range => r.push_tagged_span(lo..hi, s, tag).is_ok(),
                             _ => false,
                         };
                         assert_eq!(c == BK_OK, want);
@@ -154,6 +157,11 @@ fuzz_target!(|data: &[u8]| {
                     assert_eq!(len, r.text().len());
                     assert_eq!(bk_rich_text_span_count(*h, &mut len), BK_OK);
                     assert_eq!(len, r.spans().len());
+                    for (i, sp) in r.spans().iter().enumerate() {
+                        let mut t = 7;
+                        assert_eq!(bk_rich_text_span_tag(*h, i, &mut t), BK_OK);
+                        assert_eq!(t, sp.tag);
+                    }
                 }
                 3 if !rich.is_empty() => {
                     let k = b.get() as usize % rich.len();
@@ -163,7 +171,7 @@ fuzz_target!(|data: &[u8]| {
                     if bk_font_set_layout(set, rich[k].0, op, ol, &mut l) == BK_OK {
                         check_layout(l, rich[k].1.text().len());
                         if layouts.len() < 6 {
-                            layouts.push((l, rich[k].1.text().to_string()));
+                            layouts.push((l, rich[k].1.text().to_string(), rich[k].1.tagged_spans()));
                         } else {
                             bk_layout_free(l);
                         }
@@ -173,7 +181,7 @@ fuzz_target!(|data: &[u8]| {
                 }
                 4 if !layouts.is_empty() => {
                     let k = b.get() as usize % layouts.len();
-                    let (l, t) = &layouts[k];
+                    let (l, t, _) = &layouts[k];
                     if b.get() & 1 == 0 {
                         let opts = bytes_or(&mut b, OPTIONS);
                         let (op, ol) = ptr(&opts);
@@ -188,9 +196,14 @@ fuzz_target!(|data: &[u8]| {
                 5 if !layouts.is_empty() => {
                     // hit testing and selections
                     let k = b.get() as usize % layouts.len();
-                    let (l, t) = &layouts[k];
+                    let (l, t, tags) = &layouts[k];
                     let x = (b.get() as f32 - 20.0) * 1.7;
                     let y = (b.get() as f32 - 20.0) * 0.9;
+                    let (mut tag, mut s0, mut s1) = (0, 0, 0);
+                    match bk_layout_span_at(*l, x, y, &mut tag, &mut s0, &mut s1) {
+                        1 => assert!(tags.iter().any(|s| s.tag == tag && s.range == (s0..s1)), "{tag} {s0}..{s1}"),
+                        code => assert_eq!(code, 0),
+                    }
                     let (mut at, mut aff) = (0, 0);
                     assert_eq!(bk_layout_offset_at(*l, x, y, &mut at, &mut aff), BK_OK);
                     assert!(at <= t.len() && t.is_char_boundary(at) && aff <= 1);
@@ -306,7 +319,7 @@ fuzz_target!(|data: &[u8]| {
         for (h, _) in rich {
             bk_rich_text_free(h);
         }
-        for (l, _) in layouts {
+        for (l, _, _) in layouts {
             bk_layout_free(l);
         }
         bk_font_set_free(set);

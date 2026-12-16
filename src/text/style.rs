@@ -645,7 +645,7 @@ impl fmt::Display for TextError {
 
 impl std::error::Error for TextError {}
 
-/// A span of rich text: a byte range of the text and its style.
+/// A span of rich text: a byte range of the text, its style and its tag.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Span {
@@ -653,6 +653,32 @@ pub struct Span {
     pub range: Range<usize>,
     /// Its style.
     pub style: Style,
+    /// A number of the program's own that layout ignores and hit testing reports ([`Layout::span_at`](
+    /// super::Layout::span_at); 0.36): a link's target in a table the program keeps, say. 0 for none.
+    pub tag: u64,
+}
+
+/// A tagged span found by hit testing ([`RichText::tagged_span_at`], [`Layout::span_at`](super::Layout::span_at)):
+/// its tag and the whole of its range.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct TaggedSpan {
+    /// The span's tag (never 0).
+    pub tag: u64,
+    /// The bytes the span covers.
+    pub range: Range<usize>,
+}
+
+/// The innermost of `spans` with a tag whose range holds byte `at` (`start <= at < end`): the shortest, and of
+/// equal ones the last (the innermost, as spans nest).
+pub(crate) fn innermost_tagged<'a>(spans: impl Iterator<Item = &'a TaggedSpan>, at: usize) -> Option<TaggedSpan> {
+    let mut best: Option<&TaggedSpan> = None;
+    for s in spans.filter(|s| s.range.start <= at && at < s.range.end) {
+        if best.is_none_or(|b| s.range.len() <= b.range.len()) {
+            best = Some(s);
+        }
+    }
+    best.cloned()
 }
 
 /// Text with styles: a root style for the whole text and spans that nest, as elements do in HTML (see the
@@ -716,6 +742,27 @@ impl RichText {
     /// there: either apart from it, or inside it, or around it. A span with the same range as one already there is
     /// inside it (it overrides it). Empty ranges are allowed and style nothing.
     pub fn push_span(&mut self, range: Range<usize>, style: Style) -> Result<(), TextError> {
+        self.push_tagged_span(range, style, 0)
+    }
+
+    /// Adds a span with a tag ([`Span::tag`]; 0 for none), as [`RichText::push_span`] adds one (0.36). Layout
+    /// ignores the tag, and hit testing reports the innermost tagged span at a point ([`Layout::span_at`](
+    /// super::Layout::span_at)): links, for the UI and for web documents. A tag with an empty style tags text
+    /// without styling it.
+    ///
+    /// ```
+    /// use brightkiln::text::{Affinity, FontSet, LayoutOptions, RichText, Style};
+    ///
+    /// let mut t = RichText::new("see the guide", Style::new().size_px(10.0));
+    /// t.push_tagged_span(8..13, Style::new(), 7).unwrap();
+    /// assert_eq!(t.tagged_span_at(9).map(|s| (s.tag, s.range)), Some((7, 8..13)));
+    /// assert_eq!(t.tagged_span_at(2), None);
+    /// let l = FontSet::new().layout(&t, &LayoutOptions::new());
+    /// let x = l.caret(10, Affinity::Downstream).x + 0.5; // inside "guide"
+    /// assert_eq!(l.span_at(x, 5.0).map(|s| s.tag), Some(7));
+    /// assert_eq!(l.span_at(1.0, 5.0), None);
+    /// ```
+    pub fn push_tagged_span(&mut self, range: Range<usize>, style: Style, tag: u64) -> Result<(), TextError> {
         let t = &self.text;
         if range.start > range.end || range.end > t.len() {
             return Err(TextError::new("a span's range lies outside the text"));
@@ -732,8 +779,22 @@ impl RichText {
                 return Err(TextError::new("a span crosses another span's edge (spans must nest)"));
             }
         }
-        self.spans.push(Span { range, style });
+        self.spans.push(Span { range, style, tag });
         Ok(())
+    }
+
+    /// The innermost tagged span holding byte `at` (`start <= at < end`; of nested ones the innermost), if any.
+    pub fn tagged_span_at(&self, at: usize) -> Option<TaggedSpan> {
+        innermost_tagged(self.tagged_spans().iter(), at)
+    }
+
+    /// The tagged spans that are not empty, in the order pushed.
+    pub fn tagged_spans(&self) -> Vec<TaggedSpan> {
+        self.spans
+            .iter()
+            .filter(|s| s.tag != 0 && !s.range.is_empty())
+            .map(|s| TaggedSpan { tag: s.tag, range: s.range.clone() })
+            .collect()
     }
 
     /// Replaces the root style.
@@ -791,7 +852,7 @@ impl RichText {
             .into_iter()
             .filter_map(|s| {
                 let r = start(s.range.start)..end(s.range.end);
-                (!r.is_empty()).then_some(Span { range: r, style: s.style })
+                (!r.is_empty()).then_some(Span { range: r, style: s.style, tag: s.tag })
             })
             .collect();
         Ok(())

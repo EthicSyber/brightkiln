@@ -3,7 +3,10 @@
 
 use super::runs::Shaped;
 use super::set::{FaceId, FontSet, Synthesis};
-use super::style::{Computed, ComputedLineHeight, ComputedThickness, Decoration, DecorationStyle, Rgba, RichText};
+use super::style::{
+    innermost_tagged, Computed, ComputedLineHeight, ComputedThickness, Decoration, DecorationStyle, Rgba, RichText,
+    TaggedSpan,
+};
 use crate::font::{Face, GlyphId, Kerner};
 use crate::unicode::{general_category, grapheme_indices, line_breaks, BreakKind, GeneralCategory};
 use std::ops::Range;
@@ -291,6 +294,8 @@ pub struct Layout {
     size: (f32, f32),
     /// What a selected mandatory break adds to its line's selection rectangle.
     break_width: f32,
+    /// The rich text's tagged spans, in the order pushed ([`Layout::span_at`]).
+    tags: Vec<TaggedSpan>,
 }
 
 /// Widths within this of the line's width fit.
@@ -393,6 +398,7 @@ impl Layout {
             decorations: Vec::new(),
             size: (0.0, 0.0),
             break_width: 0.0,
+            tags: text.tagged_spans(),
         };
         layout.run(set);
         layout
@@ -917,6 +923,27 @@ impl Layout {
             LineEnd::Wrap => (self.offset_of(r.end), Affinity::Upstream),
             _ => (self.offset_of(r.end), Affinity::Downstream),
         }
+    }
+
+    /// The innermost tagged span ([`RichText::push_tagged_span`]) under a point (0.36): the grapheme cluster whose
+    /// box (its line box's height, from its left edge to its right) holds the point, and of the tagged spans that
+    /// hold it the innermost. `None` between lines' ends and the box's edge, above the first line, below the last,
+    /// over a line break, or where no tagged span lies.
+    pub fn span_at(&self, x: f32, y: f32) -> Option<TaggedSpan> {
+        if self.tags.is_empty() || x.is_nan() || y.is_nan() {
+            return None;
+        }
+        let k = self.lines.iter().position(|l| l.top <= y && y < l.top + l.height)?;
+        let line = &self.lines[k];
+        let c = self.clusters[self.line_clusters[k].clone()]
+            .iter()
+            .find(|c| !c.brk && line.x + c.x <= x && x < line.x + c.x + c.w)?;
+        innermost_tagged(self.tags.iter(), c.start)
+    }
+
+    /// The tagged spans of the rich text laid out (not empty), in the order pushed (0.36).
+    pub fn tagged_spans(&self) -> &[TaggedSpan] {
+        &self.tags
     }
 
     /// The caret at a text offset (moved back to a grapheme cluster boundary, clamped to the text): a rectangle of

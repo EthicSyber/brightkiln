@@ -779,7 +779,7 @@ impl Panel {
         let _ = ui.set_visible(self.parts.path_bar, false);
         let _ = ui.set_visible(f, true);
         let _ = ui.focus(f);
-        let _ = ui.set_text_selection(f, 0, text.chars().count());
+        let _ = ui.set_text_selection(f, 0, ui.text_len(f).unwrap_or(0));
     }
 
     /// Back to the path bar, the focus on the folder's view.
@@ -1266,7 +1266,7 @@ impl Panel {
             let f = self.parts.path_field;
             let _ = ui.set_text(f, &text);
             let _ = ui.focus(f);
-            let n = text.chars().count();
+            let n = ui.text_len(f).unwrap_or(0);
             let _ = ui.set_text_selection(f, n, n);
         } else {
             let i = k.crumbs.iter().position(|&x| x == c)?;
@@ -1298,8 +1298,8 @@ impl Panel {
             ui.open_dialog(d)?;
             ui.focus(field)?;
             let stem = match initial.rfind('.') {
-                Some(i) if i > 0 => initial[..i].chars().count(),
-                _ => initial.chars().count(),
+                Some(i) if i > 0 => i,
+                _ => initial.len(),
             };
             ui.set_text_selection(field, 0, stem)?;
             Ok(field)
@@ -1429,7 +1429,7 @@ impl Panel {
         let full = |(n, d): &(String, bool)| format!("{head}{n}{}", if *d { sep.to_string() } else { String::new() });
         let set = |ui: &mut Ui, t: &str| {
             let _ = ui.set_text(f, t);
-            let n = t.chars().count();
+            let n = ui.text_len(f).unwrap_or(0);
             let _ = ui.set_text_selection(f, n, n);
         };
         match matches.len() {

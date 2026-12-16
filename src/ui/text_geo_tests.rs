@@ -250,21 +250,32 @@ fn tabs_go_to_tab_stops() {
 }
 
 #[test]
-fn bytes_and_characters_convert_from_the_nearest_point() {
-    let line: String = "aé😀b".repeat(500);
-    let mut e = TextEditor::new(true, &line);
-    let n = e.line_len(0);
-    let naive_b = |c: usize| line.char_indices().nth(c).map_or(line.len(), |(b, _)| b);
+fn bytes_and_characters_convert_through_line_starts() {
+    // 0.36: positions are bytes; the character counts kept per line convert them (for Python) as counting does.
+    let text = format!("{}\nx\n{}", "aé😀b".repeat(300), "ñ\t".repeat(50));
+    let mut ui = Ui::new(300, 200);
+    let a = ui.add_text_area(ui.root(), &text).unwrap();
+    assert_eq!((ui.text_len(a), ui.text_chars(a)), (Some(text.len()), Some(text.chars().count())));
+    let starts: Vec<usize> = text.char_indices().map(|(b, _)| b).chain([text.len()]).collect();
     let mut seed = 7u64;
     for _ in 0..400 {
         seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        let c = (seed >> 33) as usize % (n + 1);
-        assert_eq!(e.byte_of(0, c), naive_b(c));
-        assert_eq!(e.col_of(0, naive_b(c)), c);
-        if seed.is_multiple_of(3) {
-            e.move_to(c, seed.is_multiple_of(2));
-        }
+        let c = (seed >> 33) as usize % starts.len();
+        assert_eq!(ui.text_chars_to_bytes(a, c), Some(starts[c]));
+        assert_eq!(ui.text_bytes_to_chars(a, starts[c]), Some(c));
+        let b = (seed >> 13) as usize % (text.len() + 2);
+        let on = text.is_char_boundary(b) && b <= text.len();
+        assert_eq!(ui.text_bytes_to_chars(a, b).is_some(), on, "byte {b}");
+        assert_eq!(ui.set_text_selection(a, 0, b).is_ok(), on, "byte {b}");
     }
+    assert_eq!(ui.text_chars_to_bytes(a, starts.len()), None, "past the end");
+    // Edits keep both tables: an insertion of two-byte letters in the first line moves the later lines' starts.
+    ui.replace_range(a, 3, 3, "éé").unwrap();
+    let t2 = ui.text(a).unwrap().to_string();
+    let x = t2.find("\nx").unwrap() + 1;
+    assert_eq!(ui.text_bytes_to_chars(a, x), Some(t2[..x].chars().count()));
+    assert!(ui.replace_range(a, 2, 4, "").is_err(), "inside \"é\"");
+    ui.check_text_field(a).unwrap();
 }
 
 #[test]
@@ -281,8 +292,15 @@ fn rows_stay_right_through_edits() {
     for i in 0..120 {
         seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         let len = ui.text_len(a).unwrap();
-        let p = (seed >> 33) as usize % (len + 1);
-        let q = (p + (seed >> 20) as usize % 6).min(len);
+        let t = ui.text(a).unwrap();
+        let floor = |mut b: usize| {
+            while !t.is_char_boundary(b) {
+                b -= 1;
+            }
+            b
+        };
+        let p = floor((seed >> 33) as usize % (len + 1));
+        let q = floor((p + (seed >> 20) as usize % 6).min(len));
         ui.replace_range(a, p, q, pieces[(seed >> 40) as usize % pieces.len()]).unwrap();
         if i % 7 == 0 {
             ui.set_size(a, Size::Fixed(100.0 + (seed % 80) as f32), Size::Fixed(300.0)).unwrap();

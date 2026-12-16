@@ -149,7 +149,7 @@ pub use set::{FaceId, FaceStyle, FontSet, Synthesis};
 pub use style::{
     Computed, ComputedLineHeight, ComputedThickness, Decoration, DecorationLine, DecorationStyle, DecorationThickness,
     Family, FontSize, FontStyle, FontWeight, Generic, Length, LineHeight, Rgba, RichText, Span, Style, StyleRun,
-    TextError,
+    TaggedSpan, TextError,
 };
 
 use crate::font::{Face, GlyphId};

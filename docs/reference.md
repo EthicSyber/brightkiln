@@ -401,14 +401,20 @@ names, or None).
 
 ### text.Span
 
-A rich text span: `start`, `end` (str indices) and `style`.
+A rich text span: `start`, `end` (str indices), `style` and `tag` (0.36: a number of yours that layout ignores and
+`text.Layout.span_at` reports, 0 for none; in a UI label a tagged span is a link).
+
+### text.TaggedSpan
+
+A tagged span found by hit testing (`text.Layout.span_at`, 0.36): `tag`, and its whole range as `start` and `end`
+(str indices).
 
 ### text.RichText(text="", style=None)
 
 Text with a root style (a `Style`, CSS text or None: the default family at 16 pixels, black) and spans that nest.
 `text.RichText.text`, `text.RichText.root` and `text.RichText.spans` read it; `text.RichText.set_root(style)`
-replaces the root style; `text.RichText.push_span(start, end, style)` adds a span (apart from, inside or around each
-one there; the same range as another overrides it); `text.RichText.replace_range(start, end, text)` edits the text,
+replaces the root style; `text.RichText.push_span(start, end, style, tag=0)` adds a span (apart from, inside or
+around each one there; the same range as another overrides it; `tag`, 0.36, 0 to 2**64 - 1, see `text.Span`); `text.RichText.replace_range(start, end, text)` edits the text,
 spans carried along as an editor carries them; `text.RichText.copy()` (also `copy.copy`); `text.RichText.close()`.
 
 ### text.FontSet()
@@ -438,6 +444,8 @@ aligned, tab stops every `tab_size` spaces. The layout owns copies of the text a
 Rich text laid out. `text.Layout.text`; `text.Layout.size` (`(width, height)`); `text.Layout.first_baseline`;
 `text.Layout.lines()` (`Line` values); `text.Layout.glyphs()` (`Glyph` values); `text.Layout.decorations()`
 (`Decoration` values); `text.Layout.offset_at(x, y)` (`(index, Affinity)`, the nearest grapheme boundary);
+`text.Layout.span_at(x, y)` (0.36: the innermost tagged span under a point as a `TaggedSpan`, or None off the text
+or over untagged text);
 `text.Layout.caret(index, affinity=Affinity.DOWNSTREAM)` (a `Rect` one pixel wide);
 `text.Layout.selection_rects(start, end)` (one `Rect` per line); `text.Layout.relayout(*, width, align, tab_size)`
 (those given change; `width=None` for no wrapping); `text.Layout.set_width(width)`; `text.Layout.draw(target, x=0,
@@ -3898,7 +3906,7 @@ The widget kind names `Ui.kind` returns: ``"row"``, ``"column"``, ``"grid"``, ``
 The `UiEvent.kind` names: ``("clicked", "changed", "submitted", "back", "scrolled", "reordered", "docked",
 "expanded", "collapsed", "toggled", "sorted", "column_resized", "edited", "anim_done", "command", "menu_opened",
 "menu_closed", "dialog_closed", "dialog_response", "thumbnail_wanted", "row_moved", "complete",
-"close_requested", "row_moved_to")``. ``"changed"`` comes only from the user (a checkbox
+"close_requested", "row_moved_to", "link")``. ``"changed"`` comes only from the user (a checkbox
 toggled, a slider moved, text typed, a split's bar moved, a tab picked, a view's selection changed), never from your
 own `set_*` calls; ``"submitted"`` is Enter in a text input (Ctrl+Enter in a text area) or Enter or a double click on
 a view's row (read `Ui.view_cursor`); ``"back"`` is Escape or the back action (on the focused widget, or the root
@@ -3916,7 +3924,8 @@ carries the item's `UiEvent.key`. ``"row_moved"`` (a `ViewRow.movable` row dragg
 row's `UiEvent.key` and its new `UiEvent.index` among them, counted with it taken out: move it in the source's data
 and call `Ui.view_invalidate`. ``"row_moved_to"`` (in a tree whose rows move anywhere: `Ui.set_rows_move_anywhere`)
 carries the row's `UiEvent.key`, its new parent's key in `UiEvent.parent` (None for the top level) and its
-`UiEvent.index` among that parent's rows. ``"complete"`` is Tab in a text input that completes (`Ui.set_tab_completes`).
+`UiEvent.index` among that parent's rows. ``"complete"`` is Tab in a text input that completes (`Ui.set_tab_completes`). ``"link"`` (0.36: a rich label's link
+opened, the widget being the label) carries the link's `UiEvent.tag`.
 
 ### ui.BUTTONS
 
@@ -4176,8 +4185,17 @@ after input. A drag in progress decides first: a split's bar or a table column's
 axis, a floating window's edge or corner the resize arrow for it, a torn-out panel or a floating window moved by its
 title `CURSOR_MOVE`, panned content `CURSOR_GRABBING` and a text selection `CURSOR_TEXT`, wherever the pointer is.
 Otherwise the widget under the pointer (or the one it pressed) decides: its own cursor (`set_widget_cursor`), then its
-kind's (the same resize arrows over bars and edges, `CURSOR_TEXT` over an enabled text input or text area), then the
-nearest ancestor's own cursor. Anything else, or no pointer, is `CURSOR_ARROW`.
+kind's (the same resize arrows over bars and edges, `CURSOR_TEXT` over an enabled text input or text area,
+`CURSOR_HAND` over a label's link), then the nearest ancestor's own cursor. Anything else, or no pointer, is
+`CURSOR_ARROW`.
+
+### Ui.hovered_link()
+
+The link under the pointer (0.36): ``(label, tag)``, the rich label and its link's span's tag, or None. Links are
+tagged spans of a rich label (`text.RichText.push_span`'s `tag`), drawn in the theme's `link` colour where their own
+style sets none (`link_hover` under the pointer) and hit tested where they were last drawn; a click on one, or Enter
+(Space, accept) on the one with the keyboard focus, queues ``"link"``. A label with links takes the focus, and Tab
+walks its links before moving on.
 
 ```python
 import brightkiln as bk
@@ -4298,7 +4316,7 @@ A slider's step, or None if it has none.
 
 ### Ui.caret(widget)
 
-Where a text input's or text area's caret is, as a character offset into its text (``text[:caret]`` is the text before it).
+Where a text input's or text area's caret is, as a ``str`` index into its text (``text[:caret]`` is the text before it; C and Rust count bytes).
 
 ### Ui.set_max_chars(widget, max_chars)
 
@@ -4828,12 +4846,12 @@ scrolling. Returns its id.
 
 ### Ui.text_selection(widget)
 
-A text input's or text area's selection, ``(anchor, caret)`` as character offsets (equal when nothing is
+A text input's or text area's selection, ``(anchor, caret)`` as ``str`` indices (equal when nothing is
 selected).
 
 ### Ui.set_text_selection(widget, anchor, caret)
 
-Select from character `anchor` to `caret` (equal: just place the caret).
+Select from ``str`` index `anchor` to `caret` (equal: just place the caret); ``ValueError`` past the end.
 
 ### Ui.selected_text(widget)
 
@@ -4841,7 +4859,7 @@ The selected text (empty when nothing is selected).
 
 ### Ui.text_len(widget)
 
-The length of a text input's or text area's text in characters (a line break counts 1).
+The length of a text input's or text area's text as ``len()`` counts it (characters; a line break counts 1). What `set_max_chars` limits.
 
 ### Ui.text_line_count(widget)
 
@@ -4849,7 +4867,7 @@ How many lines a text input's or text area's text has (line breaks plus 1).
 
 ### Ui.replace_range(widget, start, end, text)
 
-Replace characters `start` to `end` with `text` (undoable on its own; no event is queued).
+Replace ``str`` indices `start` to `end` with `text` (undoable on its own; no event is queued).
 
 ### Ui.set_wrap(widget, wrap)
 
@@ -4961,7 +4979,7 @@ on while it does.
 ### Ui.ime_preedit(text, cursor=None)
 
 Show `text` being composed by an IME at the caret of the focused text widget, with its `cursor` range
-``(start, end)`` in characters (None: at its end); empty text ends the composition. Returns whether a text
+``(start, end)`` as ``str`` indices of `text` (None: at its end); empty text ends the composition. Returns whether a text
 widget has focus.
 
 ### Ui.ime_commit(text)
@@ -5206,7 +5224,9 @@ colour while the grid has focus; the padding is around the thumbnail and under t
 labels'), `placeholder` (what fills a grid's box until its thumbnail comes; transparent for nothing) and
 `thumbnail_gap` (the space between a grid's items, in logical pixels). Last `caret_blink` (seconds per phase of a
 focused text field's blinking caret, 0.5 by default; 0 for steady; on `Ui.step`'s clock) and `caret_width` (the
-caret's width in logical pixels, 1). `Theme()` is the default dark theme.
+caret's width in logical pixels, 1). Then `selection_inactive` (0.36: what the selection is underlaid with while
+the window is unfocused), `link` and `link_hover` (0.36: rich labels' links where their style sets no colour, and the
+one under the pointer). `Theme()` is the default dark theme.
 
 ### Theme.to_text()
 

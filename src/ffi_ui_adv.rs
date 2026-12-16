@@ -67,13 +67,13 @@ pub struct BkUiDockTarget {
     pub rect: [f32; 4],
 }
 
-/// A range of characters, `start` to `end`.
+/// A range of bytes, `start` to `end`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BkUiRange {
-    /// The first character.
+    /// The first byte.
     pub start: usize,
-    /// One past the last character.
+    /// One past the last byte.
     pub end: usize,
 }
 
@@ -1173,7 +1173,7 @@ pub unsafe extern "C" fn bk_ui_add_text_area(
     })
 }
 
-/// A text input's or text area's selection as character offsets: where it started to `*anchor` and the caret to
+/// A text input's or text area's selection as byte offsets: where it started to `*anchor` and the caret to
 /// `*caret` (equal when nothing is selected; either pointer may be null).
 #[no_mangle]
 pub unsafe extern "C" fn bk_ui_text_selection(ui: *const BkUi, id: u32, anchor: *mut usize, caret: *mut usize) -> i32 {
@@ -1184,7 +1184,8 @@ pub unsafe extern "C" fn bk_ui_text_selection(ui: *const BkUi, id: u32, anchor: 
     })
 }
 
-/// Selects from character `anchor` to `caret` (equal: just places the caret).
+/// Selects from byte `anchor` to `caret` (equal: just places the caret); `BK_ERR_INVALID` for an offset past the
+/// end or inside a character.
 #[no_mangle]
 pub unsafe extern "C" fn bk_ui_set_text_selection(ui: *mut BkUi, id: u32, anchor: usize, caret: usize) -> i32 {
     with(ui, |u| ok(u.set_text_selection(WidgetId(id), anchor, caret)))
@@ -1207,12 +1208,50 @@ pub unsafe extern "C" fn bk_ui_selected_text(
     })
 }
 
-/// The text's length in characters (a line break counts 1) to `*chars`.
+/// The text's length in bytes (a line break is 1) to `*bytes` (0.36: bytes; before, characters).
 #[no_mangle]
-pub unsafe extern "C" fn bk_ui_text_len(ui: *const BkUi, id: u32, chars: *mut usize) -> i32 {
+pub unsafe extern "C" fn bk_ui_text_len(ui: *const BkUi, id: u32, bytes: *mut usize) -> i32 {
     with(ui, |u| {
         let n = u.text_len(WidgetId(id)).ok_or_else(|| missing(u, id))?;
-        *out(chars, "the length")? = n;
+        *out(bytes, "the length")? = n;
+        Ok(BK_OK)
+    })
+}
+
+/// How many characters (Unicode scalar values) the text has to `*chars`: what `bk_ui_set_max_chars` limits.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_text_chars(ui: *const BkUi, id: u32, chars: *mut usize) -> i32 {
+    with(ui, |u| {
+        let n = u.text_chars(WidgetId(id)).ok_or_else(|| missing(u, id))?;
+        *out(chars, "the count")? = n;
+        Ok(BK_OK)
+    })
+}
+
+/// How many characters come before byte `byte` of the text, to `*chars`: a byte offset as a character offset
+/// (Python's `str` index). `BK_ERR_INVALID` for a byte past the end or inside a character.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_text_bytes_to_chars(ui: *const BkUi, id: u32, byte: usize, chars: *mut usize) -> i32 {
+    with(ui, |u| {
+        u.text_len(WidgetId(id)).ok_or_else(|| missing(u, id))?;
+        let c = u
+            .text_bytes_to_chars(WidgetId(id), byte)
+            .ok_or_else(|| invalid(format!("byte {byte} is past the text's end or inside a character")))?;
+        *out(chars, "the offset")? = c;
+        Ok(BK_OK)
+    })
+}
+
+/// The byte offset of character `chars` of the text, to `*byte` (`bk_ui_text_bytes_to_chars` the other way).
+/// `BK_ERR_INVALID` past the end.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_text_chars_to_bytes(ui: *const BkUi, id: u32, chars: usize, byte: *mut usize) -> i32 {
+    with(ui, |u| {
+        u.text_len(WidgetId(id)).ok_or_else(|| missing(u, id))?;
+        let b = u
+            .text_chars_to_bytes(WidgetId(id), chars)
+            .ok_or_else(|| invalid(format!("character {chars} is past the text's end")))?;
+        *out(byte, "the offset")? = b;
         Ok(BK_OK)
     })
 }
@@ -1227,7 +1266,8 @@ pub unsafe extern "C" fn bk_ui_text_line_count(ui: *const BkUi, id: u32, count: 
     })
 }
 
-/// Replaces characters `start` to `end` with `len` bytes of UTF-8 (undoable on its own, no event).
+/// Replaces bytes `start` to `end` (on character boundaries) with `len` bytes of UTF-8 (undoable on its own, no
+/// event).
 #[no_mangle]
 pub unsafe extern "C" fn bk_ui_replace_range(
     ui: *mut BkUi,
@@ -1322,7 +1362,7 @@ pub unsafe extern "C" fn bk_ui_ime_wanted(ui: *const BkUi) -> i32 {
 }
 
 /// Shows text being composed by an IME (`len` bytes of UTF-8) at the caret of the focused text widget, with its
-/// cursor range in characters (null: at its end); empty text ends the composition. 1 if a text widget has focus.
+/// cursor range in bytes of that text (null: at its end); empty text ends the composition. 1 if a text widget has focus.
 #[no_mangle]
 pub unsafe extern "C" fn bk_ui_ime_preedit(
     ui: *mut BkUi,

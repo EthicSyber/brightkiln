@@ -334,7 +334,7 @@ pub(super) fn build(ui: &mut Ui) {
                 _ if is_text => {
                     let paint = super::text_edit::Paint {
                         text: colors.text,
-                        selection: ui.theme.selection,
+                        selection: if ui.window_focus { ui.theme.selection } else { ui.theme.selection_inactive },
                         hint: style.disabled.text,
                     };
                     super::text_edit::draw(ui, &mut cmds, id, paint)

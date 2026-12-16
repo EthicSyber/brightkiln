@@ -3,8 +3,8 @@
 use super::panels::{Drag, Orientation, PartKind};
 use super::{Content, Ui, UiError, WidgetId};
 use crate::cursor::{
-    resize_cursor, CursorShape, BK_CURSOR_ARROW, BK_CURSOR_GRABBING, BK_CURSOR_MOVE, BK_CURSOR_RESIZE_EW,
-    BK_CURSOR_RESIZE_NS, BK_CURSOR_TEXT,
+    resize_cursor, CursorShape, BK_CURSOR_ARROW, BK_CURSOR_GRABBING, BK_CURSOR_HAND, BK_CURSOR_MOVE,
+    BK_CURSOR_RESIZE_EW, BK_CURSOR_RESIZE_NS, BK_CURSOR_TEXT,
 };
 
 impl Ui {
@@ -15,7 +15,7 @@ impl Ui {
     /// `BK_CURSOR_GRABBING` and a text selection `BK_CURSOR_TEXT`. Otherwise the widget under the pointer (or the
     /// one holding it) decides: its own cursor ([`set_widget_cursor`](Self::set_widget_cursor)) first, then its
     /// kind's (the same resize arrows over bars and edges, `BK_CURSOR_TEXT` over an enabled text input or text
-    /// area), then the nearest ancestor's own cursor. Anything else, or no pointer, is `BK_CURSOR_ARROW`.
+    /// area, `BK_CURSOR_HAND` over a label's link), then the nearest ancestor's own cursor. Anything else, or no pointer, is `BK_CURSOR_ARROW`.
     ///
     /// ```
     /// use brightkiln::cursor::CursorShape;
@@ -42,6 +42,9 @@ impl Ui {
         let Some(w) = self.capture.or_else(|| self.hit(x, y)) else { return BK_CURSOR_ARROW };
         if let Some(&c) = self.cursors.get(&w) {
             return c;
+        }
+        if self.hovered_link().is_some_and(|(l, _)| l == w) {
+            return BK_CURSOR_HAND;
         }
         if let Some((_, part)) = self.hover_part.filter(|&(h, _)| h == w) {
             return self.part_cursor(w, part);
@@ -80,7 +83,7 @@ impl Ui {
     }
 
     /// Whether a widget and all its ancestors are enabled.
-    fn enabled_here(&self, id: WidgetId) -> bool {
+    pub(super) fn enabled_here(&self, id: WidgetId) -> bool {
         let mut at = Some(id);
         while let Some(w) = at {
             let Ok(n) = self.node(w) else { return false };

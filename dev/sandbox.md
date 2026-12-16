@@ -1870,3 +1870,56 @@ GitHub). None of this applies on the maintainer's Mac.
   run. A test that fails with "DID NOT RAISE" on a window call leaves a window behind: fix it first, then rerun the
   full suite before suspecting later failures. Bisecting by groups of files (each group plus `test_input.py`) and
   one full run on a `git worktree` of the base commit (its own target dir) found it in about 40 minutes.
+
+## Byte offsets in the UI (0.36, 2a)
+
+- Turning the editor's positions from characters into bytes was mostly deleting code: with bytes, `byte_of` and
+  `col_of` are identities, so the `Mark` cache went and each `byte_of(l, c)` became `c`; moves by cluster use the
+  grapheme boundaries' byte offsets directly. Keeping a second prefix array (`cstarts`, characters before each
+  line) updated beside `starts` costs the same per edit and makes Python's conversions a lookup plus one line.
+- Tests that pick random positions in non-ASCII text must move them to a character boundary first (`while
+  !t.is_char_boundary(b) { b -= 1 }`): the UI now refuses offsets inside a character. Every test asserting
+  character offsets on non-ASCII text (`ui_text`'s word stops, cluster moves, clicks in an emoji family, the IME
+  commit's caret) failed loudly and was rewritten in bytes; ASCII tests passed unchanged.
+- Callers inside the crate that counted characters for the UI (`text.chars().count()` passed to
+  `set_text_selection`, in the browser's dialogs) compile unchanged and are wrong only on non-ASCII text: grep for
+  `chars().count()` near every UI text call when the unit changes.
+- C struct initializers: `BkUiTheme t = {sizeof t};` trips `-Wextra`'s `missing-field-initializers` (the smoke tests
+  build with `-Werror`); `{.struct_size = sizeof t}` (a designated initializer) does not.
+- rustdoc's intra-doc links are checked only by the `rustdoc -D warnings` step: `[`UiError::Invalid`]` (a variant that
+  does not exist) compiled and passed every test. clippy flags `field_reassign_with_default` for
+  `let mut c = T::default(); c.x = ..;` in library code too: use `T { x, ..T::default() }`.
+- Comments are not wrapped by rustfmt: check new doc lines for the 120-column limit by hand (`awk 'length > 120'`),
+  and rewrap a paragraph with `/home/claude/tools/reflow.py FILE FIRST LAST` (it keeps the comment prefix).
+- Checks for 2a (sandbox): fmt, header, audit, C docs, rustdoc; every test in debug without default features (32
+  minutes) and with them (32), release with `--features gpu` and LTO off (18); clippy in four configurations on 1.97
+  and 1.91; the C smoke tests; pytest under `xvfb-run -a` (1321 passed, 99 skipped, 15 minutes; the one failure,
+  `test_gpu_windows_share_a_context_unless_given_one`, fails the same on the base commit: no GPU here).
+- The repo tracks some `tests/*.proptest-regressions` (`collide`, `ffi`, `physics`): delete only new, untracked ones
+  (`git status --short`), never by a glob (2a's first check job ran without the tracked three; rerun those targets
+  after restoring them).
+- Fuzzing 2a (sandbox, read-only outside `/tmp`, 5 minutes each from the seeds): `ui_events` 592 runs (its new
+  byte-offset steps refuse exactly the offsets inside characters; the converters agree with counting), `editor_app`
+  334 runs, both clean.
+
+## Span tags and links (0.36, 2b1)
+
+- Developing the next sub-piece while a check job runs: a `git worktree` of the last commit (its own `target`),
+  `cargo check` and single test targets there under `nice -n 19`; afterwards commit both and `git rebase` the new
+  work onto the checked one (identical fixups made in both resolve to the newer side). Never edit the tree the job
+  builds.
+- C compares structs with `memcmp`: a `#[repr(C)]` struct written by copying a Rust value's bytes carries whatever
+  is in its padding. `BkUiTheme` gained trailing padding with `link` and `link_hover`, and `ui_smoke.c`'s theme text
+  round trip (`memcmp` of two themes) failed though every field matched (find such bytes with a small C program
+  printing the offsets that differ). `write_theme` now copies up to the last field (`offset_of!`) and zeroes the
+  rest.
+- Python's UI takes points as tuples (`pointer_moved((x, y))`, `pointer_button(1, True, (x, y))`) and `focused` is a
+  property; the hovered link is found by moving the pointer across the label's rectangle.
+- A UI link is hit tested against the layout the label last drew (kept with its origin); tests draw first
+  (`ui.draw_list()`), then point at a cluster with the layout's caret: `x + caret.x + 1`, the line's middle.
+- Checks for 2b1 (sandbox): fmt, header, audit, C docs, rustdoc; every test in debug without and with default
+  features (30 and 33 minutes) and release with `--features gpu` (25); clippy in four configurations on 1.97 and
+  1.91; the C smoke tests; pytest (1324 passed, 99 skipped; the GPU-window test fails as on the base commit).
+  Fuzzing (5 minutes each, read-only outside `/tmp`): `ui_events` 343 runs, `text_ffi_calls` 298 403,
+  `editor_app` 439, all clean.
+

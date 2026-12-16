@@ -920,6 +920,32 @@ fn styles_themes_fonts_and_images() {
         assert_eq!(bk_ui_theme(ui, &mut t2), BK_OK);
         assert_eq!(t, t2); // unchanged
 
+        // 0.36: `struct_size` first, set by the caller; a wrong one is refused before anything is read or written.
+        for size in [0, 8, std::mem::size_of::<BkUiTheme>() - 4, std::mem::size_of::<BkUiTheme>() + 8] {
+            let bad = BkUiTheme { struct_size: size, ..t };
+            assert_eq!(bk_ui_set_theme(ui, &bad), BK_ERR_INVALID);
+            assert!(last_error().contains("BkUiTheme.struct_size"), "{}", last_error());
+            let mut out = BkUiTheme { struct_size: size, focus: 7, ..BkUiTheme::default() };
+            assert_eq!(bk_ui_theme(ui, &mut out), BK_ERR_INVALID);
+            assert_eq!(bk_ui_theme_default(&mut out), BK_ERR_INVALID);
+            assert_eq!((out.struct_size, out.focus), (size, 7), "untouched");
+            let (p, n) = s("brightkiln theme 1\n");
+            assert_eq!(bk_ui_theme_from_text(p, n, null_mut(), &mut out), BK_ERR_INVALID);
+            assert_eq!(out.focus, 7);
+        }
+        let mut d = BkUiTheme::default();
+        assert_eq!(bk_ui_theme_default(&mut d), BK_OK);
+        assert_eq!(d.struct_size, std::mem::size_of::<BkUiTheme>());
+        assert_eq!(d.selection_inactive, ui::Theme::default().selection_inactive.to_u32());
+        // Byte for byte, padding included (C compares themes with `memcmp`).
+        let size = std::mem::size_of::<BkUiTheme>();
+        let bytes = |t: &BkUiTheme| std::slice::from_raw_parts((t as *const BkUiTheme).cast::<u8>(), size).to_vec();
+        let mut junk = BkUiTheme::default();
+        std::ptr::write_bytes((&mut junk as *mut BkUiTheme).cast::<u8>(), 0xa5, size);
+        junk.struct_size = size;
+        assert_eq!(bk_ui_theme_default(&mut junk), BK_OK);
+        assert_eq!(bytes(&junk), bytes(&d));
+
         let mut b = 0;
         let (p, n) = s("Go");
         assert_eq!(bk_ui_add_button(ui, BK_UI_ROOT, p, n, &mut b), BK_OK);
@@ -1047,7 +1073,21 @@ fn controls() {
         assert_eq!(c_text(ui, ti).as_deref(), Some("héllo"));
         let mut caret = 0;
         assert_eq!(bk_ui_caret(ui, ti, &mut caret), BK_OK);
-        assert_eq!(caret, 5, "characters, not bytes");
+        assert_eq!(caret, 6, "bytes, as the text engine counts (0.36)");
+        let mut chars = 0;
+        assert_eq!(bk_ui_text_chars(ui, ti, &mut chars), BK_OK);
+        assert_eq!(chars, 5);
+        assert_eq!(bk_ui_text_bytes_to_chars(ui, ti, 6, &mut chars), BK_OK);
+        assert_eq!(chars, 5);
+        assert_eq!(bk_ui_text_bytes_to_chars(ui, ti, 2, &mut chars), BK_ERR_INVALID, "inside \"é\"");
+        assert_eq!(bk_ui_text_bytes_to_chars(ui, ti, 7, &mut chars), BK_ERR_INVALID, "past the end");
+        assert_eq!(bk_ui_text_bytes_to_chars(ui, ti, 6, null_mut()), BK_ERR_NULL);
+        let mut byte = 0;
+        assert_eq!(bk_ui_text_chars_to_bytes(ui, ti, 2, &mut byte), BK_OK);
+        assert_eq!(byte, 3);
+        assert_eq!(bk_ui_text_chars_to_bytes(ui, ti, 6, &mut byte), BK_ERR_INVALID);
+        assert_eq!(bk_ui_text_chars_to_bytes(ui, sl, 0, &mut byte), BK_ERR_INVALID);
+        assert_eq!(bk_ui_text_chars(ui, sl, &mut chars), BK_ERR_INVALID);
         assert_eq!(bk_ui_caret(ui, sl, &mut caret), BK_ERR_INVALID);
         let mut max = 9;
         assert_eq!(bk_ui_max_chars(ui, ti, &mut max), 0);
@@ -1389,7 +1429,7 @@ fn c_theme_text(t: &BkUiTheme) -> Result<String, i32> {
 #[test]
 fn theme_text_matches_rust() {
     unsafe {
-        let mut t: BkUiTheme = std::mem::zeroed();
+        let mut t = BkUiTheme::default();
         assert_eq!(bk_ui_theme_default(&mut t), BK_OK);
         assert_eq!(c_theme_text(&t).unwrap(), ui::Theme::default().to_text());
         // a short buffer gets a prefix and the full length
@@ -1408,7 +1448,7 @@ fn theme_text_matches_rust() {
         let text = "brightkiln theme 1\nbutton.text_px = 20\nfocus = 1 2 3 4\n";
         let (p, l) = s(text);
         let mut line = 99u32;
-        let mut got: BkUiTheme = std::mem::zeroed();
+        let mut got = BkUiTheme::default();
         assert_eq!(bk_ui_theme_from_text(p, l, &mut line, &mut got), BK_OK);
         assert_eq!(line, 99); // untouched on success
         let rust = ui::Theme::from_text(text).unwrap();
@@ -1432,7 +1472,7 @@ fn theme_text_matches_rust() {
         let (pp, pl) = s(ps);
         assert_eq!(bk_ui_theme_save(&got, pp, pl), BK_OK);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), rust.to_text());
-        let mut back: BkUiTheme = std::mem::zeroed();
+        let mut back = BkUiTheme::default();
         assert_eq!(bk_ui_theme_load(pp, pl, &mut line, &mut back), BK_OK);
         assert_eq!(c_theme_text(&back), c_theme_text(&got));
         assert_eq!(bk_ui_theme_save(&bad, pp, pl), BK_ERR_INVALID);
@@ -2500,10 +2540,10 @@ fn text_area_calls() {
         assert_eq!(bk_ui_undo_limit(c, t, &mut lim), BK_OK);
         assert_eq!(lim, 2);
         assert_eq!(bk_ui_set_text_selection(c, t, 99, 0), BK_ERR_INVALID);
-        assert!(last_error().contains("text positions are at most the text's length in characters"));
+        assert!(last_error().contains("a text position is at most the text's length in bytes"));
         let (x, xl) = s("X");
         assert_eq!(bk_ui_replace_range(c, t, 5, 2, x, xl), BK_ERR_INVALID);
-        assert!(last_error().contains("a text range is start <= end <= the text's length"));
+        assert!(last_error().contains("a text range is start <= end"));
         assert_eq!(bk_ui_replace_range(c, t, 0, 3, x, xl), BK_OK);
         ui.replace_range(rt, 0, 3, "X").unwrap();
         assert_eq!(c_text(c, t).unwrap(), "X two\nthree");

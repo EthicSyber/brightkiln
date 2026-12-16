@@ -212,3 +212,26 @@ def test_layouts_draw_on_gpu_canvases():
     canvas.clear((255, 255, 255))
     layout.draw(canvas, 2, 2)
     assert any(p < 100 for p in canvas.read().to_bytes()[0::4]), "the text shows"
+
+
+def test_span_tags_and_hit_testing():
+    # 0.36 2b1: a tag rides on a span; layout ignores it; span_at reports the innermost tagged span under a point.
+    t = RichText("ñ ab ab\nab", Style.from_css("font-size: 10px"))
+    t.push_span(2, 4, Style(), tag=1)
+    t.push_span(5, 10, "", tag=2**64 - 1)
+    t.push_span(5, 7, "")
+    assert [s.tag for s in t.spans] == [1, 2**64 - 1, 0]
+    with pytest.raises(ValueError):
+        t.push_span(0, 1, "", tag=-1)
+    with pytest.raises(TypeError):
+        t.push_span(0, 1, "", tag="x")
+    layout = FontSet().layout(t)
+    c = layout.caret(3)
+    hit = layout.span_at(c.x + 0.5, c.y + c.h / 2)
+    assert hit == text.TaggedSpan(1, 2, 4)
+    c = layout.caret(8)
+    assert layout.span_at(c.x + 0.5, c.y + c.h / 2) == text.TaggedSpan(2**64 - 1, 5, 10), "str indices, next line"
+    assert layout.span_at(0.5, c.y + c.h / 2 - 11.5) is None, "untagged"
+    assert layout.span_at(500, 5) is None and layout.span_at(1, -3) is None
+    with pytest.raises(TextError):
+        layout.span_at(float("nan"), 1)

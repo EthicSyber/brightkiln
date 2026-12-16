@@ -67,6 +67,10 @@ int main(void) {
   CHECK(bk_rich_text_new(text, len(text), root, len(root), &rich) == BK_OK, 13);
   CHECK(bk_rich_text_push_span(rich, 7, 11, "font-weight: bold; color: #c02020", 33) == BK_OK, 14);
   CHECK(bk_rich_text_push_span(rich, 9, 14, "font-weight: bold", 17) == BK_ERR_INVALID, 15); /* crosses */
+  /* A tagged span (0.36): layout ignores the tag, hit testing reports it. */
+  CHECK(bk_rich_text_push_span_tagged(rich, 0, 5, "", 0, 77) == BK_OK, 85);
+  uint64_t tag = 0;
+  CHECK(bk_rich_text_span_tag(rich, 1, &tag) == BK_OK && tag == 77, 84);
   BkLayout *layout = NULL;
   const char *opts = "{\"width\": 150, \"align\": \"center\"}";
   CHECK(bk_font_set_layout(set, rich, opts, len(opts), &layout) == BK_OK && layout, 16);
@@ -85,6 +89,14 @@ int main(void) {
   size_t at = 0;
   uint32_t aff = 9;
   CHECK(bk_layout_offset_at(layout, 0, 0, &at, &aff) == BK_OK && aff <= BK_TEXT_UPSTREAM, 25);
+  {
+    BkTextRect r;
+    size_t s0 = 9, s1 = 9;
+    CHECK(bk_layout_caret(layout, 2, BK_TEXT_DOWNSTREAM, &r) == BK_OK, 81);
+    CHECK(bk_layout_span_at(layout, r.x + 0.5f, r.y + r.h / 2, &tag, &s0, &s1) == 1 && tag == 77 && s0 == 0 && s1 == 5,
+          82);
+    CHECK(bk_layout_span_at(layout, r.x + 0.5f, -50, NULL, NULL, NULL) == 0, 83);
+  }
   BkTextRect caret;
   CHECK(bk_layout_caret(layout, lines[1].start, BK_TEXT_DOWNSTREAM, &caret) == BK_OK && caret.y == lines[1].top, 26);
   CHECK(bk_layout_selection_rects(layout, 0, len(text), NULL, 0, &n) == BK_OK && n == nl, 27);

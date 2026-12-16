@@ -251,6 +251,18 @@ static int advanced(void) {
   double t;
   CHECK(bk_ui_time(ui, &t) == BK_OK && t == 0.5, 339);
   CHECK(bk_ui_replace_range(ui, area, 9, 2, S("x")) == BK_ERR_INVALID, 340);
+  /* Byte offsets (0.36): "é" is two bytes; the converters give Python's character offsets. */
+  uint32_t accent = 0;
+  size_t chars = 0, byte = 0;
+  CHECK(bk_ui_add_text_input(ui, BK_UI_ROOT, S("caf\xc3\xa9!"), &accent) == BK_OK, 341);
+  CHECK(bk_ui_text_len(ui, accent, &n) == BK_OK && n == 6, 342);
+  CHECK(bk_ui_text_chars(ui, accent, &chars) == BK_OK && chars == 5, 343);
+  CHECK(bk_ui_set_text_selection(ui, accent, 3, 4) == BK_ERR_INVALID, 344);
+  CHECK(bk_ui_set_text_selection(ui, accent, 3, 5) == BK_OK, 345);
+  CHECK(bk_ui_text_bytes_to_chars(ui, accent, 5, &chars) == BK_OK && chars == 4, 346);
+  CHECK(bk_ui_text_chars_to_bytes(ui, accent, 4, &byte) == BK_OK && byte == 5, 347);
+  /* No link under the pointer (0.36: links are tagged spans of rich labels; see the text smoke test). */
+  CHECK(bk_ui_hovered_link(ui, NULL, NULL) == 0 && BK_UI_EVENT_LINK == 24, 348);
 
   /* Immediate-style panels: a split of a scroll box and tabs; the user's tab choice persists. */
   uint32_t ipanel = 0, isplit = 0, ibox = 0, itabs = 0, ipage = 0, isplit2 = 0, itabs2 = 0;
@@ -388,7 +400,7 @@ static int insp_anim(void) {
   CHECK(bk_ui_imm_animate(ui, BK_UI_ANIM_OFFSET, to, 1, 0, 0) == BK_ERR_INVALID, 403); /* no frame open */
 
   /* Theme transitions. */
-  BkUiTheme t;
+  BkUiTheme t = {.struct_size = sizeof(BkUiTheme)};
   CHECK(bk_ui_theme_default(&t) == BK_OK && t.hover_fade == 0, 404);
   t.hover_fade = 0.15f;
   CHECK(bk_ui_set_theme(ui, &t) == BK_OK, 405);
@@ -486,11 +498,11 @@ int main(void) {
   CHECK(bk_ui_layout(ui) == BK_OK && bk_ui_rect(ui, abox, &r) == 0, 84);
 
   /* Styles and themes. */
-  BkUiTheme theme;
+  BkUiTheme theme = {.struct_size = sizeof(BkUiTheme)};
   CHECK(bk_ui_theme_default(&theme) == BK_OK, 90);
   theme.focus = 0xFFFF00FFu;
   CHECK(bk_ui_set_theme(ui, &theme) == BK_OK, 91);
-  BkUiTheme back;
+  BkUiTheme back = {.struct_size = sizeof(BkUiTheme)};
   CHECK(bk_ui_theme(ui, &back) == BK_OK && back.focus == 0xFFFF00FFu, 92);
   BkUiStyle style;
   CHECK(bk_ui_style(ui, quit, &style) == BK_OK && style.text_px == back.button.text_px, 93);
@@ -652,7 +664,7 @@ int main(void) {
 
   /* Themes as text. */
   {
-    BkUiTheme dt, tt;
+    BkUiTheme dt = {.struct_size = sizeof(BkUiTheme)}, tt = {.struct_size = sizeof(BkUiTheme)};
     CHECK(bk_ui_theme_default(&dt) == BK_OK, 220);
     size_t tlen = 0;
     CHECK(bk_ui_theme_to_text(&dt, NULL, 0, &tlen) == BK_OK && tlen > 100, 221);

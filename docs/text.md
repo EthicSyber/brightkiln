@@ -320,6 +320,67 @@ assert [(s.start, s.end) for s in rich.spans] == [(0, 13), (0, 7)]
 assert rich.spans[0].style.to_css() == "color: #000080"   # named colours read back as hex
 ```
 
+### Tags and links
+
+A span can carry a tag (0.36): a number of your own, 0 for none, that layout ignores and hit testing reports.
+`Layout::span_at` (`bk_layout_span_at`, `Layout.span_at`) gives the innermost tagged span under a point, with its
+whole range: the grapheme cluster whose box holds the point, then the tagged spans holding that cluster. Keep what a
+tag stands for (a URL, an action) in a table of your own. In a UI label a tagged span is a link (see "UI labels and
+text fields"); web documents map `<a href>` onto tags the same way.
+
+```rust
+use brightkiln::text::{Affinity, FontSet, LayoutOptions, RichText, Style};
+
+let mut rich = RichText::new("Read the guide or the FAQ.", Style::from_css("font-size: 16px").unwrap());
+rich.push_tagged_span(9..14, Style::from_css("text-decoration: underline").unwrap(), 1).unwrap(); // "guide"
+rich.push_tagged_span(22..25, Style::new(), 2).unwrap(); // "FAQ", untouched by its tag
+let layout = FontSet::new().layout(&rich, &LayoutOptions::new());
+let c = layout.caret(23, Affinity::Downstream); // just inside "FAQ"
+let hit = layout.span_at(c.x + 1.0, c.y + c.h / 2.0).unwrap();
+assert_eq!((hit.tag, hit.range), (2, 22..25));
+assert!(layout.span_at(1.0, c.y + c.h / 2.0).is_none()); // "Read": no tag
+```
+
+```python
+from brightkiln import text
+
+rich = text.RichText("Read the guide or the FAQ.", "font-size: 16px")
+rich.push_span(9, 14, "text-decoration: underline", tag=1)  # "guide"
+rich.push_span(22, 25, "", tag=2)  # "FAQ", untouched by its tag
+layout = text.FontSet().layout(rich)
+c = layout.caret(23)
+assert layout.span_at(c.x + 1, c.y + c.h / 2) == text.TaggedSpan(2, 22, 25)
+assert layout.span_at(1, c.y + c.h / 2) is None
+```
+
+```c
+#include <stdint.h>
+#include <string.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkFontSet *set = NULL;
+  BkRichText *rich = NULL;
+  BkLayout *layout = NULL;
+  const char *t = "Read the guide or the FAQ.", *css = "font-size: 16px";
+  if (bk_font_set_new(&set) || bk_rich_text_new(t, strlen(t), css, strlen(css), &rich)) return 1;
+  if (bk_rich_text_push_span_tagged(rich, 9, 14, "text-decoration: underline", 26, 1)) return 2;
+  if (bk_rich_text_push_span_tagged(rich, 22, 25, NULL, 0, 2)) return 3;
+  if (bk_font_set_layout(set, rich, NULL, 0, &layout)) return 4;
+  BkTextRect c;
+  bk_layout_caret(layout, 23, BK_TEXT_DOWNSTREAM, &c);
+  uint64_t tag = 0;
+  size_t start = 0, end = 0;
+  if (bk_layout_span_at(layout, c.x + 1, c.y + c.h / 2, &tag, &start, &end) != 1) return 5;
+  if (tag != 2 || start != 22 || end != 25) return 6;
+  if (bk_layout_span_at(layout, 1, c.y + c.h / 2, NULL, NULL, NULL) != 0) return 7;
+  bk_layout_free(layout);
+  bk_rich_text_free(rich);
+  bk_font_set_free(set);
+  return 0;
+}
+```
+
 ## Layouts
 
 A layout is rich text broken into lines as CSS lays out a block of inline text with `white-space: pre-wrap` and
@@ -614,6 +675,11 @@ plain text until it needs more:
   tooltip.
 - **Rich labels**: `add_rich_label` and `set_rich_text` show rich text's spans over the label's font, size and line
   height; text without a colour of its own takes the theme's.
+- **Links** (0.36): a rich label's tagged spans are links, in the theme's `link` colour (`link_hover` under the
+  pointer) where their style sets no colour. Over one the cursor is the hand and `hovered_link` gives the label and
+  the tag; a click on it, or Enter (Space, accept) while it has the keyboard focus, queues
+  `UiEventKind::LinkActivated { tag }` (`BK_UI_EVENT_LINK`, Python's `"link"` with `tag`). A label with links
+  takes the focus, and Tab walks its links before moving on.
 - **Text fields** edit by grapheme cluster and move by Unicode's words, wrap (`set_wrap` on a text area), align,
   show a placeholder while empty (`set_placeholder`), and lay out an IME composition inline.
 

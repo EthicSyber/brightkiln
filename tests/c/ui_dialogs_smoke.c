@@ -84,7 +84,7 @@ int main(void) {
   CHECK(bk_ui_is_dialog_open(ui, dialog) == 0, 56);
 
   /* The theme's dim. */
-  BkUiTheme t;
+  BkUiTheme t = {.struct_size = sizeof(BkUiTheme)};
   CHECK(bk_ui_theme(ui, &t) == BK_OK && t.dim == 0x00000066u, 60);
 
   /* Misuse fails cleanly. */

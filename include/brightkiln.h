@@ -2235,6 +2235,12 @@
 #define BK_UI_EVENT_ROW_MOVED_TO 23
 
 /**
+ * The user opened a rich label's link (0.36): clicked it, or pressed Enter, Space or accept while it had the
+ * focus; `data` is the link's tag (`bk_rich_text_push_span_tagged`).
+ */
+#define BK_UI_EVENT_LINK 24
+
+/**
  * `BkUiDrawCmd.kind`: fill `rect` with `color`.
  */
 #define BK_UI_DRAW_RECT 0
@@ -6585,10 +6591,17 @@ typedef struct {
 } BkUiStyle;
 
 /**
- * One style per kind of widget (and part), plus the focus and selection colours and the theme-wide lengths. Fill it with
- * `bk_ui_theme_default` (a dark theme) or `bk_ui_theme`.
+ * One style per kind of widget (and part), plus the focus and selection colours and the theme-wide lengths. Set
+ * `struct_size` to `sizeof(BkUiTheme)` first (`BkUiTheme t = {.struct_size = sizeof t};`), then fill it with
+ * `bk_ui_theme_default` (a dark theme) or `bk_ui_theme`. `struct_size` lets later versions add fields at the end
+ * (0.36): every call reads and writes only the fields that fit in it, and reading gives newer fields the default
+ * theme's values.
  */
 typedef struct {
+  /**
+   * `sizeof(BkUiTheme)` as the caller's header has it: set it before any call that takes or fills a theme.
+   */
+  size_t struct_size;
   /**
    * Rows, columns, grids and anchor boxes.
    */
@@ -6765,6 +6778,19 @@ typedef struct {
    * The caret's width in logical pixels (0.25 to 64).
    */
   float caret_width;
+  /**
+   * What the selection is underlaid with while the window does not have the keyboard focus (`0xRRGGBBAA`;
+   * 0.36).
+   */
+  uint32_t selection_inactive;
+  /**
+   * The colour of links in rich labels whose own style leaves the colour unset (`0xRRGGBBAA`; 0.36).
+   */
+  uint32_t link;
+  /**
+   * A link's colour while the pointer is over it (`0xRRGGBBAA`; 0.36).
+   */
+  uint32_t link_hover;
 } BkUiTheme;
 
 /**
@@ -6812,7 +6838,8 @@ typedef struct {
   /**
    * The property's key (`BK_UI_EVENT_EDITED`), the animation's id (`BK_UI_EVENT_ANIM_DONE`), or:
    * The row's key (`BK_UI_EVENT_EXPANDED`, `_COLLAPSED`, `_TOGGLED`, `_ROW_MOVED`; the item's for `_THUMBNAIL_WANTED`) or the
-   * column (`BK_UI_EVENT_SORTED`, `_COLUMN_RESIZED`); 0 for the other kinds.
+   * column (`BK_UI_EVENT_SORTED`, `_COLUMN_RESIZED`), or the link's tag (`BK_UI_EVENT_LINK`); 0 for the other
+   * kinds.
    */
   uint64_t data;
   /**
@@ -6973,15 +7000,15 @@ typedef struct {
 } BkUiClipboard;
 
 /**
- * A range of characters, `start` to `end`.
+ * A range of bytes, `start` to `end`.
  */
 typedef struct {
   /**
-   * The first character.
+   * The first byte.
    */
   size_t start;
   /**
-   * One past the last character.
+   * One past the last byte.
    */
   size_t end;
 } BkUiRange;
@@ -14057,11 +14084,20 @@ int32_t bk_ui_is_pressed(const BkUi *ui, uint32_t id);
 
 /**
  * The mouse cursor shape the UI wants now (a `BK_CURSOR_*` value) to `*shape`: from a drag in progress, else the
- * widget under the pointer (its own cursor, its kind's: resize arrows over bars and edges, an I-beam over text,
- * then an ancestor's own), else `BK_CURSOR_ARROW`. Show it with the window's `set_cursor` once a frame.
+ * widget under the pointer (its own cursor, its kind's: resize arrows over bars and edges, an I-beam over text, a hand
+ * over a label's link, then an ancestor's own), else `BK_CURSOR_ARROW`. Show it with the window's `set_cursor` once a
+ * frame.
  */
 int32_t bk_ui_cursor(const BkUi *ui,
                      uint32_t *shape);
+
+/**
+ * The link under the pointer (0.36): the rich label to `*widget` and the link's tag to `*tag` (either may be
+ * null), returning 1, or 0 when the pointer is over no link.
+ */
+int32_t bk_ui_hovered_link(const BkUi *ui,
+                           uint32_t *widget,
+                           uint64_t *tag);
 
 /**
  * Give a widget a cursor shape of its own (a `BK_CURSOR_*` value), shown over it and its descendants that have
@@ -14099,7 +14135,7 @@ int32_t bk_ui_set_style(BkUi *ui, uint32_t id, const BkUiStyle *s);
 int32_t bk_ui_style(const BkUi *ui, uint32_t id, BkUiStyle *s);
 
 /**
- * Fills `*theme` with the default (dark) theme.
+ * Fills `*theme` with the default (dark) theme (its `struct_size` set first).
  */
 int32_t bk_ui_theme_default(BkUiTheme *t);
 
@@ -14109,7 +14145,7 @@ int32_t bk_ui_theme_default(BkUiTheme *t);
 int32_t bk_ui_set_theme(BkUi *ui, const BkUiTheme *t);
 
 /**
- * The theme to `*theme`.
+ * The theme to `*theme` (its `struct_size` set first).
  */
 int32_t bk_ui_theme(const BkUi *ui, BkUiTheme *t);
 
@@ -14231,9 +14267,12 @@ int32_t bk_ui_set_slider_step(BkUi *ui,
 int32_t bk_ui_slider_step(const BkUi *ui, uint32_t id, float *step);
 
 /**
- * Where a text input's or text area's caret is: a character offset into its text.
+ * Where a text input's or text area's caret is: a byte offset into its text (0.36: bytes, as the text engine
+ * counts; before, characters).
  */
-int32_t bk_ui_caret(const BkUi *ui, uint32_t id, size_t *caret);
+int32_t bk_ui_caret(const BkUi *ui,
+                    uint32_t id,
+                    size_t *caret);
 
 /**
  * Makes Tab in a text input queue `BK_UI_EVENT_COMPLETE` instead of moving the focus on (`on` 1), or not (0):
@@ -15021,7 +15060,7 @@ int32_t bk_ui_time(const BkUi *ui, double *time);
 int32_t bk_ui_add_text_area(BkUi *ui, uint32_t parent, const char *s, size_t len, uint32_t *id);
 
 /**
- * A text input's or text area's selection as character offsets: where it started to `*anchor` and the caret to
+ * A text input's or text area's selection as byte offsets: where it started to `*anchor` and the caret to
  * `*caret` (equal when nothing is selected; either pointer may be null).
  */
 int32_t bk_ui_text_selection(const BkUi *ui,
@@ -15030,9 +15069,13 @@ int32_t bk_ui_text_selection(const BkUi *ui,
                              size_t *caret);
 
 /**
- * Selects from character `anchor` to `caret` (equal: just places the caret).
+ * Selects from byte `anchor` to `caret` (equal: just places the caret); `BK_ERR_INVALID` for an offset past the
+ * end or inside a character.
  */
-int32_t bk_ui_set_text_selection(BkUi *ui, uint32_t id, size_t anchor, size_t caret);
+int32_t bk_ui_set_text_selection(BkUi *ui,
+                                 uint32_t id,
+                                 size_t anchor,
+                                 size_t caret);
 
 /**
  * The selected text, as `bk_ui_text` gives text (empty when nothing is selected).
@@ -15040,9 +15083,34 @@ int32_t bk_ui_set_text_selection(BkUi *ui, uint32_t id, size_t anchor, size_t ca
 int32_t bk_ui_selected_text(const BkUi *ui, uint32_t id, uint8_t *buf, size_t cap, size_t *len);
 
 /**
- * The text's length in characters (a line break counts 1) to `*chars`.
+ * The text's length in bytes (a line break is 1) to `*bytes` (0.36: bytes; before, characters).
  */
-int32_t bk_ui_text_len(const BkUi *ui, uint32_t id, size_t *chars);
+int32_t bk_ui_text_len(const BkUi *ui, uint32_t id, size_t *bytes);
+
+/**
+ * How many characters (Unicode scalar values) the text has to `*chars`: what `bk_ui_set_max_chars` limits.
+ */
+int32_t bk_ui_text_chars(const BkUi *ui,
+                         uint32_t id,
+                         size_t *chars);
+
+/**
+ * How many characters come before byte `byte` of the text, to `*chars`: a byte offset as a character offset
+ * (Python's `str` index). `BK_ERR_INVALID` for a byte past the end or inside a character.
+ */
+int32_t bk_ui_text_bytes_to_chars(const BkUi *ui,
+                                  uint32_t id,
+                                  size_t byte,
+                                  size_t *chars);
+
+/**
+ * The byte offset of character `chars` of the text, to `*byte` (`bk_ui_text_bytes_to_chars` the other way).
+ * `BK_ERR_INVALID` past the end.
+ */
+int32_t bk_ui_text_chars_to_bytes(const BkUi *ui,
+                                  uint32_t id,
+                                  size_t chars,
+                                  size_t *byte);
 
 /**
  * How many lines the text has (line breaks plus 1) to `*count`.
@@ -15050,7 +15118,8 @@ int32_t bk_ui_text_len(const BkUi *ui, uint32_t id, size_t *chars);
 int32_t bk_ui_text_line_count(const BkUi *ui, uint32_t id, size_t *count);
 
 /**
- * Replaces characters `start` to `end` with `len` bytes of UTF-8 (undoable on its own, no event).
+ * Replaces bytes `start` to `end` (on character boundaries) with `len` bytes of UTF-8 (undoable on its own, no
+ * event).
  */
 int32_t bk_ui_replace_range(BkUi *ui,
                             uint32_t id,
@@ -15116,7 +15185,7 @@ int32_t bk_ui_ime_wanted(const BkUi *ui);
 
 /**
  * Shows text being composed by an IME (`len` bytes of UTF-8) at the caret of the focused text widget, with its
- * cursor range in characters (null: at its end); empty text ends the composition. 1 if a text widget has focus.
+ * cursor range in bytes of that text (null: at its end); empty text ends the composition. 1 if a text widget has focus.
  */
 int32_t bk_ui_ime_preedit(BkUi *ui,
                           const char *s,
@@ -16238,6 +16307,22 @@ int32_t bk_rich_text_push_span(BkRichText *rich,
                                size_t len);
 
 /**
+ * Adds a span with a tag (0.36), as `bk_rich_text_push_span` adds one: `tag` is a number of your own (0: none)
+ * that layout ignores and hit testing reports (`bk_layout_span_at`); in a UI label, a tagged span is a link.
+ */
+int32_t bk_rich_text_push_span_tagged(BkRichText *rich,
+                                      size_t start,
+                                      size_t end,
+                                      const char *css,
+                                      size_t len,
+                                      uint64_t tag);
+
+/**
+ * Span `index`'s tag (0: none; 0.36) to `*tag`.
+ */
+int32_t bk_rich_text_span_tag(const BkRichText *rich, size_t index, uint64_t *tag);
+
+/**
  * Replaces the root style (CSS declaration text).
  */
 int32_t bk_rich_text_set_root(BkRichText *rich, const char *css, size_t len);
@@ -16359,6 +16444,19 @@ int32_t bk_layout_offset_at(const BkLayout *layout,
                             float y,
                             size_t *offset,
                             uint32_t *affinity);
+
+/**
+ * The innermost tagged span under a point (pixels from the top-left corner; 0.36): the grapheme cluster whose box
+ * holds the point, then of the tagged spans holding it the innermost. Its tag to `*tag` and its whole range to
+ * `*start` and `*end` (any may be null), returning 1; 0 when no tagged span lies under the point (between a line's
+ * end and the box's edge, above or below the lines, over a line break). `BK_ERR_INVALID` for NaN.
+ */
+int32_t bk_layout_span_at(const BkLayout *layout,
+                          float x,
+                          float y,
+                          uint64_t *tag,
+                          size_t *start,
+                          size_t *end);
 
 /**
  * The caret at a byte offset (on a character boundary; inside a grapheme cluster it goes to the cluster's start)
