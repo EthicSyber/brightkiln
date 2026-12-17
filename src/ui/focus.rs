@@ -250,6 +250,9 @@ impl Ui {
     /// have focus or hold the focused widget; Page Up and Page Down scroll the scroll box around the focused widget
     /// by its height.
     pub fn key(&mut self, code: i32, down: bool, mods: Mods) -> bool {
+        if mods != self.mods && self.hot_link.is_some_and(|h| self.kind(h.0) == Some(WidgetKind::TextArea)) {
+            self.draw_dirty = true; // a text area's link under the pointer shows it opens while Ctrl is held
+        }
         self.mods = mods;
         if !down {
             let tapped = self.menu_key_up(code);
@@ -299,7 +302,11 @@ impl Ui {
         }
         if let Some(f) = self.focus.filter(|_| kind == Some(WidgetKind::TextArea)) {
             match code {
-                BK_K_RETURN | BK_K_KP_ENTER if ctrl || mods.contains(Mods::SUPER) => self.activate(f),
+                BK_K_RETURN | BK_K_KP_ENTER if ctrl || mods.contains(Mods::SUPER) => match self.area_link_at_caret(f) {
+                    // With the caret in a link (0.36 2b2b): open it.
+                    Some(tag) => self.push_event(UiEvent { widget: f, kind: UiEventKind::LinkActivated { tag } }),
+                    None => self.activate(f),
+                },
                 BK_K_ESCAPE => self.back(),
                 BK_K_TAB if nav => {
                     self.focus_step(mods.contains(Mods::SHIFT));

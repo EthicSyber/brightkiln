@@ -40,7 +40,14 @@ pub(super) struct Rich {
     pub typing: Option<(usize, Arc<Style>)>,
     /// The rich text read back, made when asked.
     pub out: OnceCell<RichText>,
+    /// How links were last laid out: the theme's link colours and the tag under the pointer (0.36 2b2b).
+    pub links: (Color, Color, u64),
 }
+
+/// The runs of the text a rich area last copied, kept by the `Ui` beside the text it put on the clipboard (0.36
+/// 2b2b): a paste of that same text into a rich area brings them along.
+#[derive(Clone, Debug)]
+pub(in crate::ui) struct ClipRuns(pub(super) RunLines);
 
 /// A rich area's root style: the UI's (font, size, colour) with `own` over it, and a line height that is a factor
 /// of the font size (the UI's line height over its size) unless `own` sets one, so larger text gets taller rows.
@@ -50,6 +57,13 @@ pub(super) fn area_root_style(own: &Style, ctx: &geo::Ctx) -> Style {
         root.line_height = Some(crate::text::LineHeight::Number(ctx.lh as f32 / ctx.px));
     }
     root
+}
+
+/// No link colours yet (lines are laid out again once they are known).
+const NO_LINKS: (Color, Color, u64) = (Color { r: 0, g: 0, b: 0, a: 0 }, Color { r: 0, g: 0, b: 0, a: 0 }, 0);
+
+fn rgba(c: Color) -> crate::text::Rgba {
+    [c.r, c.g, c.b, c.a].map(|v| f32::from(v) / 255.0)
 }
 
 fn plain() -> Arc<Style> {
@@ -182,7 +196,7 @@ impl TextEditor {
     }
 
     /// The runs of `a..b`.
-    fn runs_of(&self, a: usize, b: usize) -> RunLines {
+    pub(super) fn runs_of(&self, a: usize, b: usize) -> RunLines {
         let Some(r) = &self.rich else { return runs_for(&self.slice(a, b), &plain(), 0) };
         let ((l0, c0), (l1, c1)) = (self.lc(a), self.lc(b));
         (l0..=l1)
@@ -194,7 +208,8 @@ impl TextEditor {
     fn make_rich(&mut self) {
         if self.rich.is_none() {
             let runs = self.lines.iter().map(|l| runs_for(l, &plain(), 0).remove(0)).collect();
-            self.rich = Some(Box::new(Rich { root: Style::new(), runs, typing: None, out: OnceCell::new() }));
+            self.rich =
+                Some(Box::new(Rich { root: Style::new(), runs, typing: None, out: OnceCell::new(), links: NO_LINKS }));
         }
     }
 
@@ -273,7 +288,13 @@ impl TextEditor {
         }
         self.rich = None;
         self.set(&text);
-        self.rich = Some(Box::new(Rich { root: rich.root().clone(), runs, typing: None, out: OnceCell::new() }));
+        self.rich = Some(Box::new(Rich {
+            root: rich.root().clone(),
+            runs,
+            typing: None,
+            out: OnceCell::new(),
+            links: NO_LINKS,
+        }));
     }
 
     /// The area's text read back as rich text (see [`Ui::rich_text`]): one span per styled run, inside one tagged
@@ -330,13 +351,60 @@ impl TextEditor {
                 concat(concat(cut(&line, 0, at), vec![Run { len: n, style: st, tag: 0 }]), cut(&line, at, usize::MAX));
         }
         let mut at = 0usize;
+        let (color, hover, hot) = r.links;
         for run in &line {
             if *run.style != Style::default() || run.tag != 0 {
                 let _ = out.push_tagged_span(at..at + run.len, (*run.style).clone(), run.tag);
             }
+            if run.tag != 0 && run.style.color.is_none() {
+                // The link's colour: the same range pushed later, inside the run's span.
+                let c = if run.tag == hot { hover } else { color };
+                let _ = out.push_span(at..at + run.len, Style::new().color(rgba(c)));
+            }
             at += run.len;
         }
         out
+    }
+
+    /// Lay links out in `links` (the link colour, the hover colour, the tag under the pointer) from now on: the lines
+    /// whose links look different are laid out again.
+    pub(super) fn relink(&mut self, links: (Color, Color, u64)) {
+        let Some(r) = &mut self.rich else { return };
+        if r.links == links {
+            return;
+        }
+        let old = std::mem::replace(&mut r.links, links);
+        let all = (old.0, old.1) != (links.0, links.1);
+        let r = self.rich.as_ref().expect("rich");
+        let touched: Vec<usize> = r
+            .runs
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| line.iter().any(|x| x.tag != 0 && (all || x.tag == old.2 || x.tag == links.2)))
+            .map(|(l, _)| l)
+            .collect();
+        for l in touched {
+            self.rows.drop_layout(l);
+        }
+    }
+
+    /// The link (its tag) at the caret: its run's, with nothing selected (0.36 2b2b).
+    pub(super) fn link_at_caret(&self) -> Option<u64> {
+        let r = self.rich.as_ref()?;
+        if self.anchor != self.caret {
+            return None;
+        }
+        let (l, c) = self.lc(self.caret);
+        run_at(&r.runs[l], c).map(|x| x.tag).filter(|&t| t != 0)
+    }
+
+    /// The runs `text` takes when it was `given` with them but went in as `fitted` (cut by the character limit):
+    /// cut to it, or `None` when cleaning changed more than its end.
+    pub(super) fn fit_runs(given: &RunLines, text: &str, fitted: &str) -> Option<RunLines> {
+        if !text.starts_with(fitted) {
+            return None;
+        }
+        Some(fitted.split('\n').zip(given).map(|(piece, line)| cut(line, 0, piece.len())).collect())
     }
 
     /// The runs' own consistency (for [`TextEditor::check`]).
@@ -588,6 +656,33 @@ impl TextEditor {
 }
 
 impl Ui {
+    /// Whether Ctrl (Command on a Mac) is held, as of the last key: what makes a text area's links open (0.36 2b2b).
+    pub(in crate::ui) fn link_mod(&self) -> bool {
+        let held = if self.menus.platform == crate::ui::Platform::Mac { Mods::SUPER } else { Mods::CTRL };
+        self.mods.contains(held)
+    }
+
+    /// The link (its tag) under window pixel (x, y) of an enabled rich text area, as last laid out (0.36 2b2b).
+    pub(in crate::ui) fn area_link_at(&self, id: WidgetId, x: i32, y: i32) -> Option<u64> {
+        let n = self.node(id).ok()?;
+        let Content::Text(e) = &n.content else { return None };
+        if !e.multi || !e.is_rich() || !self.enabled_here(id) {
+            return None;
+        }
+        let view = e.geo.view;
+        if !contains(crate::ui::intersect(view, n.clip), x, y) {
+            return None;
+        }
+        let s = self.scale;
+        let (ox, oy) = ((e.scroll.offset[0] * s).round() as i32, (e.scroll.offset[1] * s).round() as i32);
+        e.link_at(i64::from(y - view.y) + i64::from(oy), x - view.x + ox)
+    }
+
+    /// The link at a text area's caret (0.36 2b2b).
+    pub(in crate::ui) fn area_link_at_caret(&self, id: WidgetId) -> Option<u64> {
+        self.editor(id).filter(|e| e.multi).and_then(TextEditor::link_at_caret)
+    }
+
     /// A rich text area's text read back ([`Ui::rich_text`]).
     pub(in crate::ui) fn text_area_rich(&self, id: WidgetId) -> Option<&RichText> {
         self.editor(id).and_then(TextEditor::rich_out)

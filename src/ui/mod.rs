@@ -757,8 +757,10 @@ pub enum UiEventKind {
     /// Tab was pressed in a text input that completes ([`Ui::set_tab_completes`]; 0.34): complete its text.
     Complete,
     /// The user opened a link of a rich label (0.36): clicked it (pressed and released on the same link) or pressed
-    /// Enter, Space or the accept action while it had the keyboard focus. The widget is the label; `tag` is the
-    /// link's span's tag ([`RichText::push_tagged_span`](crate::text::RichText::push_tagged_span)).
+    /// Enter, Space or the accept action while it had the keyboard focus; or a link of a rich text area (0.36 2b2b):
+    /// clicked it with Ctrl (Command on a Mac) held, or pressed Ctrl+Enter (Command+Enter) with the caret in it. The
+    /// widget is the label or text area; `tag` is the link's span's tag
+    /// ([`RichText::push_tagged_span`](crate::text::RichText::push_tagged_span)).
     LinkActivated {
         /// The link's tag.
         tag: u64,
@@ -1036,7 +1038,8 @@ pub struct Ui {
     drag: Option<panels::Drag>,
     hover_part: Option<(WidgetId, panels::PartKind)>,
     hot_link: Option<(WidgetId, u64)>, // the label link under the pointer (`hovered_link`)
-    link_press: Option<(WidgetId, u64)>, // the label link a left press went down on
+    link_press: Option<(WidgetId, u64)>, // the link (a label's, a text area's) a left press went down on
+    rich_clip: Option<(String, text_edit::ClipRuns)>, // the text a rich text area last copied, with its runs
     reveal: bool,                      // scroll the focused widget into view at the next layout
     view_sources: std::collections::BTreeMap<WidgetId, Box<dyn RowSource>>,
     mods: crate::actions::Mods, // modifier keys held, as of the last key
@@ -1113,6 +1116,7 @@ impl Ui {
             hover_part: None,
             hot_link: None,
             link_press: None,
+            rich_clip: None,
             reveal: false,
             view_sources: std::collections::BTreeMap::new(),
             mods: crate::actions::Mods::NONE,
@@ -1826,9 +1830,15 @@ impl Ui {
                 self.focus_changing();
                 self.draw_dirty = true;
             }
-            if let Some((w, tag)) = self.hot_link.filter(|&(w, _)| hit == Some(w)) {
-                // A press on a label's link: it takes the focus there, and releasing on the same link opens it.
-                self.link_enter(w, false, Some(tag));
+            let area = |ui: &Ui, w: WidgetId| ui.kind(w) == Some(WidgetKind::TextArea);
+            if let Some((w, tag)) =
+                self.hot_link.filter(|&(w, _)| hit == Some(w) && (!area(self, w) || self.link_mod()))
+            {
+                // A press on a label's link (or a text area's with Ctrl or Command held): a label takes the focus
+                // there, and releasing on the same link opens it.
+                if !area(self, w) {
+                    self.link_enter(w, false, Some(tag));
+                }
                 self.link_press = Some((w, tag));
                 self.draw_dirty = true;
                 return true;

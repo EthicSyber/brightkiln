@@ -794,6 +794,14 @@ by each piece's own font.
 - **A toolbar** asks `text_style_at` for a range's style: every property resolved to its value there (the root's
   and the UI's included, `font-weight: 400`, the size in pixels), left unset where the range's text differs in it.
   For an empty range it is the style text typed there would take.
+- **Links** show in the theme's `link` colour where their style sets none. Clicking in a link edits it as any text;
+  Ctrl+click (Command+click on a Mac) opens it, and so does Ctrl+Enter (Command+Enter) with the caret in it and
+  nothing selected, queuing `LinkActivated` (`BK_UI_EVENT_LINK`, Python's `"link"`) with the area as its widget.
+  `hovered_link` reports a link under the pointer either way; the hand cursor and the `link_hover` colour show only
+  while the modifier is held.
+- **Copy and paste**: the clipboard carries plain text, but the `Ui` keeps the styles and links of what a rich area
+  last copied or cut, and pasting that same text into a rich area brings them along (text pasted into a plain field,
+  or text copied elsewhere, goes in plain, styled as typed text there). Ctrl+Shift+V (Command+Shift+V) pastes plain.
 
 There are no built-in shortcuts for styling: bind your own (Ctrl+B and so on) to commands that call these. Rows
 take their heights from their text (0.36): a row with larger text is taller, the rows below move down, and clicks,

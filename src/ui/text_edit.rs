@@ -13,6 +13,7 @@ mod geo;
 mod rich;
 
 use geo::{Ctx, Lines};
+pub(super) use rich::ClipRuns;
 use rich::{Ins, Rich, RunLines};
 use std::cell::OnceCell;
 use std::collections::VecDeque;
@@ -26,7 +27,9 @@ use crate::text::{Affinity, Align};
 use crate::unicode;
 
 /// Where copied and cut text goes and pasted text comes from ([`Ui::set_clipboard`]). The default keeps a string
-/// inside the `Ui`; an app connects the system clipboard by giving its own.
+/// inside the `Ui`; an app connects the system clipboard by giving its own. It carries plain text: what a rich text
+/// area copies, the `Ui` keeps the styles and links of beside it (0.36), and a paste of that same text into a rich
+/// text area brings them along (Ctrl+Shift+V pastes plain).
 ///
 /// ```
 /// use brightkiln::ui::{Clipboard, Ui};
@@ -477,16 +480,32 @@ impl TextEditor {
     /// Replace `a..b` by `text` (cleaned and limited) as an undoable edit; the caret goes after it. Whether the text
     /// changed.
     fn edit(&mut self, a: usize, b: usize, text: &str, kind: EditKind, now: f64) -> bool {
-        let text = self.fit(a, b, text);
+        self.edit_runs(a, b, text, kind, now, None)
+    }
+
+    /// [`Self::edit`] putting `text` in with runs of its own (a paste of what a rich area copied), when given and
+    /// the area is rich.
+    fn edit_runs(
+        &mut self,
+        a: usize,
+        b: usize,
+        given: &str,
+        kind: EditKind,
+        now: f64,
+        runs: Option<&RunLines>,
+    ) -> bool {
+        let text = self.fit(a, b, given);
         if a == b && text.is_empty() {
             return false;
         }
         let before = (self.anchor, self.caret);
-        let ins = if self.is_rich() {
-            let (style, tag) = self.inherit_at(a, b);
-            Ins::Given(rich::runs_for(&text, &style, tag))
-        } else {
-            Ins::Plain
+        let ins = match (self.is_rich(), runs.and_then(|r| TextEditor::fit_runs(r, given, &text))) {
+            (true, Some(r)) => Ins::Given(r),
+            (true, None) => {
+                let (style, tag) = self.inherit_at(a, b);
+                Ins::Given(rich::runs_for(&text, &style, tag))
+            }
+            (false, _) => Ins::Plain,
         };
         let inserted_runs = match &ins {
             Ins::Given(g) => Some(g.clone()),
@@ -744,7 +763,8 @@ impl Ui {
     /// Editing (positions are byte offsets into the whole text, on character boundaries, as the text engine
     /// counts; a line break is one byte):
     /// typed text ([`Ui::type_text`]) replaces the selection; Enter starts a new line and Ctrl+Enter queues
-    /// [`UiEventKind::Submitted`]. Arrows move the caret (Up and Down by rows, aiming at the same x), Shift with a
+    /// [`UiEventKind::Submitted`] (in a rich text area with the caret in a link, nothing selected, it opens the link:
+    /// [`UiEventKind::LinkActivated`]). Arrows move the caret (Up and Down by rows, aiming at the same x), Shift with a
     /// move extends the selection, Ctrl or Alt with Left/Right moves by words, Home/End (or Super+Left/Right) go to
     /// the row's ends (End on a wrapped row goes after the space it ends with and stays on that row), Ctrl+Home/End
     /// (or Super+Up/Down) to the text's ends, Alt+Up/Down (or Ctrl+Up/Down) to the paragraph's start or end (the
@@ -753,7 +773,8 @@ impl Ui {
     /// [`Ui::set_window_focus`]); an empty field can show a placeholder ([`Ui::set_placeholder`]).
     /// Backspace and Delete remove the selection or a character (with Ctrl or Alt a word, with Super up to the
     /// line's start or end). Ctrl (or Super on a Mac) with A selects everything; with C, X and V copies, cuts and
-    /// pastes through the clipboard ([`Ui::set_clipboard`]); with Z undoes and with Shift+Z (or Ctrl+Y) redoes.
+    /// pastes through the clipboard ([`Ui::set_clipboard`]; Shift+V pastes plain text into a rich text area); with Z
+    /// undoes and with Shift+Z (or Ctrl+Y) redoes.
     ///
     /// The pointer: a press places the caret (Shift+press extends the selection), dragging selects (scrolling when
     /// the pointer leaves the text, also while it is held still and the `Ui` steps), a double click selects a word
@@ -765,7 +786,8 @@ impl Ui {
     ///
     /// A text area can hold rich text (0.36: [`Ui::add_rich_text_area`], [`Ui::set_rich_text`]) and have ranges
     /// styled ([`Ui::apply_text_style`], [`Ui::clear_text_style`], [`Ui::set_text_link`]); typed text takes the
-    /// style of the character before it.
+    /// style of the character before it. Its links show in the theme's link colours; Ctrl+click (Command+click on
+    /// a Mac) opens one, and the hand cursor and the hover colour show over one only while Ctrl (Command) is held.
     ///
     /// ```
     /// use brightkiln::actions::Mods;
@@ -1243,6 +1265,11 @@ impl Ui {
         let word = mods.contains(Mods::CTRL) || mods.contains(Mods::ALT);
         let now = self.time;
         let paste = if cmd && code == BK_K_V { self.clipboard.get() } else { None };
+        // Pasting what a rich area copied brings its styles and links along (not with Shift: plain).
+        let clip = match (&paste, &self.rich_clip) {
+            (Some(p), Some((t, r))) if !shift && p == t => Some(r.0.clone()),
+            _ => None,
+        };
         let Some((e, ctx)) = self.editor_ctx(id) else { return false };
         let multi = e.multi;
         let page = if multi { (e.geo.view.h / e.geo.lh.max(1)).max(1) as isize } else { 1 };
@@ -1254,12 +1281,13 @@ impl Ui {
             }
             BK_K_C | BK_K_X if cmd => {
                 let (a, b) = e.sel();
-                copy = Some(e.slice(a, b)).filter(|s| !s.is_empty());
+                let runs = e.is_rich().then(|| ClipRuns(e.runs_of(a, b)));
+                copy = Some(e.slice(a, b)).filter(|s| !s.is_empty()).map(|t| (t, runs));
                 code == BK_K_X && e.edit(a, b, "", EditKind::Own, now)
             }
             BK_K_V if cmd => {
                 let (a, b) = e.sel();
-                paste.is_some_and(|p| e.edit(a, b, &p, EditKind::Own, now))
+                paste.is_some_and(|p| e.edit_runs(a, b, &p, EditKind::Own, now, clip.as_ref()))
             }
             BK_K_Z if cmd => {
                 if shift {
@@ -1355,8 +1383,9 @@ impl Ui {
             }
             _ => return false,
         };
-        if let Some(t) = copy {
+        if let Some((t, runs)) = copy {
             self.clipboard.set(&t);
+            self.rich_clip = runs.map(|r| (t, r));
         }
         self.edited(id, changed, true);
         true

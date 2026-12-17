@@ -218,6 +218,14 @@ impl Lines {
         }
     }
 
+    /// Forget line `l`'s cached layout (its links look different); its rows, width and height stay.
+    pub(super) fn drop_layout(&mut self, l: usize) {
+        if let Some((lay, _)) = self.lays.get_mut(l).and_then(Option::take) {
+            self.cached -= lay.text().len();
+        }
+        self.composed = None;
+    }
+
     /// Forget every layout and width (wrapping was switched).
     pub(super) fn clear_layouts(&mut self) {
         self.clear();
@@ -687,6 +695,39 @@ impl TextEditor {
             k += 1;
         }
         (self.first_row(l) + k).min(last)
+    }
+
+    /// The link (its tag) at (x, y) of the text (physical pixels from its top-left corner, scrolling included), in a
+    /// line whose layout is cached (none in the IME composition's line).
+    pub(super) fn link_at(&self, y: i64, x: i32) -> Option<u64> {
+        let lh = i64::from(self.geo.lh.max(1));
+        let (l, top) = match &self.rows.hts {
+            Some(h) => {
+                if y < 0 || y >= h.total() {
+                    return None;
+                }
+                let l = h.find(y);
+                (l, h.prefix(l))
+            }
+            None => {
+                let row = usize::try_from(y / lh).ok().filter(|_| y >= 0)?;
+                if row >= self.total_rows() {
+                    return None;
+                }
+                let (l, k) = self.line_of_row(row);
+                (l, (row - k) as i64 * lh)
+            }
+        };
+        if self.composing().is_some_and(|c| c.0 == l) {
+            return None;
+        }
+        let (lay, _) = self.rows.lays.get(l)?.as_ref()?;
+        let ly = (y - top) as f32 + 0.5;
+        let last = lay.lines().last()?;
+        if ly >= last.top + last.height {
+            return None;
+        }
+        lay.span_at((x - self.shift(l)) as f32 + 0.5, ly).map(|t| t.tag)
     }
 
     /// The text's height (physical pixels).
@@ -1207,8 +1248,12 @@ pub(in crate::ui) fn draw(ui: &mut Ui, cmds: &mut Vec<DrawCmd>, id: WidgetId, pa
     let caret = focused && ui.caret_shown();
     let s = ui.scale;
     let cw = super::caret_width(&ui.theme, s);
+    // A rich area's links: the theme's colours, the hover colour under the pointer while Ctrl (Command) is held.
+    let hot = ui.hot_link.filter(|h| h.0 == id && ui.link_mod()).map_or(0, |h| h.1);
+    let links = (ui.theme.link, ui.theme.link_hover, hot);
     let Some((e, ctx)) = ui.editor_ctx(id) else { return };
     e.caret_w = cw;
+    e.relink(links);
     e.rows.begin_frame();
     let nl_w = ((ctx.px * 0.3).round() as i32).max(1);
     let mut moved = false;

@@ -195,6 +195,13 @@ int main(void) {
   CHECK(bk_rich_text_span_count(back, &n) == BK_OK && n == 3, 99); /* the link, then "bold" and " words" bold */
   CHECK(bk_rich_text_span_tag(back, 0, &tag) == BK_OK && tag == 42, 100);
   bk_rich_text_free(back);
+  /* Ctrl+Enter with the caret in the link opens it (0.36 2b2b). */
+  BkUiEvent ev;
+  while (bk_ui_poll(ui, &ev) == 1) {
+  }
+  CHECK(bk_ui_focus(ui, area) == BK_OK && bk_ui_set_text_selection(ui, area, 7, 7) == BK_OK, 108);
+  CHECK(bk_ui_key(ui, BK_K_RETURN, 1, BK_UI_MOD_CTRL) == 1, 109);
+  CHECK(bk_ui_poll(ui, &ev) == 1 && ev.kind == BK_UI_EVENT_LINK && ev.widget == area && ev.data == 42, 110);
   CHECK(bk_ui_undo(ui, area) == 1, 101); /* the link */
   CHECK(bk_ui_undo(ui, area) == 1, 102); /* the clearing */
   CHECK(bk_ui_text_style_at(ui, area, 0, 5, (uint8_t *)got, sizeof got, &n) == BK_OK, 103);

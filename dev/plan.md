@@ -377,6 +377,16 @@ UI's pixel line height inherited, a 40-pixel span's line box grew by half its le
 the row); the baseline fix that puts plain text on `Font`'s pixel rows applies to a line whose first row is the line
 height. Open: rich labels still inherit the UI's pixel line height (larger spans in a label are not given room).
 
+## 2b2b: done
+
+Links in text areas (colours laid out with the line: `Rich::links` holds the colours and the hot tag, and `relink`
+drops the cached layouts of lines whose links look different; hit testing on cached layouts, immutably, so
+`hovered_link` checks area links as it checks labels') and the rich clipboard (`Ui::rich_clip`: the copied text and
+its runs; a paste whose text matches brings them, cut to the character limit). Decided on the way: a text area's
+link is reported by `hovered_link` without the modifier (for a status bar), and its hover colour shows only with
+it, as the hand does; a Ctrl+click on a link does not move the caret; the rich copy is replaced (or dropped) by
+every copy and cut, including a plain field's.
+
 ## How pieces go (from 0.33)
 
 - One tarball per sub-piece, each on top of the one before, applied with `tar xmf`; each checked on the Mac with

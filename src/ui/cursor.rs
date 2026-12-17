@@ -43,7 +43,9 @@ impl Ui {
         if let Some(&c) = self.cursors.get(&w) {
             return c;
         }
-        if self.hovered_link().is_some_and(|(l, _)| l == w) {
+        // Over a link: the hand (over a text area's only while Ctrl or Command is held, as it opens only then).
+        let area = self.kind(w) == Some(super::WidgetKind::TextArea);
+        if self.hovered_link().is_some_and(|(l, _)| l == w) && (!area || self.link_mod()) {
             return BK_CURSOR_HAND;
         }
         if let Some((_, part)) = self.hover_part.filter(|&(h, _)| h == w) {

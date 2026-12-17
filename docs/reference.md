@@ -4192,7 +4192,8 @@ kind's (the same resize arrows over bars and edges, `CURSOR_TEXT` over an enable
 
 ### Ui.hovered_link()
 
-The link under the pointer (0.36): ``(label, tag)``, the rich label and its link's span's tag, or None. Links are
+The link under the pointer (0.36): ``(widget, tag)``, the rich label (or rich text area, see `add_rich_text_area`)
+and its link's span's tag, or None. Links are
 tagged spans of a rich label (`text.RichText.push_span`'s `tag`), drawn in the theme's `link` colour where their own
 style sets none (`link_hover` under the pointer) and hit tested where they were last drawn; a click on one, or Enter
 (Space, accept) on the one with the keyboard focus, queues ``"link"``. A label with links takes the focus, and Tab
@@ -4934,6 +4935,11 @@ One undo step, as `apply_text_style`.
 
 Make `str` indices `start` to `end` of a text area a link with `tag` (an int of the program's own), or no link with
 0, as one undo step (0.36).
+
+A rich text area's links (0.36): Ctrl+click (Command+click on a Mac), or Ctrl+Enter with the caret in one, queues
+a `"link"` event with the area as its widget; `Ui.hovered_link()` reports them; the hand cursor shows only while
+the modifier is held. Copying from a rich area and pasting the same text into one carries its styles and links
+(Ctrl+Shift+V pastes plain).
 
 ### Ui.text_style_at(widget, start, end)
 

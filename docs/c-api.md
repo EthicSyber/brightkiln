@@ -2042,8 +2042,11 @@ int main(void) {
   selection (with nothing selected, to the next typed text); `bk_ui_clear_text_style` takes off a comma-separated
   list of properties (`font`, `text-decoration` and the longhands; empty for all); `bk_ui_set_text_link` makes a
   range a link (tag 0: none). Each is one undo step when it changes something. `bk_ui_text_style_at` gives a range's
-  style as CSS text for a toolbar: every property resolved to its value there, left out where the text differs. The
-  text guide's "Rich text areas" has an example.
+  style as CSS text for a toolbar: every property resolved to its value there, left out where the text differs. A
+  rich area's links show in the link colours; Ctrl+click (Command+click on a Mac) or Ctrl+Enter with the caret in one
+  queues `BK_UI_EVENT_LINK` (the hand cursor only while the modifier is held), and `bk_ui_hovered_link` reports them.
+  Copying from a rich area keeps its styles beside the text, and pasting that same text into a rich area brings them
+  along (Ctrl+Shift+V: plain). The text guide's "Rich text areas" has an example.
 
 ```c
 #include <stdint.h>

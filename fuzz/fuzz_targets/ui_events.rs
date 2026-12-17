@@ -24,6 +24,8 @@
 //! fuzzed ranges), hovered, clicked and walked by Tab; the hovered link and every link event name a link the label
 //! has. 0.36 2b2a1: the text area takes styles, cleared properties and links on fuzzed ranges, styles for its
 //! selection or the next typed text, rich text, undo and redo between the typing; its runs check themselves.
+//! 0.36 2b2b: the text area's links are hovered, Ctrl+clicked and opened by Ctrl+Enter, and copying and pasting
+//! (plain too, with Shift) carries styles between it and the text input; a link event names a link its widget has.
 use brightkiln::actions::Mods;
 use brightkiln::keys::*;
 use brightkiln::text::{Align, RichText, Style};
@@ -508,7 +510,7 @@ fuzz_target!(|data: &[u8]| {
                 assert!((index as usize) < items.max(1), "a moved item's index {index} of {items}");
             }
             if let UiEventKind::LinkActivated { tag } = e.kind {
-                assert_eq!(ui.kind(e.widget), Some(WidgetKind::Label));
+                assert!(matches!(ui.kind(e.widget), Some(WidgetKind::Label | WidgetKind::TextArea)));
                 let has = ui.rich_text(e.widget).is_some_and(|r| r.spans().iter().any(|s| s.tag == tag));
                 assert!(has, "link {tag} of {:?}", e.widget);
             }

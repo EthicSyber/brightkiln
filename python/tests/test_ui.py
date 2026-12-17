@@ -1281,3 +1281,25 @@ def test_rich_text_areas():
     with pytest.raises(ValueError):
         u.apply_text_style(t, 0, 1, text.Style(font_weight="bold"))
     assert u.rich_text(u.add_text_area(u.root, "plain")) is None
+
+
+def test_rich_text_area_links_and_clipboard():
+    # 0.36 2b2b: a rich area's links open with Ctrl+Enter (and Ctrl+click), and copying carries styles between
+    # rich areas.
+    from brightkiln import text
+    u = ui.Ui(400, 200)
+    rich = text.RichText("see the guide")
+    rich.push_span(8, 13, "", tag=9)
+    a = u.add_rich_text_area(u.root, rich)
+    b = u.add_rich_text_area(u.root, text.RichText(""))
+    u.focus(a)
+    u.set_text_selection(a, 10, 10)
+    u.key(bk.K_RETURN, True, bk.KMOD_CTRL)
+    e = u.poll()
+    assert (e.widget, e.kind, e.tag) == (a, "link", 9)
+    u.set_text_selection(a, 4, 13)
+    u.key(bk.K_c, True, bk.KMOD_CTRL)
+    u.focus(b)
+    u.key(bk.K_v, True, bk.KMOD_CTRL)
+    assert u.text(b) == "the guide"
+    assert [(s.start, s.end, s.tag) for s in u.rich_text(b).spans if s.tag] == [(4, 9, 9)]

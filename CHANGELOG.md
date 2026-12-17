@@ -242,6 +242,16 @@
   factor of the font size (the theme's line height over its size) unless its rich text's root sets one, so larger
   text gets room. Plain areas keep every row at the line height, as before. `rich_area` fuzzes keys, clicks,
   wrapping, sizes and scales over rows of mixed heights, checking the heights and that the caret shows.
+- 0.36 2b2b: links in text areas and the clipboard. A rich text area's tagged runs are links: drawn in the theme's
+  `link` colour where their style sets none, reported by `Ui::hovered_link` (C `bk_ui_hovered_link`, Python
+  `Ui.hovered_link`) and opened by Ctrl+click (Command+click on a Mac) or Ctrl+Enter (Command+Enter) with the caret
+  in one and nothing selected, queuing `UiEventKind::LinkActivated` with the area as its widget; a plain click
+  edits the link as any text. The hand cursor and the `link_hover` colour show over a link only while the modifier
+  is held (a key going down or up with it redraws). Ctrl+Enter elsewhere still queues `Submitted`. The clipboard
+  still carries plain text, but the `Ui` keeps the styles and links of what a rich area last copied or cut beside
+  it, and a paste of that same text into a rich area brings them along (cut to the character limit like the text);
+  other text, and pastes into plain fields, go in plain, and Ctrl+Shift+V (Command+Shift+V) pastes plain into a rich
+  area. `ui_events` accepts link events from its text area too.
 
 ## 0.35.0 (2026-12-11)
 

@@ -1,14 +1,15 @@
-# piece 0.36 2b2a2: rows of their own heights in rich text areas
+# piece 0.36 2b2b: links in text areas (colours, hover, Ctrl/Cmd+click, Ctrl/Cmd+Enter) and the rich clipboard
 features gpu
+test ui_area_links
+test ui_links
 test ui_rich_area
 test ui_text
 test ui
-test editor_guide
-test text_guide
 test ffi_ui_text
-lib text::
+test ffi_ui
 lib ui::
-doc add_rich_text_area
+doc hovered_link
+doc add_text_area
 doc TextGuide
 c text_smoke.c
 c ui_smoke.c -DBK_GPU -DBK_WINDOW

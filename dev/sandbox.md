@@ -1961,3 +1961,16 @@ GitHub). None of this applies on the maintainer's Mac.
   Fenwick tree's `i & i.wrapping_neg()` fails it, and `isolate_lowest_one()` would not build on 1.91, so write
   `1 << i.trailing_zeros()`. A fuzz harness step on one widget checks it still exists (`ui_events`' 2b2a1 step on
   `ws[4]` unwrapped `NoSuchWidget` on the Mac after a step had removed it).
+
+## Links in text areas and the rich clipboard (0.36, 2b2b)
+
+- A check job's log can say "no failures" while a step failed: read every `== EXIT` line's code
+  (`grep '^== EXIT' log | awk '$4 != 0'`), not only `FAILED` and `panicked` (2b2a2's first run had a failing fmt
+  step that only showed as a diff).
+- Area links are hit tested on the lines' cached layouts without laying anything out (`TextEditor::link_at` takes
+  `&self`), so `hovered_link` checks them again on each call as it checks a label's.
+- `ui_events` with 2b2b (sandbox, 5 minutes): 465 runs, clean. The environment restarted twice during these
+  checks: `checks.sh` resumes from its `done/` markers, but the swap file is off again afterwards.
+- The check job's C smoke step ran each `test_all.sh` line in a loop that kept only the last exit code, so a C test
+  that failed to compile (`BK_MOD_CTRL` needs `-DBK_WINDOW`; the UI's own is `BK_UI_MOD_CTRL`) passed the step: read
+  the step's output for each test's "ok" line. Python's letter keys are lowercase (`bk.K_c`, `bk.K_v`).
