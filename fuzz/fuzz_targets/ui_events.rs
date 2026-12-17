@@ -439,10 +439,13 @@ fuzz_target!(|data: &[u8]| {
                         assert_eq!(ok, on(p) && on(q), "{text:?} {p} {q}");
                     }
                 }
-                11 | 12 => {
+                11 | 12 => 'area: {
                     // The text area's styling (0.36 2b2a1): styles, clearing and links on fuzzed ranges, the
                     // selection styled (or the next typed text), rich text given, the style of a range, undo and redo.
                     let w = ws[4];
+                    if ui.kind(w) != Some(WidgetKind::TextArea) {
+                        break 'area; // removed by an earlier step
+                    }
                     let text = ui.text(w).unwrap_or("").to_string();
                     let cut = |v: u8| (0..=usize::from(v) % (text.len() + 1)).rev().find(|&i| text.is_char_boundary(i)).unwrap_or(0);
                     let (p, q) = (cut(b(0)), cut(b(1)));

@@ -1373,10 +1373,14 @@ impl Ui {
         }
         let was = e.scroll.offset[1];
         e.ensure_rows(&ctx);
-        let (view, lh) = (e.geo.view, ctx.lh);
+        let view = e.geo.view;
         let (ox, oy) = ((e.scroll.offset[0] * s).round() as i32, (e.scroll.offset[1] * s).round() as i32);
-        let row = (y - view.y + oy).div_euclid(lh).clamp(0, e.total_rows() as i32 - 1) as usize;
+        let at = i64::from(y - view.y) + i64::from(oy);
+        let row = e.row_at(&ctx, at);
         e.exact_line(&ctx, e.line_of_row(row).0);
+        // Rowing the line exactly may move what lies at that height (and the scrolling).
+        let oy2 = (e.scroll.offset[1] * s).round() as i32;
+        let row = e.row_at(&ctx, i64::from(y - view.y) + i64::from(oy2));
         let (l, k) = e.line_of_row(row);
         let r = e.pos_at(&ctx, l, k, (x - view.x + ox) as f32);
         if e.scroll.offset[1] != was {
@@ -1466,7 +1470,6 @@ impl Ui {
         let cw = caret_width(&self.theme, s);
         let Some((e, ctx)) = self.editor_ctx(id) else { return };
         e.caret_w = cw;
-        let lhl = ctx.lh as f32 / s;
         let avail = [hi[0] - lo[0], hi[1] - lo[1]];
         // Start from the scrollbars shown last time, so a text area that keeps them lays out at one width (a trial
         // width would drop every line's rows).
@@ -1478,12 +1481,18 @@ impl Ui {
             e.set_geo(&ctx, ((w * s).floor() as i32 - cw).max(0));
             e.geo.view.w = ((w * s).floor() as i32).max(0);
             e.ensure_rows(&ctx);
-            content[1] = e.total_rows() as f32 * lhl;
+            content[1] = e.text_height(&ctx) as f32 / s;
             content[0] = if e.wrap {
                 w
             } else {
-                let first = (e.scroll.offset[1] / lhl).floor().max(0.0) as usize;
-                let last = ((e.scroll.offset[1] + h) / lhl).ceil().max(0.0) as usize + 1;
+                let (first, last) = if e.uneven() {
+                    let y0 = (e.scroll.offset[1] * s).floor() as i64;
+                    (e.row_at(&ctx, y0), e.row_at(&ctx, y0 + (h * s).ceil() as i64) + 1)
+                } else {
+                    let lhl = ctx.lh as f32 / s;
+                    let first = (e.scroll.offset[1] / lhl).floor().max(0.0) as usize;
+                    (first, ((e.scroll.offset[1] + h) / lhl).ceil().max(0.0) as usize + 1)
+                };
                 (e.measured_width(&ctx, first, last) + cw) as f32 / s
             };
             need = [!e.wrap && content[0] > w + 0.001, content[1] > h + 0.001];
@@ -1512,7 +1521,7 @@ impl Ui {
         for _ in 0..if est { 4 } else { 1 } {
             if est {
                 e.ensure_rows(&ctx);
-                content[1] = e.total_rows() as f32 * lhl;
+                content[1] = e.text_height(&ctx) as f32 / s;
                 let st = &mut e.scroll;
                 st.content[1] = content[1].max(vlen[1]);
                 st.offset[1] = st.offset[1].min(st.max_offset(1)).max(0.0);
@@ -1522,7 +1531,8 @@ impl Ui {
             }
             let (x, row) = e.caret_at(&ctx);
             let x = x / s;
-            let b = [x, row as f32 * lhl, x + cw as f32 / s, (row + 1) as f32 * lhl];
+            let (top, rh) = e.row_geo(&ctx, row);
+            let b = [x, top as f32 / s, x + cw as f32 / s, (top + i64::from(rh)) as f32 / s];
             let st = &mut e.scroll;
             let was = st.offset;
             for a in 0..2 {

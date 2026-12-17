@@ -1942,3 +1942,22 @@ GitHub). None of this applies on the maintainer's Mac.
   target right after reuses the lib (under a minute). A harness error found after the long build costs only the
   short one: build the target whose harness changed last.
 - C has no `BK_ERR_WRONG_KIND`: `UiError::WrongKind` is `BK_ERR_INVALID` with its message.
+
+## Rows of their own heights (0.36, 2b2a2)
+
+- Plain text areas skip the heights entirely (`Lines::hts` stays `None`), so every plain-area test and golden stays
+  as it was without being touched: the uneven path is only for rich areas. Measuring a non-wrapping plain area keeps
+  its old first and last line formula too (one more line measured would change a scrollbar).
+- The fuzz runs' corpora and artifacts written inside `ro.sh`'s namespace did not show under `/tmp` afterwards here:
+  take a crash from the log's `Base64:` line (`base64 -d`). To replay one with a backtrace and prints, turn the
+  target into a temporary example (drop `#![no_main]` and the `fuzz_target!` wrapper, add a `main` reading files),
+  built in debug in a worktree with its own target folder (about a minute), and delete it before delivery.
+- `rich_area` found that its own check was too strong: styling from code makes the caret's row taller without
+  scrolling (no call that leaves the caret alone scrolls), so "the caret shows" holds only after steps that move it.
+- `rich_area` (2b2a2, sandbox) found three harness checks too strong before it ran clean: a click outside the area or
+  a wrap switch to what it already was moves nothing, and a row taller than the view shows its top only. With those,
+  139 854 runs in 10 minutes (beside the check job), clean; `ui_events` 818 runs in 5 minutes, clean.
+- Rust 1.99's clippy (on the Mac) has `manual_isolate_lowest_one`, which the sandbox's 1.97 and 1.91 lack: a
+  Fenwick tree's `i & i.wrapping_neg()` fails it, and `isolate_lowest_one()` would not build on 1.91, so write
+  `1 << i.trailing_zeros()`. A fuzz harness step on one widget checks it still exists (`ui_events`' 2b2a1 step on
+  `ws[4]` unwrapped `NoSuchWidget` on the Mac after a step had removed it).

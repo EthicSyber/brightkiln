@@ -232,6 +232,16 @@
   (fuzzed rich text in, styles, clearing, links and replacements on fuzzed ranges, undoing and redoing it all) and
   rich text read back against rich text given (`text::check_same_look`); `ui_events` styles its text area and
   `text_ffi_calls` drives the new C calls beside a Rust `Ui`. Rows keep the theme's line height until 2b2a2.
+- 0.36 2b2a2: rows of their own heights in rich text areas. A rich area's rows take their heights from their
+  layouts (a line with larger text is taller, wrapped rows each as tall as their own text), and the rows below move
+  down; drawing, clicks, the caret (as tall as its row), the selection, the IME composition, revealing the caret and
+  the scrollbar all go by each row's top and height. Each line's height is kept in a Fenwick tree, known once it is
+  laid out and guessed (its rows times the line height) until then, so finding a row's top or the row at a height
+  costs a logarithm of the lines; a line above the view whose height becomes known moves the scrolling by what it
+  gained or lost, so what shows stays put (as estimated rows already did). A rich area's root line height is a
+  factor of the font size (the theme's line height over its size) unless its rich text's root sets one, so larger
+  text gets room. Plain areas keep every row at the line height, as before. `rich_area` fuzzes keys, clicks,
+  wrapping, sizes and scales over rows of mixed heights, checking the heights and that the caret shows.
 
 ## 0.35.0 (2026-12-11)
 

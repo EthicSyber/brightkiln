@@ -795,9 +795,12 @@ by each piece's own font.
   and the UI's included, `font-weight: 400`, the size in pixels), left unset where the range's text differs in it.
   For an empty range it is the style text typed there would take.
 
-There are no built-in shortcuts for styling: bind your own (Ctrl+B and so on) to commands that call these. Until
-0.36's 2b2a2 every row of a text area keeps the theme's line height, so text much larger than the area's own overlaps
-the rows around it.
+There are no built-in shortcuts for styling: bind your own (Ctrl+B and so on) to commands that call these. Rows
+take their heights from their text (0.36): a row with larger text is taller, the rows below move down, and clicks,
+the caret, the selection and scrolling follow. A rich area's root line height is a factor of the font size (the
+theme's line height over its size) unless the rich text's root sets one, so text of the area's own size keeps the
+plain area's rows. Lines far from the view count as rows of the line height until they are laid out; a line
+above the view that turns out taller moves the scrolling with it, so what shows stays put.
 
 ```rust
 use brightkiln::text::{FontWeight, RichText, Style};

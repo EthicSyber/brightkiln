@@ -365,6 +365,18 @@ returning `&RichText`. `set_text` keeps a rich area rich and unstyled. Styling a
 earlier undo steps replay unstyled text). `text::check_same_look` and `text::flatten` are hidden public helpers for
 tests and fuzz targets.
 
+## 2b2a2: done
+
+Rows of their own heights in rich text areas: per-line heights in a Fenwick tree (`Heights` in `text_geo.rs`), known
+when the line is laid out (`note_height`, which also moves the scrolling for a line above the view's first),
+guessed as rows times the line height (kept in step with estimated rows by `put_rows` and `sync_guesses`); the row
+geometry (`row_geo`, `row_at`, `text_height`) replaces row-times-line-height in drawing, hit testing, arranging and
+revealing. Decided on the way: plain areas keep the uniform path (no heights at all), so their drawing and measuring
+stay byte for byte; a rich area's root line height is `LineHeight::Number(lh / px)` unless its root sets one (with the
+UI's pixel line height inherited, a 40-pixel span's line box grew by half its leading only and its glyphs stood above
+the row); the baseline fix that puts plain text on `Font`'s pixel rows applies to a line whose first row is the line
+height. Open: rich labels still inherit the UI's pixel line height (larger spans in a label are not given room).
+
 ## How pieces go (from 0.33)
 
 - One tarball per sub-piece, each on top of the one before, applied with `tar xmf`; each checked on the Mac with

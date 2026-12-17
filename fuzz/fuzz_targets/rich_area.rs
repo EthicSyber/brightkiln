@@ -6,13 +6,18 @@
 //! after every step the area's text read back must look as the model does, byte by byte
 //! (`text::check_same_look`), and pass its own checks (`Ui::check_text_field`: runs covering each line, none empty,
 //! neighbours differing). Rich text given to the area must read back looking as given. At the end, undoing every
-//! step gives back the rich text as given, and redoing every step the last one.
+//! step gives back the rich text as given, and redoing every step the last one. 0.36 2b2a2: rows of their own
+//! heights: the area wraps or not and changes size, and fuzzed keys and clicks move the caret through rows of mixed
+//! sizes; after every step it is laid out and drawn, its line heights check themselves, and the caret shows inside
+//! the area.
 
 use brightkiln::text::{
     check_same_look, flatten, DecorationLine, DecorationStyle, DecorationThickness, FontSize, FontStyle, FontWeight,
     Length, LineHeight, RichText, Style,
 };
-use brightkiln::ui::Ui;
+use brightkiln::actions::Mods;
+use brightkiln::keys::{BK_K_DOWN, BK_K_END, BK_K_HOME, BK_K_PAGEDOWN, BK_K_PAGEUP, BK_K_UP};
+use brightkiln::ui::{Size, Ui};
 use libfuzzer_sys::fuzz_target;
 
 const TEXTS: [&str; 4] = ["plain bold words\nsecond line", "e\u{301}👍🏽 ab\n\ncd ef", "x", ""];
@@ -172,6 +177,8 @@ fuzz_target!(|data: &[u8]| {
     let mut ui = Ui::new(320, 240);
     let mut model = Model::from_rich(&RichText::new(TEXTS[0], Style::new().size_px(14.0)));
     let area = ui.add_rich_text_area(ui.root(), &model.rich()).unwrap();
+    ui.set_size(area, Size::Fixed(120.0), Size::Fixed(80.0)).unwrap();
+    ui.focus(area).unwrap();
     let mut given = ui.rich_text(area).unwrap().clone();
     for op in data.chunks(12) {
         let g = |i: usize| op.get(i).copied().unwrap_or(0);
@@ -179,7 +186,8 @@ fuzz_target!(|data: &[u8]| {
         let cut = |v: u8| (0..=usize::from(v) % (len + 1)).rev().find(|&i| model.text.is_char_boundary(i)).unwrap_or(0);
         let (p, q) = (cut(g(1)), cut(g(2)));
         let (s, e) = (p.min(q), p.max(q));
-        match g(0) % 6 {
+        let (sel_before, wrap_before) = (ui.text_selection(area), ui.wrap(area));
+        match g(0) % 8 {
             0 => {
                 // New rich text: nested spans of any style, a root with a size in pixels.
                 let t = TEXTS[g(1) as usize % TEXTS.len()];
@@ -230,6 +238,35 @@ fuzz_target!(|data: &[u8]| {
                 ui.replace_range(area, s, e, t).unwrap();
                 model.replace(s, e, t);
             }
+            6 => {
+                // Moves through the rows, wrapping, the area's size.
+                match g(3) % 5 {
+                    0 => {
+                        let keys = [BK_K_UP, BK_K_DOWN, BK_K_PAGEUP, BK_K_PAGEDOWN, BK_K_HOME, BK_K_END];
+                        let mods = if g(4) & 1 == 0 { Mods::NONE } else { Mods::CTRL };
+                        ui.key(keys[g(5) as usize % keys.len()], true, mods);
+                    }
+                    1 => {
+                        let _ = ui.set_wrap(area, g(4) & 1 == 0);
+                    }
+                    2 => {
+                        let (w, h) = (8.0 + f32::from(g(4)), 8.0 + f32::from(g(5)) / 2.0);
+                        ui.set_size(area, Size::Fixed(w), Size::Fixed(h)).unwrap();
+                    }
+                    3 => {
+                        let _ = ui.set_scale([1.0, 1.5, 2.0][g(4) as usize % 3]);
+                    }
+                    _ => {
+                        ui.pointer_wheel(0.0, f32::from(g(4)) - 128.0, 20, 20);
+                    }
+                }
+            }
+            7 => {
+                let (x, y) = (i32::from(g(3)) - 10, i32::from(g(4)) - 10);
+                ui.pointer_button(1, true, x, y);
+                ui.pointer_button(1, false, x, y);
+                ui.focus(area).unwrap();
+            }
             _ => {
                 // The style of a range: each property agreed on, and none past the text.
                 let at = ui.text_style_at(area, s, e).expect("a valid range");
@@ -237,8 +274,22 @@ fuzz_target!(|data: &[u8]| {
                 assert_eq!(ui.text_style_at(area, s, len + 1), None);
             }
         }
+        ui.layout();
+        ui.draw_list();
         if let Err(m) = ui.check_text_field(area) {
             panic!("the area: {m}");
+        }
+        // After a step that moves the caret (or switches wrapping), it shows inside the area (when the area is
+        // taller than its row); styling from code leaves the scrolling alone, even when the caret's row grows.
+        let sel_moved = ui.text_selection(area) != sel_before;
+        let moved = g(0) % 8 == 4 || ui.wrap(area) != wrap_before || (sel_moved && matches!(g(0) % 8, 6 | 7));
+        if let (true, Some(c), Some(r)) = (moved, ui.ime_rect(), ui.rect(area)) {
+            let (top, bottom) = (r.y, r.y + r.h);
+            // A row taller than the view shows its top.
+            assert!(c.y + 1 >= top && c.y < bottom, "caret {c:?} outside {top}..{bottom}");
+            if c.h <= (bottom - top) / 2 {
+                assert!(c.y + c.h <= bottom + 1, "caret {c:?} outside {top}..{bottom}");
+            }
         }
         assert_eq!(ui.text(area), Some(model.text.as_str()));
         let back = ui.rich_text(area).unwrap().clone();

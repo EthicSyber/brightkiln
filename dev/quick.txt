@@ -1,22 +1,18 @@
-# piece 0.36 2b2a1: rich text areas (flat runs, styling a range or the selection, typing inheritance, undo)
+# piece 0.36 2b2a2: rows of their own heights in rich text areas
 features gpu
 test ui_rich_area
 test ui_text
-test ui_links
 test ui
-test ffi_text
+test editor_guide
+test text_guide
 test ffi_ui_text
-test ffi_ui
-test api_conventions
 lib text::
 lib ui::
 doc add_rich_text_area
-doc apply_text_style
 doc TextGuide
 c text_smoke.c
 c ui_smoke.c -DBK_GPU -DBK_WINDOW
 c run_smoke.c -DBK_GPU -DBK_WINDOW
-pytest test_text.py
 pytest test_ui.py
 pytest test_window.py
 pytest test_docs.py

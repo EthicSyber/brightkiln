@@ -11,6 +11,12 @@
 //! number of rows (from the bytes per full row of the lines rowed so far), so a new width costs what the cached
 //! layouts and the view need. A line above the view that becomes exact moves the scrolling by the rows it gained or
 //! lost, so what shows stays put; the scrollbar is approximate until then.
+//!
+//! Rows of a plain text area are all the line height (0.36 2b2a2: so a row's top is its number times it). A rich text
+//! area's rows take their heights from their layouts: each line's height (all its rows) is kept in a Fenwick tree
+//! ([`Heights`]), known once the line is laid out and guessed until then (its rows times the line height), so a
+//! row's top, the row at a height and the text's height cost a logarithm of the lines. A line above the view whose
+//! height becomes known moves the scrolling by what it gained or lost, as rows do when estimated.
 
 use super::*;
 use crate::text::{Affinity, Align, FontSet, Layout, LayoutOptions, RichText};
@@ -96,6 +102,88 @@ pub(super) struct Lines {
     pub widths: Vec<Option<i32>>,
     /// The caret's line laid out with the IME composition in it: (line, caret byte, composition, layout).
     composed: Option<(usize, usize, String, Arc<Layout>)>,
+    /// A rich text area's line heights (0.36 2b2a2; `None` until rows are found, and always for plain text).
+    hts: Option<Heights>,
+}
+
+/// Each line's height in physical pixels (all its rows), known from its layout or guessed, with their sums in a
+/// Fenwick tree.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Heights {
+    h: Vec<i32>,
+    known: Vec<bool>,
+    /// The guess for a line not laid out: per row (the line height).
+    lh: i32,
+    /// 1-based: `tree[i]` sums `h[i - low(i)..i]`, `low(i)` being `i`'s lowest set bit.
+    tree: Vec<i64>,
+}
+
+impl Heights {
+    fn new(h: Vec<i32>, known: Vec<bool>, lh: i32) -> Heights {
+        let n = h.len();
+        let mut tree = vec![0i64; n + 1];
+        for (i, &v) in h.iter().enumerate() {
+            tree[i + 1] += i64::from(v);
+            let j = (i + 1) + (1 << (i + 1).trailing_zeros()); // the next node covering this one
+            if j <= n {
+                tree[j] += tree[i + 1];
+            }
+        }
+        Heights { h, known, lh, tree }
+    }
+
+    fn set(&mut self, l: usize, v: i32, known: bool) -> i32 {
+        let d = v - self.h[l];
+        self.h[l] = v;
+        self.known[l] = known;
+        if d != 0 {
+            let mut i = l + 1;
+            while i < self.tree.len() {
+                self.tree[i] += i64::from(d);
+                i += 1 << i.trailing_zeros(); // the next node covering this one
+            }
+        }
+        d
+    }
+
+    /// The heights of lines `0..l`.
+    fn prefix(&self, l: usize) -> i64 {
+        let (mut i, mut sum) = (l.min(self.h.len()), 0i64);
+        while i > 0 {
+            sum += self.tree[i];
+            i &= i - 1;
+        }
+        sum
+    }
+
+    fn total(&self) -> i64 {
+        self.prefix(self.h.len())
+    }
+
+    /// The line holding height `y` (from the top): the last line starting at or above it (0 above the first).
+    fn find(&self, y: i64) -> usize {
+        let n = self.h.len();
+        let (mut pos, mut rest) = (0usize, y);
+        let mut step = n.next_power_of_two();
+        while step > 0 {
+            let next = pos + step;
+            if next <= n && self.tree[next] <= rest {
+                pos = next;
+                rest -= self.tree[next];
+            }
+            step >>= 1;
+        }
+        pos.min(n.saturating_sub(1))
+    }
+
+    /// Lines `l0..=l1` became `n` lines, each guessed at one row.
+    fn splice(&mut self, l0: usize, l1: usize, n: usize) {
+        let mut h = std::mem::take(&mut self.h);
+        let mut k = std::mem::take(&mut self.known);
+        h.splice(l0..=l1, std::iter::repeat_n(self.lh, n));
+        k.splice(l0..=l1, std::iter::repeat_n(false, n));
+        *self = Heights::new(h, k, self.lh);
+    }
 }
 
 impl Lines {
@@ -103,8 +191,11 @@ impl Lines {
         Lines { lays: vec![None; lines], widths: vec![None; lines], est_above: estimate_above(), ..Lines::default() }
     }
 
-    /// Lines `l0..=l1` became `n` lines: their layouts, widths and rows are gone.
+    /// Lines `l0..=l1` became `n` lines: their layouts, widths, rows and heights are gone.
     pub(super) fn splice(&mut self, l0: usize, l1: usize, n: usize) {
+        if let Some(h) = &mut self.hts {
+            h.splice(l0, l1, n);
+        }
         for (lay, _) in self.lays[l0..=l1].iter().flatten() {
             self.cached -= lay.text().len();
         }
@@ -142,6 +233,7 @@ impl Lines {
     pub(super) fn rows_stale(&mut self) {
         self.built = false;
         self.composed = None;
+        self.hts = None;
     }
 
     /// Line `l`'s rows must be found again (the composition changed in it).
@@ -233,6 +325,7 @@ impl TextEditor {
         if !self.wrapping() {
             self.rows.widths[l] = Some(lay.size().0.ceil().clamp(0.0, 1e9) as i32);
         }
+        self.note_height(ctx, l, &lay);
         self.rows.cached += self.lines[l].len();
         self.rows.lays[l] = Some((lay.clone(), tick));
         if self.rows.cached > CACHE_TEXT {
@@ -333,14 +426,21 @@ impl TextEditor {
                 *s = (*s as isize + delta) as usize;
             }
         }
+        if let Some(h) = &mut self.rows.hts {
+            if !h.known[l] {
+                let rows = (self.rows.row_starts[l + 1] - self.rows.row_starts[l]) as i32;
+                h.set(l, rows.saturating_mul(h.lh).max(1), false);
+            }
+        }
         let old = std::mem::replace(&mut self.rows.known[l], how);
         self.rows.unknown = self.rows.unknown + (how != Rowed::Exact) as usize - (old != Rowed::Exact) as usize;
         self.rows.fresh = self.rows.fresh + (how == Rowed::Fresh) as usize - (old == Rowed::Fresh) as usize;
     }
 
-    /// The view's first row (physical pixels of scrolling over the line height).
-    fn top_row(&self, ctx: &Ctx) -> usize {
-        ((self.scroll.offset[1] * ctx.scale).round() as i64 / ctx.lh.max(1) as i64).max(0) as usize
+    /// The view's first row (the row at the scrolling's height).
+    fn top_row(&mut self, ctx: &Ctx) -> usize {
+        let y = (self.scroll.offset[1] * ctx.scale).round() as i64;
+        self.row_at(ctx, y)
     }
 
     /// Row line `l` exactly (estimating): a line wholly above the view's first row moves the scrolling by the rows
@@ -349,12 +449,14 @@ impl TextEditor {
         if !self.rows_ready() || self.rows.known[l] == Rowed::Exact {
             return false;
         }
-        let top_line = self.line_of_row(self.top_row(ctx)).0;
+        let top = self.top_row(ctx);
+        let top_line = self.line_of_row(top).0;
         let before = self.line_rows(l).len();
         let new = self.rows_of(ctx, l);
         let delta = new.len() as f32 - before as f32;
         self.put_rows(l, new, Rowed::Exact);
-        if l < top_line && delta != 0.0 {
+        // A rich area's scrolling followed the line's height when it was laid out (`note_height`).
+        if l < top_line && delta != 0.0 && self.rows.hts.is_none() {
             let o = &mut self.scroll.offset[1];
             *o = (*o + delta * ctx.lh as f32 / ctx.scale).max(0.0);
         }
@@ -425,13 +527,15 @@ impl TextEditor {
         }
     }
 
-    /// With wrapping: find the rows of the lines not rowed yet.
+    /// With wrapping: find the rows of the lines not rowed yet. A rich area's line heights too.
     pub(super) fn ensure_rows(&mut self, ctx: &Ctx) {
+        self.ensure_heights(ctx);
         if !self.wrapping() {
             return;
         }
         if self.estimating() {
-            return self.ensure_estimated(ctx);
+            self.ensure_estimated(ctx);
+            return self.sync_guesses();
         }
         let n = self.lines.len();
         if !self.rows.built || self.rows.unknown > REBUILD_AT {
@@ -450,7 +554,7 @@ impl TextEditor {
             (self.rows.row_starts, self.rows.row_offs) = (starts, offs);
             self.rows.known = vec![Rowed::Exact; n];
             (self.rows.unknown, self.rows.fresh, self.rows.built) = (0, 0, true);
-            return;
+            return self.sync_guesses();
         }
         if self.rows.unknown == 0 {
             return;
@@ -464,6 +568,132 @@ impl TextEditor {
             }
             let new = self.rows_of(ctx, l);
             self.put_rows(l, new, Rowed::Exact);
+        }
+    }
+
+    /// A rich text area's line heights, made if missing (guesses from the rows, known from cached layouts); none for
+    /// plain text.
+    fn ensure_heights(&mut self, ctx: &Ctx) {
+        if !self.multi || !self.is_rich() {
+            self.rows.hts = None;
+            return;
+        }
+        let n = self.lines.len();
+        if self.rows.hts.as_ref().is_some_and(|h| h.h.len() == n && h.lh == ctx.lh) {
+            return;
+        }
+        let lh = ctx.lh.max(1);
+        let (mut h, mut k) = (Vec::with_capacity(n), Vec::with_capacity(n));
+        for l in 0..n {
+            match &self.rows.lays[l] {
+                Some((lay, _)) => {
+                    h.push(lay_height(lay, lh));
+                    k.push(true);
+                }
+                None => {
+                    h.push((self.line_rows(l).len() as i32).saturating_mul(lh).max(1));
+                    k.push(false);
+                }
+            }
+        }
+        self.rows.hts = Some(Heights::new(h, k, lh));
+    }
+
+    /// After the rows were found again in one pass: the guessed heights follow the rows.
+    fn sync_guesses(&mut self) {
+        let Some(mut hts) = self.rows.hts.take() else { return };
+        if hts.h.len() == self.lines.len() {
+            for l in 0..self.lines.len() {
+                if !hts.known[l] {
+                    hts.h[l] = (self.line_rows(l).len() as i32).saturating_mul(hts.lh).max(1);
+                }
+            }
+            hts = Heights::new(hts.h, hts.known, hts.lh);
+        }
+        self.rows.hts = Some(hts);
+    }
+
+    /// Line `l` was laid out: a rich area keeps its height, and a line above the view's first moves the scrolling by
+    /// what it gained or lost (so what shows stays put).
+    fn note_height(&mut self, ctx: &Ctx, l: usize, lay: &Layout) {
+        let Some(hts) = &mut self.rows.hts else { return };
+        if l >= hts.h.len() {
+            return;
+        }
+        let v = lay_height(lay, hts.lh);
+        if hts.known[l] && hts.h[l] == v {
+            return;
+        }
+        let top = hts.find((self.scroll.offset[1] * ctx.scale).round() as i64);
+        let d = hts.set(l, v, true);
+        if d != 0 && l < top {
+            let o = &mut self.scroll.offset[1];
+            *o = (*o + d as f32 / ctx.scale).max(0.0);
+        }
+    }
+
+    /// Whether rows have heights of their own (a rich text area).
+    pub(super) fn uneven(&self) -> bool {
+        self.rows.hts.is_some()
+    }
+
+    /// Row `k` of line `l`: its top below the line's top, and its height (physical pixels).
+    fn row_in_line(&mut self, ctx: &Ctx, l: usize, k: usize) -> (i64, i32) {
+        let lh = ctx.lh.max(1);
+        let guess = (k as i64 * i64::from(lh), lh);
+        let Some(hts) = &self.rows.hts else { return guess };
+        if !hts.known.get(l).copied().unwrap_or(false) {
+            return guess;
+        }
+        let total = hts.h[l];
+        let lay = self.lay_as(ctx, l, false);
+        let lines = lay.lines();
+        match lines.get(k) {
+            Some(ln) => {
+                let top = ln.top.round() as i64;
+                let bottom = lines.get(k + 1).map_or(i64::from(total), |n| n.top.round() as i64);
+                (top, (bottom - top).clamp(1, i64::from(i32::MAX)) as i32)
+            }
+            None => guess,
+        }
+    }
+
+    /// Row `row`'s top below the text's top, and its height (physical pixels).
+    pub(super) fn row_geo(&mut self, ctx: &Ctx, row: usize) -> (i64, i32) {
+        let lh = ctx.lh.max(1);
+        if self.rows.hts.is_none() {
+            return (row as i64 * i64::from(lh), lh);
+        }
+        let (l, k) = self.line_of_row(row);
+        let base = self.rows.hts.as_ref().map_or(0, |h| h.prefix(l));
+        let (t, h) = self.row_in_line(ctx, l, k);
+        (base + t, h)
+    }
+
+    /// The row at height `y` below the text's top (the first above it, the last below it).
+    pub(super) fn row_at(&mut self, ctx: &Ctx, y: i64) -> usize {
+        let last = self.total_rows().saturating_sub(1);
+        let Some(hts) = &self.rows.hts else {
+            return (y.div_euclid(i64::from(ctx.lh.max(1))).max(0) as usize).min(last);
+        };
+        if y <= 0 {
+            return 0;
+        }
+        let l = hts.find(y);
+        let within = y - hts.prefix(l);
+        let n = self.line_rows(l).len();
+        let mut k = 0;
+        while k + 1 < n && self.row_in_line(ctx, l, k + 1).0 <= within {
+            k += 1;
+        }
+        (self.first_row(l) + k).min(last)
+    }
+
+    /// The text's height (physical pixels).
+    pub(super) fn text_height(&self, ctx: &Ctx) -> i64 {
+        match &self.rows.hts {
+            Some(h) => h.total(),
+            None => self.total_rows() as i64 * i64::from(ctx.lh.max(1)),
         }
     }
 
@@ -696,6 +926,28 @@ impl TextEditor {
                 return Err("row starts out of order".into());
             }
         }
+        // A rich area's heights: one per line, the known ones its cached layouts', the sums theirs.
+        if let Some(h) = &self.rows.hts {
+            if h.h.len() != n || h.known.len() != n {
+                return Err(format!("{} heights for {n} lines", h.h.len()));
+            }
+            for l in 0..n {
+                if let (true, Some((lay, _))) = (h.known[l], &self.rows.lays[l]) {
+                    if lay_height(lay, h.lh) != h.h[l] {
+                        return Err(format!("line {l}: height {} known, laid out {}", h.h[l], lay_height(lay, h.lh)));
+                    }
+                }
+                if h.h[l] < 1 {
+                    return Err(format!("line {l}: height {}", h.h[l]));
+                }
+            }
+            if n <= 1 << 16 {
+                let sum: i64 = h.h.iter().map(|&v| i64::from(v)).sum();
+                if sum != h.total() || (0..n).any(|l| h.find(h.prefix(l)) != l && h.h[l] > 0) {
+                    return Err(format!("height sums {} vs {sum}", h.total()));
+                }
+            }
+        }
         // The caret's row is its layout's line, and `offset_at` at the caret finds it again.
         if self.preedit.is_some() {
             return Ok(());
@@ -744,6 +996,11 @@ impl TextEditor {
     }
 }
 
+/// A line's height from its layout (physical pixels; its rows' sum, at least 1).
+fn lay_height(lay: &Layout, lh: i32) -> i32 {
+    lay.lines().last().map_or(lh, |ln| (ln.top + ln.height).round().clamp(1.0, 1e9) as i32)
+}
+
 /// How the editor's rows are drawn.
 struct Look {
     color: Color,
@@ -772,8 +1029,16 @@ fn draw_rows(
     first: usize,
     last: usize,
 ) -> Option<Rect> {
-    let (lh, (ox, oy)) = (look.lh, look.origin);
-    let row_y = |r: usize| oy.saturating_add((r as i64 * lh as i64).clamp(-(1 << 30), 1 << 30) as i32);
+    let (ox, oy) = look.origin;
+    // Each row's top and height (rows of their own heights in a rich area).
+    let geo: Vec<(i32, i32)> = (first..last)
+        .map(|r| {
+            let (t, h) = e.row_geo(ctx, r);
+            (oy.saturating_add(t.clamp(-(1 << 30), 1 << 30) as i32), h)
+        })
+        .collect();
+    let row_y = |r: usize| geo.get(r.wrapping_sub(first)).map_or(oy, |g| g.0);
+    let row_h = |r: usize| geo.get(r.wrapping_sub(first)).map_or(look.lh, |g| g.1);
     let (a, b) = e.sel();
     let selecting = look.focused && e.preedit.is_none() && a < b;
     let mut r = first;
@@ -797,7 +1062,8 @@ fn draw_rows(
                         continue;
                     }
                     let (xa, xb) = ((x0 as f32 + rect.x).round() as i32, (x0 as f32 + rect.x + rect.w).round() as i32);
-                    rects.push((k, Rect { x: xa, y: row_y(line_row + k), w: xb - xa, h: lh }));
+                    let r = line_row + k;
+                    rects.push((k, Rect { x: xa, y: row_y(r), w: xb - xa, h: row_h(r) }));
                 }
                 // The line break, selected: a little more after the line's last row (a mark of its own on an empty
                 // or unselected row).
@@ -807,7 +1073,10 @@ fn draw_rows(
                     let x = (x0 as f32 + end.x).round() as i32;
                     match rects.iter_mut().find(|(k, r)| *k == kl && r.x + r.w == x) {
                         Some((_, r)) => r.w += look.nl_w,
-                        None => rects.push((kl, Rect { x, y: row_y(line_row + kl), w: look.nl_w, h: lh })),
+                        None => {
+                            let r = line_row + kl;
+                            rects.push((kl, Rect { x, y: row_y(r), w: look.nl_w, h: row_h(r) }))
+                        }
                     }
                 }
                 for (_, rr) in rects {
@@ -820,8 +1089,12 @@ fn draw_rows(
         // Text: one command while rows sit at the line height, else one per row.
         if look.color.a > 0 && !lay.text().is_empty() {
             let lines = lay.lines();
-            // Baselines on the pixel rows `Font` would draw them on (see `label::baseline_fix`).
-            let fix = lines.first().map_or(0, |l| ctx.ascent.round() as i32 - (l.baseline - l.top).round() as i32);
+            // Baselines on the pixel rows `Font` would draw them on (see `label::baseline_fix`), for rows of the
+            // line height.
+            let fix = lines
+                .first()
+                .filter(|l| l.height.round() as i32 == look.lh)
+                .map_or(0, |l| ctx.ascent.round() as i32 - (l.baseline - l.top).round() as i32);
             let mut k = k0;
             while k < k1.min(lines.len()) {
                 let top = |k: usize| row_y(line_row + k) - lines[k].top.round() as i32 + fix;
@@ -847,7 +1120,7 @@ fn draw_rows(
                         }
                         let xa = (x0 as f32 + rect.x).round() as i32;
                         let xb = (x0 as f32 + rect.x + rect.w).round() as i32;
-                        let y = row_y(line_row + k) + lh - h;
+                        let y = row_y(line_row + k) + row_h(line_row + k) - h;
                         cmds.push(DrawCmd::Rect { rect: Rect { x: xa, y, w: xb - xa, h }, color: look.color });
                     }
                 };
@@ -873,7 +1146,7 @@ fn draw_rows(
     if e.wrapping() {
         cx = cx.min(look.view.x + look.view.w - look.cw);
     }
-    let rect = Rect { x: cx, y: row_y(row), w: look.cw, h: lh };
+    let rect = Rect { x: cx, y: row_y(row), w: look.cw, h: row_h(row) };
     if look.caret && look.color.a > 0 {
         cmds.push(DrawCmd::Rect { rect, color: look.color });
     }
@@ -982,8 +1255,16 @@ pub(in crate::ui) fn draw(ui: &mut Ui, cmds: &mut Vec<DrawCmd>, id: WidgetId, pa
         let (view, lh) = (e.geo.view, ctx.lh.max(1));
         let (ox, oy) = ((e.scroll.offset[0] * s).round() as i32, (e.scroll.offset[1] * s).round() as i32);
         let rows = e.total_rows();
-        let first = (oy.div_euclid(lh).max(0) as usize).min(rows);
-        let last = ((oy + view.h + lh - 1).div_euclid(lh).max(0) as usize).min(rows);
+        let (first, last) = if e.uneven() {
+            let first = e.row_at(&ctx, i64::from(oy));
+            let last = e.row_at(&ctx, i64::from(oy) + i64::from(view.h.max(1)) - 1) + 1;
+            (first.min(rows), last.min(rows))
+        } else {
+            (
+                (oy.div_euclid(lh).max(0) as usize).min(rows),
+                ((oy + view.h + lh - 1).div_euclid(lh).max(0) as usize).min(rows),
+            )
+        };
         let look = Look {
             color,
             sel_color,

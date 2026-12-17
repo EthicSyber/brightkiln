@@ -42,6 +42,16 @@ pub(super) struct Rich {
     pub out: OnceCell<RichText>,
 }
 
+/// A rich area's root style: the UI's (font, size, colour) with `own` over it, and a line height that is a factor
+/// of the font size (the UI's line height over its size) unless `own` sets one, so larger text gets taller rows.
+pub(super) fn area_root_style(own: &Style, ctx: &geo::Ctx) -> Style {
+    let mut root = crate::ui::label::ui_root_over(own, ctx.font, ctx.px, ctx.lh);
+    if own.line_height.is_none() && ctx.px > 0.0 {
+        root.line_height = Some(crate::text::LineHeight::Number(ctx.lh as f32 / ctx.px));
+    }
+    root
+}
+
 fn plain() -> Arc<Style> {
     Arc::new(Style::new())
 }
@@ -311,7 +321,7 @@ impl TextEditor {
         let Some(r) = &self.rich else {
             return RichText::new(text, crate::ui::label::ui_root(ctx.font, ctx.px, ctx.lh));
         };
-        let mut out = RichText::new(text, crate::ui::label::ui_root_over(&r.root, ctx.font, ctx.px, ctx.lh));
+        let mut out = RichText::new(text, area_root_style(&r.root, ctx));
         let mut line = r.runs[l].clone();
         if let Some((at, n)) = pre {
             let p = self.starts[l] + at;
@@ -363,7 +373,7 @@ impl Ui {
     fn area_root(&mut self, id: WidgetId) -> Option<Computed> {
         let (e, ctx) = self.editor_ctx(id)?;
         let own = e.rich.as_ref().map(|r| r.root.clone()).unwrap_or_default();
-        Some(crate::ui::label::ui_root_over(&own, ctx.font, ctx.px, ctx.lh).compute(&Computed::default()))
+        Some(area_root_style(&own, &ctx).compute(&Computed::default()))
     }
 
     /// The area `id`'s editor, refusing other widgets (text inputs too).
@@ -389,7 +399,7 @@ impl Ui {
         self.area_or(id)?;
         let root = {
             let (_, ctx) = self.editor_ctx(id).ok_or(UiError::WrongKind)?;
-            crate::ui::label::ui_root_over(rich.root(), ctx.font, ctx.px, ctx.lh).compute(&Computed::default())
+            area_root_style(rich.root(), &ctx).compute(&Computed::default())
         };
         let e = self.editor_mut(id).expect("checked above");
         e.set_rich(rich, &root);

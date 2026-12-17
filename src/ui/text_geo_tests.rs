@@ -808,3 +808,146 @@ fn fields_stay_consistent_through_random_events() {
     assert!(ROUND_TRIPS.with(|c| c.get()) > 1000, "{}", ROUND_TRIPS.with(|c| c.get()));
     ESTIMATE_ABOVE.with(|c| c.set(CACHE_TEXT));
 }
+
+// ---------------------------------------------------------------- rows of their own heights (0.36 2b2a2)
+
+use crate::text::{RichText, Style};
+
+/// A focused rich text area `w` x `h` (no padding) with `text`, `big` byte ranges (start, end) in a 40-pixel font.
+fn rich_area(text: &str, big: &[(usize, usize)], w: f32, h: f32, wrap: bool) -> (Ui, WidgetId) {
+    let mut ui = Ui::new(600, 400);
+    let mut rich = RichText::plain(text);
+    for &(a, b) in big {
+        rich.push_span(a..b, Style::new().size_px(40.0)).unwrap();
+    }
+    let a = ui.add_rich_text_area(ui.root(), &rich).unwrap();
+    ui.set_size(a, Size::Fixed(w), Size::Fixed(h)).unwrap();
+    ui.set_padding(a, Some(Edges::ZERO)).unwrap();
+    ui.set_wrap(a, wrap).unwrap();
+    ui.focus(a).unwrap();
+    ui.set_text_selection(a, 0, 0).unwrap();
+    ui.layout();
+    ui.draw_list();
+    (ui, a)
+}
+
+/// Every row's (top, height) and the text's height, through the editor.
+fn row_geos(ui: &mut Ui, id: WidgetId) -> (Vec<(i64, i32)>, i64) {
+    let (e, ctx) = ui.editor_ctx(id).unwrap();
+    let rows = e.total_rows();
+    ((0..rows).map(|r| e.row_geo(&ctx, r)).collect(), e.text_height(&ctx))
+}
+
+#[test]
+fn rich_rows_take_their_heights_from_their_layouts() {
+    let (mut ui, a) = rich_area("small\nBIG\nsmall", &[(6, 9)], 300.0, 300.0, false);
+    let lh = ed(&ui, a).geo.lh;
+    let (g, total) = row_geos(&mut ui, a);
+    assert_eq!(g[0], (0, lh), "a row of the area's own size is the line height");
+    assert!(g[1].0 == i64::from(lh) && g[1].1 > 2 * lh, "the big row is taller: {g:?}");
+    assert_eq!(g[2], (g[1].0 + i64::from(g[1].1), lh));
+    assert_eq!(total, g[2].0 + i64::from(lh));
+    // Drawn where the rows are, one command per line, the big text inside its row.
+    let l = layouts(&mut ui);
+    assert_eq!(l.len(), 3);
+    assert!(l[1].0 > l[0].0 && i64::from(l[2].0 - l[0].0) == g[2].0, "{l:?} {g:?}");
+    // A click in the last row finds the last line; the caret there is a row tall.
+    let view = ed(&ui, a).geo.view;
+    let y = view.y + g[2].0 as i32 + lh / 2;
+    ui.pointer_button(1, true, view.x + 2, y);
+    ui.pointer_button(1, false, view.x + 2, y);
+    assert_eq!(ui.caret(a), Some(10));
+    assert_eq!(caret(&mut ui, a).h, lh);
+    ui.set_text_selection(a, 7, 7).unwrap();
+    assert_eq!(caret(&mut ui, a).h, g[1].1, "the caret in the big row is as tall as it");
+    ui.check_text_field(a).unwrap();
+    // Plain areas keep every row at the line height.
+    let (mut p, b) = area("small\nBIG\nsmall", 300.0, 300.0, false);
+    assert!(!ed(&p, b).uneven());
+    let (g, _) = row_geos(&mut p, b);
+    assert_eq!(g, vec![(0, lh), (i64::from(lh), lh), (2 * i64::from(lh), lh)]);
+}
+
+#[test]
+fn wrapped_rich_rows_round_trip() {
+    let text = format!("{TEXT} {TEXT}\nnext");
+    let (mut ui, a) = rich_area(&text, &[(20, 30), (70, 75)], 120.0, 300.0, true);
+    let (g, total) = row_geos(&mut ui, a);
+    assert!(g.len() > 6 && g.windows(2).all(|w| w[1].0 == w[0].0 + i64::from(w[0].1)), "{g:?}");
+    assert_eq!(total, g.last().map(|x| x.0 + i64::from(x.1)).unwrap());
+    let (e, ctx) = ui.editor_ctx(a).unwrap();
+    for (r, &(top, h)) in g.iter().enumerate() {
+        assert_eq!(e.row_at(&ctx, top), r);
+        assert_eq!(e.row_at(&ctx, top + i64::from(h) - 1), r);
+    }
+    assert!(g.iter().any(|x| x.1 > 2 * ed(&ui, a).geo.lh));
+    // Down through every row, then up: the caret stays in view and the field consistent.
+    for code in [BK_K_DOWN, BK_K_UP] {
+        for _ in 0..g.len() {
+            key(&mut ui, code, Mods::NONE);
+            ui.layout();
+            ui.check_text_field(a).unwrap();
+        }
+    }
+    assert_eq!(ui.caret(a), Some(0));
+}
+
+#[test]
+fn rich_rows_scroll_to_the_caret_and_keep_the_view() {
+    let mut text = String::new();
+    let mut big = Vec::new();
+    for i in 0..300 {
+        if i % 10 == 3 {
+            big.push((text.len(), text.len() + 4));
+        }
+        text.push_str(&format!("line {i}\n"));
+    }
+    for wrap in [false, true] {
+        let (mut ui, a) = rich_area(&text, &big, 200.0, 120.0, wrap);
+        key(&mut ui, BK_K_END, Mods::CTRL);
+        ui.layout();
+        let view = ed(&ui, a).geo.view;
+        let c = caret(&mut ui, a);
+        assert!(c.y >= view.y && c.y + c.h <= view.y + view.h, "wrap {wrap}: caret {c:?} in {view:?}");
+        // Page up by page: what showed at the view's top moves down as the rows above became known, never out.
+        for _ in 0..80 {
+            key(&mut ui, BK_K_PAGEUP, Mods::NONE);
+            ui.layout();
+            let c = caret(&mut ui, a);
+            assert!(c.y >= view.y && c.y + c.h <= view.y + view.h, "wrap {wrap}: caret {c:?} in {view:?}");
+            ui.check_text_field(a).unwrap();
+        }
+        assert_eq!(ui.caret(a), Some(0));
+        let (_, total) = row_geos(&mut ui, a);
+        assert!(total > 300 * i64::from(ed(&ui, a).geo.lh));
+    }
+}
+
+#[test]
+fn estimated_rich_rows_stay_consistent() {
+    ESTIMATE_ABOVE.with(|c| c.set(200));
+    let mut text = String::new();
+    let mut big = Vec::new();
+    for i in 0..120 {
+        if i % 7 == 2 {
+            big.push((text.len() + 2, text.len() + 9));
+        }
+        text.push_str(&format!("{i} {TEXT}\n"));
+    }
+    let (mut ui, a) = rich_area(&text, &big, 150.0, 100.0, true);
+    assert!(ed(&ui, a).estimating());
+    let mut seed = 5u64;
+    for _ in 0..80 {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        let code = [BK_K_DOWN, BK_K_UP, BK_K_PAGEDOWN, BK_K_PAGEUP][(seed % 4) as usize];
+        key(&mut ui, code, Mods::NONE);
+        ui.layout();
+        let view = ed(&ui, a).geo.view;
+        let c = caret(&mut ui, a);
+        assert!(c.y >= view.y && c.y + c.h <= view.y + view.h, "caret {c:?} in {view:?}");
+        ui.check_text_field(a).unwrap();
+    }
+    ESTIMATE_ABOVE.with(|c| c.set(CACHE_TEXT));
+}
