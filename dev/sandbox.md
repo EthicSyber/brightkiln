@@ -1923,3 +1923,22 @@ GitHub). None of this applies on the maintainer's Mac.
   Fuzzing (5 minutes each, read-only outside `/tmp`): `ui_events` 343 runs, `text_ffi_calls` 298 403,
   `editor_app` 439, all clean.
 
+
+## Rich text areas (0.36, 2b2a1)
+
+- Folding nested spans into flat styles is checked against nesting itself: `text::check_same_look` compares two rich
+  texts byte by byte through `style_runs` (sizes within 1e-4, decorations by line, colour and style while one
+  decorates), and `text::flatten` folds under the root alone. Give a test's root a size in pixels when the area's
+  root (over the UI's font and size) and `RichText::style_runs`'s (over CSS's 16 px) must agree: a length in `em` of
+  an outer span's size meeting an inner size in pixels falls back to pixels at the root's computed size.
+- The differential target's model keeps one flat style per byte with property-by-property replacement, written
+  apart from `text::flat` (absolute values only, so "relative to the root" needs no resolving), and its inheritance
+  rule written out again from the plan's words: the two agreeing is the check. Styling an empty range at the caret
+  styles the next typed text, which the model leaves out, so the target styles only non-empty ranges.
+- `rich_area` (sandbox, 5 minutes from 24 random seeds): 132 630 runs, clean; `ui_events` 693 runs and
+  `text_ffi_calls` 173 165 runs in 5 minutes each, clean (all run read-only outside `/tmp` through `unshare -m`:
+  `mount --make-rprivate / && mount --bind /tmp /tmp && mount -o remount,bind,ro /`).
+- `cargo fuzz build -O` of one target took about 12 minutes with the swap file (the lib's one codegen unit); a second
+  target right after reuses the lib (under a minute). A harness error found after the long build costs only the
+  short one: build the target whose harness changed last.
+- C has no `BK_ERR_WRONG_KIND`: `UiError::WrongKind` is `BK_ERR_INVALID` with its message.

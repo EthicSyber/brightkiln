@@ -378,9 +378,9 @@ actions); themes and per-widget styles (also as text files); any font; a scale f
 per widget; and an immediate-style helper (`if im.button("Play"):`) for panels rebuilt from game state each frame.
 For tools and editors it has splits, tabs and scroll boxes, docking with floating windows and saved layouts,
 virtualized lists, trees and tables fed from your own data, text areas with selection, undo, the clipboard and IME
-input (wrapping, alignment and placeholders), labels that wrap, cut with an ellipsis and show rich text, property
-inspectors, widget animation, and menu bars, context menus and keyboard shortcuts running shared
-commands (saved as text for user settings). It draws on a `Surface`, a GPU `Canvas`, or through your own
+input (wrapping, alignment, placeholders and styled rich text), labels that wrap, cut with an ellipsis and show rich
+text and links, property inspectors, widget animation, and menu bars, context menus and keyboard shortcuts running
+shared commands (saved as text for user settings). It draws on a `Surface`, a GPU `Canvas`, or through your own
 renderer from its draw list.
 
 ```python
@@ -728,7 +728,7 @@ why Cargo.toml's license is `(MIT OR Apache-2.0) AND Unicode-3.0`.
   options are set through a batch document; paths are UTF-8; the C demo is POSIX only. Colour management applies
   ICC matrix/TRC (RGB) and grey TRC profiles; other kinds (lookup tables, CMYK, Lab) are kept, not applied.
 - Image editor: the app's window is drawn by the software renderer (no GPU path yet), and its toolbox is text
-  buttons; the app styles a text layer whole (a part of it only from code) until 0.36's rich text areas; folders are
+  buttons; the app styles a text layer whole (a part of it only from code) until 0.36's 3b; folders are
   watched by reading them again, and the dates are UTC unless the app gives an offset, until 0.36's platform
   services. Files are not watched for changes while open. See the guide's limits in each chapter.
 - The callback loop never uses timer-based waiting: macOS may not fire timers while a window is held, so it always polls and

@@ -1236,3 +1236,48 @@ def test_label_links():
     assert t.link == (110, 168, 255, 255) and t.link_hover == (166, 204, 255, 255)
     t.link = (1, 2, 3, 4)
     assert ui.Theme.from_text(t.to_text()).link == (1, 2, 3, 4)
+
+
+def test_rich_text_areas():
+    # 0.36 2b2a1: text areas holding rich text as flat runs, styling a range or the selection, the style of a range,
+    # undo, and reading back flat; positions are str indices.
+    from brightkiln import text
+    u = ui.Ui(400, 200)
+    rich = text.RichText("plain bold wörds")
+    rich.push_span(6, 16, text.Style(font_weight="bold"))
+    rich.push_span(11, 16, text.Style(font_style="italic"))
+    a = u.add_rich_text_area(u.root, rich)
+    back = u.rich_text(a)
+    assert back.text == "plain bold wörds"
+    assert [(s.start, s.end) for s in back.spans] == [(6, 11), (11, 16)]  # flat: no span inside another
+    assert back.spans[1].style.weight == 700.0 and back.spans[1].style.font_style == "italic"
+    u.apply_text_style(a, 0, 5, text.Style(color=(1, 0, 0, 1)))
+    st = u.text_style_at(a, 0, 5)
+    assert st.color == (1.0, 0.0, 0.0, 1.0) and st.weight == 400.0
+    mixed = u.text_style_at(a, 0, 16)
+    assert mixed.font_weight is None and mixed.font_family is not None
+    u.clear_text_style(a, 0, 16, ["color", "font-style"])
+    assert u.text_style_at(a, 11, 16).font_style == "normal"
+    with pytest.raises(ValueError):
+        u.clear_text_style(a, 0, 1, ["colour"])
+    u.set_text_link(a, 11, 16, 7)
+    assert [(s.start, s.end, s.tag) for s in u.rich_text(a).spans if s.tag] == [(11, 16, 7)]
+    # Typing at the end of "wörds" (a link's end) takes its style but not the link.
+    u.focus(a)
+    u.set_text_selection(a, 16, 16)
+    u.type_text("!")
+    assert u.text_style_at(a, 16, 17).weight == 700.0
+    assert [(s.start, s.end) for s in u.rich_text(a).spans if s.tag] == [(11, 16)]
+    # Undo takes back the typing, the link and the clearing.
+    for _ in range(3):
+        assert u.undo(a)
+    assert u.text_style_at(a, 11, 16).font_style == "italic"
+    # Nothing selected: the style waits for typed text.
+    u.set_text_selection(a, 5, 5)
+    u.style_selection(a, text.Style(text_decoration="underline"))
+    u.type_text("X")
+    assert u.text_style_at(a, 5, 6).text_decoration_line == "underline"
+    t = u.add_text_input(u.root, "in")
+    with pytest.raises(ValueError):
+        u.apply_text_style(t, 0, 1, text.Style(font_weight="bold"))
+    assert u.rich_text(u.add_text_area(u.root, "plain")) is None

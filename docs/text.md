@@ -35,6 +35,7 @@ library, the Python ones in a temporary folder.
 | hit testing | `offset_at`, `caret`, `selection_rects` | `bk_layout_offset_at`, `_caret`, `_selection_rects` | `Layout.offset_at`, `caret`, `selection_rects` |
 | drawing | `Layout::draw`, `Canvas::draw_layout` | `bk_layout_draw`, `bk_gpu_draw_layout` | `Layout.draw` |
 | a glyph's pixels | `FontSet::glyph_bitmap` | `bk_layout_glyph_bitmap` | `Layout.glyph_bitmap` |
+| rich text in a UI text area (0.36) | `Ui::add_rich_text_area`, `apply_text_style` | `bk_ui_add_rich_text_area`, `bk_ui_apply_text_style` | `Ui.add_rich_text_area`, `apply_text_style` |
 | positions in the text | byte offsets (`usize`) | byte offsets (`size_t`) | `str` indices |
 | Unicode's rules | `brightkiln::unicode` | `bk_unicode_*` | `brightkiln.unicode` |
 | errors | `TextError` | a negative code, `bk_error_message` | `text.TextError` (a `ValueError`) |
@@ -769,6 +770,110 @@ int main(void) {
 Labels that need none of this still draw as plain text (a `DrawCmd::Text`); the others draw as laid-out lines
 (`DrawCmd::Layout`, `BK_UI_DRAW_LAYOUT`, Python's `"layout"`), whose glyphs a renderer of your own can draw as above.
 
+### Rich text areas (0.36)
+
+A text area can hold rich text: `add_rich_text_area`, or `set_rich_text` on any text area. Inside, each line keeps
+**flat runs**, pieces of one style and one tag each: the spans you give are folded into them, as if each piece were
+a span directly under the root style (which sits over the area's font, size and colour). Folding keeps the look:
+sizes stay relative to the root where your spans made them relative (an `em` inside an `em` becomes one `em` of the
+root's size), `bolder` and `lighter` become weights, and lengths in `em` move to the piece's own size. The one thing
+it does not keep is nesting: `rich_text` reads the area back flat, one span per run, a link as a tagged span around
+its runs. Decorations of nested spans join into one (their lines together, the innermost's colour and style), placed
+by each piece's own font.
+
+- **Typing** takes the style of the character before the caret; at a line's start, the one after it; on an empty
+  line, the end of the line before. A link's tag goes on only inside the link, never at its edges, so text typed
+  just after a link is not part of it. `replace_range` and pastes follow the same rule.
+- **Styling** a range (`apply_text_style`, or `style_selection` for the selection) works property by property:
+  what the style sets replaces what the text had, what it leaves unset stays (an `em` size is of the root's size,
+  `bolder` from the root's weight). `clear_text_style` takes properties off again (`font` and `text-decoration`
+  name all of theirs; none, every one); `set_text_link` makes a range a link (tag 0: no link). With nothing
+  selected, a style applied at the caret waits for the next typed text, as a word processor's Bold does.
+- **Undo** covers styling: each call that changes something is one step, keeping the selection, and undoing an
+  edit brings back the styles of the text it removed.
+- **A toolbar** asks `text_style_at` for a range's style: every property resolved to its value there (the root's
+  and the UI's included, `font-weight: 400`, the size in pixels), left unset where the range's text differs in it.
+  For an empty range it is the style text typed there would take.
+
+There are no built-in shortcuts for styling: bind your own (Ctrl+B and so on) to commands that call these. Until
+0.36's 2b2a2 every row of a text area keeps the theme's line height, so text much larger than the area's own overlaps
+the rows around it.
+
+```rust
+use brightkiln::text::{FontWeight, RichText, Style};
+use brightkiln::ui::Ui;
+
+let mut ui = Ui::new(300, 200);
+let mut rich = RichText::plain("Notes with a bold word");
+rich.push_span(13..17, Style::new().weight(FontWeight::bold())).unwrap();
+let notes = ui.add_rich_text_area(ui.root(), &rich).unwrap();
+// Colour "Notes" and make "word" a link of the program's own (tag 1).
+ui.apply_text_style(notes, 0, 5, &Style::from_css("color: #c02020").unwrap()).unwrap();
+ui.set_text_link(notes, 18, 22, 1).unwrap();
+let st = ui.text_style_at(notes, 13, 17).unwrap();
+assert_eq!(st.font_weight, Some(FontWeight::Absolute(700.0)));
+assert_eq!(ui.text_style_at(notes, 0, 17).unwrap().color, None); // mixed
+// Typing after "bold" stays bold; the read back text is flat.
+ui.focus(notes).unwrap();
+ui.set_text_selection(notes, 17, 17).unwrap();
+ui.type_text("est");
+let back = ui.rich_text(notes).unwrap();
+assert_eq!(back.text(), "Notes with a boldest word");
+assert_eq!(back.tagged_spans()[0].range, 21..25);
+ui.undo(notes).unwrap();
+assert_eq!(ui.text(notes), Some("Notes with a bold word"));
+```
+
+```python
+from brightkiln import text, ui
+
+u = ui.Ui(300, 200)
+rich = text.RichText("Notes with a bold word")
+rich.push_span(13, 17, text.Style(font_weight="bold"))
+notes = u.add_rich_text_area(u.root, rich)
+u.apply_text_style(notes, 0, 5, text.Style(color="#c02020"))
+u.set_text_link(notes, 18, 22, 1)
+assert u.text_style_at(notes, 13, 17).weight == 700
+assert u.text_style_at(notes, 0, 17).color is None  # mixed
+u.focus(notes)
+u.set_text_selection(notes, 17, 17)
+u.type_text("est")
+back = u.rich_text(notes)
+assert back.text == "Notes with a boldest word"
+assert [(s.start, s.end) for s in back.spans if s.tag] == [(21, 25)]
+u.undo(notes)
+assert u.text(notes) == "Notes with a bold word"
+```
+
+```c
+#include <stdint.h>
+#include <string.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkUi *ui = NULL;
+  BkRichText *rich = NULL;
+  uint32_t notes = 0;
+  const char *t = "Notes with a bold word";
+  if (bk_ui_new(300, 200, &ui) || bk_rich_text_new(t, strlen(t), NULL, 0, &rich)) return 1;
+  bk_rich_text_push_span(rich, 13, 17, "font-weight: bold", 17);
+  if (bk_ui_add_rich_text_area(ui, BK_UI_ROOT, rich, &notes)) return 2;
+  bk_rich_text_free(rich);
+  const char *red = "color: #c02020";
+  if (bk_ui_apply_text_style(ui, notes, 0, 5, red, strlen(red))) return 3;
+  if (bk_ui_set_text_link(ui, notes, 18, 22, 1)) return 4;
+  char css[512];
+  size_t n = 0;
+  if (bk_ui_text_style_at(ui, notes, 13, 17, (uint8_t *)css, sizeof css - 1, &n)) return 5;
+  css[n < sizeof css ? n : sizeof css - 1] = 0;
+  if (!strstr(css, "font-weight: 700")) return 6;
+  if (bk_ui_clear_text_style(ui, notes, 0, 22, "color", 5)) return 7;
+  if (bk_ui_undo(ui, notes) != 1) return 8; /* the colour is back */
+  bk_ui_free(ui);
+  return 0;
+}
+```
+
 ## Text layers
 
 The image editor's text layers hold rich text and are drawn by the same engine, through the layer's placement
@@ -899,6 +1004,8 @@ otherwise. Box drawing and block elements come with bk_mono, the terminal's font
   complex shaping, in Type III); there is no GSUB (ligatures, localized forms, Arabic and Indic shaping) and no mark
   attachment (combining marks are drawn by their own outlines); no vertical text; no hyphenation (a soft hyphen is
   ignored); and Thai, Lao, Khmer and Myanmar break only at spaces (their breaks need a dictionary).
+- A rich text area keeps flat runs: rich text read back from it has the look it was given but not its nesting, and
+  decorations of nested spans join into one, placed by each piece's own font.
 
 ## Where the numbers come from
 

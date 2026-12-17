@@ -214,6 +214,24 @@
   label links (set again over fuzzed ranges) and checks that the hovered link and every link event name a link the
   label has. Migration: `BkUiTheme` gains `link` and `link_hover` at its end, and `BK_UI_EVENT_LINK` is a new event
   kind (a `match` on `UiEventKind` outside the crate already needs a `_` arm).
+- 0.36 2b2a1: rich text areas. A text area holds rich text (`Ui::add_rich_text_area`, `set_rich_text` on a text
+  area; C `bk_ui_add_rich_text_area`, Python `Ui.add_rich_text_area`): each line keeps flat runs of one style and
+  one tag, the given spans folded into them under the root style (sizes stay relative to the root's where the spans
+  made them relative, `bolder` and `lighter` become weights, `em` lengths move to each piece's own size;
+  decorations of nested spans join into one), and `rich_text` (C `bk_ui_rich_text`) reads the area back flat, one
+  span per run, links as tagged spans around them. Typed text, `replace_range` and pastes take the style of the
+  character before (at a line's start the one after, on an empty line the end of the line before) and a link's tag
+  only inside the link. `Ui::apply_text_style` applies a style property by property to a range (`style_selection`
+  to the selection; with nothing selected, to the next typed text), `clear_text_style` takes properties off by CSS
+  name, `set_text_link` sets or takes off a link, and `text_style_at` gives a range's style for a toolbar, every
+  property resolved and those that differ left unset; C takes and gives CSS declaration text
+  (`bk_ui_apply_text_style`, `bk_ui_style_selection`, `bk_ui_clear_text_style`, `bk_ui_set_text_link`,
+  `bk_ui_text_style_at`), Python `text.Style`. Each styling call that changes something is one undo step keeping the
+  selection, and undoing an edit brings back the styles of the text it removed. `set_text` keeps a rich area rich
+  (unstyled). A new differential fuzz target, `rich_area`, checks an area against a model with one style per byte
+  (fuzzed rich text in, styles, clearing, links and replacements on fuzzed ranges, undoing and redoing it all) and
+  rich text read back against rich text given (`text::check_same_look`); `ui_events` styles its text area and
+  `text_ffi_calls` drives the new C calls beside a Rust `Ui`. Rows keep the theme's line height until 2b2a2.
 
 ## 0.35.0 (2026-12-11)
 

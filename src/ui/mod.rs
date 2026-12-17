@@ -1378,7 +1378,8 @@ impl Ui {
 
     /// Change the text of a label, button, checkbox, text input or text area. A text input drops control characters
     /// (such as line breaks; a text area keeps line breaks), keeps at most its maximum number of characters, puts the
-    /// caret at the end and clears its undo history; no event is queued.
+    /// caret at the end and clears its undo history; no event is queued. A rich label becomes plain; a rich text area
+    /// stays rich, its new text unstyled (0.36).
     pub fn set_text(&mut self, id: WidgetId, text: &str) -> Result<(), UiError> {
         let n = self.node_mut(id)?;
         if let (Content::Label(t), Some(l)) = (&n.content, n.label.as_mut()) {

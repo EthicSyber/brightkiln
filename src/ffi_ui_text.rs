@@ -1,12 +1,12 @@
 //! The C API for the UI's text (0.35): the glyphs and decorations of `BK_UI_DRAW_LAYOUT` lines for renderers
 //! of one's own, the UI's font set, labels that wrap, align, cut with an ellipsis or keep to a number of lines, rich
-//! labels, text-field alignment, placeholders and the window's focus. Positions in the UI's text calls stay
-//! character offsets (layouts and rich text count bytes).
+//! labels, text-field alignment, placeholders and the window's focus; rich text areas and styling their text
+//! (0.36). Positions are byte offsets, as layouts and rich text count them (0.36; before, characters).
 #![allow(clippy::missing_safety_doc)]
 
 use crate::ffi_collide::{invalid, list, lock, out, yes};
 use crate::ffi_text::{
-    c_decoration, c_glyph, color_floats, glyph_bitmap_out, new_rich, new_set, rich_of, BkFontSet, BkRichText,
+    c_decoration, c_glyph, color_floats, css_arg, glyph_bitmap_out, new_rich, new_set, rich_of, BkFontSet, BkRichText,
     BkTextDecoration, BkTextGlyph, BkTextGlyphBitmap,
 };
 use crate::ffi_tiles::text;
@@ -257,7 +257,8 @@ pub unsafe extern "C" fn bk_ui_add_rich_label(
     with(ui, |u| new_id(u.add_rich_label(WidgetId(parent), &r), id))
 }
 
-/// Shows rich text (copied) in a label.
+/// Shows rich text (copied) in a label, or in a text area (0.36: its spans folded into flat runs, its text going
+/// in as typed text does, the caret to the end, the history cleared; see `bk_ui_add_rich_text_area`).
 #[no_mangle]
 pub unsafe extern "C" fn bk_ui_set_rich_text(ui: *mut BkUi, id: u32, rich: *const BkRichText) -> i32 {
     let mut r = None;
@@ -269,14 +270,122 @@ pub unsafe extern "C" fn bk_ui_set_rich_text(ui: *mut BkUi, id: u32, rich: *cons
     with(ui, |u| ok(u.set_rich_text(WidgetId(id), &r)))
 }
 
-/// A copy of a rich label's rich text as a new handle to `*out_rich` (free with `bk_rich_text_free`), or null for a
-/// plain label.
+/// A copy of a rich label's rich text, or of a rich text area's read back (0.36: flat, one span per run of one
+/// style, links as tagged spans around them), as a new handle to `*out_rich` (free with `bk_rich_text_free`), or
+/// null for a plain label or text area.
 #[no_mangle]
 pub unsafe extern "C" fn bk_ui_rich_text(ui: *const BkUi, id: u32, out_rich: *mut *mut BkRichText) -> i32 {
     with(ui as *mut BkUi, |u| {
         let o = out(out_rich, "the rich text")?;
-        label(u, id)?;
+        if u.kind(WidgetId(id)) != Some(crate::ui::WidgetKind::TextArea) {
+            label(u, id)?;
+        }
         *o = u.rich_text(WidgetId(id)).map_or(std::ptr::null_mut(), |r| new_rich(r.clone()));
+        Ok(BK_OK)
+    })
+}
+
+// ------------------------------------------------------------------ rich text areas (0.36)
+
+/// Adds a text area showing rich text (copied; 0.36): its spans folded into flat runs of one style and one tag
+/// each, under its root style (over the area's font, size and colour). `bk_ui_rich_text` reads it back flat: the
+/// same look, not the same nesting. Typed text takes the style of the character before it (at a line's start, the
+/// one after), and a link's tag only inside the link.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_add_rich_text_area(
+    ui: *mut BkUi,
+    parent: u32,
+    rich: *const BkRichText,
+    id: *mut u32,
+) -> i32 {
+    let mut r = None;
+    let code = crate::ffi_text::trun(|| {
+        r = Some(lock(&*rich_of(rich)?).clone());
+        Ok(BK_OK)
+    });
+    let Some(r) = r else { return code };
+    with(ui, |u| new_id(u.add_rich_text_area(WidgetId(parent), &r), id))
+}
+
+/// Applies a style (CSS declaration text, `len` bytes) to bytes `start` to `end` of a text area, property by
+/// property: what it sets replaces what the text had, what it leaves out stays (`em` sizes of the area's root size,
+/// `bolder` from the root's weight). One undo step (none when nothing changes); the selection stays; no event. With
+/// `start == end` at the caret and nothing selected, the style is merged into what the next typed text takes.
+/// `BK_ERR_INVALID` for widgets other than text areas.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_apply_text_style(
+    ui: *mut BkUi,
+    id: u32,
+    start: usize,
+    end: usize,
+    css: *const c_char,
+    len: usize,
+) -> i32 {
+    with(ui, |u| {
+        let st = css_arg(css, len, "style")?;
+        ok(u.apply_text_style(WidgetId(id), start, end, &st))
+    })
+}
+
+/// `bk_ui_apply_text_style` on a text area's selection.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_style_selection(ui: *mut BkUi, id: u32, css: *const c_char, len: usize) -> i32 {
+    with(ui, |u| {
+        let st = css_arg(css, len, "style")?;
+        ok(u.style_selection(WidgetId(id), &st))
+    })
+}
+
+/// Takes properties off bytes `start` to `end` of a text area, back to its root style's: `properties` is a
+/// comma-separated list of CSS property names (`len` bytes; `font` and `text-decoration` name all of theirs), empty
+/// for every property. Links stay. One undo step, as `bk_ui_apply_text_style`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_clear_text_style(
+    ui: *mut BkUi,
+    id: u32,
+    start: usize,
+    end: usize,
+    properties: *const c_char,
+    len: usize,
+) -> i32 {
+    with(ui, |u| {
+        let t = if len == 0 { "" } else { text(properties, len, "property list")? };
+        let names: Vec<&str> = t.split(',').map(str::trim).filter(|n| !n.is_empty()).collect();
+        ok(u.clear_text_style(WidgetId(id), start, end, &names))
+    })
+}
+
+/// Makes bytes `start` to `end` of a text area a link with `tag` (a number of the program's own), or no link with
+/// 0, as one undo step.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_set_text_link(ui: *mut BkUi, id: u32, start: usize, end: usize, tag: u64) -> i32 {
+    with(ui, |u| ok(u.set_text_link(WidgetId(id), start, end, tag)))
+}
+
+/// The style of bytes `start` to `end` of a text area as CSS declaration text (at most `cap` bytes to `buf`, its
+/// full length to `*len`), for a toolbar: every property with its value there, resolved (`font-weight: 400`, the
+/// size in pixels, the theme's text colour), and left out where the range's text differs in it. With
+/// `start == end`, the style text typed there would take. `BK_ERR_INVALID` for other widgets.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_text_style_at(
+    ui: *mut BkUi,
+    id: u32,
+    start: usize,
+    end: usize,
+    buf: *mut u8,
+    cap: usize,
+    len: *mut usize,
+) -> i32 {
+    with(ui, |u| {
+        out(len, "the length")?;
+        if u.kind(WidgetId(id)) != Some(crate::ui::WidgetKind::TextArea) {
+            return Err(missing(u, id));
+        }
+        let n = u.text_len(WidgetId(id)).unwrap_or(0);
+        let st = u.text_style_at(WidgetId(id), start, end).ok_or_else(|| {
+            invalid(format!("the range {start}..{end} is not one of the text's {n} bytes on character boundaries"))
+        })?;
+        text_out(&st.to_css(), buf, cap, len);
         Ok(BK_OK)
     })
 }

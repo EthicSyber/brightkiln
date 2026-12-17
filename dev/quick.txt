@@ -1,18 +1,17 @@
-# piece 0.36 2b1: span tags (Layout::span_at) and links in rich labels
+# piece 0.36 2b2a1: rich text areas (flat runs, styling a range or the selection, typing inheritance, undo)
 features gpu
-test text_tags
+test ui_rich_area
+test ui_text
 test ui_links
+test ui
 test ffi_text
 test ffi_ui_text
-test ui_theme_text
 test ffi_ui
-test ui_text
-test ui
 test api_conventions
 lib text::
 lib ui::
-doc push_tagged_span
-doc hovered_link
+doc add_rich_text_area
+doc apply_text_style
 doc TextGuide
 c text_smoke.c
 c ui_smoke.c -DBK_GPU -DBK_WINDOW

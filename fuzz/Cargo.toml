@@ -414,3 +414,9 @@ name = "option_text"
 path = "fuzz_targets/option_text.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "rich_area"
+path = "fuzz_targets/rich_area.rs"
+test = false
+doc = false

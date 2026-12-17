@@ -4,7 +4,7 @@
 //! rich label are links (0.36): drawn in the theme's link colours, hovered with the hand cursor, clicked or reached
 //! by Tab and Enter, each queuing [`UiEventKind::LinkActivated`](super::UiEventKind::LinkActivated).
 
-use super::{check, len_ok, Content, FontId, Ui, UiError, WidgetId};
+use super::{check, len_ok, Content, FontId, Ui, UiError, WidgetId, WidgetKind};
 use crate::text::{
     Align, Family, FontSet, Layout, LayoutOptions, Length, LineHeight, RichText, Style, TaggedSpan, INHERIT,
 };
@@ -150,7 +150,15 @@ pub(super) fn ui_root(font: FontId, px: f32, lh: i32) -> Style {
 
 /// `rich` with the UI's root under it: the UI's font, size, line height and colour, then what `rich`'s own root sets.
 pub(super) fn with_ui_root(rich: &RichText, font: FontId, px: f32, lh: i32) -> RichText {
-    let own = rich.root();
+    let mut out = RichText::new(rich.text(), ui_root_over(rich.root(), font, px, lh));
+    for s in rich.spans() {
+        let _ = out.push_tagged_span(s.range.clone(), s.style.clone(), s.tag);
+    }
+    out
+}
+
+/// The UI's root style ([`ui_root`]) with what `own` sets put over it.
+pub(super) fn ui_root_over(own: &Style, font: FontId, px: f32, lh: i32) -> Style {
     let mut root = ui_root(font, px, lh);
     macro_rules! over {
         ($($f:ident),*) => {$( if own.$f.is_some() { root.$f = own.$f.clone(); } )*};
@@ -169,11 +177,7 @@ pub(super) fn with_ui_root(rich: &RichText, font: FontId, px: f32, lh: i32) -> R
         text_decoration_style,
         text_decoration_thickness
     );
-    let mut out = RichText::new(rich.text(), root);
-    for s in rich.spans() {
-        let _ = out.push_tagged_span(s.range.clone(), s.style.clone(), s.tag);
-    }
-    out
+    root
 }
 
 /// The text a label lays out: its rich text, else its plain text, over the UI's root; its links (tagged spans) in
@@ -610,10 +614,14 @@ impl Ui {
         Ok(id)
     }
 
-    /// Show rich text in a label (see [`Ui::add_rich_label`]).
+    /// Show rich text in a label (see [`Ui::add_rich_label`]) or a text area (0.36; see
+    /// [`Ui::add_rich_text_area`]: its text goes in as typed text does, the caret to the end, the history cleared).
     ///
-    /// Errors: [`UiError::NoSuchWidget`]; [`UiError::WrongKind`] if `id` is not a label.
+    /// Errors: [`UiError::NoSuchWidget`]; [`UiError::WrongKind`] if `id` is neither a label nor a text area.
     pub fn set_rich_text(&mut self, id: WidgetId, rich: &RichText) -> Result<(), UiError> {
+        if self.kind(id) == Some(WidgetKind::TextArea) {
+            return self.area_set_rich(id, rich);
+        }
         self.label_mut(id)?.rich = Some(rich.clone());
         if let Content::Label(t) = &mut self.node_mut(id)?.content {
             *t = rich.text().to_string();
@@ -621,8 +629,13 @@ impl Ui {
         Ok(())
     }
 
-    /// A rich label's rich text (`None` for a plain label, or not a label).
+    /// A rich label's rich text, or a rich text area's read back (0.36): flat, one span per run of one style,
+    /// links as tagged spans around them, under the root style it was given (see [`Ui::add_rich_text_area`]).
+    /// `None` for a plain label or text area (one never given rich text or styled), or another widget.
     pub fn rich_text(&self, id: WidgetId) -> Option<&RichText> {
+        if self.kind(id) == Some(WidgetKind::TextArea) {
+            return self.text_area_rich(id);
+        }
         self.label(id).and_then(|l| l.rich.as_ref())
     }
 

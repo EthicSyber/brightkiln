@@ -16146,17 +16146,87 @@ int32_t bk_ui_add_rich_label(BkUi *ui,
                              uint32_t *id);
 
 /**
- * Shows rich text (copied) in a label.
+ * Shows rich text (copied) in a label, or in a text area (0.36: its spans folded into flat runs, its text going
+ * in as typed text does, the caret to the end, the history cleared; see `bk_ui_add_rich_text_area`).
  */
-int32_t bk_ui_set_rich_text(BkUi *ui, uint32_t id, const BkRichText *rich);
+int32_t bk_ui_set_rich_text(BkUi *ui,
+                            uint32_t id,
+                            const BkRichText *rich);
 
 /**
- * A copy of a rich label's rich text as a new handle to `*out_rich` (free with `bk_rich_text_free`), or null for a
- * plain label.
+ * A copy of a rich label's rich text, or of a rich text area's read back (0.36: flat, one span per run of one
+ * style, links as tagged spans around them), as a new handle to `*out_rich` (free with `bk_rich_text_free`), or
+ * null for a plain label or text area.
  */
 int32_t bk_ui_rich_text(const BkUi *ui,
                         uint32_t id,
                         BkRichText **out_rich);
+
+/**
+ * Adds a text area showing rich text (copied; 0.36): its spans folded into flat runs of one style and one tag
+ * each, under its root style (over the area's font, size and colour). `bk_ui_rich_text` reads it back flat: the
+ * same look, not the same nesting. Typed text takes the style of the character before it (at a line's start, the
+ * one after), and a link's tag only inside the link.
+ */
+int32_t bk_ui_add_rich_text_area(BkUi *ui,
+                                 uint32_t parent,
+                                 const BkRichText *rich,
+                                 uint32_t *id);
+
+/**
+ * Applies a style (CSS declaration text, `len` bytes) to bytes `start` to `end` of a text area, property by
+ * property: what it sets replaces what the text had, what it leaves out stays (`em` sizes of the area's root size,
+ * `bolder` from the root's weight). One undo step (none when nothing changes); the selection stays; no event. With
+ * `start == end` at the caret and nothing selected, the style is merged into what the next typed text takes.
+ * `BK_ERR_INVALID` for widgets other than text areas.
+ */
+int32_t bk_ui_apply_text_style(BkUi *ui,
+                               uint32_t id,
+                               size_t start,
+                               size_t end,
+                               const char *css,
+                               size_t len);
+
+/**
+ * `bk_ui_apply_text_style` on a text area's selection.
+ */
+int32_t bk_ui_style_selection(BkUi *ui, uint32_t id, const char *css, size_t len);
+
+/**
+ * Takes properties off bytes `start` to `end` of a text area, back to its root style's: `properties` is a
+ * comma-separated list of CSS property names (`len` bytes; `font` and `text-decoration` name all of theirs), empty
+ * for every property. Links stay. One undo step, as `bk_ui_apply_text_style`.
+ */
+int32_t bk_ui_clear_text_style(BkUi *ui,
+                               uint32_t id,
+                               size_t start,
+                               size_t end,
+                               const char *properties,
+                               size_t len);
+
+/**
+ * Makes bytes `start` to `end` of a text area a link with `tag` (a number of the program's own), or no link with
+ * 0, as one undo step.
+ */
+int32_t bk_ui_set_text_link(BkUi *ui,
+                            uint32_t id,
+                            size_t start,
+                            size_t end,
+                            uint64_t tag);
+
+/**
+ * The style of bytes `start` to `end` of a text area as CSS declaration text (at most `cap` bytes to `buf`, its
+ * full length to `*len`), for a toolbar: every property with its value there, resolved (`font-weight: 400`, the
+ * size in pixels, the theme's text colour), and left out where the range's text differs in it. With
+ * `start == end`, the style text typed there would take. `BK_ERR_INVALID` for other widgets.
+ */
+int32_t bk_ui_text_style_at(BkUi *ui,
+                            uint32_t id,
+                            size_t start,
+                            size_t end,
+                            uint8_t *buf,
+                            size_t cap,
+                            size_t *len);
 
 /**
  * Sets a text input's or text area's placeholder: text shown, in the style's disabled text colour, while the field

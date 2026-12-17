@@ -130,6 +130,9 @@
 //! baseline is a whole pixel.
 
 mod css;
+pub(crate) mod flat;
+#[doc(hidden)]
+pub use flat::{check_same_look, flatten};
 mod layout;
 #[cfg(test)]
 mod layout_tests;

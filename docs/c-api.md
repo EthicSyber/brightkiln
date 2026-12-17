@@ -2033,6 +2033,17 @@ int main(void) {
   released on the same link) queues `BK_UI_EVENT_LINK` with the tag in `data`. A label with links takes the
   keyboard focus: Tab walks its links one by one (the focus outline goes around the link), and Enter, Space or
   accept opens the focused one. Links are hit tested where the label was last drawn.
+- **Rich text areas** (0.36): `bk_ui_add_rich_text_area`, or `bk_ui_set_rich_text` on a text area, folds a
+  `BkRichText`'s spans into flat runs (one style and one tag each) under its root style; `bk_ui_rich_text` reads
+  the area back flat (one span per run, links as tagged spans around them; null for a plain area). Typed text takes
+  the style of the character before it (at a line's start, the one after), and a link's tag only inside the link.
+  `bk_ui_apply_text_style(ui, area, start, end, css, len)` applies CSS declarations property by property (what they
+  set replaces, what they leave out stays; `em` sizes of the area's root size), `bk_ui_style_selection` to the
+  selection (with nothing selected, to the next typed text); `bk_ui_clear_text_style` takes off a comma-separated
+  list of properties (`font`, `text-decoration` and the longhands; empty for all); `bk_ui_set_text_link` makes a
+  range a link (tag 0: none). Each is one undo step when it changes something. `bk_ui_text_style_at` gives a range's
+  style as CSS text for a toolbar: every property resolved to its value there, left out where the text differs. The
+  text guide's "Rich text areas" has an example.
 
 ```c
 #include <stdint.h>

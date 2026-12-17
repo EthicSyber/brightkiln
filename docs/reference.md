@@ -4112,7 +4112,8 @@ The text of a label, button, checkbox, text input or text area.
 ### Ui.set_text(widget, text)
 
 Change the text of a label, button, checkbox, text input or text area (a text input drops control
-characters; both keep their character limit and put the caret at the end). No event is queued.
+characters; both keep their character limit and put the caret at the end). A rich text area stays rich, its new text
+unstyled (0.36); a rich label becomes plain. No event is queued.
 
 ### Ui.set_size(widget, width, height)
 
@@ -4903,8 +4904,42 @@ Whether a label's text was not all shown at the last draw (0.35).
 
 ### Ui.add_rich_label(parent, rich)
 
-Add a label showing a `text.RichText` (copied; 0.35). `Ui.set_rich_text(widget, rich)` shows one in a label and
-`Ui.rich_text(widget)` gives a copy (None for a plain label).
+Add a label showing a `text.RichText` (copied; 0.35). `Ui.set_rich_text(widget, rich)` shows one in a label or a
+text area (0.36) and `Ui.rich_text(widget)` gives a copy (None for a plain label or text area; a text area's read
+back flat, one span per run of one style, links as tagged spans around them).
+
+### Ui.add_rich_text_area(parent, rich)
+
+Add a text area showing a `text.RichText` (copied; 0.36): its spans folded into flat runs of one style and one tag
+each, under its root style (over the area's font, size and colour), the same look but not the same nesting. Typed
+text takes the style of the character before it (at a line's start, the one after; on an empty line, the end of the
+line before), and a link's tag only inside the link. See the text guide's "Rich text areas".
+
+### Ui.apply_text_style(widget, start, end, style)
+
+Apply a `text.Style` (or CSS text) to `str` indices `start` to `end` of a text area, property by property: what it
+sets replaces what the text had, what it leaves unset stays (`em` sizes of the area's root size, `bolder` from the
+root's weight); a plain area becomes rich (0.36). One undo step (none when nothing changes); the selection stays; no
+event. With `start == end` at the caret and nothing selected, the style waits for the next typed text.
+`ValueError` for other widgets or a range outside the text. `Ui.style_selection(widget, style)` does it on the
+selection.
+
+### Ui.clear_text_style(widget, start, end, properties=None)
+
+Take properties off `str` indices `start` to `end` of a text area, back to its root style's (0.36): `properties`
+is a list of CSS names (`"font"` and `"text-decoration"` name all of theirs), None for every property. Links stay.
+One undo step, as `apply_text_style`.
+
+### Ui.set_text_link(widget, start, end, tag)
+
+Make `str` indices `start` to `end` of a text area a link with `tag` (an int of the program's own), or no link with
+0, as one undo step (0.36).
+
+### Ui.text_style_at(widget, start, end)
+
+The style of `str` indices `start` to `end` of a text area, for a toolbar (0.36): a `text.Style` with every property
+set to its value there, resolved (`weight` 400, the size in pixels, the theme's text colour), and unset where the
+range's text differs in it. With `start == end`, the style text typed there would take.
 
 ### Ui.set_placeholder(widget, text)
 
@@ -4934,7 +4969,7 @@ How many undo steps a text input or text area keeps.
 
 ### Ui.undo(widget)
 
-Undo the last edit (no event is queued). Returns whether there was one.
+Undo the last edit or styling (no event is queued). Returns whether there was one.
 
 ### Ui.redo(widget)
 

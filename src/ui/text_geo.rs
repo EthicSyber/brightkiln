@@ -2,10 +2,9 @@
 //! its own), rows that are the layouts' lines, carets with an affinity, selections, clicks and vertical moves
 //! through the layout's hit testing, the IME composition laid out inline, and only the visible lines drawn.
 //!
-//! Positions stay character offsets; a line's bytes and characters convert from the nearest known point (the
-//! line's ends, the caret or the anchor), so editing in a very long line does not count it from its start. Every
-//! line's row starts are kept (one flat array); full layouts are cached up to [`CACHE_TEXT`] bytes of text, the
-//! least recently used dropped first and shaped again when they show.
+//! Positions are byte offsets (0.36). In a rich text area each line is laid out with its runs (`text_rich.rs`). Every
+//! line's row starts are kept (one flat array); full layouts are cached up to [`CACHE_TEXT`] bytes of text, the least
+//! recently used dropped first and shaped again when they show.
 //!
 //! A wrapping text area of more than [`CACHE_TEXT`] characters (4c2b2) rows only the lines near what shows (the
 //! view and a margin around it, the caret's line, the lines a vertical move crosses): the others get an estimated
@@ -220,7 +219,7 @@ impl TextEditor {
             let line = &self.lines[l];
             let text = format!("{}{}{}", &line[..cb], pre, &line[cb..]);
             debug_assert_eq!(text.len(), line.len() + n);
-            let lay = Arc::new(ctx.set.layout(&Self::rich(ctx, &text), &self.options()));
+            let lay = Arc::new(ctx.set.layout(&self.line_rich(ctx, l, &text, Some((cb, n))), &self.options()));
             self.rows.composed = Some((cl, cb, pre.clone(), lay.clone()));
             return lay;
         }
@@ -230,7 +229,7 @@ impl TextEditor {
             *used = (*used).max(tick);
             return lay.clone();
         }
-        let lay = Arc::new(ctx.set.layout(&Self::rich(ctx, &self.lines[l]), &self.options()));
+        let lay = Arc::new(ctx.set.layout(&self.line_rich(ctx, l, &self.lines[l], None), &self.options()));
         if !self.wrapping() {
             self.rows.widths[l] = Some(lay.size().0.ceil().clamp(0.0, 1e9) as i32);
         }
@@ -686,6 +685,7 @@ impl TextEditor {
         if a > b || self.slice(a, b).len() != b - a {
             return Err(format!("selection {a}..{b}"));
         }
+        self.check_runs()?;
         if self.geo.lh != ctx.lh || self.geo.font != ctx.font.0 || self.geo.px.to_bits() != ctx.px.to_bits() {
             return Ok(()); // not laid out with this font yet
         }

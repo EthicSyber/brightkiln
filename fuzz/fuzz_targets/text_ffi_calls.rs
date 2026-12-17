@@ -5,7 +5,10 @@
 //! from the next bytes. Nothing may panic; rich text must stay what the same edits give in Rust, CSS and Unicode
 //! answers must be Rust's, layouts must cover their text, and calls on freed handles must say so. 0.36 2b1: spans
 //! pushed with tags (kept as Rust keeps them), and hit testing by `bk_layout_span_at`, which must find one of the
-//! rich text's tagged spans holding the byte it hit.
+//! rich text's tagged spans holding the byte it hit. 0.36 2b2a1: a UI's rich text area driven by its C calls (rich
+//! text from the pool, styles and cleared properties as fuzzed CSS and names on fuzzed ranges, links, undo), a Rust
+//! `Ui` taking the same calls beside it: the same answers, the same style of a range as CSS, and the same rich text
+//! read back.
 use brightkiln::text::{RichText, Style};
 use brightkiln::unicode;
 use brightkiln::*;
@@ -78,6 +81,30 @@ fn ptr(v: &[u8]) -> (*const c_char, usize) {
     (v.as_ptr() as *const c_char, v.len())
 }
 
+/// The rich text a C handle holds as Rust's: text, root and spans (range, CSS, tag) read through the C calls.
+unsafe fn read_rich(h: *mut BkRichText) -> (String, String, Vec<(usize, usize, String, u64)>) {
+    let text = |f: &dyn Fn(*mut u8, usize, *mut usize) -> i32| {
+        let mut n = 0;
+        assert_eq!(f(null_mut(), 0, &mut n), BK_OK);
+        let mut v = vec![0u8; n];
+        assert_eq!(f(v.as_mut_ptr(), n, &mut n), BK_OK);
+        String::from_utf8(v).expect("UTF-8")
+    };
+    let t = text(&|b, c, n| bk_rich_text_text(h, b, c, n));
+    let root = text(&|b, c, n| bk_rich_text_root(h, b, c, n));
+    let mut count = 0;
+    assert_eq!(bk_rich_text_span_count(h, &mut count), BK_OK);
+    let mut spans = Vec::new();
+    for i in 0..count {
+        let (mut a, mut e, mut tag) = (0, 0, 0);
+        let (pa, pe): (*mut usize, *mut usize) = (&mut a, &mut e);
+        let css = text(&|b, c, n| bk_rich_text_span(h, i, pa, pe, b, c, n));
+        assert_eq!(bk_rich_text_span_tag(h, i, &mut tag), BK_OK);
+        spans.push((a, e, css, tag));
+    }
+    (t, root, spans)
+}
+
 /// Checks a layout's lines: they cover the text in order, the last ends it.
 unsafe fn check_layout(l: *mut BkLayout, text_len: usize) {
     let mut n = 0;
@@ -97,11 +124,20 @@ fuzz_target!(|data: &[u8]| {
     let mut rich: Vec<(*mut BkRichText, RichText)> = Vec::new();
     let mut layouts: Vec<(*mut BkLayout, String, Vec<brightkiln::text::TaggedSpan>)> = Vec::new();
     let mut freed: Vec<*mut BkRichText> = Vec::new();
+    // A rich text area through C, and the same through Rust.
+    let mut cui = null_mut();
+    let mut area = 0u32;
+    unsafe {
+        assert_eq!(bk_ui_new(200, 100, &mut cui), BK_OK);
+        assert_eq!(bk_ui_add_text_area(cui, BK_UI_ROOT, "one two\nthree".as_ptr() as *const c_char, 13, &mut area), BK_OK);
+    }
+    let mut rui = brightkiln::ui::Ui::new(200, 100);
+    let rarea = rui.add_text_area(rui.root(), "one two\nthree").unwrap();
     let mut steps = 0;
     while !b.done() && steps < 64 {
         steps += 1;
         unsafe {
-            match b.get() % 11 {
+            match b.get() % 12 {
                 0 => {
                     let t = if b.get() & 1 == 0 {
                         TEXTS[b.get() as usize % TEXTS.len()].as_bytes().to_vec()
@@ -307,11 +343,78 @@ fuzz_target!(|data: &[u8]| {
                         bk_layout_free(layouts.swap_remove(k).0);
                     }
                 }
+                11 => {
+                    let n = rui.text_len(rarea).unwrap();
+                    let (x, y) = (b.get() as usize * (n + 2) / 255, b.get() as usize * (n + 2) / 255);
+                    let (lo, hi) = (x.min(y), x.max(y));
+                    match b.get() % 6 {
+                        0 if !rich.is_empty() => {
+                            let k = b.get() as usize % rich.len();
+                            let (h, r) = &rich[k];
+                            assert_eq!(bk_ui_set_rich_text(cui, area, *h), BK_OK);
+                            rui.set_rich_text(rarea, r).unwrap();
+                        }
+                        1 => {
+                            let css = bytes_or(&mut b, CSS);
+                            let (cp, cl) = ptr(&css);
+                            let c = bk_ui_apply_text_style(cui, area, lo, hi, cp, cl);
+                            let r = std::str::from_utf8(&css)
+                                .ok()
+                                .and_then(|t| Style::from_css(t).ok())
+                                .map(|st| rui.apply_text_style(rarea, lo, hi, &st));
+                            assert_eq!(c == BK_OK, matches!(r, Some(Ok(()))), "{:?} {lo}..{hi}", String::from_utf8_lossy(&css));
+                        }
+                        2 => {
+                            let names = bytes_or(&mut b, &["", "font", "color, font-weight", "text-decoration", "colour"]);
+                            let (np, nl) = ptr(&names);
+                            let c = bk_ui_clear_text_style(cui, area, lo, hi, np, nl);
+                            let r = std::str::from_utf8(&names).ok().map(|t| {
+                                let v: Vec<&str> = t.split(',').map(str::trim).filter(|x| !x.is_empty()).collect();
+                                rui.clear_text_style(rarea, lo, hi, &v)
+                            });
+                            assert_eq!(c == BK_OK, matches!(r, Some(Ok(()))));
+                        }
+                        3 => {
+                            let tag = u64::from(b.get() % 3);
+                            let c = bk_ui_set_text_link(cui, area, lo, hi, tag);
+                            assert_eq!(c == BK_OK, rui.set_text_link(rarea, lo, hi, tag).is_ok());
+                        }
+                        4 => {
+                            assert_eq!(bk_ui_undo(cui, area), i32::from(rui.undo(rarea).unwrap()));
+                        }
+                        _ => {
+                            let mut len = 0;
+                            let c = bk_ui_text_style_at(cui, area, lo, hi, null_mut(), 0, &mut len);
+                            let r = rui.text_style_at(rarea, lo, hi);
+                            assert_eq!(c == BK_OK, r.is_some());
+                            if let Some(st) = r {
+                                let mut v = vec![0u8; len];
+                                assert_eq!(bk_ui_text_style_at(cui, area, lo, hi, v.as_mut_ptr(), len, &mut len), BK_OK);
+                                assert_eq!(String::from_utf8(v).unwrap(), st.to_css());
+                            }
+                        }
+                    }
+                    // The same rich text read back (or none for both).
+                    let mut h = null_mut();
+                    assert_eq!(bk_ui_rich_text(cui, area, &mut h), BK_OK);
+                    match rui.rich_text(rarea) {
+                        None => assert!(h.is_null()),
+                        Some(r) => {
+                            let (t, root, spans) = read_rich(h);
+                            assert_eq!((t.as_str(), root), (r.text(), r.root().to_css()));
+                            let want: Vec<_> =
+                                r.spans().iter().map(|s| (s.range.start, s.range.end, s.style.to_css(), s.tag)).collect();
+                            assert_eq!(spans, want);
+                            bk_rich_text_free(h);
+                        }
+                    }
+                }
                 _ => {}
             }
         }
     }
     unsafe {
+        bk_ui_free(cui);
         for h in freed {
             let mut n = 0;
             assert_eq!(bk_rich_text_span_count(h, &mut n), BK_ERR_HANDLE);

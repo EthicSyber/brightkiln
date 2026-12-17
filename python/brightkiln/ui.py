@@ -425,6 +425,12 @@ _sig = {
     "bk_ui_add_rich_label": [_P, _W, _P, POINTER(_W)],
     "bk_ui_set_rich_text": [_P, _W, _P],
     "bk_ui_rich_text": [_P, _W, POINTER(_P)],
+    "bk_ui_add_rich_text_area": [_P, _W, _P, POINTER(_W)],
+    "bk_ui_apply_text_style": [_P, _W, c_size_t, c_size_t] + _TEXT,
+    "bk_ui_style_selection": [_P, _W] + _TEXT,
+    "bk_ui_clear_text_style": [_P, _W, c_size_t, c_size_t] + _TEXT,
+    "bk_ui_set_text_link": [_P, _W, c_size_t, c_size_t, c_uint64],
+    "bk_ui_text_style_at": [_P, _W, c_size_t, c_size_t, c_void_p, c_size_t, POINTER(c_size_t)],
     "bk_ui_set_placeholder": [_P, _W] + _TEXT,
     "bk_ui_placeholder": [_P, _W, c_void_p, c_size_t, POINTER(c_size_t)],
     "bk_ui_set_window_focus": [_P, c_int32],
@@ -2909,16 +2915,77 @@ class Ui:
         return self._add(_L.bk_ui_add_rich_label, parent, rich._live())
 
     def set_rich_text(self, widget, rich):
-        """Show rich text (a `text.RichText`, copied) in a label."""
+        """Show rich text (a `text.RichText`, copied) in a label, or in a text area (0.36: see
+        `add_rich_text_area`; the caret goes to the end and the undo history is cleared)."""
         if not isinstance(rich, _textmod.RichText):
             raise TypeError("set_rich_text takes a text.RichText")
         _check(_L.bk_ui_set_rich_text(self._handle, _id(widget), rich._live()))
 
     def rich_text(self, widget):
-        """A copy of a rich label's `text.RichText`, or None for a plain label."""
+        """A copy of a rich label's `text.RichText`, or of a rich text area's read back (0.36: flat, one span per
+        run of one style, links as tagged spans around them); None for a plain label or text area."""
         out = _P()
         _check(_L.bk_ui_rich_text(self._handle, _id(widget), ctypes.byref(out)))
         return _textmod.RichText._adopt(out.value) if out.value else None
+
+    # ---- rich text areas (0.36)
+
+    def add_rich_text_area(self, parent, rich):
+        """Add a text area showing rich text (a `text.RichText`, copied): its spans folded into flat runs of one
+        style and one tag each, under its root style (over the area's font, size and colour). `rich_text` reads it
+        back flat: the same look, not the same nesting. Typed text takes the style of the character before it (at a
+        line's start, the one after), and a link's tag only inside the link."""
+        if not isinstance(rich, _textmod.RichText):
+            raise TypeError("add_rich_text_area takes a text.RichText")
+        return self._add(_L.bk_ui_add_rich_text_area, parent, rich._live())
+
+    def apply_text_style(self, widget, start, end, style):
+        """Apply `style` (a `text.Style` or CSS text) to ``str`` indices `start` to `end` of a text area, property by
+        property: what it sets replaces what the text had, what it leaves unset stays (``em`` sizes of the area's
+        root size, ``bolder`` from the root's weight). One undo step (none when nothing changes); the selection
+        stays; no event. With `start` == `end` at the caret and nothing selected, the style is merged into what the
+        next typed text takes there."""
+        b = _textmod._style_text(style, "style")
+        a, z = self._to_byte(widget, start, "start"), self._to_byte(widget, end, "end")
+        _check(_L.bk_ui_apply_text_style(self._handle, _id(widget), a, z, b, len(b)))
+
+    def style_selection(self, widget, style):
+        """`apply_text_style` on a text area's selection (with nothing selected, on what the next typed text takes)."""
+        b = _textmod._style_text(style, "style")
+        _check(_L.bk_ui_style_selection(self._handle, _id(widget), b, len(b)))
+
+    def clear_text_style(self, widget, start, end, properties=None):
+        """Take properties off ``str`` indices `start` to `end` of a text area, back to its root style's:
+        `properties` is a list of CSS property names (``"font"`` and ``"text-decoration"`` name all of theirs), None
+        for every property. Links stay. One undo step, as `apply_text_style`."""
+        if properties is None:
+            names = []
+        elif isinstance(properties, str):
+            names = [properties]
+        else:
+            names = list(properties)
+        for n in names:
+            if not isinstance(n, str) or "," in n:
+                raise ValueError(f"a property name is a CSS name such as 'font-weight', not {n!r}")
+        b = _text(",".join(names))
+        a, z = self._to_byte(widget, start, "start"), self._to_byte(widget, end, "end")
+        _check(_L.bk_ui_clear_text_style(self._handle, _id(widget), a, z, b, len(b)))
+
+    def set_text_link(self, widget, start, end, tag):
+        """Make ``str`` indices `start` to `end` of a text area a link with `tag` (an int of the program's own,
+        1 to 2**64-1), or no link with 0, as one undo step."""
+        t = _u64(tag, "tag")
+        a, z = self._to_byte(widget, start, "start"), self._to_byte(widget, end, "end")
+        _check(_L.bk_ui_set_text_link(self._handle, _id(widget), a, z, t))
+
+    def text_style_at(self, widget, start, end):
+        """The style of ``str`` indices `start` to `end` of a text area, for a toolbar: a `text.Style` with every
+        property set to its value there, resolved (``font_weight`` 400, the size in pixels, the theme's text colour),
+        and unset where the range's text differs in it. With `start` == `end`, the style text typed there would
+        take."""
+        a, z = self._to_byte(widget, start, "start"), self._to_byte(widget, end, "end")
+        css = _read_text(_L.bk_ui_text_style_at, self._handle, _id(widget), a, z)
+        return _textmod.Style.from_css(css)
 
     def set_placeholder(self, widget, text):
         """A text input's or text area's placeholder: text shown, in the style's disabled text colour, while the

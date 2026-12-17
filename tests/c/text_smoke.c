@@ -169,6 +169,40 @@ int main(void) {
   BkFontSet *uiset = NULL;
   CHECK(bk_ui_font_set(ui, &uiset) == BK_OK && bk_font_set_family_count(uiset, &n) == BK_OK && n == 1, 62);
   bk_font_set_free(uiset);
+
+  /* A rich text area (0.36): flat runs in, styling a range, the style of a range, undo, read back flat. */
+  BkRichText *src = NULL, *back = NULL;
+  const char *atext = "plain bold words";
+  CHECK(bk_rich_text_new(atext, len(atext), "", 0, &src) == BK_OK, 86);
+  CHECK(bk_rich_text_push_span(src, 6, 16, "font-weight: bold", 17) == BK_OK, 87);
+  CHECK(bk_rich_text_push_span(src, 11, 16, "font-style: italic", 18) == BK_OK, 88);
+  uint32_t area = 0;
+  CHECK(bk_ui_add_rich_text_area(ui, col, src, &area) == BK_OK, 89);
+  bk_rich_text_free(src);
+  char got[512];
+  const char *red = "color: #ff0000";
+  CHECK(bk_ui_apply_text_style(ui, area, 0, 5, red, len(red)) == BK_OK, 90);
+  CHECK(bk_ui_text_style_at(ui, area, 0, 5, (uint8_t *)got, sizeof got, &n) == BK_OK && n < sizeof got, 91);
+  got[n] = 0;
+  CHECK(strstr(got, "color: #ff0000") != NULL && strstr(got, "font-weight: 400") != NULL, 92);
+  CHECK(bk_ui_text_style_at(ui, area, 0, 16, (uint8_t *)got, sizeof got, &n) == BK_OK, 93);
+  got[n] = 0;
+  CHECK(strstr(got, "font-weight") == NULL && strstr(got, "font-family") != NULL, 94); /* mixed weight */
+  CHECK(bk_ui_clear_text_style(ui, area, 0, 16, "font-style, color", 17) == BK_OK, 95);
+  CHECK(bk_ui_clear_text_style(ui, area, 0, 16, "colour", 6) == BK_ERR_INVALID, 96);
+  CHECK(bk_ui_set_text_link(ui, area, 6, 10, 42) == BK_OK, 97);
+  CHECK(bk_ui_rich_text(ui, area, &back) == BK_OK && back != NULL, 98);
+  CHECK(bk_rich_text_span_count(back, &n) == BK_OK && n == 3, 99); /* the link, then "bold" and " words" bold */
+  CHECK(bk_rich_text_span_tag(back, 0, &tag) == BK_OK && tag == 42, 100);
+  bk_rich_text_free(back);
+  CHECK(bk_ui_undo(ui, area) == 1, 101); /* the link */
+  CHECK(bk_ui_undo(ui, area) == 1, 102); /* the clearing */
+  CHECK(bk_ui_text_style_at(ui, area, 0, 5, (uint8_t *)got, sizeof got, &n) == BK_OK, 103);
+  got[n] = 0;
+  CHECK(strstr(got, "color: #ff0000") != NULL, 104);
+  CHECK(bk_ui_text_style_at(ui, area, 3, 2, (uint8_t *)got, sizeof got, &n) == BK_ERR_INVALID, 105);
+  CHECK(bk_ui_apply_text_style(ui, label, 0, 1, red, len(red)) == BK_ERR_INVALID, 106); /* a label */
+  CHECK(bk_ui_apply_text_style(ui, area, 0, 1, "colr: red", 9) == BK_ERR_INVALID, 107);
   bk_ui_free(ui);
   printf("ui text ok\n");
 

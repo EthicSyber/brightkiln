@@ -9,8 +9,11 @@
 
 #[path = "text_geo.rs"]
 mod geo;
+#[path = "text_rich.rs"]
+mod rich;
 
 use geo::{Ctx, Lines};
+use rich::{Ins, Rich, RunLines};
 use std::cell::OnceCell;
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -92,12 +95,14 @@ enum EditKind {
     Own,
 }
 
-/// One change: at `at`, `removed` gave way to `inserted`.
+/// One change: at `at`, `removed` gave way to `inserted`; in a rich text area, with the runs of each (removed,
+/// inserted; `None` for unstyled text).
 #[derive(Clone, Debug)]
 struct Edit {
     at: usize,
     removed: String,
     inserted: String,
+    runs: Option<Box<(RunLines, RunLines)>>,
 }
 
 /// What one undo step takes back, with the selection (anchor, caret) before and after.
@@ -176,6 +181,8 @@ pub(super) struct TextEditor {
     /// Text shown while the field is empty, and its layout with what it was made for.
     placeholder: String,
     ph_lay: Option<(PhKey, Arc<crate::text::Layout>)>,
+    /// A rich text area's runs (0.36; `None` for plain text).
+    rich: Option<Box<Rich>>,
 }
 
 /// What a placeholder's layout was made for: font, size (bits), line height, wrap width (`None`: no wrapping),
@@ -287,15 +294,20 @@ impl TextEditor {
             unit: None,
             placeholder: String::new(),
             ph_lay: None,
+            rich: None,
         };
         e.set(text);
         e
     }
 
-    /// Replace the whole text (cleaned and limited), caret at the end, history cleared.
+    /// Replace the whole text (cleaned and limited), caret at the end, history cleared (a rich area stays rich,
+    /// its text unstyled).
     pub fn set(&mut self, text: &str) {
         let t = self.fit(0, self.total, text);
-        self.raw_replace(0, self.total, &t);
+        self.raw_replace(0, self.total, &t, Ins::Plain);
+        if let Some(r) = &mut self.rich {
+            r.typing = None;
+        }
         (self.anchor, self.caret) = (self.total, self.total);
         self.undo.clear();
         self.redo.clear();
@@ -372,9 +384,11 @@ impl TextEditor {
         out
     }
 
-    /// Replace `a..b` by `text` (already cleaned), touching only the lines involved; the removed text.
-    fn raw_replace(&mut self, a: usize, b: usize, text: &str) -> String {
+    /// Replace `a..b` by `text` (already cleaned), touching only the lines involved, `text` styled by `ins` in a
+    /// rich area; the removed text, and its runs in a rich area.
+    fn raw_replace(&mut self, a: usize, b: usize, text: &str, ins: Ins) -> (String, Option<RunLines>) {
         let removed = self.slice(a, b);
+        let removed_runs = self.splice_runs(a, b, text, ins);
         let ((l0, c0), (l1, c1)) = (self.lc(a), self.lc(b));
         let head = self.lines[l0][..c0].to_string();
         let tail = self.lines[l1][c1..].to_string();
@@ -406,7 +420,7 @@ impl TextEditor {
         self.total = (self.total as isize + delta) as usize;
         self.chars = (self.chars as isize + cdelta) as usize;
         self.joined = OnceCell::new();
-        removed
+        (removed, removed_runs)
     }
 
     fn sel(&self) -> (usize, usize) {
@@ -415,6 +429,7 @@ impl TextEditor {
 
     fn move_to(&mut self, pos: usize, extend: bool) {
         self.caret_line_change(pos);
+        self.drop_typing();
         self.caret = pos.min(self.total);
         if !extend {
             self.anchor = self.caret;
@@ -425,9 +440,27 @@ impl TextEditor {
 
     fn select(&mut self, (a, b): (usize, usize)) {
         self.caret_line_change(b);
+        self.drop_typing();
         (self.anchor, self.caret) = (a.min(self.total), b.min(self.total));
         (self.goal, self.merge, self.affinity) = (None, None, Affinity::Downstream);
         self.reveal = true;
+    }
+
+    /// Forget the style set for the next typed text (the caret moved).
+    fn drop_typing(&mut self) {
+        if let Some(r) = &mut self.rich {
+            r.typing = None;
+        }
+    }
+
+    /// Add an undo step (the oldest dropped past the limit; none kept with a limit of 0).
+    fn push_group(&mut self, g: Group) {
+        if self.undo_limit > 0 {
+            self.undo.push_back(g);
+            while self.undo.len() > self.undo_limit {
+                self.undo.pop_front();
+            }
+        }
     }
 
     /// While composing, a caret going to another line takes the composition's rows with it.
@@ -449,7 +482,19 @@ impl TextEditor {
             return false;
         }
         let before = (self.anchor, self.caret);
-        let removed = self.raw_replace(a, b, &text);
+        let ins = if self.is_rich() {
+            let (style, tag) = self.inherit_at(a, b);
+            Ins::Given(rich::runs_for(&text, &style, tag))
+        } else {
+            Ins::Plain
+        };
+        let inserted_runs = match &ins {
+            Ins::Given(g) => Some(g.clone()),
+            _ => None,
+        };
+        let (removed, removed_runs) = self.raw_replace(a, b, &text, ins);
+        self.drop_typing();
+        let runs = removed_runs.zip(inserted_runs).map(Box::new);
         let pos = a + text.len();
         (self.anchor, self.caret, self.goal, self.affinity) = (pos, pos, None, Affinity::Downstream);
         self.reveal = true;
@@ -460,18 +505,12 @@ impl TextEditor {
                 && before == (m.caret, m.caret)
                 && (0.0..MERGE_PAUSE).contains(&(now - m.time))
         });
-        let merged = can && self.undo.back_mut().is_some_and(|g| merge_into(g, kind, a, &removed, &text));
+        let edit = Edit { at: a, removed, inserted: text, runs };
+        let merged = can && self.undo.back_mut().is_some_and(|g| merge_into(g, kind, &edit));
         if merged {
             self.undo.back_mut().expect("merged into it").after = (pos, pos);
-        } else if self.undo_limit > 0 {
-            self.undo.push_back(Group {
-                edits: vec![Edit { at: a, removed, inserted: text }],
-                before,
-                after: (pos, pos),
-            });
-            while self.undo.len() > self.undo_limit {
-                self.undo.pop_front();
-            }
+        } else {
+            self.push_group(Group { edits: vec![edit], before, after: (pos, pos) });
         }
         self.merge = (kind != EditKind::Own).then_some(Merge { kind, time: now, caret: pos });
         true
@@ -480,7 +519,8 @@ impl TextEditor {
     fn undo(&mut self) -> bool {
         let Some(g) = self.undo.pop_back() else { return false };
         for e in g.edits.iter().rev() {
-            self.raw_replace(e.at, e.at + e.inserted.len(), &e.removed);
+            let ins = e.runs.as_ref().map_or(Ins::Plain, |r| Ins::Given(r.0.clone()));
+            self.raw_replace(e.at, e.at + e.inserted.len(), &e.removed, ins);
         }
         self.select(g.before);
         self.redo.push(g);
@@ -490,7 +530,8 @@ impl TextEditor {
     fn redo(&mut self) -> bool {
         let Some(g) = self.redo.pop() else { return false };
         for e in &g.edits {
-            self.raw_replace(e.at, e.at + e.removed.len(), &e.inserted);
+            let ins = e.runs.as_ref().map_or(Ins::Plain, |r| Ins::Given(r.1.clone()));
+            self.raw_replace(e.at, e.at + e.removed.len(), &e.inserted, ins);
         }
         self.select(g.after);
         self.undo.push_back(g);
@@ -624,9 +665,13 @@ impl TextEditor {
 }
 
 /// Join an edit to the group's last one when it continues it: typing right after it (but not a word after a
-/// space), or deleting next to it.
-fn merge_into(g: &mut Group, kind: EditKind, a: usize, removed: &str, inserted: &str) -> bool {
+/// space), or deleting next to it (with their runs, in a rich area).
+fn merge_into(g: &mut Group, kind: EditKind, e: &Edit) -> bool {
     let Some(last) = g.edits.last_mut() else { return false };
+    let (a, removed, inserted) = (e.at, e.removed.as_str(), e.inserted.as_str());
+    if last.runs.is_some() != e.runs.is_some() {
+        return false;
+    }
     match kind {
         EditKind::Typing => {
             let space_then_word =
@@ -635,6 +680,9 @@ fn merge_into(g: &mut Group, kind: EditKind, a: usize, removed: &str, inserted: 
                 return false;
             }
             last.inserted.push_str(inserted);
+            if let (Some(l), Some(n)) = (&mut last.runs, &e.runs) {
+                rich::join(&mut l.1, n.1.clone());
+            }
             true
         }
         EditKind::Deleting => {
@@ -644,8 +692,16 @@ fn merge_into(g: &mut Group, kind: EditKind, a: usize, removed: &str, inserted: 
             if a + removed.len() == last.at {
                 last.at = a;
                 last.removed.insert_str(0, removed);
+                if let (Some(l), Some(n)) = (&mut last.runs, &e.runs) {
+                    let mut r = n.0.clone();
+                    rich::join(&mut r, std::mem::take(&mut l.0));
+                    l.0 = r;
+                }
             } else if a == last.at {
                 last.removed.push_str(removed);
+                if let (Some(l), Some(n)) = (&mut last.runs, &e.runs) {
+                    rich::join(&mut l.0, n.0.clone());
+                }
             } else {
                 return false;
             }
@@ -706,6 +762,10 @@ impl Ui {
     /// Undo keeps up to 1000 steps ([`Ui::set_undo_limit`]). Typing and deleting join the step before until a
     /// pause of a second of step time, a caret move or click, a switch between typing and deleting, or a new word
     /// after a space; a paste, a cut and an IME commit are steps of their own.
+    ///
+    /// A text area can hold rich text (0.36: [`Ui::add_rich_text_area`], [`Ui::set_rich_text`]) and have ranges
+    /// styled ([`Ui::apply_text_style`], [`Ui::clear_text_style`], [`Ui::set_text_link`]); typed text takes the
+    /// style of the character before it.
     ///
     /// ```
     /// use brightkiln::actions::Mods;
@@ -939,7 +999,7 @@ impl Ui {
             let l = e.cstarts.partition_point(|&s| s <= m).saturating_sub(1);
             let line = &e.lines[l];
             let m = e.starts[l] + line.char_indices().nth(m - e.cstarts[l]).map_or(line.len(), |(b, _)| b);
-            e.raw_replace(m, e.total, "");
+            e.raw_replace(m, e.total, "", Ins::Plain);
             (e.anchor, e.caret) = (e.anchor.min(m), e.caret.min(m));
             e.undo.clear();
             e.redo.clear();

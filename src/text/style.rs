@@ -494,7 +494,7 @@ fn clamp_size(v: f32, parent: f32) -> f32 {
     }
 }
 
-fn clamp_weight(w: f32) -> f32 {
+pub(super) fn clamp_weight(w: f32) -> f32 {
     if w.is_finite() {
         w.clamp(1.0, 1000.0)
     } else {
@@ -507,7 +507,7 @@ fn clamp_rgba(c: Rgba) -> Rgba {
 }
 
 /// `bolder` (CSS Fonts 4's table).
-fn bolder(w: f32) -> f32 {
+pub(super) fn bolder(w: f32) -> f32 {
     if w < 350.0 {
         400.0
     } else if w < 550.0 {
@@ -520,7 +520,7 @@ fn bolder(w: f32) -> f32 {
 }
 
 /// `lighter` (CSS Fonts 4's table).
-fn lighter(w: f32) -> f32 {
+pub(super) fn lighter(w: f32) -> f32 {
     if w < 100.0 {
         w
     } else if w < 550.0 {

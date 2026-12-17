@@ -22,7 +22,8 @@
 //! fuzzed offsets (inside characters too, which must be refused, and only those), the converters to characters and
 //! back checked against counting. 0.36 2b1: the rich label holds links (tagged spans, set again from code over
 //! fuzzed ranges), hovered, clicked and walked by Tab; the hovered link and every link event name a link the label
-//! has.
+//! has. 0.36 2b2a1: the text area takes styles, cleared properties and links on fuzzed ranges, styles for its
+//! selection or the next typed text, rich text, undo and redo between the typing; its runs check themselves.
 use brightkiln::actions::Mods;
 use brightkiln::keys::*;
 use brightkiln::text::{Align, RichText, Style};
@@ -384,7 +385,7 @@ fuzz_target!(|data: &[u8]| {
                     let _ = ui.set_color_picker_depth(w, if b(3) & 1 == 0 { 8 } else { 16 });
                 }
             },
-            _ if b(3) & 1 == 1 => match b(2) % 11 {
+            _ if b(3) & 1 == 1 => match b(2) % 13 {
                 0 => {
                     let _ = ui.set_wrap(ws[4], b(1) & 1 == 0);
                 }
@@ -436,6 +437,50 @@ fuzz_target!(|data: &[u8]| {
                     } else {
                         let ok = ui.replace_range(w, p.min(q), p.max(q), "é").is_ok();
                         assert_eq!(ok, on(p) && on(q), "{text:?} {p} {q}");
+                    }
+                }
+                11 | 12 => {
+                    // The text area's styling (0.36 2b2a1): styles, clearing and links on fuzzed ranges, the
+                    // selection styled (or the next typed text), rich text given, the style of a range, undo and redo.
+                    let w = ws[4];
+                    let text = ui.text(w).unwrap_or("").to_string();
+                    let cut = |v: u8| (0..=usize::from(v) % (text.len() + 1)).rev().find(|&i| text.is_char_boundary(i)).unwrap_or(0);
+                    let (p, q) = (cut(b(0)), cut(b(1)));
+                    let (s0, e0) = (p.min(q), p.max(q));
+                    let styles = [
+                        Style::new().weight(brightkiln::text::FontWeight::bold()),
+                        Style::new().size_px(30.0),
+                        Style::new().size_em(0.5).color([1.0, 0.0, 0.0, 1.0]),
+                        Style::new().decoration(brightkiln::text::DecorationLine::underline()),
+                    ];
+                    let st = &styles[(b(1) >> 4) as usize % styles.len()];
+                    match (b(2) / 13 + b(1)) % 8 {
+                        0 => ui.apply_text_style(w, s0, e0, st).unwrap(),
+                        1 => ui.style_selection(w, st).unwrap(),
+                        2 => ui.clear_text_style(w, s0, e0, &[["font", "color", "text-decoration"][b(0) as usize % 3]]).unwrap(),
+                        3 => ui.set_text_link(w, s0, e0, u64::from(b(0) % 3)).unwrap(),
+                        4 => {
+                            let at = ui.text_style_at(w, s0, e0);
+                            assert!(at.is_some(), "the style of {s0}..{e0} of {text:?}");
+                        }
+                        5 => {
+                            let mut rich = RichText::new(TEXTS[b(0) as usize % TEXTS.len()], Style::new());
+                            let t = rich.text().to_string();
+                            let c2 = |v: u8| (0..=usize::from(v) % (t.len() + 1)).rev().find(|&i| t.is_char_boundary(i)).unwrap_or(0);
+                            let (x, z) = (c2(b(1)), c2(b(1).wrapping_mul(7)));
+                            let _ = rich.push_tagged_span(x.min(z)..x.max(z), st.clone(), u64::from(b(1) & 1));
+                            ui.set_rich_text(w, &rich).unwrap();
+                        }
+                        6 => {
+                            let _ = ui.undo(w);
+                        }
+                        _ => {
+                            let _ = ui.redo(w);
+                        }
+                    }
+                    // Read back flat: no span crosses or nests in another but in a link.
+                    if let Some(r) = ui.rich_text(w) {
+                        assert_eq!(r.text(), ui.text(w).unwrap_or(""));
                     }
                 }
                 _ => {

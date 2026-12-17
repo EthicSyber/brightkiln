@@ -331,6 +331,40 @@ on a link focuses the label at that link (as browsers focus a clicked link); a l
 drawn layout's tagged spans on the lines it shows, one per tag, in text order (a link cut off by an ellipsis is not
 reachable). Labels catch the pointer only over a link, so clicks on their plain text still pass through.
 
+## 2b2: agreed
+
+From the 2a + 2b1 commit. Split: 2b2a1 (runs, styling, undo, C and Python), 2b2a2 (rows of different heights in
+text areas), 2b2b (links in text areas, the clipboard); all in one chat, a tarball each.
+
+Choices (agreed): each line keeps flat runs (length, `Arc<Style>`, tag) covering it; rich text is folded into them
+under its root (`text::flat`): sizes stay relative to the root where the spans made them relative (`em` of `em`
+multiplied), `bolder` / `lighter` resolved from the root's weight, `em` lengths moved to the piece's own size (or
+pixels where one size is in pixels and the other relative); read back flat, one span per run, a link a tagged span
+around its runs (joined across a line break). `apply_text_style` merges property by property as a span directly
+under the root; `clear_text_style` takes CSS names (`font`, `text-decoration` name their parts; none for all); a
+run back at the root's values holds `Style::new()`. Typed text (and `replace_range`, IME commits, plain pastes)
+inherits the character before, at a line's start the one after, on an empty line the end of the line before; a
+link's tag only strictly inside it; an empty selection's style waits for the next typed text until the caret moves.
+Every styling call that changes something is one undo step keeping the selection (a step replacing text with itself
+in new runs); edits keep the runs they removed and inserted. `text_style_at` gives every property resolved, unset
+where the range differs, the typing style for an empty range. Rows: from each line's layout (2b2a2). 2b2b: Ctrl/Cmd+
+Enter opens a link when the caret is inside one (else activates as before); the hand cursor only while Ctrl/Cmd is
+held; the `Ui` keeps the rich copy beside the text it put on the clipboard and pastes it rich into rich areas when
+the clipboard's text matches (else plain); Ctrl/Cmd+Shift+V pastes plain. Fuzz: `ui_events` and `text_ffi_calls`
+each sub-piece, a new differential `rich_area` (an area against a model with one style per byte), `editor_app`
+rerun. Docs: the text guide's "Rich text areas", the C guide, the Python reference; the tutorial in 5a.
+
+## 2b2a1: done
+
+Rich text areas: runs per line, folding (`src/text/flat.rs`), styling calls, typing inheritance, undo, readback;
+C and Python. Decided on the way: decorations of nested spans join into one (their lines together, the innermost's
+colour, style and thickness; an outer decoration's `currentcolor` kept as the outer colour when the inner span sets
+one) and are placed by each piece's own font: keeping them nested would need the run's relative sizes rebased under
+each decorating span, for a rare input. The read-back rich text is cached (`Rich::out`) so `Ui::rich_text` keeps
+returning `&RichText`. `set_text` keeps a rich area rich and unstyled. Styling a plain area makes it rich (its
+earlier undo steps replay unstyled text). `text::check_same_look` and `text::flatten` are hidden public helpers for
+tests and fuzz targets.
+
 ## How pieces go (from 0.33)
 
 - One tarball per sub-piece, each on top of the one before, applied with `tar xmf`; each checked on the Mac with
