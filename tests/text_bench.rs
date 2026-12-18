@@ -123,7 +123,8 @@ fn editor_bench() {
     let t = ui.add_text_area(ui.root(), &line).unwrap();
     ui.set_size(t, Size::Fixed(780.0), Size::Fixed(380.0)).unwrap();
     ui.focus(t).unwrap();
-    let mid = ui.text_len(t).unwrap() / 2;
+    // (A byte offset on a character boundary: offsets inside one are refused since 0.36 2a.)
+    let mid = ui.text(t).unwrap().floor_char_boundary(ui.text_len(t).unwrap() / 2);
     ui.set_text_selection(t, mid, mid).unwrap();
     ui.draw_list();
     row("editor_type_1mb_line", line.len(), || {
@@ -193,7 +194,8 @@ fn editor_bench() {
         draw_hash(&mut ui) ^ ui.scroll_content_size(t).unwrap().1 as u64
     });
     ui.focus(t).unwrap();
-    let mid = ui.text_len(t).unwrap() / 2;
+    // (A byte offset on a character boundary: offsets inside one are refused since 0.36 2a.)
+    let mid = ui.text(t).unwrap().floor_char_boundary(ui.text_len(t).unwrap() / 2);
     ui.set_text_selection(t, mid, mid).unwrap();
     ui.draw_list();
     row("editor_type_10mb_wrapped", text.len(), || {

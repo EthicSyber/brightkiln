@@ -271,6 +271,33 @@
   chunked and whole, driven by the same steps and drawn alike); `ui_events` and `rich_area` can chunk their fields.
 - Fixed: composing in a text field's line that does not wrap left the line's width unmeasured (the composed layout
   never set it), so the field could not scroll to a caret past its width while composing.
+- 0.36 2b3b: a new width cuts a long line again without shaping it. A wrapping line's chunks are cut where its rows
+  start, so a new width needs new chunks: they are built from the shaped text the old chunks hold (each over its own
+  bytes, where its shaping had the text after it, so kerning across the old cuts is the whole line's), joined where
+  a new chunk crosses an old cut (a run or a style going on is joined, as shaping the two as one would have made it),
+  and only an old chunk whose layout was dropped is shaped again, as it was. A text area holding a 1 MB line takes a
+  new width at the cost of laying the line out again, as before chunks. The text engine gains crate-private
+  `Shaped::slice` and `Shaped::append` and `Layout::new_shaped`.
+- Fixed (from fuzzing `text_chunks`): a long line that does not wrap could come out a tab stop wider in chunks than
+  whole. A tab's width jumps where the pen passes a stop's threshold, and the chunks' pens were summed in `f64` (and
+  drawn at whole pixels with the fraction left in the pen), a last bit away from the whole line's `f32` pen. Each
+  chunk now keeps its clusters' advances and starts its pen where the whole line's would be, summed in `f32` cluster
+  by cluster, so chunks lay out (and draw) where the whole line does to the bit; a chunk without a tab that moved is
+  laid out again (without shaping) only when it shows.
+- Fixed (from fuzzing `text_chunks`, in lines laid out whole as in chunks): an undo while composing could leave a
+  wrapped line with rows found with the composition in it, after the composition had moved to another line. Undo
+  applies its edits and then restores the selection, and the line the caret left was found from the caret's old
+  offset in the new text, so the composition's own line was missed (a line emptied, the caret moved to a later
+  line, a composition begun there, then the emptying undone). The editor now remembers which line's rows were
+  found with the composition and finds them again once it is elsewhere, whatever moved the caret.
+  `Ui::check_text_field` checks every wrapped line's rows whose layout is cached (texts up to 64 KiB), not only
+  the caret's.
+- 0.36 2b3b: chunks shaped from where the script restarts. A chunk is shaped from the last character of an
+  explicit script at or before its start (where the script Common characters take, and so the shaping runs, start
+  over), then cut at its start, so every shaping of a chunk (made, laid out again, or cut from others) is the
+  whole line's.
+- Fixed: `editor_bench` (ignored, run by hand) set the caret of its 1 MB line and 10 MB area at the text's middle
+  byte, which can fall inside a character: refused since 0.36 2a, so the 10 MB rows did not run.
 
 ## 0.35.0 (2026-12-11)
 

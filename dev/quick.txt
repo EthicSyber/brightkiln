@@ -1,4 +1,4 @@
-# piece 0.36 2b3a: long lines in chunks (wrapping and not, edits, the IME, heights, links), the composing width fix
+# piece 0.36 2b3b: a new width cuts long lines again without shaping (2b3a: long lines in chunks)
 features gpu
 test ui_area_links
 test ui_links

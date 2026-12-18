@@ -1065,7 +1065,8 @@ fn compare_chunked(c: &mut Ui, a: WidgetId, w: &mut Ui, b: WidgetId, what: &str)
         let mut out: Vec<Rect> = Vec::new();
         for r in rs {
             let (x0, x1) = (r.x.max(v.x + 2), (r.x + r.w).min(v.x + v.w - 2));
-            let (y0, y1) = (r.y.max(v.y - 64), (r.y + r.h).min(v.y + v.h + 64));
+            // (Inside the view: not the scroll bars, whose thumbs follow widths a pixel apart.)
+            let (y0, y1) = (r.y.max(v.y), (r.y + r.h).min(v.y + v.h));
             if x1 <= x0 || y1 <= y0 {
                 continue;
             }
@@ -1266,4 +1267,65 @@ fn a_small_line_height_in_chunks_that_do_not_wrap() {
     ui.draw_list();
     assert!(ed(&ui, a).rows.chunks[0].as_ref().is_some_and(|c| c.chunked()));
     ui.check_text_field(a).unwrap();
+}
+
+/// 0.36 2b3b: a new width cuts a long line again from the shaped text its parts hold: nothing is shaped again when
+/// every part is cached, and the rows are the line's laid out whole.
+#[test]
+fn a_new_width_shapes_nothing_again() {
+    for rich in [false, true] {
+        set_text_chunks(200, 64);
+        let text = long_line(6000, 5);
+        let big = (text.floor_char_boundary(900), text.floor_char_boundary(960));
+        let (mut ui, a) =
+            if rich { rich_area(&text, &[big], 200.0, 200.0, true) } else { area(&text, 200.0, 200.0, true) };
+        set_text_chunks(0, 0);
+        // Every part laid out (and cached): drawn through the whole line.
+        ui.check_text_field(a).unwrap();
+        for p in &mut ui.editor_mut(a).unwrap().rows.chunks[0].as_mut().unwrap().parts {
+            assert!(p.lay.is_some(), "every part cached");
+        }
+        for (i, w) in [130.0, 171.0, 260.0, 90.0].into_iter().enumerate() {
+            SHAPED.with(|c| c.set(0));
+            ui.set_size(a, Size::Fixed(w), Size::Fixed(200.0)).unwrap();
+            ui.layout();
+            ui.draw_list();
+            // (After the first, one part's layout was dropped: that part alone is shaped again.)
+            assert_eq!(SHAPED.with(|c| c.get()), usize::from(i > 0), "width {w}");
+            ui.check_text_field(a).unwrap();
+            let e = ui.editor_mut(a).unwrap();
+            let gone = e.rows.chunks[0].as_mut().unwrap().parts[3].lay.take();
+            e.rows.cached -= gone.map_or(0, |(l, _)| l.text().len());
+        }
+    }
+}
+
+/// Fixed in 0.36 2b3 (found by `text_chunks`, in lines laid out whole as in chunks): undo applies its edits before
+/// restoring the selection, so the line the caret left was found from its old offset in the new text; an undo that
+/// put text back into a line before the composition's left the composition's line with rows found with it.
+#[test]
+fn rows_found_while_composing_are_found_again_when_the_composition_leaves() {
+    let (mut ui, a) = area(&format!("{TEXT}\nshort\n{TEXT}"), 140.0, 300.0, true);
+    // The first line emptied (one undo step), the caret in the last line, composing there.
+    ui.set_text_selection(a, 0, TEXT.len()).unwrap();
+    key(&mut ui, BK_K_BACKSPACE, Mods::NONE);
+    ui.set_text_selection(a, 16, 16).unwrap();
+    ui.layout();
+    ui.draw_list();
+    ui.ime_preedit("a long composition that wraps", None);
+    ui.layout();
+    ui.draw_list();
+    // The undo puts the first line back: the caret's old offset now falls in it.
+    key(&mut ui, BK_K_Z, Mods::CTRL);
+    ui.layout();
+    ui.draw_list();
+    ui.ime_cancel();
+    ui.layout();
+    ui.draw_list();
+    ui.check_text_field(a).unwrap();
+    let (e, ctx) = ui.editor_ctx(a).unwrap();
+    for l in 0..e.lines.len() {
+        let rows = e.line_rows(l).to_vec();
+        assert_eq!(rows, e.rows_of_unrecorded(&ctx, l), "line {l}");
+    }
 }

@@ -54,6 +54,73 @@ impl ShapedRun {
     }
 }
 
+impl ShapedRun {
+    /// What decides it ([`RunKey`]).
+    fn key(&self) -> RunKey {
+        (self.face_id, self.synthesis.key(), self.size.to_bits(), self.letter_spacing.to_bits(), self.script)
+    }
+}
+
+impl Shaped {
+    /// Bytes `range` of the shaped text (both ends grapheme cluster boundaries) as a text of their own, offsets from
+    /// `range.start`: each glyph as it was shaped, its kerning with the glyph after it included (0.36 2b3: a piece of
+    /// a long line cut again without shaping it again).
+    pub(crate) fn slice(&self, range: Range<usize>) -> Shaped {
+        let (a, b) = (range.start, range.end);
+        let runs = self
+            .runs
+            .iter()
+            .filter(|r| r.range.start < b && r.range.end > a)
+            .map(|r| ShapedRun {
+                range: r.range.start.max(a) - a..r.range.end.min(b) - a,
+                face_id: r.face_id,
+                synthesis: r.synthesis,
+                size: r.size,
+                script: r.script,
+                letter_spacing: r.letter_spacing,
+                glyphs: r
+                    .glyphs
+                    .iter()
+                    .filter(|g| g.cluster >= a && g.cluster < b)
+                    .map(|g| ShapedGlyph { cluster: g.cluster - a, ..*g })
+                    .collect(),
+            })
+            .collect();
+        let styles = self
+            .styles
+            .iter()
+            .filter(|s| s.range.start < b && s.range.end > a)
+            .map(|s| StyleRun { range: s.range.start.max(a) - a..s.range.end.min(b) - a, style: s.style.clone() })
+            .collect();
+        Shaped { runs, styles }
+    }
+
+    /// Put `other` (shaped text of its own) after this text's `at` bytes: a run (or style) going on into `other`'s
+    /// first is joined with it, as shaping the two texts as one would have made it (0.36 2b3).
+    pub(crate) fn append(&mut self, at: usize, other: Shaped) {
+        for mut r in other.runs {
+            r.range = r.range.start + at..r.range.end + at;
+            for g in &mut r.glyphs {
+                g.cluster += at;
+            }
+            match self.runs.last_mut() {
+                Some(last) if last.range.end == r.range.start && last.key() == r.key() => {
+                    last.range.end = r.range.end;
+                    last.glyphs.append(&mut r.glyphs);
+                }
+                _ => self.runs.push(r),
+            }
+        }
+        for s in other.styles {
+            let range = s.range.start + at..s.range.end + at;
+            match self.styles.last_mut() {
+                Some(last) if last.range.end == range.start && *last.style == *s.style => last.range.end = range.end,
+                _ => self.styles.push(StyleRun { range, style: s.style }),
+            }
+        }
+    }
+}
+
 /// Rich text shaped by a [`FontSet`] ([`FontSet::shape`]).
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]

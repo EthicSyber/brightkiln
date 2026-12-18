@@ -348,7 +348,19 @@ impl Layout {
         breaks: Option<&[LineBreak]>,
         indent: f32,
     ) -> Layout {
-        let shaped = set.shape(text);
+        Layout::new_shaped(set, text, set.shape(text), options, breaks, indent)
+    }
+
+    /// [`Self::new_part`] with `text` already shaped (by `set`): its text and styles, `shaped` cut from shaping a
+    /// longer text (0.36 2b3).
+    pub(crate) fn new_shaped(
+        set: &FontSet,
+        text: &RichText,
+        shaped: Shaped,
+        options: &LayoutOptions,
+        breaks: Option<&[LineBreak]>,
+        indent: f32,
+    ) -> Layout {
         let root = Arc::new(text.root().compute(&Computed::default()));
         let t = text.text();
         let mut clusters = Vec::new();
@@ -443,6 +455,13 @@ impl Layout {
     pub(crate) fn relayout_part(&mut self, set: &FontSet, options: &LayoutOptions, indent: f32) {
         self.indent = if indent.is_finite() { indent.max(0.0) } else { 0.0 };
         self.relayout(set, options);
+    }
+
+    /// Each grapheme cluster's advance before its line's pen takes it (tabs aside, whose advance depends on the pen):
+    /// the pen after a piece of a line that does not wrap is its start plus these, added one by one as laying out
+    /// adds them (0.36 2b3).
+    pub(crate) fn advances(&self) -> Vec<f32> {
+        self.clusters.iter().map(|c| if c.raw.is_finite() { c.raw.max(0.0) } else { 0.0 }).collect()
     }
 
     /// Where the first line's pen starts (0.36 2b3).

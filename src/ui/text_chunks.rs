@@ -10,15 +10,16 @@
 //! (moved by the edit) starts: from there the old parts are kept.
 //!
 //! Not wrapping, the line is one row and its parts sit side by side, cut at line break opportunities. A part's layout
-//! starts its pen where the part sits (a fraction of a pixel, or all of it when the part holds a tab, so its tabs
-//! stop where the whole line's do): an edit moves the parts after it, and only a part holding a tab is laid out again
-//! (without shaping) for it. Lines of that kind holding a line or paragraph separator are not cut.
+//! starts its pen where the part sits, that pen summed in `f32` cluster by cluster from each part's advances as the
+//! whole line's pen is (so a tab stops where the whole line's does, to the bit: a tab's width jumps where the pen
+//! passes a stop's threshold). An edit moves the parts after it: a part holding a tab is laid out again for it (without
+//! shaping), the others only when they show. Lines of that kind holding a line or paragraph separator are not cut.
 //!
 //! Each part keeps its geometry (rows, tops, heights, widths) apart from its layout, which is cached with the
 //! line's other layouts and dropped first when unused, then laid out alone again when it shows.
 
 use super::*;
-use crate::text::LayoutOptions;
+use crate::text::{LayoutOptions, Shaped};
 use crate::unicode::{context_end, grapheme_indices, is_grapheme_boundary, line_breaks_in, restart_before, LineBreak};
 use std::ops::Range;
 
@@ -35,8 +36,9 @@ thread_local! {
 
 #[cfg(test)]
 thread_local! {
-    /// Tests: how many parts were laid out (each shaped).
+    /// Tests: how many parts were laid out, and how many pieces of text were shaped.
     pub(in crate::ui) static PARTS_LAID: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(in crate::ui) static SHAPED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Tests and fuzzing (hidden): text inputs and text areas made on this thread from now on lay a line of more than
@@ -71,15 +73,17 @@ pub(in crate::ui) struct Part {
     pub above: f32,
     /// Its first row's height and baseline below its top.
     pub first: (f32, f32),
-    /// Not wrapping: from its start to the next part's (the pen's advance), and to its last visible pixel.
-    pub advance: f32,
+    /// Not wrapping: from its start to its last visible pixel.
     pub width: f32,
     /// Whether it holds a tab.
     pub tab: bool,
-    /// Not wrapping: where it starts in the line (the pen there).
-    pub x: f64,
-    /// Not wrapping: the pen its advance was found with ([`indent_for`]).
+    /// Not wrapping: where it starts in the line (the pen there, as the whole line's pen would be: summed in `f32`
+    /// cluster by cluster), and its layout's pen start when its geometry was found.
+    pub x: f32,
     pub indent: f32,
+    /// Not wrapping: its clusters' advances (no tab in it), or the pen after it (a tab in it, laid out from `x`).
+    pub adv: Vec<f32>,
+    pub tab_end: f32,
     /// Wrapping: its top in the line, and its first row's number in the line.
     pub top: f64,
     pub first_row: usize,
@@ -119,7 +123,7 @@ impl Chunks {
     }
 
     fn part_at_x(&self, x: f64) -> usize {
-        self.parts.partition_point(|p| p.x <= x).saturating_sub(1)
+        self.parts.partition_point(|p| f64::from(p.x) <= x).saturating_sub(1)
     }
 
     /// The part holding byte `b` (at a part's start, upstream while wrapping: the part before, whose last row ends
@@ -175,33 +179,57 @@ impl Chunks {
 
     /// Not wrapping: the line's width up to its last visible pixel.
     pub(super) fn width(&self) -> f64 {
-        self.parts.last().map_or(0.0, |p| p.x + f64::from(p.width))
+        self.parts.last().map_or(0.0, |p| f64::from(p.x) + f64::from(p.width))
     }
 }
 
-/// Where a part that does not wrap starts its pen: where it sits (so its tabs stop where the whole line's do) when it
-/// holds a tab, else only the fraction of a pixel (so it is drawn at a whole pixel).
-fn indent_for(x: f64, tab: bool) -> f32 {
-    if tab {
-        x as f32
-    } else {
-        x.fract() as f32
-    }
-}
-
-/// Where a part's layout is drawn in the line (whole pixels).
-fn dx_of(p: &Part) -> f32 {
+/// Not wrapping: the pen after part `p` when it starts at `x`, added cluster by cluster as the whole line's is (a part
+/// holding a tab: the pen its layout from `x` ended at, which holds only while `x` is where it was laid out).
+fn end_from(p: &Part, x: f32) -> f32 {
     if p.tab {
-        0.0
+        x + (p.tab_end - p.indent)
     } else {
-        p.x.floor() as f32
+        p.adv.iter().fold(x, |pen, w| pen + w)
     }
+}
+
+/// Where shaping bytes from `start` of `text` starts so that it shapes them as shaping all of `text` does: the last
+/// grapheme cluster at or before `start` (within 4 KiB) starting with a character of an explicit script (`start`
+/// when there is none).
+fn shaping_start(text: &str, start: usize) -> usize {
+    let explicit = |i: usize, c: char| crate::unicode::script(c).is_explicit() && is_grapheme_boundary(text, i);
+    if text[start..].chars().next().is_some_and(|c| explicit(start, c)) {
+        return start;
+    }
+    let from = text.floor_char_boundary(start.saturating_sub(4 << 10));
+    text[from..start]
+        .char_indices()
+        .rev()
+        .map(|(i, c)| (from + i, c))
+        .find(|&(i, c)| explicit(i, c))
+        .map_or(start, |(i, _)| i)
 }
 
 /// Whether a line holds a mandatory break other than its end (a line or paragraph separator; other controls are not
 /// typed into editors).
 fn has_separator(line: &str) -> bool {
     line.contains(['\u{2028}', '\u{2029}', '\u{b}', '\u{c}', '\u{85}'])
+}
+
+/// A line's shaped text in pieces as it was shaped (each piece's bytes, and its shaped text), covering the line
+/// (0.36 2b3b: a new width cuts a long line again without shaping it again).
+struct Shapes(Vec<(Range<usize>, Shaped)>);
+
+impl Shapes {
+    /// Bytes `a..b` of the line, shaped: cut from the pieces and joined.
+    fn get(&self, a: usize, b: usize) -> Shaped {
+        let mut out = Shaped { runs: Vec::new(), styles: Vec::new() };
+        for (r, sh) in self.0.iter().filter(|(r, _)| r.end > a && r.start < b) {
+            let (x, y) = (a.max(r.start), b.min(r.end));
+            out.append(x - a, sh.slice(x - r.start..y - r.start));
+        }
+        out
+    }
 }
 
 /// What laying out a line's parts needs.
@@ -212,6 +240,8 @@ struct Env<'a> {
     size: usize,
     text: &'a str,
     rich: &'a dyn Fn(Range<usize>) -> RichText,
+    /// The line's shaped text, when parts are cut from it (else each part is shaped).
+    shapes: Option<&'a Shapes>,
 }
 
 impl Env<'_> {
@@ -220,14 +250,34 @@ impl Env<'_> {
         #[cfg(test)]
         PARTS_LAID.with(|c| c.set(c.get() + 1));
         let rich = (self.rich)(start..end);
+        let shaped = match self.shapes {
+            Some(s) => s.get(start, end),
+            None => self.shape(start, end),
+        };
         if self.wrap {
             let breaks: Vec<LineBreak> = line_breaks_in(self.text, start, end)
                 .filter(|b| b.offset < end)
                 .map(|b| LineBreak { offset: b.offset - start, kind: b.kind })
                 .collect();
-            Layout::new_part(self.set, &rich, &self.opts, Some(&breaks), 0.0)
+            Layout::new_shaped(self.set, &rich, shaped, &self.opts, Some(&breaks), 0.0)
         } else {
-            Layout::new_part(self.set, &rich, &self.opts, None, indent)
+            Layout::new_shaped(self.set, &rich, shaped, &self.opts, None, indent)
+        }
+    }
+
+    /// Bytes `start..end` of the line shaped as the line shaped whole would be: from the last grapheme cluster at or
+    /// before `start` that starts with a character of an explicit script, where the script Common characters take
+    /// (and so the runs) starts over, then cut at `start`. Every shaping of a part goes through here, so a part
+    /// laid out again (its layout dropped, or cut from other parts' shaped text) is shaped the same each time.
+    fn shape(&self, start: usize, end: usize) -> Shaped {
+        #[cfg(test)]
+        SHAPED.with(|c| c.set(c.get() + 1));
+        let q = shaping_start(self.text, start);
+        let shaped = self.set.shape(&(self.rich)(q..end));
+        if q == start {
+            shaped
+        } else {
+            shaped.slice(start - q..end - q)
         }
     }
 
@@ -256,11 +306,12 @@ impl Env<'_> {
             height,
             above: 0.0,
             first,
-            advance: 0.0,
             width: 0.0,
             tab: false,
             x: 0.0,
             indent: 0.0,
+            adv: Vec::new(),
+            tab_end: 0.0,
             top: 0.0,
             first_row: 0,
             lay: Some((Arc::new(lay), tick)),
@@ -268,9 +319,9 @@ impl Env<'_> {
     }
 
     /// A part that does not wrap, `start..end`, sitting at `x`.
-    fn flat_part(&self, start: usize, end: usize, x: f64, tick: u64) -> Part {
+    fn flat_part(&self, start: usize, end: usize, x: f32, tick: u64) -> Part {
         let tab = self.text[start..end].contains('\t');
-        let indent = indent_for(x, tab);
+        let indent = x;
         let lay = self.lay(start, end, indent);
         let mut p = Part {
             start,
@@ -280,11 +331,12 @@ impl Env<'_> {
             height: 0.0,
             above: 0.0,
             first: (0.0, 0.0),
-            advance: 0.0,
             width: 0.0,
             tab,
             x,
             indent,
+            adv: Vec::new(),
+            tab_end: 0.0,
             top: 0.0,
             first_row: 0,
             lay: None,
@@ -336,7 +388,7 @@ impl Env<'_> {
         }
         kept.retain(|p| p.lay_end <= len);
         let mut cur = parts.last().map_or(0, |p| p.own_end);
-        let mut x = parts.last().map_or(0.0, |p| p.x + f64::from(p.advance));
+        let mut x = parts.last().map_or(0.0, |p| end_from(p, p.x));
         let mut si = 0;
         while cur < len {
             while si < kept.len() && kept[si].start < cur {
@@ -345,7 +397,7 @@ impl Env<'_> {
             // A kept part starting here is right again (kept parts need not follow one another).
             if si < kept.len() && kept[si].start == cur {
                 let p = kept[si].clone();
-                (cur, x) = (p.own_end, x + f64::from(p.advance));
+                (cur, x) = (p.own_end, end_from(&p, x));
                 parts.push(p);
                 si += 1;
                 continue;
@@ -363,7 +415,7 @@ impl Env<'_> {
                 }
             };
             cur = part.own_end;
-            x += f64::from(part.advance);
+            x = end_from(&part, x);
             parts.push(part);
         }
         if self.wrap {
@@ -374,11 +426,12 @@ impl Env<'_> {
                 row += p.rows.len();
             }
         } else {
-            let mut x = 0f64;
+            let mut x = 0f32;
             for p in &mut parts {
                 p.x = x;
-                let want = indent_for(x, p.tab);
-                // A part holding a tab whose stops moved: its advance changes (the parts after it move again).
+                let want = x;
+                // A part holding a tab that moved: its tabs stop elsewhere and the pen after it changes (the parts
+                // after it move again). Others are laid out again (without shaping) only where they show.
                 if p.tab && want.to_bits() != p.indent.to_bits() {
                     match &mut p.lay {
                         Some((lay, _)) => {
@@ -395,7 +448,7 @@ impl Env<'_> {
                     }
                     p.indent = want;
                 }
-                x += f64::from(p.advance);
+                x = end_from(p, x);
             }
         }
         let gap = parts.len();
@@ -403,14 +456,16 @@ impl Env<'_> {
     }
 }
 
-/// A part that does not wrap: its row's height and baseline, advance and width from its layout.
+/// A part that does not wrap: its row's height and baseline, width and advances (or end) from its layout.
 fn flat_geometry(p: &mut Part, lay: &Layout) {
     let ln = lay.lines().first();
     p.height = ln.map_or(0.0, |l| l.height);
     p.above = ln.map_or(0.0, |l| l.baseline - l.top);
     p.first = (p.height, p.above);
-    p.advance = lay.end_pen() - lay.indent();
     p.width = lay.size().0 - lay.indent();
+    p.indent = lay.indent();
+    p.tab_end = lay.end_pen();
+    p.adv = if p.tab { Vec::new() } else { lay.advances() };
 }
 
 /// What of `ch` (laid out on `old`) is still right after `old[c0..c1]` is replaced, so that `old`'s byte `c1` is at
@@ -581,8 +636,49 @@ impl TextEditor {
         }
     }
 
+    /// A wrapping long line's chunks `old` cut again for the width now set, from their shaped text (the cached parts'
+    /// as they were laid out, the others shaped again as they were): no part is shaped again where every part was
+    /// cached (0.36 2b3b).
+    pub(super) fn recut(&mut self, ctx: &Ctx, l: usize, old: Chunks) {
+        let mut pieces = Vec::with_capacity(old.parts.len());
+        for p in &old.parts {
+            let own = 0..p.own_end - p.start;
+            let sh = match &p.lay {
+                Some((lay, _)) => lay.shaped().slice(own),
+                None => {
+                    let text = &self.lines[l];
+                    let rich = |r: Range<usize>| self.line_rich_in(ctx, l, text, None, Some(r));
+                    self.env(ctx, text, &rich).shape(p.start, p.lay_end).slice(own)
+                }
+            };
+            pieces.push((p.start..p.own_end, sh));
+        }
+        let shapes = Shapes(pieces);
+        let new = {
+            let text = &self.lines[l];
+            let rich = |r: Range<usize>| self.line_rich_in(ctx, l, text, None, Some(r));
+            let env = Env { shapes: Some(&shapes), ..self.env(ctx, text, &rich) };
+            env.rebuild(Chunks::default(), 0)
+        };
+        self.rows.cached += new.cached();
+        if let Some(gone) = self.rows.chunks[l].replace(Box::new(new)) {
+            self.rows.cached -= gone.cached();
+        }
+        if self.rows.cached > CACHE_TEXT {
+            self.evict(l);
+        }
+    }
+
     fn env<'a>(&self, ctx: &Ctx<'a>, text: &'a str, rich: &'a dyn Fn(Range<usize>) -> RichText) -> Env<'a> {
-        Env { set: ctx.set, opts: self.options(), wrap: self.wrapping(), size: self.rows.sizes.1, text, rich }
+        Env {
+            set: ctx.set,
+            opts: self.options(),
+            wrap: self.wrapping(),
+            size: self.rows.sizes.1,
+            text,
+            rich,
+            shapes: None,
+        }
     }
 
     /// Part `j` of line `l` (the composed line's while composing in it) as a piece, laid out again if its layout was
@@ -601,8 +697,8 @@ impl TextEditor {
         let above_max = ch.above();
         let first = if wrap { ch.parts[0].first } else { (line_h, above_max) };
         let p = &ch.parts[j];
-        let (start, end, x, tab) = (p.start, p.lay_end, p.x, p.tab);
-        let want = if wrap { 0.0 } else { indent_for(x, tab) };
+        let (start, end, x) = (p.start, p.lay_end, p.x);
+        let want = if wrap { 0.0 } else { x };
         let cached = p.lay.as_ref().map(|(lay, _)| lay.clone());
         let lay = match cached {
             Some(mut lay) => {
@@ -644,7 +740,7 @@ impl TextEditor {
             lay,
             row0: p.first_row,
             rows: p.rows.len(),
-            dx: if wrap { 0.0 } else { dx_of(p) },
+            dx: 0.0,
             dy: if wrap { 0.0 } else { above_max - p.above },
             first,
             top: if wrap { p.top } else { 0.0 },
@@ -738,7 +834,9 @@ impl TextEditor {
         let p = &ch.parts[j];
         let (lay, _) = p.lay.as_ref()?;
         let above = ch.above();
-        let (px, py) = if wrap { (x, y - p.top) } else { (x - f64::from(dx_of(p)), y - f64::from(above - p.above)) };
+        // (A part that does not wrap may have moved since its layout: by its pen's start then.)
+        let moved = f64::from(lay.indent()) - f64::from(p.x);
+        let (px, py) = if wrap { (x, y - p.top) } else { (x + moved, y - f64::from(above - p.above)) };
         if wrap && py >= f64::from(p.height) {
             return None;
         }

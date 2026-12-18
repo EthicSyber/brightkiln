@@ -25,9 +25,9 @@ use std::sync::Arc;
 #[path = "text_chunks.rs"]
 mod chunks;
 pub use chunks::set_text_chunks;
-#[cfg(test)]
-pub(super) use chunks::PARTS_LAID;
 use chunks::{Chunks, Piece};
+#[cfg(test)]
+pub(super) use chunks::{PARTS_LAID, SHAPED};
 
 /// How many bytes of a text area's text its cached layouts may hold.
 pub(super) const CACHE_TEXT: usize = 1 << 20;
@@ -116,6 +116,9 @@ pub(super) struct Lines {
     composed_ch: Option<(usize, usize, String, Box<Chunks>)>,
     /// Lines of more bytes than the first are laid out in chunks of about the second ([`set_text_chunks`]).
     sizes: (usize, usize),
+    /// The line whose rows were last found with the IME composition in it (0.36 2b3: found again once the
+    /// composition is elsewhere or gone, whatever moved the caret).
+    comp_line: Option<usize>,
 }
 
 /// Each line's height in physical pixels (all its rows), known from its layout or guessed, with their sums in a
@@ -226,6 +229,11 @@ impl Lines {
         self.chunks.splice(l0..=l1, std::iter::repeat_n(None, n));
         self.composed = None;
         self.composed_ch = None;
+        self.comp_line = match self.comp_line {
+            Some(c) if c < l0 => Some(c),
+            Some(c) if c > l1 => Some(c + n - (l1 - l0 + 1)),
+            _ => None,
+        };
         if self.built {
             let (r0, r1) = (self.row_starts[l0], self.row_starts[l1 + 1]);
             self.row_offs.splice(r0..r1, std::iter::repeat_n(0, n));
@@ -449,14 +457,17 @@ impl TextEditor {
             }
             if wrap_w != g.wrap_w {
                 self.rows.rows_stale();
-                // Long lines with layouts cached are cut again at once (as cached layouts are laid out again).
-                recut = (0..self.lines.len())
-                    .filter(|&l| {
-                        self.rows.chunks[l]
-                            .as_ref()
-                            .is_some_and(|c| c.chunked() && c.parts.iter().any(|p| p.lay.is_some()))
-                    })
-                    .collect();
+                // Long lines with layouts cached are cut again at once (as cached layouts are laid out again), from
+                // their shaped text.
+                for l in 0..self.lines.len() {
+                    let cached = self.rows.chunks[l]
+                        .as_ref()
+                        .is_some_and(|c| c.chunked() && c.parts.iter().any(|p| p.lay.is_some()));
+                    if let Some(ch) = cached.then(|| self.rows.chunks[l].take()).flatten() {
+                        self.rows.cached -= ch.cached();
+                        recut.push((l, *ch));
+                    }
+                }
                 self.rows.drop_chunks();
             } else {
                 // A new alignment moves rows along, not their breaks.
@@ -471,8 +482,8 @@ impl TextEditor {
         }
         (self.geo.font, self.geo.px, self.geo.lh, self.geo.wrap_w, self.geo.align) =
             (ctx.font.0, ctx.px, ctx.lh, wrap_w, self.align);
-        for l in recut {
-            self.base_chunks(ctx, l);
+        for (l, old) in recut {
+            self.recut(ctx, l, old);
         }
     }
 
@@ -487,6 +498,9 @@ impl TextEditor {
         };
         if offs.is_empty() {
             offs.push(0);
+        }
+        if self.composing().is_some_and(|c| c.0 == l) {
+            self.rows.comp_line = Some(l);
         }
         if offs.len() > 1 {
             self.rows.full.0 += offs[offs.len() - 1] as u64;
@@ -634,6 +648,13 @@ impl TextEditor {
 
     /// With wrapping: find the rows of the lines not rowed yet. A rich area's line heights too.
     pub(super) fn ensure_rows(&mut self, ctx: &Ctx) {
+        // Rows found with the composition in a line it has left (an edit or undo moved the caret) are found again.
+        if let Some(cl) = self.rows.comp_line.filter(|&cl| self.composing().map(|c| c.0) != Some(cl)) {
+            self.rows.comp_line = None;
+            if cl < self.lines.len() {
+                self.rows.line_stale(cl);
+            }
+        }
         self.ensure_heights(ctx);
         if !self.wrapping() {
             return;
@@ -1125,6 +1146,18 @@ impl TextEditor {
                 let sum: i64 = h.h.iter().map(|&v| i64::from(v)).sum();
                 if sum != h.total() || (0..n).any(|l| h.find(h.prefix(l)) != l && h.h[l] > 0) {
                     return Err(format!("height sums {} vs {sum}", h.total()));
+                }
+            }
+        }
+        // Every exact line whose layout is cached has its layout's rows (texts up to 64 KiB, not while composing).
+        if self.wrapping() && self.preedit.is_none() && self.total <= 1 << 16 {
+            for ll in 0..n {
+                let cached = self.rows.lays[ll].is_some() || self.rows.chunks[ll].as_ref().is_some_and(|c| c.chunked());
+                if cached && self.rows.known[ll] == Rowed::Exact {
+                    let fresh = self.rows_of_unrecorded(ctx, ll);
+                    if fresh != self.line_rows(ll) {
+                        return Err(format!("line {ll}'s rows {:?}, laid out {fresh:?}", self.line_rows(ll)));
+                    }
                 }
             }
         }

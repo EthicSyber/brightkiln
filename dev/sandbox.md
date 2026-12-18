@@ -2011,3 +2011,22 @@ GitHub). None of this applies on the maintainer's Mac.
   `LD_LIBRARY_PATH=target/release` (`data_smoke`, `display_smoke`, `gpu_display_smoke` "failed" to load the
   library otherwise). `cargo-1.91 clippy` with `/root/.cargo/bin` first on PATH runs 1.97's clippy driver against
   1.91's build: put `/usr/lib/rust-1.91/bin` first.
+
+## A new width without shaping (0.36, 2b3b)
+
+- Developed in a `git worktree` of the 2b3a commit (its own `CARGO_TARGET_DIR`, `nice -n 19`) while 2b3a's check
+  job ran: the differential test (150 seeds) and the new tests ran there at about half speed.
+- `Shaped` derives `PartialEq` through `Arc<Computed>` (compared by value), so a test can compare a joined shaping
+  with the whole one directly; style runs from separate shapings hold different `Arc`s for the same style, so the
+  join compares them by value too.
+- Pieces shaped on their own lose the kerning at their ends, so a test of joining needs a font that kerns (DejaVu
+  Sans kerns "AV"; bk_sans has no kerning) and pieces that run on past their cuts, as chunks do.
+- `text_chunks` (sandbox) found a line a tab stop wider in chunks: a tab's width is a step function of the pen
+  (`TabStops::width`, with a minimum gap), so positions "within a pixel" are not enough where a tab follows; only
+  the whole line's own float sum, in its own order and type, gives the same stops. Its first find was the harness's
+  (the horizontal scroll bar's thumb, a pixel apart with the widths, was compared as a selection rectangle).
+- A differential target is also a fuzzer for the code both sides share: `text_chunks`' third find was an old bug in
+  the editor (an undo while composing), which the area laid out whole had too. Run the check on the whole side in
+  the replay example (`WHOLE` failing as well says the bug predates the piece). To find a stale row's cause, check
+  every line's rows after every step (not only the caret's) and print the step and the line where they first part;
+  then a print in the suspect call (`caret_line_change`) gives the mechanism.

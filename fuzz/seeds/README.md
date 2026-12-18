@@ -18,7 +18,8 @@ cargo fuzz run editor_app fuzz/corpus/editor_app fuzz/seeds/editor_app -- -detec
   controls and invisible characters.
 
 - `text_chunks` (0.36 2b3): a 6-byte head (wrapping, rich text, the chunk sizes, the line lengths) and 80 to 480
-  bytes of steps (4 bytes each), random from a fixed seed: libFuzzer's first inputs are too short to hold a step.
+  bytes of steps (4 bytes each), random from a fixed seed: libFuzzer's first inputs are too short to hold a step. `undo-while-composing` (2b3b)
+  is the input that found an undo leaving a composition's rows behind.
 
 - `fontgen_source` (0.35): glyph text: bk_sans's whole source, excerpts leaning on accents and marks below,
   flips and mixed glyphs, nested uses, and a short source with bad uses (a cycle, a mark without its anchor).

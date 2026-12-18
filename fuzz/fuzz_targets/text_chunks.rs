@@ -63,7 +63,8 @@ fn drawn(ui: &mut Ui, v: Rect) -> (Vec<(i64, i64, u16)>, Vec<Rect>) {
             DrawCmd::Rect { rect, .. } => {
                 // Well inside the view (lines that do not wrap may sit a pixel apart at its edges).
                 let (x0, x1) = (rect.x.max(v.x + 2), (rect.x + rect.w).min(v.x + v.w - 2));
-                let (y0, y1) = (rect.y.max(v.y - 64), (rect.y + rect.h).min(v.y + v.h + 64));
+                // (Inside the view: not the scroll bars, whose thumbs follow widths a pixel apart.)
+                let (y0, y1) = (rect.y.max(v.y), (rect.y + rect.h).min(v.y + v.h));
                 if x1 <= x0 || y1 <= y0 {
                     continue;
                 }

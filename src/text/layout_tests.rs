@@ -747,3 +747,43 @@ fn drawing_lines_and_skipping_what_cannot_show() {
     l.draw_lines(&set, &mut s, 0, 0, 0..1, Some(crate::Color::new(0, 0, 255, 0)));
     assert!(s.as_bytes().iter().all(|&v| v == 0), "a transparent paint hides both");
 }
+
+/// 0.36 2b3b: shaped text cut and joined again is the text shaped whole; and a piece shaped on past where it is cut
+/// (as a long line's chunk is) joins the next piece's shaping as one shaping of both (DejaVu Sans kerns "AV").
+#[test]
+fn shaped_text_cuts_and_joins() {
+    let set = with_dejavu();
+    let text = "AVAVAV Two Ty AV Wa\u{301}VA To AVA";
+    let mut r = RichText::new(text, Style::new().size_px(20.0).family("DejaVu Sans"));
+    r.push_span(4..10, Style::new().color([1.0, 0.0, 0.0, 1.0])).unwrap();
+    let whole = set.shape(&r);
+    let kerned = whole.runs[0].glyphs[0].advance;
+    assert!(
+        kerned
+            < set.shape(&RichText::new("A", Style::new().size_px(20.0).family("DejaVu Sans"))).runs[0].glyphs[0]
+                .advance
+    );
+    let cuts = [0, 3, 7, 11, 17, text.len()];
+    let mut joined = Shaped { runs: Vec::new(), styles: Vec::new() };
+    for w in cuts.windows(2) {
+        joined.append(w[0], whole.slice(w[0]..w[1]));
+    }
+    assert_eq!(joined, whole);
+    // Pieces shaped on their own, each running on past its cut by a few bytes (letters at the cuts).
+    let sub = |a: usize, b: usize| {
+        let mut p = RichText::new(&text[a..b], Style::new().size_px(20.0).family("DejaVu Sans"));
+        if a < 10 && b > 4 {
+            p.push_span(4usize.saturating_sub(a)..(10 - a).min(b - a), Style::new().color([1.0, 0.0, 0.0, 1.0]))
+                .unwrap();
+        }
+        set.shape(&p)
+    };
+    let mut joined = Shaped { runs: Vec::new(), styles: Vec::new() };
+    for w in [(0, 3), (3, 9), (9, 15), (15, text.len())] {
+        let end = (w.1 + 4).min(text.len());
+        joined.append(w.0, sub(w.0, end).slice(0..w.1 - w.0));
+    }
+    assert_eq!(joined.runs, whole.runs);
+    let flat = |s: &Shaped| s.styles.iter().map(|x| (x.range.clone(), (*x.style).clone())).collect::<Vec<_>>();
+    assert_eq!(flat(&joined), flat(&whole));
+}

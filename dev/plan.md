@@ -427,6 +427,24 @@ a line composed in while not wrapping had no width measured (the field could not
 `python/tests/test_collide.py::test_slides_never_end_inside_anything` fails (a slide ending 0.0237 deep against the
 test's 0.02), with collide, physics and Python untouched since the base commit; it is for the collide area.
 
+## 2b3b: done
+
+A new width cuts a long line again from the shaped text its chunks hold (`TextEditor::recut`, `Shapes` in
+`text_chunks.rs`; `Shaped::slice`, `Shaped::append` and `Layout::new_shaped` in the text engine): each old chunk
+gives its own bytes' shaping (cached, or shaped again as it was when its layout was dropped), new chunks are cut from
+them and laid out without shaping. Decided on the way: an old chunk's own bytes come from its own shaping, which ran on
+past them, so the kerning between its last glyph and the next chunk's first is there as in the whole line; runs and
+style runs meeting at a join with the same key (or the same computed style) are joined, so the result is the whole
+line's shaping wherever the chunks' own shapings were (a test with DejaVu Sans's kerning checks it). Fixed on the way
+(found by `text_chunks`): lines that do not wrap keep each chunk's clusters' advances and start each chunk's pen
+where the whole line's pen is, summed in `f32` cluster by cluster (2b3a summed in `f64` and drew chunks at whole
+pixels; a pen a last bit off flipped a tab past its stop's threshold, a whole tab wider); a chunk without a tab is
+laid out again for a move only when it shows. Fixed: `editor_bench`'s caret at a middle byte inside a character. A chunk is shaped from the last character of an
+explicit script at or before its start (`shaping_start`), then cut, so every shaping of a chunk is the whole line's
+there. Fixed on the way (an old bug, in lines laid out whole too): an undo while composing could leave the
+composition's line with rows found with it (`Lines::comp_line` now remembers that line); `check_text_field` checks
+every cached wrapped line's rows.
+
 After piece 2 (asked in 2b3): the README and `LICENSE-MIT` name copyright and authorship as the maintainer's other
 projects on GitHub (EthicSyber) do: `Copyright (c) 2026 EthicSyber` in the MIT license (now "The brightkiln
 Authors"), and the README's License section saying so.
