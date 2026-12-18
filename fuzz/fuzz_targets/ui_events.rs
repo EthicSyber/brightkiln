@@ -26,6 +26,8 @@
 //! selection or the next typed text, rich text, undo and redo between the typing; its runs check themselves.
 //! 0.36 2b2b: the text area's links are hovered, Ctrl+clicked and opened by Ctrl+Enter, and copying and pasting
 //! (plain too, with Shift) carries styles between it and the text input; a link event names a link its widget has.
+//! 0.36 2b3: with the first byte's top bit the text fields lay their lines out in chunks of a few bytes, and each
+//! chunked line is checked against the line laid out whole.
 use brightkiln::actions::Mods;
 use brightkiln::keys::*;
 use brightkiln::text::{Align, RichText, Style};
@@ -271,7 +273,13 @@ fn check(ui: &mut Ui, grid: WidgetId, given: &[u64], ws: &[WidgetId]) {
 }
 
 fuzz_target!(|data: &[u8]| {
+    // 0.36 2b3: with the first byte's top bit, text fields lay lines of more than a few bytes out in chunks (each
+    // checked against the line laid out whole by `check_text_field`).
+    if data.first().is_some_and(|b| b & 0x80 != 0) {
+        brightkiln::ui::set_text_chunks(16 + usize::from(data[0] & 15), 4 + usize::from(data[0] >> 4 & 7));
+    }
     let (mut ui, ws, cmds, dialog, grid) = build();
+    brightkiln::ui::set_text_chunks(0, 0);
     let mut surface = Surface::new(64, 48);
     let mut given: Vec<u64> = Vec::new();
     for (n, op) in data.chunks(4).enumerate() {

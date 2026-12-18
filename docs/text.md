@@ -683,6 +683,9 @@ plain text until it needs more:
   takes the focus, and Tab walks its links before moving on.
 - **Text fields** edit by grapheme cluster and move by Unicode's words, wrap (`set_wrap` on a text area), align,
   show a placeholder while empty (`set_placeholder`), and lay out an IME composition inline.
+  A line of more than 8 KiB is laid out in chunks of about 4 KiB, cut where its rows start (wrapping) or at line
+  break opportunities (not wrapping), so typing into a megabyte-long line shapes a few kilobytes of it; it looks and
+  acts as the line laid out whole (0.36).
 
 ```rust
 use brightkiln::text::{Align, FontWeight, RichText, Style};
@@ -1017,6 +1020,10 @@ otherwise. Box drawing and block elements come with bk_mono, the terminal's font
   ignored); and Thai, Lao, Khmer and Myanmar break only at spaces (their breaks need a dictionary).
 - A rich text area keeps flat runs: rich text read back from it has the look it was given but not its nesting, and
   decorations of nested spans join into one, placed by each piece's own font.
+- A text field's line of more than 8 KiB is laid out in chunks (0.36): kerning between the last glyph of one chunk
+  and the first of the next is not applied (bk_sans has none), a line that does not wrap may sit a fraction of a
+  pixel from where the whole line would put it past a chunk's start, and a line that does not wrap and holds a line
+  or paragraph separator (U+2028, U+2029) is not cut. The first layout of such a line still shapes all of it.
 
 ## Where the numbers come from
 

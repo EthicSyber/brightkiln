@@ -646,3 +646,63 @@ fn word_segments_by_hand() {
     assert_eq!(prev_word_boundary(&long, 3000), 2);
     assert_eq!(next_word_boundary(&long, 3000), long.len());
 }
+
+/// 0.36 2b3: a window of a text's opportunities from a restart point is the whole text's, for every window of
+/// strings joined from the conformance file's cases (spaces, numbers, quotes and combining marks across joins).
+#[test]
+fn line_breaks_in_a_window_are_the_whole_texts() {
+    let text = unicode_test_file("LineBreakTest.txt");
+    let cases: Vec<String> = text.lines().filter_map(parse_case).map(|(s, _)| s).collect();
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let mut next = |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % n as u64) as usize
+    };
+    let mut windows = 0;
+    let mut restarts = 0;
+    for _ in 0..600 {
+        let mut s = String::new();
+        for _ in 0..1 + next(12) {
+            s.push_str(&cases[next(cases.len())]);
+            if next(3) == 0 {
+                s.push_str(["word ", "abc", " ", "12", "x\u{301}"][next(5)]);
+            }
+        }
+        let whole: Vec<LineBreak> = line_breaks(&s).collect();
+        let bounds: Vec<usize> = (0..=s.len()).filter(|&i| s.is_char_boundary(i)).collect();
+        for _ in 0..8 {
+            let from = bounds[next(bounds.len())];
+            let to = bounds[next(bounds.len())].max(from);
+            let want: Vec<LineBreak> = whole.iter().copied().filter(|b| b.offset > from && b.offset <= to).collect();
+            let got: Vec<LineBreak> = line_breaks_in(&s, from, to).collect();
+            assert_eq!(got, want, "{s:?} from {from} to {to}");
+            restarts += usize::from(restart_before(&s, from) > 0);
+            windows += 1;
+        }
+    }
+    assert!(restarts > windows / 4, "restarts {restarts} of {windows}: the windows must start inside the text");
+}
+
+/// 0.36 2b3: an edit at or after `context_end(pos)` leaves the opportunities before `pos` as they were.
+#[test]
+fn context_end_bounds_what_the_rules_look_at() {
+    let text = unicode_test_file("LineBreakTest.txt");
+    let cases: Vec<String> = text.lines().filter_map(parse_case).map(|(s, _)| s).collect();
+    let tails = ["", " ", "a", "1", "\u{301}", "(", ")", "\u{200d}", "\u{1f1e6}", "-", "\u{a0}", "\u{3000}x"];
+    for (i, s) in cases.iter().enumerate().step_by(7) {
+        for pos in (0..=s.len()).filter(|&p| s.is_char_boundary(p)) {
+            let end = context_end(s, pos);
+            if end > s.len() {
+                continue;
+            }
+            let before: Vec<LineBreak> = line_breaks(s).filter(|b| b.offset < pos).collect();
+            for t in tails.iter().chain([&cases[(i * 31 + pos) % cases.len()].as_str()]) {
+                let edited = format!("{}{t}", &s[..end]);
+                let after: Vec<LineBreak> = line_breaks(&edited).filter(|b| b.offset < pos).collect();
+                assert_eq!(after, before, "{s:?} pos {pos} end {end} then {t:?}");
+            }
+        }
+    }
+}

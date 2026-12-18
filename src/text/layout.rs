@@ -8,7 +8,7 @@ use super::style::{
     TaggedSpan,
 };
 use crate::font::{Face, GlyphId, Kerner};
-use crate::unicode::{general_category, grapheme_indices, line_breaks, BreakKind, GeneralCategory};
+use crate::unicode::{general_category, grapheme_indices, line_breaks, BreakKind, GeneralCategory, LineBreak};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -296,6 +296,11 @@ pub struct Layout {
     break_width: f32,
     /// The rich text's tagged spans, in the order pushed ([`Layout::span_at`]).
     tags: Vec<TaggedSpan>,
+    /// Where the pen starts on the first line (0.36 2b3: a piece of a longer line that does not wrap, so its tabs
+    /// stop where the whole line's would).
+    indent: f32,
+    /// The pen after the last line's clusters, before the letter spacing and kerning taken off its end.
+    end_pen: f32,
 }
 
 /// Widths within this of the line's width fit.
@@ -330,6 +335,19 @@ impl FontSet {
 
 impl Layout {
     fn new(set: &FontSet, text: &RichText, options: &LayoutOptions) -> Layout {
+        Layout::new_part(set, text, options, None, 0.0)
+    }
+
+    /// A layout of a piece of a longer text (0.36 2b3): with the break opportunities the whole text has there
+    /// (`breaks`, offsets in this text, the end left out; `None`: this text's own), the first line's pen starting
+    /// at `indent`.
+    pub(crate) fn new_part(
+        set: &FontSet,
+        text: &RichText,
+        options: &LayoutOptions,
+        breaks: Option<&[LineBreak]>,
+        indent: f32,
+    ) -> Layout {
         let shaped = set.shape(text);
         let root = Arc::new(text.root().compute(&Computed::default()));
         let t = text.text();
@@ -372,7 +390,15 @@ impl Layout {
         }
         let n = clusters.len();
         let mut opportunities = vec![None; n + 1];
-        for b in line_breaks(t) {
+        let own: Vec<LineBreak>;
+        let breaks = match breaks {
+            Some(b) => b,
+            None => {
+                own = line_breaks(t).collect();
+                &own
+            }
+        };
+        for &b in breaks.iter().filter(|b| b.offset <= t.len()) {
             let i = if b.offset >= t.len() { n } else { clusters.partition_point(|c| c.start < b.offset) };
             if i == n && b.offset < t.len() {
                 continue;
@@ -399,6 +425,8 @@ impl Layout {
             size: (0.0, 0.0),
             break_width: 0.0,
             tags: text.tagged_spans(),
+            indent: if indent.is_finite() { indent.max(0.0) } else { 0.0 },
+            end_pen: 0.0,
         };
         layout.run(set);
         layout
@@ -409,6 +437,23 @@ impl Layout {
     pub fn relayout(&mut self, set: &FontSet, options: &LayoutOptions) {
         self.options = options.clean();
         self.run(set);
+    }
+
+    /// [`Self::relayout`] with the first line's pen starting at `indent` (0.36 2b3).
+    pub(crate) fn relayout_part(&mut self, set: &FontSet, options: &LayoutOptions, indent: f32) {
+        self.indent = if indent.is_finite() { indent.max(0.0) } else { 0.0 };
+        self.relayout(set, options);
+    }
+
+    /// Where the first line's pen starts (0.36 2b3).
+    pub(crate) fn indent(&self) -> f32 {
+        self.indent
+    }
+
+    /// The pen after the last line's clusters, before the letter spacing and kerning taken off its end (0.36 2b3:
+    /// where the next piece of a line that does not wrap starts).
+    pub(crate) fn end_pen(&self) -> f32 {
+        self.end_pen
     }
 
     /// The text.
@@ -472,6 +517,7 @@ impl Layout {
         self.break_width = space;
         let tab_interval = self.options.tab_size * (space + self.root.letter_spacing);
         let tab = TabStops { interval: tab_interval, min: ch * 0.5 };
+        self.end_pen = self.indent;
         for c in &mut self.clusters {
             c.lead_offset = 0.0;
             c.lead_advance = 0.0;
@@ -568,7 +614,7 @@ impl Layout {
     ) -> (usize, LineEnd) {
         let n = self.clusters.len();
         let width = self.options.width;
-        let mut pen = 0.0f32;
+        let mut pen = if s == 0 { self.indent } else { 0.0 };
         // The last cluster that does not hang: index, start and end.
         let mut content: Option<(usize, f32, f32)> = None;
         let mut last_ok: Option<usize> = None;
@@ -618,7 +664,8 @@ impl Layout {
 
     /// Places the clusters `s..b` of a new line: their x and widths, its visible and hanging widths.
     fn place(&mut self, s: usize, b: usize, lead: Option<(f32, f32, f32)>, tail: f32, end: LineEnd, tab: TabStops) {
-        let mut pen = 0.0f32;
+        let start = if s == 0 { self.indent } else { 0.0 };
+        let mut pen = start;
         for i in s..b {
             let w = self.width_at(i, pen, if i == s { lead } else { None }, tab);
             let c = &mut self.clusters[i];
@@ -626,6 +673,7 @@ impl Layout {
             c.w = w;
             pen += w;
         }
+        self.end_pen = pen;
         if let Some((_, ro, ra)) = lead {
             self.clusters[s].lead_offset = ro;
             self.clusters[s].lead_advance = ra;
@@ -646,7 +694,7 @@ impl Layout {
             let c = &mut self.clusters[t];
             c.w = (c.w - c.ls).max(0.0);
         }
-        let mut pen = 0.0f32;
+        let mut pen = start;
         for c in &mut self.clusters[s..b] {
             c.x = pen;
             pen += c.w;

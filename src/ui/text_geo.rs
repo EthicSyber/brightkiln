@@ -22,6 +22,13 @@ use super::*;
 use crate::text::{Affinity, Align, FontSet, Layout, LayoutOptions, RichText};
 use std::sync::Arc;
 
+#[path = "text_chunks.rs"]
+mod chunks;
+pub use chunks::set_text_chunks;
+#[cfg(test)]
+pub(super) use chunks::PARTS_LAID;
+use chunks::{Chunks, Piece};
+
 /// How many bytes of a text area's text its cached layouts may hold.
 pub(super) const CACHE_TEXT: usize = 1 << 20;
 
@@ -104,6 +111,11 @@ pub(super) struct Lines {
     composed: Option<(usize, usize, String, Arc<Layout>)>,
     /// A rich text area's line heights (0.36 2b2a2; `None` until rows are found, and always for plain text).
     hts: Option<Heights>,
+    /// Long lines' chunks (0.36 2b3; `text_chunks.rs`), and the composed line's while composing in a long line.
+    chunks: Vec<Option<Box<Chunks>>>,
+    composed_ch: Option<(usize, usize, String, Box<Chunks>)>,
+    /// Lines of more bytes than the first are laid out in chunks of about the second ([`set_text_chunks`]).
+    sizes: (usize, usize),
 }
 
 /// Each line's height in physical pixels (all its rows), known from its layout or guessed, with their sums in a
@@ -188,7 +200,14 @@ impl Heights {
 
 impl Lines {
     pub(super) fn new(lines: usize) -> Lines {
-        Lines { lays: vec![None; lines], widths: vec![None; lines], est_above: estimate_above(), ..Lines::default() }
+        Lines {
+            lays: vec![None; lines],
+            widths: vec![None; lines],
+            chunks: vec![None; lines],
+            est_above: estimate_above(),
+            sizes: chunks::sizes(),
+            ..Lines::default()
+        }
     }
 
     /// Lines `l0..=l1` became `n` lines: their layouts, widths, rows and heights are gone.
@@ -201,7 +220,12 @@ impl Lines {
         }
         self.lays.splice(l0..=l1, std::iter::repeat_n(None, n));
         self.widths.splice(l0..=l1, std::iter::repeat_n(None, n));
+        for ch in self.chunks[l0..=l1].iter().flatten() {
+            self.cached -= ch.cached();
+        }
+        self.chunks.splice(l0..=l1, std::iter::repeat_n(None, n));
         self.composed = None;
+        self.composed_ch = None;
         if self.built {
             let (r0, r1) = (self.row_starts[l0], self.row_starts[l1 + 1]);
             self.row_offs.splice(r0..r1, std::iter::repeat_n(0, n));
@@ -223,7 +247,15 @@ impl Lines {
         if let Some((lay, _)) = self.lays.get_mut(l).and_then(Option::take) {
             self.cached -= lay.text().len();
         }
+        if let Some(ch) = self.chunks.get_mut(l).and_then(|c| c.as_deref_mut()) {
+            for p in &mut ch.parts {
+                if let Some((lay, _)) = p.lay.take() {
+                    self.cached -= lay.text().len();
+                }
+            }
+        }
         self.composed = None;
+        self.composed_ch = None;
     }
 
     /// Forget every layout and width (wrapping was switched).
@@ -234,19 +266,33 @@ impl Lines {
     /// Forget every layout (the font or size changed).
     fn clear(&mut self) {
         let n = self.lays.len();
-        *self = Lines { tick: self.tick, est_above: self.est_above, ..Lines::new(n) };
+        *self = Lines { tick: self.tick, est_above: self.est_above, sizes: self.sizes, ..Lines::new(n) };
     }
 
     /// Every line's rows must be found again (the width changed); cached layouts are laid out again at once.
     pub(super) fn rows_stale(&mut self) {
         self.built = false;
         self.composed = None;
+        self.composed_ch = None;
         self.hts = None;
+    }
+
+    /// Forget every long line's chunks (the width changed: they are cut where rows start).
+    fn drop_chunks(&mut self) {
+        for ch in self.chunks.iter_mut().filter_map(Option::take) {
+            self.cached -= ch.cached();
+        }
+        self.composed_ch = None;
     }
 
     /// Line `l`'s rows must be found again (the composition changed in it).
     pub(super) fn line_stale(&mut self, l: usize) {
         self.composed = None;
+        self.composed_ch = None;
+        // Its width is measured again (with or without the composition).
+        if let Some(w) = self.widths.get_mut(l) {
+            *w = None;
+        }
         if self.built && self.known.get(l).copied() == Some(Rowed::Exact) {
             self.known[l] = Rowed::Fresh;
             self.unknown += 1;
@@ -320,6 +366,10 @@ impl TextEditor {
             let text = format!("{}{}{}", &line[..cb], pre, &line[cb..]);
             debug_assert_eq!(text.len(), line.len() + n);
             let lay = Arc::new(ctx.set.layout(&self.line_rich(ctx, l, &text, Some((cb, n))), &self.options()));
+            // The line's width while composing is the composed line's (so the caret can be scrolled to).
+            if !self.wrapping() {
+                self.rows.widths[l] = Some(lay.size().0.ceil().clamp(0.0, 1e9) as i32);
+            }
             self.rows.composed = Some((cl, cb, pre.clone(), lay.clone()));
             return lay;
         }
@@ -327,13 +377,19 @@ impl TextEditor {
         let tick = if used_now { self.rows.tick } else { 0 };
         if let Some((lay, used)) = &mut self.rows.lays[l] {
             *used = (*used).max(tick);
-            return lay.clone();
+            let lay = lay.clone();
+            if !self.wrapping() && self.rows.widths[l].is_none() {
+                self.rows.widths[l] = Some(lay.size().0.ceil().clamp(0.0, 1e9) as i32);
+            }
+            return lay;
         }
         let lay = Arc::new(ctx.set.layout(&self.line_rich(ctx, l, &self.lines[l], None), &self.options()));
         if !self.wrapping() {
             self.rows.widths[l] = Some(lay.size().0.ceil().clamp(0.0, 1e9) as i32);
         }
-        self.note_height(ctx, l, &lay);
+        if let Some(lh) = self.rows.hts.as_ref().map(|h| h.lh) {
+            self.note_height_px(ctx, l, lay_height(&lay, lh));
+        }
         self.rows.cached += self.lines[l].len();
         self.rows.lays[l] = Some((lay.clone(), tick));
         if self.rows.cached > CACHE_TEXT {
@@ -346,19 +402,34 @@ impl TextEditor {
     /// quarters of its budget.
     fn evict(&mut self, keep: usize) {
         let frame = self.rows.frame;
-        let mut old: Vec<(u64, usize)> = self
+        let old_enough = |u: u64| u < frame || u == 0;
+        let mut old: Vec<(u64, usize, usize)> = self
             .rows
             .lays
             .iter()
             .enumerate()
-            .filter_map(|(l, e)| e.as_ref().filter(|(_, u)| (*u < frame || *u == 0) && l != keep).map(|(_, u)| (*u, l)))
+            .filter_map(|(l, e)| {
+                e.as_ref().filter(|(_, u)| old_enough(*u) && l != keep).map(|(_, u)| (*u, l, usize::MAX))
+            })
             .collect();
+        // Long lines' parts too, one by one (their geometry stays).
+        for (l, ch) in self.rows.chunks.iter().enumerate().filter(|(l, _)| *l != keep) {
+            for (j, p) in ch.iter().flat_map(|c| c.parts.iter()).enumerate() {
+                if let Some((_, u)) = p.lay.as_ref().filter(|(_, u)| old_enough(*u)) {
+                    old.push((*u, l, j));
+                }
+            }
+        }
         old.sort_unstable();
-        for (_, l) in old {
+        for (_, l, j) in old {
             if self.rows.cached <= CACHE_TEXT / 4 * 3 {
                 break;
             }
-            if let Some((lay, _)) = self.rows.lays[l].take() {
+            let taken = match j {
+                usize::MAX => self.rows.lays[l].take(),
+                _ => self.rows.chunks[l].as_deref_mut().and_then(|c| c.parts[j].lay.take()),
+            };
+            if let Some((lay, _)) = taken {
                 self.rows.cached -= lay.text().len();
             }
         }
@@ -368,6 +439,7 @@ impl TextEditor {
     /// longer match are dropped (cached ones laid out again at a new width without shaping).
     pub(super) fn set_geo(&mut self, ctx: &Ctx, wrap_w: i32) {
         let g = self.geo;
+        let mut recut = Vec::new();
         if ctx.font.0 != g.font || ctx.px.to_bits() != g.px.to_bits() || ctx.lh != g.lh {
             self.rows.clear();
         } else if self.wrapping() && (wrap_w != g.wrap_w || self.align != g.align) {
@@ -377,17 +449,42 @@ impl TextEditor {
             }
             if wrap_w != g.wrap_w {
                 self.rows.rows_stale();
+                // Long lines with layouts cached are cut again at once (as cached layouts are laid out again).
+                recut = (0..self.lines.len())
+                    .filter(|&l| {
+                        self.rows.chunks[l]
+                            .as_ref()
+                            .is_some_and(|c| c.chunked() && c.parts.iter().any(|p| p.lay.is_some()))
+                    })
+                    .collect();
+                self.rows.drop_chunks();
+            } else {
+                // A new alignment moves rows along, not their breaks.
+                for ch in self.rows.chunks.iter_mut().flatten() {
+                    for (lay, _) in ch.parts.iter_mut().filter_map(|p| p.lay.as_mut()) {
+                        Arc::make_mut(lay).relayout(ctx.set, &opts);
+                    }
+                }
             }
             self.rows.composed = None;
+            self.rows.composed_ch = None;
         }
         (self.geo.font, self.geo.px, self.geo.lh, self.geo.wrap_w, self.geo.align) =
             (ctx.font.0, ctx.px, ctx.lh, wrap_w, self.align);
+        for l in recut {
+            self.base_chunks(ctx, l);
+        }
     }
 
     /// Line `l`'s row starts (bytes of the line) from its layout.
     fn rows_of(&mut self, ctx: &Ctx, l: usize) -> Vec<u32> {
-        let lay = self.lay_as(ctx, l, false);
-        let mut offs: Vec<u32> = lay.lines().iter().map(|r| self.line_byte(l, r.range.start) as u32).collect();
+        let mut offs: Vec<u32> = if self.ensure_chunks(ctx, l) {
+            let ch = self.line_chunks(l).expect("chunked");
+            ch.row_starts().map(|b| self.line_byte(l, b) as u32).collect()
+        } else {
+            let lay = self.lay_as(ctx, l, false);
+            lay.lines().iter().map(|r| self.line_byte(l, r.range.start) as u32).collect()
+        };
         if offs.is_empty() {
             offs.push(0);
         }
@@ -417,7 +514,7 @@ impl TextEditor {
 
     /// Rows for line `l` without shaping it: exact from its cached layout, else estimated.
     fn cheap_rows(&mut self, ctx: &Ctx, l: usize) -> (Vec<u32>, Rowed) {
-        if self.rows.lays[l].is_some() {
+        if self.rows.lays[l].is_some() || self.rows.chunks[l].as_ref().is_some_and(|c| c.chunked()) {
             (self.rows_of(ctx, l), Rowed::Exact)
         } else {
             (vec![0; self.guess_rows(ctx, l)], Rowed::Guess)
@@ -592,13 +689,19 @@ impl TextEditor {
         }
         let lh = ctx.lh.max(1);
         let (mut h, mut k) = (Vec::with_capacity(n), Vec::with_capacity(n));
+        let wrap = self.wrapping();
         for l in 0..n {
-            match &self.rows.lays[l] {
-                Some((lay, _)) => {
+            let ch = self.rows.chunks[l].as_deref().filter(|c| c.chunked());
+            match (&self.rows.lays[l], ch) {
+                (Some((lay, _)), _) => {
                     h.push(lay_height(lay, lh));
                     k.push(true);
                 }
-                None => {
+                (None, Some(ch)) => {
+                    h.push(ch.height(wrap).round().clamp(1.0, 1e9) as i32);
+                    k.push(true);
+                }
+                (None, None) => {
                     h.push((self.line_rows(l).len() as i32).saturating_mul(lh).max(1));
                     k.push(false);
                 }
@@ -621,14 +724,13 @@ impl TextEditor {
         self.rows.hts = Some(hts);
     }
 
-    /// Line `l` was laid out: a rich area keeps its height, and a line above the view's first moves the scrolling by
+    /// Line `l` was laid out, `v` high: a rich area keeps its height, and a line above the view's first moves the scrolling by
     /// what it gained or lost (so what shows stays put).
-    fn note_height(&mut self, ctx: &Ctx, l: usize, lay: &Layout) {
+    fn note_height_px(&mut self, ctx: &Ctx, l: usize, v: i32) {
         let Some(hts) = &mut self.rows.hts else { return };
         if l >= hts.h.len() {
             return;
         }
-        let v = lay_height(lay, hts.lh);
         if hts.known[l] && hts.h[l] == v {
             return;
         }
@@ -654,6 +756,17 @@ impl TextEditor {
             return guess;
         }
         let total = hts.h[l];
+        if self.long(l) && self.ensure_chunks(ctx, l) {
+            let wrap = self.wrapping();
+            let ch = self.line_chunks(l).expect("chunked");
+            let n = ch.row_count(wrap);
+            if k >= n {
+                return guess;
+            }
+            let top = ch.row_top(k, wrap).round() as i64;
+            let bottom = if k + 1 < n { ch.row_top(k + 1, wrap).round() as i64 } else { i64::from(total) };
+            return (top, (bottom - top).clamp(1, i64::from(i32::MAX)) as i32);
+        }
         let lay = self.lay_as(ctx, l, false);
         let lines = lay.lines();
         match lines.get(k) {
@@ -691,6 +804,19 @@ impl TextEditor {
         let within = y - hts.prefix(l);
         let n = self.line_rows(l).len();
         let mut k = 0;
+        if self.long(l) && n > 8 {
+            // A long line's rows: the last whose top is at or above `within`.
+            let (mut lo, mut hi) = (0, n - 1);
+            while lo < hi {
+                let mid = (lo + hi).div_ceil(2);
+                if self.row_in_line(ctx, l, mid).0 <= within {
+                    lo = mid;
+                } else {
+                    hi = mid - 1;
+                }
+            }
+            k = lo;
+        }
         while k + 1 < n && self.row_in_line(ctx, l, k + 1).0 <= within {
             k += 1;
         }
@@ -720,6 +846,9 @@ impl TextEditor {
         };
         if self.composing().is_some_and(|c| c.0 == l) {
             return None;
+        }
+        if let Some(ch) = self.rows.chunks.get(l).and_then(|c| c.as_deref()).filter(|c| c.chunked()) {
+            return self.chunk_link_at(ch, (y - top) as f64 + 0.5, f64::from(x - self.shift(l)) + 0.5);
         }
         let (lay, _) = self.rows.lays.get(l)?.as_ref()?;
         let ly = (y - top) as f32 + 0.5;
@@ -819,28 +948,31 @@ impl TextEditor {
     /// included (the caret at its cursor's end).
     pub(super) fn caret_at(&mut self, ctx: &Ctx) -> (f32, usize) {
         let (row, l, k) = self.pos_row(self.caret, self.affinity);
-        let lay = self.lay(ctx, l);
         let mut b = self.lay_byte(l, self.caret - self.starts[l]);
         let mut aff = self.affinity;
         if let Some((p, cursor)) = &self.preedit {
             b += cursor.map_or(p.len(), |c| c.1);
             aff = Affinity::Downstream;
         }
-        let r = lay.caret(b, aff);
+        let pc = self.piece_at(ctx, l, b, aff, true);
+        let r = pc.lay.caret(b - pc.base, aff);
         // The composition may move the caret to another row of its line.
-        let k2 = lay.lines().iter().position(|ln| (ln.top - r.y).abs() < 1e-3).unwrap_or(k);
-        (r.x + self.shift(l) as f32, row - k + k2)
+        let k2 = pc.line_at_y(r.y).and_then(|i| pc.row_of(i)).unwrap_or(k);
+        (r.x + pc.dx + self.shift(l) as f32, row - k + k2)
     }
 
     /// The x a click or a vertical move aims at on row `k` of line `l` (physical pixels from the line's left
     /// edge): the position there and its affinity.
     pub(super) fn pos_at(&mut self, ctx: &Ctx, l: usize, k: usize, x: f32) -> (usize, Affinity) {
-        let lay = self.lay(ctx, l);
-        let Some(line) = lay.lines().get(k.min(lay.lines().len().saturating_sub(1))) else {
+        let xl = x - self.shift(l) as f32;
+        let pc = self.piece_on_row(ctx, l, k, xl, true);
+        let lines = pc.lay.lines();
+        let i = k.saturating_sub(pc.row0).min(pc.rows.saturating_sub(1)).min(lines.len().saturating_sub(1));
+        let Some(line) = lines.get(i) else {
             return (self.starts[l], Affinity::Downstream);
         };
-        let (b, aff) = lay.offset_at(x - self.shift(l) as f32, line.top + line.height * 0.5);
-        (self.starts[l] + self.line_byte(l, b), aff)
+        let (b, aff) = pc.lay.offset_at(xl - pc.dx, line.top + line.height * 0.5);
+        (self.starts[l] + self.line_byte(l, b + pc.base), aff)
     }
 
     /// Move the caret `delta` rows (keeping the x it aims at); past the first or last row, to the very start or
@@ -899,7 +1031,7 @@ impl TextEditor {
     pub(super) fn measured_width(&mut self, ctx: &Ctx, first: usize, last: usize) -> i32 {
         let caret_line = self.lc(self.caret).0;
         for l in (first..last.min(self.lines.len())).chain([caret_line]) {
-            if self.rows.widths[l].is_none() {
+            if self.rows.widths[l].is_none() && !self.ensure_chunks(ctx, l) {
                 self.lay(ctx, l);
             }
         }
@@ -978,6 +1110,13 @@ impl TextEditor {
                         return Err(format!("line {l}: height {} known, laid out {}", h.h[l], lay_height(lay, h.lh)));
                     }
                 }
+                let ch = self.rows.chunks[l].as_deref().filter(|c| c.chunked());
+                if let (true, Some(ch)) = (h.known[l], ch) {
+                    let v = ch.height(self.wrapping()).round().clamp(1.0, 1e9) as i32;
+                    if v != h.h[l] {
+                        return Err(format!("line {l}: height {} known, {v} in chunks", h.h[l]));
+                    }
+                }
                 if h.h[l] < 1 {
                     return Err(format!("line {l}: height {}", h.h[l]));
                 }
@@ -1002,13 +1141,20 @@ impl TextEditor {
         if self.wrapping() && exact && fresh != self.line_rows(l) {
             return Err(format!("line {l}'s rows {:?}, laid out {:?}", self.line_rows(l), fresh));
         }
-        let lay = self.lay(ctx, l);
+        // Long lines laid out in chunks: against the lines laid out whole.
+        for cl in 0..n {
+            if self.long(cl) {
+                self.check_chunks(ctx, cl)?;
+            }
+        }
         let bt = self.caret - self.starts[l];
         if !crate::unicode::is_grapheme_boundary(&self.lines[l], bt) {
             return Ok(());
         }
-        let c = lay.caret(bt, self.affinity);
-        let kl = lay.lines().iter().position(|ln| (ln.top - c.y).abs() < 1e-3);
+        let pc = self.piece_at(ctx, l, bt, self.affinity, true);
+        let lay = &pc.lay;
+        let c = lay.caret(bt - pc.base, self.affinity);
+        let kl = pc.line_at_y(c.y).map(|i| pc.row0 + i);
         if exact && kl.is_some_and(|kl| kl != k) {
             return Err(format!("caret {} on row {k}, laid out on {kl:?}", self.caret));
         }
@@ -1016,7 +1162,7 @@ impl TextEditor {
         if c.y < mid && mid < c.y + c.h {
             let (o2, a2) = lay.offset_at(c.x, mid);
             if lay.caret(o2, a2) != c {
-                return Err(format!("caret byte {bt} ({:?}) found as {o2} ({a2:?})", self.affinity));
+                return Err(format!("caret byte {bt} ({:?}) found as {} ({a2:?})", self.affinity, o2 + pc.base));
             }
             #[cfg(test)]
             ROUND_TRIPS.with(|c| c.set(c.get() + 1));
@@ -1087,8 +1233,17 @@ fn draw_rows(
         let (l, k0) = e.line_of_row(r);
         let rows_here = e.line_rows(l).len();
         let k1 = (k0 + (last - r)).min(rows_here);
-        let lay = e.lay(ctx, l);
         let x0 = ox + e.shift(l);
+        // The pieces showing (a long line's parts in the rows drawn, or across the view; else the line's layout).
+        // (A glyph starting a little left of the view may still reach into it.)
+        let xs = ((look.view.x - x0) as f32 - 2.0 * ctx.px, (look.view.x + look.view.w - x0) as f32);
+        let pieces = e.pieces(ctx, l, k0..k1, xs, true);
+        let many = pieces.len() > 1;
+        // A piece's part of a range of the line's layout (with the composition), relative to the piece's text.
+        let part_of = |pc: &Piece, a: usize, b: usize| {
+            let (pa, pb) = (a.max(pc.base), b.min(pc.base + pc.lay.text().len()));
+            (pa < pb || (pa == pb && !many)).then(|| pa - pc.base..pb - pc.base)
+        };
         let line_row = r - k0;
         // Selection.
         if selecting {
@@ -1097,26 +1252,33 @@ fn draw_rows(
                 let ba = e.lay_byte(l, a.max(ls) - ls);
                 let bb = e.lay_byte(l, b.min(le) - ls);
                 let mut rects: Vec<(usize, Rect)> = Vec::new();
-                for rect in lay.selection_rects(ba..bb) {
-                    let Some(k) = lay.lines().iter().position(|ln| (ln.top - rect.y).abs() < 1e-3) else { continue };
-                    if k < k0 || k >= k1 {
-                        continue;
+                for pc in &pieces {
+                    let Some(range) = part_of(pc, ba, bb) else { continue };
+                    for rect in pc.lay.selection_rects(range) {
+                        let Some(k) = pc.line_at_y(rect.y).and_then(|i| pc.row_of(i)) else { continue };
+                        if k < k0 || k >= k1 {
+                            continue;
+                        }
+                        let xa = (x0 as f32 + pc.dx + rect.x).round() as i32;
+                        let xb = (x0 as f32 + pc.dx + rect.x + rect.w).round() as i32;
+                        let r = line_row + k;
+                        rects.push((k, Rect { x: xa, y: row_y(r), w: xb - xa, h: row_h(r) }));
                     }
-                    let (xa, xb) = ((x0 as f32 + rect.x).round() as i32, (x0 as f32 + rect.x + rect.w).round() as i32);
-                    let r = line_row + k;
-                    rects.push((k, Rect { x: xa, y: row_y(r), w: xb - xa, h: row_h(r) }));
                 }
                 // The line break, selected: a little more after the line's last row (a mark of its own on an empty
                 // or unselected row).
-                let kl = lay.lines().len().saturating_sub(1);
-                if b > le && l + 1 < e.lines.len() && (k0..k1).contains(&kl) {
-                    let end = lay.caret(lay.text().len(), Affinity::Downstream);
-                    let x = (x0 as f32 + end.x).round() as i32;
-                    match rects.iter_mut().find(|(k, r)| *k == kl && r.x + r.w == x) {
-                        Some((_, r)) => r.w += look.nl_w,
-                        None => {
-                            let r = line_row + kl;
-                            rects.push((kl, Rect { x, y: row_y(r), w: look.nl_w, h: row_h(r) }))
+                let end_piece = pieces.iter().find(|pc| pc.base + pc.lay.text().len() == e.lines[l].len());
+                if let (true, Some(pc)) = (b > le && l + 1 < e.lines.len(), end_piece) {
+                    let kl = pc.row0 + pc.lay.lines().len().saturating_sub(1);
+                    if (k0..k1).contains(&kl) {
+                        let end = pc.lay.caret(pc.lay.text().len(), Affinity::Downstream);
+                        let x = (x0 as f32 + pc.dx + end.x).round() as i32;
+                        match rects.iter_mut().find(|(k, r)| *k == kl && r.x + r.w == x) {
+                            Some((_, r)) => r.w += look.nl_w,
+                            None => {
+                                let r = line_row + kl;
+                                rects.push((kl, Rect { x, y: row_y(r), w: look.nl_w, h: row_h(r) }))
+                            }
                         }
                     }
                 }
@@ -1128,23 +1290,28 @@ fn draw_rows(
             }
         }
         // Text: one command while rows sit at the line height, else one per row.
-        if look.color.a > 0 && !lay.text().is_empty() {
-            let lines = lay.lines();
+        for pc in pieces.iter().filter(|pc| look.color.a > 0 && !pc.lay.text().is_empty()) {
+            let lines = pc.lay.lines();
             // Baselines on the pixel rows `Font` would draw them on (see `label::baseline_fix`), for rows of the
             // line height.
-            let fix = lines
-                .first()
-                .filter(|l| l.height.round() as i32 == look.lh)
-                .map_or(0, |l| ctx.ascent.round() as i32 - (l.baseline - l.top).round() as i32);
-            let mut k = k0;
-            while k < k1.min(lines.len()) {
-                let top = |k: usize| row_y(line_row + k) - lines[k].top.round() as i32 + fix;
+            let (fh, fa) = pc.first;
+            let fix = if fh.round() as i32 == look.lh { ctx.ascent.round() as i32 - fa.round() as i32 } else { 0 };
+            let dy = pc.dy.round() as i32;
+            let hi = k1.min(pc.row0 + pc.rows).saturating_sub(pc.row0).min(lines.len());
+            let mut k = k0.saturating_sub(pc.row0);
+            while k < hi {
+                // Where the line laid out whole would put it (a part's own tops differ by its top's fraction).
+                let top = |k: usize| {
+                    let t = (pc.top + f64::from(lines[k].top)).round() as i32 - pc.top.round() as i32;
+                    row_y(line_row + pc.row0 + k) - t + fix + dy
+                };
                 let mut end = k + 1;
-                while end < k1.min(lines.len()) && top(end) == top(k) {
+                while end < hi && top(end) == top(k) {
                     end += 1;
                 }
-                let layout = lay.clone();
-                cmds.push(DrawCmd::Layout { x: x0, y: top(k), layout, lines: k..end, color: look.color });
+                let layout = pc.lay.clone();
+                let x = x0 + pc.dx as i32;
+                cmds.push(DrawCmd::Layout { x, y: top(k), layout, lines: k..end, color: look.color });
                 k = end;
             }
         }
@@ -1152,17 +1319,18 @@ fn draw_rows(
         if let (Some((p, cursor)), Some((cl, cb, n))) = (e.preedit.clone(), e.composing()) {
             if cl == l && look.focused && look.color.a > 0 {
                 let underline = |range: std::ops::Range<usize>, h: i32, cmds: &mut Vec<DrawCmd>| {
-                    for rect in lay.selection_rects(range) {
-                        let Some(k) = lay.lines().iter().position(|ln| (ln.top - rect.y).abs() < 1e-3) else {
-                            continue;
-                        };
-                        if k < k0 || k >= k1 {
-                            continue;
+                    for pc in &pieces {
+                        let Some(part) = part_of(pc, range.start, range.end) else { continue };
+                        for rect in pc.lay.selection_rects(part) {
+                            let Some(k) = pc.line_at_y(rect.y).and_then(|i| pc.row_of(i)) else { continue };
+                            if k < k0 || k >= k1 {
+                                continue;
+                            }
+                            let xa = (x0 as f32 + pc.dx + rect.x).round() as i32;
+                            let xb = (x0 as f32 + pc.dx + rect.x + rect.w).round() as i32;
+                            let y = row_y(line_row + k) + row_h(line_row + k) - h;
+                            cmds.push(DrawCmd::Rect { rect: Rect { x: xa, y, w: xb - xa, h }, color: look.color });
                         }
-                        let xa = (x0 as f32 + rect.x).round() as i32;
-                        let xb = (x0 as f32 + rect.x + rect.w).round() as i32;
-                        let y = row_y(line_row + k) + row_h(line_row + k) - h;
-                        cmds.push(DrawCmd::Rect { rect: Rect { x: xa, y, w: xb - xa, h }, color: look.color });
                     }
                 };
                 // Rectangles of the composition alone (its own selection's rectangles, without hanging space).
@@ -1260,8 +1428,11 @@ pub(in crate::ui) fn draw(ui: &mut Ui, cmds: &mut Vec<DrawCmd>, id: WidgetId, pa
     let caret_rect = if !e.multi {
         e.set_geo(&ctx, 0);
         e.geo.view = cb;
-        let lay = e.lay(&ctx, 0);
-        let tw = lay.size().0.ceil() as i32;
+        let tw = if e.ensure_chunks(&ctx, 0) {
+            e.rows.widths[0].unwrap_or(0)
+        } else {
+            e.lay(&ctx, 0).size().0.ceil() as i32
+        };
         let th = ctx.lh;
         // Scroll so the caret (and the composition) shows, and no further than the text needs.
         let caret_x = (e.caret_at(&ctx).0.round() as i32) - e.shift(0);

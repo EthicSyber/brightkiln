@@ -12,6 +12,7 @@ mod geo;
 #[path = "text_rich.rs"]
 mod rich;
 
+pub use geo::set_text_chunks;
 use geo::{Ctx, Lines};
 pub(super) use rich::ClipRuns;
 use rich::{Ins, Rich, RunLines};
@@ -407,8 +408,10 @@ impl TextEditor {
         for s in &mut self.cstarts[l1 + 1..] {
             *s = (*s as isize + cdelta) as usize;
         }
+        let kept = self.keep_chunks((l0, c0), (l1, c1), &new, text);
         self.lines.splice(l0..=l1, new);
         self.rows.splice(l0, l1, n);
+        self.put_kept(l0, n, kept);
         let (mut s, mut cs) = (self.starts[l0], self.cstarts[l0]);
         let mut add = Vec::with_capacity(n - 1);
         let mut cadd = Vec::with_capacity(n - 1);

@@ -951,3 +951,319 @@ fn estimated_rich_rows_stay_consistent() {
     }
     ESTIMATE_ABOVE.with(|c| c.set(CACHE_TEXT));
 }
+
+// ---------------------------------------------------------------- long lines in chunks (0.36 2b3)
+
+use crate::ui::set_text_chunks;
+
+/// The glyphs drawn (rounded to a 64th of a pixel: their glyph, x and baseline) and every rectangle (selection,
+/// caret, composition), in order.
+fn drawn(ui: &mut Ui) -> (Vec<(i64, i64, u16)>, Vec<Rect>) {
+    let (mut glyphs, mut rects) = (Vec::new(), Vec::new());
+    for c in ui.draw_list() {
+        match c {
+            DrawCmd::Layout { x, y, layout, lines, .. } => {
+                for g in layout.glyphs().iter().filter(|g| lines.contains(&g.line)) {
+                    let gx = ((*x as f32 + g.x) * 64.0).round() as i64;
+                    let gy = ((*y as f32 + g.baseline) * 64.0).round() as i64;
+                    glyphs.push((gy, gx, g.glyph.0));
+                }
+            }
+            DrawCmd::Rect { rect, .. } => rects.push(*rect),
+            _ => {}
+        }
+    }
+    glyphs.sort_unstable();
+    (glyphs, rects)
+}
+
+/// Each glyph of `a` in `inner` (x in 64ths of a pixel) found in `b` (each once), within `tol` 64ths along x and half
+/// a pixel down (a long line's part is drawn at a whole pixel where the line laid out whole may sit a fraction lower).
+fn glyphs_found(a: &[(i64, i64, u16)], b: &[(i64, i64, u16)], inner: (i64, i64), tol: i64) -> bool {
+    let mut used = vec![false; b.len()];
+    a.iter().filter(|p| p.1 >= inner.0 && p.1 < inner.1).all(|p| {
+        let found = b
+            .iter()
+            .enumerate()
+            .position(|(i, q)| !used[i] && (p.0 - q.0).abs() <= 32 && p.2 == q.2 && (p.1 - q.1).abs() <= tol);
+        found.map(|i| used[i] = true).is_some()
+    })
+}
+
+/// The glyphs of `a` and `b` well inside the view found in the other.
+fn same_glyphs(a: &[(i64, i64, u16)], b: &[(i64, i64, u16)], inner: (i64, i64), tol: i64) -> bool {
+    glyphs_found(a, b, inner, tol) && glyphs_found(b, a, inner, tol)
+}
+
+/// Two areas of `text`, the first laying lines over `above` bytes out in chunks of about `size`, the second whole.
+fn chunk_pair(text: &str, above: usize, size: usize, wrap: bool, rich: bool) -> (Ui, WidgetId, Ui, WidgetId) {
+    let make = |chunked: bool| {
+        set_text_chunks(if chunked { above } else { usize::MAX }, size);
+        let r = if rich { rich_area(text, &[], 170.0, 120.0, wrap) } else { area(text, 170.0, 120.0, wrap) };
+        set_text_chunks(0, 0);
+        r
+    };
+    let (u1, a) = make(true);
+    let (u2, b) = make(false);
+    (u1, a, u2, b)
+}
+
+/// One long line with words, spaces, tabs and a long word.
+fn long_line(n: usize, seed: u64) -> String {
+    let mut r = seed;
+    let mut out = String::new();
+    while out.len() < n {
+        r = r.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        out += [
+            "alpha ",
+            "be ",
+            "gamma\t",
+            "δέλτα ",
+            "e\u{301}e ",
+            "zeta-eta ",
+            "(quoted) ",
+            "42.5 ",
+            "xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        ][((r >> 33) % 9) as usize];
+    }
+    out
+}
+
+fn compare_chunked(c: &mut Ui, a: WidgetId, w: &mut Ui, b: WidgetId, what: &str) {
+    c.layout();
+    w.layout();
+    assert_eq!(c.text(a), w.text(b), "{what}");
+    assert_eq!(c.text_selection(a), w.text_selection(b), "{what}");
+    assert_eq!(ed(c, a).affinity, ed(w, b).affinity, "{what}");
+    let (ec, ew) = (ed(c, a), ed(w, b));
+    for l in 0..ec.lines.len() {
+        assert_eq!(ec.line_rows(l), ew.line_rows(l), "{what}: line {l}'s rows");
+    }
+    let (gc, gw) = (row_geos(c, a), row_geos(w, b));
+    if gc != gw {
+        let k = gc.0.iter().zip(&gw.0).position(|(p, q)| p != q);
+        let (p, q) = (k.map(|k| gc.0[k]), k.map(|k| gw.0[k]));
+        panic!("{what}: rows differ at {k:?}: {p:?} {q:?}; heights {} {}", gc.1, gw.1);
+    }
+    // Not wrapping, widths are summed along the line in another order: they (and the scrolling clamped by them)
+    // may differ by a pixel.
+    let (sc, sw) = (ed(c, a).scroll.offset, ed(w, b).scroll.offset);
+    let tol = if ed(c, a).wrapping() { 0.6 } else { 1.01 };
+    assert!((sc[0] - sw[0]).abs() < tol && (sc[1] - sw[1]).abs() < 0.6, "{what}: scrolled {sc:?} and {sw:?}");
+    // The glyphs well inside the view (a line that does not wrap draws only its parts there), each found in the
+    // other's.
+    let v = ed(c, a).geo.view;
+    let inside = |g: &(i64, i64, u16)| g.1 >= i64::from(v.x - 2) * 64 && g.1 < i64::from(v.x + v.w + 2) * 64;
+    let inner = (i64::from(v.x + 2) * 64, i64::from(v.x + v.w - 2) * 64);
+    let (gc, rc) = drawn(c);
+    let (gw, rw) = drawn(w);
+    let (gc, gw): (Vec<_>, Vec<_>) = (gc.into_iter().filter(inside).collect(), gw.into_iter().filter(inside).collect());
+    let tol = if ed(c, a).wrapping() { 2 } else { 66 };
+    assert!(same_glyphs(&gc, &gw, inner, tol), "{what}: glyphs differ\n{gc:?}\n{gw:?}");
+    // Rectangles as they show well inside the view, those touching along a row joined (pieces split a selection).
+    let shown = |rs: Vec<Rect>| {
+        let mut out: Vec<Rect> = Vec::new();
+        for r in rs {
+            let (x0, x1) = (r.x.max(v.x + 2), (r.x + r.w).min(v.x + v.w - 2));
+            let (y0, y1) = (r.y.max(v.y - 64), (r.y + r.h).min(v.y + v.h + 64));
+            if x1 <= x0 || y1 <= y0 {
+                continue;
+            }
+            match out.last_mut() {
+                Some(o) if o.y == r.y && o.h == r.h && (o.x + o.w - x0).abs() <= 1 => o.w = x1 - o.x,
+                _ => out.push(Rect { x: x0, y: r.y, w: x1 - x0, h: r.h }),
+            }
+        }
+        out
+    };
+    let (rc, rw) = (shown(rc), shown(rw));
+    assert_eq!(rc.len(), rw.len(), "{what}: rectangles {rc:?} {rw:?}");
+    for (p, q) in rc.iter().zip(&rw) {
+        assert!((p.x - q.x).abs() <= 1 && p.y == q.y && (p.w - q.w).abs() <= 1 && p.h == q.h, "{what}: {p:?} {q:?}");
+    }
+    if let Err(e) = c.check_text_field(a) {
+        panic!("{what}: {e}");
+    }
+}
+
+#[test]
+fn chunked_lines_look_and_act_as_whole_ones() {
+    let keys = [BK_K_LEFT, BK_K_RIGHT, BK_K_UP, BK_K_DOWN, BK_K_HOME, BK_K_END, BK_K_PAGEUP, BK_K_PAGEDOWN];
+    let words = ["alpha ", "be", "e\u{301}", "\t", "zeta-eta ", "\n", "θθθθθθθθθθθθθθθθθθθθθθθθθθθθθθθθθθθθ", "  "];
+    // `BK_CHUNK_SEEDS=n` runs n seeds (a longer run by hand).
+    let n: u64 = std::env::var("BK_CHUNK_SEEDS").ok().and_then(|v| v.parse().ok()).unwrap_or(6);
+    for (seed, wrap, rich) in (1..=n).map(|s| (s, s % 2 == 1, s % 4 >= 2)) {
+        let text = format!("{}\nshort\n{}", long_line(900, seed), long_line(400, seed + 9));
+        let (above, size) = [(120, 48), (60, 16), (300, 100)][(seed % 3) as usize];
+        let (mut c, a, mut w, b) = chunk_pair(&text, above, size, wrap, rich);
+        let parts = ed(&c, a).rows.chunks[0].as_ref().map(|ch| (ch.ready, ch.parts.len()));
+        assert!(parts.is_some_and(|p| p.1 > 4), "seed {seed}: line 0 in chunks: {parts:?}");
+        let mut r = seed;
+        for i in 0..250 {
+            r = r.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            let v = (r >> 33) as usize;
+            let mods = Mods::from_bits((v >> 8) as u8 & 15).unwrap();
+            let text_x = ed(&w, b).scroll.offset[0];
+            for (ui, id) in [(&mut c, a), (&mut w, b)] {
+                match v % 12 {
+                    0..=3 => key(ui, keys[(v >> 4) % keys.len()], mods),
+                    4 | 5 => {
+                        ui.type_text(words[(v >> 4) % words.len()]);
+                    }
+                    6 => key(ui, if v & 16 == 0 { BK_K_BACKSPACE } else { BK_K_DELETE }, mods),
+                    7 => {
+                        // At the same place in the text (lines that do not wrap may scroll a pixel apart).
+                        let v2 = ed(ui, id).geo.view;
+                        let tx = ((v >> 4) % 170) as f32 + text_x;
+                        let x = v2.x + (tx - ed(ui, id).scroll.offset[0]).round() as i32;
+                        let y = v2.y + ((v >> 12) % 120) as i32;
+                        ui.pointer_button(1, true, x, y);
+                        ui.pointer_button(1, false, x, y);
+                    }
+                    8 => {
+                        let n = ui.text_len(id).unwrap();
+                        let (p, q) = (((v >> 4) % (n + 1)).min(n), ((v >> 14) % (n + 1)).min(n));
+                        let (p, q) =
+                            (ed(ui, id).text().floor_char_boundary(p), ed(ui, id).text().floor_char_boundary(q));
+                        ui.set_text_selection(id, p, q).unwrap();
+                        if v & 32 != 0 && rich {
+                            let st = Style::new().size_px(10.0 + ((v >> 6) % 30) as f32);
+                            ui.apply_text_style(id, p.min(q), p.max(q), &st).unwrap();
+                        }
+                    }
+                    9 => {
+                        let wdt = 60.0 + ((v >> 4) % 200) as f32;
+                        ui.set_size(id, Size::Fixed(wdt), Size::Fixed(120.0)).unwrap();
+                        let al = [Align::Start, Align::End, Align::Center, Align::Justify][(v >> 10) % 4];
+                        ui.set_text_align(id, al).unwrap();
+                    }
+                    10 => {
+                        if v & 16 == 0 {
+                            ui.ime_preedit(["ab", "日本", "x y z"][(v >> 5) % 3], None);
+                        } else if v & 32 == 0 {
+                            ui.ime_commit("ok");
+                        } else {
+                            key(ui, BK_K_Z, Mods::CTRL | if v & 64 == 0 { Mods::NONE } else { Mods::SHIFT });
+                        }
+                    }
+                    _ => {
+                        // A long paste, or a long piece cut.
+                        if v & 16 == 0 {
+                            ui.type_text(&long_line(200 + (v >> 6) % 300, v as u64));
+                        } else {
+                            key(ui, BK_K_HOME, Mods::SHIFT);
+                            key(ui, BK_K_BACKSPACE, Mods::NONE);
+                        }
+                    }
+                }
+            }
+            compare_chunked(&mut c, a, &mut w, b, &format!("seed {seed} step {i} ({})", v % 12));
+        }
+    }
+}
+
+#[test]
+fn a_keystroke_in_a_long_line_shapes_its_own_chunk() {
+    for wrap in [true, false] {
+        set_text_chunks(0, 0);
+        let line = long_line(200_000, 3);
+        let (mut ui, a) = area(&line, 300.0, 200.0, wrap);
+        let mid = ed(&ui, a).text().floor_char_boundary(100_000);
+        ui.set_text_selection(a, mid, mid).unwrap();
+        ui.layout();
+        ui.draw_list();
+        let parts = ed(&ui, a).rows.chunks[0].as_ref().unwrap().parts.len();
+        assert!(parts > 30, "wrap {wrap}: {parts} parts");
+        for t in ["x", " ", "\t", "word "] {
+            PARTS_LAID.with(|c| c.set(0));
+            ui.type_text(t);
+            ui.layout();
+            ui.draw_list();
+            let laid = PARTS_LAID.with(|c| c.get());
+            assert!(laid <= 4, "wrap {wrap}, typing {t:?}: {laid} parts laid out");
+        }
+        // The line laid out whole agrees.
+        ui.check_text_field(a).unwrap();
+    }
+}
+
+#[test]
+fn a_new_width_cuts_a_long_line_again() {
+    set_text_chunks(200, 64);
+    let (mut ui, a) = area(&long_line(3000, 8), 200.0, 200.0, true);
+    set_text_chunks(0, 0);
+    let before = ed(&ui, a).rows.chunks[0].as_ref().unwrap().parts.iter().map(|p| p.start).collect::<Vec<_>>();
+    ui.set_size(a, Size::Fixed(130.0), Size::Fixed(200.0)).unwrap();
+    ui.layout();
+    ui.draw_list();
+    let after = ed(&ui, a).rows.chunks[0].as_ref().unwrap().parts.iter().map(|p| p.start).collect::<Vec<_>>();
+    assert_ne!(before, after, "parts start where the new rows start");
+    ui.check_text_field(a).unwrap();
+}
+
+#[test]
+fn dropped_chunk_layouts_come_back_the_same() {
+    set_text_chunks(200, 64);
+    let (mut ui, a) = area(&long_line(5000, 4), 200.0, 200.0, true);
+    set_text_chunks(0, 0);
+    let (g0, r0) = drawn(&mut ui);
+    let e = ui.editor_mut(a).unwrap();
+    e.rows.drop_layout(0);
+    assert!(e.rows.chunks[0].as_ref().unwrap().parts.iter().all(|p| p.lay.is_none()));
+    let (g1, r1) = drawn(&mut ui);
+    assert_eq!((g0, r0), (g1, r1));
+    // Only the parts that show were laid out again.
+    let laid = ed(&ui, a).rows.chunks[0].as_ref().unwrap().parts.iter().filter(|p| p.lay.is_some()).count();
+    assert!(laid < 20, "{laid} parts laid out");
+    ui.check_text_field(a).unwrap();
+}
+
+#[test]
+fn lines_with_separators_that_do_not_wrap_stay_whole() {
+    set_text_chunks(100, 32);
+    let (mut ui, a) = area(&format!("{}\u{2028}{}", long_line(300, 1), long_line(300, 2)), 200.0, 200.0, false);
+    set_text_chunks(0, 0);
+    assert!(!ed(&ui, a).rows.chunks[0].as_ref().unwrap().chunked());
+    ui.check_text_field(a).unwrap();
+    ui.set_wrap(a, true).unwrap();
+    ui.layout();
+    ui.draw_list();
+    assert!(ed(&ui, a).rows.chunks[0].as_ref().unwrap().chunked(), "wrapping, it is cut");
+    ui.check_text_field(a).unwrap();
+}
+
+/// Fixed in 0.36 2b3: composing in a line that does not wrap measured the line without its width (the composed
+/// layout never gave one), so the area could not scroll to a caret past its width.
+#[test]
+fn composing_far_along_a_line_that_does_not_wrap_shows_the_caret() {
+    let line = "word ".repeat(80);
+    let (mut ui, a) = area(&line, 160.0, 60.0, false);
+    ui.set_text_selection(a, line.len(), line.len()).unwrap();
+    ui.layout();
+    ui.draw_list();
+    // Something else is edited, so the line is measured again while composing.
+    ui.ime_preedit("日本", None);
+    ui.layout();
+    let c = caret(&mut ui, a);
+    let v = ed(&ui, a).geo.view;
+    assert!(c.x >= v.x && c.x + c.w <= v.x + v.w, "caret {c:?} in {v:?}");
+    assert!(ui.scroll_offset(a).unwrap().0 > 100.0);
+}
+
+/// 0.36 2b3a (found by `rich_area`): a line height smaller than the font puts the baseline below the row's box,
+/// and a long line that does not wrap is as high in chunks as whole.
+#[test]
+fn a_small_line_height_in_chunks_that_do_not_wrap() {
+    use crate::text::LineHeight;
+    set_text_chunks(12, 6);
+    let mut ui = Ui::new(300, 200);
+    let root = Style::new().size_px(33.0).line_height(LineHeight::Number(0.578));
+    let a = ui.add_rich_text_area(ui.root(), &RichText::new("e\u{301}👍🏽 ab cd ef gh\n\ncd ef", root)).unwrap();
+    set_text_chunks(0, 0);
+    ui.set_wrap(a, false).unwrap();
+    ui.focus(a).unwrap();
+    ui.layout();
+    ui.draw_list();
+    assert!(ed(&ui, a).rows.chunks[0].as_ref().is_some_and(|c| c.chunked()));
+    ui.check_text_field(a).unwrap();
+}

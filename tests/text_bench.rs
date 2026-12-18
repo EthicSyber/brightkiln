@@ -96,7 +96,9 @@ fn text_bench() {
 /// wrapped text area of 10 MB (lines of about 100 bytes) taking a new width (every line laid out again, most not
 /// cached). Rows hash the caret, the row count and what is drawn. 4c2b2: a caret blink (a step showing or hiding
 /// the caret, then the frame drawn) in both, and typing into the 10 MB area; the 10 MB area estimates the rows of
-/// lines far from the view, so a new width lays out only the cached lines and those near the view.
+/// lines far from the view, so a new width lays out only the cached lines and those near the view. 0.36 2b3: the
+/// 1 MB line is laid out in chunks, so a keystroke shapes about 4 KiB of it (where it reshaped the whole line); rows
+/// for a composition in the wrapped line, the line taking a new width, and typing into a 1 MB line holding tabs.
 /// `cargo test --release --no-default-features --test text_bench -- --ignored --nocapture editor_bench`.
 #[test]
 #[ignore]
@@ -140,6 +142,35 @@ fn editor_bench() {
     row("editor_blink_1mb_wrapped", line.len(), || {
         ui.step(0.5).unwrap();
         draw_hash(&mut ui) ^ rects(&mut ui)
+    });
+    // 0.36 2b3: an IME composition in the 1 MB wrapped line (the composed line keeps the other chunks), and the line
+    // taking a new width (its chunks cut again where the new rows start).
+    row("editor_compose_1mb_wrapped", line.len(), || {
+        ui.ime_preedit("日本", None);
+        let h = draw_hash(&mut ui);
+        ui.ime_cancel();
+        h ^ draw_hash(&mut ui)
+    });
+    let mut w = 780.0;
+    row("editor_resize_1mb_line", line.len(), || {
+        w = if w == 780.0 { 600.0 } else { 780.0 };
+        ui.set_size(t, Size::Fixed(w), Size::Fixed(380.0)).unwrap();
+        draw_hash(&mut ui)
+    });
+    // One line of 1 MB with a tab every 100 bytes or so, not wrapped: a keystroke moves the chunks after it and lays
+    // out again (without shaping) the first one holding a tab.
+    let tabbed: String = line.char_indices().map(|(i, c)| if c == ' ' && i % 97 < 6 { '\t' } else { c }).collect();
+    let mut ui = Ui::new(800, 400);
+    let t = ui.add_text_area(ui.root(), &tabbed).unwrap();
+    ui.set_size(t, Size::Fixed(780.0), Size::Fixed(380.0)).unwrap();
+    ui.focus(t).unwrap();
+    let mid = ui.text_len(t).unwrap() / 2;
+    let mid = tabbed.floor_char_boundary(mid);
+    ui.set_text_selection(t, mid, mid).unwrap();
+    ui.draw_list();
+    row("editor_type_1mb_tabs", tabbed.len(), || {
+        ui.type_text("x");
+        draw_hash(&mut ui) ^ ui.caret(t).unwrap() as u64
     });
     // 10 MB in lines, wrapped: a new width.
     let para = paragraph(10 << 20);

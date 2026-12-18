@@ -70,6 +70,7 @@ pub use grapheme::{
     grapheme_indices, graphemes, is_grapheme_boundary, next_grapheme_boundary, prev_grapheme_boundary, GraphemeIndices,
     Graphemes,
 };
+pub(crate) use line::{context_end, line_breaks_in, restart_before};
 pub use line::{line_breaks, BreakKind, LineBreak, LineBreaks};
 pub use width::{char_width, cluster_width, str_width, AmbiguousWidth};
 pub use word::{

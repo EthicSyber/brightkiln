@@ -532,6 +532,59 @@ impl Iterator for LineBreaks<'_> {
 
 impl FusedIterator for LineBreaks<'_> {}
 
+/// Where [`line_breaks`] can start on `s` and still give `s`'s own opportunities after byte `from` (a char
+/// boundary): the start of the character before one, ending at or before `from`, that holds no state the rules look
+/// back through (a letter, not a space, numeric, regional indicator or combining character), with no combining
+/// character after it; 0 when none is found within a few hundred characters (0.36 2b3, long lines in chunks).
+pub(crate) fn restart_before(s: &str, from: usize) -> usize {
+    let lb = |c: char| Props::of(c).lb();
+    let plain = |c: char| matches!(lb(c), Lb::Al | Lb::Hl | Lb::Id | Lb::H2 | Lb::H3 | Lb::Jl | Lb::Jv | Lb::Jt);
+    let mut p = from.min(s.len());
+    while !s.is_char_boundary(p) {
+        p -= 1;
+    }
+    let mut back = s[..p].char_indices().rev();
+    let mut after = s[p..].chars().next();
+    let (mut cur, mut prev) = (back.next(), back.next());
+    for _ in 0..512 {
+        let (Some((_, c1)), Some((q, c0))) = (cur, prev) else { return 0 };
+        if plain(c1) && !matches!(lb(c0), Lb::Cm | Lb::Zwj) && after.is_none_or(|a| !matches!(lb(a), Lb::Cm | Lb::Zwj))
+        {
+            return q;
+        }
+        after = Some(c1);
+        (cur, prev) = (prev, back.next());
+    }
+    0
+}
+
+/// The line break opportunities of `s` after byte `from` and up to byte `to` (both included at `to`), exactly as
+/// [`line_breaks`] of the whole of `s` gives them, from a restart point found by [`restart_before`] (0.36 2b3).
+pub(crate) fn line_breaks_in(s: &str, from: usize, to: usize) -> impl Iterator<Item = LineBreak> + '_ {
+    let q = restart_before(s, from);
+    line_breaks(&s[q..])
+        .map(move |b| LineBreak { offset: b.offset + q, kind: b.kind })
+        .skip_while(move |b| b.offset <= from)
+        .take_while(move |b| b.offset <= to)
+}
+
+/// The end of the elements the rules look at after a boundary at `pos`: three elements on (their combining
+/// characters included), so an edit at or after it leaves the opportunities before `pos` as they were; past the
+/// text's end (`s.len() + 1`) when the rules look at its end (0.36 2b3).
+pub(crate) fn context_end(s: &str, pos: usize) -> usize {
+    let mut at = pos.min(s.len());
+    while !s.is_char_boundary(at) {
+        at += 1;
+    }
+    for _ in 0..3 {
+        match read_el(s, at) {
+            Some((_, end)) => at = end,
+            None => return s.len() + 1,
+        }
+    }
+    at
+}
+
 /// The line break opportunities of `s` by UAX #14 (Unicode 17.0.0), in order: each place a line may end
 /// ([`BreakKind::Allowed`]) or must ([`BreakKind::Mandatory`], after a line separator, and at the end of the
 /// text). Empty text has none; the start of the text is never one. Prohibited places are not given.

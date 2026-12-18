@@ -420,3 +420,9 @@ name = "rich_area"
 path = "fuzz_targets/rich_area.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "text_chunks"
+path = "fuzz_targets/text_chunks.rs"
+test = false
+doc = false

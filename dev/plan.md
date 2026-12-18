@@ -387,6 +387,50 @@ link is reported by `hovered_link` without the modifier (for a status bar), and 
 it, as the hand does; a Ctrl+click on a link does not move the caret; the rich copy is replaced (or dropped) by
 every copy and cut, including a plain field's.
 
+## 2b3: agreed
+
+From the 2b2b commit (f395b0f). Split: 2b3a (chunks, edits, the IME, drawing and hit testing, heights, runs and
+links, the `text_chunks` fuzz target, `editor_bench` rows), 2b3b (a width change without reshaping: new chunks built
+from slices of the old chunks' shaped text; the docs and notes); `scripts/test_all.sh` after 2b3b.
+
+Choices (agreed): wrapping, chunks are cut where rows start (a chunk's layout runs to a cut about 4 KiB on at a line
+break opportunity and keeps all its rows but the last, where the next chunk starts), so rows are the whole line's;
+not wrapping, chunks are cut at line break opportunities and sit side by side, each layout's pen starting where it
+sits where it holds a tab; after an edit the touched chunks are laid out again, cut where the old ones were, until a
+chunk ends where a kept one starts; each chunk's geometry is kept apart from its layout (cached and evicted per
+chunk); a composition is an edit applied to the chunk list; lines over 8 KiB, chunks of about 4 KiB, the cut looked
+for within 16 KiB; a hidden Rust setter for tests and fuzzing. Known differences, documented: kerning across a cut,
+Common characters' script at a cut, shaping at a forced cut inside a word over 16 KiB; the first layout of a long
+line still shapes all of it.
+
+## 2b3a: done
+
+Long lines in chunks (`src/ui/text_chunks.rs`, a child of `text_geo.rs`): `Part` (a chunk's start, its layout's end,
+its own end, rows, heights, widths, x, and its layout if cached) and `Chunks` (parts, and while an edit's chunks wait
+to be laid out again, a `gap` between the parts kept from the line's start and the loose ones kept after the edit);
+`Piece` is what drawing and hit testing use (a part's layout with where it sits; a short line's whole layout is one
+piece, so short lines are drawn and hit tested exactly as before). The text engine gains crate-private
+`Layout::new_part` (given break opportunities, a starting pen), `relayout_part`, `indent` and `end_pen`; the line
+breaker `unicode::line_breaks_in` (a window of the whole text's opportunities from `restart_before`, a point two
+plain letters back where its rules hold no state) and `context_end` (how far after a position its rules look).
+Decided on the way: kept parts need not follow one another (a line edited twice before it was laid out again keeps
+two runs of parts), so they are taken one at a time where one starts; a chunk whose cut falls inside its first row
+(a wide wrap width, small chunks) is made twice as long until it has a row past the cut; while composing in a long
+line only the composed line is chunked (as a line laid out whole lays out only the composed line), and its height is
+noted only when it is not being composed; a new width cuts again at once the long lines that had chunks laid out
+(as cached layouts are laid out again; 2b3b makes it shaping-free); a part is drawn at a whole pixel, with its tops
+offset as the whole line's would round them, and the baseline fix taken from the line's first row; not wrapping, a line's height is the deepest baseline of its parts
+plus the most any part reaches below its baseline, which a line height smaller than the font makes less than nothing
+(`rich_area` found a line 20.3 pixels high in chunks and 19.1 whole: the maximum started from 0). Fixed on the way:
+a line composed in while not wrapping had no width measured (the field could not scroll to the caret). Left open
+(found by the check job's pytest, outside this piece): Hypothesis found a case where
+`python/tests/test_collide.py::test_slides_never_end_inside_anything` fails (a slide ending 0.0237 deep against the
+test's 0.02), with collide, physics and Python untouched since the base commit; it is for the collide area.
+
+After piece 2 (asked in 2b3): the README and `LICENSE-MIT` name copyright and authorship as the maintainer's other
+projects on GitHub (EthicSyber) do: `Copyright (c) 2026 EthicSyber` in the MIT license (now "The brightkiln
+Authors"), and the README's License section saying so.
+
 ## How pieces go (from 0.33)
 
 - One tarball per sub-piece, each on top of the one before, applied with `tar xmf`; each checked on the Mac with
@@ -469,7 +513,8 @@ Carried as they were at the release; the imaging points are where the editor may
 - 4c2: a text area reshapes a whole hard line on each edit (a keystroke in a 1 MB line takes 0.35 s on the sandbox,
   release); laying long lines out in chunks would bound it. (A width change in a big wrapped area rows only the
   lines near the view since 4c2b2.) The estimated rows make the scrollbar approximate in areas past a million
-  characters.
+  characters. Chunks done in 0.36 2b3 (a keystroke shapes about 4 KiB; the first layout of a long line still shapes
+  all of it).
 - 4c2b2: a selection keeps its colour in an unfocused window (macOS greys it): an inactive selection colour in the
   theme is for 0.36's library pass (`set_window_focus` and `set_placeholder` reached C in 6b1). Done in 0.36 2a.
 - 5a: bk_sans has no kerning (a kern table with Type II, when fontgen writes GPOS); combining marks are placed by

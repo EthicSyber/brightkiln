@@ -252,6 +252,25 @@
   it, and a paste of that same text into a rich area brings them along (cut to the character limit like the text);
   other text, and pastes into plain fields, go in plain, and Ctrl+Shift+V (Command+Shift+V) pastes plain into a rich
   area. `ui_events` accepts link events from its text area too.
+- 0.36 2b3a: long lines in chunks. A text field's line of more than 8 KiB is laid out in chunks of about 4 KiB, so
+  an edit shapes the chunk it falls in (and one or two after it) instead of the whole line: typing into a 1 MB line
+  shaped all of it on every keystroke. Wrapping, a chunk starts where one of the line's rows starts, its layout runs
+  on to a cut at a line break opportunity (a grapheme boundary when there is none within 16 KiB), and it keeps every
+  row but its layout's last, where the next chunk starts; the break opportunities are the whole line's (the line
+  breaker restarts before the chunk at a point where its rules hold no state), so the rows are the whole line's.
+  After an edit the chunks it touched are laid out again, cut where the old ones were, until a chunk ends where a
+  kept one starts. Not wrapping, the chunks sit side by side, each drawn at a whole pixel with its pen starting at
+  the fraction left over (at its whole place where it holds a tab, so tab stops fall as for the whole line); an
+  edit moves the chunks after it. A
+  chunk keeps its rows, tops, heights and widths apart from its layout, which is cached and dropped one chunk at a
+  time and laid out again alone when it shows; only the chunks that show are drawn. An IME composition, a rich
+  area's runs and heights, links, styling and undo go through the same chunks. Lines that do not wrap and hold a
+  line or paragraph separator stay whole; kerning across a cut is not applied. `Ui::check_text_field` compares
+  each chunked line's rows, tops, height and width with the line laid out whole, and `ui::set_text_chunks` (hidden;
+  tests and fuzzing) sets smaller chunks for the areas a thread makes. New fuzz target `text_chunks` (two areas,
+  chunked and whole, driven by the same steps and drawn alike); `ui_events` and `rich_area` can chunk their fields.
+- Fixed: composing in a text field's line that does not wrap left the line's width unmeasured (the composed layout
+  never set it), so the field could not scroll to a caret past its width while composing.
 
 ## 0.35.0 (2026-12-11)
 

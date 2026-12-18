@@ -387,6 +387,8 @@ pub use menus::{CommandCheck, CommandId, Platform};
 pub use panels::Orientation;
 pub use picker::{parse_color_text, ColorMap, PickerPart};
 pub use shortcuts::{Chord, Scope, ShortcutError};
+#[doc(hidden)]
+pub use text_edit::set_text_chunks;
 pub use text_edit::Clipboard;
 pub use theme::{StateColors, Theme, WidgetStyle};
 pub use theme_text::ThemeError;

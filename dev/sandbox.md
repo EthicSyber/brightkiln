@@ -1974,3 +1974,40 @@ GitHub). None of this applies on the maintainer's Mac.
 - The check job's C smoke step ran each `test_all.sh` line in a loop that kept only the last exit code, so a C test
   that failed to compile (`BK_MOD_CTRL` needs `-DBK_WINDOW`; the UI's own is `BK_UI_MOD_CTRL`) passed the step: read
   the step's output for each test's "ok" line. Python's letter keys are lowercase (`bk.K_c`, `bk.K_v`).
+
+## Long lines in chunks (0.36, 2b3a)
+
+- A differential test against the line laid out whole finds the whole path's own habits as differences, and they
+  must be copied or fixed, not guessed at: while composing, a whole line lays out only the composed line, never
+  notes its height and (a bug, fixed) never measured its width; a new width lays cached layouts out again at once
+  (so their heights stay known) and leaves the others guessed. Each showed as a scrolling or row-height difference
+  many steps after its cause: trace both areas' scroll offsets before and after `layout()`, then each height note
+  (line, value, the line at the scrolling's top), to find the step where the two first part.
+- Lines that do not wrap sum their widths in another order in chunks (f64 offsets plus each part's f32 advances,
+  against the whole line's f32 pen): widths and the scrolling clamped by them can differ by a pixel either way, so
+  the differential test compares glyphs and rectangles well inside the view (each side's inner band found in the
+  other), and clicks at the same place in the text (each area's own scrolling taken off), not the same pixel.
+- `unicode::context_end` must count the text's end as reaching past it: the rules look at the end of the text
+  (`eot`), so an edit appending at a line's end changes opportunities before it (`"❗«"`, then `"\u{3000}x"`).
+  `restart_before` returns 0 when it finds no restart point: that 0 is the text's start, not a restart, so a
+  chunk kept after an edit needs a restart point after the edit and above 0.
+- Parts kept after an edit are taken one at a time where one starts: a line edited twice before it was laid out
+  again keeps two runs of parts with a gap between them, and taking every kept part from the first met lost the gap's
+  text (the composed line drew 100 bytes short).
+- `BK_CHUNK_SEEDS=600 cargo test --no-default-features --lib -- ui::text_edit::geo::tests::chunked` runs the
+  differential test on 600 seeds (about 6 minutes, debug); the default 6 run in a few seconds.
+- The environment restarted once during this piece (the swap file was off again afterwards), and the worker
+  process once more later; a `nohup` check job survived the second.
+- `rich_area` with its new chunk bit failed in seconds (a line height of 0.58 at 33 px: the baseline sits below the
+  row's box, so the part below it is negative, and a maximum folded from 0 made the chunked line taller). The
+  differential unit test never sets a line height; the fuzz targets' styles do. Replay a crash by turning the
+  target into a temporary example (`#![no_main]` and `fuzz_target!` replaced by a `main` reading the file) that
+  prints the area's rich text and wrapping on failure, then rebuild the case in a unit test.
+- The first `text_chunks` harness hung on an input whose words were all line breaks (skipped, so its line never
+  grew): fuzz harness loops that build text need a word that always adds something.
+- `tests_batched` must leave out targets with `required-features` the run lacks (`gpu_window` needs `gpu` and
+  `window`): cargo refuses the whole `--test` list, so 39 other targets of that batch silently did not run.
+- Some C smoke lines of `test_all.sh` set only `DYLD_LIBRARY_PATH` (the Mac's): on Linux run them with
+  `LD_LIBRARY_PATH=target/release` (`data_smoke`, `display_smoke`, `gpu_display_smoke` "failed" to load the
+  library otherwise). `cargo-1.91 clippy` with `/root/.cargo/bin` first on PATH runs 1.97's clippy driver against
+  1.91's build: put `/usr/lib/rust-1.91/bin` first.

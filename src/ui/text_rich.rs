@@ -339,16 +339,32 @@ impl TextEditor {
     /// Line `l` as rich text over the UI's root (`text`: the line, or the line with a composition of `n` bytes put
     /// in at byte `at`, styled as typed text there).
     pub(super) fn line_rich(&self, ctx: &geo::Ctx, l: usize, text: &str, pre: Option<(usize, usize)>) -> RichText {
+        self.line_rich_in(ctx, l, text, pre, None)
+    }
+
+    /// [`Self::line_rich`] of bytes `range` of `text` alone (0.36 2b3: a piece of a long line).
+    pub(super) fn line_rich_in(
+        &self,
+        ctx: &geo::Ctx,
+        l: usize,
+        text: &str,
+        pre: Option<(usize, usize)>,
+        range: Option<std::ops::Range<usize>>,
+    ) -> RichText {
+        let piece = range.as_ref().map_or(text, |r| &text[r.clone()]);
         let Some(r) = &self.rich else {
-            return RichText::new(text, crate::ui::label::ui_root(ctx.font, ctx.px, ctx.lh));
+            return RichText::new(piece, crate::ui::label::ui_root(ctx.font, ctx.px, ctx.lh));
         };
-        let mut out = RichText::new(text, area_root_style(&r.root, ctx));
+        let mut out = RichText::new(piece, area_root_style(&r.root, ctx));
         let mut line = r.runs[l].clone();
         if let Some((at, n)) = pre {
             let p = self.starts[l] + at;
             let (st, _) = self.inherit_at(p, p);
             line =
                 concat(concat(cut(&line, 0, at), vec![Run { len: n, style: st, tag: 0 }]), cut(&line, at, usize::MAX));
+        }
+        if let Some(rg) = range {
+            line = cut(&line, rg.start, rg.end);
         }
         let mut at = 0usize;
         let (color, hover, hot) = r.links;

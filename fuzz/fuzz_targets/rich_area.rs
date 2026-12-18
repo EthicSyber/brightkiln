@@ -9,7 +9,8 @@
 //! step gives back the rich text as given, and redoing every step the last one. 0.36 2b2a2: rows of their own
 //! heights: the area wraps or not and changes size, and fuzzed keys and clicks move the caret through rows of mixed
 //! sizes; after every step it is laid out and drawn, its line heights check themselves, and the caret shows inside
-//! the area.
+//! the area. 0.36 2b3: with the first byte's top bit, the area lays lines of more than a few bytes out in chunks,
+//! each checked against the line laid out whole.
 
 use brightkiln::text::{
     check_same_look, flatten, DecorationLine, DecorationStyle, DecorationThickness, FontSize, FontStyle, FontWeight,
@@ -176,7 +177,12 @@ impl Model {
 fuzz_target!(|data: &[u8]| {
     let mut ui = Ui::new(320, 240);
     let mut model = Model::from_rich(&RichText::new(TEXTS[0], Style::new().size_px(14.0)));
+    // 0.36 2b3: with the first byte's top bit, lines of more than a few bytes are laid out in chunks.
+    if data.first().is_some_and(|b| b & 0x80 != 0) {
+        brightkiln::ui::set_text_chunks(12 + usize::from(data[0] & 15), 3 + usize::from(data[0] >> 4 & 7));
+    }
     let area = ui.add_rich_text_area(ui.root(), &model.rich()).unwrap();
+    brightkiln::ui::set_text_chunks(0, 0);
     ui.set_size(area, Size::Fixed(120.0), Size::Fixed(80.0)).unwrap();
     ui.focus(area).unwrap();
     let mut given = ui.rich_text(area).unwrap().clone();
