@@ -281,6 +281,19 @@ impl Ui {
         self.grid_drop(id, &keys);
     }
 
+    /// Drop every grid's copies made for another physical side, after a new scale: done here and not only at a
+    /// grid's layout, since a grid that is not laid out (hidden, or in a tab that does not show) would keep copies
+    /// larger than its boxes (0.36 2x, found by `ui_events`).
+    pub(in crate::ui) fn grids_restale(&mut self) {
+        for i in 0..self.nodes.len() {
+            let id = WidgetId(i as u32 + 1);
+            if let Ok(size) = self.grid(id).map(|g| g.size) {
+                let side = self.grid_side(size);
+                self.grid_restale(id, side);
+            }
+        }
+    }
+
     /// Drop these copies (their owned images freed).
     fn grid_drop(&mut self, id: WidgetId, keys: &[u64]) {
         let mut images = Vec::new();
@@ -408,7 +421,7 @@ impl Ui {
     }
 
     /// Set the side of a grid's thumbnail boxes, in logical pixels (16 to 1024; 96 at first). Copies made for the
-    /// old size are dropped at the next layout and asked for again.
+    /// old size are dropped, and asked for again at the next layout.
     pub fn set_thumbnail_size(&mut self, grid: WidgetId, size: f32) -> Result<(), UiError> {
         self.grid(grid)?;
         check((MIN_SIZE..=MAX_SIZE).contains(&size), "a thumbnail size from 16 to 1024")?;
@@ -416,6 +429,8 @@ impl Ui {
         if g.size != size {
             g.size = size;
             self.layout_dirty = true;
+            let side = self.grid_side(size);
+            self.grid_restale(grid, side);
         }
         Ok(())
     }

@@ -13,6 +13,8 @@ cargo fuzz run editor_app fuzz/corpus/editor_app fuzz/seeds/editor_app -- -detec
   (an odd first byte).
 - `ui_events`: event sequences (4 bytes each); `text-fields-*` (4c2b2) lean on the text fields' events (labels'
   texts and widths, alignment, placeholders, compositions, window focus, caret theme keys, arrows with modifiers).
+  `hidden-grid-new-scale` (0.36 2x) is the input that found thumbnail copies kept past a new scale by a grid not
+  laid out.
 - `text_layout`: span headers (a first byte giving the span count, 13 bytes each) and mixed text: Latin with
   kerning pairs, accents, Cyrillic and Greek, CJK, emoji sequences and flags, Devanagari, Hebrew and Arabic,
   controls and invisible characters.

@@ -666,6 +666,8 @@ including before/after numbers for the `flip` conversion at 1x, 1.33x and 2x (Re
 
 ## License
 
+Copyright (c) 2026 EthicSyber. brightkiln is written by EthicSyber.
+
 Licensed under either of
 
 - Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))

@@ -445,9 +445,19 @@ there. Fixed on the way (an old bug, in lines laid out whole too): an undo while
 composition's line with rows found with it (`Lines::comp_line` now remembers that line); `check_text_field` checks
 every cached wrapped line's rows.
 
-After piece 2 (asked in 2b3): the README and `LICENSE-MIT` name copyright and authorship as the maintainer's other
-projects on GitHub (EthicSyber) do: `Copyright (c) 2026 EthicSyber` in the MIT license (now "The brightkiln
-Authors"), and the README's License section saying so.
+After piece 2 (asked in 2b3; done in 2x): the README and `LICENSE-MIT` name copyright and authorship as the
+maintainer's other projects on GitHub (EthicSyber) do: `Copyright (c) 2026 EthicSyber` in the MIT license (was "The
+brightkiln Authors"), and the README's License section saying so.
+
+## 2x: done
+
+Colour pickers painted by rows (`picker::over_checker` fills a row, maps it through the display map, mixes it over
+the checkerboard into the image's buffer, and makes the `Surface` from it); the strips and swatches work out one
+colour a row or half, the square stays a pixel at a time with the same rounding. A unit test keeps the old
+per-pixel painting and compares every kind, size, cell, colour and display map byte for byte. Found as `ui_events`'
+slow units on the Mac (2b3b's run took 5 116 s for 1 800). With it: the licence line (above). Fixed on the way
+(found by `ui_events` on 2x's run, an old bug): a grid not laid out kept thumbnail copies made for the old side after
+a new scale; `set_scale` and `set_thumbnail_size` now drop stale copies at once (`grids_restale`). Afterwards: piece 3.
 
 ## How pieces go (from 0.33)
 

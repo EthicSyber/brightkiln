@@ -244,25 +244,60 @@ fn field_number(text: &str, lo: f64, hi: f64) -> Option<f64> {
     (v.is_finite() && v >= lo && v <= hi).then_some(v)
 }
 
-/// A swatch's or strip's pixels: the colour (straight 8-bit RGBA) over a checkerboard of `cell` pixels.
-fn over_checker(w: u32, h: u32, cell: u32, f: impl Fn(u32, u32) -> [u8; 4], map: Option<&dyn ColorMap>) -> Surface {
-    let mut s = Surface::new(w.max(1), h.max(1));
+/// A swatch's or strip's pixels: the colours (straight 8-bit RGBA) over a checkerboard of `cell` pixels, row by row:
+/// `fill(y, row)` writes row `y`'s `w` colours (4 bytes each), which go through the display map if any, then are mixed
+/// over the checkerboard straight into the image's buffer (0.36 2x: one `Surface::set` a pixel made large pickers
+/// slow, under a fuzzer's instrumentation most of all).
+fn over_checker(
+    w: u32,
+    h: u32,
+    cell: u32,
+    mut fill: impl FnMut(u32, &mut [u8]),
+    map: Option<&dyn ColorMap>,
+) -> Surface {
+    let (sw, sh) = (w.max(1), h.max(1));
+    assert!(u64::from(sw) * u64::from(sh) <= crate::surface::BK_MAX_PIXELS, "surface too large");
     let cell = cell.max(1);
-    let mut row = Vec::with_capacity(w as usize * 4);
+    let stride = sw as usize * 4;
+    let mut px = vec![0u8; stride * sh as usize];
+    let mut row = vec![0u8; w as usize * 4];
     for y in 0..h {
-        row.clear();
-        row.extend((0..w).flat_map(|x| f(x, y)));
+        fill(y, &mut row);
         if let Some(m) = map {
             m.map_rgba8(&mut row);
         }
-        for (x, px) in (0..w).zip(row.as_chunks::<4>().0) {
-            let [r, g, b, a] = *px;
-            let bg: u32 = if ((x / cell) + (y / cell)).is_multiple_of(2) { 255 } else { 204 };
-            let mix = |c: u8| ((c as u32 * a as u32 + bg * (255 - a as u32) + 127) / 255) as u8;
-            s.set(x as i32, y as i32, Color::new(mix(r), mix(g), mix(b), 255));
+        let out = &mut px[y as usize * stride..][..row.len()];
+        // A checker cell at a time (its background fixed), and a pixel like the last one mixed as it was.
+        let span = cell as usize * 4;
+        let mut light = (y / cell).is_multiple_of(2);
+        let mut last: Option<([u8; 4], bool, [u8; 4])> = None;
+        for (oc, rc) in out.chunks_mut(span).zip(row.chunks(span)) {
+            let bg: u32 = if light { 255 } else { 204 };
+            for (o, p) in oc.chunks_exact_mut(4).zip(rc.chunks_exact(4)) {
+                let p = [p[0], p[1], p[2], p[3]];
+                let m = match last {
+                    Some((q, l, m)) if q == p && l == light => m,
+                    _ => {
+                        let a = u32::from(p[3]);
+                        let mix = |c: u8| ((u32::from(c) * a + bg * (255 - a) + 127) / 255) as u8;
+                        let m = [mix(p[0]), mix(p[1]), mix(p[2]), 255];
+                        last = Some((p, light, m));
+                        m
+                    }
+                };
+                o.copy_from_slice(&m);
+            }
+            light = !light;
         }
     }
-    s
+    Surface::from_rgba(sw, sh, px).expect("surface too large")
+}
+
+/// Fill `row` with one colour.
+fn fill_row(row: &mut [u8], c: [u8; 4]) {
+    for p in row.chunks_exact_mut(4) {
+        p.copy_from_slice(&c);
+    }
 }
 
 /// 8-bit straight RGBA of codes at a depth.
@@ -963,34 +998,49 @@ fn paint(kind: u8, w: u32, h: u32, hue: f64, c: [u16; 4], cell: u32, map: Option
     let fx = |x: u32, len: u32| if len > 1 { x as f64 / (len - 1) as f64 } else { 0.0 };
     let byte = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
     match kind {
+        // Every pixel its own colour.
         0 => over_checker(
             w,
             h,
             cell,
-            |x, y| {
-                let [r, g, b] = hsv_to_rgb(hue, fx(x, w), 1.0 - fx(y, h));
-                [byte(r), byte(g), byte(b), 255]
+            |y, row| {
+                let v = 1.0 - fx(y, h);
+                for (x, p) in (0u32..).zip(row.chunks_exact_mut(4)) {
+                    let [r, g, b] = hsv_to_rgb(hue, fx(x, w), v);
+                    p.copy_from_slice(&[byte(r), byte(g), byte(b), 255]);
+                }
             },
             map,
         ),
+        // One colour a row.
         1 => over_checker(
             w,
             h,
             cell,
-            |_, y| {
+            |y, row| {
                 let [r, g, b] = hsv_to_rgb(fx(y, h) * 360.0, 1.0, 1.0);
-                [byte(r), byte(g), byte(b), 255]
+                fill_row(row, [byte(r), byte(g), byte(b), 255]);
             },
             map,
         ),
         2 => {
             let [r, g, b, _] = to8(c, 16);
-            over_checker(w, h, cell, |_, y| [r, g, b, byte(1.0 - fx(y, h))], map)
+            over_checker(w, h, cell, |y, row| fill_row(row, [r, g, b, byte(1.0 - fx(y, h))]), map)
         }
         _ => {
             let c8 = to8(c, 16);
             // The left half opaque, the right half over the checkerboard (so alpha shows).
-            over_checker(w, h, cell, |x, _| if x < w / 2 { [c8[0], c8[1], c8[2], 255] } else { c8 }, map)
+            let half = (w / 2) as usize * 4;
+            over_checker(
+                w,
+                h,
+                cell,
+                |_, row| {
+                    fill_row(&mut row[..half], [c8[0], c8[1], c8[2], 255]);
+                    fill_row(&mut row[half..], c8);
+                },
+                map,
+            )
         }
     }
 }
@@ -998,6 +1048,107 @@ fn paint(kind: u8, w: u32, h: u32, hue: f64, c: [u16; 4], cell: u32, map: Option
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // 0.36 2x: the painting as it was (one `Surface::set` a pixel), which the painting by rows must match to the byte.
+    /// A swatch's or strip's pixels: the colour (straight 8-bit RGBA) over a checkerboard of `cell` pixels.
+    fn over_checker_ref(
+        w: u32,
+        h: u32,
+        cell: u32,
+        f: impl Fn(u32, u32) -> [u8; 4],
+        map: Option<&dyn ColorMap>,
+    ) -> Surface {
+        let mut s = Surface::new(w.max(1), h.max(1));
+        let cell = cell.max(1);
+        let mut row = Vec::with_capacity(w as usize * 4);
+        for y in 0..h {
+            row.clear();
+            row.extend((0..w).flat_map(|x| f(x, y)));
+            if let Some(m) = map {
+                m.map_rgba8(&mut row);
+            }
+            for (x, px) in (0..w).zip(row.as_chunks::<4>().0) {
+                let [r, g, b, a] = *px;
+                let bg: u32 = if ((x / cell) + (y / cell)).is_multiple_of(2) { 255 } else { 204 };
+                let mix = |c: u8| ((c as u32 * a as u32 + bg * (255 - a as u32) + 127) / 255) as u8;
+                s.set(x as i32, y as i32, Color::new(mix(r), mix(g), mix(b), 255));
+            }
+        }
+        s
+    }
+
+    fn paint_ref(kind: u8, w: u32, h: u32, hue: f64, c: [u16; 4], cell: u32, map: Option<&dyn ColorMap>) -> Surface {
+        let fx = |x: u32, len: u32| if len > 1 { x as f64 / (len - 1) as f64 } else { 0.0 };
+        let byte = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        match kind {
+            0 => over_checker_ref(
+                w,
+                h,
+                cell,
+                |x, y| {
+                    let [r, g, b] = hsv_to_rgb(hue, fx(x, w), 1.0 - fx(y, h));
+                    [byte(r), byte(g), byte(b), 255]
+                },
+                map,
+            ),
+            1 => over_checker_ref(
+                w,
+                h,
+                cell,
+                |_, y| {
+                    let [r, g, b] = hsv_to_rgb(fx(y, h) * 360.0, 1.0, 1.0);
+                    [byte(r), byte(g), byte(b), 255]
+                },
+                map,
+            ),
+            2 => {
+                let [r, g, b, _] = to8(c, 16);
+                over_checker_ref(w, h, cell, |_, y| [r, g, b, byte(1.0 - fx(y, h))], map)
+            }
+            _ => {
+                let c8 = to8(c, 16);
+                // The left half opaque, the right half over the checkerboard (so alpha shows).
+                over_checker_ref(w, h, cell, |x, _| if x < w / 2 { [c8[0], c8[1], c8[2], 255] } else { c8 }, map)
+            }
+        }
+    }
+
+    /// A display map for the tests: swaps red and blue, and darkens green by a quarter.
+    struct Swap;
+    impl ColorMap for Swap {
+        fn map_rgba8(&self, px: &mut [u8]) {
+            for p in px.chunks_exact_mut(4) {
+                p.swap(0, 2);
+                p[1] -= p[1] / 4;
+            }
+        }
+        fn key(&self) -> u64 {
+            7
+        }
+    }
+
+    #[test]
+    fn painting_by_rows_matches_painting_by_pixels() {
+        let colours = [[65535, 0, 0, 65535], [1000, 40000, 65535, 30000], [0, 0, 0, 0], [65535, 65535, 65535, 1]];
+        let mut n = 0;
+        for (w, h) in [(0, 5), (5, 0), (1, 1), (2, 3), (17, 9), (64, 40), (101, 3), (3, 101)] {
+            for cell in [0, 1, 4, 7] {
+                for kind in 0..4u8 {
+                    for (i, c) in colours.iter().enumerate() {
+                        let hue = 37.0 * i as f64;
+                        for map in [None, Some(&Swap as &dyn ColorMap)] {
+                            let a = paint(kind, w, h, hue, *c, cell, map);
+                            let b = paint_ref(kind, w, h, hue, *c, cell, map);
+                            assert_eq!((a.width(), a.height()), (b.width(), b.height()));
+                            assert!(a.as_bytes() == b.as_bytes(), "kind {kind} {w}x{h} cell {cell} colour {c:?}");
+                            n += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(n, 8 * 4 * 4 * 4 * 2);
+    }
 
     /// What the HSV fields show for codes, read back as the fields read them, then rounded to codes again.
     fn through_fields(c: [u16; 4], bits: u8) -> [u16; 4] {

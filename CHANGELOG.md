@@ -296,6 +296,14 @@
   explicit script at or before its start (where the script Common characters take, and so the shaping runs, start
   over), then cut at its start, so every shaping of a chunk (made, laid out again, or cut from others) is the
   whole line's.
+- 0.36 2x: colour pickers painted by rows. A picker's square, strips and swatches are painted into one buffer a
+  row at a time (each strip's and swatch's colours worked out once a row), not pixel by pixel through
+  `Surface::set`; the images are the same to the byte. A picker at a large UI scale paints faster, the more so
+  in debug and fuzzing builds (`tests/ui_bench.rs`, ignored, run by hand).
+- The MIT license and the README name the copyright holder and author: `Copyright (c) 2026 EthicSyber`.
+- Fixed: a thumbnail grid that is not laid out (hidden, or in a tab that does not show) kept the copies made for
+  its old box side after a new UI scale, so `Ui::thumbnail_image` could give a copy larger than the box. A new
+  scale or thumbnail size now drops every grid's stale copies at once, not at the grid's next layout.
 - Fixed: `editor_bench` (ignored, run by hand) set the caret of its 1 MB line and 10 MB area at the text's middle
   byte, which can fall inside a character: refused since 0.36 2a, so the 10 MB rows did not run.
 

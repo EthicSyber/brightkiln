@@ -560,3 +560,24 @@ fn golden_thumbs() {
         compare_golden(&format!("ui_thumbs_custom_{tag}"), &golden_shot(scale, Some(&custom)));
     }
 }
+
+#[test]
+fn a_hidden_grid_drops_its_copies_on_a_new_scale_or_size() {
+    // 0.36 2x (found by ui_events): a grid that is not laid out kept copies made for a larger side.
+    let mut s = thumb_scene(480, 320, 1.0, 100);
+    let keys = wanted(&mut s.ui);
+    let big = Surface::new(400, 40);
+    s.ui.set_thumbnail(s.grid, keys[0], &big).unwrap();
+    assert!(s.ui.thumbnail_image(s.grid, keys[0]).is_some());
+    s.ui.set_visible(s.grid, false).unwrap();
+    s.ui.layout();
+    s.ui.set_scale(0.25).unwrap();
+    s.ui.layout();
+    assert_eq!(s.ui.thumbnail_image(s.grid, keys[0]), None, "dropped on a new scale");
+    s.ui.set_thumbnail(s.grid, keys[0], &big).unwrap();
+    let side = |ui: &Ui, g| ((ui.thumbnail_size(g).unwrap() * ui.scale()).round() as u32).max(1);
+    let p = s.ui.image_pixels(s.ui.thumbnail_image(s.grid, keys[0]).unwrap()).unwrap();
+    assert!(p.width() <= side(&s.ui, s.grid));
+    s.ui.set_thumbnail_size(s.grid, 16.0).unwrap();
+    assert_eq!(s.ui.thumbnail_image(s.grid, keys[0]), None, "dropped on a new size");
+}

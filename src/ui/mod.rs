@@ -1174,6 +1174,7 @@ impl Ui {
         if scale != self.scale {
             self.scale = scale;
             self.layout_dirty = true;
+            self.grids_restale();
         }
         Ok(())
     }

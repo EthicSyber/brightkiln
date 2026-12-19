@@ -1,23 +1,12 @@
-# piece 0.36 2b3b: a new width cuts long lines again without shaping (2b3a: long lines in chunks)
+# piece 0.36 2x: colour pickers painted by rows (and the licence line; thumbnail copies dropped on a new scale)
 features gpu
-test ui_area_links
-test ui_links
-test ui_rich_area
-test ui_text
+lib ui::picker
+lib ui::views
+test ui_picker
+test ui_thumbs
+test ffi_ui_thumbs
 test ui
-test ffi_ui_text
 test ffi_ui
-lib ui::
-lib text::
-lib unicode::
-doc hovered_link
-doc add_text_area
-doc TextGuide
-c text_smoke.c
-c ui_smoke.c -DBK_GPU -DBK_WINDOW
-c run_smoke.c -DBK_GPU -DBK_WINDOW
+test ui_bench
+c ui_thumbs_smoke.c
 pytest test_ui.py
-pytest test_window.py
-pytest test_docs.py
-pytest test_text.py
-pytest test_ui_text.py

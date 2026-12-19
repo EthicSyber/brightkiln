@@ -2030,3 +2030,14 @@ GitHub). None of this applies on the maintainer's Mac.
   the replay example (`WHOLE` failing as well says the bug predates the piece). To find a stale row's cause, check
   every line's rows after every step (not only the caret's) and print the step and the line where they first part;
   then a print in the suspect call (`caret_line_change`) gives the mechanism.
+- 0.36 2x (picker painting by rows): `ui_events`' slowest sandbox input (`145161e6…`, a picker at scale 16 whose
+  hue keeps changing) ran 20 s in the fuzz build before, 9.3 s painting by rows, 8.2 s mixing a checker cell at a
+  time and reusing the last pixel's mix; what is left is the square's own colour a pixel (2 560 × 2 560 at scale
+  16). An opaque pixel's shortcut (it mixes to itself) measured slower under coverage (9.7 s) and was dropped.
+  Release (`tests/ui_bench.rs`): a picker at scale 16 painted in 114 ms before, 92 ms after; optimized code
+  inlines `Surface::set`, so the gain is mostly in instrumented and debug builds.
+- A wait on a build's log (`grep -q EXIT`) right after starting it again sees the last build's EXIT line: truncate
+  the log first.
+- `ui_events`' 30-minute run on 2x found an old bug (the old build fails the same): copies kept by a grid that is
+  not laid out. Its input is the seed `hidden-grid-new-scale`.
+  With the fix, `ui_events` ran 5 866 runs in 30 minutes alone (3 a second), no failure.
