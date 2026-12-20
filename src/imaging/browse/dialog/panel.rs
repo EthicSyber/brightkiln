@@ -1410,7 +1410,6 @@ impl Panel {
             None => (String::new(), text.clone()),
         };
         let dir = if head.is_empty() { self.folder().to_path_buf() } else { self.resolve(Path::new(&head)) };
-        let lower: String = part.chars().flat_map(char::to_lowercase).collect();
         let show_hidden = self.hidden || part.starts_with('.');
         let mut matches: Vec<(String, bool)> = std::fs::read_dir(&dir)
             .map(|rd| {
@@ -1420,7 +1419,7 @@ impl Panel {
                         let dir = e.path().is_dir();
                         Some((name, dir))
                     })
-                    .filter(|(n, _)| (show_hidden || !n.starts_with('.')) && starts_with_folded(n, &lower))
+                    .filter(|(n, _)| (show_hidden || !n.starts_with('.')) && starts_with_folded(n, &part))
                     .collect()
             })
             .unwrap_or_default();
@@ -1436,16 +1435,17 @@ impl Panel {
             0 => {}
             1 => set(ui, &full(&matches[0])),
             _ => {
-                // What every match begins with (case ignored), spelled as the first one.
-                let first: Vec<char> = matches[0].0.chars().collect();
-                let mut common = first.len();
+                // What every match begins with (as type-ahead compares), spelled as the first one.
+                let first = matches[0].0.as_str();
+                let typed = crate::unicode::match_prefix(first, &part).unwrap_or(0);
+                let mut common = first;
                 for (m, _) in &matches[1..] {
-                    let n =
-                        first.iter().zip(m.chars()).take_while(|(a, b)| a.to_lowercase().eq(b.to_lowercase())).count();
-                    common = common.min(n);
+                    while !starts_with_folded(m, common) {
+                        common = &common[..crate::unicode::prev_grapheme_boundary(common, common.len())];
+                    }
                 }
-                if common > part.chars().count() {
-                    let prefix: String = first[..common].iter().collect();
+                if common.len() > typed {
+                    let prefix = common.to_string();
                     set(ui, &format!("{head}{prefix}"));
                 } else {
                     self.completions = matches.iter().take(MAX_COMPLETIONS).map(full).collect();

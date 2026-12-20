@@ -131,7 +131,8 @@ pub trait RowSource: Send {
 
     /// Type-ahead find (0.34): the index of the first top-level row from `from` on, wrapping round to the
     /// start, whose first cell begins with `prefix`, case ignored (`prefix` comes lowercased by
-    /// [`char::to_lowercase`]; compare with [`starts_with_folded`]). By default it fills each row in turn; give a
+    /// [`char::to_lowercase`]; compare with [`starts_with_folded`], which since 0.36 also takes accents typed
+    /// differently as the same). By default it fills each row in turn; give a
     /// quicker one for large sources. Only asked while the view shows the top level alone, in order (lists, grids,
     /// tables and trees with nothing expanded).
     fn find_prefix(&mut self, prefix: &str, from: usize) -> Option<usize> {
@@ -145,18 +146,19 @@ pub trait RowSource: Send {
     }
 }
 
-/// Whether `text` begins with `prefix` when lowercased by [`char::to_lowercase`] (`prefix` given lowercased): the
-/// rule of type-ahead find in views ([`RowSource::find_prefix`]).
+/// Whether `text` begins with `prefix`, whatever the case and however accents were typed: the rule of type-ahead find
+/// in views ([`RowSource::find_prefix`]), as [`unicode::find`](crate::unicode::find) matches (since 0.36; before, by
+/// [`char::to_lowercase`] alone, with `prefix` given lowercased).
 ///
 /// ```
 /// use brightkiln::ui::starts_with_folded;
 /// assert!(starts_with_folded("Éclair.PNG", "écl"));
-/// assert!(!starts_with_folded("Éclair.PNG", "Écl")); // the prefix comes lowercased
+/// assert!(starts_with_folded("E\u{301}clair.PNG", "ÉCL")); // as macOS's file names may have it
+/// assert!(starts_with_folded("Straße", "strass") && !starts_with_folded("Éclair.PNG", "e"));
 /// assert!(starts_with_folded("anything", ""));
 /// ```
 pub fn starts_with_folded(text: &str, prefix: &str) -> bool {
-    let mut t = text.chars().flat_map(char::to_lowercase);
-    prefix.chars().all(|p| t.next() == Some(p))
+    crate::unicode::match_prefix(text, prefix).is_some()
 }
 
 /// The source of a view that has none: no rows.

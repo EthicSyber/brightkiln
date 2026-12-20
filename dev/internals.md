@@ -1742,6 +1742,9 @@ module others will reuse.
   normalized only when its quick checks or its marks' order leave it in doubt, and `changed` gives only the segments
   that come out different, so `nfc` and `nfd` borrow text that is normal already. COMPOSE is searched only for
   NFC_QC=Maybe characters. Hangul by arithmetic.
+- `find.rs` (0.36 3a1) and its generated `fold_tables.rs`: `cluster_key`, `Query` (key and KMP table; `Arc`ed by its
+  `Matches`), `match_prefix` (type-ahead), `fold_case`. While nothing is matched, ASCII bytes alone in their cluster
+  that are not the query's first character are skipped without making keys.
 - `width.rs`: the per-code-point width is computed by the script (`cell_width`); `cluster_width` adds the cluster
   rules (controls 0, ignorables only 0, at least 1, FE0E / FE0F, flags).
 - `word.rs` (4c1): elements are a code point and the Extend, Format and ZWJ after it (WB4; not after CR, LF,

@@ -267,7 +267,9 @@ code point as `wcwidth` counts), `bk_unicode_script` (the ISO 15924 code, `Zyyy`
 `bk_unicode_general_category` (`Lu`, `Nd`, ...), `bk_unicode_east_asian_width` (`N`, `A`, `H`, `F`, `Na`, `W`),
 `bk_unicode_combining_class` (0 for letters, 1 to 240 for marks) and `bk_unicode_version`. Normalization (0.36):
 `bk_unicode_nfc` and `bk_unicode_nfd` give text in UAX #15's forms C and D (at most 3 times as long),
-`bk_unicode_is_nfc` and `_is_nfd` say whether it is in one already.
+`bk_unicode_is_nfc` and `_is_nfd` say whether it is in one already. Finding text
+(0.36): `bk_unicode_find` gives the matches of a query as `BkFindMatch` byte ranges, ignoring case unless `flags` has
+`BK_FIND_MATCH_CASE`, whole words only with `BK_FIND_WHOLE_WORD`, and `bk_unicode_fold_case` folds case away.
 
 ## Drawing on surfaces
 

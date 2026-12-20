@@ -2052,3 +2052,11 @@ GitHub). None of this applies on the maintainer's Mac.
   ...) decompose to one that composes with what comes before. The generator asserts both.
 - A separator in a "every case joined" test must compose with nothing: `x` takes a diaeresis (`ẍ`), `日` nothing.
 - `NORM1` in `u8` needs at most 256 blocks: 259 at 32 code points a block, 188 at 64.
+
+## Case folding and finding text (0.36, 3a1)
+
+- Search invariants worth a test of their own: every cluster's key joined is the text's key (`find_random_against_plain`
+  checks it on marks of several classes, U+0345, which folds to a letter, and the Tibetan vowels that decompose to
+  two marks). Performance tests use inputs a quadratic version would not finish (`find_takes_linear_time`).
+- `fold_case` can triple a text's bytes (`ΐ`, 2 bytes, gives three characters of 2 each), as NFD can; Python's buffers
+  are sized by it.

@@ -697,6 +697,25 @@ fn unicode_matches_rust() {
         let (p, l) = s("é!");
         fails(bk_unicode_nfc(bp, bl, null_mut(), 0, &mut n), BK_ERR_INVALID, "UTF-8");
         fails(bk_unicode_nfd(p, l, null_mut(), 0, null_mut()), BK_ERR_NULL, "length");
+        let find = |t: &str, q: &str, flags: u32| {
+            let ((p, l), (qp, ql)) = (s(t), s(q));
+            let v = read_list(|a, c, n| bk_unicode_find(p, l, qp, ql, flags, a, c, n));
+            v.into_iter().map(|m: BkFindMatch| m.start..m.end).collect::<Vec<_>>()
+        };
+        let t = "Straße STRASSE can't can e\u{301}";
+        for q in ["strasse", "CAN", "É", "e", ""] {
+            for flags in 0..4 {
+                let o = unicode::FindOptions { match_case: flags & 1 != 0, whole_word: flags & 2 != 0 };
+                assert_eq!(find(t, q, flags), unicode::find(t, q, o).collect::<Vec<_>>());
+            }
+        }
+        let (tp, tl) = s(t);
+        assert_eq!(read_text(|b, c, n| bk_unicode_fold_case(tp, tl, b, c, n)), unicode::fold_case(t));
+        let nm = null_mut::<BkFindMatch>();
+        fails(bk_unicode_find(p, l, p, l, 4, nm, 0, &mut n), BK_ERR_INVALID, "find flags");
+        fails(bk_unicode_find(p, l, bp, bl, 0, nm, 0, &mut n), BK_ERR_INVALID, "query");
+        fails(bk_unicode_find(p, l, null(), 1, 0, nm, 0, &mut n), BK_ERR_NULL, "query");
+        fails(bk_unicode_find(p, l, p, l, 0, nm, 0, null_mut()), BK_ERR_NULL, "count");
         fails(bk_unicode_is_nfc(p, l, null_mut()), BK_ERR_NULL, "answer");
         fails(bk_unicode_is_nfd(null(), 2, &mut 0), BK_ERR_NULL, "text");
         fails(bk_unicode_combining_class(0xD800, &mut 0), BK_ERR_INVALID, "scalar");

@@ -619,10 +619,15 @@ The rules the engine uses are there for any text, from Unicode 17.0's tables bui
   Unicode has the whole character, NFD takes them apart, and both put marks in one order: compare two texts (or use
   one as a key) in the same form. Text already in the form comes back as it was. The compatibility forms (`ﬁ` to `fi`)
   are not here.
+- **Finding text** (0.36): where one text is in another, whatever the case (Unicode's full case folding: `ß` and `SS`
+  match) and however accents were typed. A match starts and ends between grapheme clusters (`e` does not find `é`,
+  `ss` finds `ß`, `s` does not), and with *whole word* at word boundaries too: `can` is not in `can't`, nor `foo` in
+  `foo.bar` or `foo_bar`, as each is one word. Matches do not overlap, and the time taken is in proportion to the text.
+  Folding alone (`fold_case`) makes keys to compare or look up text by.
 - **Properties**: a character's script (ISO 15924), general category, East Asian width and combining class.
 
 ```rust
-use brightkiln::unicode::{self, AmbiguousWidth, BreakKind};
+use brightkiln::unicode::{self, AmbiguousWidth, BreakKind, FindOptions};
 
 let s = "e\u{301}👍🏽 日本 don't";
 let clusters: Vec<&str> = unicode::graphemes(s).collect();
@@ -634,6 +639,11 @@ assert_eq!(breaks, [(2, BreakKind::Allowed), (4, BreakKind::Mandatory), (5, Brea
 assert_eq!(unicode::str_width("日本 ok", AmbiguousWidth::Narrow), 7);
 assert_eq!(unicode::nfc("e\u{301}"), "é");
 assert!(unicode::nfd("é") == "e\u{301}" && unicode::is_nfc("café"));
+let t = "Straße, STRASSE, can't";
+let found: Vec<&str> = unicode::find(t, "strasse", FindOptions::default()).map(|r| &t[r]).collect();
+assert_eq!(found, ["Straße", "STRASSE"]);
+assert_eq!(unicode::find(t, "can", FindOptions { whole_word: true, ..Default::default() }).next(), None);
+assert_eq!(unicode::fold_case("ΣΊΣΥΦΟΣ"), "σίσυφοσ");
 assert_eq!(unicode::script('Ж').code(), "Cyrl");
 assert_eq!(unicode::general_category('5').abbr(), "Nd");
 ```
@@ -648,6 +658,9 @@ assert unicode.line_breaks("a b\nc") == [(2, False), (4, True), (5, True)]
 assert unicode.width("日本 ok") == 7 and unicode.char_width("é") == 1
 assert (unicode.script("Ж"), unicode.general_category("5"), unicode.east_asian_width("日")) == ("Cyrl", "Nd", "W")
 assert unicode.nfc("e\u0301") == "é" and unicode.nfd("é") == "e\u0301" and unicode.is_nfc("café")
+t = "Straße, STRASSE, can't"
+assert [t[a:b] for a, b in unicode.find_all(t, "strasse")] == ["Straße", "STRASSE"]
+assert unicode.find_all(t, "can", whole_word=True) == [] and unicode.fold_case("ΣΊΣΥΦΟΣ") == "σίσυφοσ"
 assert unicode.next_grapheme_boundary("e\u0301x", 0) == 2      # str indices
 ```
 
@@ -668,6 +681,8 @@ int main(void) {
   if (bk_unicode_script(0x416, (uint8_t *)script, sizeof script, &script_len) || memcmp(script, "Cyrl", 4)) return 4;
   uint8_t nfc[8];
   if (bk_unicode_nfc(s, 3, nfc, sizeof nfc, &n) || n != 2 || memcmp(nfc, "\xc3\xa9", 2)) return 5;   /* é as one */
+  BkFindMatch found[4];
+  if (bk_unicode_find(s, len, "OK", 2, 0, found, 4, &n) || n != 1 || found[0].end != len) return 6;
   return 0;
 }
 ```

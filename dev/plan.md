@@ -489,6 +489,15 @@ before can reach, so a long normal text is only scanned. The UCD files came from
 repository (`unicode-org/unicodetools`, `unicodetools/data/ucd/17.0.0/`): unicode.org is not reachable from the
 sandbox; the 13 files the tables already used have the SHA-256s in `tables.rs`.
 
+## 3a1: done
+
+Case folding and search (`src/unicode/find.rs`, `fold_tables.rs`). A cluster's key is NFD(fold(NFD(cluster))); keys
+join into the text's key because neither marks' order nor folding reaches over a cluster boundary, so the search is a
+Knuth-Morris-Pratt pass over the clusters' keys that accepts a match only between cluster boundaries. Word boundaries
+are walked forward beside it (asking `is_word_boundary` per match is quadratic in a text like `a.a.a.`). Decided on
+the way: `unicode::Query` (crate-private) is the compiled query, for 3a2's live highlights; the type-ahead rule takes
+whole clusters, so a half-typed `ß` (`stras`) matches nothing until its second `s`.
+
 ## How pieces go (from 0.33)
 
 - One tarball per sub-piece, each on top of the one before, applied with `tar xmf`; each checked on the Mac with

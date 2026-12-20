@@ -9,7 +9,7 @@ its emoji/ and auxiliary/ folders); <license.txt> is https://www.unicode.org/lic
 only. Written (or checked), relative to the repository:
 
 - src/unicode/tables.rs: the property tables (generated; never edited by hand);
-- src/unicode/norm_tables.rs: the normalization tables (0.36; likewise);
+- src/unicode/norm_tables.rs and fold_tables.rs: the normalization and case folding tables (0.36; likewise);
 - src/unicode/LICENSE-Unicode.txt and tests/assets/unicode/LICENSE-Unicode.txt: Unicode's license, unchanged;
 - tests/assets/unicode/GraphemeBreakTest.txt.gz, LineBreakTest.txt.gz, WordBreakTest.txt.gz and
   NormalizationTest.txt.gz: Unicode's test files, as test data.
@@ -27,6 +27,11 @@ do not fit the record: they are a sorted list of ranges, searched by binary sear
 The normalization tables (UAX #15, canonical only): NORM1[c >> 6] (u8) picks a block of 64 entries of NORM2 (u16),
 each an index in NORM_RECORDS (u32: combining class, quick checks, where the full canonical decomposition is in
 DECOMP); COMPOSE holds the primary composites' pairs, sorted. Hangul syllables are left to arithmetic.
+
+The case folding tables (CaseFolding.txt's full folding: the C and F lines; S and T are left out): FOLD1[c >> 6]
+(u8) picks a block of 64 entries of FOLD2 (u8), each an index in FOLD_RECORDS (i32), where the low two bits are 0 for
+one character (the rest is what to add to the code point) and else how many characters (2 or 3) the rest points at in
+FOLD_FULL.
 """
 import argparse
 import gzip
@@ -56,6 +61,9 @@ INPUTS = [
 
 # What norm_tables.rs is made from.
 NORM_INPUTS = ["UnicodeData.txt", "CompositionExclusions.txt", "DerivedNormalizationProps.txt"]
+
+# What fold_tables.rs is made from.
+FOLD_INPUTS = ["CaseFolding.txt"]
 
 # The test files written beside the tables, gzipped (test data only).
 TEST_FILES = ["auxiliary/GraphemeBreakTest.txt", "auxiliary/LineBreakTest.txt", "auxiliary/WordBreakTest.txt",
@@ -238,7 +246,7 @@ def cell_width(c, gc, eaw, gcb, ignorable):
 
 def read_inputs(ucd):
     raw, texts = {}, {}
-    for name in dict.fromkeys(INPUTS + NORM_INPUTS + TEST_FILES):
+    for name in dict.fromkeys(INPUTS + NORM_INPUTS + FOLD_INPUTS + TEST_FILES):
         raw[name] = read_bytes(os.path.join(ucd, name))
         texts[name] = raw[name].decode("utf-8")
         check_version(name, texts[name])
@@ -391,6 +399,56 @@ def normalization(texts):
         stage1.append(blocks.setdefault(tuple(per_cp[s:s + size]), len(blocks)))
     assert len(blocks) <= 0x100, len(blocks)
     return stage1, [i for b in blocks for i in b], records, decomp, pairs
+
+
+def folding(texts):
+    """(stage 1, stage 2, records, full foldings) for fold_tables.rs."""
+    records, values, full, per_cp = [0], {0: 0}, [], [0] * N
+    seen = {}
+    for a, b, f in parse_ranges(texts["CaseFolding.txt"])[1]:
+        if f[0] not in ("C", "F"):
+            continue
+        assert a == b and a not in seen
+        to = seen[a] = [int(x, 16) for x in f[1].split()]
+        if f[0] == "C":
+            assert len(to) == 1
+            rec = (to[0] - a) * 4
+        else:
+            assert 2 <= len(to) <= 3
+            rec = len(full) * 4 | len(to)
+            full.extend(to)
+        if rec not in values:
+            values[rec] = len(records)
+            records.append(rec)
+        per_cp[a] = values[rec]
+    # Folded text folds to itself.
+    assert not any(c in seen for to in seen.values() for c in to)
+    assert len(records) <= 0x100, len(records)
+    size = 1 << NORM_BITS
+    blocks, stage1 = {}, []
+    for s in range(0, (max(seen) | size - 1) + 1, size):
+        stage1.append(blocks.setdefault(tuple(per_cp[s:s + size]), len(blocks)))
+    assert len(blocks) <= 0x100
+    return stage1, [i for b in blocks for i in b], records, full
+
+
+def fold_tables_rs(raw, stage1, stage2, records, full):
+    size = len(stage1) + len(stage2) + 4 * (len(records) + len(full))
+    return "\n".join(head_rs(raw, FOLD_INPUTS) + [
+        "// Full case folding (the C and F lines). Lookup: FOLD1[c >> 6] -> block of 64 in FOLD2; FOLD2[block * 64 +",
+        "// (c & 63)] -> FOLD_RECORDS; code points past FOLD1's end fold to themselves. A record's low two bits are 0",
+        "// for one character (the rest is added to the code point), else the number of characters the rest points at",
+        "// in FOLD_FULL. %d records, %d blocks, %d bytes in all." % (len(records), len(stage2) >> NORM_BITS, size),
+        "",
+        array("FOLD1", "u8", stage1, 32),
+        "",
+        array("FOLD2", "u8", stage2, 32),
+        "",
+        array("FOLD_RECORDS", "i32", records, 16),
+        "",
+        array("FOLD_FULL", "u32", full, 16),
+        "",
+    ])
 
 
 def head_rs(raw, inputs):
@@ -553,10 +611,12 @@ def main():
     raw, texts = read_inputs(args.ucd)
     stage1, stage2, stage3, records, scripts, script_ranges = build(texts)
     norm = normalization(texts)
+    fold = folding(texts)
     outputs = {
         "src/unicode/tables.rs": tables_rs(raw, stage1, stage2, stage3, records, scripts,
                                            script_ranges).encode("utf-8"),
         "src/unicode/norm_tables.rs": norm_tables_rs(raw, *norm).encode("utf-8"),
+        "src/unicode/fold_tables.rs": fold_tables_rs(raw, *fold).encode("utf-8"),
         "src/unicode/LICENSE-Unicode.txt": license_bytes,
         "tests/assets/unicode/LICENSE-Unicode.txt": license_bytes,
     }

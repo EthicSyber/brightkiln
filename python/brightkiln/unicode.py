@@ -1,5 +1,5 @@
 """Unicode text by Unicode 17.0's rules (0.35): grapheme clusters, words and line breaks (UAX #29, #14), cell widths
-as terminals count them, normalization (UAX #15, 0.36), and a code point's script, general category, East Asian width
+as terminals count them, normalization (UAX #15), case folding and finding text (0.36), and a code point's script, general category, East Asian width
 and combining class. A thin layer over the C
 API's ``bk_unicode_*`` (Rust's ``brightkiln::unicode``).
 
@@ -24,6 +24,8 @@ __all__ = [
     "char_width",
     "combining_class",
     "east_asian_width",
+    "find_all",
+    "fold_case",
     "general_category",
     "grapheme_boundaries",
     "graphemes",
@@ -50,6 +52,10 @@ class _CBreak(Structure):
     _fields_ = [("offset", c_size_t), ("mandatory", c_uint32), ("reserved", c_uint32)]
 
 
+class _CMatch(Structure):
+    _fields_ = [("start", c_size_t), ("end", c_size_t)]
+
+
 _PS = POINTER(c_size_t)
 _TEXT = [c_char_p, c_size_t]
 for _n, _a in {
@@ -65,6 +71,8 @@ for _n, _a in {
     "bk_unicode_char_width": [c_uint32, c_uint32, POINTER(c_uint32)],
     "bk_unicode_nfc": _TEXT + [c_void_p, c_size_t, _PS],
     "bk_unicode_nfd": _TEXT + [c_void_p, c_size_t, _PS],
+    "bk_unicode_fold_case": _TEXT + [c_void_p, c_size_t, _PS],
+    "bk_unicode_find": _TEXT + _TEXT + [c_uint32, POINTER(_CMatch), c_size_t, _PS],
     "bk_unicode_is_nfc": _TEXT + [POINTER(c_uint32)],
     "bk_unicode_is_nfd": _TEXT + [POINTER(c_uint32)],
     "bk_unicode_combining_class": [c_uint32, POINTER(c_uint32)],
@@ -176,6 +184,28 @@ def nfd(s: str) -> str:
     """`s` in Normalization Form D: every letter taken apart from its marks, the marks in one order. Texts that
     differ only in how their accents were typed have the same NFD."""
     return _form(_L.bk_unicode_nfd, s)
+
+
+def fold_case(s: str) -> str:
+    """`s` with its case folded away (Unicode's full case folding, as `str.casefold` does it, by Unicode 17.0's
+    tables): for comparing text, not for showing it. ``fold_case("Stra\u00dfe") == fold_case("STRASSE")``."""
+    return _form(_L.bk_unicode_fold_case, s)
+
+
+def _find_flags(match_case: bool, whole_word: bool) -> int:
+    return (1 if match_case else 0) | (2 if whole_word else 0)
+
+
+def find_all(s: str, query: str, *, match_case: bool = False, whole_word: bool = False) -> List[Tuple[int, int]]:
+    """Where `query` is in `s`: the matches as ``(start, end)`` indices, left to right, none overlapping (none for an
+    empty query). Case is ignored unless `match_case`, and how accents were typed always (``\u00e9``, or ``e`` and
+    U+0301). A match starts and ends between grapheme clusters, so ``"e"`` does not find ``"\u00e9"``; with
+    `whole_word` also at word boundaries (``"can"`` is not found in ``"can't"``, one word)."""
+    b, q = _utf8(s), _utf8(query)
+    ix = _Index(s)
+    flags = _find_flags(match_case, whole_word)
+    return [(ix.char(m.start), ix.char(m.end))
+            for m in _read_list(_L.bk_unicode_find, _CMatch, b, len(b), q, len(q), flags)]
 
 
 def _yes(fn: object, s: str) -> bool:

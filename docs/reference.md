@@ -491,6 +491,9 @@ surrogates and indices outside the text.
   `unicode.char_width(c, ambiguous_wide=False)`: one character as `wcwidth` counts.
 - `unicode.nfc(s)`, `unicode.nfd(s)` (0.36): `s` in Normalization Form C (letters and marks as one character where
   Unicode has it) or D (taken apart), marks in one order; `unicode.is_nfc(s)`, `unicode.is_nfd(s)`.
+- `unicode.find_all(s, query, *, match_case=False, whole_word=False)` (0.36): the matches as `(start, end)`, left to
+  right, none overlapping, whatever the case (unless `match_case`) and however accents were typed, between grapheme
+  clusters. `unicode.fold_case(s)`: `s` with its case folded away (full case folding), to compare by.
 - `unicode.script(c)` (ISO 15924: `"Latn"`, `"Zyyy"`), `unicode.general_category(c)` (`"Lu"`),
   `unicode.east_asian_width(c)` (`"W"`, `"Na"`, ...), `unicode.combining_class(c)` (0 to 240, 0.36), and `unicode.VERSION` (`(17, 0, 0)`).
 

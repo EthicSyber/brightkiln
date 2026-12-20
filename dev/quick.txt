@@ -1,8 +1,13 @@
-# piece 0.36 3a0: Unicode normalization (NFC, NFD)
+# piece 0.36 3a1: case folding and finding text; type-ahead by the same rule
 features gpu
 lib unicode::
 doc unicode
+doc ui::views
 doc TextGuide
 test ffi_text
+test ui_view_gestures
+test ui_views
+test imaging_browse_dialog
 c text_smoke.c
 pytest test_unicode.py
+pytest test_browse.py

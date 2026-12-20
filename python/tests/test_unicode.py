@@ -124,6 +124,24 @@ def test_normal_forms():
         unicode.combining_class("ab")
 
 
+def test_fold_and_find():
+    assert unicode.fold_case("Stra\u00dfe \u03a3\u03c2") == "strasse \u03c3\u03c3" and unicode.fold_case("") == ""
+    s = "\U0001f600 Stra\u00dfe, STRASSE; cafe\u0301 caf\u00e9 cafe can't can"
+    found = [s[a:b] for a, b in unicode.find_all(s, "strasse")]
+    assert found == ["Stra\u00dfe", "STRASSE"]
+    assert unicode.find_all(s, "strasse", match_case=True) == []
+    assert [s[a:b] for a, b in unicode.find_all(s, "CAF\u00c9")] == ["cafe\u0301", "caf\u00e9"]
+    assert len(unicode.find_all(s, "cafe")) == 1
+    assert len(unicode.find_all(s, "can")) == 2
+    assert unicode.find_all(s, "can", whole_word=True) == [(len(s) - 3, len(s))]
+    assert unicode.find_all(s, "") == [] and unicode.find_all("", "x") == []
+    assert len(unicode.find_all("ab" * 5000, "ba")) == 4999
+    with pytest.raises(ValueError, match="surrogate"):
+        unicode.find_all("a", "\ud800")
+    with pytest.raises(TypeError):
+        unicode.find_all("a", "a", True)
+
+
 def test_bad_values():
     with pytest.raises(ValueError, match="surrogate"):
         unicode.graphemes("a\ud800b")

@@ -313,6 +313,17 @@
   (`src/unicode/norm_tables.rs`, 60 KB) are written by `scripts/gen_unicode.py` from `UnicodeData.txt`,
   `CompositionExclusions.txt` and `DerivedNormalizationProps.txt`, and every case of `NormalizationTest.txt` runs
   from Rust and Python. For find in text fields (3a1, 3a2) and Web Kiln's host names (0.37).
+- 0.36 3a1: case folding and finding text. `unicode::find(text, query, FindOptions { match_case, whole_word })` gives
+  the byte ranges of a query's matches, compared by full case folding (`ß` and `SS`) unless the case matters and
+  by canonical equivalence always (`é`, or `e` and U+0301), between grapheme boundaries, whole words by UAX #29's
+  boundaries, in time linear in the text; `unicode::fold_case` folds case away. From C `bk_unicode_find` (with
+  `BK_FIND_MATCH_CASE`, `BK_FIND_WHOLE_WORD`, `BkFindMatch`) and `bk_unicode_fold_case`, from Python
+  `unicode.find_all` and `fold_case`. The folding table (7 KB) is written by `scripts/gen_unicode.py` from
+  `CaseFolding.txt`. A new fuzz target, `text_find`, compares the search with its definition tried plainly.
+- 0.36 3a1: type-ahead in lists, trees and grids and Tab's completion in the file dialogs' path field compare as
+  finding does: `strass` finds `Straße`, and an accent typed as one character finds a file name that macOS keeps
+  as letter and mark. `ui::starts_with_folded` takes its prefix in any case (it had to come lowercased). Typing
+  `stras` alone no longer gets at `Straße`: its `s` would be half of the `ß`.
 
 ## 0.35.0 (2026-12-11)
 

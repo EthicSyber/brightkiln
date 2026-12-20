@@ -140,6 +140,10 @@ int main(void) {
   CHECK(bk_unicode_is_nfc("e\xcc\x81", 3, &yes) == BK_OK && yes == 0, 48);
   CHECK(bk_unicode_is_nfd("e\xcc\x81", 3, &yes) == BK_OK && yes == 1, 49);
   CHECK(bk_unicode_combining_class(0x301, &yes) == BK_OK && yes == 230, 49);
+  BkFindMatch found[4];
+  CHECK(bk_unicode_find("Ma\xc3\x9f, MASS", 10, "mass", 4, 0, found, 4, &n) == BK_OK && n == 2 && found[1].start == 6, 50);
+  CHECK(bk_unicode_find("Ma\xc3\x9f, MASS", 10, "mass", 4, BK_FIND_MATCH_CASE, found, 4, &n) == BK_OK && n == 0, 51);
+  CHECK(bk_unicode_fold_case("Ma\xc3\x9f", 4, (uint8_t *)buf, sizeof buf, &n) == BK_OK && n == 4 && !memcmp(buf, "mass", 4), 52);
   printf("unicode ok\n");
 
   /* The UI's laid-out lines, drawn from glyph bitmaps. */

@@ -823,6 +823,15 @@ fn tab_completes_a_typed_path() {
     ui.pointer_button(1, false, x, y);
     flush(&mut ui, &mut d);
     assert_eq!(ui.text(f), Some(format!("{base}Photo2.png").as_str()));
+    // As finding text compares: accents however they are typed, `ß` and `ss`.
+    for n in ["Cafe\u{301}.png", "Straße1.png", "STRASSE2.png"] {
+        std::fs::write(dir.join(n), b"x").unwrap();
+    }
+    let got = tab(&mut ui, &mut d, &format!("{base}caf\u{e9}"));
+    assert_eq!(brightkiln::unicode::nfc(&got), format!("{base}Caf\u{e9}.png"));
+    assert_eq!(tab(&mut ui, &mut d, &format!("{base}Cafe")), format!("{base}Cafe"), "part of the accented letter");
+    let got = tab(&mut ui, &mut d, &format!("{base}strass"));
+    assert!([format!("{base}Straße"), format!("{base}STRASSE")].contains(&got), "{got}");
     // Relative to the folder shown.
     assert_eq!(tab(&mut ui, &mut d, "Hol"), "Holiday/");
     // Shift+Tab still moves the focus back.

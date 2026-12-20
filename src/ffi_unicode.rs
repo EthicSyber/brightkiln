@@ -1,5 +1,5 @@
 //! The C API for Unicode text (0.35, UCD 17.0): grapheme clusters, words and line breaks as byte offsets
-//! into UTF-8 text, cell widths, normalization (0.36), and a code point's script, general category, East Asian
+//! into UTF-8 text, cell widths, normalization, case folding and finding text (0.36), and a code point's script, general category, East Asian
 //! width and combining class. Text that is
 //! not UTF-8 and offsets inside a UTF-8 sequence or past the end give `BK_ERR_INVALID`.
 #![allow(clippy::missing_safety_doc)]
@@ -8,7 +8,7 @@ use crate::ffi_collide::{invalid, list, out};
 use crate::ffi_text::{offset_ok, trun};
 use crate::ffi_tiles::text;
 use crate::ffi_ui::text_out;
-use crate::unicode::{self, AmbiguousWidth, BreakKind};
+use crate::unicode::{self, AmbiguousWidth, BreakKind, FindOptions};
 use crate::BK_OK;
 use std::os::raw::c_char;
 
@@ -212,6 +212,64 @@ pub unsafe extern "C" fn bk_unicode_nfc(s: *const c_char, n: usize, buf: *mut u8
 #[no_mangle]
 pub unsafe extern "C" fn bk_unicode_nfd(s: *const c_char, n: usize, buf: *mut u8, cap: usize, len: *mut usize) -> i32 {
     normal_form(s, n, buf, cap, len, unicode::nfd)
+}
+
+/// UTF-8 text with its case folded away (Unicode's full case folding: `ß` and `SS` both give `ss`), for comparing
+/// text, as `bk_unicode_nfc` gives text.
+#[no_mangle]
+pub unsafe extern "C" fn bk_unicode_fold_case(
+    s: *const c_char,
+    n: usize,
+    buf: *mut u8,
+    cap: usize,
+    len: *mut usize,
+) -> i32 {
+    normal_form(s, n, buf, cap, len, unicode::fold_case)
+}
+
+/// Upper and lower case differ: `bk_unicode_find`'s and `bk_ui_set_find`'s `flags`.
+pub const BK_FIND_MATCH_CASE: u32 = 1;
+/// Only whole words (both ends of a match at word boundaries).
+pub const BK_FIND_WHOLE_WORD: u32 = 2;
+
+/// A match: bytes `start` to `end` of the text searched.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BkFindMatch {
+    /// The first byte.
+    pub start: usize,
+    /// The byte after the last.
+    pub end: usize,
+}
+
+pub(crate) fn find_options(flags: u32) -> Result<FindOptions, i32> {
+    if flags & !(BK_FIND_MATCH_CASE | BK_FIND_WHOLE_WORD) != 0 {
+        return Err(invalid(format!("unknown find flags {flags:#x}")));
+    }
+    Ok(FindOptions { match_case: flags & BK_FIND_MATCH_CASE != 0, whole_word: flags & BK_FIND_WHOLE_WORD != 0 })
+}
+
+/// Where UTF-8 text `query` (`query_len` bytes) is in UTF-8 text `s` (`len` bytes), left to right, none
+/// overlapping: up to `cap` to `arr`, their number to `*count` (0 for an empty query). Case and how accents were
+/// typed (one character, or a letter and U+0301) do not matter unless `flags` (`BK_FIND_*`) say so for case; both
+/// ends of a match are grapheme cluster boundaries.
+#[no_mangle]
+pub unsafe extern "C" fn bk_unicode_find(
+    s: *const c_char,
+    len: usize,
+    query: *const c_char,
+    query_len: usize,
+    flags: u32,
+    arr: *mut BkFindMatch,
+    cap: usize,
+    count: *mut usize,
+) -> i32 {
+    trun(|| {
+        let (t, q) = (text(s, len, "text")?, text(query, query_len, "query")?);
+        let v: Vec<BkFindMatch> =
+            unicode::find(t, q, find_options(flags)?).map(|r| BkFindMatch { start: r.start, end: r.end }).collect();
+        list(&v, arr, cap, count)
+    })
 }
 
 /// 1 to `*normal` when UTF-8 text is in Normalization Form C already, else 0.

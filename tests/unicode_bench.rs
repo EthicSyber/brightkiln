@@ -4,8 +4,8 @@
 //! Each row gives the best of 5 runs (ms and MB/s) and an FNV-1a of what it computed (each boundary's offset, or
 //! each width), which must stay the same while the tables and the rules do.
 use brightkiln::unicode::{
-    cluster_width, grapheme_indices, is_nfc, is_word_like, line_breaks, nfc, nfd, prev_grapheme_boundary,
-    prev_word_boundary, str_width, word_segment_indices, AmbiguousWidth, BreakKind,
+    cluster_width, find, grapheme_indices, is_nfc, is_word_like, line_breaks, nfc, nfd, prev_grapheme_boundary,
+    prev_word_boundary, str_width, word_segment_indices, AmbiguousWidth, BreakKind, FindOptions,
 };
 use std::borrow::Cow;
 use std::time::Instant;
@@ -96,6 +96,16 @@ fn unicode_bench() {
         row(name, n, || {
             let mut h = Fnv(0xcbf2_9ce4_8422_2325);
             f(&text).bytes().for_each(|b| h.add(u64::from(b)));
+            h.0
+        });
+    }
+    let (ignore, exact) = (FindOptions::default(), FindOptions { match_case: true, whole_word: true });
+    for (name, q, o) in
+        [("find_mixed", "ΛΈΞΕΙΣ", ignore), ("find_word_mixed", "dog", exact), ("find_e_mixed", "e", ignore)]
+    {
+        row(name, n, || {
+            let mut h = Fnv(0xcbf2_9ce4_8422_2325);
+            find(&text, q, o).for_each(|r| h.add(r.end as u64));
             h.0
         });
     }

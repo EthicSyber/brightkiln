@@ -2681,6 +2681,16 @@
 #define BK_TEXT_DECORATION_WAVY 4
 
 /**
+ * Upper and lower case differ: `bk_unicode_find`'s and `bk_ui_set_find`'s `flags`.
+ */
+#define BK_FIND_MATCH_CASE 1
+
+/**
+ * Only whole words (both ends of a match at word boundaries).
+ */
+#define BK_FIND_WHOLE_WORD 2
+
+/**
  * `BkEcsValue.kind` and field kinds: a bool (`i`, 0 or 1).
  */
 #define BK_ECS_FIELD_BOOL 0
@@ -7346,6 +7356,20 @@ typedef struct {
    */
   uint32_t reserved;
 } BkUnicodeBreak;
+
+/**
+ * A match: bytes `start` to `end` of the text searched.
+ */
+typedef struct {
+  /**
+   * The first byte.
+   */
+  size_t start;
+  /**
+   * The byte after the last.
+   */
+  size_t end;
+} BkFindMatch;
 
 /**
  * A field to register: `name_len` bytes of name and a `BK_ECS_FIELD_*` kind. An enum's option names are in
@@ -16672,6 +16696,31 @@ int32_t bk_unicode_nfd(const char *s,
                        uint8_t *buf,
                        size_t cap,
                        size_t *len);
+
+/**
+ * UTF-8 text with its case folded away (Unicode's full case folding: `ß` and `SS` both give `ss`), for comparing
+ * text, as `bk_unicode_nfc` gives text.
+ */
+int32_t bk_unicode_fold_case(const char *s,
+                             size_t n,
+                             uint8_t *buf,
+                             size_t cap,
+                             size_t *len);
+
+/**
+ * Where UTF-8 text `query` (`query_len` bytes) is in UTF-8 text `s` (`len` bytes), left to right, none
+ * overlapping: up to `cap` to `arr`, their number to `*count` (0 for an empty query). Case and how accents were
+ * typed (one character, or a letter and U+0301) do not matter unless `flags` (`BK_FIND_*`) say so for case; both
+ * ends of a match are grapheme cluster boundaries.
+ */
+int32_t bk_unicode_find(const char *s,
+                        size_t len,
+                        const char *query,
+                        size_t query_len,
+                        uint32_t flags,
+                        BkFindMatch *arr,
+                        size_t cap,
+                        size_t *count);
 
 /**
  * 1 to `*normal` when UTF-8 text is in Normalization Form C already, else 0.

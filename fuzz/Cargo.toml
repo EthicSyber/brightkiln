@@ -426,3 +426,9 @@ name = "text_chunks"
 path = "fuzz_targets/text_chunks.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "text_find"
+path = "fuzz_targets/text_find.rs"
+test = false
+doc = false

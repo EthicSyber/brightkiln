@@ -833,3 +833,143 @@ fn normalization_edges() {
     assert_eq!(nfc(&d), format!("\u{1EA1}{}{}", "\u{323}".repeat(49_999), "\u{301}".repeat(50_000)));
     assert_eq!((combining_class('\u{345}'), combining_class('é'), combining_class('\u{10FFFF}')), (240, 0, 0));
 }
+
+#[test]
+fn case_folding() {
+    assert_eq!(fold_case("Straße ẞ ΣΊΣΥΦΟΣ İIıi ŉ ﬃ Ա և Ꭰ ꭰ"), "strasse ss σίσυφοσ i\u{307}iıi ʼn ffi ա եւ Ꭰ Ꭰ");
+    let same = "plain ß".replace('ß', "ss");
+    assert!(matches!(fold_case(&same), std::borrow::Cow::Borrowed(_)));
+    let (mut changed, mut most) = (0, 0);
+    for c in (0..0x11_0000u32).filter_map(char::from_u32) {
+        let s = c.to_string();
+        let f = fold_case(&s).into_owned();
+        assert_eq!(fold_case(&f), f, "{c:?} folds once");
+        changed += usize::from(f != s);
+        most = most.max(f.len() as isize - 3 * s.len() as isize);
+        // Either case folds alike (but for the characters whose one-to-one mapping the folding leaves out).
+        if f.chars().count() == 1 && !matches!(c, 'ı' | '\u{13A0}'..='\u{13FD}' | '\u{AB70}'..='\u{ABBF}') {
+            let lower: String = c.to_lowercase().collect();
+            assert_eq!(fold_case(&lower), f, "{c:?}");
+        }
+    }
+    assert_eq!(changed, 1585, "CaseFolding.txt 17.0.0: 1481 C and 104 F lines");
+    assert!(most <= 0, "folding at most triples the bytes");
+}
+
+/// The key of a whole text: NFD, folded, NFD.
+fn plain_key(s: &str, match_case: bool) -> String {
+    let d = nfd(s).into_owned();
+    if match_case {
+        return d;
+    }
+    nfd(&fold_case(&d)).into_owned()
+}
+
+/// [`find`] as its documentation says it, every pair of boundaries tried.
+fn plain_find(s: &str, q: &str, o: FindOptions) -> Vec<std::ops::Range<usize>> {
+    let b = boundaries(s);
+    let want = plain_key(q, o.match_case);
+    let (mut out, mut from) = (Vec::new(), 0);
+    while from < b.len() && !q.is_empty() {
+        let word = |i: usize| !o.whole_word || is_word_boundary(s, i);
+        let hit = (from..b.len()).find_map(|i| {
+            let ends = b[i + 1..]
+                .iter()
+                .position(|&e| plain_key(&s[b[i]..e], o.match_case) == want && word(b[i]) && word(e))?;
+            Some((i, i + 1 + ends))
+        });
+        let Some((i, j)) = hit else { break };
+        out.push(b[i]..b[j]);
+        from = j;
+    }
+    out
+}
+
+const FOUR: [FindOptions; 4] = [
+    FindOptions { match_case: false, whole_word: false },
+    FindOptions { match_case: true, whole_word: false },
+    FindOptions { match_case: false, whole_word: true },
+    FindOptions { match_case: true, whole_word: true },
+];
+
+#[test]
+fn find_by_hand() {
+    let all = |t: &str, q: &str, o: usize| -> Vec<usize> {
+        let v: Vec<_> = find(t, q, FOUR[o]).collect();
+        assert_eq!(v, plain_find(t, q, FOUR[o]), "{q:?} in {t:?}");
+        v.iter().flat_map(|r| [r.start, r.end]).collect()
+    };
+    assert_eq!(all("aaaaa", "aa", 0), [0, 2, 2, 4]);
+    assert_eq!(all("abababac", "ABABAC", 0), [2, 8]);
+    assert_eq!(all("abababac", "ABABAC", 1), [0usize; 0]);
+    assert_eq!(all("", "a", 0), [0usize; 0]);
+    assert_eq!(all("abc", "", 0), [0usize; 0]);
+    assert_eq!(all("Maß, MASS", "s", 0), [8, 9, 9, 10]);
+    assert_eq!(all("Maß, MASS", "ss", 0), [2, 4, 8, 10]);
+    assert_eq!(all("ﬃ office", "ffi", 0), [0, 3, 5, 8]);
+    assert_eq!(all("ﬃ office", "fi", 0), [6, 8]);
+    assert_eq!(all("caf\u{E9} cafe\u{301} cafe", "CAFE\u{301}", 0), [0, 5, 6, 12]);
+    assert_eq!(all("caf\u{E9} cafe\u{301} cafe", "cafe", 0), [13, 17]);
+    assert_eq!(all("각가", "가", 0), [3, 6]); // not the first two jamo of 각
+    assert_eq!(all("a\r\nb\nc", "\n", 0), [4, 5]); // CR LF is one cluster
+    assert_eq!(all("a\r\nb\nc", "B\nC", 0), [3, 6]);
+    assert_eq!(all("can't can foo.bar foo_bar foo", "can", 2), [6, 9]);
+    assert_eq!(all("can't can foo.bar foo_bar foo", "foo", 2), [26, 29]);
+    assert_eq!(all("a can can", "can can", 2), [2, 9]);
+    assert_eq!(all("日本語", "本", 2), [3, 6]);
+    assert_eq!(all("👍🏽 👍", "👍", 0), [9, 13]);
+    assert_eq!(all("🇫🇷🇯🇵", "🇯🇵", 0), [8, 16]);
+    assert_eq!(all("\u{3B1}\u{345} αι", "ΑΙ", 0), [0, 4, 5, 9]);
+}
+
+#[test]
+fn find_random_against_plain() {
+    let pool = [
+        "a", "A", "b", "B", "s", "S", "ß", "ẞ", "ss", "i", "I", "İ", "\u{307}", "é", "e", "E", "\u{301}", "\u{323}",
+        "\u{345}", "α", "Ι", "ᾳ", "σ", "ς", "Σ", " ", ".", "'", "\n", "\r", "가", "각", "\u{11A8}", "ﬁ", "f", "日",
+        "\u{200D}", "🇫", "\u{F73}", "\u{F71}", "\u{F72}", "1",
+    ];
+    let mut x = 0x1234_5679u32;
+    let mut rnd = |n: usize| {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        x as usize % n
+    };
+    let mut hits = [0; 4];
+    for round in 0..30_000 {
+        // A few words of the pool only, so that matches are common and overlap.
+        let few: Vec<&str> = (0..2 + rnd(5)).map(|_| pool[rnd(pool.len())]).collect();
+        let text: String = (0..rnd(24)).map(|_| few[rnd(few.len())]).collect();
+        let query: String = (0..1 + rnd(4)).map(|_| few[rnd(few.len())]).collect();
+        // Clusters' keys join into the text's, which is what the search counts on.
+        for case in [false, true] {
+            let joined: String = graphemes(&text).map(|g| plain_key(g, case)).collect();
+            assert_eq!(joined, plain_key(&text, case), "{text:?}");
+        }
+        let o = FOUR[round % 4];
+        let got: Vec<_> = find(&text, &query, o).collect();
+        assert_eq!(got, plain_find(&text, &query, o), "{query:?} in {text:?}, {o:?}");
+        hits[round % 4] += got.len();
+        // A match at the start, as type-ahead takes it.
+        let b = boundaries(&text);
+        let want = plain_key(&query, false);
+        let plain = b.iter().copied().find(|&e| plain_key(&text[..e], false) == want);
+        assert_eq!(match_prefix(&text, &query), plain, "{query:?} starts {text:?}");
+    }
+    assert!(hits.iter().all(|&h| h > 1000), "{hits:?}");
+}
+
+#[test]
+fn find_takes_linear_time() {
+    // Texts that a naive search, or one asking each match's word boundaries anew, would take hours over.
+    let a = "a".repeat(1 << 20);
+    let o = FindOptions::default();
+    assert_eq!(find(&a, &format!("{}b", "a".repeat(50_000)), o).count(), 0);
+    assert_eq!(find(&a, &"a".repeat(1 << 19), o).count(), 2);
+    let dots = "a.".repeat(1 << 18);
+    assert_eq!(find(&dots, "a", FindOptions { whole_word: true, ..o }).count(), 0);
+    let marks = format!("e{}", "\u{301}\u{323}".repeat(1 << 18));
+    assert_eq!(find(&marks, "e", o).count(), 0);
+    assert_eq!(find(&marks, &marks, o).count(), 1);
+}
