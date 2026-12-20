@@ -3904,7 +3904,7 @@ The widget kind names `Ui.kind` returns: ``"row"``, ``"column"``, ``"grid"``, ``
 ``"button"``, ``"image"``, ``"checkbox"``, ``"slider"``, ``"text_input"``, ``"viewport"``, ``"split"``, ``"tabs"``,
 ``"scroll"``, ``"dock"``, ``"float"`` (a dock's floating window), ``"list"``, ``"tree"``, ``"table"``,
 ``"text_area"``, ``"inspector"``, ``"menu_bar"``, ``"menu"``, ``"menu_item"``, ``"menu_separator"``, ``"dialog"``, ``"color_picker"``,
-``"thumbnails"`` (a thumbnail grid).
+``"thumbnails"`` (a thumbnail grid), ``"find_bar"`` (0.36).
 
 ### ui.EVENT_KINDS
 
@@ -3936,6 +3936,11 @@ opened, the widget being the label) carries the link's `UiEvent.tag`.
 
 The buttons of a question dialog (`Ui.question_dialog`): ``("ok", "ok_cancel", "yes_no", "yes_no_cancel")``, shown
 left to right; the first is the default (Enter) and Escape answers the last.
+
+### ui.FIND_BAR_PARTS
+
+The parts of a find bar (`Ui.find_bar_part`): ``("query", "count", "previous", "next", "close", "match_case",
+"whole_word", "in_selection", "replacement", "replace", "replace_all")``.
 
 ### ui.PICKER_PARTS
 
@@ -4907,6 +4912,34 @@ area `text` takes the style and link of the match's first character.
 Replace every match (with `in_selection`, those wholly inside the selection) with `text` as one undo step (no event),
 stopping before the first that would take the text past `set_max_chars`: how many. The selection stays on the text
 it was on.
+
+### Ui.add_find_bar(parent, field)
+
+Add a find bar for the text input or text area `field` under `parent` (0.36): a field for the query, the number of
+matches, buttons to the next and the one before, boxes for matching case and whole words, and, opened for replacing,
+a field and buttons to replace one match or all. It is hidden, taking no room, until `open_find_bar` or Ctrl+F in
+`field` opens it (Command+F on a Mac; Ctrl+H or Command+Alt+F for replacing; Ctrl+G and Ctrl+Shift+G step through the
+matches; Escape in the bar closes it). Its own events are not queued; replacing from it queues ``"changed"`` on
+`field`. ``ValueError`` if `field` has a bar already. The text guide has more on it.
+
+### Ui.open_find_bar(bar, replace=False)
+
+Open a find bar (with `replace`, its replacing parts too) and give its query the focus. Text selected on one line in the
+field becomes the query; text selected over several is what "In selection" keeps Replace all to.
+
+### Ui.close_find_bar(bar)
+
+Close a find bar: it hides, the field's matches are no longer underlaid, and the focus goes back to the field if it was
+in the bar.
+
+### Ui.is_find_bar_open(bar)
+
+Whether a find bar is open.
+
+### Ui.find_bar_part(bar, part)
+
+The widget a find bar is made of for `part` (one of `FIND_BAR_PARTS`), to focus or style it, or to give its text in
+another language with `set_text`.
 
 ### Ui.set_wrap(widget, wrap)
 

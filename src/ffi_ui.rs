@@ -132,6 +132,8 @@ pub const BK_UI_KIND_DIALOG: u32 = 25;
 pub const BK_UI_KIND_COLOR_PICKER: u32 = 26;
 /// A thumbnail grid.
 pub const BK_UI_KIND_THUMBNAILS: u32 = 27;
+/// A find bar (`bk_ui_add_find_bar`; 0.36).
+pub const BK_UI_KIND_FIND_BAR: u32 = 28;
 
 /// `BkUiEvent.kind`: a button was clicked (or pressed through the keyboard or the accept action).
 pub const BK_UI_EVENT_CLICKED: u32 = 0;
@@ -875,6 +877,7 @@ pub(crate) fn c_kind(k: WidgetKind) -> u32 {
         WidgetKind::Dialog => BK_UI_KIND_DIALOG,
         WidgetKind::ColorPicker => BK_UI_KIND_COLOR_PICKER,
         WidgetKind::Thumbnails => BK_UI_KIND_THUMBNAILS,
+        WidgetKind::FindBar => BK_UI_KIND_FIND_BAR,
     }
 }
 

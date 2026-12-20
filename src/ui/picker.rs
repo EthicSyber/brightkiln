@@ -321,7 +321,7 @@ impl Ui {
     }
 
     /// A child of `parent` made for a picker (users cannot add these: `add` refuses picker parts).
-    fn picker_attach(&mut self, parent: WidgetId, content: Content) -> Result<WidgetId, UiError> {
+    pub(super) fn picker_attach(&mut self, parent: WidgetId, content: Content) -> Result<WidgetId, UiError> {
         let id = self.new_node(parent, content)?;
         self.node_mut(parent)?.children.push(id);
         Ok(id)

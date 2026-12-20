@@ -2579,6 +2579,12 @@ character offsets). An offset inside a character is refused with `BK_ERR_INVALID
   &replaced)` replaces the one selected and goes on, `bk_ui_replace_all(ui, id, s, len, in_selection, &count)` replaces
   them all as one undo step, and `bk_ui_find_query` gives the query back. None queues an event; the pointers but the
   length may be null.
+- A ready-made find bar (0.36): `bk_ui_add_find_bar(ui, parent, field, &bar)` for one text field, hidden until
+  `bk_ui_open_find_bar(ui, bar, replace)` or Ctrl+F in the field (the text guide lists its keys) opens it;
+  `bk_ui_close_find_bar`, `bk_ui_is_find_bar_open` (1 or 0), and `bk_ui_find_bar_part(ui, bar, part, &widget)` for its
+  widgets (`BK_UI_FIND_QUERY`, `_COUNT`, `_PREVIOUS`, `_NEXT`, `_CLOSE`, `_MATCH_CASE`, `_WHOLE_WORD`,
+  `_IN_SELECTION`, `_REPLACEMENT`, `_REPLACE`, `_REPLACE_ALL`), to style them or set their texts. What it replaces
+  queues `BK_UI_EVENT_CHANGED` on the field.
 - The clipboard: by default a string kept in the Ui. `bk_ui_set_clipboard(ui, &clipboard)` gives your own as a
   `BkUiClipboard`: `get(user, buf, cap, &len)` writes at most `cap` bytes and the full length and returns 1 (or 0 if
   empty; it is called again with a larger buffer when the text did not fit), and `set(user, s, len)`. Null goes back to

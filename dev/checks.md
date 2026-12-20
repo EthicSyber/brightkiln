@@ -44,7 +44,8 @@ them, and `run_smoke.c -DBK_GPU` needs the `gpu` feature (0.36 1c2a).
 - apt: `libasound2-dev libx11-xcb-dev libxcb1-dev xdotool xvfb valgrind libtiff-tools webp giflib-tools gifsicle
   apngasm apngdis pngcheck libjpeg-turbo-progs libjpeg-turbo8-dev rustc-1.91 cargo-1.91 rust-1.91-clippy rustfmt-1.91`; link `/usr/lib/rust-1.91/bin/*` into `/usr/local/bin`. `webp` gives `cwebp`,
   `dwebp`, `webpinfo`, `webpmux`, `img2webp`.
-- pip (`--break-system-packages`): `pytest numpy scipy hypothesis pillow tifffile imagecodecs scikit-image`.
+- pip (`--break-system-packages`): `pytest numpy scipy hypothesis pillow tifffile imagecodecs scikit-image
+  python-xlib`.
 - `cargo install cargo-fuzz` (stable, used with `RUSTC_BOOTSTRAP=1`); `cargo install cbindgen --version 0.26.0
   --locked` (to `/root/.cargo/bin`; put that on PATH).
 - An 8 GB swap file (`fallocate -l 8G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile`):

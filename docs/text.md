@@ -979,6 +979,67 @@ int main(void) {
 }
 ```
 
+#### A ready-made find bar
+
+`add_find_bar` gives a field a bar with all of this: a field for the query, "3 / 12", buttons to the next match and the
+one before, *Match case*, *Whole word*, and for replacing a second field with *Replace*, *Replace all* and *In selection*.
+Put it where it should show, above or under the field, with the width of its place; it is hidden and takes no room until
+it is opened, by `open_find_bar` (an Edit menu's Find...) or by a key in the field:
+
+| Key (Ctrl, or Command on a Mac) | In the field | In the bar |
+|---|---|---|
+| Ctrl+F | opens the bar, looking for the text selected | selects the query |
+| Ctrl+H, Command+Alt+F | opens it for replacing | shows the replacing part, then goes to the new text |
+| Ctrl+G, Ctrl+Shift+G | the next match, the one before (the bar closed too) | the same |
+| Enter, Shift+Enter | | the next match, the one before; in the new text, Enter replaces |
+| Escape | | closes it, back to the field |
+
+Text selected over several lines when the bar opens (or selected while it is open) is what *In selection* keeps
+*Replace all* to, until the text changes otherwise. The bar's own events do not reach your queue; what it replaces
+queues `Changed` on the field, as typing there does. Its keys come before shortcuts of the same keys, only while the
+focus is in the field or the bar. `find_bar_part` gives the widgets it is made of, to style them or give their texts in
+another language.
+
+```rust
+use brightkiln::actions::Mods;
+use brightkiln::keys::{BK_K_F, BK_K_RETURN};
+use brightkiln::ui::{FindBarPart, Size, Ui};
+
+let mut ui = Ui::new(400, 300);
+let col = ui.add_column(ui.root()).unwrap();
+let notes = ui.add_text_area(col, "Fire the kiln. Kilns cool slowly.").unwrap();
+let bar = ui.add_find_bar(col, notes).unwrap();
+ui.set_size(bar, Size::Fixed(380.0), Size::Fit).unwrap();
+let case = ui.find_bar_part(bar, FindBarPart::MatchCase).unwrap();
+ui.set_text(case, "Respecter la casse").unwrap();
+
+ui.set_text_selection(notes, 9, 13).unwrap(); // "kiln"
+ui.focus(notes).unwrap();
+ui.key(BK_K_F, true, Mods::CTRL);
+ui.key(BK_K_RETURN, true, Mods::NONE);
+assert_eq!(ui.selected_text(notes).as_deref(), Some("Kiln"));
+```
+
+```python
+import brightkiln as bk
+from brightkiln import ui
+
+u = ui.Ui(400, 300)
+col = u.add_column(u.root)
+notes = u.add_text_area(col, "Fire the kiln. Kilns cool slowly.")
+bar = u.add_find_bar(col, notes)
+u.set_text(u.find_bar_part(bar, "match_case"), "Respecter la casse")
+
+u.set_text_selection(notes, 9, 13)  # "kiln"
+u.focus(notes)
+u.key(bk.K_f, True, bk.KMOD_CTRL)
+u.key(bk.K_RETURN, True)
+assert u.selected_text(notes) == "Kiln"
+```
+
+In C: `bk_ui_add_find_bar(ui, parent, field, &bar)`, `bk_ui_open_find_bar(ui, bar, replace)`, `bk_ui_close_find_bar`,
+`bk_ui_is_find_bar_open` and `bk_ui_find_bar_part(ui, bar, BK_UI_FIND_MATCH_CASE, &widget)`.
+
 ## Text layers
 
 The image editor's text layers hold rich text and are drawn by the same engine, through the layer's placement

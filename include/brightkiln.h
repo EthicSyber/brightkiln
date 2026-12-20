@@ -2107,6 +2107,11 @@
 #define BK_UI_KIND_THUMBNAILS 27
 
 /**
+ * A find bar (`bk_ui_add_find_bar`; 0.36).
+ */
+#define BK_UI_KIND_FIND_BAR 28
+
+/**
  * `BkUiEvent.kind`: a button was clicked (or pressed through the keyboard or the accept action).
  */
 #define BK_UI_EVENT_CLICKED 0
@@ -2358,6 +2363,61 @@
  * Any rows (Ctrl+click, Shift+click, Space, Ctrl+A).
  */
 #define BK_UI_SELECT_MULTI 2
+
+/**
+ * `bk_ui_find_bar_part`: the field for the text to find.
+ */
+#define BK_UI_FIND_QUERY 0
+
+/**
+ * Which match is selected and how many there are, as a label.
+ */
+#define BK_UI_FIND_COUNT 1
+
+/**
+ * The button going to the match before.
+ */
+#define BK_UI_FIND_PREVIOUS 2
+
+/**
+ * The button going to the next match.
+ */
+#define BK_UI_FIND_NEXT 3
+
+/**
+ * The button closing the bar.
+ */
+#define BK_UI_FIND_CLOSE 4
+
+/**
+ * The "Match case" box.
+ */
+#define BK_UI_FIND_MATCH_CASE 5
+
+/**
+ * The "Whole word" box.
+ */
+#define BK_UI_FIND_WHOLE_WORD 6
+
+/**
+ * The "In selection" box (Replace all only inside the text selected).
+ */
+#define BK_UI_FIND_IN_SELECTION 7
+
+/**
+ * The field for the new text.
+ */
+#define BK_UI_FIND_REPLACEMENT 8
+
+/**
+ * The button replacing the match selected.
+ */
+#define BK_UI_FIND_REPLACE 9
+
+/**
+ * The button replacing every match.
+ */
+#define BK_UI_FIND_REPLACE_ALL 10
 
 /**
  * A header that folds the deeper properties after it.
@@ -15224,6 +15284,49 @@ int32_t bk_ui_replace_all(BkUi *ui,
                           size_t len,
                           uint32_t in_selection,
                           size_t *count);
+
+/**
+ * Adds a find bar for text input or text area `field` under `parent` (0.36): a field for the query, the number of
+ * matches, buttons to the next and the one before, boxes for matching case and whole words, and, opened for
+ * replacing, a field and buttons to replace one match or all. It is hidden, taking no room, until
+ * `bk_ui_open_find_bar` or Ctrl+F in `field` opens it (Command+F on a Mac; Ctrl+H or Command+Alt+F for replacing;
+ * Ctrl+G and Ctrl+Shift+G step through the matches; Escape in the bar closes it). Its own events are not queued;
+ * replacing from it queues `BK_UI_EVENT_CHANGED` on `field`. `BK_ERR_INVALID` for another kind of widget, or a field
+ * that has a bar.
+ */
+int32_t bk_ui_add_find_bar(BkUi *ui,
+                           uint32_t parent,
+                           uint32_t field,
+                           uint32_t *id);
+
+/**
+ * Opens a find bar (with `replace` not 0, its replacing parts too) and gives its query the focus. Text selected on
+ * one line in the field becomes the query.
+ */
+int32_t bk_ui_open_find_bar(BkUi *ui,
+                            uint32_t bar,
+                            uint32_t replace);
+
+/**
+ * Closes a find bar: it hides, the field's matches are no longer underlaid, and the focus goes back to the field if
+ * it was in the bar.
+ */
+int32_t bk_ui_close_find_bar(BkUi *ui,
+                             uint32_t bar);
+
+/**
+ * 1 if a find bar is open, else 0.
+ */
+int32_t bk_ui_is_find_bar_open(const BkUi *ui, uint32_t bar);
+
+/**
+ * The widget a find bar is made of for a `BK_UI_FIND_*` part (to focus or style it, or give its text in another
+ * language with `bk_ui_set_text`).
+ */
+int32_t bk_ui_find_bar_part(const BkUi *ui,
+                            uint32_t bar,
+                            uint32_t part,
+                            uint32_t *widget);
 
 /**
  * Wraps a text area's lines at its width (`wrap` not 0) or lets them run on (scrolling sideways); a label (0.35)

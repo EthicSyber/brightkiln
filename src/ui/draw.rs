@@ -365,8 +365,8 @@ pub(super) fn build(ui: &mut Ui) {
                 stack.push(Visit::Over(id));
             }
             let shown = |c: &WidgetId| ui.node(*c).is_ok_and(|c| c.shown);
-            let holds =
-                n.content.kind().is_container() || matches!(n.content, Content::Dialog(_) | Content::ColorPicker(_));
+            let holds = n.content.kind().is_container()
+                || matches!(n.content, Content::Dialog(_) | Content::ColorPicker(_) | Content::FindBar(_));
             if holds && n.children.iter().any(shown) {
                 cmds.push(DrawCmd::PushClip(n.child_clip));
                 stack.push(Visit::Exit);

@@ -508,9 +508,8 @@ impl Theme {
             WidgetKind::Dock => &self.dock,
             WidgetKind::Float => &self.float,
             WidgetKind::List | WidgetKind::Tree | WidgetKind::Table | WidgetKind::Thumbnails => &self.view,
-            WidgetKind::Row | WidgetKind::Column | WidgetKind::Grid | WidgetKind::AnchorBox | WidgetKind::Inspector => {
-                &self.panel
-            }
+            WidgetKind::Row | WidgetKind::Column | WidgetKind::Grid | WidgetKind::AnchorBox => &self.panel,
+            WidgetKind::Inspector | WidgetKind::FindBar => &self.panel,
             WidgetKind::MenuBar => &self.menu_bar,
             WidgetKind::Menu => &self.menu,
             WidgetKind::MenuItem | WidgetKind::MenuSeparator => &self.menu_item,

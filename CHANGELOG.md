@@ -334,6 +334,14 @@
   `_find_query`, `_find_next`, `_find_status`, `_replace_match`, `_replace_all` and the two colours at
   `BkUiTheme`'s end; from Python the same as `Ui` methods. Lines are searched when they first show or are counted,
   and again only after they change. The text guide has a chapter on it.
+- 0.36 3a3: a ready-made find bar. `Ui::add_find_bar` makes one for a text input or text area, placed where the app wants
+  it and hidden until opened: the query, "3 / 12", next and previous, Match case, Whole word, and for replacing a
+  second field, Replace, Replace all and In selection. Ctrl+F (Command+F) in the field opens it with the text selected
+  as the query, Ctrl+H (Command+Alt+F) for replacing; Ctrl+G and Ctrl+Shift+G step through the matches from the field
+  too; Enter, Shift+Enter and Escape work in the bar. These keys come before the app's shortcuts only there. Replacing
+  from it queues `Changed` on the field. `Ui::open_find_bar`, `close_find_bar`, `is_find_bar_open` and
+  `find_bar_part` (to style its widgets or give their texts in another language), `WidgetKind::FindBar`; the same from
+  C (`bk_ui_add_find_bar`, ..., `BK_UI_FIND_*`) and Python (`ui.FIND_BAR_PARTS`).
 
 ## 0.35.0 (2026-12-11)
 

@@ -14,8 +14,8 @@ use crate::ffi_ui::{
     BkUiSize,
 };
 use crate::ui::{
-    Clipboard, DockLayoutError, DockSide, DockTarget, ImageId, Orientation, RowSource, SelectionMode, Ui, UiError,
-    ViewRow, WidgetId, WidgetKind,
+    Clipboard, DockLayoutError, DockSide, DockTarget, FindBarPart, ImageId, Orientation, RowSource, SelectionMode, Ui,
+    UiError, ViewRow, WidgetId, WidgetKind,
 };
 use crate::{BK_ERR_IO, BK_ERR_NULL, BK_OK};
 use std::os::raw::{c_char, c_void};
@@ -1375,6 +1375,88 @@ pub unsafe extern "C" fn bk_ui_replace_all(
         let t = text(s, len, "text")?;
         let n = u.replace_all(WidgetId(id), t, in_selection != 0).map_err(err)?;
         put(count, n);
+        Ok(BK_OK)
+    })
+}
+
+/// `bk_ui_find_bar_part`: the field for the text to find.
+pub const BK_UI_FIND_QUERY: u32 = 0;
+/// Which match is selected and how many there are, as a label.
+pub const BK_UI_FIND_COUNT: u32 = 1;
+/// The button going to the match before.
+pub const BK_UI_FIND_PREVIOUS: u32 = 2;
+/// The button going to the next match.
+pub const BK_UI_FIND_NEXT: u32 = 3;
+/// The button closing the bar.
+pub const BK_UI_FIND_CLOSE: u32 = 4;
+/// The "Match case" box.
+pub const BK_UI_FIND_MATCH_CASE: u32 = 5;
+/// The "Whole word" box.
+pub const BK_UI_FIND_WHOLE_WORD: u32 = 6;
+/// The "In selection" box (Replace all only inside the text selected).
+pub const BK_UI_FIND_IN_SELECTION: u32 = 7;
+/// The field for the new text.
+pub const BK_UI_FIND_REPLACEMENT: u32 = 8;
+/// The button replacing the match selected.
+pub const BK_UI_FIND_REPLACE: u32 = 9;
+/// The button replacing every match.
+pub const BK_UI_FIND_REPLACE_ALL: u32 = 10;
+
+/// Adds a find bar for text input or text area `field` under `parent` (0.36): a field for the query, the number of
+/// matches, buttons to the next and the one before, boxes for matching case and whole words, and, opened for
+/// replacing, a field and buttons to replace one match or all. It is hidden, taking no room, until
+/// `bk_ui_open_find_bar` or Ctrl+F in `field` opens it (Command+F on a Mac; Ctrl+H or Command+Alt+F for replacing;
+/// Ctrl+G and Ctrl+Shift+G step through the matches; Escape in the bar closes it). Its own events are not queued;
+/// replacing from it queues `BK_UI_EVENT_CHANGED` on `field`. `BK_ERR_INVALID` for another kind of widget, or a field
+/// that has a bar.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_add_find_bar(ui: *mut BkUi, parent: u32, field: u32, id: *mut u32) -> i32 {
+    with(ui, |u| new_id(u.add_find_bar(WidgetId(parent), WidgetId(field)), id))
+}
+
+/// Opens a find bar (with `replace` not 0, its replacing parts too) and gives its query the focus. Text selected on
+/// one line in the field becomes the query.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_open_find_bar(ui: *mut BkUi, bar: u32, replace: u32) -> i32 {
+    with(ui, |u| ok(u.open_find_bar(WidgetId(bar), replace != 0)))
+}
+
+/// Closes a find bar: it hides, the field's matches are no longer underlaid, and the focus goes back to the field if
+/// it was in the bar.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_close_find_bar(ui: *mut BkUi, bar: u32) -> i32 {
+    with(ui, |u| ok(u.close_find_bar(WidgetId(bar))))
+}
+
+/// 1 if a find bar is open, else 0.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_is_find_bar_open(ui: *const BkUi, bar: u32) -> i32 {
+    with(ui, |u| {
+        find_bar(u, bar)?;
+        Ok(yes(u.is_find_bar_open(WidgetId(bar))))
+    })
+}
+
+fn find_bar(u: &Ui, id: u32) -> Result<WidgetId, i32> {
+    let w = live(u, id)?;
+    if u.kind(w) != Some(WidgetKind::FindBar) {
+        return Err(invalid(format!("widget {id} is not a find bar")));
+    }
+    Ok(w)
+}
+
+/// The widget a find bar is made of for a `BK_UI_FIND_*` part (to focus or style it, or give its text in another
+/// language with `bk_ui_set_text`).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_find_bar_part(ui: *const BkUi, bar: u32, part: u32, widget: *mut u32) -> i32 {
+    use FindBarPart::*;
+    const ALL: [FindBarPart; 11] =
+        [Query, Count, Previous, Next, Close, MatchCase, WholeWord, InSelection, Replacement, Replace, ReplaceAll];
+    with(ui, |u| {
+        let b = find_bar(u, bar)?;
+        let o = out(widget, "the widget id")?;
+        let p = ALL.get(part as usize).ok_or_else(|| invalid(format!("{part} is not a BK_UI_FIND_* part")))?;
+        *o = u.find_bar_part(b, *p).map_or(0, |w| w.0);
         Ok(BK_OK)
     })
 }

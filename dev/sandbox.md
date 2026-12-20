@@ -2073,3 +2073,17 @@ GitHub). None of this applies on the maintainer's Mac.
 - Tests that redo what they undid count the undo steps first: a random run can end with steps already undone.
 - `text_chunks` compares a search's rectangles only while wrapping: lines that do not wrap may sit a pixel apart, and
   a narrow match at the view's edge then falls in on one side only.
+
+## The find bar (0.36, 3a3)
+
+- A new composite widget touches: `Content`, `WidgetKind`, `kind()`, `add` and `remove` (parts refused),
+  `remove_raw` (forget), `layout`, `push_event`, `key`, `layout.rs` (three places), `draw.rs` (`holds`),
+  `theme.rs`'s `for_kind`, `ffi_ui.rs`'s kinds, `ui.py`'s `KINDS`.
+- To look at a widget: a throwaway example drawing to a PPM, converted with Pillow (delete it before committing).
+- A check job over several commits in `git worktree`s sharing one target folder: cargo goes by file times, so `touch` the
+  worktree's sources first, or it reuses the other commit's build (tests then miss functions that are there).
+- pytest needs `python-xlib` for six window tests, and `display_smoke.c` a display (`xvfb-run -a`): both failed for
+  that alone in 3a0's first run.
+- Fuzzing piece 3's code (sandbox, beside the check jobs, read from 3a3's tree): `text_find` 1.45 million runs in 10
+  minutes, `unicode_text` 251 000 and `text_ffi_calls` 217 000 in 5, `ui_events` 1 799 and `rich_area` 366 000 in 10,
+  `text_chunks` 2 191 in 7, all clean.

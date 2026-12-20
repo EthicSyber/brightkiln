@@ -510,6 +510,17 @@ match only goes to the next; Replace all is one edit from the first match to the
 quadratic in the lines after it), so a rich area's runs between are copied (`RunWalk`); it neither moves the
 selection off its text nor scrolls. `BK_FIND_*` flags are shared with `bk_unicode_find`.
 
+## 3a3: done
+
+The find bar (`src/ui/find_bar.rs`), a composite widget as the colour picker is: its parts are children users cannot
+add to or remove, its events stop at it (`push_event`), its keys are tried before shortcuts (`find_bar_key`). Decided
+on the way: one bar a field; the count is digits alone ("3 / 12") and every other text can be set, so a bar can speak
+any language; `layout` brings an open bar up to date (the query as its widgets have it, however they were changed),
+compared by the field's count of edits so a frame costs nothing when nothing changed; "In selection" remembers the
+text selected over several lines, as stepping moves the selection, and forgets it (and unticks) when anyone but the
+bar changes the text; Ctrl+Alt+F is left alone (AltGr types characters on some keyboards); Escape in the field is the
+app's. 3b2 gives the editor app's Text dialog one. Next: 3b1 (rich text through the editor's tools), in a fresh chat.
+
 ## How pieces go (from 0.33)
 
 - One tarball per sub-piece, each on top of the one before, applied with `tar xmf`; each checked on the Mac with

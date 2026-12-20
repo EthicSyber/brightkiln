@@ -33,7 +33,7 @@ use brightkiln::keys::*;
 use brightkiln::text::{Align, RichText, Style};
 use brightkiln::ui::TextOverflow;
 use brightkiln::ui::{
-    Buttons, Chord, ColorMap, CommandCheck, CommandId, FindOptions, PickerPart, Platform, RowSource, Scope, SelectionMode, Size, Ui,
+    Buttons, Chord, ColorMap, CommandCheck, CommandId, FindBarPart, FindOptions, PickerPart, Platform, RowSource, Scope, SelectionMode, Size, Ui,
     UiEventKind, ViewRow, WidgetId, WidgetKind,
 };
 use brightkiln::Surface;
@@ -186,6 +186,14 @@ fn build() -> (Ui, Vec<WidgetId>, Vec<CommandId>, WidgetId, WidgetId) {
     for p in [dpick, main_pick] {
         for part in [PickerPart::Square, PickerPart::Hue, PickerPart::Alpha, PickerPart::Hex, PickerPart::Saturation] {
             ws.push(ui.color_picker_part(p, part).unwrap());
+        }
+    }
+    // Find bars (0.36 3a3) of the text area and the dialog's text input.
+    for (parent, field) in [(col, ws[4]), (body, field)] {
+        let bar = ui.add_find_bar(parent, field).unwrap();
+        ws.push(bar);
+        for part in [FindBarPart::Query, FindBarPart::Replacement, FindBarPart::ReplaceAll, FindBarPart::InSelection] {
+            ws.push(ui.find_bar_part(bar, part).unwrap());
         }
     }
     (ui, ws, cmds, dialog, grid)
@@ -424,6 +432,30 @@ fuzz_target!(|data: &[u8]| {
                         1 => ui.ime_commit("漢"),
                         _ => ui.ime_cancel(),
                     };
+                }
+                6 if b(1) & 0x40 != 0 => {
+                    // A find bar opened or closed from code (0.36 3a3), or keys of its own.
+                    let bar = ws[ws.len() - [10, 5][b(1) as usize & 1]];
+                    match b(1) >> 1 & 3 {
+                        0 | 1 => {
+                            let _ = ui.open_find_bar(bar, b(1) & 2 != 0);
+                        }
+                        2 => {
+                            let _ = ui.close_find_bar(bar);
+                        }
+                        _ => {
+                            let keys = [BK_K_F, BK_K_H, BK_K_G, BK_K_RETURN, BK_K_ESCAPE];
+                            let mods = Mods::from_bits(b(0) >> 4).unwrap_or(Mods::NONE);
+                            ui.key(keys[b(0) as usize % 5], true, mods);
+                            ui.key(keys[b(0) as usize % 5], false, mods);
+                        }
+                    }
+                    if ui.is_find_bar_open(bar) && ui.kind(bar).is_some() {
+                        ui.layout();
+                        let count = ui.find_bar_part(bar, FindBarPart::Count).unwrap();
+                        let query = ui.find_bar_part(bar, FindBarPart::Query).unwrap();
+                        assert_eq!(ui.text(count) == Some(""), ui.text(query) == Some(""));
+                    }
                 }
                 6 if b(1) & 0x80 != 0 => 'find: {
                     // Finding and replacing (0.36 3a2) in the text input and the text area: a query, matches stepped

@@ -1,19 +1,18 @@
-# piece 0.36 3a2: find and replace in text inputs and text areas
+# piece 0.36 3a3: a ready-made find bar
 features gpu
 lib ui::
-lib unicode::
 doc ui::
 doc TextGuide
+test ui_find_bar
 test ui_find
+test ui
 test ui_text
-test ui_rich_area
-test ui_area_links
-test ui_theme_text
-test ui_bench
+test ui_dialogs
+test ui_menus
+test ui_shortcuts
 test ffi_ui
 test ffi_ui_text
 c ui_smoke.c
-c text_smoke.c
 pytest test_ui.py
 pytest test_ui_text.py
 pytest test_docs.py

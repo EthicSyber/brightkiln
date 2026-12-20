@@ -190,6 +190,8 @@ pub(super) struct TextEditor {
     ph_lay: Option<(PhKey, Arc<crate::text::Layout>)>,
     /// A rich text area's runs (0.36; `None` for plain text).
     rich: Option<Box<Rich>>,
+    /// Counts the changes to the text (for the find bar).
+    edits: u64,
     /// What [`Ui::set_find`] looks for, and where it is.
     find: Option<Box<finding::Find>>,
 }
@@ -304,6 +306,7 @@ impl TextEditor {
             placeholder: String::new(),
             ph_lay: None,
             rich: None,
+            edits: 0,
             find: None,
         };
         e.set(text);
@@ -435,6 +438,7 @@ impl TextEditor {
         self.total = (self.total as isize + delta) as usize;
         self.chars = (self.chars as isize + cdelta) as usize;
         self.joined = OnceCell::new();
+        self.edits += 1;
         (removed, removed_runs)
     }
 
@@ -919,6 +923,20 @@ impl Ui {
     /// selected. The anchor is the end that stays when Shift+arrows move the caret.
     pub fn text_selection(&self, id: WidgetId) -> Option<(usize, usize)> {
         self.editor(id).map(|e| (e.anchor, e.caret))
+    }
+
+    /// For the find bar: how many changes a text field's text has had, the selection (in the text's order) and whether
+    /// it goes over a line break.
+    pub(super) fn text_state(&self, id: WidgetId) -> Option<(u64, (usize, usize), bool)> {
+        self.editor(id).map(|e| {
+            let (a, b) = e.sel();
+            (e.edits, (a, b), e.lc(a).0 != e.lc(b).0)
+        })
+    }
+
+    /// Whether a composition is under way in a text field.
+    pub(super) fn ime_composing(&self, id: WidgetId) -> bool {
+        self.editor(id).is_some_and(|e| e.preedit.is_some())
     }
 
     /// Select from `anchor` to `caret` (byte offsets on character boundaries, at most [`Ui::text_len`]) and scroll

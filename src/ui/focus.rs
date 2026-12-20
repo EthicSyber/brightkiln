@@ -270,7 +270,8 @@ impl Ui {
         let used = match menus {
             Some(used) => used,
             None => {
-                self.shortcut_key(code, mods)
+                self.find_bar_key(code, mods)
+                    || self.shortcut_key(code, mods)
                     || self.dialog_key(code, mods)
                     || self.menu_mnemonic(code, mods)
                     || self.key_down(code, mods)

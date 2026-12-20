@@ -120,6 +120,7 @@
 //! [`UiEventKind::Changed`]; Enter in a text input or Ctrl+Enter in a text area queues [`UiEventKind::Submitted`].
 //! [`Ui::set_find`] looks for text in a field: its matches are underlaid with the theme's `find_match` colour as the
 //! text changes, and [`Ui::find_next`], [`Ui::replace_match`] and [`Ui::replace_all`] go through them (0.36).
+//! [`Ui::add_find_bar`] is a ready-made bar over these, opened with Ctrl+F (Command+F) in its field.
 //! Selected text is underlaid with the theme's `selection` colour (`selection_inactive` while the window is unfocused).
 //! The caret blinks on [`Ui::step`]'s clock (the theme's `caret_blink` and `caret_width`) and hides while the window is
 //! unfocused ([`Ui::set_window_focus`]); an empty field shows its placeholder ([`Ui::set_placeholder`]).
@@ -356,6 +357,7 @@ mod cursor;
 mod dialogs;
 mod dock;
 mod draw;
+mod find_bar;
 mod focus;
 mod imm;
 mod inspector;
@@ -382,6 +384,7 @@ pub use anim::{Anim, AnimId, AnimProp, Ease};
 pub use dialogs::{Answer, Buttons};
 pub use dock::{DockLayoutError, DockSide, DockTarget};
 pub use draw::DrawCmd;
+pub use find_bar::FindBarPart;
 pub use focus::UiNav;
 pub use inspector::{PropValue, Property, PropertySource};
 pub use label::layout_font;
@@ -602,6 +605,8 @@ pub enum WidgetKind {
     /// Items from a [`RowSource`] as thumbnails with labels in a scrolling grid, only those that show made
     /// ([`Ui::add_thumbnail_grid`]).
     Thumbnails,
+    /// Fields and buttons that find and replace text in a text field ([`Ui::add_find_bar`]; 0.36).
+    FindBar,
 }
 
 impl WidgetKind {
@@ -852,6 +857,7 @@ enum Content {
     MenuSeparator,
     Dialog(Box<dialogs::DialogState>),
     ColorPicker(Box<picker::PickerState>),
+    FindBar(Box<find_bar::FindBar>),
 }
 
 impl Content {
@@ -882,6 +888,7 @@ impl Content {
             Content::MenuSeparator => WidgetKind::MenuSeparator,
             Content::Dialog(_) => WidgetKind::Dialog,
             Content::ColorPicker(_) => WidgetKind::ColorPicker,
+            Content::FindBar(_) => WidgetKind::FindBar,
         }
     }
 }
@@ -1063,6 +1070,7 @@ pub struct Ui {
     dialogs: dialogs::DialogSys,
     owned: Vec<Option<OwnedImage>>, // index = id - OWNED_BASE
     owned_free: std::collections::BTreeSet<u32>,
+    find_bars: std::collections::BTreeSet<WidgetId>,
     pickers: std::collections::BTreeSet<WidgetId>,
     picker_focus: Option<WidgetId>, // the picker field that had focus when last checked
     recent_colors: Vec<[u16; 4]>,   // 16-bit codes, newest first
@@ -1140,6 +1148,7 @@ impl Ui {
             dialogs: dialogs::DialogSys::default(),
             owned: Vec::new(),
             owned_free: std::collections::BTreeSet::new(),
+            find_bars: std::collections::BTreeSet::new(),
             pickers: std::collections::BTreeSet::new(),
             picker_focus: None,
             recent_colors: Vec::new(),
@@ -1215,7 +1224,8 @@ impl Ui {
     }
 
     fn add(&mut self, parent: WidgetId, content: Content) -> Result<WidgetId, UiError> {
-        if !self.node(parent)?.content.kind().is_container() || self.in_inspector(parent) || self.in_picker(parent) {
+        let made = self.in_inspector(parent) || self.in_picker(parent) || self.in_find_bar(parent);
+        if !self.node(parent)?.content.kind().is_container() || made {
             return Err(UiError::NotAContainer);
         }
         if self.arranged_by_dock(parent) {
@@ -1313,7 +1323,8 @@ impl Ui {
     /// dock (a panel, or a stack, split or floating window with its panels) the dock's tree is then normalized.
     pub fn remove(&mut self, id: WidgetId) -> Result<(), UiError> {
         let parent = self.node(id)?.parent.ok_or(UiError::Root)?;
-        if (!self.inspectors.contains_key(&id) && self.in_inspector(id)) || self.dialog_part(id) || self.in_picker(id) {
+        let made = self.in_picker(id) || self.in_find_bar(id);
+        if (!self.inspectors.contains_key(&id) && self.in_inspector(id)) || self.dialog_part(id) || made {
             return Err(UiError::WrongKind);
         }
         let dock = self.up_from(parent).find(|&w| self.kind(w) == Some(WidgetKind::Dock));
@@ -1339,6 +1350,7 @@ impl Ui {
             self.menus_forget(w);
             self.dialogs_forget(w);
             self.pickers_forget(w);
+            self.find_bars_forget(w);
             for slot in [&mut self.hovered, &mut self.capture, &mut self.focus] {
                 if *slot == Some(w) {
                     *slot = None;
@@ -1659,6 +1671,9 @@ impl Ui {
         if !self.pickers.is_empty() {
             self.pickers_sync();
         }
+        if !self.find_bars.is_empty() {
+            self.find_bars_sync();
+        }
         if self.layout_dirty {
             layout::run(self);
             self.layout_dirty = false;
@@ -1968,6 +1983,9 @@ impl Ui {
     fn push_event(&mut self, e: UiEvent) {
         self.anim_user(&e);
         if !self.pickers.is_empty() && self.picker_event(e) {
+            return;
+        }
+        if !self.find_bars.is_empty() && self.find_bar_event(e) {
             return;
         }
         if !self.inspectors.is_empty() {

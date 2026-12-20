@@ -54,7 +54,8 @@ ALIGNS = ("start", "center", "end", "stretch")
 ANCHORS = ("top_left", "top", "top_right", "left", "center", "right", "bottom_left", "bottom", "bottom_right")
 KINDS = ("row", "column", "grid", "anchor_box", "label", "button", "image", "checkbox", "slider", "text_input",
          "viewport", "split", "tabs", "scroll", "dock", "float", "list", "tree", "table", "text_area", "inspector",
-         "menu_bar", "menu", "menu_item", "menu_separator", "dialog", "color_picker", "thumbnails")
+         "menu_bar", "menu", "menu_item", "menu_separator", "dialog", "color_picker", "thumbnails",
+         "find_bar")
 EVENT_KINDS = ("clicked", "changed", "submitted", "back", "scrolled", "reordered", "docked", "expanded", "collapsed",
                "toggled", "sorted", "column_resized", "edited", "anim_done", "command", "menu_opened", "menu_closed",
                "dialog_closed", "dialog_response", "thumbnail_wanted", "row_moved", "complete",
@@ -62,6 +63,9 @@ EVENT_KINDS = ("clicked", "changed", "submitted", "back", "scrolled", "reordered
 BUTTONS = ("ok", "ok_cancel", "yes_no", "yes_no_cancel")
 PICKER_PARTS = ("square", "hue", "alpha", "old", "new", "red", "green", "blue", "opacity", "hue_field", "saturation",
                 "value", "hex")
+# The parts of a find bar (`Ui.find_bar_part`).
+FIND_BAR_PARTS = ("query", "count", "previous", "next", "close", "match_case", "whole_word", "in_selection",
+                  "replacement", "replace", "replace_all")
 # The results of the built-in dialogs' buttons (`Ui.question_dialog`): `UiEvent.result` of ``"dialog_closed"``.
 ANSWER_OK, ANSWER_CANCEL, ANSWER_YES, ANSWER_NO = 1, 2, 3, 4
 PLATFORMS = ("mac", "other")
@@ -405,6 +409,11 @@ _sig = {
     "bk_ui_find_next": [_P, _W, c_uint32, POINTER(c_uint32)],
     "bk_ui_find_status": [_P, _W, POINTER(c_size_t), POINTER(c_size_t)],
     "bk_ui_replace_match": [_P, _W] + _TEXT + [POINTER(c_uint32)],
+    "bk_ui_add_find_bar": [_P, _W, _W, POINTER(_W)],
+    "bk_ui_open_find_bar": [_P, _W, c_uint32],
+    "bk_ui_close_find_bar": [_P, _W],
+    "bk_ui_is_find_bar_open": [_P, _W],
+    "bk_ui_find_bar_part": [_P, _W, c_uint32, POINTER(_W)],
     "bk_ui_replace_all": [_P, _W] + _TEXT + [c_uint32, POINTER(c_size_t)],
     "bk_ui_set_wrap": [_P, _W, c_int32],
     "bk_ui_wrap": [_P, _W],
@@ -2893,6 +2902,37 @@ class Ui:
         _check(_L.bk_ui_replace_all(self._handle, _id(widget), t, len(t), _bool(in_selection, "in_selection"),
                                     ctypes.byref(n)))
         return n.value
+
+    def add_find_bar(self, parent, field):
+        """Add a find bar for the text input or text area `field` under `parent` (0.36): a field for the query, the
+        number of matches, buttons to the next and the one before, boxes for matching case and whole words, and,
+        opened for replacing, a field and buttons to replace one match or all. It is hidden, taking no room, until
+        `open_find_bar` or Ctrl+F in `field` opens it (Command+F on a Mac; Ctrl+H or Command+Alt+F for replacing;
+        Ctrl+G and Ctrl+Shift+G step through the matches; Escape in the bar closes it). Its own events are not queued;
+        replacing from it queues ``"changed"`` on `field`. ``ValueError`` if `field` has a bar already."""
+        return self._add(_L.bk_ui_add_find_bar, parent, _id(field))
+
+    def open_find_bar(self, bar, replace=False):
+        """Open a find bar (with `replace`, its replacing parts too) and give its query the focus. Text selected on one
+        line in the field becomes the query; text selected over several is what "In selection" keeps Replace all to."""
+        _check(_L.bk_ui_open_find_bar(self._handle, _id(bar), _bool(replace, "replace")))
+
+    def close_find_bar(self, bar):
+        """Close a find bar: it hides, the field's matches are no longer underlaid, and the focus goes back to the
+        field if it was in the bar."""
+        _check(_L.bk_ui_close_find_bar(self._handle, _id(bar)))
+
+    def is_find_bar_open(self, bar):
+        """Whether a find bar is open."""
+        return _check(_L.bk_ui_is_find_bar_open(self._handle, _id(bar))) == 1
+
+    def find_bar_part(self, bar, part):
+        """The widget a find bar is made of for `part` (one of `FIND_BAR_PARTS`), to focus or style it, or to give its
+        text in another language with `set_text`."""
+        out = c_uint32()
+        _check(_L.bk_ui_find_bar_part(self._handle, _id(bar), _choice(part, FIND_BAR_PARTS, "part"),
+                                      ctypes.byref(out)))
+        return out.value
 
     def set_wrap(self, widget, wrap):
         """Wrap a text area's lines at its width, or let them run on (scrolling sideways; the default). A label (0.35)

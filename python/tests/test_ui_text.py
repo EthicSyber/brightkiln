@@ -167,3 +167,36 @@ def test_find_and_replace():
         u.set_find(area, "x", match_case="yes")
     with pytest.raises(ValueError):
         u.find_query(label)
+
+
+def test_find_bar():
+    u = ui.Ui(400, 300)
+    area = u.add_text_area(u.root, "\u00e9t\u00e9 one \u00e9t\u00e9")
+    bar = u.add_find_bar(u.root, area)
+    assert u.kind(bar) == "find_bar" and not u.is_find_bar_open(bar)
+    u.set_text_selection(area, 0, 3)
+    u.focus(area)
+    u.key(bk.K_f, True, bk.KMOD_CTRL)
+    assert u.is_find_bar_open(bar)
+    parts = {p: u.find_bar_part(bar, p) for p in ui.FIND_BAR_PARTS}
+    assert len(set(parts.values())) == 11
+    u.draw(bk.Surface((400, 300)))
+    assert u.text(parts["query"]) == "\u00e9t\u00e9" and u.text(parts["count"]) == "1 / 2"
+    u.key(bk.K_RETURN, True)
+    assert u.text_selection(area) == (8, 11)
+    u.set_text(parts["match_case"], "Groß/klein")
+    u.open_find_bar(bar, replace=True)
+    u.set_text(parts["replacement"], "summer")
+    u.focus(parts["replacement"])
+    u.key(bk.K_RETURN, True)
+    assert u.text(area) == "\u00e9t\u00e9 one summer"
+    e = u.poll()
+    assert (e.widget, e.kind) == (area, "changed") and u.poll() is None
+    u.close_find_bar(bar)
+    assert not u.is_find_bar_open(bar) and u.focused == area
+    with pytest.raises(ValueError):
+        u.add_find_bar(u.root, area)
+    with pytest.raises(ValueError):
+        u.find_bar_part(bar, "nothing")
+    with pytest.raises(ValueError):
+        u.open_find_bar(area)

@@ -489,3 +489,51 @@ fn find_and_replace_match_rust() {
         ok(bk_ui_free(ui));
     }
 }
+
+#[test]
+fn find_bar_from_c() {
+    unsafe {
+        let mut ui = null_mut();
+        ok(bk_ui_new(400, 300, &mut ui));
+        let (mut a, mut bar, mut kind) = (0, 0, 0);
+        let (t, tl) = s("one two one");
+        ok(bk_ui_add_text_area(ui, BK_UI_ROOT, t, tl, &mut a));
+        ok(bk_ui_add_find_bar(ui, BK_UI_ROOT, a, &mut bar));
+        ok(bk_ui_kind(ui, bar, &mut kind));
+        assert_eq!((kind, bk_ui_is_find_bar_open(ui, bar)), (BK_UI_KIND_FIND_BAR, 0));
+        ok(bk_ui_set_text_selection(ui, a, 0, 3));
+        ok(bk_ui_open_find_bar(ui, bar, 1));
+        assert_eq!(bk_ui_is_find_bar_open(ui, bar), 1);
+        let mut parts = Vec::new();
+        for p in BK_UI_FIND_QUERY..=BK_UI_FIND_REPLACE_ALL {
+            let mut w = 0;
+            ok(bk_ui_find_bar_part(ui, bar, p, &mut w));
+            assert!(w > bar && !parts.contains(&w));
+            parts.push(w);
+        }
+        let texts: Vec<String> = parts.iter().map(|&w| read_text(|b, c, n| bk_ui_text(ui, w, b, c, n))).collect();
+        assert_eq!(
+            texts,
+            ["one", "1 / 2", "<", ">", "×", "Match case", "Whole word", "In selection", "", "Replace", "Replace all"]
+        );
+        // Enter replaces with the new text (none): what the bar does queues Changed on the area alone.
+        ok(bk_ui_focus(ui, parts[BK_UI_FIND_REPLACEMENT as usize]));
+        assert_eq!(bk_ui_key(ui, keys::BK_K_RETURN, 1, 0), 1);
+        let mut e = BkUiEvent::default();
+        assert_eq!((bk_ui_poll(ui, &mut e), e.widget, e.kind), (1, a, BK_UI_EVENT_CHANGED));
+        assert_eq!(bk_ui_poll(ui, &mut e), 0);
+        assert_eq!(read_text(|b, c, n| bk_ui_text(ui, a, b, c, n)), " two one");
+        ok(bk_ui_close_find_bar(ui, bar));
+        assert_eq!(bk_ui_is_find_bar_open(ui, bar), 0);
+        let mut w = 0;
+        assert_eq!(bk_ui_add_find_bar(ui, BK_UI_ROOT, a, &mut w), BK_ERR_INVALID);
+        assert_eq!(bk_ui_add_find_bar(ui, BK_UI_ROOT, bar, &mut w), BK_ERR_INVALID);
+        assert_eq!(bk_ui_open_find_bar(ui, a, 0), BK_ERR_INVALID);
+        assert_eq!(bk_ui_close_find_bar(ui, 99), BK_ERR_INVALID);
+        assert_eq!(bk_ui_is_find_bar_open(ui, a), BK_ERR_INVALID);
+        assert_eq!(bk_ui_find_bar_part(ui, bar, 11, &mut w), BK_ERR_INVALID);
+        assert_eq!(bk_ui_find_bar_part(ui, a, 0, &mut w), BK_ERR_INVALID);
+        assert_eq!(bk_ui_find_bar_part(ui, bar, 0, null_mut()), BK_ERR_NULL);
+        ok(bk_ui_free(ui));
+    }
+}
