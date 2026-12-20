@@ -16,6 +16,15 @@ use brightkiln::keys::{BK_K_0, BK_K_BACKSPACE, BK_K_DOWN, BK_K_ESCAPE, BK_K_LEFT
 use brightkiln::ui::Platform;
 use libfuzzer_sys::fuzz_target;
 
+/// Span styles for the text tool (0.36).
+const STYLES: [&str; 5] = [
+    "font-weight: bold",
+    "font-size: 2em; font-style: italic",
+    "font-size: 9px; text-decoration: underline wavy #ff0000",
+    "color: #20804080; letter-spacing: 3px",
+    "font-family: nowhere, bk_sans; line-height: 2",
+];
+
 const COMMANDS: [&str; 39] = [
     "tool.move",
     "tool.marquee",
@@ -152,7 +161,22 @@ fuzz_target!(|data: &[u8]| {
                 // text the tool asked for (an error when none is wanted, or the layer went away)
                 if c & 4 == 4 {
                     let text = ["", "a", "Hi\nthere", "x\u{7}"][(c >> 3) as usize % 4];
-                    let _ = tools.set_text(&mut hist, &mut view, text);
+                    if a & 128 == 0 {
+                        let _ = tools.set_text(&mut hist, &mut view, text);
+                    } else if let Some(mut rich) = tools.wanted_rich_text(&hist) {
+                        // styled text (0.36): the wanted text with more at its start and a fuzzed span
+                        rich.replace_range(0..0, text).unwrap();
+                        let n = rich.text().len();
+                        let (p, q) = (usize::from(b) % (n + 1), usize::from(a & 127) % (n + 1));
+                        let css = STYLES[usize::from(b) % STYLES.len()];
+                        let style = brightkiln::text::Style::from_css(css).unwrap();
+                        rich.push_tagged_span(p.min(q)..p.max(q), style, u64::from(b & 3)).unwrap();
+                        if tools.set_rich_text(&mut hist, &mut view, &rich).is_ok() && !rich.text().is_empty() {
+                            assert_eq!(tools.wanted_rich_text(&hist).as_ref(), Some(&rich));
+                        }
+                    } else {
+                        assert!(tools.set_text(&mut hist, &mut view, "x").is_err(), "no text is wanted");
+                    }
                 }
                 continue;
             }

@@ -13,6 +13,7 @@ use crate::ffi_ecs::{add, find, table, Table};
 use crate::ffi_imaging::{bad, free_keep, ierr, irun, opt_text};
 use crate::ffi_imaging_doc::{BkImgDoc, DOCS};
 use crate::ffi_imaging_doc_view::{BkImgView, VIEWS};
+use crate::ffi_text::{new_rich, rich_of, BkRichText};
 use crate::imaging::doc::tools::{
     Button, Device, Input, Sample, Status, Tool, ToolCursor, ToolEvent, ToolSettings, Tools, TransformNumbers,
 };
@@ -110,8 +111,8 @@ pub const BK_IMG_TOOL_EVENT_REFUSED: u32 = 9;
 pub const BK_IMG_TOOL_EVENT_COLOR_PICKED: u32 = 10;
 /// The foreground or background colour changed otherwise.
 pub const BK_IMG_TOOL_EVENT_COLORS_CHANGED: u32 = 11;
-/// The text tool wants text (`bk_img_tools_set_text`): for text layer `layer` (its text now in `text`), or a new
-/// one at canvas point (`x`, `y`) when `layer` is 0.
+/// The text tool wants text (`bk_img_tools_set_text` or `bk_img_tools_set_rich_text`): for text layer `layer` (its
+/// text now in `text`), or a new one at canvas point (`x`, `y`) when `layer` is 0.
 pub const BK_IMG_TOOL_EVENT_TEXT_WANTED: u32 = 12;
 /// The press `bk_img_tools_sample_once` asked for sampled `color` (codes at the document's depth); the colours are
 /// unchanged.
@@ -786,7 +787,7 @@ pub unsafe extern "C" fn bk_img_tools_set_colors(tools: *mut BkImgTools, fg: *co
 
 /// Gives the text the last `BK_IMG_TOOL_EVENT_TEXT_WANTED` asked for (`len` bytes of UTF-8): a new text layer, or
 /// the text layer's new text. Fails when no text is wanted or the text cannot be held (control characters other
-/// than `\n`).
+/// than `\n` and `\t`). `bk_img_tools_set_rich_text` gives styled text.
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_tools_set_text(
     tools: *mut BkImgTools,
@@ -798,6 +799,50 @@ pub unsafe extern "C" fn bk_img_tools_set_text(
     with_all(tools, doc, view, |t, h, v| {
         let s = opt_text(text, len, "text")?.unwrap_or("");
         t.set_text(h, v, s).map_err(ierr)?;
+        Ok(BK_OK)
+    })
+}
+
+/// Gives styled text (copied) for the last `BK_IMG_TOOL_EVENT_TEXT_WANTED` (0.36), as `bk_img_tools_set_text` gives
+/// plain text: the layer's rich text becomes `rich` as it is, root style, spans and tags. Start from
+/// `bk_img_tools_wanted_rich_text`. A family the styles name that the layer has no font for is taken from the
+/// document's other text layers. Fails as `bk_img_tools_set_text` does, and for styles out of range.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_tools_set_rich_text(
+    tools: *mut BkImgTools,
+    doc: *mut BkImgDoc,
+    view: *mut BkImgView,
+    rich: *const BkRichText,
+) -> i32 {
+    let mut r = None;
+    let code = crate::ffi_text::trun(|| {
+        r = Some(lock(&*rich_of(rich)?).clone());
+        Ok(BK_OK)
+    });
+    let Some(r) = r else { return code };
+    with_all(tools, doc, view, |t, h, v| {
+        t.set_rich_text(h, v, &r).map_err(ierr)?;
+        Ok(BK_OK)
+    })
+}
+
+/// The rich text of what the last `BK_IMG_TOOL_EVENT_TEXT_WANTED` asked for (0.36), to edit and give back with
+/// `bk_img_tools_set_rich_text`: the text layer's as it is now, or for a new layer no text under the root style the
+/// text options and the foreground colour give; a new handle to `*out_rich` (free with `bk_rich_text_free`), or
+/// null when no text is wanted or the layer is gone.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_tools_wanted_rich_text(
+    tools: *const BkImgTools,
+    doc: *const BkImgDoc,
+    out_rich: *mut *mut BkRichText,
+) -> i32 {
+    irun(|| {
+        let o = out(out_rich, "the rich text")?;
+        let ts = find(&TOOLS, tools as usize, "tools")?;
+        let ds = find(&DOCS, doc as usize, "document")?;
+        let t = lock(&ts);
+        let d = lock(&ds);
+        *o = t.tools.wanted_rich_text(&d).map_or(std::ptr::null_mut(), new_rich);
         Ok(BK_OK)
     })
 }

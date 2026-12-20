@@ -255,7 +255,33 @@ fuzz_target!(|data: &[u8]| {
                     let f = [b.get() as f32 / 200.0, b.get() as f32 / 255.0, 0.5, 1.0];
                     assert_eq!(bk_img_tools_set_colors(ct, f.as_ptr(), null()), BK_OK);
                     tools.set_foreground(f).unwrap();
-                    let text = ["", "a", "Hi\nthere", "x\u{7}"][b.get() as usize % 4];
+                    let pick = b.get();
+                    let text = ["", "a", "Hi\nthere", "x\u{7}"][pick as usize % 4];
+                    if pick & 128 != 0 {
+                        // styled text (0.36): what is wanted, in both, then with more text and a span
+                        let mut cr = null_mut();
+                        assert_eq!(bk_img_tools_wanted_rich_text(ct, cd, &mut cr), BK_OK);
+                        let want = tools.wanted_rich_text(&hist);
+                        assert_eq!(cr.is_null(), want.is_none());
+                        let Some(mut rich) = want else {
+                            assert_ne!(bk_img_tools_set_rich_text(ct, cd, cv, null()), BK_OK);
+                            continue;
+                        };
+                        rich.replace_range(0..0, text).unwrap();
+                        let p = text.as_ptr() as *const c_char;
+                        assert_eq!(bk_rich_text_replace_range(cr, 0, 0, p, text.len()), BK_OK);
+                        let end = usize::from(pick >> 2 & 31) % (rich.text().len() + 1);
+                        let css = ["font-weight: bold", "font-size: 2em; color: #ff0000"][usize::from(pick >> 6 & 1)];
+                        let style = brightkiln::text::Style::from_css(css).unwrap();
+                        let r = rich.push_span(0..end, style);
+                        let c = bk_rich_text_push_span(cr, 0, end, css.as_ptr() as *const c_char, css.len());
+                        assert_eq!(c == BK_OK, r.is_ok());
+                        let c = bk_img_tools_set_rich_text(ct, cd, cv, cr);
+                        let r = tools.set_rich_text(&mut hist, &mut view, &rich);
+                        assert_eq!(c == BK_OK, r.is_ok());
+                        assert_eq!(bk_rich_text_free(cr), BK_OK);
+                        continue;
+                    }
                     let c = bk_img_tools_set_text(ct, cd, cv, text.as_ptr() as *const c_char, text.len());
                     let r = tools.set_text(&mut hist, &mut view, text);
                     assert_eq!(c == BK_OK, r.is_ok());

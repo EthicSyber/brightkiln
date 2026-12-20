@@ -4122,8 +4122,8 @@
 #define BK_IMG_TOOL_EVENT_COLORS_CHANGED 11
 
 /**
- * The text tool wants text (`bk_img_tools_set_text`): for text layer `layer` (its text now in `text`), or a new
- * one at canvas point (`x`, `y`) when `layer` is 0.
+ * The text tool wants text (`bk_img_tools_set_text` or `bk_img_tools_set_rich_text`): for text layer `layer` (its
+ * text now in `text`), or a new one at canvas point (`x`, `y`) when `layer` is 0.
  */
 #define BK_IMG_TOOL_EVENT_TEXT_WANTED 12
 
@@ -22406,13 +22406,34 @@ int32_t bk_img_tools_set_colors(BkImgTools *tools,
 /**
  * Gives the text the last `BK_IMG_TOOL_EVENT_TEXT_WANTED` asked for (`len` bytes of UTF-8): a new text layer, or
  * the text layer's new text. Fails when no text is wanted or the text cannot be held (control characters other
- * than `\n`).
+ * than `\n` and `\t`). `bk_img_tools_set_rich_text` gives styled text.
  */
 int32_t bk_img_tools_set_text(BkImgTools *tools,
                               BkImgDoc *doc,
                               BkImgView *view,
                               const char *text,
                               size_t len);
+
+/**
+ * Gives styled text (copied) for the last `BK_IMG_TOOL_EVENT_TEXT_WANTED` (0.36), as `bk_img_tools_set_text` gives
+ * plain text: the layer's rich text becomes `rich` as it is, root style, spans and tags. Start from
+ * `bk_img_tools_wanted_rich_text`. A family the styles name that the layer has no font for is taken from the
+ * document's other text layers. Fails as `bk_img_tools_set_text` does, and for styles out of range.
+ */
+int32_t bk_img_tools_set_rich_text(BkImgTools *tools,
+                                   BkImgDoc *doc,
+                                   BkImgView *view,
+                                   const BkRichText *rich);
+
+/**
+ * The rich text of what the last `BK_IMG_TOOL_EVENT_TEXT_WANTED` asked for (0.36), to edit and give back with
+ * `bk_img_tools_set_rich_text`: the text layer's as it is now, or for a new layer no text under the root style the
+ * text options and the foreground colour give; a new handle to `*out_rich` (free with `bk_rich_text_free`), or
+ * null when no text is wanted or the layer is gone.
+ */
+int32_t bk_img_tools_wanted_rich_text(const BkImgTools *tools,
+                                      const BkImgDoc *doc,
+                                      BkRichText **out_rich);
 
 /**
  * The cursor the tool wants (`BK_IMG_TOOL_CURSOR_*`) and its nearest `BK_CURSOR_*` shape (nulls skipped).

@@ -9,7 +9,7 @@ from collections import namedtuple as _namedtuple
 from contextlib import contextmanager as _contextmanager
 from ctypes import POINTER, Structure, c_char_p, c_float, c_int32, c_size_t, c_uint8, c_uint32, c_uint64, c_void_p
 
-from . import _L
+from . import _L, text as _textmod
 from ._paths import fsopt as _fsopt, fspath as _fspath
 from .data import DataError
 from .imaging import (ImagingError, GREY8, RGBA8, Format, Meta, Pipeline, Projective, Raster, _buffer, _bytes_out, _check, _ctl,
@@ -2749,8 +2749,9 @@ class Tools:
     seconds on the caller's clock. What it tells the app is polled (`poll`, `events`: `ToolEvent`s). `set_tool`,
     `run_command` (``"tool.brush"``, ``"color.swap"``, ...; `install` adds them with their shortcuts to a
     `brightkiln.ui.Ui`), `options` (``brightkiln tools 1`` text) and `apply_preset`; `foreground`, `background`,
-    `layer`, `mask`; `set_text` answers a ``"text_wanted"``; `update_view` draws what the view should show (a free
-    transform's preview while one is open). `close` (or ``with``, or collection) frees it."""
+    `layer`, `mask`; `set_text` answers a ``"text_wanted"`` (`set_rich_text` with styled text, from
+    `wanted_rich_text`); `update_view` draws what the view should show (a free transform's preview while one is
+    open). `close` (or ``with``, or collection) frees it."""
 
     def __init__(self, platform=None):
         h = c_void_p()
@@ -3023,6 +3024,26 @@ class Tools:
         hd, hv = self._dv(doc, view)
         _check(_L.bk_img_tools_set_text(self._live(), hd, hv, b, len(b)))
 
+    def set_rich_text(self, doc, view, rich):
+        """Gives styled text (a `text.RichText`, copied) for the last ``"text_wanted"`` (0.36), as `set_text` gives
+        plain text: the layer's rich text becomes `rich` as it is, root style, spans and tags (start from
+        `wanted_rich_text`). A family the styles name that the layer has no font for is taken from the document's
+        other text layers."""
+        if not isinstance(rich, _textmod.RichText):
+            raise TypeError("set_rich_text takes a text.RichText")
+        hd, hv = self._dv(doc, view)
+        _check(_L.bk_img_tools_set_rich_text(self._live(), hd, hv, rich._live()))
+
+    def wanted_rich_text(self, doc):
+        """The `text.RichText` of what the last ``"text_wanted"`` asked for (0.36), to edit and give back with
+        `set_rich_text`: the text layer's as it is now, or for a new layer no text under the root style the text
+        options and the foreground colour give; None when no text is wanted or the layer is gone."""
+        if not isinstance(doc, Document):
+            raise TypeError(f"doc must be an imaging.Document, not {type(doc).__name__}")
+        out = _P()
+        _check(_L.bk_img_tools_wanted_rich_text(self._live(), doc._handle, ctypes.byref(out)))
+        return _textmod.RichText._adopt(out.value) if out.value else None
+
     @property
     def cursor(self):
         """``(name, shape)``: the cursor the tool wants (a name of `TOOL_CURSORS`) and the nearest ``CURSOR_*``."""
@@ -3094,6 +3115,8 @@ for _n, _a in {
     "bk_img_tools_colors": [_P, POINTER(c_float), POINTER(c_float)],
     "bk_img_tools_set_colors": [_P, POINTER(c_float), POINTER(c_float)],
     "bk_img_tools_set_text": [_P, _P, _P, _B, _S],
+    "bk_img_tools_set_rich_text": [_P, _P, _P, _P],
+    "bk_img_tools_wanted_rich_text": [_P, _P, _PP],
     "bk_img_tools_cursor": [_P, _PU, _PU],
     "bk_img_tools_update_view": [_P, _P, _P],
     "bk_img_tools_last_stroke": [_P, POINTER(c_float), _S, _PS],

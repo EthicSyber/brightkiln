@@ -88,6 +88,8 @@ enum Act {
     Command(&'static str),
     Tool(Tool),
     Text(&'static str),
+    /// The text wanted, with text put at its start and a span of CSS over the first bytes (0.36).
+    Rich(&'static str, usize, &'static str),
     Layer(u64),
     Options(&'static str),
     Colors([f32; 4], [f32; 4]),
@@ -321,7 +323,9 @@ fn session(view: &View) -> Vec<Act> {
     let c = at((50.0, 5.0));
     v.push(Act::In(Input::press(c.0, c.1, tick(), n)));
     v.push(Act::In(Input::release(c.0, c.1, tick(), n)));
-    v.push(Act::Text("Hi"));
+    v.push(Act::Rich("Hi", 1, "font-weight: bold; font-size: 2em"));
+    v.push(Act::Text("Hip"));
+    v.push(Act::Rich("Oh ", 2, "text-decoration-line: underline; color: #208040"));
     v.push(Act::Tool(Tool::Crop));
     drag(&mut v, (4.0, 4.0), (92.0, 70.0), n, &mut tick);
     v.push(Act::In(Input::key(BK_K_RETURN, true, n)));
@@ -388,6 +392,20 @@ fn a_session_through_c_matches_rust() {
                     Act::Text(s) => {
                         tools.set_text(&mut hist, &mut view, s).unwrap();
                         ok(bk_img_tools_set_text(ct, cd, cv, s.as_ptr() as *const c_char, s.len()));
+                    }
+                    Act::Rich(text, n, css) => {
+                        let mut rich = tools.wanted_rich_text(&hist).unwrap();
+                        rich.replace_range(0..0, text).unwrap();
+                        let style = brightkiln::text::Style::from_css(css).unwrap();
+                        rich.push_span(0..*n, style).unwrap();
+                        tools.set_rich_text(&mut hist, &mut view, &rich).unwrap();
+                        let mut cr = null_mut();
+                        ok(bk_img_tools_wanted_rich_text(ct, cd, &mut cr));
+                        assert!(!cr.is_null());
+                        ok(bk_rich_text_replace_range(cr, 0, 0, text.as_ptr() as *const c_char, text.len()));
+                        ok(bk_rich_text_push_span(cr, 0, *n, css.as_ptr() as *const c_char, css.len()));
+                        ok(bk_img_tools_set_rich_text(ct, cd, cv, cr));
+                        ok(bk_rich_text_free(cr));
                     }
                     Act::Layer(id) => {
                         tools.set_layer(hist.document().ids().into_iter().find(|l| l.get() == *id));
@@ -620,6 +638,20 @@ fn hostile_calls_fail_cleanly() {
         let nanc = [f32::NAN, 0.0, 0.0, 1.0];
         assert_ne!(bk_img_tools_set_colors(ct, nanc.as_ptr(), null()), BK_OK);
         assert_ne!(bk_img_tools_set_text(ct, cd, cv, b"x".as_ptr() as *const c_char, 1), BK_OK, "no text is wanted");
+        // rich text: null when none is wanted, refused then, and bad handles
+        let mut rich = std::ptr::dangling_mut::<BkRichText>();
+        ok(bk_img_tools_wanted_rich_text(ct, cd, &mut rich));
+        assert!(rich.is_null());
+        ok(bk_rich_text_new(b"x".as_ptr() as *const c_char, 1, null(), 0, &mut rich));
+        assert_ne!(bk_img_tools_set_rich_text(ct, cd, cv, rich), BK_OK, "no text is wanted");
+        assert!(message().contains("wanted"), "{}", message());
+        assert_ne!(bk_img_tools_set_rich_text(ct, cd, null_mut(), rich), BK_OK);
+        ok(bk_rich_text_free(rich));
+        assert_ne!(bk_img_tools_set_rich_text(ct, cd, cv, rich), BK_OK, "a freed handle");
+        assert_ne!(bk_img_tools_set_rich_text(ct, cd, cv, null()), BK_OK);
+        assert_ne!(bk_img_tools_wanted_rich_text(ct, cd, null_mut()), BK_OK);
+        assert_ne!(bk_img_tools_wanted_rich_text(null(), cd, &mut rich), BK_OK);
+        assert_ne!(bk_img_tools_wanted_rich_text(ct, null(), &mut rich), BK_OK);
         let mut ran = 1;
         ok(bk_img_tools_run_command(ct, cd, cv, b"nope".as_ptr() as *const c_char, 4, &mut ran));
         assert_eq!(ran, 0);

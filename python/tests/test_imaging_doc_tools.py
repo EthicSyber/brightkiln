@@ -7,7 +7,7 @@ import gc
 
 import pytest
 
-from brightkiln import imaging, ui
+from brightkiln import imaging, text, ui
 from brightkiln.data import DataError
 from brightkiln.imaging import Document, ImagingError, ToolEvent, Tools, View
 
@@ -156,6 +156,39 @@ def test_fill_gradient_and_text():
         tools.set_text(doc, view, "bad\x07")
     tools.set_text(doc, view, "Hello")
     assert doc.text(lid) == "Hello"
+    # styled text (0.36): the layer's own taken, given back with a span
+    rich = tools.wanted_rich_text(doc)
+    assert rich.text == "Hello" and rich.spans == []
+    rich.push_span(1, 3, text.Style(font_weight=700), tag=5)
+    tools.set_rich_text(doc, view, rich)
+    back = tools.wanted_rich_text(doc)
+    assert back.spans == rich.spans and back.root == rich.root
+    tools.set_rich_text(doc, view, back)  # the same again: no step
+    assert steps(tools) == ["edit text", "edit text"]
+
+
+def test_styled_text_for_a_new_layer():
+    doc, view, tools, _back, _card = setup()
+    assert tools.wanted_rich_text(doc) is None
+    with pytest.raises(ImagingError):
+        tools.set_rich_text(doc, view, text.RichText("x"))
+    with pytest.raises(TypeError):
+        tools.set_rich_text(doc, view, "x")
+    with pytest.raises(TypeError):
+        tools.wanted_rich_text(view)
+    tools.configure(text_size=20, text_bold=True)
+    tools.set_tool(doc, view, "text")
+    p = at(view, 50, 5)
+    tools.press(doc, view, p[0], p[1], 4.0)
+    tools.release(doc, view, p[0], p[1], 4.1)
+    rich = tools.wanted_rich_text(doc)
+    assert rich.text == "" and rich.root.font_size == "20px" and rich.root.font_weight == "700"
+    rich = text.RichText("ä kiln", rich.root)
+    rich.push_span(2, 6, "color: #ff0000")
+    tools.set_rich_text(doc, view, rich)
+    assert "add text" in steps(tools)
+    got = tools.wanted_rich_text(doc)
+    assert got.text == "ä kiln" and got.spans == rich.spans
 
 
 def test_free_transform_and_crop_sessions():

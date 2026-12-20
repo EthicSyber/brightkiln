@@ -9,7 +9,7 @@ use crate::imaging::doc::{
 };
 use crate::imaging::resample::Affine;
 use crate::imaging::{Depth, ImagingError};
-use crate::text::{DecorationLine, Family, FontStyle, FontWeight, Style};
+use crate::text::{DecorationLine, Family, FontStyle, FontWeight, RichText, Style};
 
 /// The gradient's line (the bounds' colour).
 const LINE: OverlayLine = OverlayLine::Solid([0, 160, 255, 255]);
@@ -446,9 +446,7 @@ impl Tools {
         let o = &self.settings.options.text;
         let mut t = TextLayer::new(text);
         if !o.family.is_empty() {
-            if let Some(f) = doc_font(doc, &o.family) {
-                t.fonts = vec![f];
-            }
+            t.fonts = doc_fonts(doc, &o.family);
         }
         let mut root = Style::new().size_px(o.size as f32).color(self.colors[0]);
         if let Some(f) = t.fonts.first() {
@@ -483,24 +481,95 @@ impl Tools {
 
     /// Gives the text the last [`ToolEvent::TextWanted`] asked for: a new text layer (one step, `"add text"`; set
     /// with the text options and the foreground colour, above the current layer, and made the current layer), or
-    /// the text layer's new text (`"edit text"`). Empty text makes no new layer. Later calls change the same layer.
+    /// the text layer's new text (`"edit text"`), its styles staying where they still fit
+    /// ([`TextLayer::set_plain_text`]). Empty text makes no new layer. Later calls change the same layer.
     /// Fails, changing nothing, when no text is wanted, for a text the layer cannot hold (control characters other
-    /// than `\n`), or when the layer is gone, locked or no longer text; a gesture under way is finished first.
+    /// than `\n` and `\t`), or when the layer is gone, locked or no longer text; a gesture under way is finished
+    /// first. [`Tools::set_rich_text`] gives styled text.
     pub fn set_text(&mut self, hist: &mut History, view: &mut View, text: &str) -> Result<(), ImagingError> {
         self.finish(hist, view);
-        let r = self.put_text(hist, text);
+        let r = self.put_text(hist, text, &mut |_, t| {
+            if t.text.text() != text {
+                t.set_plain_text(text);
+            }
+        });
         self.refresh(hist, view);
         r
     }
 
-    fn put_text(&mut self, hist: &mut History, text: &str) -> Result<(), ImagingError> {
+    /// Gives styled text for the last [`ToolEvent::TextWanted`] (0.36), as [`Tools::set_text`] gives plain text: the
+    /// new layer's or the text layer's rich text becomes `rich` as it is, root style, spans and tags. Start from
+    /// [`Tools::wanted_rich_text`], whose root is the layer's, or what the text options and the foreground colour
+    /// give a new one. A family the styles name that the layer has no font for is taken from the document's other
+    /// text layers, the first that has it (none has: bk_sans draws it). The same text again makes no step. Fails as
+    /// [`Tools::set_text`] does, and for styles out of range ([`TextLayer::check`]).
+    ///
+    /// ```
+    /// use brightkiln::actions::Mods;
+    /// use brightkiln::imaging::doc::tools::{Input, Tool, Tools};
+    /// use brightkiln::imaging::doc::{Content, Document, History, View};
+    /// use brightkiln::imaging::Depth;
+    /// use brightkiln::text::{FontWeight, Style};
+    ///
+    /// let mut h = History::new(Document::new(200, 100, Depth::U8).unwrap(), Default::default());
+    /// let mut view = View::new(200, 100, 1.0).unwrap();
+    /// let mut tools = Tools::new();
+    /// tools.set_tool(Tool::Text);
+    /// assert!(tools.wanted_rich_text(&h).is_none()); // nothing asked for yet
+    /// tools.event(&mut h, &mut view, &Input::press(20.0, 30.0, 0.0, Mods::NONE)).unwrap();
+    /// tools.event(&mut h, &mut view, &Input::release(20.0, 30.0, 0.1, Mods::NONE)).unwrap();
+    /// let mut rich = tools.wanted_rich_text(&h).unwrap(); // no text yet, the options' style
+    /// rich.replace_range(0..0, "one bold word").unwrap();
+    /// rich.push_span(4..8, Style::new().weight(FontWeight::bold())).unwrap();
+    /// tools.set_rich_text(&mut h, &mut view, &rich).unwrap();
+    /// let layer = h.document().layer(tools.layer().unwrap()).unwrap();
+    /// assert!(matches!(&layer.content, Content::Text(t) if t.text == rich));
+    /// assert_eq!(h.undo_name(), Some("add text"));
+    /// ```
+    pub fn set_rich_text(&mut self, hist: &mut History, view: &mut View, rich: &RichText) -> Result<(), ImagingError> {
+        self.finish(hist, view);
+        let new = !matches!(self.text_for, Some(TextFor::Layer(_)));
+        let r = self.put_text(hist, rich.text(), &mut |doc, t| {
+            if new {
+                t.fonts.clear(); // only those the styles name
+            }
+            t.text = rich.clone();
+            adopt_fonts(doc, t);
+        });
+        self.refresh(hist, view);
+        r
+    }
+
+    /// The rich text of what the last [`ToolEvent::TextWanted`] asked for (0.36), to edit and give back with
+    /// [`Tools::set_rich_text`]: the text layer's as it is now, or for a new layer no text under the root style the
+    /// text options and the foreground colour give now. `None` when no text is wanted or the layer is gone or no
+    /// longer text.
+    pub fn wanted_rich_text(&self, hist: &History) -> Option<RichText> {
+        let doc = hist.document();
+        match self.text_for? {
+            TextFor::Layer(id) => match &doc.layer(id)?.content {
+                Content::Text(t) => Some(t.text.clone()),
+                _ => None,
+            },
+            target => Some(self.new_text(doc, "", target).text),
+        }
+    }
+
+    /// Puts `text` in the layer wanted: a new one made with the options, or the one there, changed by `put`.
+    fn put_text(
+        &mut self,
+        hist: &mut History,
+        text: &str,
+        put: &mut dyn FnMut(&Document, &mut TextLayer),
+    ) -> Result<(), ImagingError> {
         let Some(target) = self.text_for else { return Err(ImagingError::invalid("no text is wanted")) };
         match target {
             TextFor::New(_) | TextFor::NewArea(_) => {
                 if text.is_empty() {
                     return Ok(());
                 }
-                let t = self.new_text(hist.document(), text, target);
+                let mut t = self.new_text(hist.document(), text, target);
+                put(hist.document(), &mut t);
                 t.check()?;
                 let name: String = text.lines().next().unwrap_or("").chars().take(32).collect();
                 let doc = hist.document();
@@ -522,17 +591,37 @@ impl Tools {
                 let Some(Content::Text(old)) = hist.document().layer(id).map(|l| &l.content) else {
                     return Err(ImagingError::invalid(format!("layer {} is not a text layer", id.0)));
                 };
-                if old.text.text() == text {
+                let mut t = old.clone();
+                put(hist.document(), &mut t);
+                if t == *old {
                     return Ok(());
                 }
-                let mut t = old.clone();
-                t.set_plain_text(text);
                 t.check()?;
                 hist.set_text(id, t)?;
                 self.events.push_back(ToolEvent::StepMade("edit text".into()));
                 Ok(())
             }
         }
+    }
+}
+
+/// Gives a text layer the fonts of the document's other text layers for the families its styles name that it has
+/// none for (bk_sans is in every layer).
+fn adopt_fonts(doc: &Document, t: &mut TextLayer) {
+    let mut missing: Vec<String> = Vec::new();
+    for s in std::iter::once(t.text.root()).chain(t.text.spans().iter().map(|s| &s.style)) {
+        for f in s.font_family.iter().flatten() {
+            let Family::Named(n) = f else { continue };
+            let known = n.eq_ignore_ascii_case("bk_sans")
+                || t.fonts.iter().any(|f| f.family.eq_ignore_ascii_case(n))
+                || missing.iter().any(|m| m.eq_ignore_ascii_case(n));
+            if !known {
+                missing.push(n.clone());
+            }
+        }
+    }
+    for n in missing {
+        t.fonts.extend(doc_fonts(doc, &n));
     }
 }
 
@@ -565,13 +654,16 @@ fn text_at(doc: &Document, c: (f64, f64)) -> Option<LayerId> {
     walk(doc.layers(), c)
 }
 
-/// The font of the document's text layers under `family` (ASCII case-insensitively), the first found.
-fn doc_font(doc: &Document, family: &str) -> Option<TextLayerFont> {
-    fn walk(v: &[Layer], family: &str) -> Option<TextLayerFont> {
+/// The fonts (every face) of the document's text layers under `family` (ASCII case-insensitively), from the first
+/// layer that has it.
+pub(crate) fn doc_fonts(doc: &Document, family: &str) -> Vec<TextLayerFont> {
+    fn walk(v: &[Layer], family: &str) -> Option<Vec<TextLayerFont>> {
         for l in v {
             if let Content::Text(t) = &l.content {
-                if let Some(f) = t.fonts.iter().find(|f| f.family.eq_ignore_ascii_case(family)) {
-                    return Some(f.clone());
+                let found: Vec<TextLayerFont> =
+                    t.fonts.iter().filter(|f| f.family.eq_ignore_ascii_case(family)).cloned().collect();
+                if !found.is_empty() {
+                    return Some(found);
                 }
             }
             if let Some(f) = walk(l.children(), family) {
@@ -580,5 +672,5 @@ fn doc_font(doc: &Document, family: &str) -> Option<TextLayerFont> {
         }
         None
     }
-    walk(doc.layers(), family)
+    walk(doc.layers(), family).unwrap_or_default()
 }

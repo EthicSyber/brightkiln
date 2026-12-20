@@ -4187,15 +4187,17 @@ The reference list (every `bk_img_` function, grouped):
   name; 1 or 0 in `ran`), `_install` (the commands and default shortcuts on a `BkUi`, in a widget's scope or
   global), `_options` and `_set_options` (the `brightkiln tools 1` text), `_apply_preset`, `_layer`, `_set_layer`,
   `_mask`, `_set_mask`, `_colors`, `_set_colors` (straight RGBA floats), `_set_text` (answers a text wanted),
-  `_cursor` (`BK_IMG_TOOL_CURSOR_*` and the nearest `BK_CURSOR_*`), `_update_view` (draws what the view should show:
-  a free transform's preview while one is open), `_last_stroke` (`x, y, pressure` floats), `_gradient_ends`,
-  `_transform_quad` and `_crop_box` (1 when there is one). For an app's rulers and options bar (0.34):
-  `bk_img_tools_guide_from_ruler` (a new guide dragged out of a ruler; its moves and release come as events),
-  `_transform_numbers` and `_set_transform_numbers` (a `BkImgTransformNumbers`: an open free transform's box as its
-  centre, width, height, angle and whether it is a rectangle), `_set_crop_box` (five doubles, as `_crop_box`
-  gives them; the crop tool in use or a box open), `_sample_once` (the next press samples a colour for the app, a
-  `BK_IMG_TOOL_EVENT_SAMPLED`) and `_sampling`. Snapping and a crop box's ratio are options (`general.snap`,
-  `general.snap_to_guides`, `general.snap_to_canvas`, `general.snap_distance`, `crop.ratio`).
+  `_set_rich_text` and `_wanted_rich_text` (0.36: styled text as a `BkRichText`, and the text wanted to start from:
+  the layer's, or for a new one no text under the options' root style; null when none is wanted), `_cursor`
+  (`BK_IMG_TOOL_CURSOR_*` and the nearest `BK_CURSOR_*`), `_update_view` (draws what the view should show: a free
+  transform's preview while one is open), `_last_stroke` (`x, y, pressure` floats), `_gradient_ends`, `_transform_quad`
+  and `_crop_box` (1 when there is one). For an app's rulers and options bar (0.34): `bk_img_tools_guide_from_ruler` (a
+  new guide dragged out of a ruler; its moves and release come as events), `_transform_numbers` and
+  `_set_transform_numbers` (a `BkImgTransformNumbers`: an open free transform's box as its centre, width, height, angle
+  and whether it is a rectangle), `_set_crop_box` (five doubles, as `_crop_box` gives them; the crop tool in use or a
+  box open), `_sample_once` (the next press samples a colour for the app, a `BK_IMG_TOOL_EVENT_SAMPLED`) and
+  `_sampling`. Snapping and a crop box's ratio are options (`general.snap`, `general.snap_to_guides`,
+  `general.snap_to_canvas`, `general.snap_distance`, `crop.ratio`).
 - Render caches (0.34; a `BkImgCache *` naming a cache of drawn tiles that documents, renderers and views
   share; `BkImgCacheStats`; `BK_IMG_CACHE_DEFAULT_BUDGET`, 512 MiB): `bk_img_cache_new`, `_free` (the cache lives
   on while anything draws through it), `_live_handles`, `_stats`, `_budget`, `_set_budget`, `_clear`, `_same`;

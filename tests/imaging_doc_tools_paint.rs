@@ -885,6 +885,102 @@ fn text_is_asked_for_placed_edited_and_moved() {
     });
 }
 
+#[test]
+fn styled_text_is_given_and_taken_back() {
+    use brightkiln::imaging::doc::{TextFont, TextLayer, TextLayerFont};
+    use brightkiln::text::{DecorationLine, Family, FontSize, FontWeight, RichText, Style};
+    let font = |f: &str| {
+        let p = format!("{}/tests/assets/{f}", env!("CARGO_MANIFEST_DIR"));
+        TextFont::from_bytes(&std::fs::read(p).unwrap(), 0).unwrap()
+    };
+    each_look(|r| {
+        r.tools.set_tool(Tool::Text);
+        r.tools.set_layer(Some(r.ids[0]));
+        assert!(r.tools.wanted_rich_text(&r.hist).is_none());
+        let plain = RichText::plain("x");
+        assert!(r.tools.set_rich_text(&mut r.hist, &mut r.view, &plain).is_err(), "no text is wanted");
+        // a new layer: no text under the options' style
+        let mut o = r.tools.options().clone();
+        (o.text.size, o.text.underline) = (20.0, true);
+        r.tools.set_options(o).unwrap();
+        r.tools.set_foreground([1.0, 0.0, 0.0, 1.0]).unwrap();
+        r.click((30.0, 40.0), N);
+        let mut rich = r.tools.wanted_rich_text(&r.hist).unwrap();
+        assert_eq!(rich.text(), "");
+        assert_eq!(rich.root().font_size, Some(FontSize::Px(20.0)));
+        assert_eq!(rich.root().color, Some([1.0, 0.0, 0.0, 1.0]));
+        assert_eq!(rich.root().text_decoration_line, Some(DecorationLine::underline()));
+        r.tools.set_rich_text(&mut r.hist, &mut r.view, &rich).unwrap();
+        assert!(!r.hist.can_undo(), "no text, no layer");
+        rich.replace_range(0..0, "Kiln fire").unwrap();
+        rich.push_tagged_span(0..4, Style::new().weight(FontWeight::bold()), 9).unwrap();
+        r.tools.set_rich_text(&mut r.hist, &mut r.view, &rich).unwrap();
+        assert!(r.events().contains(&ToolEvent::StepMade("add text".into())));
+        let id = r.tools.layer().unwrap();
+        let text = |r: &Rig| match r.hist.document().layer(id).map(|l| &l.content) {
+            Some(Content::Text(t)) => t.clone(),
+            _ => panic!("a text layer"),
+        };
+        assert_eq!(text(r).text, rich, "root, spans and tags as given");
+        assert_eq!(r.hist.document().layer(id).unwrap().name, "Kiln fire");
+        assert_eq!(r.tools.wanted_rich_text(&r.hist).unwrap(), rich);
+        // the same again: no step; other styles alone: one, undone whole
+        let n = r.hist.undo_count();
+        r.tools.set_rich_text(&mut r.hist, &mut r.view, &rich).unwrap();
+        assert_eq!(r.hist.undo_count(), n);
+        let mut other = rich.clone();
+        other.push_span(5..9, Style::new().size_px(30.0)).unwrap();
+        r.tools.set_rich_text(&mut r.hist, &mut r.view, &other).unwrap();
+        assert!(r.events().contains(&ToolEvent::StepMade("edit text".into())));
+        assert_eq!((r.hist.undo_count(), text(r).text), (n + 1, other.clone()));
+        // plain text keeps the styles where they fit
+        r.tools.set_text(&mut r.hist, &mut r.view, "Kiln fires").unwrap();
+        assert_eq!(text(r).text.spans()[0], other.spans()[0]);
+        r.hist.undo().unwrap();
+        r.hist.undo().unwrap();
+        assert_eq!(text(r).text, rich);
+        // refused, changing nothing: control characters, styles out of range, a locked layer
+        let before = text(r);
+        assert!(r.tools.set_rich_text(&mut r.hist, &mut r.view, &RichText::plain("a\u{7}")).is_err());
+        let wild = RichText::new("a", Style::new().size_px(f32::NAN));
+        assert!(r.tools.set_rich_text(&mut r.hist, &mut r.view, &wild).is_err());
+        assert_eq!(text(r), before);
+        // a family only another layer has a font for: every face of it comes along
+        let mut t = TextLayer::new("other");
+        let faces = [font("DejaVuSans.ttf"), font("fonts/dejavu_cff.otf")];
+        t.fonts = faces.iter().map(|f| TextLayerFont::new("Two Faces", f.clone())).collect();
+        t.fonts.push(TextLayerFont::new("Unused", faces[0].clone()));
+        r.hist.insert(None, 0, Layer::text("other", t.clone())).unwrap();
+        let mut named = rich.clone();
+        let css = "two faces, no such font, bk_sans";
+        named.push_span(0..4, Style::new().family(css)).unwrap();
+        r.tools.set_rich_text(&mut r.hist, &mut r.view, &named).unwrap();
+        assert_eq!(text(r).fonts, t.fonts[..2]);
+        r.tools.set_rich_text(&mut r.hist, &mut r.view, &named).unwrap();
+        assert_eq!(text(r).fonts.len(), 2, "not taken twice");
+        // a new layer takes the fonts its styles name, not the options' family's
+        let mut o = r.tools.options().clone();
+        o.text.family = "Two Faces".into();
+        r.tools.set_options(o).unwrap();
+        r.tools.set_tool(Tool::Text);
+        r.drag((2.0, 60.0), (52.0, 88.0), N);
+        let mut area = r.tools.wanted_rich_text(&r.hist).unwrap();
+        assert_eq!(area.root().font_family, Some(vec![Family::Named("Two Faces".into())]));
+        area.set_root(Style::new().family("Unused"));
+        area.replace_range(0..0, "area").unwrap();
+        r.tools.set_rich_text(&mut r.hist, &mut r.view, &area).unwrap();
+        let aid = r.tools.layer().unwrap();
+        assert_ne!(aid, id);
+        let Some(Content::Text(a)) = r.hist.document().layer(aid).map(|l| &l.content) else { panic!() };
+        assert_eq!(a.fonts, t.fonts[2..]);
+        assert!(matches!(a.frame, brightkiln::imaging::doc::TextFrame::Area { .. }));
+        // the layer gone: nothing is wanted of it
+        r.hist.undo().unwrap();
+        assert!(r.tools.wanted_rich_text(&r.hist).is_none());
+        assert!(r.tools.set_rich_text(&mut r.hist, &mut r.view, &area).is_err());
+    });
+}
+
 // ------------------------------------------------------------------ keys, commands, options
 
 #[test]

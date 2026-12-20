@@ -483,7 +483,8 @@ pub enum ToolEvent {
     /// 65535); the foreground colour is unchanged (0.34).
     Sampled([u16; 4]),
     /// The text tool wants text from the app's field: for a new text layer at canvas point `at` (`layer` none), or
-    /// for the text layer `layer` (its text now `text`). The app gives it with [`Tools::set_text`].
+    /// for the text layer `layer` (its text now `text`; its rich text [`Tools::wanted_rich_text`]). The app gives it
+    /// with [`Tools::set_text`] or [`Tools::set_rich_text`].
     TextWanted {
         /// The text layer clicked, or none for a new one.
         layer: Option<LayerId>,
@@ -647,8 +648,9 @@ enum TextFor {
 /// step held open and drawn again from the start at each change; once released its two ends stay as handles to
 /// drag (Shift snaps the angle), and it is kept (`"gradient"`) by Enter, a press away from its ends (which starts
 /// another), a tool chosen or [`Tools::finish`], dropped by Escape or undo. The text tool asks the app for text
-/// ([`ToolEvent::TextWanted`], answered with [`Tools::set_text`]): a click on a text layer for its text (a drag
-/// moves it), elsewhere for a new layer at the point. [`Tools::foreground`] and [`Tools::background`] are the
+/// ([`ToolEvent::TextWanted`], answered with [`Tools::set_text`], or for styled text [`Tools::set_rich_text`]): a
+/// click on a text layer for its text (a drag moves it), elsewhere for a new layer at the point.
+/// [`Tools::foreground`] and [`Tools::background`] are the
 /// colours; number keys set the active painting tool's opacity (two quickly for an exact percent).
 ///
 /// **Interruptions.** Focus lost, the window deactivated, a modal dialog opening or a second pointer pressing cancel

@@ -525,6 +525,16 @@ After 3a3: Mac fuzzing (30 minutes each) was clean but for `text_chunks`, which 
 while composing (`draw_rows`' `end_piece` compared with the line's length without the composition); fixed, with a test
 in `tests/ui_find.rs`.
 
+## 3b1: done
+
+Rich text through the editor's tools (`Tools::wanted_rich_text`, `set_rich_text`, in `tools/fills.rs`;
+`bk_img_tools_*`, Python). Decided on the way: the rich text goes in as it is, root and tags too, so an app starts from
+`wanted_rich_text` (whose root, for a new layer, is what `set_text` would have made); the text the tools give and take
+is the layer's own, nested spans kept; a new layer takes only the fonts its styles name; fonts are adopted from the
+document's other text layers by family, every face of the first layer that has it (`doc_fonts`, which the dialog's
+family list uses too), and never dropped from a layer that stops naming them; C gives null when no text is wanted, as
+`bk_ui_rich_text` does for a plain label. Next: 3b2 (the Text dialog: the style row, Cmd/Ctrl+B, I, U, the find bar).
+
 ## How pieces go (from 0.33)
 
 - One tarball per sub-piece, each on top of the one before, applied with `tar xmf`; each checked on the Mac with

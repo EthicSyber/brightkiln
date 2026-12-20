@@ -1814,8 +1814,9 @@ points; its eraser end is the eraser while it is used. The pointer's path goes t
 of lag, depending on the events alone, so a recorded stroke plays back to the same pixels. A gradient stays open
 once drawn, its two ends handles to drag, until Enter (or a press elsewhere, or another tool) keeps it. The text
 tool asks the app for text (`ToolEvent::TextWanted`: a click away from text for point text there, a drag for area
-text in the box dragged, a click on a text layer for its text) and takes it with `set_text`; the editor app asks
-with its Text dialog. Options and presets have a text
+text in the box dragged, a click on a text layer for its text) and takes it with `set_text`, or with
+`set_rich_text` for styled text (0.36), starting from `wanted_rich_text`: the layer's rich text, or for a new layer
+no text under the style the options give; the editor app asks with its Text dialog. Options and presets have a text
 form (`ToolSettings::to_text`); `commands` lists the commands with their shortcuts (B brush, E eraser, I
 eyedropper, G fill and gradient, T text, [ and ] the brush's size, X and D the colours, number keys the opacity,
 ...) and `install` adds them to a `Ui`.
@@ -1880,6 +1881,11 @@ tools.event(&mut h, &mut view, &Input::release(t.0, t.1, 3.1, n)).unwrap();
 assert!(std::iter::from_fn(|| tools.poll()).any(|e| matches!(e, ToolEvent::TextWanted { layer: None, .. })));
 tools.set_text(&mut h, &mut view, "Hello").unwrap();
 assert_eq!(h.undo_name(), Some("add text"));
+// styled (0.36): the layer's rich text, with a bold word
+let mut rich = tools.wanted_rich_text(&h).unwrap();
+rich.push_span(0..2, brightkiln::text::Style::from_css("font-weight: bold").unwrap()).unwrap();
+tools.set_rich_text(&mut h, &mut view, &rich).unwrap();
+assert_eq!(h.undo_name(), Some("edit text"));
 
 // the view shows the document; while a free transform is open, `tools.shown(&h)` is its preview
 view.update(tools.shown(&h));
@@ -1920,7 +1926,10 @@ with imaging.View(400, 300) as view, imaging.Tools() as tools:
     tools.release(doc, view, *t, time=3.1)
     assert any(e.kind == "text_wanted" for e in tools.events())
     tools.set_text(doc, view, "Hello")
-    assert doc.history.undo_steps == 2
+    rich = tools.wanted_rich_text(doc)              # styled (0.36): the layer's rich text, with a bold word
+    rich.push_span(0, 2, "font-weight: bold")
+    tools.set_rich_text(doc, view, rich)
+    assert doc.history.undo_steps == 3
     assert "brush.size = 20" in tools.options
     tools.update_view(doc, view)
     view.wait()

@@ -8307,7 +8307,10 @@ changes of the view. It holds no document and no view: each call that needs them
 - State: `imaging.Tools.layer` (the current layer's id, or None; set a `Layer`, an id or None), `imaging.Tools.mask`
   (painting the layer's mask), `imaging.Tools.foreground`, `imaging.Tools.background` (straight `(r, g, b, a)` 0 to
   1), `imaging.Tools.cursor` (`(name, shape)`: a name of `imaging.TOOL_CURSORS` and a `CURSOR_*` shape),
-  `imaging.Tools.set_text(doc, view, text)` (answers a `"text_wanted"`), `imaging.Tools.update_view(doc, view)`
+  `imaging.Tools.set_text(doc, view, text)` (answers a `"text_wanted"`),
+  `imaging.Tools.wanted_rich_text(doc)` (0.36: the `text.RichText` wanted: the layer's, or for a new one no text
+  under the root style the options give; None when none is wanted) and `imaging.Tools.set_rich_text(doc, view,
+  rich)` (answers with styled text), `imaging.Tools.update_view(doc, view)`
   (draws what the view should show: a free transform's preview while one is open), `imaging.Tools.last_stroke`
   (`(x, y, pressure)` tuples), `imaging.Tools.gradient_ends`, `imaging.Tools.transform_quad`,
   `imaging.Tools.crop_box` (None when there is none).

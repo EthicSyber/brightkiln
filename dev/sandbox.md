@@ -2091,3 +2091,11 @@ GitHub). None of this applies on the maintainer's Mac.
   composition's (`composing().2`), as `lay_byte` does for other places.
 - To replay a fuzz input without a fuzz build: copy the target to `examples/`, its `fuzz_target!` closure as a function
   run on files, and delete it after. libFuzzer prints the input's bytes; the artifact's name is its SHA-1.
+
+## Rich text in the tools (0.36, 3b1)
+
+- `scripts/gen_header.sh` prints several hundred cbindgen warnings: send its output to a file (`> /dev/null 2>&1`) and
+  read the header's diff.
+- `python/brightkiln/_imaging_doc.py` has a `_text` of its own (from `imaging`): the text module is `_textmod` there, as
+  in `ui.py`.
+- The setup job (apt, Rust 1.91, pip, swap, cbindgen, cargo-fuzz) took about 8 minutes, all of it reachable.

@@ -345,6 +345,16 @@
 - Fixed after 0.36 3a3 (found by `text_chunks`): while composing in a line, the mark a selected or found line break
   has after the line's last row was missing, or taken from the wrong part of a long line: the line's end was looked
   for without the composed text.
+- 0.36 3b1: rich text through the editor's tools. The text tool takes styled text as well as plain:
+  `Tools::wanted_rich_text` gives the rich text of what the last `ToolEvent::TextWanted` asked for (the text layer's as
+  it is, or for a new layer no text under the root style the text options and the foreground colour give), and
+  `Tools::set_rich_text` gives it back changed, root style, spans and tags as they are, as one step (`"add text"` or
+  `"edit text"`; none when nothing changed). A family the styles name that the layer has no font for is taken from the
+  document's other text layers. From C `bk_img_tools_wanted_rich_text` and `bk_img_tools_set_rich_text`, from Python
+  `imaging.Tools.wanted_rich_text` and `set_rich_text`. `tool_events` and `tools_ffi_calls` drive them.
+- Fixed on the way (0.36 3b1): a new text layer in a family (the text tool's `text.family` option) took only the first
+  of the faces the document has for it, so bold text was emboldened from the regular face though the document held the
+  bold one. It takes every face of the family now.
 
 ## 0.35.0 (2026-12-11)
 
