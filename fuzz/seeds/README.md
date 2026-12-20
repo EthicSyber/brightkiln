@@ -4,7 +4,7 @@ Starting inputs for fuzz targets whose inputs are slow to find from nothing (eac
 app). Pass a target's folder after its corpus folder, which libFuzzer then grows:
 
 ```sh
-cargo fuzz run editor_app fuzz/corpus/editor_app fuzz/seeds/editor_app -- -detect_leaks=0 -max_total_time=1800
+cargo +nightly fuzz run -O editor_app fuzz/corpus/editor_app fuzz/seeds/editor_app -- -detect_leaks=0 -max_total_time=1800
 ```
 
 - `editor_app`: app scripts (a first byte of 0, then the lines: the demo's and the editor guide's worked script) and

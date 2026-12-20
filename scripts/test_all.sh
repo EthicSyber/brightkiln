@@ -1,8 +1,56 @@
 #!/usr/bin/env sh
 # Everything that can run locally in one go. Optional tools are skipped with a notice.
+# A step that runs longer than BK_STEP_MINUTES (default 45) is stopped and named, with the processes it was
+# waiting on, so the run fails instead of stalling. On a Mac the run keeps the machine awake (caffeinate).
+if [ "$(uname)" = "Darwin" ] && [ -z "$BK_AWAKE" ] && command -v caffeinate >/dev/null; then
+  BK_AWAKE=1 exec caffeinate -dims sh "$0" "$@"
+fi
 set -e
 cd "$(dirname "$0")/.."
-step() { printf '\n== %s ==\n' "$1"; }
+BK_STEP_MINUTES=${BK_STEP_MINUTES:-45}
+bk_state=$(mktemp -d "${TMPDIR:-/tmp}/bk_test_all.XXXXXX")
+bk_start=$(date +%s)
+step() {
+  printf '%s\n%s\n' "$(date +%s)" "$1" > "$bk_state/step"
+  printf '\n== %s == (%s min in)\n' "$1" $(( ($(date +%s) - bk_start) / 60 ))
+}
+# The processes under `$1`, the deepest last.
+bk_under() {
+  ps -A -o pid= -o ppid= | awk -v root="$1" '{ up[$1] = $2 } END {
+    d[root] = 1; more = 1
+    while (more) { more = 0; for (k in up) if (!(k in d) && (up[k] in d)) { d[k] = 1; more = 1 } }
+    for (k in d) if (k != root) print k }'
+}
+bk_watch() {
+  while sleep 20; do
+    kill -0 "$1" 2>/dev/null || exit 0
+    [ -f "$bk_state/step" ] || continue
+    t=$(sed -n 1p "$bk_state/step"); name=$(sed -n 2p "$bk_state/step")
+    [ $(( $(date +%s) - t )) -gt $(( BK_STEP_MINUTES * 60 )) ] || continue
+    printf '%s\n' "$name" > "$bk_state/stalled"
+    printf '\nSTALLED: "%s" ran over %s minutes (BK_STEP_MINUTES); stopping it. Waiting were:\n' \
+      "$name" "$BK_STEP_MINUTES" >&2
+    me=$(cat "$bk_state/watcher")
+    bk_under "$me" > "$bk_state/mine"; echo "$me" >> "$bk_state/mine"
+    pids=$(bk_under "$1" | grep -vxF -f "$bk_state/mine")
+    for p in $pids; do ps -o pid= -o etime= -o command= -p "$p" 2>/dev/null | cut -c1-200 >&2; done
+    kill -TERM $pids 2>/dev/null; sleep 5; kill -KILL $pids 2>/dev/null
+    exit 0
+  done
+}
+bk_watch $$ &
+echo $! > "$bk_state/watcher"
+bk_done() {
+  c=$?; set +e
+  kill "$(cat "$bk_state/watcher")" 2>/dev/null
+  if [ -f "$bk_state/stalled" ]; then printf '\ntest_all.sh STALLED in "%s"\n' "$(cat "$bk_state/stalled")" >&2; c=1
+  elif [ $c = 0 ]; then printf '\ntest_all.sh OK (%s min)\n' $(( ($(date +%s) - bk_start) / 60 ))
+  else printf '\ntest_all.sh FAILED in "%s" (exit %s)\n' "$(sed -n 2p "$bk_state/step")" "$c" >&2; fi
+  rm -rf "$bk_state"
+  exit $c
+}
+trap bk_done EXIT
+trap 'exit 130' INT TERM
 step "format";  cargo fmt --check
 step "clippy (default features)"; cargo clippy --all-targets -- -D warnings
 step "clippy (no window)"; cargo clippy --all-targets --no-default-features -- -D warnings

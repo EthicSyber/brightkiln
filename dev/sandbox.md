@@ -2119,3 +2119,10 @@ GitHub). None of this applies on the maintainer's Mac.
   `rich_area` 69 666 in 10 minutes with its model fixed; all clean.
 - The whole check job (one resumable script: each step leaves a marker once it exits 0) took about 3 hours on 2 cores
   beside fuzzing and another tree's builds.
+
+## test_all.sh's watchdog (0.36, after 3b2)
+
+- Tried here with a copy of its prelude and a stuck pipeline (1-minute limit), a failing step, a passing run and
+  Ctrl+C, under dash and bash: each ends with its line, no processes or state folder left behind.
+- Under `set -e` an EXIT trap stops at its first failing command (a `kill` of a watcher already gone): the trap
+  starts with `set +e`. The watcher must leave its own subshells out of what it stops (they are under the script too).

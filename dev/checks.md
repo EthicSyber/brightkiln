@@ -31,6 +31,12 @@ Until a piece is complete (its last sub-piece says so), each sub-piece is checke
 and the commits are pushed after it passes. The sandbox still runs every check above for every tarball, so the
 focused check covers what only the Mac shows (NEON code, Metal, timings).
 
+`scripts/test_all.sh` cannot stall (0.36, after 3b2): on a Mac it runs under `caffeinate -dims`, each step prints
+the minutes so far, and a step that runs longer than `BK_STEP_MINUTES` (45 by default) is stopped and named with the
+processes it was waiting on. It ends with `test_all.sh OK`, `FAILED in "<step>"` or `STALLED in "<step>"`. Fuzzing
+on the Mac needs `cargo +nightly fuzz run -O <target> ...` (stable refuses `-Z`; the sandbox uses
+`RUSTC_BOOTSTRAP=1` instead), and is not run beside `test_all.sh`, whose slow tests it would push past their limits.
+
 `scripts/test_quick.sh` runs `cargo fmt --check`, clippy without default features, and what `dev/quick.txt` lists
 for the sub-piece: lib test filters, doc test filters (`doc ImagingGuide`), integration tests, C tests, pytest
 files, bench rows with the FNV-1a each file must show, and `tests/imaging_profile.rs` workloads sampled with `sample`. It writes one report, `~/prof/quick.txt` (to send back),
