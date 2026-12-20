@@ -2041,3 +2041,14 @@ GitHub). None of this applies on the maintainer's Mac.
 - `ui_events`' 30-minute run on 2x found an old bug (the old build fails the same): copies kept by a grid that is
   not laid out. Its input is the seed `hidden-grid-new-scale`.
   With the fix, `ui_events` ran 5 866 runs in 30 minutes alone (3 a second), no failure.
+
+## Normalization (0.36, 3a0)
+
+- The UCD from the sandbox: `https://raw.githubusercontent.com/unicode-org/unicodetools/main/unicodetools/data/ucd/
+  17.0.0/<file>` (with `emoji/` and `auxiliary/`), checked against the SHA-256s in `tables.rs`'s header; the
+  committed `LICENSE-Unicode.txt` is the license argument. Writing (not `--check`) rewrites the old gzip test files
+  with this machine's zlib: `git checkout tests/assets/unicode` after it.
+- NFC_Quick_Check=Maybe is wider than "second of a composition pair": a few characters (U+16121 to U+16128, U+113C5,
+  ...) decompose to one that composes with what comes before. The generator asserts both.
+- A separator in a "every case joined" test must compose with nothing: `x` takes a diaeresis (`ẍ`), `日` nothing.
+- `NORM1` in `u8` needs at most 256 blocks: 259 at 32 code points a block, 188 at 64.

@@ -706,3 +706,130 @@ fn context_end_bounds_what_the_rules_look_at() {
         }
     }
 }
+
+/// A field of NormalizationTest.txt (`0044 0307`) as text.
+fn hex_text(field: &str) -> String {
+    field.split_whitespace().map(|h| char::from_u32(u32::from_str_radix(h, 16).unwrap()).unwrap()).collect()
+}
+
+#[test]
+fn normalization_test_every_case() {
+    let file = unicode_test_file("NormalizationTest.txt");
+    assert!(file.starts_with("# NormalizationTest-17.0.0.txt"));
+    let mut part1 = std::collections::HashSet::new();
+    let (mut part, mut cases) = (0, 0);
+    let (mut all, mut all_c, mut all_d) = (String::new(), String::new(), String::new());
+    for (n, line) in file.lines().enumerate() {
+        if let Some(p) = line.strip_prefix("@Part") {
+            part = p[..1].parse().unwrap();
+            continue;
+        }
+        let body = line.split('#').next().unwrap();
+        let f: Vec<String> = body.split(';').take(5).map(hex_text).collect();
+        if f.len() < 5 {
+            continue;
+        }
+        let what = format!("NormalizationTest.txt line {}", n + 1);
+        // The conformance clauses of the file's header for NFC and NFD (its columns are numbered from 1).
+        for (from, c, d) in [(0, 1, 2), (1, 1, 2), (2, 1, 2), (3, 3, 4), (4, 3, 4)] {
+            assert_eq!(nfc(&f[from]), f[c], "{what}: NFC of column {}", from + 1);
+            assert_eq!(nfd(&f[from]), f[d], "{what}: NFD of column {}", from + 1);
+            assert_eq!(is_nfc(&f[from]), f[from] == f[c], "{what}");
+            assert_eq!(is_nfd(&f[from]), f[from] == f[d], "{what}");
+        }
+        if part == 1 {
+            part1.insert(f[0].chars().next().unwrap());
+        }
+        // Every case in one long text (a character nothing composes with keeps them apart).
+        all += &format!("日{}", f[0]);
+        all_c += &format!("日{}", f[1]);
+        all_d += &format!("日{}", f[2]);
+        cases += 1;
+    }
+    assert_eq!(cases, 20034, "every case of the 17.0.0 file, none skipped");
+    assert!(nfc(&all) == all_c && nfd(&all) == all_d);
+    // Characters part 1 does not list are their own normal forms.
+    for c in (0..0x11_0000u32).filter_map(char::from_u32).filter(|c| !part1.contains(c)) {
+        let s = c.to_string();
+        assert!(nfc(&s) == s && nfd(&s) == s && is_nfc(&s) && is_nfd(&s), "{c:?}");
+    }
+}
+
+/// UAX #15's steps written out again, one character at a time, as plain as they read.
+fn plain_normal_form(s: &str, compose: bool) -> String {
+    let mut v: Vec<(char, u8)> = Vec::new();
+    for c in s.chars() {
+        norm::decompose(c, |c, ccc| {
+            // Put it before every mark of a higher class since the last starter.
+            let mut at = v.len();
+            while ccc != 0 && at > 0 && v[at - 1].1 > ccc {
+                at -= 1;
+            }
+            v.insert(at, (c, ccc));
+        });
+    }
+    let mut i = 1;
+    while compose && i < v.len() {
+        let whole = (0..i).rev().find(|&j| v[j].1 == 0).and_then(|j| {
+            let blocked = v[j + 1..i].iter().any(|x| x.1 == 0 || x.1 >= v[i].1);
+            let pair = format!("{}{}", v[j].0, v[i].0);
+            let one = nfc(&pair);
+            let mut cs = one.chars();
+            (!blocked && one.chars().count() == 1).then(|| (j, cs.next().unwrap()))
+        });
+        match whole {
+            Some((j, c)) => {
+                v[j].0 = c;
+                v.remove(i);
+            }
+            None => i += 1,
+        }
+    }
+    v.into_iter().map(|x| x.0).collect()
+}
+
+#[test]
+fn normal_forms_of_random_text() {
+    // Letters, marks of several classes, jamo, syllables, exclusions, and starters whose decomposition starts with a
+    // mark or that compose with what comes before.
+    let pool: Vec<char> =
+        "aeo\u{E9}\u{1EAD}\u{212B}\u{300}\u{301}\u{302}\u{323}\u{327}\u{338}\u{345}\u{344}\u{1100}\u{1161}\u{11A8}\
+        가각\u{915}\u{93C}\u{958}\u{9C7}\u{9BE}\u{9CB}\u{F71}\u{F72}\u{F73}\u{F81}\u{2ADC}\u{FB2C}\u{3099}か\u{16121}\
+        \u{113C2}\u{113C5}\u{1D15E}\u{1D165}α\u{1FB7} \n日😀"
+            .chars()
+            .collect();
+    let mut x = 0x9E37_79B9u32;
+    let mut rnd = |n: usize| {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        x as usize % n
+    };
+    let (mut kept, mut moved) = (0, 0);
+    for _ in 0..40_000 {
+        let s: String = (0..1 + rnd(9)).map(|_| pool[rnd(pool.len())]).collect();
+        let (c, d) = (nfc(&s), nfd(&s));
+        assert_eq!(c, plain_normal_form(&s, true), "{s:?}");
+        assert_eq!(d, plain_normal_form(&s, false), "{s:?}");
+        assert!(is_nfc(&c) && is_nfd(&d) && nfc(&d) == c && nfd(&c) == d, "{s:?}");
+        assert!(c.len() <= 3 * s.len() && d.len() <= 3 * s.len());
+        // Borrowed exactly when nothing changes.
+        assert_eq!(matches!(c, std::borrow::Cow::Borrowed(_)), c == s);
+        assert_eq!(matches!(d, std::borrow::Cow::Borrowed(_)), d == s);
+        *(if c == s { &mut kept } else { &mut moved }) += 1;
+    }
+    assert!(kept > 1000 && moved > 1000, "{kept} {moved}");
+}
+
+#[test]
+fn normalization_edges() {
+    assert_eq!((nfc(""), nfd("")), ("".into(), "".into()));
+    assert!(is_nfc("plain") && is_nfd("plain") && is_nfc("é") && !is_nfd("é") && !is_nfc("e\u{301}"));
+    // A long run of marks is put in order in one go (and stays whole).
+    let marks = "\u{301}\u{323}".repeat(50_000);
+    let d = format!("a{marks}");
+    let want = format!("a{}{}", "\u{323}".repeat(50_000), "\u{301}".repeat(50_000));
+    assert_eq!(nfd(&d), want);
+    assert_eq!(nfc(&d), format!("\u{1EA1}{}{}", "\u{323}".repeat(49_999), "\u{301}".repeat(50_000)));
+    assert_eq!((combining_class('\u{345}'), combining_class('é'), combining_class('\u{10FFFF}')), (240, 0, 0));
+}

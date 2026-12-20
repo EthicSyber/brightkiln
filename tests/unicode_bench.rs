@@ -1,12 +1,13 @@
-//! Speed of `brightkiln::unicode` (grapheme clusters, cell widths, line breaks, word segments) on about 1 MB of mixed text (Latin with accents, Greek, Cyrillic, CJK, Hangul,
+//! Speed of `brightkiln::unicode` (grapheme clusters, cell widths, line breaks, word segments, normal forms) on about 1 MB of mixed text (Latin with accents, Greek, Cyrillic, CJK, Hangul,
 //! Devanagari conjuncts, Arabic, emoji with skin tones, ZWJ sequences and flags, CR LF line ends):
 //! `cargo test --release --no-default-features --test unicode_bench -- --ignored --nocapture`.
 //! Each row gives the best of 5 runs (ms and MB/s) and an FNV-1a of what it computed (each boundary's offset, or
 //! each width), which must stay the same while the tables and the rules do.
 use brightkiln::unicode::{
-    cluster_width, grapheme_indices, is_word_like, line_breaks, prev_grapheme_boundary, prev_word_boundary, str_width,
-    word_segment_indices, AmbiguousWidth, BreakKind,
+    cluster_width, grapheme_indices, is_nfc, is_word_like, line_breaks, nfc, nfd, prev_grapheme_boundary,
+    prev_word_boundary, str_width, word_segment_indices, AmbiguousWidth, BreakKind,
 };
+use std::borrow::Cow;
 use std::time::Instant;
 
 const PIECES: &[&str] = &[
@@ -91,6 +92,14 @@ fn unicode_bench() {
         }
         h.0
     });
+    for (name, f) in [("nfc_mixed", nfc as fn(&str) -> Cow<str>), ("nfd_mixed", nfd)] {
+        row(name, n, || {
+            let mut h = Fnv(0xcbf2_9ce4_8422_2325);
+            f(&text).bytes().for_each(|b| h.add(u64::from(b)));
+            h.0
+        });
+    }
+    row("is_nfc_ascii", n, || u64::from(is_nfc(&"plain text ".repeat(n / 11))));
     // Walking backwards, as a cursor moving left does (the first 64 KB: each step restarts from a safe point).
     let part = &text[..text.floor_char_boundary(64 << 10)];
     row("prev_boundary_64k", part.len(), || {

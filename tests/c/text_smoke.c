@@ -134,6 +134,12 @@ int main(void) {
   CHECK(bk_unicode_width(u, len(u), 0, &width) == BK_OK && width == 8, 43);
   CHECK(bk_unicode_script(0x3b1, (uint8_t *)buf, sizeof buf, &n) == BK_OK && n == 4 && !memcmp(buf, "Grek", 4), 44);
   CHECK(bk_unicode_next_grapheme(u, len(u), 2, &n) == BK_ERR_INVALID, 45); /* inside U+0301 */
+  uint32_t yes = 9;
+  CHECK(bk_unicode_nfc("e\xcc\x81", 3, (uint8_t *)buf, sizeof buf, &n) == BK_OK && n == 2 && !memcmp(buf, "\xc3\xa9", 2), 46);
+  CHECK(bk_unicode_nfd("\xc3\xa9", 2, NULL, 0, &n) == BK_OK && n == 3, 47);
+  CHECK(bk_unicode_is_nfc("e\xcc\x81", 3, &yes) == BK_OK && yes == 0, 48);
+  CHECK(bk_unicode_is_nfd("e\xcc\x81", 3, &yes) == BK_OK && yes == 1, 49);
+  CHECK(bk_unicode_combining_class(0x301, &yes) == BK_OK && yes == 230, 49);
   printf("unicode ok\n");
 
   /* The UI's laid-out lines, drawn from glyph bitmaps. */

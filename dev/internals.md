@@ -1737,6 +1737,11 @@ module others will reuse.
   the last boundary. Only joins need context, so a pair that breaks is a boundary whatever came before:
   `safe_start` steps back to one, which is how `prev_`, `next_` and `is_grapheme_boundary` start anywhere. Two ASCII
   bytes break (but CR LF) without a lookup; `cfg(test)` `FAST_STEPS` / `NO_FAST_PATH` check that path.
+- `norm.rs` (0.36 3a0) and its generated `norm_tables.rs`: text in segments, each starting at a starter with
+  NFC_QC=Yes (the generator asserts that nothing before one composes with it or moves past it); a segment is
+  normalized only when its quick checks or its marks' order leave it in doubt, and `changed` gives only the segments
+  that come out different, so `nfc` and `nfd` borrow text that is normal already. COMPOSE is searched only for
+  NFC_QC=Maybe characters. Hangul by arithmetic.
 - `width.rs`: the per-code-point width is computed by the script (`cell_width`); `cluster_width` adds the cluster
   rules (controls 0, ignorables only 0, at least 1, FE0E / FE0F, flags).
 - `word.rs` (4c1): elements are a code point and the Extend, Format and ZWJ after it (WB4; not after CR, LF,

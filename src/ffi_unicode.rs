@@ -1,5 +1,6 @@
 //! The C API for Unicode text (0.35, UCD 17.0): grapheme clusters, words and line breaks as byte offsets
-//! into UTF-8 text, cell widths, and a code point's script, general category and East Asian width. Text that is
+//! into UTF-8 text, cell widths, normalization (0.36), and a code point's script, general category, East Asian
+//! width and combining class. Text that is
 //! not UTF-8 and offsets inside a UTF-8 sequence or past the end give `BK_ERR_INVALID`.
 #![allow(clippy::missing_safety_doc)]
 
@@ -179,6 +180,66 @@ pub unsafe extern "C" fn bk_unicode_char_width(cp: u32, ambiguous_wide: u32, wid
     trun(|| {
         let o = out(width, "the width")?;
         *o = u32::from(unicode::char_width(chr(cp)?, ambiguous(ambiguous_wide)));
+        Ok(BK_OK)
+    })
+}
+
+fn normal_form(
+    s: *const c_char,
+    n: usize,
+    buf: *mut u8,
+    cap: usize,
+    len: *mut usize,
+    f: impl for<'a> FnOnce(&'a str) -> std::borrow::Cow<'a, str>,
+) -> i32 {
+    trun(|| {
+        out(len, "the length")?;
+        text_out(&f(text(s, n, "text")?), buf, cap, len);
+        Ok(BK_OK)
+    })
+}
+
+/// UTF-8 text (`n` bytes) in Normalization Form C (UAX #15: letters and their marks as one character where Unicode
+/// has it, the rest in one order): at most `cap` bytes to `buf`, the whole length to `*len` (call with `cap` 0
+/// first for the size; it is at most 3 times `n`).
+#[no_mangle]
+pub unsafe extern "C" fn bk_unicode_nfc(s: *const c_char, n: usize, buf: *mut u8, cap: usize, len: *mut usize) -> i32 {
+    normal_form(s, n, buf, cap, len, unicode::nfc)
+}
+
+/// UTF-8 text in Normalization Form D (every letter taken apart from its marks, the marks in one order), as
+/// `bk_unicode_nfc` gives text.
+#[no_mangle]
+pub unsafe extern "C" fn bk_unicode_nfd(s: *const c_char, n: usize, buf: *mut u8, cap: usize, len: *mut usize) -> i32 {
+    normal_form(s, n, buf, cap, len, unicode::nfd)
+}
+
+/// 1 to `*normal` when UTF-8 text is in Normalization Form C already, else 0.
+#[no_mangle]
+pub unsafe extern "C" fn bk_unicode_is_nfc(s: *const c_char, len: usize, normal: *mut u32) -> i32 {
+    trun(|| {
+        let o = out(normal, "the answer")?;
+        *o = u32::from(unicode::is_nfc(text(s, len, "text")?));
+        Ok(BK_OK)
+    })
+}
+
+/// 1 to `*normal` when UTF-8 text is in Normalization Form D already, else 0.
+#[no_mangle]
+pub unsafe extern "C" fn bk_unicode_is_nfd(s: *const c_char, len: usize, normal: *mut u32) -> i32 {
+    trun(|| {
+        let o = out(normal, "the answer")?;
+        *o = u32::from(unicode::is_nfd(text(s, len, "text")?));
+        Ok(BK_OK)
+    })
+}
+
+/// A code point's Canonical_Combining_Class (0 for letters, 1 to 240 for marks), to `*ccc`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_unicode_combining_class(cp: u32, ccc: *mut u32) -> i32 {
+    trun(|| {
+        let o = out(ccc, "the combining class")?;
+        *o = u32::from(unicode::combining_class(chr(cp)?));
         Ok(BK_OK)
     })
 }

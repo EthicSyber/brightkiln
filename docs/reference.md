@@ -489,8 +489,10 @@ surrogates and indices outside the text.
   `unicode.prev_word_boundary(s, i)`.
 - `unicode.width(s, ambiguous_wide=False)`: terminal cells, each grapheme cluster 0, 1 or 2;
   `unicode.char_width(c, ambiguous_wide=False)`: one character as `wcwidth` counts.
+- `unicode.nfc(s)`, `unicode.nfd(s)` (0.36): `s` in Normalization Form C (letters and marks as one character where
+  Unicode has it) or D (taken apart), marks in one order; `unicode.is_nfc(s)`, `unicode.is_nfd(s)`.
 - `unicode.script(c)` (ISO 15924: `"Latn"`, `"Zyyy"`), `unicode.general_category(c)` (`"Lu"`),
-  `unicode.east_asian_width(c)` (`"W"`, `"Na"`, ...), and `unicode.VERSION` (`(17, 0, 0)`).
+  `unicode.east_asian_width(c)` (`"W"`, `"Na"`, ...), `unicode.combining_class(c)` (0 to 240, 0.36), and `unicode.VERSION` (`(17, 0, 0)`).
 
 ## display
 

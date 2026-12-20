@@ -298,6 +298,17 @@ fuzz_target!(|data: &[u8]| {
                     let at = b.get() as usize % (t.len() + 2);
                     let mut o = 0;
                     let nx = bk_unicode_next_word(tp, tl, at, &mut o);
+                    let mut form = vec![0u8; at.min(4096)];
+                    let mut fl = 0;
+                    let nf = bk_unicode_nfc(tp, tl, form.as_mut_ptr(), form.len(), &mut fl);
+                    if let Ok(s) = std::str::from_utf8(&t) {
+                        let want = unicode::nfc(s);
+                        assert_eq!((nf, fl), (BK_OK, want.len()));
+                        let n = fl.min(form.len());
+                        assert_eq!(form[..n], want.as_bytes()[..n]);
+                    } else {
+                        assert_eq!(nf, BK_ERR_INVALID);
+                    }
                     match std::str::from_utf8(&t) {
                         Ok(s) => {
                             assert_eq!((g, w, lb), (BK_OK, BK_OK, BK_OK));

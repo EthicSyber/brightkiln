@@ -614,7 +614,12 @@ The rules the engine uses are there for any text, from Unicode 17.0's tables bui
 - **Line breaks** (UAX #14): where a line may end, and where it must.
 - **Cell widths** for terminals: 0, 1 or 2 cells per cluster (East Asian wide characters, emoji presentation), with
   ambiguous characters narrow or wide as asked, and one character as `wcwidth` counts it.
-- **Properties**: a character's script (ISO 15924), general category and East Asian width.
+- **Normalization** (UAX #15, 0.36): one spelling for text that can be written in several. `é` is one character or
+  `e` and a combining accent; they look the same and compare as different. NFC puts letters and marks together where
+  Unicode has the whole character, NFD takes them apart, and both put marks in one order: compare two texts (or use
+  one as a key) in the same form. Text already in the form comes back as it was. The compatibility forms (`ﬁ` to `fi`)
+  are not here.
+- **Properties**: a character's script (ISO 15924), general category, East Asian width and combining class.
 
 ```rust
 use brightkiln::unicode::{self, AmbiguousWidth, BreakKind};
@@ -627,6 +632,8 @@ assert_eq!(words, ["e\u{301}", "日", "本", "don't"]);
 let breaks: Vec<_> = unicode::line_breaks("a b\nc").map(|b| (b.offset, b.kind)).collect();
 assert_eq!(breaks, [(2, BreakKind::Allowed), (4, BreakKind::Mandatory), (5, BreakKind::Mandatory)]);
 assert_eq!(unicode::str_width("日本 ok", AmbiguousWidth::Narrow), 7);
+assert_eq!(unicode::nfc("e\u{301}"), "é");
+assert!(unicode::nfd("é") == "e\u{301}" && unicode::is_nfc("café"));
 assert_eq!(unicode::script('Ж').code(), "Cyrl");
 assert_eq!(unicode::general_category('5').abbr(), "Nd");
 ```
@@ -640,7 +647,8 @@ assert [w for w, word_like in unicode.words(s) if word_like] == ["é", "日", "
 assert unicode.line_breaks("a b\nc") == [(2, False), (4, True), (5, True)]
 assert unicode.width("日本 ok") == 7 and unicode.char_width("é") == 1
 assert (unicode.script("Ж"), unicode.general_category("5"), unicode.east_asian_width("日")) == ("Cyrl", "Nd", "W")
-assert unicode.next_grapheme_boundary(s, 0) == 2      # str indices
+assert unicode.nfc("e\u0301") == "é" and unicode.nfd("é") == "e\u0301" and unicode.is_nfc("café")
+assert unicode.next_grapheme_boundary("e\u0301x", 0) == 2      # str indices
 ```
 
 ```c
@@ -658,6 +666,8 @@ int main(void) {
   char script[8];
   size_t script_len = 0;
   if (bk_unicode_script(0x416, (uint8_t *)script, sizeof script, &script_len) || memcmp(script, "Cyrl", 4)) return 4;
+  uint8_t nfc[8];
+  if (bk_unicode_nfc(s, 3, nfc, sizeof nfc, &n) || n != 2 || memcmp(nfc, "\xc3\xa9", 2)) return 5;   /* é as one */
   return 0;
 }
 ```
@@ -1027,7 +1037,8 @@ otherwise. Box drawing and block elements come with bk_mono, the terminal's font
 ## Where the numbers come from
 
 - Unicode 17.0.0: the tables are written from the Unicode Character Database by `scripts/gen_unicode.py` and
-  checked against every case of `GraphemeBreakTest.txt`, `WordBreakTest.txt` and `LineBreakTest.txt`.
+  checked against every case of `GraphemeBreakTest.txt`, `WordBreakTest.txt`, `LineBreakTest.txt` and (for NFC and NFD)
+  `NormalizationTest.txt`.
 - CSS: the style model follows CSS Fonts 4 (matching, synthesis, weights), CSS Inline 3 and CSS 2's inline
   formatting (line boxes, leading), CSS Text 3 (white space, wrapping, letter spacing, justification) and CSS Text
   Decoration 3.

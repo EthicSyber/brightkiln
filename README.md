@@ -657,7 +657,7 @@ Run everything available locally: `sh scripts/test_all.sh`
 | Fuzzing (CI, nightly) | libFuzzer on image decode (every format, animations, probing), image round trips (PNG, JPEG, WebP, TIFF, animations), batch documents, imaging option text and C call sequences, audio decode (every format), fonts (faces, CFF, rasterizing, fontgen's glyph text), Unicode
 text, text layout, styles as CSS, text layers and the text C API, draw ops, and JSON, XML, CSV and binary data reading; documents (`.bkimage`, OpenRaster, PSD, zip, ICC profiles), session scripts, text layers, strokes, previews, the canvas view, the tools, UI events, the browser and the editor app | `fuzz/` |
 | Font reader | TrueType and OpenType (CFF, CID-keyed, collections) read as FreeType reads them unhinted, against stored readings of every glyph and character of the test fonts; kerning against fontTools; damaged fonts by the thousand; synthesized bold and oblique outlines | `src/font/tests.rs`, `src/imaging/doc/text_fonts_tests.rs`, `tests/fontgen.rs`, `tests/assets/fonts/` |
-| Unicode | every case of Unicode 17.0's `GraphemeBreakTest.txt`, `WordBreakTest.txt` and `LineBreakTest.txt`, from Rust, C and Python; cell widths, scripts and properties | `src/unicode/tests.rs`, `tests/ffi_text.rs`, `python/tests/test_unicode.py` |
+| Unicode | every case of Unicode 17.0's `GraphemeBreakTest.txt`, `WordBreakTest.txt`, `LineBreakTest.txt` and `NormalizationTest.txt` (NFC and NFD), from Rust, C and Python; cell widths, scripts and properties | `src/unicode/tests.rs`, `tests/ffi_text.rs`, `python/tests/test_unicode.py` |
 | Text engine | styles and their CSS (round trips, strict reading), font matching, shaping and kerning by script, lines, alignment, line boxes, decorations, hit testing (by hand and randomized invariants), drawing on both renderers, a renderer of one's own giving the same pixels; UI labels and text fields on layouts; rich text layers and 0.34's files; the same from C and Python; the guide's pictures and bk_sans's coverage; the text_lab demo in Rust, C and Python writing the same files | `src/text/*_tests.rs`, `tests/text_*.rs`, `tests/ui_text.rs`, `tests/ffi_text.rs`, `tests/ffi_ui_text.rs`, `tests/c/text_smoke.c`, `python/tests/test_text.py`, `test_ui_text.py`, `test_text_lab.py`, `tests/text_lab.rs` |
 | Miri / ASan / coverage / cargo-deny | see `.github/workflows/ci.yml` | CI |
 
@@ -683,7 +683,7 @@ The examples and demos draw text with brightkiln's built-in font, bk_sans, which
 the rest of brightkiln. The DejaVu Sans font in `tests/assets/` is used only by tests that need a font file or
 characters bk_sans lacks, and keeps its own permissive license (`tests/assets/DejaVu-LICENSE.txt`).
 
-`brightkiln::unicode`'s tables (`src/unicode/tables.rs`, written by `scripts/gen_unicode.py`) hold data derived
+`brightkiln::unicode`'s tables (`src/unicode/tables.rs` and `norm_tables.rs`, written by `scripts/gen_unicode.py`) hold data derived
 from the Unicode Character Database, and the tests read Unicode's test files (`tests/assets/unicode/`): both are
 used under the Unicode License v3, Copyright © 1991-2026 Unicode, Inc. (`src/unicode/LICENSE-Unicode.txt`), which is
 why Cargo.toml's license is `(MIT OR Apache-2.0) AND Unicode-3.0`.

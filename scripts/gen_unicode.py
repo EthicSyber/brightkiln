@@ -9,9 +9,10 @@ its emoji/ and auxiliary/ folders); <license.txt> is https://www.unicode.org/lic
 only. Written (or checked), relative to the repository:
 
 - src/unicode/tables.rs: the property tables (generated; never edited by hand);
+- src/unicode/norm_tables.rs: the normalization tables (0.36; likewise);
 - src/unicode/LICENSE-Unicode.txt and tests/assets/unicode/LICENSE-Unicode.txt: Unicode's license, unchanged;
-- tests/assets/unicode/GraphemeBreakTest.txt.gz, LineBreakTest.txt.gz and WordBreakTest.txt.gz: Unicode's test
-  files, as test data.
+- tests/assets/unicode/GraphemeBreakTest.txt.gz, LineBreakTest.txt.gz, WordBreakTest.txt.gz and
+  NormalizationTest.txt.gz: Unicode's test files, as test data.
 
 Every input file must be the 17.0.0 one (its first line says so). The output is the same on every run: no dates,
 the gzip files carry no name and mtime 0. Different zlib builds compress the same text to different bytes, so
@@ -22,6 +23,10 @@ three-stage lookup: STAGE1[c >> 8] (u8) picks a block of 32 entries of STAGE2 (u
 a block of 8 entries of STAGE3 (u16), STAGE3[.. + (c & 7)] the record's index in RECORDS (u32). Identical blocks
 are stored once at both levels. Scripts (Scripts.txt, with their ISO 15924 codes from PropertyValueAliases.txt)
 do not fit the record: they are a sorted list of ranges, searched by binary search.
+
+The normalization tables (UAX #15, canonical only): NORM1[c >> 6] (u8) picks a block of 64 entries of NORM2 (u16),
+each an index in NORM_RECORDS (u32: combining class, quick checks, where the full canonical decomposition is in
+DECOMP); COMPOSE holds the primary composites' pairs, sorted. Hangul syllables are left to arithmetic.
 """
 import argparse
 import gzip
@@ -49,8 +54,12 @@ INPUTS = [
     "auxiliary/WordBreakTest.txt",
 ]
 
+# What norm_tables.rs is made from.
+NORM_INPUTS = ["UnicodeData.txt", "CompositionExclusions.txt", "DerivedNormalizationProps.txt"]
+
 # The test files written beside the tables, gzipped (test data only).
-TEST_FILES = ["GraphemeBreakTest.txt", "LineBreakTest.txt", "WordBreakTest.txt"]
+TEST_FILES = ["auxiliary/GraphemeBreakTest.txt", "auxiliary/LineBreakTest.txt", "auxiliary/WordBreakTest.txt",
+              "NormalizationTest.txt"]
 
 # General_Category, in the order of `GeneralCategory`'s variants (src/unicode/mod.rs).
 GC = ["Lu", "Ll", "Lt", "Lm", "Lo", "Mn", "Mc", "Me", "Nd", "Nl", "No", "Pc", "Pd", "Ps", "Pe", "Pi", "Pf", "Po",
@@ -227,12 +236,16 @@ def cell_width(c, gc, eaw, gcb, ignorable):
     return 1
 
 
-def build(ucd):
+def read_inputs(ucd):
     raw, texts = {}, {}
-    for name in INPUTS:
+    for name in dict.fromkeys(INPUTS + NORM_INPUTS + TEST_FILES):
         raw[name] = read_bytes(os.path.join(ucd, name))
         texts[name] = raw[name].decode("utf-8")
         check_version(name, texts[name])
+    return raw, texts
+
+
+def build(texts):
     gc = general_categories(texts["UnicodeData.txt"])
     eaw = fill_enum(texts["EastAsianWidth.txt"], EAW, "N")
     gcb = fill_enum(texts["auxiliary/GraphemeBreakProperty.txt"], GCB, "Other")
@@ -292,7 +305,129 @@ def build(ucd):
     assert len(blocks2) <= 0x100 and len(blocks3) <= 0x10000
     stage2 = [i for block in blocks2 for i in block]
     stage3 = [i for block in blocks3 for i in block]
-    return raw, texts, stage1, stage2, stage3, records, scripts, script_ranges
+    return stage1, stage2, stage3, records, scripts, script_ranges
+
+
+# Hangul syllables (composed and decomposed by arithmetic; the Unicode Standard, 3.12).
+HANGUL = range(0xAC00, 0xAC00 + 11172)
+
+# A NORM_RECORDS entry's fields (bit offset, width). Keep in step with src/unicode/norm.rs.
+NORM_FIELDS = [
+    ("ccc", 0, 8),    # Canonical_Combining_Class
+    ("nfc_no", 8, 1),     # NFC_Quick_Check=No
+    ("nfc_maybe", 9, 1),  # NFC_Quick_Check=Maybe: may compose with what comes before
+    ("len", 10, 3),   # characters in the full canonical decomposition (0: it has none, or is a Hangul syllable)
+    ("at", 13, 16),   # where it starts in DECOMP
+]
+NORM_BITS = 6
+
+
+def normalization(texts):
+    """(stage 1, stage 2, records, decompositions, composition pairs) for norm_tables.rs."""
+    ccc, canon = [0] * N, {}
+    for line in texts["UnicodeData.txt"].split("\n"):
+        f = line.split(";")
+        if len(f) < 6:
+            continue
+        c = int(f[0], 16)
+        ccc[c] = int(f[3])
+        if f[5] and not f[5].startswith("<"):
+            canon[c] = [int(x, 16) for x in f[5].split()]
+    assert not any(c in HANGUL for c in canon)
+
+    def full(c):
+        return [y for x in canon[c] for y in full(x)] if c in canon else [c]
+
+    excluded = {a for a, b, _ in parse_ranges(texts["CompositionExclusions.txt"])[1]}
+    nfc, full_excluded = {}, set()
+    for a, b, f in parse_ranges(texts["DerivedNormalizationProps.txt"])[1]:
+        if f[0] == "NFC_QC":
+            nfc.update((c, f[1]) for c in range(a, b + 1))
+        elif f[0] == "Full_Composition_Exclusion":
+            full_excluded.update(range(a, b + 1))
+    # The derived set is the listed one, singletons and non-starter decompositions.
+    derived = excluded | {c for c, d in canon.items() if len(d) == 1 or ccc[c] or ccc[d[0]]}
+    assert derived == full_excluded, "Full_Composition_Exclusion differs from what it derives from"
+    pairs = sorted((d[0], d[1], c) for c, d in canon.items() if c not in full_excluded)
+    assert len({p[:2] for p in pairs}) == len(pairs)
+    # What src/unicode/norm.rs counts on: a character that composes with one before it is NFC_QC=Maybe (with Hangul's V
+    # and T; the other Maybe characters decompose to one first); a starter with NFC_QC=Yes starts with one when
+    # decomposed.
+    maybe = {c for c, v in nfc.items() if v == "M"}
+    seconds = {b for _, b, _ in pairs} | set(range(0x1161, 0x1176)) | set(range(0x11A8, 0x11C3))
+    assert seconds <= maybe and all(full(c)[0] in maybe for c in maybe - seconds)
+    assert {c for c, v in nfc.items() if v == "N"} == full_excluded
+    for c in canon:
+        if ccc[c] == 0 and c not in nfc:
+            d = full(c)[0]
+            assert ccc[d] == 0 and d not in nfc, "%X" % c
+
+    decomp, places = [], {}
+    values, records, per_cp = {}, [], []
+    for c in range(N):
+        d = full(c) if c in canon else []
+        at = 0
+        if d:
+            assert len(d) < 8
+            key = tuple(d)
+            if key not in places:
+                places[key] = len(decomp)
+                decomp.extend(d)
+            at = places[key]
+        fields = {"ccc": ccc[c], "nfc_no": nfc.get(c) == "N", "nfc_maybe": nfc.get(c) == "M", "len": len(d), "at": at}
+        rec = 0
+        for name, shift, width in NORM_FIELDS:
+            assert fields[name] < (1 << width)
+            rec |= int(fields[name]) << shift
+        if rec not in values:
+            values[rec] = len(records)
+            records.append(rec)
+        per_cp.append(values[rec])
+    assert records[0] == 0 and len(records) <= 0x10000
+    last = max(c for c in range(N) if per_cp[c])
+    size = 1 << NORM_BITS
+    blocks, stage1 = {}, []
+    for s in range(0, (last | size - 1) + 1, size):
+        stage1.append(blocks.setdefault(tuple(per_cp[s:s + size]), len(blocks)))
+    assert len(blocks) <= 0x100, len(blocks)
+    return stage1, [i for b in blocks for i in b], records, decomp, pairs
+
+
+def head_rs(raw, inputs):
+    """A generated file's first lines: where its data comes from."""
+    return [
+        "// Generated by scripts/gen_unicode.py from the Unicode Character Database %d.%d.%d; do not edit." % VERSION,
+        "//",
+        "// Data derived from the Unicode Character Database, Copyright (c) 1991-2026 Unicode, Inc., under the",
+        "// Unicode License v3 (LICENSE-Unicode.txt beside this file).",
+        "//",
+        "// Inputs (SHA-256):",
+    ] + ["//   %s  %s" % (hashlib.sha256(raw[name]).hexdigest(), name) for name in inputs] + ["//"]
+
+
+def norm_tables_rs(raw, stage1, stage2, records, decomp, pairs):
+    size = len(stage1) + 2 * len(stage2) + 4 * (len(records) + len(decomp) + 3 * len(pairs))
+    return "\n".join(head_rs(raw, NORM_INPUTS) + [
+        "// One u32 record per code point, fields (name offset:width):",
+        "//   " + ", ".join("%s %d:%d" % f for f in NORM_FIELDS) + ".",
+        "// Lookup: NORM1[c >> 6] -> block of 64 in NORM2; NORM2[block * 64 + (c & 63)] -> NORM_RECORDS; code points",
+        "// past NORM1's end have record 0 (a starter with no decomposition). %d records, %d blocks; %d code points in"
+        % (len(records), len(stage2) >> NORM_BITS, len(decomp)),
+        "// DECOMP; %d pairs; %d bytes in all." % (len(pairs), size),
+        "",
+        array("NORM1", "u8", stage1, 32),
+        "",
+        array("NORM2", "u16", stage2, 32),
+        "",
+        array("NORM_RECORDS", "u32", records, 16),
+        "",
+        "/// The full canonical decompositions, one after another.",
+        array("DECOMP", "u32", decomp, 16),
+        "",
+        "/// The primary composites, sorted: (first, second, composed).",
+        array("COMPOSE", "(u32, u32, u32)", ["(%d, %d, %d)" % p for p in pairs], 6),
+        "",
+    ])
 
 
 def script_table(scripts_txt, aliases_txt):
@@ -338,19 +473,8 @@ def array(name, ty, values, per_line):
 def tables_rs(raw, stage1, stage2, stage3, records, scripts, script_ranges):
     size = len(stage1) + 2 * len(stage2) + 2 * len(stage3) + 4 * len(records)
     script_size = 4 * len(script_ranges) + 12 * len(scripts)
-    head = [
-        "// Generated by scripts/gen_unicode.py from the Unicode Character Database %d.%d.%d; do not edit." % VERSION,
-        "//",
-        "// Data derived from the Unicode Character Database, Copyright (c) 1991-2026 Unicode, Inc., under the",
-        "// Unicode License v3 (LICENSE-Unicode.txt beside this file).",
-        "//",
-        "// Inputs (SHA-256):",
-    ]
-    for name in INPUTS:
-        digest = hashlib.sha256(raw[name]).hexdigest()
-        head.append("//   %s  %s" % (digest, name))
+    head = head_rs(raw, INPUTS)
     head += [
-        "//",
         "// One u32 record per code point, fields (name offset:width):",
         "//   " + ", ".join("%s %d:%d" % f for f in FIELDS) + ".",
         "// Lookup: STAGE1[c >> 8] -> block of 32 in STAGE2; STAGE2[block * 32 + (c >> 3 & 31)] -> block of 8 in",
@@ -426,16 +550,19 @@ def main():
     if not license_bytes.startswith(b"UNICODE LICENSE V3"):
         sys.exit("%s: not Unicode's plain-text license (it must start with UNICODE LICENSE V3)" % args.license)
 
-    raw, texts, stage1, stage2, stage3, records, scripts, script_ranges = build(args.ucd)
+    raw, texts = read_inputs(args.ucd)
+    stage1, stage2, stage3, records, scripts, script_ranges = build(texts)
+    norm = normalization(texts)
     outputs = {
         "src/unicode/tables.rs": tables_rs(raw, stage1, stage2, stage3, records, scripts,
                                            script_ranges).encode("utf-8"),
+        "src/unicode/norm_tables.rs": norm_tables_rs(raw, *norm).encode("utf-8"),
         "src/unicode/LICENSE-Unicode.txt": license_bytes,
         "tests/assets/unicode/LICENSE-Unicode.txt": license_bytes,
     }
     for name in TEST_FILES:
-        data = raw["auxiliary/" + name]
-        outputs["tests/assets/unicode/%s.gz" % name] = gzip.compress(data, compresslevel=9, mtime=0)
+        outputs["tests/assets/unicode/%s.gz" % os.path.basename(name)] = gzip.compress(raw[name], compresslevel=9,
+                                                                                        mtime=0)
 
     failed = False
     for rel, data in outputs.items():

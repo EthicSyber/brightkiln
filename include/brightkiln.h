@@ -16653,6 +16653,42 @@ int32_t bk_unicode_width(const char *s,
 int32_t bk_unicode_char_width(uint32_t cp, uint32_t ambiguous_wide, uint32_t *width);
 
 /**
+ * UTF-8 text (`n` bytes) in Normalization Form C (UAX #15: letters and their marks as one character where Unicode
+ * has it, the rest in one order): at most `cap` bytes to `buf`, the whole length to `*len` (call with `cap` 0
+ * first for the size; it is at most 3 times `n`).
+ */
+int32_t bk_unicode_nfc(const char *s,
+                       size_t n,
+                       uint8_t *buf,
+                       size_t cap,
+                       size_t *len);
+
+/**
+ * UTF-8 text in Normalization Form D (every letter taken apart from its marks, the marks in one order), as
+ * `bk_unicode_nfc` gives text.
+ */
+int32_t bk_unicode_nfd(const char *s,
+                       size_t n,
+                       uint8_t *buf,
+                       size_t cap,
+                       size_t *len);
+
+/**
+ * 1 to `*normal` when UTF-8 text is in Normalization Form C already, else 0.
+ */
+int32_t bk_unicode_is_nfc(const char *s, size_t len, uint32_t *normal);
+
+/**
+ * 1 to `*normal` when UTF-8 text is in Normalization Form D already, else 0.
+ */
+int32_t bk_unicode_is_nfd(const char *s, size_t len, uint32_t *normal);
+
+/**
+ * A code point's Canonical_Combining_Class (0 for letters, 1 to 240 for marks), to `*ccc`.
+ */
+int32_t bk_unicode_combining_class(uint32_t cp, uint32_t *ccc);
+
+/**
  * A code point's script as its ISO 15924 code (`Latn`, `Grek`, `Zyyy` for Common, `Zinh` for Inherited, `Zzzz`
  * for Unknown): at most `cap` bytes to `buf`, its length (4) to `*len`.
  */

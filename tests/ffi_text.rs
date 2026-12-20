@@ -644,6 +644,21 @@ fn unicode_matches_rust() {
                 ok(bk_unicode_prev_word(p, l, at, &mut o));
                 assert_eq!(o, unicode::prev_word_boundary(t, at));
             }
+            for (form, want) in [(true, unicode::nfc(t)), (false, unicode::nfd(t))] {
+                let got = read_text(
+                    |b, c, n| {
+                        if form {
+                            bk_unicode_nfc(p, l, b, c, n)
+                        } else {
+                            bk_unicode_nfd(p, l, b, c, n)
+                        }
+                    },
+                );
+                assert_eq!(got, want);
+                let mut yes = 9;
+                ok(if form { bk_unicode_is_nfc(p, l, &mut yes) } else { bk_unicode_is_nfd(p, l, &mut yes) });
+                assert_eq!(yes, u32::from(want == *t));
+            }
             for (wide, a) in [(0, AmbiguousWidth::Narrow), (1, AmbiguousWidth::Wide)] {
                 let mut n = 0;
                 ok(bk_unicode_width(p, l, wide, &mut n));
@@ -654,6 +669,8 @@ fn unicode_matches_rust() {
                 let mut w = 0;
                 ok(bk_unicode_char_width(cp, 1, &mut w));
                 assert_eq!(w, u32::from(unicode::char_width(ch, AmbiguousWidth::Wide)));
+                ok(bk_unicode_combining_class(cp, &mut w));
+                assert_eq!(w, u32::from(unicode::combining_class(ch)));
                 let sc = read_text(|b, c, n| bk_unicode_script(cp, b, c, n));
                 assert_eq!(sc, unicode::script(ch).code());
                 let gc = read_text(|b, c, n| bk_unicode_general_category(cp, b, c, n));
@@ -678,6 +695,12 @@ fn unicode_matches_rust() {
         fails(bk_unicode_width(bp, bl, 0, &mut n), BK_ERR_INVALID, "UTF-8");
         fails(bk_unicode_next_grapheme(bp, bl, 0, &mut n), BK_ERR_INVALID, "UTF-8");
         let (p, l) = s("é!");
+        fails(bk_unicode_nfc(bp, bl, null_mut(), 0, &mut n), BK_ERR_INVALID, "UTF-8");
+        fails(bk_unicode_nfd(p, l, null_mut(), 0, null_mut()), BK_ERR_NULL, "length");
+        fails(bk_unicode_is_nfc(p, l, null_mut()), BK_ERR_NULL, "answer");
+        fails(bk_unicode_is_nfd(null(), 2, &mut 0), BK_ERR_NULL, "text");
+        fails(bk_unicode_combining_class(0xD800, &mut 0), BK_ERR_INVALID, "scalar");
+        fails(bk_unicode_combining_class(0x41, null_mut()), BK_ERR_NULL, "combining class");
         fails(bk_unicode_next_word(p, l, 1, &mut n), BK_ERR_INVALID, "UTF-8 sequence");
         fails(bk_unicode_prev_word(p, l, 4, &mut n), BK_ERR_INVALID, "past the text's end");
         fails(bk_unicode_prev_grapheme(p, l, 0, null_mut()), BK_ERR_NULL, "boundary");

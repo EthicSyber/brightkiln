@@ -306,6 +306,13 @@
   scale or thumbnail size now drops every grid's stale copies at once, not at the grid's next layout.
 - Fixed: `editor_bench` (ignored, run by hand) set the caret of its 1 MB line and 10 MB area at the text's middle
   byte, which can fall inside a character: refused since 0.36 2a, so the 10 MB rows did not run.
+- 0.36 3a0: Unicode normalization. `unicode::nfc` and `nfd` give text in UAX #15's canonical forms (`é` as one
+  character, or `e` and U+0301, and marks in one order), borrowing text that is in the form already; `is_nfc`,
+  `is_nfd` and `combining_class` with them. From C `bk_unicode_nfc`, `_nfd`, `_is_nfc`, `_is_nfd` and
+  `_combining_class`, from Python `unicode.nfc`, `nfd`, `is_nfc`, `is_nfd` and `combining_class`. The tables
+  (`src/unicode/norm_tables.rs`, 60 KB) are written by `scripts/gen_unicode.py` from `UnicodeData.txt`,
+  `CompositionExclusions.txt` and `DerivedNormalizationProps.txt`, and every case of `NormalizationTest.txt` runs
+  from Rust and Python. For find in text fields (3a1, 3a2) and Web Kiln's host names (0.37).
 
 ## 0.35.0 (2026-12-11)
 

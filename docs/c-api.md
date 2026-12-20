@@ -264,8 +264,10 @@ end, `mandatory` 1 after line and paragraph separators and at the end), `bk_unic
 `_next_word` and `_prev_word` (the boundaries around an offset), `bk_unicode_width` (the cells text takes in a
 terminal, grapheme clusters 0, 1 or 2 wide; ambiguous characters wide when asked) and `bk_unicode_char_width` (one
 code point as `wcwidth` counts), `bk_unicode_script` (the ISO 15924 code, `Zyyy` for Common),
-`bk_unicode_general_category` (`Lu`, `Nd`, ...), `bk_unicode_east_asian_width` (`N`, `A`, `H`, `F`, `Na`, `W`) and
-`bk_unicode_version`.
+`bk_unicode_general_category` (`Lu`, `Nd`, ...), `bk_unicode_east_asian_width` (`N`, `A`, `H`, `F`, `Na`, `W`),
+`bk_unicode_combining_class` (0 for letters, 1 to 240 for marks) and `bk_unicode_version`. Normalization (0.36):
+`bk_unicode_nfc` and `bk_unicode_nfd` give text in UAX #15's forms C and D (at most 3 times as long),
+`bk_unicode_is_nfc` and `_is_nfd` say whether it is in one already.
 
 ## Drawing on surfaces
 

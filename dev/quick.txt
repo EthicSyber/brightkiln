@@ -1,12 +1,8 @@
-# piece 0.36 2x: colour pickers painted by rows (and the licence line; thumbnail copies dropped on a new scale)
+# piece 0.36 3a0: Unicode normalization (NFC, NFD)
 features gpu
-lib ui::picker
-lib ui::views
-test ui_picker
-test ui_thumbs
-test ffi_ui_thumbs
-test ui
-test ffi_ui
-test ui_bench
-c ui_thumbs_smoke.c
-pytest test_ui.py
+lib unicode::
+doc unicode
+doc TextGuide
+test ffi_text
+c text_smoke.c
+pytest test_unicode.py

@@ -93,6 +93,37 @@ def test_widths_and_properties():
     assert unicode.VERSION == (17, 0, 0)
 
 
+def test_normalization_test():
+    with gzip.open(os.path.join(UCD, "NormalizationTest.txt.gz"), "rt", encoding="utf-8") as f:
+        lines = f.read().splitlines()
+    assert lines[0] == "# NormalizationTest-17.0.0.txt"
+    n = 0
+    for line in lines:
+        cols = line.split("#", 1)[0].split(";")[:5]
+        if len(cols) < 5:
+            continue
+        c1, c2, c3, c4, c5 = ("".join(chr(int(h, 16)) for h in c.split()) for c in cols)
+        assert unicode.nfc(c1) == unicode.nfc(c3) == c2 and unicode.nfc(c5) == c4, line
+        assert unicode.nfd(c1) == unicode.nfd(c2) == c3 and unicode.nfd(c4) == c5, line
+        assert unicode.is_nfc(c1) == (c1 == c2) and unicode.is_nfd(c1) == (c1 == c3), line
+        n += 1
+    assert n == 20034
+
+
+def test_normal_forms():
+    assert unicode.nfc("cafe\u0301") == "caf\u00e9" and unicode.nfd("caf\u00e9") == "cafe\u0301"
+    assert unicode.nfc("") == unicode.nfd("") == "" and unicode.is_nfc("") is True
+    assert unicode.nfd("\U0001D160") == "\U0001D158\U0001D165\U0001D16E"
+    assert len(unicode.nfd("\u1f82" * 500)) == 2000  # the most a character grows
+    assert unicode.combining_class("\u0301") == 230 and unicode.combining_class("a") == 0
+    with pytest.raises(ValueError, match="surrogate"):
+        unicode.nfc("\ud800")
+    with pytest.raises(TypeError):
+        unicode.is_nfd(b"abc")
+    with pytest.raises(TypeError):
+        unicode.combining_class("ab")
+
+
 def test_bad_values():
     with pytest.raises(ValueError, match="surrogate"):
         unicode.graphemes("a\ud800b")

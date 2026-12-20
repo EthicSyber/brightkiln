@@ -1,5 +1,6 @@
 """Unicode text by Unicode 17.0's rules (0.35): grapheme clusters, words and line breaks (UAX #29, #14), cell widths
-as terminals count them, and a code point's script, general category and East Asian width. A thin layer over the C
+as terminals count them, normalization (UAX #15, 0.36), and a code point's script, general category, East Asian width
+and combining class. A thin layer over the C
 API's ``bk_unicode_*`` (Rust's ``brightkiln::unicode``).
 
     from brightkiln import unicode
@@ -21,13 +22,18 @@ from .text import _check, _Index, _read_list, _utf8
 __all__ = [
     "VERSION",
     "char_width",
+    "combining_class",
     "east_asian_width",
     "general_category",
     "grapheme_boundaries",
     "graphemes",
+    "is_nfc",
+    "is_nfd",
     "line_breaks",
     "next_grapheme_boundary",
     "next_word_boundary",
+    "nfc",
+    "nfd",
     "prev_grapheme_boundary",
     "prev_word_boundary",
     "script",
@@ -57,6 +63,11 @@ for _n, _a in {
     "bk_unicode_prev_word": _TEXT + [c_size_t, _PS],
     "bk_unicode_width": _TEXT + [c_uint32, _PS],
     "bk_unicode_char_width": [c_uint32, c_uint32, POINTER(c_uint32)],
+    "bk_unicode_nfc": _TEXT + [c_void_p, c_size_t, _PS],
+    "bk_unicode_nfd": _TEXT + [c_void_p, c_size_t, _PS],
+    "bk_unicode_is_nfc": _TEXT + [POINTER(c_uint32)],
+    "bk_unicode_is_nfd": _TEXT + [POINTER(c_uint32)],
+    "bk_unicode_combining_class": [c_uint32, POINTER(c_uint32)],
     "bk_unicode_script": [c_uint32, c_void_p, c_size_t, _PS],
     "bk_unicode_general_category": [c_uint32, c_void_p, c_size_t, _PS],
     "bk_unicode_east_asian_width": [c_uint32, c_void_p, c_size_t, _PS],
@@ -145,6 +156,45 @@ def width(s: str, ambiguous_wide: bool = False) -> int:
     return n.value
 
 
+def _form(fn: object, s: str) -> str:
+    b = _utf8(s)
+    cap = 3 * len(b)  # the most either form grows by
+    buf = ctypes.create_string_buffer(cap)
+    n = c_size_t()
+    _check(fn(b, len(b), buf, cap, ctypes.byref(n)))  # type: ignore[operator]
+    return buf.raw[:n.value].decode("utf-8")
+
+
+def nfc(s: str) -> str:
+    """`s` in Normalization Form C (UAX #15): letters and their marks as one character where Unicode has it, the
+    rest in one order (``nfc("e\\u0301") == "\\u00e9"``). By Unicode 17.0's tables, which may know newer characters
+    than ``unicodedata``'s."""
+    return _form(_L.bk_unicode_nfc, s)
+
+
+def nfd(s: str) -> str:
+    """`s` in Normalization Form D: every letter taken apart from its marks, the marks in one order. Texts that
+    differ only in how their accents were typed have the same NFD."""
+    return _form(_L.bk_unicode_nfd, s)
+
+
+def _yes(fn: object, s: str) -> bool:
+    b = _utf8(s)
+    n = c_uint32()
+    _check(fn(b, len(b), ctypes.byref(n)))  # type: ignore[operator]
+    return n.value != 0
+
+
+def is_nfc(s: str) -> bool:
+    """Whether `s` is in Normalization Form C already."""
+    return _yes(_L.bk_unicode_is_nfc, s)
+
+
+def is_nfd(s: str) -> bool:
+    """Whether `s` is in Normalization Form D already."""
+    return _yes(_L.bk_unicode_is_nfd, s)
+
+
 def _cp(c: str) -> int:
     if not isinstance(c, str) or len(c) != 1:
         raise TypeError("a character is a str of length 1")
@@ -164,6 +214,13 @@ def _abbr(fn: object, c: str) -> str:
     n = c_size_t()
     _check(fn(_cp(c), buf, 8, ctypes.byref(n)))  # type: ignore[operator]
     return buf.raw[:n.value].decode("ascii")
+
+
+def combining_class(c: str) -> int:
+    """A character's Canonical_Combining_Class: 0 for letters, 1 to 240 for marks (230 above, 220 below)."""
+    n = c_uint32()
+    _check(_L.bk_unicode_combining_class(_cp(c), ctypes.byref(n)))
+    return n.value
 
 
 def script(c: str) -> str:

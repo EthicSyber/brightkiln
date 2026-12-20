@@ -459,6 +459,36 @@ slow units on the Mac (2b3b's run took 5 116 s for 1 800). With it: the licence 
 (found by `ui_events` on 2x's run, an old bug): a grid not laid out kept thumbnail copies made for the old side after
 a new scale; `set_scale` and `set_thumbnail_size` now drop stale copies at once (`grids_restale`). Afterwards: piece 3.
 
+## Piece 3: agreed
+
+From 65c8a7d. Split: 3a0 (normalization), 3a1 (the fold table, case folding, search in `unicode`), 3a2 (find and
+replace in the UI's text fields), 3a3 (a ready-made find bar), then in a fresh chat 3b1 (rich text through the
+editor's tools, Rust, C and Python) and 3b2 (the editor app's Text dialog: styling a selection, the find bar; docs
+and notes); `scripts/test_all.sh` after 3b2.
+
+Choices (agreed): a match's two ends are grapheme boundaries (`ss` finds `ß`, `s` does not; `e` does not find `é`);
+texts spelled differently but canonically equivalent match (`é`, and `e` with U+0301), match case or not; full case
+folding (C + F), no Turkic entries; whole word: both ends UAX #29 word boundaries; matches left to right, not
+overlapping, the new text not searched again; a replacement takes the style and link of the match's first character;
+Replace all is one undo step, optionally in the selection only; a replacement that would pass `max_chars` is never
+cut short: Replace all stops before the first that does not fit and says how many it made; inputs and areas alike,
+queries with line breaks too; live highlights in two theme colours at `BkUiTheme`'s end. The find bar: placed by the
+app, hidden until opened (Cmd/Ctrl+F in its field; the selection becomes the query), Enter and Shift+Enter (and
+Cmd/Ctrl+G, with Shift back, from the field) step, Escape closes. Type-ahead in lists and the browser compares folded,
+normalized text. 3b: the Text dialog has a style row (family, size, bold, italic, underline, strikethrough, colour,
+clear; mixed values blank) and Cmd/Ctrl+B, I, U; with nothing selected a style goes to the next typed text; sizes
+shown in proportion at the UI's size, none under 9 px, untouched sizes going back exactly; the area's background light
+or dark against the layer's root colour; fonts shown there dropped when it closes (the UI's font set needs an internal
+way); OK is one "edit text" step. Left out: regular expressions, replacements copying the original's case, match
+marks in the scroll bar.
+
+## 3a0: done
+
+Normalization (`src/unicode/norm.rs`, `norm_tables.rs`). Text goes in segments that start at a character nothing
+before can reach, so a long normal text is only scanned. The UCD files came from the Unicode Consortium's own GitHub
+repository (`unicode-org/unicodetools`, `unicodetools/data/ucd/17.0.0/`): unicode.org is not reachable from the
+sandbox; the 13 files the tables already used have the SHA-256s in `tables.rs`.
+
 ## How pieces go (from 0.33)
 
 - One tarball per sub-piece, each on top of the one before, applied with `tar xmf`; each checked on the Mac with
