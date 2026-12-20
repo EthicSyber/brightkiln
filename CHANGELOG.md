@@ -342,6 +342,9 @@
   from it queues `Changed` on the field. `Ui::open_find_bar`, `close_find_bar`, `is_find_bar_open` and
   `find_bar_part` (to style its widgets or give their texts in another language), `WidgetKind::FindBar`; the same from
   C (`bk_ui_add_find_bar`, ..., `BK_UI_FIND_*`) and Python (`ui.FIND_BAR_PARTS`).
+- Fixed after 0.36 3a3 (found by `text_chunks`): while composing in a line, the mark a selected or found line break
+  has after the line's last row was missing, or taken from the wrong part of a long line: the line's end was looked
+  for without the composed text.
 
 ## 0.35.0 (2026-12-11)
 

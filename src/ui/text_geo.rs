@@ -1305,7 +1305,8 @@ fn draw_rows(
             }
             // The line break, selected: a little more after the line's last row (a mark of its own on an empty
             // or unselected row).
-            let end_piece = pieces.iter().find(|pc| pc.base + pc.lay.text().len() == e.lines[l].len());
+            let laid = e.lines[l].len() + e.composing().map_or(0, |c| if c.0 == l { c.2 } else { 0 });
+            let end_piece = pieces.iter().find(|pc| pc.base + pc.lay.text().len() == laid);
             if let (true, Some(pc)) = (b > le && l + 1 < e.lines.len(), end_piece) {
                 let kl = pc.row0 + pc.lay.lines().len().saturating_sub(1);
                 if (k0..k1).contains(&kl) {

@@ -1,18 +1,8 @@
-# piece 0.36 3a3: a ready-made find bar
+# piece 0.36 3a3 fix: a found line break's mark while composing
 features gpu
 lib ui::
-doc ui::
-doc TextGuide
-test ui_find_bar
 test ui_find
-test ui
+test ui_find_bar
 test ui_text
-test ui_dialogs
-test ui_menus
-test ui_shortcuts
-test ffi_ui
-test ffi_ui_text
-c ui_smoke.c
-pytest test_ui.py
-pytest test_ui_text.py
-pytest test_docs.py
+test ui_rich_area
+test ui_area_links

@@ -197,6 +197,37 @@ fn long_lines_in_chunks_show_the_same_matches() {
     }
 }
 
+/// Fixed after 3a3: while composing, a line break's mark looked for the end of the line without the composition, so a
+/// line laid out whole had none (and one in chunks took it from whichever chunk ended there).
+#[test]
+fn a_line_break_found_stays_marked_while_composing() {
+    let text = format!("{}\nend", "some words ".repeat(9));
+    for chunks in [(usize::MAX, 0), (64, 24)] {
+        for wrap in [true, false] {
+            brightkiln::ui::set_text_chunks(chunks.0, chunks.1);
+            let (mut ui, a) = area(&text);
+            brightkiln::ui::set_text_chunks(0, 0);
+            ui.set_size(a, Size::Fixed(if wrap { 200.0 } else { 900.0 }), Size::Fixed(200.0)).unwrap();
+            ui.set_wrap(a, wrap).unwrap();
+            ui.set_find(a, "\n", ANY).unwrap();
+            ui.focus(a).unwrap();
+            let m = ui.theme().find_match;
+            for at in [0, 93, 99] {
+                ui.set_text_selection(a, at, at).unwrap();
+                let before = rects(&mut ui, m);
+                ui.ime_preedit("ab", None);
+                let composing = rects(&mut ui, m);
+                assert_eq!((before.len(), composing.len()), (1, 1), "chunks {chunks:?}, wrap {wrap}, at {at}");
+                // After the composed text, which is in the line now.
+                let moved = (composing[0].y, composing[0].x) > (before[0].y, before[0].x);
+                assert!(moved, "{before:?} {composing:?}");
+                ui.ime_cancel();
+                assert_eq!(rects(&mut ui, m), before);
+            }
+        }
+    }
+}
+
 #[test]
 fn replacing_one_at_a_time() {
     let (mut ui, a) = area("cat, Cat, catalogue");

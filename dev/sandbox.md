@@ -2087,3 +2087,7 @@ GitHub). None of this applies on the maintainer's Mac.
 - Fuzzing piece 3's code (sandbox, beside the check jobs, read from 3a3's tree): `text_find` 1.45 million runs in 10
   minutes, `unicode_text` 251 000 and `text_ffi_calls` 217 000 in 5, `ui_events` 1 799 and `rich_area` 366 000 in 10,
   `text_chunks` 2 191 in 7, all clean.
+- A layout's bytes are not its line's while composing: compare a layout's end with the line's length plus the
+  composition's (`composing().2`), as `lay_byte` does for other places.
+- To replay a fuzz input without a fuzz build: copy the target to `examples/`, its `fuzz_target!` closure as a function
+  run on files, and delete it after. libFuzzer prints the input's bytes; the artifact's name is its SHA-1.

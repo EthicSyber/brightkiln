@@ -521,6 +521,10 @@ text selected over several lines, as stepping moves the selection, and forgets i
 bar changes the text; Ctrl+Alt+F is left alone (AltGr types characters on some keyboards); Escape in the field is the
 app's. 3b2 gives the editor app's Text dialog one. Next: 3b1 (rich text through the editor's tools), in a fresh chat.
 
+After 3a3: Mac fuzzing (30 minutes each) was clean but for `text_chunks`, which found a line break's mark missing
+while composing (`draw_rows`' `end_piece` compared with the line's length without the composition); fixed, with a test
+in `tests/ui_find.rs`.
+
 ## How pieces go (from 0.33)
 
 - One tarball per sub-piece, each on top of the one before, applied with `tar xmf`; each checked on the Mac with
