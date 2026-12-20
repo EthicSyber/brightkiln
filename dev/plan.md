@@ -498,6 +498,18 @@ are walked forward beside it (asking `is_word_boundary` per match is quadratic i
 the way: `unicode::Query` (crate-private) is the compiled query, for 3a2's live highlights; the type-ahead rule takes
 whole clusters, so a half-typed `ß` (`stras`) matches nothing until its second `s`.
 
+## 3a2: done
+
+Find and replace in text fields (`src/ui/text_find.rs`). Each field keeps its query (`Find`: the compiled
+`unicode::Query`) and each line's matches, found when first needed and dropped with the line by `raw_replace`; a query
+with a line break is searched over the whole text, again after any edit. Decided on the way: the calls queue no
+event (as `replace_range`); `find_next` from a selection that is no match starts at its start, so searching as a query
+is typed stays on the match it has; the match selected is drawn in `find_current` in place of the selection's
+colour, with or without the focus (the focus is usually in a find field); `replace_match` on a selection that is no
+match only goes to the next; Replace all is one edit from the first match to the last (an edit per match is
+quadratic in the lines after it), so a rich area's runs between are copied (`RunWalk`); it neither moves the
+selection off its text nor scrolls. `BK_FIND_*` flags are shared with `bk_unicode_find`.
+
 ## How pieces go (from 0.33)
 
 - One tarball per sub-piece, each on top of the one before, applied with `tar xmf`; each checked on the Mac with

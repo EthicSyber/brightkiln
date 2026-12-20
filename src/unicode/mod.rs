@@ -82,8 +82,8 @@ mod tests;
 mod width;
 mod word;
 
-pub(crate) use find::match_prefix;
 pub use find::{find, fold_case, FindOptions, Matches};
+pub(crate) use find::{match_prefix, Query};
 pub use grapheme::{
     grapheme_indices, graphemes, is_grapheme_boundary, next_grapheme_boundary, prev_grapheme_boundary, GraphemeIndices,
     Graphemes,

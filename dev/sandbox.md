@@ -2060,3 +2060,16 @@ GitHub). None of this applies on the maintainer's Mac.
   two marks). Performance tests use inputs a quadratic version would not finish (`find_takes_linear_time`).
 - `fold_case` can triple a text's bytes (`ΐ`, 2 bytes, gives three characters of 2 each), as NFD can; Python's buffers
   are sized by it.
+
+## Find and replace in text fields (0.36, 3a2)
+
+- `BkUiTheme`'s trailing padding (after `link_hover`) is now `find_match`: fields added at the end may fill padding
+  without changing `sizeof`. `THEME_FIELDS_END` names the last field.
+- A proptest failure writes `tests/<name>.proptest-regressions`: `ui_theme_text`'s flat inputs count the colours and
+  lengths (321 and 117 now), so a new theme field fails there first. Delete the new file before committing.
+- A theme field reaches: `theme.rs`, `theme_text.rs` (read and write), `ffi_ui.rs` (struct, both conversions,
+  `THEME_FIELDS_END`), `ui.py` (fields, slots, both conversions, docstring), `docs/reference.md`, `docs/c-api.md`,
+  `tests/ui_theme_text.rs`.
+- Tests that redo what they undid count the undo steps first: a random run can end with steps already undone.
+- `text_chunks` compares a search's rectangles only while wrapping: lines that do not wrap may sit a pixel apart, and
+  a narrow match at the view's edge then falls in on one side only.

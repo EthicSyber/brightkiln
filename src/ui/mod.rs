@@ -118,6 +118,8 @@
 //! ([`Ui::set_clipboard`]), and IME composition ([`Ui::ime_preedit`], [`Ui::ime_commit`], [`Ui::ime_rect`] for the
 //! candidate window). A text area measures and draws only the lines that show, so it holds long texts. Edits queue
 //! [`UiEventKind::Changed`]; Enter in a text input or Ctrl+Enter in a text area queues [`UiEventKind::Submitted`].
+//! [`Ui::set_find`] looks for text in a field: its matches are underlaid with the theme's `find_match` colour as the
+//! text changes, and [`Ui::find_next`], [`Ui::replace_match`] and [`Ui::replace_all`] go through them (0.36).
 //! Selected text is underlaid with the theme's `selection` colour (`selection_inactive` while the window is unfocused).
 //! The caret blinks on [`Ui::step`]'s clock (the theme's `caret_blink` and `caret_width`) and hides while the window is
 //! unfocused ([`Ui::set_window_focus`]); an empty field shows its placeholder ([`Ui::set_placeholder`]).
@@ -309,7 +311,8 @@
 //! `color_picker` and `thumbnail`, each with `STYLE.STATE.PART` colours (states `normal`, `hovered`, `pressed`,
 //! `disabled`; parts `background`, `border`, `text`), `STYLE.padding`, `STYLE.text_px` and `STYLE.border_width`;
 //! theme-wide are `focus`, `slider_length`, `text_input_length`, `split_width`, `scrollbar_width`, `dock_tear`,
-//! `float_border`, `dock_target`, `tree_indent`, `selection`, `selection_inactive`, `link`, `link_hover`, `dim`,
+//! `float_border`, `dock_target`, `tree_indent`, `selection`, `selection_inactive`, `find_match`,
+//! `find_current`, `link`, `link_hover`, `dim`,
 //! `placeholder`, `thumbnail_gap`, `hover_fade`, `tab_slide`, `float_fade`, `caret_blink` and `caret_width`. A colour
 //! is 3 or 4 whole numbers from 0 to 255 (3 is opaque); other numbers are decimal (`2`, `0.5`, `1e3`). Values must be
 //! within the limits [`Theme`] and [`WidgetStyle`] list. Reading is all or nothing: a wrong line gives
@@ -374,6 +377,7 @@ mod views;
 pub(crate) use views::shrink_rgba;
 mod widgets;
 
+pub use crate::unicode::FindOptions;
 pub use anim::{Anim, AnimId, AnimProp, Ease};
 pub use dialogs::{Answer, Buttons};
 pub use dock::{DockLayoutError, DockSide, DockTarget};
@@ -389,7 +393,7 @@ pub use picker::{parse_color_text, ColorMap, PickerPart};
 pub use shortcuts::{Chord, Scope, ShortcutError};
 #[doc(hidden)]
 pub use text_edit::set_text_chunks;
-pub use text_edit::Clipboard;
+pub use text_edit::{Clipboard, FindStatus};
 pub use theme::{StateColors, Theme, WidgetStyle};
 pub use theme_text::ThemeError;
 pub use views::{starts_with_folded, RowSource, SelectionMode, ViewRow};

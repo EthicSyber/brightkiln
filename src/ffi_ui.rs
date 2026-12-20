@@ -396,6 +396,10 @@ pub struct BkUiTheme {
     pub link: u32,
     /// A link's colour while the pointer is over it (`0xRRGGBBAA`; 0.36).
     pub link_hover: u32,
+    /// What the matches of `bk_ui_set_find` are underlaid with (`0xRRGGBBAA`; 0.36).
+    pub find_match: u32,
+    /// What the match selected is underlaid with, in place of the selection's colour (`0xRRGGBBAA`; 0.36).
+    pub find_current: u32,
 }
 
 impl Default for BkUiTheme {
@@ -466,7 +470,7 @@ fn write_theme(t: *mut BkUiTheme, th: &Theme) -> Result<(), i32> {
 }
 
 /// Where `BkUiTheme`'s last field ends (padding may follow it).
-const THEME_FIELDS_END: usize = std::mem::offset_of!(BkUiTheme, link_hover) + std::mem::size_of::<u32>();
+const THEME_FIELDS_END: usize = std::mem::offset_of!(BkUiTheme, find_current) + std::mem::size_of::<u32>();
 
 /// The actions (ids from a `BkActions`) that move focus and press widgets, for `bk_ui_handle_actions`.
 #[repr(C)]
@@ -760,6 +764,8 @@ fn theme(t: &BkUiTheme) -> Theme {
         selection_inactive: rgba(t.selection_inactive),
         link: rgba(t.link),
         link_hover: rgba(t.link_hover),
+        find_match: rgba(t.find_match),
+        find_current: rgba(t.find_current),
         hover_fade: t.hover_fade,
         tab_slide: t.tab_slide,
         float_fade: t.float_fade,
@@ -813,6 +819,8 @@ fn c_theme(t: &Theme) -> BkUiTheme {
         selection_inactive: t.selection_inactive.to_u32(),
         link: t.link.to_u32(),
         link_hover: t.link_hover.to_u32(),
+        find_match: t.find_match.to_u32(),
+        find_current: t.find_current.to_u32(),
         hover_fade: t.hover_fade,
         tab_slide: t.tab_slide,
         float_fade: t.float_fade,

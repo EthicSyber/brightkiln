@@ -336,6 +336,7 @@ pub(super) fn build(ui: &mut Ui) {
                         text: colors.text,
                         selection: if ui.window_focus { ui.theme.selection } else { ui.theme.selection_inactive },
                         hint: style.disabled.text,
+                        find: [ui.theme.find_match, ui.theme.find_current],
                     };
                     super::text_edit::draw(ui, &mut cmds, id, paint)
                 }

@@ -33,7 +33,7 @@ use brightkiln::keys::*;
 use brightkiln::text::{Align, RichText, Style};
 use brightkiln::ui::TextOverflow;
 use brightkiln::ui::{
-    Buttons, Chord, ColorMap, CommandCheck, CommandId, PickerPart, Platform, RowSource, Scope, SelectionMode, Size, Ui,
+    Buttons, Chord, ColorMap, CommandCheck, CommandId, FindOptions, PickerPart, Platform, RowSource, Scope, SelectionMode, Size, Ui,
     UiEventKind, ViewRow, WidgetId, WidgetKind,
 };
 use brightkiln::Surface;
@@ -424,6 +424,37 @@ fuzz_target!(|data: &[u8]| {
                         1 => ui.ime_commit("漢"),
                         _ => ui.ime_cancel(),
                     };
+                }
+                6 if b(1) & 0x80 != 0 => 'find: {
+                    // Finding and replacing (0.36 3a2) in the text input and the text area: a query, matches stepped
+                    // through, one or all replaced; what is selected and counted is what a search of the text finds.
+                    let w = ws[[2, 4][b(1) as usize & 1]];
+                    let Some(text) = ui.text(w).map(str::to_string) else { break 'find };
+                    let Some((p, q)) = ui.text_selection(w) else { break 'find };
+                    let options = FindOptions { match_case: b(0) & 1 != 0, whole_word: b(0) & 2 != 0 };
+                    let words = ["e", "a b", "É", "\n", "", "か", "THE", "e\u{301}"];
+                    let with = words[(b(0) >> 5) as usize];
+                    match b(1) >> 1 & 3 {
+                        0 => ui.set_find(w, words[(b(0) >> 2) as usize % 8], options).unwrap(),
+                        1 => {
+                            let found = ui.find_next(w, b(0) & 4 == 0).unwrap();
+                            assert_eq!(found, ui.find_status(w).unwrap().current > 0);
+                        }
+                        2 => {
+                            let all = ui.find_status(w).unwrap();
+                            let replaced = ui.replace_match(w, with).unwrap();
+                            assert!(!replaced || all.current > 0);
+                        }
+                        _ => {
+                            let inside = b(0) & 4 != 0;
+                            let want: Vec<_> = ui.find_query(w).map_or(Vec::new(), |(x, o)| {
+                                let within = |r: &std::ops::Range<usize>| r.start >= p.min(q) && r.end <= p.max(q);
+                                brightkiln::unicode::find(&text, x, o).filter(|r| !inside || within(r)).collect()
+                            });
+                            let n = ui.replace_all(w, with, inside).unwrap();
+                            assert!(n == want.len() || (n < want.len() && ui.max_chars(w).is_some()));
+                        }
+                    }
                 }
                 6 => ui.set_window_focus(b(1) & 1 == 0),
                 10 => {

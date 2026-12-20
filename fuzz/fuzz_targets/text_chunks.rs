@@ -4,7 +4,7 @@
 //! (`ui::set_text_chunks`), the other laying every line out whole. Steps: typing (words, tabs, long words, line
 //! breaks, long pastes), deleting, keys moving through rows, clicks at the same place in the text, selections,
 //! styling a range (rich areas), wrapping on and off, widths and alignments, IME compositions committed or not,
-//! undo and redo. After every step both are laid out and drawn, and they must agree: the text, the selection and
+//! undo and redo, and searches (0.36 3a2: their matches underlaid, one selected). After every step both are laid out and drawn, and they must agree: the text, the selection and
 //! the caret's affinity, the scrolling (lines that do not wrap: within a pixel, their widths being summed in another
 //! order), the glyphs drawn well inside the view found in the other's (within a 32nd of a pixel along x, a pixel
 //! without wrapping, and half a pixel down), and the rectangles drawn there (selection, caret, composition; those touching along a row joined, within a
@@ -14,8 +14,8 @@
 use brightkiln::actions::Mods;
 use brightkiln::keys::*;
 use brightkiln::text::{Align, RichText, Style};
-use brightkiln::ui::{set_text_chunks, DrawCmd, Edges, Size, Ui, WidgetId};
-use brightkiln::Rect;
+use brightkiln::ui::{set_text_chunks, DrawCmd, Edges, FindOptions, Size, Ui, WidgetId};
+use brightkiln::{Color, Rect};
 use libfuzzer_sys::fuzz_target;
 
 const WORDS: [&str; 12] = [
@@ -46,8 +46,9 @@ fn line(b: &[u8], n: usize) -> String {
     out
 }
 
-/// The glyphs drawn in the view (x and baseline in 64ths of a pixel, glyph) and the rectangles there.
-fn drawn(ui: &mut Ui, v: Rect) -> (Vec<(i64, i64, u16)>, Vec<Rect>) {
+/// The glyphs drawn in the view (x and baseline in 64ths of a pixel, glyph) and the rectangles there (but those
+/// of colour `skip`).
+fn drawn(ui: &mut Ui, v: Rect, skip: Option<Color>) -> (Vec<(i64, i64, u16)>, Vec<Rect>) {
     let (mut glyphs, mut rects): (Vec<(i64, i64, u16)>, Vec<Rect>) = (Vec::new(), Vec::new());
     for c in ui.draw_list() {
         match c {
@@ -60,7 +61,7 @@ fn drawn(ui: &mut Ui, v: Rect) -> (Vec<(i64, i64, u16)>, Vec<Rect>) {
                     }
                 }
             }
-            DrawCmd::Rect { rect, .. } => {
+            DrawCmd::Rect { rect, color } if Some(*color) != skip => {
                 // Well inside the view (lines that do not wrap may sit a pixel apart at its edges).
                 let (x0, x1) = (rect.x.max(v.x + 2), (rect.x + rect.w).min(v.x + v.w - 2));
                 // (Inside the view: not the scroll bars, whose thumbs follow widths a pixel apart.)
@@ -176,6 +177,12 @@ fuzz_target!(|data: &[u8]| {
                     ui.set_size(id, Size::Fixed(wd), Size::Fixed(120.0)).unwrap();
                     ui.set_text_align(id, [Align::Start, Align::End, Align::Center, Align::Justify][(v >> 10) % 4])
                         .unwrap();
+                    if v & 0x10000 != 0 {
+                        let q = ["a", "E", "eta z", "θθ", " ", "é", "\n"][(v >> 17) % 7];
+                        let o = FindOptions { match_case: v & 0x100000 != 0, whole_word: v & 0x200000 != 0 };
+                        ui.set_find(id, q, o).unwrap();
+                        ui.find_next(id, v & 0x400000 == 0).unwrap();
+                    }
                     if v & 0x8000 != 0 {
                         ui.set_wrap(id, ui.wrap(id) != Some(true)).unwrap();
                     }
@@ -214,8 +221,12 @@ fuzz_target!(|data: &[u8]| {
         // The area less room for its scroll bars.
         let r = c.rect(a).unwrap();
         let view = Rect { x: r.x, y: r.y, w: r.w - 20, h: r.h - 20 };
-        let (gc, rc) = drawn(&mut c, view);
-        let (gw, rw) = drawn(&mut w, view);
+        // (Lines that do not wrap may sit a pixel apart: the many small rectangles of a search at the view's edges
+        // would fall in on one side only.)
+        let skip = (!wrapping).then(|| c.theme().find_match);
+        let (gc, rc) = drawn(&mut c, view, skip);
+        let (gw, rw) = drawn(&mut w, view, skip);
+        assert_eq!(c.find_status(a), w.find_status(b), "{what}");
         let (inner, tol) =
             ((i64::from(view.x + 2) * 64, i64::from(view.x + view.w - 2) * 64), if wrapping { 2 } else { 66 });
         let same = glyphs_found(&gc, &gw, inner, tol) && glyphs_found(&gw, &gc, inner, tol);

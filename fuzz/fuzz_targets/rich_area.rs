@@ -18,7 +18,8 @@ use brightkiln::text::{
 };
 use brightkiln::actions::Mods;
 use brightkiln::keys::{BK_K_DOWN, BK_K_END, BK_K_HOME, BK_K_PAGEDOWN, BK_K_PAGEUP, BK_K_UP};
-use brightkiln::ui::{Size, Ui};
+use brightkiln::ui::{FindOptions, Size, Ui};
+use brightkiln::unicode::find;
 use libfuzzer_sys::fuzz_target;
 
 const TEXTS: [&str; 4] = ["plain bold words\nsecond line", "e\u{301}👍🏽 ab\n\ncd ef", "x", ""];
@@ -272,6 +273,37 @@ fuzz_target!(|data: &[u8]| {
                 ui.pointer_button(1, true, x, y);
                 ui.pointer_button(1, false, x, y);
                 ui.focus(area).unwrap();
+            }
+            5 if g(0) & 0x40 != 0 => {
+                // Finding and replacing (0.36 3a2): the new text in the style and link of the match's first character.
+                let q = [TOKENS[g(3) as usize % TOKENS.len()], "e", "SECOND", "d w", "b"][g(4) as usize % 5];
+                let o = FindOptions { match_case: g(5) & 1 != 0, whole_word: g(5) & 2 != 0 };
+                let with = TOKENS[g(6) as usize % TOKENS.len()];
+                ui.set_find(area, q, o).unwrap();
+                ui.set_text_selection(area, s, e).unwrap();
+                let all: Vec<_> = find(&model.text, q, o).collect();
+                let hits: Vec<_> = if g(5) & 4 != 0 {
+                    // One: the selection if it is a match, after going to the next when it is not.
+                    if !ui.replace_match(area, with).unwrap() && !all.is_empty() {
+                        let (p, q) = ui.text_selection(area).unwrap();
+                        assert!(all.contains(&(p..q)), "{p}..{q} is no match");
+                        assert!(ui.replace_match(area, with).unwrap());
+                        vec![p..q]
+                    } else {
+                        all.into_iter().filter(|h| *h == (s..e)).collect()
+                    }
+                } else {
+                    let inside = g(5) & 8 != 0;
+                    let v: Vec<_> = all.into_iter().filter(|h| !inside || (h.start >= s && h.end <= e)).collect();
+                    assert_eq!(ui.replace_all(area, with, inside).unwrap(), v.len());
+                    v
+                };
+                for h in hits.into_iter().rev() {
+                    let look = model.bytes[h.start].clone().unwrap_or_else(|| model.inherit(h.start, h.end));
+                    let new = with.bytes().map(|c| (c != b'\n').then(|| look.clone()));
+                    model.bytes.splice(h.clone(), new);
+                    model.text.replace_range(h, with);
+                }
             }
             _ => {
                 // The style of a range: each property agreed on, and none past the text.

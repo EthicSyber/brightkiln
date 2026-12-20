@@ -251,6 +251,21 @@ static int advanced(void) {
   double t;
   CHECK(bk_ui_time(ui, &t) == BK_OK && t == 0.5, 339);
   CHECK(bk_ui_replace_range(ui, area, 9, 2, S("x")) == BK_ERR_INVALID, 340);
+  {
+    uint32_t find_area, found = 0, flags = 0;
+    size_t current = 0, count = 0, qn = 0;
+    uint8_t q[8];
+    CHECK(bk_ui_add_text_area(ui, BK_UI_ROOT, S("one ONE stone"), &find_area) == BK_OK, 360);
+    CHECK(bk_ui_set_find(ui, find_area, S("one"), BK_FIND_WHOLE_WORD) == BK_OK, 361);
+    CHECK(bk_ui_find_query(ui, find_area, q, sizeof q, &qn, &flags) == BK_OK && qn == 3 && flags == 2, 362);
+    CHECK(bk_ui_find_next(ui, find_area, 1, &found) == BK_OK && found == 1, 363);
+    CHECK(bk_ui_find_status(ui, find_area, &current, &count) == BK_OK && current == 1 && count == 2, 364);
+    CHECK(bk_ui_replace_match(ui, find_area, S("two"), &found) == BK_OK && found == 1, 365);
+    CHECK(bk_ui_set_find(ui, find_area, S("one"), 0) == BK_OK, 366);
+    CHECK(bk_ui_replace_all(ui, find_area, S("1"), 0, &count) == BK_OK && count == 2, 367);
+    CHECK(bk_ui_text(ui, find_area, q, 0, &qn) == BK_OK && qn == 9, 368); /* "two 1 st1" */
+    CHECK(bk_ui_remove(ui, find_area) == BK_OK, 369);
+  }
   /* Byte offsets (0.36): "é" is two bytes; the converters give Python's character offsets. */
   uint32_t accent = 0;
   size_t chars = 0, byte = 0;

@@ -223,6 +223,8 @@ fn apply(t: &mut Theme, name: &str, args: &[&str]) -> Result<(), String> {
         "selection" => t.selection = color_of(name, args)?,
         "selection_inactive" => t.selection_inactive = color_of(name, args)?,
         "link" => t.link = color_of(name, args)?,
+        "find_match" => t.find_match = color_of(name, args)?,
+        "find_current" => t.find_current = color_of(name, args)?,
         "link_hover" => t.link_hover = color_of(name, args)?,
         "hover_fade" => t.hover_fade = one(name, args)?,
         "tab_slide" => t.tab_slide = one(name, args)?,
@@ -303,6 +305,8 @@ impl Theme {
         out += &format!("tree_indent = {}\n", num(self.tree_indent));
         out += &format!("selection = {}\n", color_text(self.selection));
         out += &format!("selection_inactive = {}\n", color_text(self.selection_inactive));
+        out += &format!("find_match = {}\n", color_text(self.find_match));
+        out += &format!("find_current = {}\n", color_text(self.find_current));
         out += &format!("link = {}\n", color_text(self.link));
         out += &format!("link_hover = {}\n", color_text(self.link_hover));
         out += &format!("dim = {}\n", color_text(self.dim));

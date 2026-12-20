@@ -128,3 +128,42 @@ def test_placeholders_focus_and_font_sets():
     u.register_font(bk.Font(DEJAVU))
     fonts = u.font_set()
     assert isinstance(fonts, text.FontSet) and len(fonts.families) == 2
+
+
+def test_find_and_replace():
+    u = ui.Ui(300, 200)
+    area = u.add_text_area(u.root, "\U0001f600 Stra\u00dfe, STRASSE\ncaf\u00e9 cafe\u0301 cafes")
+    assert u.find_query(area) is None and u.find_status(area) == (0, 0) and u.find_next(area) is False
+    u.set_find(area, "strasse")
+    assert u.find_query(area) == ("strasse", False, False)
+    u.set_text_selection(area, 0, 0)
+    assert u.find_next(area) is True and u.selected_text(area) == "Stra\u00dfe"
+    assert u.text_selection(area) == (2, 8) and u.find_status(area) == (1, 2)
+    assert u.find_next(area, forward=False) and u.selected_text(area) == "STRASSE"
+    u.set_find(area, "STRASSE", match_case=True, whole_word=True)
+    assert u.find_query(area) == ("STRASSE", True, True) and u.find_status(area) == (1, 1)
+    u.set_find(area, "CAF\u00c9")
+    assert u.find_status(area) == (0, 2)
+    assert u.replace_match(area, "tea") is False  # only goes to the first
+    assert u.replace_match(area, "tea") is True and u.selected_text(area) == "cafe\u0301"
+    assert u.replace_all(area, "\u00e9") == 1
+    assert u.text(area) == "\U0001f600 Stra\u00dfe, STRASSE\ntea \u00e9 cafes"
+    assert u.undo(area) and u.find_status(area)[1] == 1
+    u.set_find(area, "a")
+    u.set_text_selection(area, 0, 8)
+    assert u.replace_all(area, "o", in_selection=True) == 1 and u.selected_text(area) == "\U0001f600 Stro\u00dfe"
+    u.set_find(area, "")
+    assert u.find_query(area) is None
+    th = u.theme
+    assert th.find_match == (255, 196, 64, 72) and th.find_current == (255, 140, 0, 168)
+    th.find_match = (1, 2, 3, 4)
+    assert ui.Theme.from_text(th.to_text()).find_match == (1, 2, 3, 4)
+    label = u.add_label(u.root, "x")
+    for call in (lambda: u.set_find(label, "x"), lambda: u.find_next(label), lambda: u.find_status(label),
+                 lambda: u.replace_match(label, "x"), lambda: u.replace_all(label, "x")):
+        with pytest.raises(ValueError):
+            call()
+    with pytest.raises(TypeError):
+        u.set_find(area, "x", match_case="yes")
+    with pytest.raises(ValueError):
+        u.find_query(label)

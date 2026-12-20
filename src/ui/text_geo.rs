@@ -1063,6 +1063,7 @@ impl TextEditor {
 impl TextEditor {
     /// Check the editor's own consistency (fuzzing; see [`Ui::check_text_field`]).
     pub(super) fn check(&mut self, ctx: &Ctx) -> Result<(), String> {
+        self.check_find()?;
         let n = self.lines.len();
         if n == 0 || self.starts.len() != n || self.rows.lays.len() != n || self.rows.widths.len() != n {
             return Err(format!("{n} lines, {} starts", self.starts.len()));
@@ -1225,6 +1226,8 @@ fn lay_height(lay: &Layout, lh: i32) -> i32 {
 struct Look {
     color: Color,
     sel_color: Color,
+    /// What a search's matches, and the one selected, are underlaid with.
+    find: [Color; 2],
     focused: bool,
     /// Whether the caret shows (it blinks, and hides in an unfocused window); its rectangle is kept either way.
     caret: bool,
@@ -1278,49 +1281,70 @@ fn draw_rows(
             (pa < pb || (pa == pb && !many)).then(|| pa - pc.base..pb - pc.base)
         };
         let line_row = r - k0;
-        // Selection.
-        if selecting {
+        // The rows' rectangles of bytes `a..b` of the text (those in this line).
+        let rects_of = |e: &TextEditor, a: usize, b: usize| {
             let (ls, le) = (e.starts[l], e.line_end(l));
-            if a <= le && b >= ls {
-                let ba = e.lay_byte(l, a.max(ls) - ls);
-                let bb = e.lay_byte(l, b.min(le) - ls);
-                let mut rects: Vec<(usize, Rect)> = Vec::new();
-                for pc in &pieces {
-                    let Some(range) = part_of(pc, ba, bb) else { continue };
-                    for rect in pc.lay.selection_rects(range) {
-                        let Some(k) = pc.line_at_y(rect.y).and_then(|i| pc.row_of(i)) else { continue };
-                        if k < k0 || k >= k1 {
-                            continue;
-                        }
-                        let xa = (x0 as f32 + pc.dx + rect.x).round() as i32;
-                        let xb = (x0 as f32 + pc.dx + rect.x + rect.w).round() as i32;
-                        let r = line_row + k;
-                        rects.push((k, Rect { x: xa, y: row_y(r), w: xb - xa, h: row_h(r) }));
+            let mut rects: Vec<(usize, Rect)> = Vec::new();
+            if a > le || b < ls {
+                return rects;
+            }
+            let ba = e.lay_byte(l, a.max(ls) - ls);
+            let bb = e.lay_byte(l, b.min(le) - ls);
+            for pc in &pieces {
+                let Some(range) = part_of(pc, ba, bb) else { continue };
+                for rect in pc.lay.selection_rects(range) {
+                    let Some(k) = pc.line_at_y(rect.y).and_then(|i| pc.row_of(i)) else { continue };
+                    if k < k0 || k >= k1 {
+                        continue;
                     }
+                    let xa = (x0 as f32 + pc.dx + rect.x).round() as i32;
+                    let xb = (x0 as f32 + pc.dx + rect.x + rect.w).round() as i32;
+                    let r = line_row + k;
+                    rects.push((k, Rect { x: xa, y: row_y(r), w: xb - xa, h: row_h(r) }));
                 }
-                // The line break, selected: a little more after the line's last row (a mark of its own on an empty
-                // or unselected row).
-                let end_piece = pieces.iter().find(|pc| pc.base + pc.lay.text().len() == e.lines[l].len());
-                if let (true, Some(pc)) = (b > le && l + 1 < e.lines.len(), end_piece) {
-                    let kl = pc.row0 + pc.lay.lines().len().saturating_sub(1);
-                    if (k0..k1).contains(&kl) {
-                        let end = pc.lay.caret(pc.lay.text().len(), Affinity::Downstream);
-                        let x = (x0 as f32 + pc.dx + end.x).round() as i32;
-                        match rects.iter_mut().find(|(k, r)| *k == kl && r.x + r.w == x) {
-                            Some((_, r)) => r.w += look.nl_w,
-                            None => {
-                                let r = line_row + kl;
-                                rects.push((kl, Rect { x, y: row_y(r), w: look.nl_w, h: row_h(r) }))
-                            }
+            }
+            // The line break, selected: a little more after the line's last row (a mark of its own on an empty
+            // or unselected row).
+            let end_piece = pieces.iter().find(|pc| pc.base + pc.lay.text().len() == e.lines[l].len());
+            if let (true, Some(pc)) = (b > le && l + 1 < e.lines.len(), end_piece) {
+                let kl = pc.row0 + pc.lay.lines().len().saturating_sub(1);
+                if (k0..k1).contains(&kl) {
+                    let end = pc.lay.caret(pc.lay.text().len(), Affinity::Downstream);
+                    let x = (x0 as f32 + pc.dx + end.x).round() as i32;
+                    match rects.iter_mut().find(|(k, r)| *k == kl && r.x + r.w == x) {
+                        Some((_, r)) => r.w += look.nl_w,
+                        None => {
+                            let r = line_row + kl;
+                            rects.push((kl, Rect { x, y: row_y(r), w: look.nl_w, h: row_h(r) }))
                         }
-                    }
-                }
-                for (_, rr) in rects {
-                    if rr.w > 0 && look.sel_color.a > 0 {
-                        cmds.push(DrawCmd::Rect { rect: rr, color: look.sel_color });
                     }
                 }
             }
+            rects
+        };
+        let mut paint = |e: &TextEditor, a: usize, b: usize, color: Color| {
+            for (_, rr) in rects_of(e, a, b) {
+                if rr.w > 0 && color.a > 0 {
+                    cmds.push(DrawCmd::Rect { rect: rr, color });
+                }
+            }
+        };
+        // The matches of a search in what shows of the line, then the selection (unless it is one of them).
+        let mut on_match = false;
+        if let (true, Some(p), Some(q)) = (e.find.is_some(), pieces.first(), pieces.last()) {
+            let mut shown = (e.line_byte(l, p.base), e.line_byte(l, q.base + q.lay.text().len()));
+            if e.composing().is_none_or(|c| c.0 != l) && rows_here > 1 {
+                let offs = e.line_rows(l);
+                shown.0 = shown.0.max(offs[k0] as usize);
+                shown.1 = offs.get(k1).map_or(shown.1, |&o| shown.1.min(o as usize));
+            }
+            for (x, y, current) in e.hits_in(l, shown.0, shown.1) {
+                paint(e, x, y, look.find[usize::from(current)]);
+                on_match |= current;
+            }
+        }
+        if selecting && !on_match {
+            paint(e, a, b, look.sel_color);
         }
         // Text: one command while rows sit at the line height, else one per row.
         for pc in pieces.iter().filter(|pc| look.color.a > 0 && !pc.lay.text().is_empty()) {
@@ -1436,6 +1460,8 @@ fn draw_placeholder(cmds: &mut Vec<DrawCmd>, e: &mut TextEditor, ctx: &Ctx, look
 pub(in crate::ui) struct Paint {
     pub text: Color,
     pub selection: Color,
+    /// A search's matches' and the selected one's.
+    pub find: [Color; 2],
     /// The placeholder's.
     pub hint: Color,
 }
@@ -1443,7 +1469,7 @@ pub(in crate::ui) struct Paint {
 /// Draw a text input or text area: placeholder, selection, text, IME composition and caret (the selection, the
 /// composition and the caret only while it has focus), clipped to its text box.
 pub(in crate::ui) fn draw(ui: &mut Ui, cmds: &mut Vec<DrawCmd>, id: WidgetId, paint: Paint) {
-    let Paint { text: color, selection: sel_color, hint } = paint;
+    let Paint { text: color, selection: sel_color, find, hint } = paint;
     let cb = crate::ui::draw::content_box(ui, id);
     let focused = ui.focus == Some(id);
     let caret = focused && ui.caret_shown();
@@ -1482,6 +1508,7 @@ pub(in crate::ui) fn draw(ui: &mut Ui, cmds: &mut Vec<DrawCmd>, id: WidgetId, pa
         let look = Look {
             color,
             sel_color,
+            find,
             focused,
             caret,
             cw,
@@ -1517,6 +1544,7 @@ pub(in crate::ui) fn draw(ui: &mut Ui, cmds: &mut Vec<DrawCmd>, id: WidgetId, pa
         let look = Look {
             color,
             sel_color,
+            find,
             focused,
             caret,
             cw,

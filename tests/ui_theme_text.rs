@@ -21,14 +21,15 @@ fn default_round_trips_and_text_is_stable() {
     // 26 styles (the menus' three from 0.34, the dialogs' two from 3b2a, the colour picker's from 3b2b, the
     // thumbnail grid's from 3b3) x (12 colours + padding + text_px + border_width) + 16 theme-wide (`dim` from 3b2a,
     // `placeholder` and `thumbnail_gap` from 3b3, `caret_blink` and `caret_width` from 0.35, `selection_inactive`,
-    // `link` and `link_hover` from 0.36) + header
-    assert_eq!(text.lines().count(), 26 * 15 + 21 + 1);
+    // `link`, `link_hover`, `find_match` and `find_current` from 0.36) + header
+    assert_eq!(text.lines().count(), 26 * 15 + 23 + 1);
     assert!(text.starts_with("brightkiln theme 1\npanel.normal.background = 0 0 0 0\n"));
     assert!(text.contains("\nbutton.padding = 12 6\n"));
     assert!(text.ends_with(
         "focus = 255 196 64\nslider_length = 120\ntext_input_length = 160\nsplit_width = 6\nscrollbar_width = 10\n\
          dock_tear = 16\nfloat_border = 4\ndock_target = 32\ntree_indent = 16\nselection = 66 120 220 128\n\
-         selection_inactive = 128 128 136 96\nlink = 110 168 255\n\
+         selection_inactive = 128 128 136 96\nfind_match = 255 196 64 72\n\
+         find_current = 255 140 0 168\nlink = 110 168 255\n\
          link_hover = 166 204 255\ndim = 0 0 0 102\nplaceholder = 44 48 68\nthumbnail_gap = 4\nhover_fade = 0\n\
          tab_slide = 0\nfloat_fade = 0\n\
          caret_blink = 0.5\ncaret_width = 1\n"
@@ -120,13 +121,13 @@ fn length() -> impl Strategy<Value = f32> {
     prop_oneof![Just(0.0f32), Just(-0.0f32), Just(1e6f32), 0.0f32..=1e6, 0.0f32..=40.0]
 }
 
-/// Flat inputs (deeply nested tuple strategies overflow the debug-build stack): 319 colours, 117 lengths, 26 text
+/// Flat inputs (deeply nested tuple strategies overflow the debug-build stack): 321 colours, 117 lengths, 26 text
 /// sizes, 26 border widths and 26 "symmetric padding" flags.
 type Flat = (Vec<[u8; 4]>, Vec<f32>, Vec<f32>, Vec<f32>, Vec<bool>);
 
 fn flat() -> impl Strategy<Value = Flat> {
     (
-        prop::collection::vec(any::<[u8; 4]>(), 319),
+        prop::collection::vec(any::<[u8; 4]>(), 321),
         prop::collection::vec(length(), 117),
         prop::collection::vec(prop_oneof![Just(1.0f32), Just(512.0f32), 1.0f32..=512.0], 26),
         prop::collection::vec(prop_oneof![Just(0.0f32), 0.0f32..=64.0], 26),
@@ -189,6 +190,8 @@ fn build(f: &Flat) -> Theme {
         tree_indent: ls[111],
         selection: c(313),
         selection_inactive: c(316),
+        find_match: c(319),
+        find_current: c(320),
         link: c(317),
         link_hover: c(318),
         hover_fade: ls[112],

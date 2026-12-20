@@ -1745,6 +1745,9 @@ module others will reuse.
 - `find.rs` (0.36 3a1) and its generated `fold_tables.rs`: `cluster_key`, `Query` (key and KMP table; `Arc`ed by its
   `Matches`), `match_prefix` (type-ahead), `fold_case`. While nothing is matched, ASCII bytes alone in their cluster
   that are not the query's first character are skipped without making keys.
+- `ui/text_find.rs` (0.36 3a2) is the UI's side: `TextEditor::find` holds the query and per-line matches
+  (`Hits::Lines`; `Hits::Whole` for a query with a line break), `hits_in` gives drawing those that show, `hit_from` and
+  `hit_to` the steps, `replace_all` one batched edit.
 - `width.rs`: the per-code-point width is computed by the script (`cell_width`); `cluster_width` adds the cluster
   rules (controls 0, ignorables only 0, at least 1, FE0E / FE0F, flags).
 - `word.rs` (4c1): elements are a code point and the Extend, Format and ZWJ after it (WB4; not after CR, LF,

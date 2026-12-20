@@ -4876,6 +4876,38 @@ How many lines a text input's or text area's text has (line breaks plus 1).
 
 Replace ``str`` indices `start` to `end` with `text` (undoable on its own; no event is queued).
 
+### Ui.set_find(widget, query, *, match_case=False, whole_word=False)
+
+Look for `query` in a text input or text area (0.36; an empty one ends it): every match is underlaid with the theme's
+`find_match` colour, the one selected with `find_current`, as the text changes. Text matches as `unicode.find_all`
+says: case ignored unless `match_case`, however accents were typed, whole words only with `whole_word`; a text
+area's query may hold line breaks. The selection stays: go to a match with `find_next`.
+
+### Ui.find_query(widget)
+
+What `set_find` looks for in a text input or text area: ``(query, match_case, whole_word)``, or None.
+
+### Ui.find_next(widget, forward=True)
+
+Select the next match after the selection (or the last before it), round the text's ends, and scroll to it; a
+selection that is no match is searched too. Whether there is a match. No event is queued.
+
+### Ui.find_status(widget)
+
+``(current, count)``: which match is selected, from 1 (0 when the selection is not a match), and how many there are.
+
+### Ui.replace_match(widget, text)
+
+Replace the match selected with `text` and select the next one (one undo step, no event); when the selection is not a
+match, only go to the next. Whether it replaced: not when `text` does not fit `set_max_chars` either. In a rich text
+area `text` takes the style and link of the match's first character.
+
+### Ui.replace_all(widget, text, *, in_selection=False)
+
+Replace every match (with `in_selection`, those wholly inside the selection) with `text` as one undo step (no event),
+stopping before the first that would take the text past `set_max_chars`: how many. The selection stays on the text
+it was on.
+
 ### Ui.set_wrap(widget, wrap)
 
 Wrap a text area's lines at its width, or let them run on (scrolling sideways; the default). A label (0.35)
@@ -5272,7 +5304,8 @@ labels'), `placeholder` (what fills a grid's box until its thumbnail comes; tran
 focused text field's blinking caret, 0.5 by default; 0 for steady; on `Ui.step`'s clock) and `caret_width` (the
 caret's width in logical pixels, 1). Then `selection_inactive` (0.36: what the selection is underlaid with while
 the window is unfocused), `link` and `link_hover` (0.36: rich labels' links where their style sets no colour, and the
-one under the pointer). `Theme()` is the default dark theme.
+one under the pointer), `find_match` and `find_current` (0.36: what the matches of `Ui.set_find` and the one selected
+are underlaid with). `Theme()` is the default dark theme.
 
 ### Theme.to_text()
 

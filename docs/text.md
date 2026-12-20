@@ -913,6 +913,72 @@ int main(void) {
 }
 ```
 
+### Finding and replacing (0.36)
+
+A text input or text area can look for text in itself. `set_find` takes the query, *match case* and *whole word*
+(text matches as [Unicode text](#unicode-text) says: whatever the case, however accents were typed); from then on every
+match is underlaid with the theme's `find_match` colour, following the text as it is edited, until the query is
+set empty. The rest is a few calls, for a find field and buttons of your own:
+
+- `find_next` selects the next match (or the one before it) and scrolls to it, round the text's ends. The one
+  selected shows in `find_current`, whether or not the field has the focus. Called after the query grew by a letter it
+  stays on the match it has while that still matches, so searching as the user types is `set_find`, `find_next`.
+- `find_status` says which match is selected and how many there are ("3 of 12"). Counting searches the whole text
+  once; after an edit, only the lines that changed.
+- `replace_match` replaces the match selected and goes on to the next; `replace_all` replaces every one, or those in
+  the selection, as one undo step, and leaves the selection and the view where they were. A replacement is never
+  searched again and never cut short by `set_max_chars`: one that does not fit is not made. In a rich text area it
+  takes the style and link of the first character it replaces.
+
+```rust
+use brightkiln::ui::{FindOptions, Ui};
+
+let mut ui = Ui::new(300, 200);
+let notes = ui.add_text_area(ui.root(), "Fire the kiln. Kilns cool slowly.").unwrap();
+ui.set_text_selection(notes, 0, 0).unwrap();
+ui.set_find(notes, "kiln", FindOptions::default()).unwrap();
+ui.find_next(notes, true).unwrap();
+let s = ui.find_status(notes).unwrap();
+assert_eq!((s.current, s.count), (1, 2));
+assert!(ui.replace_match(notes, "oven").unwrap()); // now on "Kiln"
+assert_eq!(ui.replace_all(notes, "Oven", false).unwrap(), 1);
+assert_eq!(ui.text(notes), Some("Fire the oven. Ovens cool slowly."));
+```
+
+```python
+from brightkiln import ui
+
+u = ui.Ui(300, 200)
+notes = u.add_text_area(u.root, "Fire the kiln. Kilns cool slowly.")
+u.set_text_selection(notes, 0, 0)
+u.set_find(notes, "kiln")
+u.find_next(notes)
+assert u.find_status(notes) == (1, 2)
+assert u.replace_match(notes, "oven")
+assert u.replace_all(notes, "Oven") == 1
+assert u.text(notes) == "Fire the oven. Ovens cool slowly."
+```
+
+```c
+#include <string.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkUi *ui = NULL;
+  uint32_t notes = 0, replaced = 0;
+  size_t current = 0, count = 0;
+  const char *text = "Fire the kiln. Kilns cool slowly.";
+  if (bk_ui_new(300, 200, &ui) || bk_ui_add_text_area(ui, BK_UI_ROOT, text, strlen(text), &notes)) return 1;
+  bk_ui_set_text_selection(ui, notes, 0, 0);
+  if (bk_ui_set_find(ui, notes, "kiln", 4, 0) || bk_ui_find_next(ui, notes, 1, NULL)) return 2;
+  if (bk_ui_find_status(ui, notes, &current, &count) || current != 1 || count != 2) return 3;
+  if (bk_ui_replace_match(ui, notes, "oven", 4, &replaced) || !replaced) return 4;
+  if (bk_ui_replace_all(ui, notes, "Oven", 4, 0, &count) || count != 1) return 5;
+  bk_ui_free(ui);
+  return 0;
+}
+```
+
 ## Text layers
 
 The image editor's text layers hold rich text and are drawn by the same engine, through the layer's placement

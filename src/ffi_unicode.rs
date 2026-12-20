@@ -249,6 +249,11 @@ pub(crate) fn find_options(flags: u32) -> Result<FindOptions, i32> {
     Ok(FindOptions { match_case: flags & BK_FIND_MATCH_CASE != 0, whole_word: flags & BK_FIND_WHOLE_WORD != 0 })
 }
 
+pub(crate) fn find_flags(o: FindOptions) -> u32 {
+    let case = if o.match_case { BK_FIND_MATCH_CASE } else { 0 };
+    case | if o.whole_word { BK_FIND_WHOLE_WORD } else { 0 }
+}
+
 /// Where UTF-8 text `query` (`query_len` bytes) is in UTF-8 text `s` (`len` bytes), left to right, none
 /// overlapping: up to `cap` to `arr`, their number to `*count` (0 for an empty query). Case and how accents were
 /// typed (one character, or a letter and U+0301) do not matter unless `flags` (`BK_FIND_*`) say so for case; both

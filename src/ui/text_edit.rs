@@ -7,11 +7,14 @@
 //! text engine, one layout per line (`text_geo.rs`): only the lines that show are laid out and drawn (with wrapping
 //! on, every line is laid out once and its row starts kept until it is edited or the width changes).
 
+#[path = "text_find.rs"]
+mod finding;
 #[path = "text_geo.rs"]
 mod geo;
 #[path = "text_rich.rs"]
 mod rich;
 
+pub use finding::FindStatus;
 pub use geo::set_text_chunks;
 use geo::{Ctx, Lines};
 pub(super) use rich::ClipRuns;
@@ -187,6 +190,8 @@ pub(super) struct TextEditor {
     ph_lay: Option<(PhKey, Arc<crate::text::Layout>)>,
     /// A rich text area's runs (0.36; `None` for plain text).
     rich: Option<Box<Rich>>,
+    /// What [`Ui::set_find`] looks for, and where it is.
+    find: Option<Box<finding::Find>>,
 }
 
 /// What a placeholder's layout was made for: font, size (bits), line height, wrap width (`None`: no wrapping),
@@ -299,6 +304,7 @@ impl TextEditor {
             placeholder: String::new(),
             ph_lay: None,
             rich: None,
+            find: None,
         };
         e.set(text);
         e
@@ -411,6 +417,9 @@ impl TextEditor {
         let kept = self.keep_chunks((l0, c0), (l1, c1), &new, text);
         self.lines.splice(l0..=l1, new);
         self.rows.splice(l0, l1, n);
+        if let Some(f) = &mut self.find {
+            f.splice(l0, l1, n);
+        }
         self.put_kept(l0, n, kept);
         let (mut s, mut cs) = (self.starts[l0], self.cstarts[l0]);
         let mut add = Vec::with_capacity(n - 1);

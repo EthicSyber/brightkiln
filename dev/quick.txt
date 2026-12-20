@@ -1,13 +1,19 @@
-# piece 0.36 3a1: case folding and finding text; type-ahead by the same rule
+# piece 0.36 3a2: find and replace in text inputs and text areas
 features gpu
+lib ui::
 lib unicode::
-doc unicode
-doc ui::views
+doc ui::
 doc TextGuide
-test ffi_text
-test ui_view_gestures
-test ui_views
-test imaging_browse_dialog
+test ui_find
+test ui_text
+test ui_rich_area
+test ui_area_links
+test ui_theme_text
+test ui_bench
+test ffi_ui
+test ffi_ui_text
+c ui_smoke.c
 c text_smoke.c
-pytest test_unicode.py
-pytest test_browse.py
+pytest test_ui.py
+pytest test_ui_text.py
+pytest test_docs.py

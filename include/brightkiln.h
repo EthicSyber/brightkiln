@@ -6801,6 +6801,14 @@ typedef struct {
    * A link's colour while the pointer is over it (`0xRRGGBBAA`; 0.36).
    */
   uint32_t link_hover;
+  /**
+   * What the matches of `bk_ui_set_find` are underlaid with (`0xRRGGBBAA`; 0.36).
+   */
+  uint32_t find_match;
+  /**
+   * What the match selected is underlaid with, in place of the selection's colour (`0xRRGGBBAA`; 0.36).
+   */
+  uint32_t find_current;
 } BkUiTheme;
 
 /**
@@ -15151,6 +15159,71 @@ int32_t bk_ui_replace_range(BkUi *ui,
                             size_t end,
                             const char *s,
                             size_t len);
+
+/**
+ * Looks for `query` (`len` bytes of UTF-8; empty: ends it) in a text input or text area (0.36): every match is
+ * underlaid with the theme's `find_match` colour, the one selected with `find_current`, as the text changes. Text
+ * matches as `bk_unicode_find` says, by the same `flags` (`BK_FIND_*`). The selection stays: go to a match with
+ * `bk_ui_find_next`.
+ */
+int32_t bk_ui_set_find(BkUi *ui,
+                       uint32_t id,
+                       const char *query,
+                       size_t len,
+                       uint32_t flags);
+
+/**
+ * What `bk_ui_set_find` looks for in a text input or text area: the query, as `bk_ui_text` gives text (empty when
+ * nothing is looked for), and its flags to `*flags` (may be null).
+ */
+int32_t bk_ui_find_query(const BkUi *ui,
+                         uint32_t id,
+                         uint8_t *buf,
+                         size_t cap,
+                         size_t *len,
+                         uint32_t *flags);
+
+/**
+ * Selects the next match after the selection (`forward` 0: the last before it), round the text's ends, and scrolls
+ * to it; a selection that is no match is searched too. 1 to `*found` when there is a match, else 0 (may be null).
+ */
+int32_t bk_ui_find_next(BkUi *ui,
+                        uint32_t id,
+                        uint32_t forward,
+                        uint32_t *found);
+
+/**
+ * Which match is selected, from 1 (0: the selection is not a match), to `*current`, and how many there are to
+ * `*count` (either may be null).
+ */
+int32_t bk_ui_find_status(BkUi *ui,
+                          uint32_t id,
+                          size_t *current,
+                          size_t *count);
+
+/**
+ * Replaces the match selected with `len` bytes of UTF-8 and selects the next one (one undo step, no event); when
+ * the selection is not a match, only goes to the next. 1 to `*replaced` when it replaced (may be null), 0 also when
+ * the new text does not fit `bk_ui_set_max_chars`. In a rich text area the new text takes the style and link of the
+ * match's first character.
+ */
+int32_t bk_ui_replace_match(BkUi *ui,
+                            uint32_t id,
+                            const char *s,
+                            size_t len,
+                            uint32_t *replaced);
+
+/**
+ * Replaces every match (`in_selection` not 0: those wholly inside the selection) with `len` bytes of UTF-8 as one
+ * undo step, no event, stopping before the first that would take the text past `bk_ui_set_max_chars`; how many to
+ * `*count` (may be null). The selection stays on the text it was on.
+ */
+int32_t bk_ui_replace_all(BkUi *ui,
+                          uint32_t id,
+                          const char *s,
+                          size_t len,
+                          uint32_t in_selection,
+                          size_t *count);
 
 /**
  * Wraps a text area's lines at its width (`wrap` not 0) or lets them run on (scrolling sideways); a label (0.35)

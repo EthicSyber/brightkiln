@@ -408,7 +408,84 @@ fn links_through_c() {
         ok(bk_ui_theme(ui, &mut th));
         let d = ui::Theme::default();
         assert_eq!((th.link, th.link_hover), (d.link.to_u32(), d.link_hover.to_u32()));
+        assert_eq!((th.find_match, th.find_current), (d.find_match.to_u32(), d.find_current.to_u32()));
         ok(bk_rich_text_free(rich));
+        ok(bk_ui_free(ui));
+    }
+}
+
+fn read_text(f: impl Fn(*mut u8, usize, *mut usize) -> i32) -> String {
+    let mut n = 0;
+    ok(f(null_mut(), 0, &mut n));
+    let mut v = vec![0u8; n];
+    ok(f(v.as_mut_ptr(), n, &mut n));
+    String::from_utf8(v).unwrap()
+}
+
+#[test]
+fn find_and_replace_match_rust() {
+    let given = "One one\nStone, e\u{301} one";
+    let mut r = Ui::new(300, 200);
+    let ra = r.add_text_area(r.root(), given).unwrap();
+    unsafe {
+        let mut ui = null_mut();
+        ok(bk_ui_new(300, 200, &mut ui));
+        let (mut a, mut label) = (0, 0);
+        let (t, tl) = s(given);
+        ok(bk_ui_add_text_area(ui, BK_UI_ROOT, t, tl, &mut a));
+        ok(bk_ui_add_label(ui, BK_UI_ROOT, t, tl, &mut label));
+        let both = |r: &mut Ui| {
+            let (mut p, mut q, mut c, mut n) = (0, 0, 9, 9);
+            ok(bk_ui_text_selection(ui, a, &mut p, &mut q));
+            ok(bk_ui_find_status(ui, a, &mut c, &mut n));
+            assert_eq!(Some((p, q)), r.text_selection(ra));
+            assert_eq!(Some(ui::FindStatus { current: c, count: n }), r.find_status(ra));
+            assert_eq!(read_text(|b, c, n| bk_ui_text(ui, a, b, c, n)), r.text(ra).unwrap());
+        };
+        for (q, flags) in [("one", 0), ("One", BK_FIND_MATCH_CASE), ("ONE", BK_FIND_WHOLE_WORD), ("É", 0), ("", 0)] {
+            let (qp, ql) = s(q);
+            ok(bk_ui_set_find(ui, a, qp, ql, flags));
+            let o = ui::FindOptions { match_case: flags & 1 != 0, whole_word: flags & 2 != 0 };
+            r.set_find(ra, q, o).unwrap();
+            let mut flag = 9;
+            let f: *mut u32 = &mut flag;
+            assert_eq!(read_text(|b, c, n| bk_ui_find_query(ui, a, b, c, n, f)), q);
+            assert_eq!(flag, if q.is_empty() { 0 } else { flags });
+            both(&mut r);
+            for forward in [1, 1, 0] {
+                let mut found = 9;
+                ok(bk_ui_find_next(ui, a, forward, &mut found));
+                assert_eq!(found != 0, r.find_next(ra, forward != 0).unwrap());
+                both(&mut r);
+            }
+            let (wp, wl) = s("two");
+            let mut done = 9;
+            ok(bk_ui_replace_match(ui, a, wp, wl, &mut done));
+            assert_eq!(done != 0, r.replace_match(ra, "two").unwrap());
+            both(&mut r);
+            let mut n = 9;
+            ok(bk_ui_replace_all(ui, a, qp, ql, 0, &mut n));
+            assert_eq!(n, r.replace_all(ra, q, false).unwrap());
+            both(&mut r);
+        }
+        let mut n = 0;
+        ok(bk_ui_find_next(ui, a, 1, null_mut()));
+        ok(bk_ui_find_status(ui, a, null_mut(), null_mut()));
+        ok(bk_ui_replace_match(ui, a, t, 1, null_mut()));
+        ok(bk_ui_replace_all(ui, a, t, 1, 1, null_mut()));
+        ok(bk_ui_find_query(ui, a, null_mut(), 0, &mut n, null_mut()));
+        assert_eq!(bk_ui_set_find(ui, a, t, 1, 8), BK_ERR_INVALID);
+        assert_eq!(bk_ui_set_find(ui, a, null(), 1, 0), BK_ERR_NULL);
+        assert_eq!(bk_ui_find_query(ui, a, null_mut(), 0, null_mut(), null_mut()), BK_ERR_NULL);
+        for id in [label, 99] {
+            assert_eq!(bk_ui_set_find(ui, id, t, 1, 0), BK_ERR_INVALID);
+            assert_eq!(bk_ui_find_query(ui, id, null_mut(), 0, &mut n, null_mut()), BK_ERR_INVALID);
+            assert_eq!(bk_ui_find_next(ui, id, 1, null_mut()), BK_ERR_INVALID);
+            assert_eq!(bk_ui_find_status(ui, id, null_mut(), null_mut()), BK_ERR_INVALID);
+            assert_eq!(bk_ui_replace_match(ui, id, t, 1, null_mut()), BK_ERR_INVALID);
+            assert_eq!(bk_ui_replace_all(ui, id, t, 1, 0, null_mut()), BK_ERR_INVALID);
+        }
+        assert_eq!(bk_ui_find_next(null_mut(), a, 1, null_mut()), BK_ERR_NULL);
         ok(bk_ui_free(ui));
     }
 }

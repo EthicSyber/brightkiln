@@ -1283,6 +1283,102 @@ pub unsafe extern "C" fn bk_ui_replace_range(
     })
 }
 
+/// Looks for `query` (`len` bytes of UTF-8; empty: ends it) in a text input or text area (0.36): every match is
+/// underlaid with the theme's `find_match` colour, the one selected with `find_current`, as the text changes. Text
+/// matches as `bk_unicode_find` says, by the same `flags` (`BK_FIND_*`). The selection stays: go to a match with
+/// `bk_ui_find_next`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_set_find(ui: *mut BkUi, id: u32, query: *const c_char, len: usize, flags: u32) -> i32 {
+    with(ui, |u| {
+        let q = text(query, len, "query")?;
+        ok(u.set_find(WidgetId(id), q, crate::ffi_unicode::find_options(flags)?))
+    })
+}
+
+/// What `bk_ui_set_find` looks for in a text input or text area: the query, as `bk_ui_text` gives text (empty when
+/// nothing is looked for), and its flags to `*flags` (may be null).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_find_query(
+    ui: *const BkUi,
+    id: u32,
+    buf: *mut u8,
+    cap: usize,
+    len: *mut usize,
+    flags: *mut u32,
+) -> i32 {
+    with(ui, |u| {
+        out(len, "the length")?;
+        u.text_len(WidgetId(id)).ok_or_else(|| missing(u, id))?;
+        let (q, o) = u.find_query(WidgetId(id)).unwrap_or_default();
+        put(flags, crate::ffi_unicode::find_flags(o));
+        text_out(q, buf, cap, len);
+        Ok(BK_OK)
+    })
+}
+
+/// Selects the next match after the selection (`forward` 0: the last before it), round the text's ends, and scrolls
+/// to it; a selection that is no match is searched too. 1 to `*found` when there is a match, else 0 (may be null).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_find_next(ui: *mut BkUi, id: u32, forward: u32, found: *mut u32) -> i32 {
+    with(ui, |u| {
+        let f = u.find_next(WidgetId(id), forward != 0).map_err(err)?;
+        put(found, u32::from(f));
+        Ok(BK_OK)
+    })
+}
+
+/// Which match is selected, from 1 (0: the selection is not a match), to `*current`, and how many there are to
+/// `*count` (either may be null).
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_find_status(ui: *mut BkUi, id: u32, current: *mut usize, count: *mut usize) -> i32 {
+    with(ui, |u| {
+        let s = u.find_status(WidgetId(id)).ok_or_else(|| missing(u, id))?;
+        put(current, s.current);
+        put(count, s.count);
+        Ok(BK_OK)
+    })
+}
+
+/// Replaces the match selected with `len` bytes of UTF-8 and selects the next one (one undo step, no event); when
+/// the selection is not a match, only goes to the next. 1 to `*replaced` when it replaced (may be null), 0 also when
+/// the new text does not fit `bk_ui_set_max_chars`. In a rich text area the new text takes the style and link of the
+/// match's first character.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_replace_match(
+    ui: *mut BkUi,
+    id: u32,
+    s: *const c_char,
+    len: usize,
+    replaced: *mut u32,
+) -> i32 {
+    with(ui, |u| {
+        let t = text(s, len, "text")?;
+        let r = u.replace_match(WidgetId(id), t).map_err(err)?;
+        put(replaced, u32::from(r));
+        Ok(BK_OK)
+    })
+}
+
+/// Replaces every match (`in_selection` not 0: those wholly inside the selection) with `len` bytes of UTF-8 as one
+/// undo step, no event, stopping before the first that would take the text past `bk_ui_set_max_chars`; how many to
+/// `*count` (may be null). The selection stays on the text it was on.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_replace_all(
+    ui: *mut BkUi,
+    id: u32,
+    s: *const c_char,
+    len: usize,
+    in_selection: u32,
+    count: *mut usize,
+) -> i32 {
+    with(ui, |u| {
+        let t = text(s, len, "text")?;
+        let n = u.replace_all(WidgetId(id), t, in_selection != 0).map_err(err)?;
+        put(count, n);
+        Ok(BK_OK)
+    })
+}
+
 /// Wraps a text area's lines at its width (`wrap` not 0) or lets them run on (scrolling sideways); a label (0.35)
 /// wraps at the width the layout gives it, its height following its lines.
 #[no_mangle]

@@ -1961,7 +1961,7 @@ viewport, and a removed or never-made id is `BK_ERR_INVALID` (as is a call that 
 - **Look**: `BkUiStyle` holds four `BkUiStateColors` (normal, hovered, pressed, disabled; `0xRRGGBBAA`), the default
   padding, `text_px` and `border_width`; `BkUiTheme` holds one style per kind and part (panels, splits, tabs, scroll
   boxes and scrollbars, docks, floating windows and drop targets, views, rows and column headers, menus, dialogs and
-  their title bars, colour pickers), the focus, selection (`selection_inactive` while the window is unfocused) and
+  their title bars, colour pickers), the focus, selection (`selection_inactive` while the window is unfocused), search (`find_match`, `find_current`) and
   `dim` colours, the theme-wide lengths, and the text caret's `caret_blink` (seconds per phase on `bk_ui_step`'s
   clock, 0.5; 0 steady) and `caret_width` (logical pixels, 1). Its first field, `struct_size`, is set by the caller
   before any call (`BkUiTheme t = {.struct_size = sizeof(BkUiTheme)};`), so later versions can add fields at the
@@ -2571,6 +2571,14 @@ character offsets). An offset inside a character is refused with `BK_ERR_INVALID
   grow to their lines; 1 or 0), `bk_ui_set_undo_limit` / `bk_ui_undo_limit(ui, id, &limit)` (1000 by
   default), `bk_ui_undo`/`_redo` (1 if there was a step, no event), `_can_undo`/`_can_redo`. Typing groups into one
   undo step until a pause of a second on `bk_ui_step`'s clock.
+- Find and replace (0.36): `bk_ui_set_find(ui, id, query, len, flags)` looks for text in a field (an empty query ends
+  it; `BK_FIND_MATCH_CASE`, `BK_FIND_WHOLE_WORD`; text matches as `bk_unicode_find` says), underlaying its matches
+  with the theme's `find_match` and the one selected with `find_current` as the text changes; `bk_ui_find_next(ui,
+  id, forward, &found)` selects the next or the one before, round the ends, and scrolls to it, `bk_ui_find_status(ui,
+  id, &current, &count)` says which of how many it is (from 1; 0 for none), `bk_ui_replace_match(ui, id, s, len,
+  &replaced)` replaces the one selected and goes on, `bk_ui_replace_all(ui, id, s, len, in_selection, &count)` replaces
+  them all as one undo step, and `bk_ui_find_query` gives the query back. None queues an event; the pointers but the
+  length may be null.
 - The clipboard: by default a string kept in the Ui. `bk_ui_set_clipboard(ui, &clipboard)` gives your own as a
   `BkUiClipboard`: `get(user, buf, cap, &len)` writes at most `cap` bytes and the full length and returns 1 (or 0 if
   empty; it is called again with a larger buffer when the text did not fit), and `set(user, s, len)`. Null goes back to

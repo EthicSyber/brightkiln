@@ -167,6 +167,10 @@ pub struct Theme {
     /// What the selection is underlaid with while the window does not have the keyboard focus
     /// ([`Ui::set_window_focus`](super::Ui::set_window_focus); 0.36), as macOS greys it.
     pub selection_inactive: Color,
+    /// What the matches of [`Ui::set_find`](super::Ui::set_find) are underlaid with (0.36).
+    pub find_match: Color,
+    /// What the match selected is underlaid with, in place of the selection's colour (0.36).
+    pub find_current: Color,
     /// The colour of links in rich labels ([`Ui::hovered_link`](super::Ui::hovered_link); 0.36) whose own style
     /// leaves the colour unset.
     pub link: Color,
@@ -470,6 +474,8 @@ impl Default for Theme {
             tree_indent: 16.0,
             selection: rgba(66, 120, 220, 128),
             selection_inactive: rgba(128, 128, 136, 96),
+            find_match: rgba(255, 196, 64, 72),
+            find_current: rgba(255, 140, 0, 168),
             link: rgba(110, 168, 255, 255),
             link_hover: rgba(166, 204, 255, 255),
             hover_fade: 0.0,

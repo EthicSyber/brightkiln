@@ -146,7 +146,8 @@ class _CTheme(Structure):
         (n, c_float) for n in _LENGTHS] + [
         ("selection", c_uint32)] + [(n, c_float) for n in _TRANSITIONS] + [("dim", c_uint32)] + [
         ("thumbnail", _CStyle), ("placeholder", c_uint32), ("thumbnail_gap", c_float), ("caret_blink", c_float),
-        ("caret_width", c_float), ("selection_inactive", c_uint32), ("link", c_uint32), ("link_hover", c_uint32)]
+        ("caret_width", c_float), ("selection_inactive", c_uint32), ("link", c_uint32), ("link_hover", c_uint32),
+        ("find_match", c_uint32), ("find_current", c_uint32)]
 
     def __init__(self):
         super().__init__()
@@ -399,6 +400,12 @@ _sig = {
     "bk_ui_text_chars_to_bytes": [_P, _W, c_size_t, POINTER(c_size_t)],
     "bk_ui_text_line_count": [_P, _W, POINTER(c_size_t)],
     "bk_ui_replace_range": [_P, _W, c_size_t, c_size_t] + _TEXT,
+    "bk_ui_set_find": [_P, _W] + _TEXT + [c_uint32],
+    "bk_ui_find_query": [_P, _W, c_void_p, c_size_t, POINTER(c_size_t), POINTER(c_uint32)],
+    "bk_ui_find_next": [_P, _W, c_uint32, POINTER(c_uint32)],
+    "bk_ui_find_status": [_P, _W, POINTER(c_size_t), POINTER(c_size_t)],
+    "bk_ui_replace_match": [_P, _W] + _TEXT + [POINTER(c_uint32)],
+    "bk_ui_replace_all": [_P, _W] + _TEXT + [c_uint32, POINTER(c_size_t)],
     "bk_ui_set_wrap": [_P, _W, c_int32],
     "bk_ui_wrap": [_P, _W],
     "bk_ui_set_undo_limit": [_P, _W, c_size_t],
@@ -1417,7 +1424,8 @@ class Theme:
     thumbnail comes (transparent for nothing), and `thumbnail_gap`, the space between a grid's items. Last
     `caret_blink`, seconds per phase of a focused text field's blinking caret (0.5; 0 for steady; on `Ui.step`'s
     clock) and `caret_width`, the caret's width in logical pixels (1). Then `selection_inactive` (0.36), what the
-    selection is underlaid with while the window is unfocused, and `link` and `link_hover`, the colours of a rich
+    selection is underlaid with while the window is unfocused, and `find_match` and `find_current`, what a search's matches and the one
+    selected are underlaid with (`Ui.set_find`), and `link` and `link_hover`, the colours of a rich
     label's links (where their own style sets none) and of the one under the pointer. `Theme()` is the default dark
     theme."""
 
@@ -1425,7 +1433,8 @@ class Theme:
                                                                                    "thumbnail_gap", "caret_blink",
                                                                                    "caret_width",
                                                                                    "selection_inactive", "link",
-                                                                                   "link_hover")
+                                                                                   "link_hover", "find_match",
+                                                                                   "find_current")
 
     def __init__(self):
         c = _CTheme()
@@ -1444,6 +1453,7 @@ class Theme:
         self.caret_blink, self.caret_width = c.caret_blink, c.caret_width
         self.selection_inactive = _color_out(c.selection_inactive)
         self.link, self.link_hover = _color_out(c.link), _color_out(c.link_hover)
+        self.find_match, self.find_current = _color_out(c.find_match), _color_out(c.find_current)
 
     @staticmethod
     def _from_c(c):
@@ -1468,6 +1478,7 @@ class Theme:
         c.caret_blink, c.caret_width = _num(self.caret_blink, "caret_blink"), _num(self.caret_width, "caret_width")
         c.selection_inactive = _rgba(self.selection_inactive)
         c.link, c.link_hover = _rgba(self.link), _rgba(self.link_hover)
+        c.find_match, c.find_current = _rgba(self.find_match), _rgba(self.find_current)
         return c
 
     def to_text(self):
@@ -2830,6 +2841,58 @@ class Ui:
         t = _text(text)
         a, b = self._to_byte(widget, start, "start"), self._to_byte(widget, end, "end")
         _check(_L.bk_ui_replace_range(self._handle, _id(widget), a, b, t, len(t)))
+
+    def set_find(self, widget, query, *, match_case=False, whole_word=False):
+        """Look for `query` in a text input or text area (0.36; an empty one ends it): every match is underlaid with
+        the theme's `find_match` colour, the one selected with `find_current`, as the text changes. Text matches as
+        `unicode.find_all` says: case ignored unless `match_case`, however accents were typed, whole words only with
+        `whole_word`; a text area's query may hold line breaks. The selection stays: go to a match with `find_next`."""
+        q = _text(query)
+        flags = (1 if _bool(match_case, "match_case") else 0) | (2 if _bool(whole_word, "whole_word") else 0)
+        _check(_L.bk_ui_set_find(self._handle, _id(widget), q, len(q), flags))
+
+    def find_query(self, widget):
+        """What `set_find` looks for in a text input or text area: ``(query, match_case, whole_word)``, or None."""
+        flags = c_uint32()
+
+        def read(handle, wid, buf, cap, n):
+            return _L.bk_ui_find_query(handle, wid, buf, cap, n, ctypes.byref(flags))
+
+        q = _read_text(read, self._handle, _id(widget))
+        return (q, flags.value & 1 != 0, flags.value & 2 != 0) if q else None
+
+    def find_next(self, widget, forward=True):
+        """Select the next match after the selection (or the last before it), round the text's ends, and scroll to it;
+        a selection that is no match is searched too. Whether there is a match. No event is queued."""
+        found = c_uint32()
+        _check(_L.bk_ui_find_next(self._handle, _id(widget), _bool(forward, "forward"), ctypes.byref(found)))
+        return found.value != 0
+
+    def find_status(self, widget):
+        """``(current, count)``: which match is selected, from 1 (0 when the selection is not a match), and how many
+        there are."""
+        a, n = c_size_t(), c_size_t()
+        _check(_L.bk_ui_find_status(self._handle, _id(widget), ctypes.byref(a), ctypes.byref(n)))
+        return (a.value, n.value)
+
+    def replace_match(self, widget, text):
+        """Replace the match selected with `text` and select the next one (one undo step, no event); when the
+        selection is not a match, only go to the next. Whether it replaced: not when `text` does not fit
+        `set_max_chars` either. In a rich text area `text` takes the style and link of the match's first character."""
+        t = _text(text)
+        done = c_uint32()
+        _check(_L.bk_ui_replace_match(self._handle, _id(widget), t, len(t), ctypes.byref(done)))
+        return done.value != 0
+
+    def replace_all(self, widget, text, *, in_selection=False):
+        """Replace every match (with `in_selection`, those wholly inside the selection) with `text` as one undo step
+        (no event), stopping before the first that would take the text past `set_max_chars`: how many. The selection
+        stays on the text it was on."""
+        t = _text(text)
+        n = c_size_t()
+        _check(_L.bk_ui_replace_all(self._handle, _id(widget), t, len(t), _bool(in_selection, "in_selection"),
+                                    ctypes.byref(n)))
+        return n.value
 
     def set_wrap(self, widget, wrap):
         """Wrap a text area's lines at its width, or let them run on (scrolling sideways; the default). A label (0.35)

@@ -324,6 +324,16 @@
   finding does: `strass` finds `Straße`, and an accent typed as one character finds a file name that macOS keeps
   as letter and mark. `ui::starts_with_folded` takes its prefix in any case (it had to come lowercased). Typing
   `stras` alone no longer gets at `Straße`: its `s` would be half of the `ß`.
+- 0.36 3a2: find and replace in text inputs and text areas. `Ui::set_find` looks for a query in a field (as
+  `unicode::find` matches, with its `FindOptions`): every match is underlaid with the theme's new `find_match` colour,
+  the one selected with `find_current`, focused or not, and they follow the text as it is edited. `Ui::find_next` goes
+  to the next match or the one before, round the ends; `Ui::find_status` gives which one it is and how many there are;
+  `Ui::replace_match` replaces it and goes on; `Ui::replace_all` replaces every one (or those inside the selection)
+  as one undo step, the selection staying on its text. New text takes the style and link of the match's first
+  character in a rich text area, and is never cut short by `set_max_chars`. From C `bk_ui_set_find`,
+  `_find_query`, `_find_next`, `_find_status`, `_replace_match`, `_replace_all` and the two colours at
+  `BkUiTheme`'s end; from Python the same as `Ui` methods. Lines are searched when they first show or are counted,
+  and again only after they change. The text guide has a chapter on it.
 
 ## 0.35.0 (2026-12-11)
 
