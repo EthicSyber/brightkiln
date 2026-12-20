@@ -226,6 +226,27 @@ fn the_guide_names_every_command_widget_and_script_word() {
         "resolution",
         "16_bits",
         "transparent",
+        "text",
+        "family",
+        "size",
+        "bold",
+        "italic",
+        "underline",
+        "strikethrough",
+        "color",
+        "clear",
+        "find",
+        "find.query",
+        "find.count",
+        "find.previous",
+        "find.next",
+        "find.close",
+        "find.match_case",
+        "find.whole_word",
+        "find.in_selection",
+        "find.replacement",
+        "find.replace",
+        "find.replace_all",
     ] {
         if !chapter.contains(&format!("`dialog.{part}`")) {
             missing.push(format!("dialog part {part}"));
@@ -265,6 +286,7 @@ fn the_guide_names_every_command_widget_and_script_word() {
 fn the_guides_app_scripts_run() {
     let blocks = script_blocks(&app_chapter());
     assert!(!blocks.is_empty(), "the guide's app chapter has an app-script block");
+    assert_eq!(blocks.iter().filter(|b| b.contains("card.bkimage")).count(), 1, "the worked script");
     for (i, b) in blocks.iter().enumerate() {
         let out = temp(&format!("block{i}"));
         let mut o = ScriptOptions { out: out.clone(), ..Default::default() };
@@ -276,7 +298,7 @@ fn the_guides_app_scripts_run() {
             assert!(s.is_file());
         }
         // what the worked script says it writes
-        if i == 0 {
+        if b.contains("card.bkimage") {
             assert!(r.quit, "{:?}", r.notes);
             for f in ["card.bkimage", "card.png", "card-shot.png", "settings/settings.txt", "settings/layout.txt"] {
                 assert!(out.join(f).is_file(), "{f}");
@@ -284,6 +306,11 @@ fn the_guides_app_scripts_run() {
             let doc = brightkiln::imaging::doc::open(out.join("card.bkimage"), &Default::default()).unwrap();
             assert_eq!((doc.document.width(), doc.document.height()), (240, 160));
             assert_eq!(doc.document.layers().len(), 3);
+        }
+        // the Text dialog's
+        if b.contains("dialog.underline") {
+            assert_eq!(r.screenshots.len(), 1);
+            assert!(!r.notes.iter().any(|n| n.contains("Text:") || n.contains("Text |")), "{:?}", r.notes);
         }
         let _ = fs::remove_dir_all(&out);
     }

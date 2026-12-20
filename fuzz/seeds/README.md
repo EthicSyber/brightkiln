@@ -8,7 +8,8 @@ cargo fuzz run editor_app fuzz/corpus/editor_app fuzz/seeds/editor_app -- -detec
 ```
 
 - `editor_app`: app scripts (a first byte of 0, then the lines: the demo's and the editor guide's worked script) and
-  user actions (4 bytes each); `text-fields-*` (4c2b2) lean on the target's own labels and text area.
+  user actions (4 bytes each); `text-fields-*` (4c2b2) lean on the target's own labels and text area,
+  `text-00` to `text-14` (0.36 3b2) on the Text dialog.
 - `session_script`: session scripts as text (a first byte of 0, then a script editor_lab writes) and random sessions
   (an odd first byte).
 - `ui_events`: event sequences (4 bytes each); `text-fields-*` (4c2b2) lean on the text fields' events (labels'

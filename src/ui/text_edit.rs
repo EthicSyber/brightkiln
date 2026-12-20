@@ -925,9 +925,9 @@ impl Ui {
         self.editor(id).map(|e| (e.anchor, e.caret))
     }
 
-    /// For the find bar: how many changes a text field's text has had, the selection (in the text's order) and whether
-    /// it goes over a line break.
-    pub(super) fn text_state(&self, id: WidgetId) -> Option<(u64, (usize, usize), bool)> {
+    /// For the find bar and the editor app's Text dialog: how many changes a text field's text has had, the selection
+    /// (in the text's order) and whether it goes over a line break.
+    pub(crate) fn text_state(&self, id: WidgetId) -> Option<(u64, (usize, usize), bool)> {
         self.editor(id).map(|e| {
             let (a, b) = e.sel();
             (e.edits, (a, b), e.lc(a).0 != e.lc(b).0)

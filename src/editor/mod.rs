@@ -42,6 +42,7 @@ mod panels;
 mod run;
 mod script;
 mod settings;
+mod text_dialog;
 
 #[cfg(feature = "window")]
 pub use run::run;
@@ -220,8 +221,9 @@ pub struct App {
     asking: Option<(WidgetId, DocId)>,
     /// The New dialog and its fields (width, height, resolution, 16 bits, transparent).
     new_dialog: Option<(WidgetId, [WidgetId; 5])>,
-    /// The Text dialog open for the text tool: the dialog, its text area, and the document asking.
-    text_dialog: Option<(WidgetId, WidgetId, DocId)>,
+    /// The text tool's Text dialog (made when first asked for), and what it is open for.
+    text_dialog: Option<text_dialog::TextDialog>,
+    text_session: Option<text_dialog::Session>,
     closing: Option<Closing>,
     /// A Save As opened to save a document being closed.
     save_then_close: Option<DocId>,
@@ -408,6 +410,7 @@ impl App {
             asking: None,
             new_dialog: None,
             text_dialog: None,
+            text_session: None,
             closing: None,
             save_then_close: None,
             done: false,
@@ -1100,6 +1103,7 @@ impl App {
         self.update_views(false);
         self.refresh_panels();
         self.refresh_step_dialog();
+        self.refresh_text_dialog();
         self.refresh_image_marks();
         self.refresh_commands();
     }
@@ -1174,7 +1178,7 @@ impl App {
             while let Some(ev) = d.tools.poll() {
                 match ev {
                     // the text tool asks for text: the Text dialog (once the events are read)
-                    ToolEvent::TextWanted { text, .. } => wanted = Some((d.id, text)),
+                    ToolEvent::TextWanted { .. } => wanted = Some(d.id),
                     ToolEvent::Refused(why) => notes.push(format!("{}: {why}", d.name)),
                     ToolEvent::StepMade(_) | ToolEvent::ViewChanged | ToolEvent::GuidesChanged => d.dirty = true,
                     // the colours panel's Pick: the colour sampled becomes the foreground
@@ -1190,8 +1194,8 @@ impl App {
         if let Some(c) = sampled {
             self.set_color(false, c);
         }
-        if let Some((id, text)) = wanted {
-            if let Err(e) = self.ask_text(id, &text) {
+        if let Some(id) = wanted {
+            if let Err(e) = self.ask_text(id) {
                 self.notes.push(format!("the Text dialog: {e}"));
             }
         }
@@ -1274,7 +1278,7 @@ impl App {
                 return;
             }
         }
-        if self.step_dialog_event(&e) || self.geometry_event(&e) || self.panel_event(&e) {
+        if self.text_event(&e) || self.step_dialog_event(&e) || self.geometry_event(&e) || self.panel_event(&e) {
             return;
         }
         match e.kind {
@@ -1329,7 +1333,8 @@ impl App {
     }
 
     /// Runs a command by name: the app's (`file.new`, `file.open`, `file.save`, `file.save_as`, `file.export`,
-    /// `file.close`, `file.recent_clear`, `app.quit`, `window.next`, `window.previous`) or the active document's
+    /// `file.close`, `file.recent_clear`, `app.quit`, `window.next`, `window.previous`; in the Text dialog `text.bold`,
+    /// `text.italic` and `text.underline`) or the active document's
     /// tools' ([`Tools::commands`]). False for a name neither knows.
     pub fn run_command(&mut self, name: &str) -> Result<bool, ImagingError> {
         match name {
@@ -1370,6 +1375,7 @@ impl App {
                 Some(u) => self.set_units(u),
                 None => return Ok(false),
             },
+            n if n.starts_with("text.") => return Ok(self.text_command(n)),
             "window.next" | "window.previous" => self.cycle(name == "window.next"),
             n if n.starts_with("layer.") => {
                 let ran = self.layer_command(n)?;

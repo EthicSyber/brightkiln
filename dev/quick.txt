@@ -1,9 +1,19 @@
-# piece 0.36 3b1: rich text through the editor's tools
+# piece 0.36 3b2: the Text dialog styles a selection
 features gpu
-doc tools::Tools
+lib editor::
+lib text::
+lib ui::
+doc editor
 test api_conventions
-test imaging_doc_tools
-test imaging_doc_tools_paint
-test ffi_imaging_doc_tools
-pytest test_imaging_doc_tools.py
+test editor_app
+test editor_dialogs
+test editor_guide
+test editor_panels
+test editor_script
+test editor_text
+test image_editor
+test ui_area_links
+test ui_rich_area
+pytest test_editor.py
+pytest test_image_editor.py
 pytest test_docs.py

@@ -355,6 +355,18 @@
 - Fixed on the way (0.36 3b1): a new text layer in a family (the text tool's `text.family` option) took only the first
   of the faces the document has for it, so bold text was emboldened from the regular face though the document held the
   bold one. It takes every face of the family now.
+- 0.36 3b2: the editor app's Text dialog styles any part of a text layer. The dialog shows the layer's text in its own
+  styles, with a row of controls for the selected text (family, size, bold, italic, underline, strikethrough, colour,
+  clear; blank where it differs), Ctrl+B, Ctrl+I and Ctrl+U (Command on a Mac), and a find bar (Ctrl+F, Ctrl+H). With
+  nothing selected a change is for the text typed next. Sizes show in proportion to the root style's at the size of the
+  app's text, from 9 to 72 pixels, on a light or dark ground by the root's colour, and what is not touched goes back to
+  the layer exactly; OK is one `"add text"` or `"edit text"` step, none when nothing changed. The family menu offers
+  the fonts of the document's text layers, lent to the `Ui` while the dialog is open. An underline the root style has
+  can be taken off a part of the text (it moves from the root to the rest). `App::text_dialog_text` gives the text the
+  dialog would give; app scripts reach its parts by name (`dialog.bold`, `dialog.size`, `dialog.find.query`, ...) and
+  its commands (`text.bold`, `text.italic`, `text.underline`). The editor guide has a chapter on it, and `editor_app`
+  fuzzes it. Text typed over everything in the dialog takes the root style (before, the old spans stayed where they
+  fitted).
 
 ## 0.35.0 (2026-12-11)
 

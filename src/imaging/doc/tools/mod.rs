@@ -29,6 +29,7 @@ use crate::keys::{
     BK_K_X, BK_K_Z,
 };
 use crate::ui::{Chord, Platform, Scope, Ui, UiError};
+pub(crate) use fills::doc_fonts;
 use std::collections::VecDeque;
 
 /// The most samples one event may carry.

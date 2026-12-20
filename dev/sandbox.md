@@ -2099,3 +2099,23 @@ GitHub). None of this applies on the maintainer's Mac.
 - `python/brightkiln/_imaging_doc.py` has a `_text` of its own (from `imaging`): the text module is `_textmod` there, as
   in `ui.py`.
 - The setup job (apt, Rust 1.91, pip, swap, cbindgen, cargo-fuzz) took about 8 minutes, all of it reachable.
+
+## The Text dialog (0.36, 3b2)
+
+- A rich text area takes a style's pixel sizes as physical pixels: `em` of the root's size follows the UI's scale.
+- `flat::flat_spans` drops a decoration set to none (nothing to draw), so an area's runs are read from its spans
+  themselves where "no lines here" must be kept; the runs between the spans have to be cut at the links' edges, or a
+  span pushed back crosses a link and is refused (found by the random test in `text_dialog.rs`).
+- A dialog kept between openings keeps its fields' texts: the size field's old text was taken for one just typed at the
+  next opening. Clear every field when it opens.
+- An app script run twice into one output folder starts from the first run's settings (the tools' colours with them):
+  empty the folder first when looking at screenshots.
+- `clippy` (1.97, 1.91) flags `1usize as *mut T` (`manual_dangling_ptr`): `std::ptr::dangling_mut`.
+- `rich_area` failed once here on its own model, not the area: replacing every line break of `"\n\n\n"`, the model took
+  each match's style after replacing the later ones, the area (one edit) from the text as it was. The model now takes
+  every style first.
+- Fuzzing 3b (sandbox, 7 minutes each, beside the check jobs): `tool_events` 4 727 runs, `tools_ffi_calls` 6 348,
+  `session_script` 1 811, `ui_events` 1 267; `editor_app` 513, then 912 in 10 minutes from its new `text-*` seeds;
+  `rich_area` 69 666 in 10 minutes with its model fixed; all clean.
+- The whole check job (one resumable script: each step leaves a marker once it exits 0) took about 3 hours on 2 cores
+  beside fuzzing and another tree's builds.

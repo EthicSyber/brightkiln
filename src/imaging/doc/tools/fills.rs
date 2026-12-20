@@ -555,6 +555,14 @@ impl Tools {
         }
     }
 
+    /// The text layer the text wanted is of (none for a new one).
+    pub(crate) fn wanted_layer(&self) -> Option<LayerId> {
+        match self.text_for {
+            Some(TextFor::Layer(id)) => Some(id),
+            _ => None,
+        }
+    }
+
     /// Puts `text` in the layer wanted: a new one made with the options, or the one there, changed by `put`.
     fn put_text(
         &mut self,

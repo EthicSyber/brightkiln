@@ -42,6 +42,9 @@ pub(super) struct Rich {
     pub out: OnceCell<RichText>,
     /// How links were last laid out: the theme's link colours and the tag under the pointer (0.36 2b2b).
     pub links: (Color, Color, u64),
+    /// The root's decoration is each run's own unless the run sets one, rather than drawn across them all, so a run
+    /// can be without it (0.36 3b2: the editor app's Text dialog).
+    pub own_lines: bool,
 }
 
 /// The runs of the text a rich area last copied, kept by the `Ui` beside the text it put on the clipboard (0.36
@@ -208,8 +211,14 @@ impl TextEditor {
     fn make_rich(&mut self) {
         if self.rich.is_none() {
             let runs = self.lines.iter().map(|l| runs_for(l, &plain(), 0).remove(0)).collect();
-            self.rich =
-                Some(Box::new(Rich { root: Style::new(), runs, typing: None, out: OnceCell::new(), links: NO_LINKS }));
+            self.rich = Some(Box::new(Rich {
+                root: Style::new(),
+                runs,
+                typing: None,
+                out: OnceCell::new(),
+                links: NO_LINKS,
+                own_lines: false,
+            }));
         }
     }
 
@@ -294,6 +303,7 @@ impl TextEditor {
             typing: None,
             out: OnceCell::new(),
             links: NO_LINKS,
+            own_lines: false,
         }));
     }
 
@@ -355,7 +365,12 @@ impl TextEditor {
         let Some(r) = &self.rich else {
             return RichText::new(piece, crate::ui::label::ui_root(ctx.font, ctx.px, ctx.lh));
         };
-        let mut out = RichText::new(piece, area_root_style(&r.root, ctx));
+        let mut root = area_root_style(&r.root, ctx);
+        let lines = flat::own_lines(&r.root).filter(|_| r.own_lines);
+        if lines.is_some() {
+            root = flat::clear(&root, flat::DECORATION);
+        }
+        let mut out = RichText::new(piece, root);
         let mut line = r.runs[l].clone();
         if let Some((at, n)) = pre {
             let p = self.starts[l] + at;
@@ -369,8 +384,10 @@ impl TextEditor {
         let mut at = 0usize;
         let (color, hover, hot) = r.links;
         for run in &line {
-            if *run.style != Style::default() || run.tag != 0 {
-                let _ = out.push_tagged_span(at..at + run.len, (*run.style).clone(), run.tag);
+            let lines = lines.as_ref().filter(|_| run.style.text_decoration_line.is_none());
+            if *run.style != Style::default() || run.tag != 0 || lines.is_some() {
+                let style = lines.map_or_else(|| (*run.style).clone(), |l| flat::with_lines(&run.style, l, ctx.px));
+                let _ = out.push_tagged_span(at..at + run.len, style, run.tag);
             }
             if run.tag != 0 && run.style.color.is_none() {
                 // The link's colour: the same range pushed later, inside the run's span.
@@ -489,6 +506,66 @@ impl Ui {
         e.set_rich(rich, &root);
         self.edited(id, true, false);
         Ok(())
+    }
+
+    /// [`Ui::set_rich_text`] on a text area whose runs each carry the root's decoration unless they set their own
+    /// (`Rich::own_lines`; 0.36 3b2). A root size in `em` is not for this call.
+    pub(crate) fn set_area_own_lines(&mut self, id: WidgetId, rich: &RichText) -> Result<(), UiError> {
+        self.area_set_rich(id, rich)?;
+        if let Some(r) = self.editor_mut(id).and_then(|e| e.rich.as_mut()) {
+            r.own_lines = true;
+        }
+        Ok(())
+    }
+
+    /// The flat styles in bytes `start..end` of a text area, each once, as [`Ui::text_style_at`] takes them: with
+    /// `start == end`, the one text typed there would take. None for other widgets or an invalid range.
+    pub(crate) fn area_styles(&mut self, id: WidgetId, start: usize, end: usize) -> Option<Vec<Arc<Style>>> {
+        self.area_range(id, start, end).ok()?;
+        let e = self.editor(id)?;
+        if start == end {
+            return Some(vec![e.inherit_at(start, end).0]);
+        }
+        let mut v: Vec<Arc<Style>> = Vec::new();
+        for r in e.runs_of(start, end).into_iter().flatten() {
+            if !v.iter().any(|s| Arc::ptr_eq(s, &r.style) || **s == *r.style) {
+                v.push(r.style);
+            }
+        }
+        if v.is_empty() {
+            v.push(e.inherit_at(start, start).0); // only line breaks
+        }
+        Some(v)
+    }
+
+    /// Change the flat style of each run of bytes `start..end` of a text area with `f`, as one undo step (none when
+    /// nothing changes), or with `start == end` the style the next typed text takes at the caret.
+    pub(crate) fn area_restyle(
+        &mut self,
+        id: WidgetId,
+        start: usize,
+        end: usize,
+        f: &mut dyn FnMut(&Style) -> Style,
+    ) -> Result<(), UiError> {
+        self.area_range(id, start, end)?;
+        let e = self.editor_mut(id).expect("checked above");
+        let changed = if start == end {
+            e.restyle_typing(start, f);
+            false
+        } else {
+            e.restyle(start, end, &mut |r| {
+                let s = f(&r.style);
+                let style = if s == *r.style { r.style.clone() } else { Arc::new(s) };
+                Run { len: r.len, style, tag: r.tag }
+            })
+        };
+        self.edited(id, changed, false);
+        Ok(())
+    }
+
+    /// Forget the styles kept beside the clipboard's text: it pastes plain from now on.
+    pub(crate) fn drop_rich_clip(&mut self) {
+        self.rich_clip = None;
     }
 
     /// Add a text area showing rich text ([`Ui::add_text_area`], then [`Ui::set_rich_text`]): its spans folded into
@@ -627,23 +704,7 @@ impl Ui {
         let rgba = [text.r, text.g, text.b, text.a].map(|v| f32::from(v) / 255.0);
         self.area_range(id, start, end).ok()?;
         let root = self.area_root(id)?;
-        let e = self.editor(id)?;
-        let styles: Vec<Arc<Style>> = if start == end {
-            vec![e.inherit_at(start, end).0]
-        } else {
-            let mut v: Vec<Arc<Style>> = Vec::new();
-            for line in e.runs_of(start, end) {
-                for r in line {
-                    if !v.iter().any(|s| Arc::ptr_eq(s, &r.style) || **s == *r.style) {
-                        v.push(r.style);
-                    }
-                }
-            }
-            if v.is_empty() {
-                v.push(e.inherit_at(start, start).0); // only line breaks
-            }
-            v
-        };
+        let styles = self.area_styles(id, start, end)?;
         let mut out: Option<Style> = None;
         for s in styles {
             let rep = flat::report(&s.compute(&root), rgba);

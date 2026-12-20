@@ -217,7 +217,7 @@ impl TextFont {
     }
 
     /// The face as the text layer's font set holds it.
-    fn reader(&self) -> font::Face {
+    pub(crate) fn reader(&self) -> font::Face {
         self.0.reader.clone()
     }
 

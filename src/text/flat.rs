@@ -259,6 +259,40 @@ pub(crate) fn property_mask<'a>(names: impl IntoIterator<Item = &'a str>) -> Opt
     Some(mask)
 }
 
+/// The decoration's properties, as [`property_mask`] gives them for `text-decoration`.
+pub(crate) const DECORATION: u16 = 0b1111 << 8;
+
+/// The decoration a style draws, if it has any line: a style with nothing but it, its colour set when it is not the
+/// text's own (`currentcolor` is the colour `s` gives, so text in another colour keeps the line's).
+pub(crate) fn own_lines(s: &Style) -> Option<Style> {
+    has_lines(s).then(|| Style {
+        color: s.color,
+        text_decoration_line: s.text_decoration_line,
+        text_decoration_color: s.text_decoration_color,
+        text_decoration_style: s.text_decoration_style,
+        text_decoration_thickness: s.text_decoration_thickness,
+        ..Style::default()
+    })
+}
+
+/// `s` with the decoration [`own_lines`] gave for its root, whose size is `root_px`, as its own.
+pub(crate) fn with_lines(s: &Style, lines: &Style, root_px: f32) -> Style {
+    let sized = s.font_size.is_some();
+    Style {
+        text_decoration_line: lines.text_decoration_line,
+        text_decoration_color: match lines.text_decoration_color {
+            None if s.color.is_some() => Some(lines.color.unwrap_or(Computed::default().color)),
+            c => c,
+        },
+        text_decoration_style: lines.text_decoration_style,
+        text_decoration_thickness: lines.text_decoration_thickness.map(|t| match t {
+            DecorationThickness::Length(Length::Em(e)) if sized => DecorationThickness::Length(Length::Px(e * root_px)),
+            t => t,
+        }),
+        ..s.clone()
+    }
+}
+
 /// `base` without the properties in `mask` ([`property_mask`]).
 pub(crate) fn clear(base: &Style, mask: u16) -> Style {
     let mut s = base.clone();

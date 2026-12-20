@@ -1321,8 +1321,8 @@ settings; changing a `TextLayer` through `History::edit` is the same step. Addin
 Settings out of their ranges (styles that do not read back from their CSS, at most 4096 spans and 64 fonts, an area
 of 2²⁰ pixels a side), and a drawing past 32 768 pixels a side or 2²⁶ in all, are refused. The history keeps the
 settings as they were (and the pixels they drew, so undoing draws nothing). The text tool clicks point text and
-drags area text; the app's Text dialog edits the text, the options bar sets new layers' family, size, bold, italic,
-underline, alignment and line spacing. Styling a part of a layer's text in the app comes with 0.36.
+drags area text; the app's [Text dialog](#the-text-dialog) edits the text and styles any part of it (0.36), and the
+options bar sets new layers' family, size, bold, italic, underline, alignment and line spacing.
 
 **0.34's text layers.** Files of versions 2 to 4 and 0.34's scripts held one font, a size, a colour and a line
 spacing; they read as rich text layers drawn where 0.34 drew them (the root style holding the size, colour and the
@@ -3548,6 +3548,58 @@ for the new size and the anchor the old canvas keeps; Rotate Canvas > Arbitrary 
 Image > Mode turns the document to 8 or 16 bits per channel, switches [linear light](#colour), and assigns or
 converts its colour profile.
 
+### The Text dialog
+
+The text tool's click on a text layer, or its click or drag for a new one, opens the **Text dialog** (0.36): the
+text in its own styles, with a row of controls that show the selected text's look and change it.
+
+| Control | What it does | Windows, Linux | Mac |
+| --- | --- | --- | --- |
+| The family | A menu of bk_sans and the families the document's text layers have fonts for; a font of another layer's is added to this one. |  |  |
+| The size | In the layer's pixels, taken on Enter, or when another place is clicked. |  |  |
+| B (`text.bold`) | Bold: on, or off when all of the selected text is bold. | Ctrl+B | Cmd+B |
+| I (`text.italic`) | Italic. | Ctrl+I | Cmd+I |
+| U (`text.underline`) | Underline. | Ctrl+U | Cmd+U |
+| S | Strikethrough. |  |  |
+| The colour | A colour dialog for the selected text. |  |  |
+| Clear | Takes every style off, back to the layer's root style (links stay). |  |  |
+
+Where the selected text differs a control is blank. With nothing selected a change is for the text typed next. Ctrl+F
+opens a [find bar](text.md#finding-and-replacing-036) and Ctrl+H one that replaces; Ctrl+Z undoes inside the dialog.
+**OK** gives the text to the layer as one step, `"add text"` or `"edit text"` (none when nothing changed), and
+**Cancel** leaves the layer as it was.
+
+The dialog shows sizes in proportion: the root style's at the size of the app's own text, the others by it, none
+under 9 pixels or over 72 (the size field says what they are); line heights, letter spacing and line thicknesses go
+with them. What is shown is only a picture of the text: values not touched go back exactly. The ground is light or
+dark, whichever the root's colour stands out on. The layer keeps its root style, but for an underline (or another
+line) taken off a part of the text: CSS draws the root's line across everything inside it, so it moves from the root
+to the text that still has it. The styles of text copied in the dialog paste in the same dialog only; elsewhere it
+pastes plain.
+
+```app-script
+brightkiln editor script 1
+size 1024 640
+command file.new
+set dialog.width "420"
+set dialog.height "120"
+answer 1
+command tool.text
+click canvas 20 30                # away from text: a new layer, asked for in the Text dialog
+type "Fired at "
+key primary+b                     # what is typed next is bold
+type "1200 degrees"
+answer 1
+click canvas 30 50                # on the text: its dialog again, all of it selected
+key primary+f
+set dialog.find.query "degrees"
+click dialog.find.next            # the word found is selected ...
+click dialog.underline            # ... and underlined
+answer 1
+wait
+screenshot "text.png"
+```
+
 ### The settings folder
 
 What the app keeps between runs lives in a **settings folder** of four text files, read when it starts and written
@@ -3616,7 +3668,11 @@ shows it), or `at X Y` (a point of the window, in physical pixels). Shortcuts fo
   `dialog.channel`; New's `dialog.width`, `dialog.height`, `dialog.resolution`, `dialog.16_bits` and
   `dialog.transparent`; Image Size's and Canvas Size's `dialog.width`, `dialog.height`, `dialog.keep` and
   `dialog.choice`; Rotate's `dialog.angle` and `dialog.choice`; the layer name's `dialog.name`; a colour's
-  `dialog.picker`.
+  `dialog.picker`; the Text dialog's `dialog.text` (the text area), `dialog.family`, `dialog.size`, `dialog.bold`,
+  `dialog.italic`, `dialog.underline`, `dialog.strikethrough`, `dialog.color` and `dialog.clear`, and its find bar
+  `dialog.find` with `dialog.find.query`, `dialog.find.count`, `dialog.find.previous`, `dialog.find.next`,
+  `dialog.find.close`, `dialog.find.match_case`, `dialog.find.whole_word`, `dialog.find.in_selection`,
+  `dialog.find.replacement`, `dialog.find.replace` and `dialog.find.replace_all`.
 
 Screenshots, the files answered to file dialogs and the settings folder (`settings` inside it, unless given) go
 into the **output folder**; `open` paths are relative to the **base folder** (the current folder unless given). The
@@ -3765,7 +3821,9 @@ edits points only, Levels the master channel only, and the filter dialogs offer 
 draws the layers given over transparency, so a layer blending with layers not merged may look different after.
 App scripts set fields without the events a user's typing makes (`type` makes them), answer file dialogs by path
 (the dialog's own browsing is not driven) and cannot drive native windows; `answer file` refuses an extension the
-dialog does not offer (an image format in Save As, a layered one in Export).
+dialog does not offer (an image format in Save As, a layered one in Export). The Text dialog offers no line
+heights, letter spacing, or lines in colours and styles of their own (text that has them keeps them), and a text
+layer's alignment is set when it is made.
 
 ## Errors and limits
 

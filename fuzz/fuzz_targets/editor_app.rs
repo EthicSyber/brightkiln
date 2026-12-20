@@ -5,7 +5,9 @@
 //! draws, and quitting answers every question. 4c2b2 adds a panel of its own in the app's window: a label that
 //! wraps at the width it is given, one at a fixed width with an ellipsis, a rich label and a wrapping text area,
 //! their texts and widths changed, arrow keys with modifiers into the focused field, the window's focus coming
-//! back; after every frame the focused text field and the area check themselves (`Ui::check_text_field`).
+//! back; after every frame the focused text field and the area check themselves (`Ui::check_text_field`). 3b2 opens the
+//! Text dialog with the text tool and uses its controls, keys and find bar on pieces of its text; the text it would
+//! give is always one a text layer takes.
 use brightkiln::editor::{run_script, App, AppOptions, ScriptOptions, SCRIPT_HEADER};
 use brightkiln::imaging::doc::Document;
 use brightkiln::imaging::Depth;
@@ -82,6 +84,80 @@ fn extra(ui: &mut Ui) -> Option<[WidgetId; 5]> {
     ui.set_size(area, Size::Fill(1.0), Size::Fixed(50.0)).ok()?;
     ui.set_placeholder(area, "Notes").ok()?;
     Some([col, wrap, fixed, rich, area])
+}
+
+/// One step with the Text dialog (0.36 3b2): opened by a click of the text tool on the canvas, text typed, a piece
+/// selected, a control clicked, a size set, a key pressed, the colour or the family menu answered.
+fn text_dialog(a: &mut App, v: u8, p: u8, q: u8) {
+    const PARTS: [&str; 9] =
+        ["bold", "italic", "underline", "strikethrough", "clear", "family", "color", "find.next", "find.replace_all"];
+    let Some(area) = a.widget_named("dialog.text") else {
+        if a.ui().dialogs().is_empty() {
+            let _ = a.run_command("tool.text");
+            if let Some((x, y)) = a.active().and_then(|d| a.canvas_to_window(d, f64::from(p % 40), f64::from(q % 30))) {
+                a.pointer_moved(x, y);
+                a.pointer_button(1, true, x, y);
+                a.pointer_button(1, false, x, y);
+            }
+        }
+        return;
+    };
+    let click = |a: &mut App, name: &str| {
+        a.frame_layout();
+        if let Some(r) = a.widget_named(name).and_then(|w| a.ui().rect(w)) {
+            let (x, y) = (r.x + r.w / 2, r.y + r.h / 2);
+            a.pointer_moved(x, y);
+            a.pointer_button(1, true, x, y);
+            a.pointer_button(1, false, x, y);
+        }
+    };
+    match v % 16 {
+        0 => {
+            let _ = a.ui_mut().focus(area);
+            if a.ui().text_len(area).unwrap_or(0) < 300 {
+                a.type_text(TEXTS[p as usize % TEXTS.len()]);
+            }
+        }
+        1..=3 => {
+            let text = a.ui().text(area).unwrap_or("").to_string();
+            let on = |v: u8| {
+                let mut i = usize::from(v) * text.len() / 255;
+                while !text.is_char_boundary(i) {
+                    i -= 1;
+                }
+                i
+            };
+            a.ui_mut().set_text_selection(area, on(p), on(q.wrapping_mul(3))).expect("offsets on characters");
+        }
+        4 => {
+            let s = ["12", "64", "0.5", "300px", "x", ""][p as usize % 6];
+            if let Some(w) = a.widget_named("dialog.size") {
+                let _ = a.ui_mut().focus(w);
+                let _ = a.ui_mut().set_text(w, s);
+                if p & 64 != 0 {
+                    a.key(BK_K_RETURN, true, false, Default::default());
+                    a.key(BK_K_RETURN, false, false, Default::default());
+                }
+            }
+        }
+        5 => {
+            let k = [BK_K_B, BK_K_I, BK_K_U, BK_K_Z, BK_K_Y, BK_K_C, BK_K_V, BK_K_F, BK_K_H][p as usize % 9];
+            a.key(k, true, false, brightkiln::actions::Mods::CTRL);
+            a.key(k, false, false, brightkiln::actions::Mods::CTRL);
+        }
+        6 => {
+            if let Some(w) = a.widget_named("dialog.picker") {
+                let _ = a.ui_mut().set_color_picker_value(w, [u16::from(p), u16::from(q), 40, 255]);
+            }
+        }
+        7 => {
+            for k in [BK_K_DOWN, BK_K_RETURN] {
+                a.key(k, true, false, Default::default());
+                a.key(k, false, false, Default::default());
+            }
+        }
+        _ => click(a, &format!("dialog.{}", PARTS[p as usize % PARTS.len()])),
+    }
 }
 
 /// The one folder the app's file dialogs may show (clicks can make and rename folders there): never the user's.
@@ -208,6 +284,7 @@ fuzz_target!(|data: &[u8]| {
                     }
                 }
             }
+            8 if b(3) >= 160 => text_dialog(&mut a, b(1), b(2), b(3)),
             8 => {
                 for n in ["dialog.width", "dialog.height", "dialog.angle", "dialog.gamma.text", "dialog.name"] {
                     if let Some(w) = a.widget_named(n) {
@@ -252,6 +329,11 @@ fuzz_target!(|data: &[u8]| {
         }
         t += 0.05;
         a.frame(t);
+        if let Some(text) = a.text_dialog_text() {
+            let mut l = brightkiln::imaging::doc::TextLayer::new("");
+            l.text = text;
+            l.check().expect("the Text dialog's text is one a layer takes");
+        }
         let ui = a.ui_mut();
         for w in ui.focused().into_iter().chain(own.map(|w| w[4])) {
             if let Err(e) = ui.check_text_field(w) {

@@ -153,6 +153,10 @@ impl Default for FontSet {
     }
 }
 
+/// The name of a family [`FontSet::drop_families`] took out whose faces keep their places (no style names it: a
+/// control character is no part of a family's name).
+const DROPPED: &str = "\u{0}";
+
 /// The most faces a set holds.
 const MAX_FACES: usize = 65_536;
 
@@ -224,6 +228,38 @@ impl FontSet {
             ids.push(self.add(Face::new(shared.clone(), i)?)?);
         }
         Ok(ids)
+    }
+
+    /// Takes the families whose names start with `prefix` out (0.36; fonts a dialog showed for a while). Their faces
+    /// at the end of the set are dropped; ids of faces added after them stay what they were, so one between keeps its
+    /// place with bk_sans in it, in a family no style can name.
+    pub(crate) fn drop_families(&mut self, prefix: &str) {
+        let gone = |f: &SetFamily| f.name.starts_with(prefix) || f.name == DROPPED;
+        for s in &mut self.faces {
+            if self.families[s.family].name.starts_with(prefix) {
+                if let Some(f) = bk_sans() {
+                    s.face = f;
+                }
+            }
+        }
+        while self.faces.last().is_some_and(|s| gone(&self.families[s.family])) {
+            let s = self.faces.pop().expect("there is one");
+            self.families[s.family].faces.retain(|&i| i != self.faces.len());
+        }
+        for f in &mut self.families {
+            if f.name.starts_with(prefix) {
+                f.name = DROPPED.to_string();
+            }
+        }
+        while self.families.last().is_some_and(|f| f.name == DROPPED && f.faces.is_empty()) {
+            self.families.pop();
+        }
+        let n = self.families.len();
+        self.generics.retain(|g| g.1 < n);
+        self.fallback.retain(|&f| f < n);
+        if self.default_family >= n {
+            self.default_family = 0;
+        }
     }
 
     /// The family names, in the order first added.

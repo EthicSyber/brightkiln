@@ -298,8 +298,12 @@ fuzz_target!(|data: &[u8]| {
                     assert_eq!(ui.replace_all(area, with, inside).unwrap(), v.len());
                     v
                 };
-                for h in hits.into_iter().rev() {
-                    let look = model.bytes[h.start].clone().unwrap_or_else(|| model.inherit(h.start, h.end));
+                // Every match's style comes from the text as it was (one edit), not from what replaced later ones.
+                let looks: Vec<_> = hits
+                    .iter()
+                    .map(|h| model.bytes[h.start].clone().unwrap_or_else(|| model.inherit(h.start, h.end)))
+                    .collect();
+                for (h, look) in hits.into_iter().zip(looks).rev() {
                     let new = with.bytes().map(|c| (c != b'\n').then(|| look.clone()));
                     model.bytes.splice(h.clone(), new);
                     model.text.replace_range(h, with);

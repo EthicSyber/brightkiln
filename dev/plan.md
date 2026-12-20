@@ -535,6 +535,26 @@ document's other text layers by family, every face of the first layer that has i
 family list uses too), and never dropped from a layer that stops naming them; C gives null when no text is wanted, as
 `bk_ui_rich_text` does for a plain label. Next: 3b2 (the Text dialog: the style row, Cmd/Ctrl+B, I, U, the find bar).
 
+## 3b2: done
+
+The Text dialog styles a selection (`src/editor/text_dialog.rs`): the style row, Cmd/Ctrl+B, I and U, the find bar, the
+layer's text in its own styles. Decided on the way: `Shown` maps the layer's values to the ones the area shows and back
+by a table per property (`Pairs`: each shown value stands for one, two that would meet moved a last bit apart), so
+untouched values go back exactly; sizes show as `em` of the root's (the `Ui`'s rich areas take pixel sizes as physical
+pixels, so pixels would not follow the scale), from 9 to 72 logical pixels, lengths in `em` of their text's size; the
+text goes back as given when the area's reads back as it first did, else flat; a control's value equal to the root's is
+left unset. The root's underline (the text option's) is CSS's, drawn across every span, so the area has an internal
+mode where each run carries the root's decoration unless it sets its own (`Rich::own_lines`), and the root's moves to
+the spans only when some text is without one of its lines. The document's fonts are lent to the `Ui`'s font set under
+prefixed names (`Ui::lend_fonts`, `drop_fonts`, `FontSet::drop_families`) and taken back at the close, and the rich
+clipboard with them. The dialog is made at its first opening and kept (commands and their shortcuts cannot be removed).
+A size typed and not entered is for the text selected when it was typed. `App::text_dialog_text` (public, Rust) gives
+the text the dialog would give, as `step_dialog_text` does for steps. Open: typing over a selection that starts a line
+takes the style after it, so text typed over everything is in the root's style (2b2's rule); alignment and line spacing
+of a layer already made are not in the app yet.
+
+Piece 3 is complete: `scripts/test_all.sh`, then piece 4 (platform services) in a fresh chat.
+
 ## How pieces go (from 0.33)
 
 - One tarball per sub-piece, each on top of the one before, applied with `tar xmf`; each checked on the Mac with
@@ -625,10 +645,10 @@ Carried as they were at the release; the imaging points are where the editor may
   their own outlines, centred over an average lowercase letter (mark attachment comes with Type III's shaping); a
   soft hyphen is drawn as a hyphen by fonts that show it, but layout treats it as ignorable (a hyphen at a break
   there is for later).
-- 6a: rich text in the editor app is whole-layer (the root style from the options bar); styling a selection
-  needs rich text areas in the UI (0.36). A 0.34 script recorded with hashes may fail them on text steps (a code
-  here and there at glyph edges from 32-bit positions); play it `without_hashes`. Area text has no vertical
-  alignment, and its box is resized by its frame's numbers, not by handles on the canvas.
+- 6a: rich text in the editor app is whole-layer (the root style from the options bar); styling a selection needs rich
+  text areas in the UI (0.36). Done in 0.36 3b2 (the Text dialog). A 0.34 script recorded with hashes may fail them on
+  text steps (a code here and there at glyph edges from 32-bit positions); play it `without_hashes`. Area text has no
+  vertical alignment, and its box is resized by its frame's numbers, not by handles on the canvas.
 - 6c1: Rust lacked glyph bitmaps and pens that C and Python had (the C API was built on crate-private functions;
   `FontSet::glyph_bitmap` and `PositionedGlyph::pen_at` added). 0.36's library pass should check Rust against C and
   Python for any other call only the C API reaches; `unicode::EastAsianWidth` has no abbreviation method in Rust

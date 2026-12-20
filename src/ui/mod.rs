@@ -1623,6 +1623,20 @@ impl Ui {
         Ok(FontId(self.fonts.len() as u32))
     }
 
+    /// Add fonts for a while (0.36; the editor app's Text dialog shows a document's fonts): faces under names starting
+    /// with `prefix`, which rich text can name, until [`Ui::drop_fonts`].
+    pub(crate) fn lend_fonts(&mut self, prefix: &str, fonts: impl IntoIterator<Item = (crate::font::Face, String)>) {
+        for (face, name) in fonts {
+            let _ = self.set.add_as(face, &format!("{prefix}{name}"));
+        }
+    }
+
+    /// Take the fonts under names starting with `prefix` out again: nothing laid out may use them any more.
+    pub(crate) fn drop_fonts(&mut self, prefix: &str) {
+        self.set.drop_families(prefix);
+        self.draw_dirty = true;
+    }
+
     /// The font a label or button is drawn with (`FontId(1)`, the built-in font, by default).
     pub fn set_font(&mut self, id: WidgetId, font: FontId) -> Result<(), UiError> {
         if font.0 == 0 || font.0 as usize > self.fonts.len() {

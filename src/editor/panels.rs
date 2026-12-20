@@ -87,7 +87,7 @@ pub(super) struct Panels {
 pub(super) const PANELS: [(&str, &str); 5] =
     [("layers", "Layers"), ("history", "History"), ("colors", "Colours"), ("navigator", "Navigator"), ("info", "Info")];
 
-fn swatch_style(ui: &Ui, c: [f32; 4]) -> WidgetStyle {
+pub(super) fn swatch_style(ui: &Ui, c: [f32; 4]) -> WidgetStyle {
     let base = ui.theme().button;
     let to = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
     let col = Color::new(to(c[0]), to(c[1]), to(c[2]), 255);
@@ -249,7 +249,10 @@ impl App {
     /// `dialog.status`, `dialog.graph` and `dialog.channel`; Image Size's and Canvas Size's `dialog.width`,
     /// `dialog.height`, `dialog.keep` and `dialog.choice`, Rotate's `dialog.angle` and `dialog.choice`; the layer
     /// name's `dialog.name`; a colour dialog's `dialog.picker`; New's `dialog.width`, `dialog.height`, `dialog.resolution`, `dialog.16_bits` and
-    /// `dialog.transparent`; the text tool's Text dialog's `dialog.text`. Scripts name widgets this way.
+    /// `dialog.transparent`; the text tool's Text dialog's `dialog.text` (its text area), `dialog.family`,
+    /// `dialog.size`, `dialog.bold`, `dialog.italic`, `dialog.underline`, `dialog.strikethrough`, `dialog.color` and
+    /// `dialog.clear` (0.36), and its find bar `dialog.find` with the bar's parts (`dialog.find.query`,
+    /// `dialog.find.replace_all`, ..., as [`FindBarPart`](crate::ui::FindBarPart)'s). Scripts name widgets this way.
     pub fn widget_named(&self, name: &str) -> Option<WidgetId> {
         if let Some(&w) = self.panels.names.get(name) {
             return Some(w);
