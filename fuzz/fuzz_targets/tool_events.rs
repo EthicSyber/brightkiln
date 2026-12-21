@@ -167,7 +167,9 @@ fuzz_target!(|data: &[u8]| {
                         // styled text (0.36): the wanted text with more at its start and a fuzzed span
                         rich.replace_range(0..0, text).unwrap();
                         let n = rich.text().len();
-                        let (p, q) = (usize::from(b) % (n + 1), usize::from(a & 127) % (n + 1));
+                        // (on characters: the text has letters of several bytes)
+                        let on = |i: usize| (0..=i).rev().find(|&i| rich.text().is_char_boundary(i)).unwrap_or(0);
+                        let (p, q) = (on(usize::from(b) % (n + 1)), on(usize::from(a & 127) % (n + 1)));
                         let css = STYLES[usize::from(b) % STYLES.len()];
                         let style = brightkiln::text::Style::from_css(css).unwrap();
                         rich.push_tagged_span(p.min(q)..p.max(q), style, u64::from(b & 3)).unwrap();

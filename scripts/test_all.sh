@@ -1,13 +1,16 @@
 #!/usr/bin/env sh
 # Everything that can run locally in one go. Optional tools are skipped with a notice.
-# A step that runs longer than BK_STEP_MINUTES (default 45) is stopped and named, with the processes it was
-# waiting on, so the run fails instead of stalling. On a Mac the run keeps the machine awake (caffeinate).
+# A run that stops moving is stopped and named, with the processes it was waiting on, so it fails instead of
+# stalling: one process (a test binary, a C test, pytest; compilers and cargo aside) running longer than
+# BK_STALL_MINUTES (default 20), or a step longer than BK_STEP_MINUTES (default 150). On a Mac the run keeps the
+# machine awake (caffeinate).
 if [ "$(uname)" = "Darwin" ] && [ -z "$BK_AWAKE" ] && command -v caffeinate >/dev/null; then
   BK_AWAKE=1 exec caffeinate -dims sh "$0" "$@"
 fi
 set -e
 cd "$(dirname "$0")/.."
-BK_STEP_MINUTES=${BK_STEP_MINUTES:-45}
+BK_STEP_MINUTES=${BK_STEP_MINUTES:-150}
+BK_STALL_MINUTES=${BK_STALL_MINUTES:-20}
 bk_state=$(mktemp -d "${TMPDIR:-/tmp}/bk_test_all.XXXXXX")
 bk_start=$(date +%s)
 step() {
@@ -21,18 +24,34 @@ bk_under() {
     while (more) { more = 0; for (k in up) if (!(k in d) && (up[k] in d)) { d[k] = 1; more = 1 } }
     for (k in d) if (k != root) print k }'
 }
+# Of the processes listed in `$1`, those that are no compiler, cargo or shell and have run longer than `$2` seconds.
+bk_stuck() {
+  for p in $(cat "$1"); do ps -o pid= -o etime= -o comm= -p "$p" 2>/dev/null; done | awk -v most="$2" '{
+    n = split($2, dt, "-"); hms = dt[n]; days = (n > 1) ? dt[1] : 0
+    k = split(hms, f, ":"); s = 0; for (i = 1; i <= k; i++) s = s * 60 + f[i]; s += days * 86400
+    m = split($3, path, "/"); name = path[m]
+    if (name ~ /^(cargo|rustc|clippy-driver|rustdoc|cc|clang|ld|caffeinate|sh|bash|zsh|dash|xvfb-run|Xvfb|sleep|ps|awk)$/) next
+    if (s > most) print $1 }'
+}
 bk_watch() {
+  set +e  # (a grep that finds nothing must not end the watcher)
   while sleep 20; do
     kill -0 "$1" 2>/dev/null || exit 0
     [ -f "$bk_state/step" ] || continue
     t=$(sed -n 1p "$bk_state/step"); name=$(sed -n 2p "$bk_state/step")
-    [ $(( $(date +%s) - t )) -gt $(( BK_STEP_MINUTES * 60 )) ] || continue
-    printf '%s\n' "$name" > "$bk_state/stalled"
-    printf '\nSTALLED: "%s" ran over %s minutes (BK_STEP_MINUTES); stopping it. Waiting were:\n' \
-      "$name" "$BK_STEP_MINUTES" >&2
     me=$(cat "$bk_state/watcher")
     bk_under "$me" > "$bk_state/mine"; echo "$me" >> "$bk_state/mine"
-    pids=$(bk_under "$1" | grep -vxF -f "$bk_state/mine")
+    bk_under "$1" | grep -vxF -f "$bk_state/mine" > "$bk_state/pids"
+    if [ $(( $(date +%s) - t )) -gt $(( BK_STEP_MINUTES * 60 )) ]; then
+      why="the step ran over $BK_STEP_MINUTES minutes (BK_STEP_MINUTES)"
+    elif [ -n "$(bk_stuck "$bk_state/pids" $(( BK_STALL_MINUTES * 60 )))" ]; then
+      why="a process ran over $BK_STALL_MINUTES minutes (BK_STALL_MINUTES)"
+    else
+      continue
+    fi
+    printf '%s\n' "$name" > "$bk_state/stalled"
+    printf '\nSTALLED: in "%s", %s; stopping it. Waiting were:\n' "$name" "$why" >&2
+    pids=$(cat "$bk_state/pids")
     for p in $pids; do ps -o pid= -o etime= -o command= -p "$p" 2>/dev/null | cut -c1-200 >&2; done
     kill -TERM $pids 2>/dev/null; sleep 5; kill -KILL $pids 2>/dev/null
     exit 0

@@ -2126,3 +2126,8 @@ GitHub). None of this applies on the maintainer's Mac.
   Ctrl+C, under dash and bash: each ends with its line, no processes or state folder left behind.
 - Under `set -e` an EXIT trap stops at its first failing command (a `kill` of a watcher already gone): the trap
   starts with `set +e`. The watcher must leave its own subshells out of what it stops (they are under the script too).
+- The watcher runs under the script's `set -e`: a `grep` that finds nothing (no processes yet) ended it silently.
+  It starts with `set +e`. Tried again: a process held past a 1-minute stall limit is stopped, three 40-second
+  processes in one step are not, a step past its limit is stopped, and failing and passing runs end as before.
+- Fixed on the way: `tool_events` (3b1's styled text) pushed a span at byte offsets inside a character (the Mac found
+  it after 279 000 runs): its offsets now move back to a character's start.
