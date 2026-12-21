@@ -2131,3 +2131,5 @@ GitHub). None of this applies on the maintainer's Mac.
   processes in one step are not, a step past its limit is stopped, and failing and passing runs end as before.
 - Fixed on the way: `tool_events` (3b1's styled text) pushed a span at byte offsets inside a character (the Mac found
   it after 279 000 runs): its offsets now move back to a character's start.
+- Third version: no step limit by default; "no new process for 30 minutes" instead. Tried with 1-minute limits: a
+  lone `sleep` and a lone long process are stopped, eight 20-second processes in a step are not.

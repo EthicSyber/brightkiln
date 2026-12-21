@@ -2,14 +2,16 @@
 # Everything that can run locally in one go. Optional tools are skipped with a notice.
 # A run that stops moving is stopped and named, with the processes it was waiting on, so it fails instead of
 # stalling: one process (a test binary, a C test, pytest; compilers and cargo aside) running longer than
-# BK_STALL_MINUTES (default 20), or a step longer than BK_STEP_MINUTES (default 150). On a Mac the run keeps the
+# BK_STALL_MINUTES (default 20), or no new process started for BK_QUIET_MINUTES (default 30; a compiler or cargo
+# hung). Steps may take as long as they take (BK_STEP_MINUTES limits each, if set). On a Mac the run keeps the
 # machine awake (caffeinate).
 if [ "$(uname)" = "Darwin" ] && [ -z "$BK_AWAKE" ] && command -v caffeinate >/dev/null; then
   BK_AWAKE=1 exec caffeinate -dims sh "$0" "$@"
 fi
 set -e
 cd "$(dirname "$0")/.."
-BK_STEP_MINUTES=${BK_STEP_MINUTES:-150}
+BK_STEP_MINUTES=${BK_STEP_MINUTES:-0}
+BK_QUIET_MINUTES=${BK_QUIET_MINUTES:-30}
 BK_STALL_MINUTES=${BK_STALL_MINUTES:-20}
 bk_state=$(mktemp -d "${TMPDIR:-/tmp}/bk_test_all.XXXXXX")
 bk_start=$(date +%s)
@@ -23,6 +25,13 @@ bk_under() {
     d[root] = 1; more = 1
     while (more) { more = 0; for (k in up) if (!(k in d) && (up[k] in d)) { d[k] = 1; more = 1 } }
     for (k in d) if (k != root) print k }'
+}
+# The seconds since the newest of the processes listed in `$1` started (none: 0).
+bk_newest() {
+  for p in $(cat "$1"); do ps -o etime= -p "$p" 2>/dev/null; done | awk 'BEGIN { least = -1 } {
+    n = split($1, dt, "-"); hms = dt[n]; days = (n > 1) ? dt[1] : 0
+    k = split(hms, f, ":"); s = 0; for (i = 1; i <= k; i++) s = s * 60 + f[i]; s += days * 86400
+    if (least < 0 || s < least) least = s } END { print (least < 0) ? 0 : least }'
 }
 # Of the processes listed in `$1`, those that are no compiler, cargo or shell and have run longer than `$2` seconds.
 bk_stuck() {
@@ -42,8 +51,10 @@ bk_watch() {
     me=$(cat "$bk_state/watcher")
     bk_under "$me" > "$bk_state/mine"; echo "$me" >> "$bk_state/mine"
     bk_under "$1" | grep -vxF -f "$bk_state/mine" > "$bk_state/pids"
-    if [ $(( $(date +%s) - t )) -gt $(( BK_STEP_MINUTES * 60 )) ]; then
+    if [ "$BK_STEP_MINUTES" -gt 0 ] && [ $(( $(date +%s) - t )) -gt $(( BK_STEP_MINUTES * 60 )) ]; then
       why="the step ran over $BK_STEP_MINUTES minutes (BK_STEP_MINUTES)"
+    elif [ "$(bk_newest "$bk_state/pids")" -gt $(( BK_QUIET_MINUTES * 60 )) ]; then
+      why="no new process started for $BK_QUIET_MINUTES minutes (BK_QUIET_MINUTES)"
     elif [ -n "$(bk_stuck "$bk_state/pids" $(( BK_STALL_MINUTES * 60 )))" ]; then
       why="a process ran over $BK_STALL_MINUTES minutes (BK_STALL_MINUTES)"
     else

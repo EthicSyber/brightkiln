@@ -32,10 +32,12 @@ and the commits are pushed after it passes. The sandbox still runs every check a
 focused check covers what only the Mac shows (NEON code, Metal, timings).
 
 `scripts/test_all.sh` cannot stall (0.36, after 3b2): on a Mac it runs under `caffeinate -dims`, and each step
-prints the minutes so far. A process under it (a test binary, a C test, pytest; not cargo, compilers or shells) that
-runs longer than `BK_STALL_MINUTES` (20 by default), or a step longer than `BK_STEP_MINUTES` (150), is stopped and
-named with the processes it was waiting on. (A first version stopped any step after 45 minutes: the Mac's headless
-`cargo test` step alone takes longer, about 11 minutes to build and over 35 to run, its longest binary 71 s.) It ends with `test_all.sh OK`, `FAILED in "<step>"` or `STALLED in "<step>"`. Fuzzing
+prints the minutes so far. It stops a run, naming the step and the processes it was waiting on, when one process (a
+test binary, a C test, pytest; not cargo, compilers or shells) runs longer than `BK_STALL_MINUTES` (20 by default),
+or no new process has started for `BK_QUIET_MINUTES` (30: a compiler or cargo hung). Steps have no time limit unless
+`BK_STEP_MINUTES` is set: on the Mac the headless `cargo test` step takes over 2.5 hours (about 11 minutes to build,
+35 for the test binaries, the doc tests the rest, each compiled on its own), so the first two versions, with a step
+limit of 45 and then 150 minutes, stopped runs that were moving. Fuzzing
 on the Mac needs `cargo +nightly fuzz run -O <target> ...` (stable refuses `-Z`; the sandbox uses
 `RUSTC_BOOTSTRAP=1` instead), and is not run beside `test_all.sh`, whose slow tests it would push past their limits.
 
