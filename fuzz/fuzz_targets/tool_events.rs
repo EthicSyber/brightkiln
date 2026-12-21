@@ -172,7 +172,11 @@ fuzz_target!(|data: &[u8]| {
                         let (p, q) = (on(usize::from(b) % (n + 1)), on(usize::from(a & 127) % (n + 1)));
                         let css = STYLES[usize::from(b) % STYLES.len()];
                         let style = brightkiln::text::Style::from_css(css).unwrap();
-                        rich.push_tagged_span(p.min(q)..p.max(q), style, u64::from(b & 3)).unwrap();
+                        // (refused, changing nothing, when it crosses one of the layer's spans: they must nest)
+                        let before = rich.clone();
+                        if rich.push_tagged_span(p.min(q)..p.max(q), style, u64::from(b & 3)).is_err() {
+                            assert_eq!(rich, before);
+                        }
                         if tools.set_rich_text(&mut hist, &mut view, &rich).is_ok() && !rich.text().is_empty() {
                             assert_eq!(tools.wanted_rich_text(&hist).as_ref(), Some(&rich));
                         }

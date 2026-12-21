@@ -2133,3 +2133,6 @@ GitHub). None of this applies on the maintainer's Mac.
   it after 279 000 runs): its offsets now move back to a character's start.
 - Third version: no step limit by default; "no new process for 30 minutes" instead. Tried with 1-minute limits: a
   lone `sleep` and a lone long process are stopped, eight 20-second processes in a step are not.
+- Fixed on the way, again in `tool_events`: its fuzzed span could cross one of the layer's own spans (the Mac found
+  it in 18 000 runs), which rich text refuses. A refused span is now left out, and the text is checked unchanged. The
+  Mac's input passes here; 15 minutes from it clean (35 474 runs).
