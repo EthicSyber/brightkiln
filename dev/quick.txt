@@ -1,18 +1,11 @@
-# piece 0.36 4c2: files dragged out of the file dialogs and the browser
+# piece 0.36 4 (after 4c2): macOS folder watching never waits on fseventsd
 features default
 decls platform
-lib ui::
-lib editor::
-doc ui
-test api_conventions
-test ui_view_gestures
-test ui_views
-test ffi_ui_gestures
+lib platform::
+lib imaging::browse
+test platform_watch
+test imaging_browse
 test imaging_browse_dialog
-test ffi_imaging_browse
 test editor_app
-c imaging_browse_smoke.c
-c display_smoke.c -DBK_WINDOW
+pytest test_platform.py
 pytest test_browse.py
-pytest test_drag_files.py
-pytest test_docs.py

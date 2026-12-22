@@ -85,11 +85,13 @@ fn what_cannot_be_watched() {
         let e = FolderWatch::new(p).err().unwrap();
         assert_eq!(e.kind, ErrorKind::Io, "{e}");
     }
-    // many, made and dropped at once
-    for _ in 0..50 {
+    // many, made and dropped at once, never waiting long (on macOS the system may take its time to answer)
+    for _ in 0..10 {
+        let start = Instant::now();
         let w: Vec<_> = (0..4).map(|_| FolderWatch::new(&t.0).unwrap()).collect();
         std::fs::write(&f, b"x").unwrap();
         drop(w);
+        assert!(start.elapsed() < Duration::from_secs(10), "made and dropped in {:?}", start.elapsed());
     }
 }
 

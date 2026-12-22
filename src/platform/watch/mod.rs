@@ -138,7 +138,7 @@ impl FolderWatch {
     }
 
     /// Whether the watch still goes on: it is over once the folder itself is removed, renamed (not told on Windows)
-    /// or unmounted.
+    /// or unmounted, and on macOS when the system refuses it after `new` stopped waiting for its answer.
     pub fn is_live(&self) -> bool {
         self.signal.live()
     }

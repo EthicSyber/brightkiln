@@ -612,6 +612,10 @@ The view's gesture `Out` (`src/ui/views/gesture.rs`) ends the press for the `Ui`
 system has the pointer from there. The app ignores files dropped on the window they were dragged from. Open: the
 editor's layers and documents cannot be dragged out as files yet.
 
+After 4c2, `scripts/test_all.sh` on the Mac stopped in `imaging_browse`'s `watching`, and `platform_watch` hung:
+`sample` showed `FSEventStreamStart` waiting in `fseventsd`'s answer. Fixed in a tarball of its own (see the
+CHANGELOG); the sandbox only type-checks and lints this code, so the Mac's `platform_watch` is its test.
+
 Piece 4 is complete: `scripts/test_all.sh`, then piece 5 (documentation and release) in a fresh chat.
 
 ## Between 0.36 and 0.37

@@ -32,7 +32,7 @@ SIG(FSEventStreamStop, void (*)(FSEventStreamRef));
 SIG(FSEventStreamInvalidate, void (*)(FSEventStreamRef));
 SIG(FSEventStreamRelease, void (*)(FSEventStreamRef));
 SIG(dispatch_queue_create, dispatch_queue_t (*)(const char *, dispatch_queue_attr_t));
-SIG(dispatch_sync_f, void (*)(dispatch_queue_t, void *, dispatch_function_t));
+SIG(dispatch_async_f, void (*)(dispatch_queue_t, void *, dispatch_function_t));
 _Static_assert(__builtin_types_compatible_p(FSEventStreamCallback,
                                             void (*)(ConstFSEventStreamRef, void *, size_t, void *,
                                                      const FSEventStreamEventFlags *, const FSEventStreamEventId *)),

@@ -421,6 +421,10 @@
   `Ui::set_rows_drag_out` and the event `UiEventKind::DragOut` (C `bk_ui_set_rows_drag_out`, `BK_UI_EVENT_DRAG_OUT`,
   Python `Ui.set_rows_drag_out`, `"drag_out"`). Migration (Rust): `BrowserEvent` has a new value for a `match` that
   lists them all.
+- Fixed on the way (0.36 4, after 4c2): on macOS a folder watch could wait without end for the system's fseventsd
+  (found on the Mac: `FSEventStreamStart` waiting minutes for its answer after many watches made and dropped at once),
+  and with it the browser's watcher, which then never read the folder again. The stream is now started and ended on
+  its own queue: `FolderWatch::new` waits for the answer two seconds at most, and dropping a watch never waits.
 
 ## 0.35.0 (2026-12-11)
 

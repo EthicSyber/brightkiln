@@ -2199,3 +2199,6 @@ GitHub). None of this applies on the maintainer's Mac.
   of 4b's), and static.rust-lang.org is not reachable from here. macOS code gets clippy here too:
   `cargo-1.91 clippy -Zbuild-std=std,panic_abort --target aarch64-apple-darwin`, which found 4a2's `b"...\0"` in
   `fsevents.rs`.
+
+- macOS code that hangs can be seen on the Mac with `sample <pid> 3 -file out.txt` (each thread's stack): that is how
+  `FSEventStreamStart` waiting in `fseventsd` was found.

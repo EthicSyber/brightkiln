@@ -1,4 +1,9 @@
 //! Folder watching on macOS: an FSEvents stream, called back on a dispatch queue of its own.
+//!
+//! The stream is started and ended on that queue, not on the caller's thread: `FSEventStreamStart` asks the system's
+//! `fseventsd` and waits for its answer, which can take long (seen for minutes, after many streams made and dropped
+//! at once). `start` waits for it up to `ANSWER`; past that the watch is given at once, tells nothing until the answer
+//! comes, and ends if it is a refusal. A browser reads the folder on its own meanwhile.
 
 use super::{PlatformError, Signal};
 use std::ffi::{c_char, c_void, CStr};
@@ -17,8 +22,8 @@ type FSEventStreamCallback =
 struct FSEventStreamContext {
     version: CFIndex,
     info: *mut c_void,
-    retain: *const c_void,
-    release: *const c_void,
+    retain: Option<unsafe extern "C" fn(*const c_void) -> *const c_void>,
+    release: Option<unsafe extern "C" fn(*const c_void)>,
     copy_description: *const c_void,
 }
 
@@ -30,6 +35,9 @@ const K_FS_EVENT_STREAM_EVENT_FLAG_MUST_SCAN_SUB_DIRS: u32 = 0x1;
 const K_FS_EVENT_STREAM_EVENT_FLAG_HISTORY_DONE: u32 = 0x10;
 const K_FS_EVENT_STREAM_EVENT_FLAG_ROOT_CHANGED: u32 = 0x20;
 const K_FS_EVENT_STREAM_EVENT_FLAG_UNMOUNT: u32 = 0x80;
+
+/// How long `start` waits for `fseventsd` to take the stream.
+const ANSWER: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// How long the system gathers changes before it tells (with NO_DEFER the first is told at once).
 const LATENCY: f64 = 0.05;
@@ -74,7 +82,7 @@ extern "C" {
 // (in libSystem, which every program has)
 extern "C" {
     fn dispatch_queue_create(label: *const c_char, attr: *const c_void) -> *mut c_void;
-    fn dispatch_sync_f(queue: *mut c_void, context: *mut c_void, work: unsafe extern "C" fn(*mut c_void));
+    fn dispatch_async_f(queue: *mut c_void, context: *mut c_void, work: unsafe extern "C" fn(*mut c_void));
     fn dispatch_release(object: *mut c_void);
 }
 
@@ -105,8 +113,8 @@ unsafe extern "C" fn told(
     flags: *const u32,
     _ids: *const u64,
 ) {
-    // SAFETY: `info` lives until the stream is invalidated and its queue has run dry (`Drop`); FSEvents gives `count`
-    // C strings and flags.
+    // SAFETY: the stream holds a count on `info` (`keep`) until it is released; FSEvents gives `count` C strings and
+    // flags.
     let (info, paths) = unsafe { (&*(info as *const Info), paths as *const *const c_char) };
     let (mut any, mut over) = (false, false);
     for i in 0..count {
@@ -123,16 +131,54 @@ unsafe extern "C" fn told(
     }
 }
 
-unsafe extern "C" fn nothing(_: *mut c_void) {}
+/// The stream's count on `info`, an `Arc<Info>`.
+unsafe extern "C" fn keep(info: *const c_void) -> *const c_void {
+    // SAFETY: `info` came from `Arc::into_raw` and is still counted.
+    unsafe { Arc::increment_strong_count(info as *const Info) };
+    info
+}
+
+unsafe extern "C" fn let_go(info: *const c_void) {
+    // SAFETY: as in `keep`; each `keep` is matched by one `let_go`.
+    unsafe { Arc::decrement_strong_count(info as *const Info) };
+}
+
+/// On the queue: asks `fseventsd`, however long it takes; a refusal ends the watch.
+unsafe extern "C" fn begin(job: *mut c_void) {
+    // SAFETY: `job` is the `Job` of `Watch::start`; the stream is released only by `end`, which runs after this on
+    // the same serial queue.
+    let job = unsafe { Box::from_raw(job as *mut Job) };
+    let started = unsafe { FSEventStreamStart(job.stream) } != 0;
+    if !started {
+        job.signal.tell(true);
+    }
+    // (no one waits any more past `ANSWER`)
+    let _ = job.answer.send(started);
+}
+
+/// On the queue, after `begin`: no callback runs while this does, none starts after the invalidation, and a stream
+/// that never started is ended all the same.
+unsafe extern "C" fn end(stream: *mut c_void) {
+    // SAFETY: each call once, in FSEvents' order, on the stream's own queue.
+    unsafe {
+        FSEventStreamStop(stream);
+        FSEventStreamInvalidate(stream);
+        FSEventStreamRelease(stream);
+    }
+}
+
+struct Job {
+    stream: FSEventStreamRef,
+    signal: Arc<Signal>,
+    answer: std::sync::mpsc::Sender<bool>,
+}
 
 pub(super) struct Watch {
     stream: FSEventStreamRef,
     queue: *mut c_void,
-    info: *mut Info,
 }
 
-// SAFETY: a stream on a dispatch queue may be stopped and released from any thread, and only `Drop` uses the
-// pointers.
+// SAFETY: the stream is used on its queue only (`begin`, `end`); `Drop` only queues work.
 unsafe impl Send for Watch {}
 unsafe impl Sync for Watch {}
 
@@ -153,30 +199,36 @@ impl Watch {
             if paths.is_null() {
                 return Err(none());
             }
-            let info = Box::into_raw(Box::new(Info { signal, root }));
+            let info = Arc::into_raw(Arc::new(Info { signal: Arc::clone(&signal), root }));
             let context = FSEventStreamContext {
                 version: 0,
                 info: info as *mut c_void,
-                retain: null(),
-                release: null(),
+                retain: Some(keep),
+                release: Some(let_go),
                 copy_description: null(),
             };
             let flags = K_FS_EVENT_STREAM_CREATE_FLAG_NO_DEFER | K_FS_EVENT_STREAM_CREATE_FLAG_WATCH_ROOT;
             let since = K_FS_EVENT_STREAM_EVENT_ID_SINCE_NOW;
             let stream = FSEventStreamCreate(null(), told, &context, paths, since, LATENCY, flags);
             CFRelease(paths);
+            // (the stream keeps its own count when it was made)
+            drop(Arc::from_raw(info));
             if stream.is_null() {
-                drop(Box::from_raw(info));
                 return Err(none());
             }
             let queue = dispatch_queue_create(crate::platform::c_text("brightkiln.folder-watch\0"), null());
+            if queue.is_null() {
+                FSEventStreamRelease(stream);
+                return Err(none());
+            }
             FSEventStreamSetDispatchQueue(stream, queue);
-            let started = FSEventStreamStart(stream) != 0;
-            let w = Watch { stream, queue, info };
-            if started {
-                Ok(w)
-            } else {
-                Err(none()) // (`w` cleans up)
+            let (answer, answered) = std::sync::mpsc::channel();
+            let job = Box::into_raw(Box::new(Job { stream, signal, answer }));
+            dispatch_async_f(queue, job as *mut c_void, begin);
+            let w = Watch { stream, queue };
+            match answered.recv_timeout(ANSWER) {
+                Ok(false) => Err(none()), // (`w` ends the stream)
+                _ => Ok(w),
             }
         }
     }
@@ -184,15 +236,11 @@ impl Watch {
 
 impl Drop for Watch {
     fn drop(&mut self) {
-        // SAFETY: each call once, in FSEvents' order; after the invalidation no callback starts, and the empty job on
-        // the serial queue comes after any still running, so nothing reads `info` when it goes.
+        // SAFETY: the stream is ended on its queue, after `begin` (never waited for here: `fseventsd` may be slow);
+        // the queue lives on while it has work.
         unsafe {
-            FSEventStreamStop(self.stream);
-            FSEventStreamInvalidate(self.stream);
-            dispatch_sync_f(self.queue, std::ptr::null_mut(), nothing);
-            FSEventStreamRelease(self.stream);
+            dispatch_async_f(self.queue, self.stream, end);
             dispatch_release(self.queue);
-            drop(Box::from_raw(self.info));
         }
     }
 }
