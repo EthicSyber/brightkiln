@@ -4,9 +4,11 @@
 
 use super::layers::LayersPanel;
 use super::{App, DocId};
+use crate::imaging::color::Transform;
 use crate::imaging::doc::{Renderer, RulerUnits};
 use crate::imaging::{Depth, ImagingError, PixelFormat};
 use crate::surface::Rect;
+use crate::ui::ColorMap;
 use crate::ui::{ImageId, RowSource, SelectionMode, Size, Ui, UiError, UiEvent, UiEventKind, ViewRow, WidgetId};
 use crate::ui::{StateColors, WidgetStyle};
 use crate::{Color, Surface};
@@ -59,7 +61,8 @@ pub(super) struct Panels {
     pub swap: WidgetId,
     pub reset: WidgetId,
     pub sample: WidgetId,
-    shown_colors: Option<([f32; 4], [f32; 4])>,
+    /// The colours shown, and the map they are shown through.
+    shown_colors: Option<([f32; 4], [f32; 4], u64)>,
     /// The colour dialog open, for the background colour (`true`) or the foreground.
     pub picking: Option<(WidgetId, bool)>,
     pub nav_image: WidgetId,
@@ -87,15 +90,27 @@ pub(super) struct Panels {
 pub(super) const PANELS: [(&str, &str); 5] =
     [("layers", "Layers"), ("history", "History"), ("colors", "Colours"), ("navigator", "Navigator"), ("info", "Info")];
 
-pub(super) fn swatch_style(ui: &Ui, c: [f32; 4]) -> WidgetStyle {
+/// A button in a document colour, shown through `map`.
+pub(super) fn swatch_style(ui: &Ui, c: [f32; 4], map: Option<&Transform>) -> WidgetStyle {
     let base = ui.theme().button;
     let to = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-    let col = Color::new(to(c[0]), to(c[1]), to(c[2]), 255);
+    let mut px = [to(c[0]), to(c[1]), to(c[2]), 255];
+    if let Some(m) = map {
+        m.map_rgba8(&mut px);
+    }
+    let col = Color::new(px[0], px[1], px[2], 255);
     let s = StateColors { background: col, ..base.normal };
     WidgetStyle { normal: s, hovered: StateColors { background: col, ..base.hovered }, pressed: s, ..base }
 }
 
 impl Panels {
+    /// Everything drawn through the screen's profile is drawn again at the next frame.
+    pub(super) fn recolor(&mut self) {
+        self.shown_colors = None;
+        self.nav_shown = None;
+        self.layers.recolor();
+    }
+
     /// Adds the panels to the main dock.
     pub(super) fn build(ui: &mut Ui, dock: WidgetId) -> Result<Panels, UiError> {
         let mut ids = Vec::new();
@@ -364,10 +379,13 @@ impl App {
 
     fn refresh_colors(&mut self) {
         let c = self.colors_now();
+        let map = self.color_map();
+        let c = (c.0, c.1, map.as_ref().map_or(0, |m| m.key()));
         if Some(c) == self.panels.shown_colors {
             return;
         }
-        let (fs, bs) = (swatch_style(&self.ui, c.0), swatch_style(&self.ui, c.1));
+        let map = map.as_deref();
+        let (fs, bs) = (swatch_style(&self.ui, c.0, map), swatch_style(&self.ui, c.1, map));
         let _ = self.ui.set_style(self.panels.fg, Some(fs));
         let _ = self.ui.set_style(self.panels.bg, Some(bs));
         self.panels.shown_colors = Some(c);
@@ -392,6 +410,7 @@ impl App {
         let title = if background { "Background Colour" } else { "Foreground Colour" };
         let d = self.ui.color_dialog(title, codes, bits).map_err(super::ui_err)?;
         self.panels.picking = Some((d, background));
+        self.show_picker(d);
         Ok(())
     }
 
@@ -459,9 +478,14 @@ impl App {
             return;
         }
         self.panels.nav_shown = Some(shown);
+        let map = self.color_map();
         let mut s = match &self.panels.nav_pic {
             Some((pw, ph, px, _, _, _)) => {
-                Surface::from_rgba(*pw, *ph, px.clone()).unwrap_or_else(|| Surface::new(w, h))
+                let mut px = px.clone();
+                if let Some(m) = &map {
+                    m.map_rgba8(&mut px);
+                }
+                Surface::from_rgba(*pw, *ph, px).unwrap_or_else(|| Surface::new(w, h))
             }
             None => Surface::new(w, h),
         };

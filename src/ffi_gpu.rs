@@ -889,6 +889,28 @@ mod window {
         }
     }
 
+    /// `bk_display_monitor_profile` for a GPU window.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_gpu_window_monitor_profile(
+        d: *const GpuDisplay,
+        i: u32,
+        out_data: *mut *mut u8,
+        out_len: *mut usize,
+    ) -> i32 {
+        let d = gwin_or!(d);
+        crate::ffi_platform::profile_out(d.monitor_profile(i), out_data, out_len)
+    }
+
+    /// `bk_display_pixel_profile` for a GPU window: the monitor's profile on every system.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_gpu_window_pixel_profile(
+        d: *const GpuDisplay,
+        out_profile: *mut *mut crate::BkImgProfile,
+    ) -> i32 {
+        let d = gwin_or!(d);
+        crate::ffi_platform::pixel_profile_out(d.pixel_profile(), out_profile)
+    }
+
     /// `bk_display_video_modes` for a GPU window.
     #[no_mangle]
     pub unsafe extern "C" fn bk_gpu_window_video_modes(

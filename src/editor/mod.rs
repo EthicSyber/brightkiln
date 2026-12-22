@@ -54,11 +54,11 @@ use crate::actions::Mods;
 use crate::imaging::browse::{
     BrowserOptions, FileDialog, FileDialogOptions, Place, Thumbnailer, ThumbnailerOptions, UserPlaces,
 };
-use crate::imaging::color::Profile;
+use crate::imaging::color::{Profile, Transform};
 use crate::imaging::doc::tools::{Button, Device, Input, Sample, Tool, ToolEvent, ToolSettings, Tools};
 use crate::imaging::doc::{Document, History, LayerId, RulerUnits, SaveFormat, View, ViewState};
 use crate::imaging::{ErrorKind, ImagingError};
-use crate::ui::{CommandId, ImageId, Platform, Scope, Size, Ui, UiError, UiEvent, UiEventKind, WidgetId};
+use crate::ui::{ColorMap, CommandId, ImageId, Platform, Scope, Size, Ui, UiError, UiEvent, UiEventKind, WidgetId};
 use crate::Surface;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -208,6 +208,10 @@ pub struct App {
     settings: AppSettings,
     tool_settings: ToolSettings,
     display: Option<Profile>,
+    /// `display` is the settings' own, which the monitor's does not replace.
+    display_set: bool,
+    /// The last map made from a document's profile to the screen's (their fingerprints, and it, none when the same).
+    map_made: Option<(u64, u64, Option<Arc<Transform>>)>,
     docs: Vec<Doc>,
     active: Option<DocId>,
     next_doc: u64,
@@ -397,7 +401,9 @@ impl App {
             settings_dir: o.settings,
             settings,
             tool_settings,
+            display_set: display.is_some(),
             display,
+            map_made: None,
             docs: Vec::new(),
             active: None,
             next_doc: 1,
@@ -562,6 +568,78 @@ impl App {
     /// The window size to open with next time (logical pixels), from the settings.
     pub fn window_size(&self) -> [u32; 2] {
         self.settings.window
+    }
+
+    /// The profile the screen shows the window's pixels in (0.36): canvases, thumbnails, colour pickers and swatches
+    /// are drawn through it from now on (`None`: as they are). A profile named in the settings (`display_profile`)
+    /// stays in its place. `editor::run` gives the window's own
+    /// (`Display::pixel_profile`) at the start and whenever it changes; an app with
+    /// its own window does the same.
+    pub fn set_monitor_profile(&mut self, p: Option<Profile>) {
+        let print = |p: &Option<Profile>| p.as_ref().map(Profile::fingerprint);
+        if self.display_set || print(&p) == print(&self.display) {
+            return;
+        }
+        self.display = p;
+        for d in &mut self.docs {
+            d.view.set_display_profile(self.display.clone());
+            d.dirty = true;
+        }
+        // thumbnails are sRGB
+        let map = self.map_from(Some(Profile::srgb())).map(|t| t as Arc<dyn ColorMap>);
+        for d in [&mut self.open_dialog, &mut self.save_dialog, &mut self.export_dialog] {
+            d.set_display(&mut self.ui, map.clone());
+        }
+        let picker = self.picker_open();
+        let map = self.color_map().map(|t| t as Arc<dyn ColorMap>);
+        if let Some(p) = picker {
+            let _ = self.ui.set_color_picker_display(p, map);
+        }
+        self.panels.recolor();
+    }
+
+    /// The map from a profile to the screen's: `None` when there is nothing to change, or no way to.
+    fn map_from(&mut self, from: Option<Profile>) -> Option<Arc<Transform>> {
+        let (from, to) = (from?, self.display.as_ref()?);
+        let key = (from.fingerprint(), to.fingerprint());
+        if let Some((a, b, t)) = &self.map_made {
+            if (*a, *b) == key {
+                return t.clone();
+            }
+        }
+        let t = Transform::new(&from, to).ok().filter(|t| !t.is_identity()).map(Arc::new);
+        self.map_made = Some((key.0, key.1, t.clone()));
+        t
+    }
+
+    /// The map from the active document's colours (sRGB without one) to the screen's.
+    fn color_map(&mut self) -> Option<Arc<Transform>> {
+        self.display.as_ref()?;
+        let from = match self.active.and_then(|a| self.doc(a)) {
+            Some(d) => d.hist.document().profile().ok(),
+            None => Some(Profile::srgb()),
+        };
+        self.map_from(from)
+    }
+
+    /// The colour picker of the dialog open, for a colour of the panel or of the text.
+    fn picker_open(&self) -> Option<WidgetId> {
+        let d = self.panels.picking.map(|p| p.0).or_else(|| self.text_picking())?;
+        self.ui.dialog_color_picker(d)
+    }
+
+    /// Shows a colour dialog just opened through the screen's profile.
+    fn show_picker(&mut self, dialog: WidgetId) {
+        let map = self.color_map().map(|t| t as Arc<dyn ColorMap>);
+        if let Some(p) = self.ui.dialog_color_picker(dialog) {
+            let _ = self.ui.set_color_picker_display(p, map);
+        }
+    }
+
+    /// A note for [`App::take_notes`].
+    #[cfg_attr(not(feature = "window"), allow(dead_code))]
+    pub(crate) fn note(&mut self, text: String) {
+        self.notes.push(text);
     }
 
     /// The thumbnailer the file dialogs share.

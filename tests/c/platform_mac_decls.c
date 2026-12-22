@@ -2,6 +2,7 @@
  * own types, whose sizes are asserted to be those of the Rust types used), the structures and the constants. Compiled
  * by scripts/check_platform_decls.sh on macOS. Keep it in step with the Rust files. */
 #include <CoreFoundation/CoreFoundation.h>
+#include <CoreGraphics/CoreGraphics.h>
 #include <CoreServices/CoreServices.h>
 #include <dispatch/dispatch.h>
 #include <stddef.h>
@@ -47,5 +48,12 @@ VALUE(kFSEventStreamEventFlagMustScanSubDirs, 0x1);
 VALUE(kFSEventStreamEventFlagHistoryDone, 0x10);
 VALUE(kFSEventStreamEventFlagRootChanged, 0x20);
 VALUE(kFSEventStreamEventFlagUnmount, 0x80);
+
+/* monitor.rs */
+SIZE(CGDirectDisplayID, 4);
+SIG(CGDisplayCopyColorSpace, CGColorSpaceRef (*)(CGDirectDisplayID));
+SIG(CGColorSpaceCopyICCData, CFDataRef (*)(CGColorSpaceRef));
+SIG(CFDataGetLength, CFIndex (*)(CFDataRef));
+SIG(CFDataGetBytePtr, const UInt8 *(*)(CFDataRef));
 
 int main(void) { return 0; }

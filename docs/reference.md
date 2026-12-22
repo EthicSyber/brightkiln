@@ -652,6 +652,19 @@ list.
 
 The number of the monitor the window is on (mostly), or `None` if the system does not say.
 
+### display.get_monitor_profile(monitor=None)
+
+A monitor's colour profile as the system keeps it (0.36), as ICC bytes (`imaging.Profile.parse` reads them), or `None`
+when it has none. `monitor=None` means the window's own monitor.
+
+### display.get_pixel_profile()
+
+The `imaging.Profile` the window's pixels are shown in (0.36): on macOS sRGB, as the system matches a
+software window's pixels to the screen itself; on Windows and Linux the monitor's. Give it to a canvas view
+(`imaging.View.display_profile`) or convert colours to it, and they look right on the screen the window is on. `None`
+when the system has none (take it as sRGB); `WindowError` (kind `"unsupported"`) when it is one brightkiln cannot
+convert to. It changes with the window's monitor: ask now and then.
+
 ### display.list_modes(monitor=None)
 
 A monitor's video modes for `EXCLUSIVE` fullscreen, as a list of `VideoMode`: largest first, then highest refresh
@@ -1470,6 +1483,19 @@ list.
 ### Window.get_current_monitor()
 
 The number of the monitor the window is on (mostly), or `None` if the system does not say.
+
+### Window.get_monitor_profile(monitor=None)
+
+A monitor's colour profile as the system keeps it (0.36), as ICC bytes (`imaging.Profile.parse` reads them), or `None`
+when it has none. `monitor=None` means the window's own monitor.
+
+### Window.get_pixel_profile()
+
+The `imaging.Profile` the window's pixels are shown in (0.36): the monitor's for a GPU window, on every system;
+for a software window (`bk.Window`) as [display.get_pixel_profile](#displayget_pixel_profile). Give it to a canvas view
+(`imaging.View.display_profile`) or convert colours to it, and they look right on the screen the window is on. `None`
+when the system has none (take it as sRGB); `WindowError` (kind `"unsupported"`) when it is one brightkiln cannot
+convert to. It changes with the window's monitor: ask now and then.
 
 ### Window.list_modes(monitor=None)
 

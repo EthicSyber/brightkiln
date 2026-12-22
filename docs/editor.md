@@ -2236,23 +2236,27 @@ should show (the colour picker's swatches, the eyedropper's sample); a colour pi
 swatches through a transform (`Ui::set_color_picker_display`, `bk_ui_set_color_picker_display`,
 `Ui.set_color_picker_display`) while its colour and fields stay the stored codes.
 
-brightkiln never asks the system for the monitor's profile: the app passes it. On a Mac it depends on how the
-window shows its pixels:
+The app passes the profile, and a brightkiln window knows it (0.36): `Display::pixel_profile` and
+`GpuDisplay::pixel_profile` (`bk_display_pixel_profile`, `bk_gpu_window_pixel_profile`; `get_pixel_profile` in Python)
+give the profile that window's pixels are shown in on the screen it is on. It changes when the window goes to another
+monitor or the user picks another profile, so ask now and then, as the editor app does. `monitor_profile` gives any
+monitor's as ICC bytes. For a window of another library, what to pass depends on how it shows its pixels. On a Mac:
 
 - A **GPU window** (wgpu 30 on Metal): the surface is configured with an sRGB colour space, which wgpu applies by
   setting the `CAMetalLayer`'s `colorspace` to nil, and Apple documents nil as "the rendered content isn't
-  color-matched": the pixels go to the screen as they are. Pass the screen's own profile, which an app reads from
-  `NSScreen.colorSpace` (its `ICCProfileData`) or `CGDisplayCopyColorSpace` with `CGColorSpaceCopyICCData`. The
-  built-in displays of recent Macs are close to Display P3, so `Profile::display_p3()` is a fair stand-in when the
-  app cannot read it.
-- A **software window** (softbuffer 0.4.6): each frame is a `CGImage` in `CGColorSpaceCreateDeviceRGB()`, which
-  current macOS treats as sRGB and colour-matches to the screen. Pass sRGB as the display profile (a document
+  color-matched": the pixels go to the screen as they are. Pass the screen's own profile
+  (`CGDisplayCopyColorSpace` with `CGColorSpaceCopyICCData`, which is what `pixel_profile` gives for a GPU window).
+- A **software window** (softbuffer 0.4.6; the editor app's own): each frame is a `CGImage` in `CGColorSpaceCreateDeviceRGB()`, which
+  current macOS treats as sRGB and colour-matches to the screen. Pass sRGB as the display profile, as `pixel_profile` does (a document
   in another working profile is then converted to sRGB and macOS does the rest; colours outside sRGB clip), or
   nothing when the document is sRGB itself. Apple does not document how it treats device RGB, so check the app
   against Preview on a wide-gamut screen.
 
 On Windows and Linux the system usually shows a window's pixels as they are: pass the monitor's profile, as for a
-Mac GPU window (where Windows 11's automatic colour management is on, it treats them as sRGB: pass sRGB then).
+Mac GPU window (where Windows 11's automatic colour management is on, it treats them as sRGB: pass sRGB then;
+`pixel_profile` gives the monitor's all the same). On X11 the profile is what the desktop's colour manager keeps in the
+root window's `_ICC_PROFILE`; on Wayland none is known. A monitor's profile built on lookup tables (some calibrators'
+are) cannot be used yet: `pixel_profile` says so, and the editor app shows sRGB, with a note.
 
 ```rust
 use brightkiln::imaging::color::Profile;
@@ -3613,7 +3617,7 @@ writes nothing; a missing or unreadable file gives the defaults for that part, w
 - `layout.txt`: the main dock's arrangement, in the dock's text form. Documents are not reopened at start.
 - `settings.txt`: one line of JSON (`AppSettings`): `recent` (up to ten paths, newest first), `window` (the
   window's size in logical pixels, `[w, h]`, 1280 x 800 by default), `display_profile` (an ICC file for the
-  monitor), `rulers`, `ruler_units` (`"pixels"`, `"inches"`, `"centimeters"`, `"millimeters"`), New's last values
+  monitor, in place of the one the system has for it), `rulers`, `ruler_units` (`"pixels"`, `"inches"`, `"centimeters"`, `"millimeters"`), New's last values
   (`new_size`, `new_bits`, `new_ppi`, `new_background`: `"white"` or `"transparent"`), `tools` (the tools' options
   and presets as [the options text](#the-tool-controller)), `tool` (the one chosen) and the `foreground` and
   `background` colours (`[r, g, b, a]`, 0 to 1). Keys equal to their defaults are left out, and keys left out take
@@ -3818,9 +3822,10 @@ if "--window" in sys.argv:
 ```
 
 **Limits.** The window is drawn by the software renderer (no GPU path for the app yet), every frame at 60 a second,
-and its position is not kept. Documents are not watched for changes on disk (0.36's platform services). The toolbox
+and its position is not kept. Documents are not watched for changes on disk. The toolbox
 is text buttons (icons with 0.36). The layers panel's thumbnails show a layer's own pixels (not its opacity, mask
-or blend mode) and there is no mask thumbnail; the navigator and the info panel ignore the display profile; Curves
+or blend mode) and there is no mask thumbnail; the Text dialog shows the text's own colours
+without the display profile; Curves
 edits points only, Levels the master channel only, and the filter dialogs offer no convolution kernel. Merging
 draws the layers given over transparency, so a layer blending with layers not merged may look different after.
 App scripts set fields without the events a user's typing makes (`type` makes them), answer file dialogs by path

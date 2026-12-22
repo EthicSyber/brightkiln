@@ -2166,3 +2166,11 @@ GitHub). None of this applies on the maintainer's Mac.
   `a_folder_that_comes_back_is_watched_again` fail there and are for CI's Windows to judge.
 - `scripts/check_platform_decls.sh` compiles the declarations against mingw's, Linux's and (on the Mac) macOS's
   headers; `decls platform` in `dev/quick.txt` runs it, so the FSEvents numbers are first checked on the Mac.
+
+## The monitor's profile (0.36, 4b)
+
+- Under Xvfb a profile is set by writing `_ICC_PROFILE` on the root window (`python/tests/test_monitor_profile.py`
+  does, with python-xlib); Wine gives its own sRGB file.
+- cbindgen exports the `extern` blocks of every module it reads, whatever its `cfg`: a module declaring system calls
+  needs `/// cbindgen:ignore` on its `mod` line (4a2 shipped a header with `poll` and FSEvents in it; found by 4c1's
+  header, which declared `PollFd` twice and did not compile). `audit_api.py --check` catches it now.

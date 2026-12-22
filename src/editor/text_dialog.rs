@@ -850,7 +850,13 @@ impl App {
         if let Some(s) = &mut self.text_session {
             s.picking = Some((d, l.color.map(codes)));
         }
+        self.show_picker(d);
         Ok(())
+    }
+
+    /// The colour dialog open for the text.
+    pub(super) fn text_picking(&self) -> Option<WidgetId> {
+        self.text_session.as_ref()?.picking.map(|p| p.0)
     }
 
     /// The colour dialog closed: its colour taken on OK, unless it is the one the text has.
@@ -951,6 +957,7 @@ impl App {
             return;
         }
         let Some(look) = self.text_look() else { return };
+        let map = self.color_map();
         let Some(s) = &mut self.text_session else { return };
         s.seen = Some(now);
         if s.look.as_ref() == Some(&look) {
@@ -967,7 +974,7 @@ impl App {
         for (b, v) in t.toggles.iter().zip([look.bold, look.italic, look.underline, look.strike]) {
             let _ = ui.set_style(*b, (v == Some(true)).then_some(on));
         }
-        let swatch = look.color.map(|c| super::panels::swatch_style(ui, c));
+        let swatch = look.color.map(|c| super::panels::swatch_style(ui, c, map.as_deref()));
         let _ = ui.set_style(t.color, swatch);
         s.look = Some(look);
     }

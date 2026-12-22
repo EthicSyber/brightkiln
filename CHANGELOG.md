@@ -393,6 +393,17 @@
   keep coming) instead of at the next look, and a folder at rest is read again only every 10 seconds. Where the system
   cannot watch (a network share, no watches left), they look every `watch_ms` as before; `watch_ms` 0 still turns
   watching off. A watch does not say what changed, and does not look into subfolders.
+- 0.36 4b: the monitor's colour profile. `Display::monitor_profile(i)` and `GpuDisplay`'s (C
+  `bk_display_monitor_profile`, `bk_gpu_window_monitor_profile`, Python `get_monitor_profile`) give a monitor's ICC
+  profile from the system: Core Graphics, X11's `_ICC_PROFILE`, Windows' `GetICMProfileW`. `pixel_profile()` gives the
+  one the window's pixels are shown in, the one to convert to: the monitor's, but sRGB for a software window on macOS,
+  which the system converts itself. The editor app shows its canvas, layer thumbnails, navigator, file thumbnails,
+  swatches and colour pickers through it, following the window to another monitor and a profile changed under it; the
+  `display_profile` setting still wins, and `App::set_monitor_profile` does the same for an app with a window of its
+  own. A profile made of tables (LUT) is not used yet: sRGB stands in, with a note. Not on Wayland.
+- Fixed on the way (0.36 4b): the C header listed the system calls 4a2's folder watchers declare (`poll`, `read`,
+  `FSEventStreamCreate`, ...) as if they were brightkiln's. `scripts/audit_api.py --check` now refuses any name in the
+  header that does not begin as brightkiln's do.
 
 ## 0.35.0 (2026-12-11)
 

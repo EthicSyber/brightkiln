@@ -278,6 +278,19 @@ int main(void) {
   CHECK(bk_display_drop_path(d, 0, NULL, 0, &pl) == BK_ERR_INVALID && bk_display_drop_path(d, 0, NULL, 0, NULL) == BK_ERR_NULL, 150);
   CHECK(BK_EV_DROPFILE == 14 && BK_EV_DROPHOVER == 16 && BK_EV_DROPCANCEL == 17, 125);
 
+  /* The monitors' colour profiles (0.36): none may be known here; what is given is whole. */
+  uint8_t *icc = (uint8_t *)1;
+  size_t icc_len = 9;
+  if (bk_display_monitor_count(d) > 0) {
+    CHECK(bk_display_monitor_profile(d, 0, &icc, &icc_len) == BK_OK && (icc != NULL) == (icc_len > 0), 157);
+    CHECK(bk_buffer_free(icc, icc_len) == BK_OK, 158);
+  }
+  CHECK(bk_display_monitor_profile(d, 4000, &icc, &icc_len) == BK_ERR_INVALID && icc == NULL && icc_len == 0, 159);
+  BkImgProfile *shown = NULL;
+  int32_t rc = bk_display_pixel_profile(d, &shown);
+  CHECK((rc == BK_OK || rc == BK_ERR_UNSUPPORTED) && (shown == NULL || bk_img_profile_free(shown) == BK_OK), 160);
+  CHECK(bk_display_pixel_profile(NULL, &shown) == BK_ERR_NULL && bk_display_pixel_profile(d, NULL) == BK_ERR_NULL, 161);
+
   BkSurface *ds = surface_of(d);
   CHECK(bk_surface_free(ds) == BK_ERR_INVALID, 151); /* the window's: it frees it */
   CHECK(bk_display_close(d) == BK_OK, 152);

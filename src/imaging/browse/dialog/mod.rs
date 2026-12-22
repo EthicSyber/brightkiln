@@ -848,6 +848,12 @@ impl FileDialog {
         self.panel.busy()
     }
 
+    /// Shows thumbnails and the preview through another map from now on (`None`: as they are): when the window goes
+    /// to a monitor with another profile (0.36; [`BrowserOptions::display`] is the first).
+    pub fn set_display(&mut self, ui: &mut Ui, map: Option<Arc<dyn ColorMap>>) {
+        self.panel.set_display(ui, map);
+    }
+
     /// The thumbnailer the dialog uses (its own, or the one given).
     pub fn thumbnailer(&self) -> &Arc<Thumbnailer> {
         self.panel.thumbnailer()

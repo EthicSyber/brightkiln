@@ -1156,6 +1156,30 @@ mod display_ffi {
         }
     }
 
+    /// Monitor `i`'s colour profile as the system keeps it (0.36): its ICC bytes in `*out_data` and `*out_len`, yours to
+    /// free with `bk_buffer_free`; null and 0 when the system has none. `BK_ERR_INVALID` for no such monitor.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_display_monitor_profile(
+        d: *const Display,
+        i: u32,
+        out_data: *mut *mut u8,
+        out_len: *mut usize,
+    ) -> i32 {
+        let d = win_or!(d);
+        ffi_platform::profile_out(d.monitor_profile(i), out_data, out_len)
+    }
+
+    /// The profile this window's pixels are shown in, in `*out_profile` (0.36; free it with `bk_img_profile_free`): what
+    /// colours are converted to so that they look right on the screen the window is on. On macOS it is sRGB, as the
+    /// system matches a software window's pixels to the screen itself; on Windows and Linux the monitor's. Null when
+    /// the system has none (take it as sRGB); `BK_ERR_UNSUPPORTED` when it is one brightkiln cannot convert to. Ask
+    /// now and then: it changes with the window's monitor.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_display_pixel_profile(d: *const Display, out_profile: *mut *mut BkImgProfile) -> i32 {
+        let d = win_or!(d);
+        ffi_platform::pixel_profile_out(d.pixel_profile(), out_profile)
+    }
+
     /// Writes up to `cap` of monitor `i`'s video modes to `out` (largest first, then highest refresh rate), for
     /// exclusive fullscreen, and how many it has in all to `*out_count`. `out` may be null with `cap` 0 to count.
     /// `BK_ERR_INVALID` for no such monitor.

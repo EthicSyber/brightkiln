@@ -4,6 +4,7 @@ use super::panel::{Activation, Panel};
 use super::{BrowserOptions, BrowserParts, BrowserState, BrowserView};
 use crate::imaging::browse::{Sort, Thumbnailer, UserPlaces};
 use crate::imaging::ImagingError;
+use crate::ui::ColorMap;
 use crate::ui::{Ui, UiError, UiEvent, WidgetId};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -160,6 +161,12 @@ impl Browser {
     /// The dialog asking for a name, while it is open.
     pub fn name_dialog(&self) -> Option<WidgetId> {
         self.panel.name_dialog()
+    }
+
+    /// Shows thumbnails and the preview through another map from now on (`None`: as they are): when the window goes
+    /// to a monitor with another profile (0.36; [`BrowserOptions::display`](super::BrowserOptions::display) is the first`]).
+    pub fn set_display(&mut self, ui: &mut Ui, map: Option<Arc<dyn ColorMap>>) {
+        self.panel.set_display(ui, map);
     }
 
     /// The thumbnailer the browser uses.

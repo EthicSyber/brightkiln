@@ -39,3 +39,8 @@ SAME(CancelIoEx, WINBOOL (WINAPI *)(HANDLE, LPOVERLAPPED));
 _Static_assert(sizeof(OVERLAPPED) == 2 * sizeof(void *) + 8 + sizeof(void *), "OVERLAPPED");
 AT(OVERLAPPED, Offset, 2 * sizeof(void *)); AT(OVERLAPPED, hEvent, 2 * sizeof(void *) + 8);
 _Static_assert(INVALID_HANDLE_VALUE == (HANDLE)-1, "INVALID_HANDLE_VALUE");
+
+/* monitor.rs */
+SAME(CreateDCW, HDC (WINAPI *)(LPCWSTR, LPCWSTR, LPCWSTR, const DEVMODEW *));
+SAME(DeleteDC, WINBOOL (WINAPI *)(HDC));
+SAME(GetICMProfileW, WINBOOL (WINAPI *)(HDC, LPDWORD, LPWSTR));

@@ -17,6 +17,7 @@ use crate::display::{
     set_driver, set_grab, set_window_mode, take_event_loop, unregister_window, video_modes, window_closing,
     window_mode, with_event_loop, Input, InputEvent, PointerState, RunEvent, Shown, BK_EV_RESIZED,
 };
+use crate::display::{current_profile, monitor_profile};
 use crate::window_size::WindowError;
 use crate::window_size::{
     check_limits, pick_vsync, CursorGrab, MonitorInfo, SurfaceMode, VideoMode, VsyncMode, WindowMode, WindowOptions,
@@ -417,6 +418,17 @@ impl GpuDisplay {
     /// Monitor `i`'s name ("" if the system gives none).
     pub fn monitor_name(&self, i: u32) -> Result<String, WindowError> {
         monitor_name(&self.window, i)
+    }
+
+    /// Monitor `i`'s colour profile as the system keeps it, as ICC bytes (0.36): `None` when it has none.
+    pub fn monitor_profile(&self, i: u32) -> Result<Option<Vec<u8>>, WindowError> {
+        monitor_profile(&self.window, i)
+    }
+
+    /// The profile this window's pixels are shown in (0.36): the monitor's, on every system, as nothing converts a
+    /// GPU window's pixels on their way (see [`Display::pixel_profile`](crate::Display::pixel_profile)).
+    pub fn pixel_profile(&self) -> Result<Option<crate::imaging::color::Profile>, WindowError> {
+        current_profile(&self.window)
     }
 
     /// Monitor `i`'s video modes for exclusive fullscreen, largest first.

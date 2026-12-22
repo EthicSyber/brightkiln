@@ -8,7 +8,7 @@
 a status (`int32_t`) unless it is a `*_live_handles` count or listed in VALUE_CALLS (calls that cannot fail on a
 valid handle, as the 0.36 audit found them: add a new one there only if it truly cannot fail); every `_new` has a
 `_free` (but NO_FREE); every `_free` returns a status; handle out-parameters are named `out_*`; and Python names every
-C call (but C_ONLY, each with its reason).
+C call (but C_ONLY, each with its reason); and the header holds no names but the library's own.
 
 It reads include/brightkiln.h, src/ffi_*.rs and python/brightkiln. Its groups are leads, checked by hand: a
 crate-private function the C API calls may only be a helper, and names are matched as words.
@@ -135,8 +135,18 @@ VALUE_CALLS = {
 # `_new` calls whose objects another call frees (documented with the call).
 NO_FREE = {"bk_gpu_window_image"}  # freed with bk_gpu_image_free
 
+# Names in the header without the library's prefix, from before this was checked (0.36 4b).
+OLD_NAMES = {"BusId", "Mods", "Projective", "MAX_GUIDES", "GUIDE_REACH", "RULER_MAJOR_GAP", "RULER_MINOR_GAP"}
+
 if check:
     problems = []
+    # a system's functions and types, declared in a module cbindgen reads (0.36 4b): `/// cbindgen:ignore` on the module
+    names = set(re.findall(r"^extern\s[^;(]*?(\w+)\(", hdr_nc, re.M)) | set(re.findall(r"^\} (\w+);", hdr_nc, re.M))
+    names |= set(re.findall(r"^typedef [^{};()]*?(\w+);", hdr_nc, re.M))
+    names |= set(re.findall(r"^typedef [^{};()]*\(\*(\w+)\)", hdr_nc, re.M)) | set(re.findall(r"^#define (\w+)", hdr_nc, re.M))
+    for n in sorted(names - OLD_NAMES):
+        if not re.match(r"(bk_|Bk|BK_)", n):
+            problems.append(f"{n} is in the header but not named bk_*, Bk* or BK_*: rename it, or keep cbindgen off its module")
     for n, (ret, ps) in sorted(funcs.items()):
         if ret != "int32_t" and not n.endswith("_live_handles") and n not in VALUE_CALLS:
             problems.append(f"{n} returns {ret}, not a status (int32_t); results go through out_* pointers")

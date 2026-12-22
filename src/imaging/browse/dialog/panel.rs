@@ -466,6 +466,18 @@ impl Panel {
         Ok(p)
     }
 
+    /// Shows thumbnails and the preview through another map (or none).
+    pub fn set_display(&mut self, ui: &mut Ui, map: Option<Arc<dyn ColorMap>>) {
+        let key = |m: &Option<Arc<dyn ColorMap>>| m.as_ref().map(|m| m.key());
+        if key(&map) == key(&self.display) {
+            return;
+        }
+        let _ = ui.set_thumbnail_display(self.parts.grid, map.clone());
+        self.display = map;
+        self.preview_key = None; // (asked for again: the thumbnailer keeps it)
+        self.details(ui);
+    }
+
     /// The folder shown (empty before the first).
     pub fn folder(&self) -> &Path {
         self.listing.as_ref().map_or(Path::new(""), |l| l.path())

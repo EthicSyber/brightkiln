@@ -4,10 +4,12 @@
 //! tree's cursor row is the tools' target layer; several rows can be selected for grouping and merging.
 
 use super::{App, DocId};
+use crate::imaging::color::Transform;
 use crate::imaging::composite::BlendMode;
 use crate::imaging::doc::{Command, Content, Document, Layer, LayerId, LayerMask, LayerSettings};
 use crate::imaging::{Depth, ImagingError, PixelFormat, Raster};
 use crate::surface::Rect;
+use crate::ui::ColorMap;
 use crate::ui::{
     CommandCheck, CommandId, ImageId, RowSource, SelectionMode, Size, Ui, UiError, UiEvent, UiEventKind, ViewRow,
     WidgetId,
@@ -167,6 +169,13 @@ pub(super) struct LayersPanel {
     controls: Option<String>,
 }
 
+impl LayersPanel {
+    /// The thumbnails are drawn again at the next frame.
+    pub fn recolor(&mut self) {
+        self.thumbs_at = None;
+    }
+}
+
 /// The adjustment step a new adjustment layer starts with (its defaults).
 pub(super) fn default_step(name: &str) -> Result<crate::imaging::batch::Step, ImagingError> {
     use crate::imaging::batch::{Sources, Step};
@@ -274,7 +283,7 @@ impl LayersPanel {
 /// A square thumbnail of `side` physical pixels of what a layer holds, placed as on the canvas (fitted in the
 /// square), over a checkerboard where the canvas is: pixels and text as they are, a group as a folder, an
 /// adjustment as a half-dark disc.
-fn thumbnail(doc: &Document, l: &Layer, side: u32) -> Surface {
+fn thumbnail(doc: &Document, l: &Layer, side: u32, map: Option<&Transform>) -> Surface {
     let n = side.max(4) as usize;
     let mut px = vec![0u8; n * n * 4];
     let (cw, ch) = (doc.width() as f64, doc.height() as f64);
@@ -367,6 +376,9 @@ fn thumbnail(doc: &Document, l: &Layer, side: u32) -> Surface {
                 }
             }
         }
+    }
+    if let Some(m) = map {
+        m.map_rgba8(&mut px);
     }
     Surface::from_rgba(n as u32, n as u32, px).unwrap_or_else(|| Surface::new(1, 1))
 }
@@ -462,6 +474,7 @@ impl App {
 
     /// Draws the thumbnails of the active document's layers again (images reused).
     fn draw_thumbnails(&mut self) {
+        let map = self.color_map();
         let side = (self.ui.theme().row.text_px * self.ui.scale()).round().max(8.0) as u32;
         let Some(d) = self.active.and_then(|a| self.docs.iter().find(|d| d.id == a)) else {
             let p = &mut self.panels.layers;
@@ -479,7 +492,7 @@ impl App {
         }
         for id in ids {
             let Some(l) = doc.layer(id) else { continue };
-            let s = thumbnail(doc, l, side);
+            let s = thumbnail(doc, l, side, map.as_deref());
             let img = match p.thumbs.get(&id) {
                 Some(&i) => {
                     let _ = self.ui.update_image(i, &s);

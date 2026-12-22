@@ -20,7 +20,9 @@ else
   echo "platform: Windows skipped ($CC not installed)"
 fi
 
-if [ "$(uname)" = "Linux" ]; then
+if [ "$(uname)" = "Linux" ] && ! printf '#include <xcb/xcb.h>\n' | cc -fsyntax-only -x c - 2>/dev/null; then
+  echo "platform: Linux skipped (libxcb1-dev is not installed)"
+elif [ "$(uname)" = "Linux" ]; then
   consts src/platform/watch/inotify.rs "" > "$tmp/linux.h"
   cc -std=gnu11 -fsyntax-only -Wall -Wextra -Werror "-DBK_RUST_CONSTS=\"$tmp/linux.h\"" tests/c/platform_linux_decls.c
   echo "platform: Linux's declarations match the C library's headers ($(grep -c _Static_assert "$tmp/linux.h") constants)"
@@ -29,7 +31,7 @@ else
 fi
 
 if [ "$(uname)" = "Darwin" ]; then
-  cc -std=gnu11 -Wall -Wextra -Werror tests/c/platform_mac_decls.c -framework CoreServices -framework CoreFoundation \
+  cc -std=gnu11 -Wall -Wextra -Werror tests/c/platform_mac_decls.c -framework CoreServices -framework CoreGraphics -framework CoreFoundation \
     -o "$tmp/mac"
   # each constant the Rust file declares is one the C file checks
   for v in $(sed -n 's/^const K_[A-Z0-9_]*: u[0-9]* = \(0x[0-9a-f_]*\);.*/\1/p' src/platform/watch/fsevents.rs | tr -d _); do

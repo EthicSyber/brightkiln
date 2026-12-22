@@ -327,6 +327,11 @@ fuzz_target!(|data: &[u8]| {
                 }
             }
         }
+        // the monitor's profile found and lost (0.36 4b), as `run` does when the window changes monitor
+        if b(0) == 0xfe {
+            use brightkiln::imaging::color::Profile;
+            a.set_monitor_profile([None, Some(Profile::display_p3()), Some(Profile::srgb())][b(1) as usize % 3].take());
+        }
         t += 0.05;
         a.frame(t);
         if let Some(text) = a.text_dialog_text() {

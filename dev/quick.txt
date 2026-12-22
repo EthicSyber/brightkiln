@@ -1,17 +1,16 @@
-# piece 0.36 4a2: folders watched by the system
+# piece 0.36 4b: the monitor's colour profile
 features default
 decls platform
 lib platform::
-lib imaging::browse
+lib editor::
 doc platform
 test api_conventions
-test platform_watch
-test imaging_browse
-test imaging_browse_dialog
-test ffi_imaging_browse
 test editor_app
-c platform_smoke.c
-c imaging_browse_smoke.c
-pytest test_platform.py
-pytest test_browse.py
+test editor_dialogs
+test editor_panels
+test editor_text
+test imaging_browse_dialog
+c display_smoke.c -DBK_WINDOW
+pytest test_monitor_profile.py
+pytest test_editor.py
 pytest test_docs.py

@@ -4,6 +4,7 @@
 //! (`gpu::GpuDisplay`); only the way pixels reach the screen differs.
 
 use crate::cursor::{to_icon, CursorShape, BK_CURSOR_ARROW};
+use crate::imaging::color::Profile;
 use crate::keys;
 use crate::surface::Surface;
 use crate::window_size::{CursorGrab, SurfaceMode, WindowError, WindowMode};
@@ -401,6 +402,22 @@ pub(crate) fn monitor_info(w: &Window, i: u32) -> Result<MonitorInfo, WindowErro
 
 pub(crate) fn monitor_name(w: &Window, i: u32) -> Result<String, WindowError> {
     Ok(monitor(w, i)?.name().unwrap_or_default())
+}
+
+/// Monitor `i`'s colour profile, as ICC bytes: `None` when the system has none for it.
+pub(crate) fn monitor_profile(w: &Window, i: u32) -> Result<Option<Vec<u8>>, WindowError> {
+    let m = monitor(w, i)?;
+    let primary = w.primary_monitor().and_then(|p| monitors(w).iter().position(|m| *m == p));
+    Ok(crate::platform::monitor::profile(&m, i as usize, primary))
+}
+
+/// The profile of the monitor the window is on, parsed.
+pub(crate) fn current_profile(w: &Window) -> Result<Option<Profile>, WindowError> {
+    let Some(b) = current_monitor(w).and_then(|i| monitor_profile(w, i).ok().flatten()) else { return Ok(None) };
+    let e = |e: crate::imaging::ImagingError| {
+        WindowError::new(crate::ErrorKind::Unsupported, format!("the monitor's colour profile: {}", e.message))
+    };
+    Profile::parse(&b).map(Some).map_err(e)
 }
 
 fn to_mode(v: &winit::monitor::VideoMode) -> VideoMode {
@@ -2361,6 +2378,25 @@ impl Display {
     /// Monitor `i`'s name ("" if the system gives none).
     pub fn monitor_name(&self, i: u32) -> Result<String, WindowError> {
         monitor_name(&self.st.window, i)
+    }
+
+    /// Monitor `i`'s colour profile as the system keeps it, as ICC bytes (0.36): `None` when it has none.
+    pub fn monitor_profile(&self, i: u32) -> Result<Option<Vec<u8>>, WindowError> {
+        monitor_profile(&self.st.window, i)
+    }
+
+    /// The profile this window's pixels are shown in (0.36): what an app converts its colours to, so that they look
+    /// right on the screen the window is on ([`View::set_display_profile`](crate::imaging::doc::View)). On macOS
+    /// the system takes a software window's pixels as sRGB and matches them to the screen itself, so it is sRGB
+    /// there; on Windows and Linux it is the monitor's. `None` when the system has none (take it as sRGB); an error
+    /// of kind [`Unsupported`](crate::ErrorKind::Unsupported) when it is one brightkiln cannot convert to (built on
+    /// lookup tables). It changes when the window goes to another monitor or the user picks another profile: ask now
+    /// and then.
+    pub fn pixel_profile(&self) -> Result<Option<Profile>, WindowError> {
+        if cfg!(target_os = "macos") {
+            return Ok(Some(Profile::srgb()));
+        }
+        current_profile(&self.st.window)
     }
 
     /// Monitor `i`'s video modes for exclusive fullscreen, largest first.

@@ -10,6 +10,7 @@
 #include <sys/eventfd.h>
 #include <sys/inotify.h>
 #include <unistd.h>
+#include <xcb/xcb.h>
 #include BK_RUST_CONSTS
 
 #define SAME(f, ...) _Static_assert(__builtin_types_compatible_p(__typeof__(&f), __VA_ARGS__), #f " has another type")
@@ -30,3 +31,28 @@ _Static_assert(IN_CLOEXEC == O_CLOEXEC && EFD_CLOEXEC == O_CLOEXEC, "CLOEXEC");
 #if !defined(__sparc__)
 _Static_assert(O_CLOEXEC == 02000000, "CLOEXEC");
 #endif
+
+/* xcb.rs (Cookie = any cookie: one unsigned int; Raw = xcb_connection_t *) */
+#define COOKIE(t) _Static_assert(sizeof(t) == 4 && offsetof(t, sequence) == 0, #t)
+COOKIE(xcb_intern_atom_cookie_t);
+COOKIE(xcb_get_property_cookie_t);
+SAME(xcb_connect, xcb_connection_t *(*)(const char *, int *));
+SAME(xcb_disconnect, void (*)(xcb_connection_t *));
+SAME(xcb_connection_has_error, int (*)(xcb_connection_t *));
+SAME(xcb_get_setup, const struct xcb_setup_t *(*)(xcb_connection_t *));
+SAME(xcb_setup_roots_iterator, xcb_screen_iterator_t (*)(const xcb_setup_t *));
+SAME(xcb_screen_next, void (*)(xcb_screen_iterator_t *));
+SAME(xcb_intern_atom, xcb_intern_atom_cookie_t (*)(xcb_connection_t *, uint8_t, uint16_t, const char *));
+SAME(xcb_intern_atom_reply, xcb_intern_atom_reply_t *(*)(xcb_connection_t *, xcb_intern_atom_cookie_t,
+                                                         xcb_generic_error_t **));
+SAME(xcb_get_property, xcb_get_property_cookie_t (*)(xcb_connection_t *, uint8_t, xcb_window_t, xcb_atom_t, xcb_atom_t,
+                                                     uint32_t, uint32_t));
+SAME(xcb_get_property_reply, xcb_get_property_reply_t *(*)(xcb_connection_t *, xcb_get_property_cookie_t,
+                                                           xcb_generic_error_t **));
+SAME(xcb_get_property_value, void *(*)(const xcb_get_property_reply_t *));
+SAME(xcb_get_property_value_length, int (*)(const xcb_get_property_reply_t *));
+_Static_assert(sizeof(xcb_screen_iterator_t) == sizeof(void *) + 8 && offsetof(xcb_screen_iterator_t, rem) == sizeof(void *), "iterator");
+_Static_assert(offsetof(xcb_screen_t, root) == 0 && sizeof(xcb_window_t) == 4 && sizeof(xcb_atom_t) == 4, "screen");
+_Static_assert(offsetof(xcb_intern_atom_reply_t, atom) == 8, "intern_atom_reply");
+_Static_assert(offsetof(xcb_get_property_reply_t, format) == 1 && offsetof(xcb_get_property_reply_t, type) == 8 &&
+               offsetof(xcb_get_property_reply_t, bytes_after) == 12 && sizeof(xcb_get_property_reply_t) == 32, "get_property_reply");

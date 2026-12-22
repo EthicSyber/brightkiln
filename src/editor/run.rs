@@ -6,6 +6,9 @@ use crate::imaging::{ErrorKind, ImagingError};
 use crate::window_size::{WindowOptions, BK_SURFACE_FOLLOW};
 use std::path::PathBuf;
 
+/// How often the window's monitor is looked at (its profile a tenth as often).
+const PROFILE_EVERY: std::time::Duration = std::time::Duration::from_millis(300);
+
 /// Opens the editor in a window and runs it until it quits (the window's close button is Quit; unsaved documents
 /// are asked about first), then writes its settings. The window opens at the size the settings remember (logical
 /// pixels; `o.width` and `o.height` are not used), drawn by the software renderer at the screen's pixels;
@@ -24,6 +27,21 @@ pub fn run(o: AppOptions, open: &[PathBuf]) -> Result<(), ImagingError> {
     let wo = WindowOptions { surface: BK_SURFACE_FOLLOW, min_width: 480, min_height: 320, ..WindowOptions::new(w, h) };
     let win = |e: crate::WindowError| ImagingError::new(ErrorKind::Io, format!("the window: {e}"));
     let mut d = Display::open_with(&wo, "brightkiln image editor").map_err(win)?;
+    // The profile the window's pixels are shown in, asked again when the window goes to another monitor and every few
+    // seconds (the user may pick another). One that cannot be used is noted once, and the pixels go as sRGB.
+    let mut told = String::new();
+    let mut profile = |d: &Display, app: &mut App| match d.pixel_profile() {
+        Ok(p) => app.set_monitor_profile(p),
+        Err(e) => {
+            app.set_monitor_profile(None);
+            if e.message != told {
+                app.note(format!("{e}; sRGB is shown"));
+                told = e.message;
+            }
+        }
+    };
+    profile(&d, &mut app);
+    let (mut on, mut looked, mut looks) = (d.current_monitor(), std::time::Instant::now(), 0u32);
     let fit = |d: &mut Display, app: &mut App| {
         let (sw, sh) = (d.surface().width(), d.surface().height());
         let _ = app.resize(sw, sh, d.scale_factor() as f32);
@@ -45,6 +63,15 @@ pub fn run(o: AppOptions, open: &[PathBuf]) -> Result<(), ImagingError> {
                 }
             }
             RunEvent::Frame => {
+                if looked.elapsed() >= PROFILE_EVERY {
+                    looks += 1;
+                    looked = std::time::Instant::now();
+                    let now = d.current_monitor();
+                    if now != on || looks.is_multiple_of(10) {
+                        profile(d, &mut app);
+                        on = now;
+                    }
+                }
                 app.frame(start.elapsed().as_secs_f64());
                 let t = match app.active().and_then(|id| app.title(id)) {
                     Some(t) => format!("{t} - brightkiln image editor"),

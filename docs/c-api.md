@@ -659,6 +659,8 @@ int32_t bk_display_current_monitor(const BkDisplay *d, uint32_t *out);     /* BK
 int32_t bk_display_monitor_info(const BkDisplay *d, uint32_t i, BkMonitorInfo *out);
 size_t bk_display_monitor_name(const BkDisplay *d, uint32_t i, uint8_t *buf, size_t cap);
 size_t bk_display_video_modes(const BkDisplay *d, uint32_t i, BkVideoMode *out, size_t cap); /* largest first */
+int32_t bk_display_monitor_profile(const BkDisplay *d, uint32_t i, uint8_t **out_data, size_t *out_len); /* ICC bytes */
+int32_t bk_display_pixel_profile(const BkDisplay *d, BkImgProfile **out_profile);
 
 int32_t bk_gpu_window_vsync(const BkGpuWindow *d);                 /* BK_VSYNC_* in use */
 int32_t bk_gpu_window_set_vsync(BkGpuWindow *d, uint32_t mode);    /* returns the mode now in use */
@@ -675,6 +677,12 @@ is meanwhile.
 `monitor` is -1 for the window's own monitor. For `BK_WINDOW_EXCLUSIVE`, `video` must be one of the monitor's modes
 from `bk_display_video_modes` (`BK_ERR_INVALID` otherwise); the other modes ignore it, and it may be null. A
 `BkVideoMode` is `width`, `height` (screen pixels), `bit_depth` and `refresh_millihertz` (59940 is 59.94 Hz); a
+`bk_display_monitor_profile` gives a monitor's colour profile as the system keeps it (0.36), to free with `bk_buffer_free`
+(null when there is none). `bk_display_pixel_profile` gives the one the window's pixels are shown in, to convert colours to
+(`bk_img_view_set_display_profile`): sRGB for a software window on macOS, where the system matches its pixels to the
+screen itself, else the monitor's; null when there is none, `BK_ERR_UNSUPPORTED` when brightkiln cannot convert to it. The same calls for a GPU window, `bk_gpu_window_monitor_profile` and
+`bk_gpu_window_pixel_profile`, give the monitor's on every system.
+
 `BkMonitorInfo` is the monitor's `x`, `y`, `width`, `height` on the desktop, its `refresh_millihertz` (0 if unknown)
 and its `scale`. The window answers a change of mode with a `BK_EV_RESIZED` event.
 

@@ -10203,33 +10203,6 @@ typedef struct {
   uint32_t dst;
 } BkLocalTime;
 
-typedef const void *CFTypeRef;
-
-typedef ptrdiff_t CFIndex;
-
-typedef void *FSEventStreamRef;
-
-typedef void (*FSEventStreamCallback)(const void*,
-                                      void*,
-                                      size_t,
-                                      void*,
-                                      const uint32_t*,
-                                      const uint64_t*);
-
-typedef struct {
-  CFIndex version;
-  void *info;
-  const void *retain;
-  const void *release;
-  const void *copy_description;
-} FSEventStreamContext;
-
-typedef struct {
-  int fd;
-  int16_t events;
-  int16_t revents;
-} PollFd;
-
 #if defined(BK_WINDOW)
 /**
  * Called for each input event (of the window running the loop and of every window with a frame callback; see
@@ -23551,57 +23524,6 @@ int32_t bk_folder_watch_wait(const BkFolderWatch *w,
  */
 int32_t bk_folder_watch_is_live(const BkFolderWatch *w);
 
-extern void CFRelease(CFTypeRef cf);
-
-extern CFTypeRef CFStringCreateWithBytes(CFTypeRef allocator,
-                                         const uint8_t *bytes,
-                                         CFIndex count,
-                                         uint32_t encoding,
-                                         uint8_t external);
-
-extern CFTypeRef CFArrayCreate(CFTypeRef allocator,
-                               const void *const *values,
-                               CFIndex count,
-                               const void *callbacks);
-
-extern FSEventStreamRef FSEventStreamCreate(CFTypeRef allocator,
-                                            FSEventStreamCallback callback,
-                                            const FSEventStreamContext *context,
-                                            CFTypeRef paths,
-                                            uint64_t since,
-                                            double latency,
-                                            uint32_t flags);
-
-extern void FSEventStreamSetDispatchQueue(FSEventStreamRef stream, void *queue);
-
-extern uint8_t FSEventStreamStart(FSEventStreamRef stream);
-
-extern void FSEventStreamStop(FSEventStreamRef stream);
-
-extern void FSEventStreamInvalidate(FSEventStreamRef stream);
-
-extern void FSEventStreamRelease(FSEventStreamRef stream);
-
-extern void *dispatch_queue_create(const char *label, const void *attr);
-
-extern void dispatch_sync_f(void *queue, void *context, void (*work)(void*));
-
-extern void dispatch_release(void *object);
-
-extern int close(int fd);
-
-extern ptrdiff_t read(int fd, void *buf, size_t count);
-
-extern ptrdiff_t write(int fd, const void *buf, size_t count);
-
-extern int poll(PollFd *fds, unsigned long nfds, int timeout);
-
-extern int eventfd(uint32_t initval, int flags);
-
-extern int inotify_init1(int flags);
-
-extern int inotify_add_watch(int fd, const char *path, uint32_t mask);
-
 #if defined(BK_GPU)
 /**
  * Creates a headless GPU context in `*out_context` (software fallback if no GPU). `BK_ERR_GPU` with the reason
@@ -24182,6 +24104,23 @@ int32_t bk_gpu_window_monitor_name(const BkGpuWindow *d,
 
 #if (defined(BK_GPU) && defined(BK_WINDOW))
 /**
+ * `bk_display_monitor_profile` for a GPU window.
+ */
+int32_t bk_gpu_window_monitor_profile(const BkGpuWindow *d,
+                                      uint32_t i,
+                                      uint8_t **out_data,
+                                      size_t *out_len);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
+ * `bk_display_pixel_profile` for a GPU window: the monitor's profile on every system.
+ */
+int32_t bk_gpu_window_pixel_profile(const BkGpuWindow *d, BkImgProfile **out_profile);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
  * `bk_display_video_modes` for a GPU window.
  */
 int32_t bk_gpu_window_video_modes(const BkGpuWindow *d,
@@ -24613,6 +24552,29 @@ int32_t bk_display_monitor_name(const BkDisplay *d,
                                 uint8_t *buf,
                                 size_t cap,
                                 size_t *out_len);
+#endif
+
+#if defined(BK_WINDOW)
+/**
+ * Monitor `i`'s colour profile as the system keeps it (0.36): its ICC bytes in `*out_data` and `*out_len`, yours to
+ * free with `bk_buffer_free`; null and 0 when the system has none. `BK_ERR_INVALID` for no such monitor.
+ */
+int32_t bk_display_monitor_profile(const BkDisplay *d,
+                                   uint32_t i,
+                                   uint8_t **out_data,
+                                   size_t *out_len);
+#endif
+
+#if defined(BK_WINDOW)
+/**
+ * The profile this window's pixels are shown in, in `*out_profile` (0.36; free it with `bk_img_profile_free`): what
+ * colours are converted to so that they look right on the screen the window is on. On macOS it is sRGB, as the
+ * system matches a software window's pixels to the screen itself; on Windows and Linux the monitor's. Null when
+ * the system has none (take it as sRGB); `BK_ERR_UNSUPPORTED` when it is one brightkiln cannot convert to. Ask
+ * now and then: it changes with the window's monitor.
+ */
+int32_t bk_display_pixel_profile(const BkDisplay *d,
+                                 BkImgProfile **out_profile);
 #endif
 
 #if defined(BK_WINDOW)

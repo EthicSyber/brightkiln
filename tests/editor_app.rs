@@ -719,3 +719,68 @@ fn every_tool_command_is_in_a_menu() {
         assert!(seen.contains(n), "{n}");
     }
 }
+
+/// 0.36 4b: canvases, the navigator, layer thumbnails, swatches and the colour picker go through the screen's profile, and
+/// back; a profile of the settings' own is kept.
+#[test]
+fn the_screens_profile_is_applied_everywhere() {
+    use brightkiln::imaging::color::{Profile, Transform};
+    use brightkiln::ui::ColorMap;
+    let mut a = app();
+    let mut d = Document::new(300, 300, Depth::U8).unwrap();
+    let mut r = Raster::new(300, 300, PixelFormat::RGBA8).unwrap();
+    r.fill([1.0, 0.0, 0.0, 1.0]);
+    d.push(Layer::pixels("Red", r)).unwrap();
+    a.add_document(d, "red").unwrap();
+    frames(&mut a, 3);
+    let count = |a: &mut App, c: [u8; 4]| {
+        let s = a.screenshot();
+        s.as_bytes().chunks_exact(4).filter(|p| *p == c).count()
+    };
+    let p3 = Profile::display_p3();
+    let mut shown = [255, 0, 0, 255];
+    Transform::new(&Profile::srgb(), &p3).unwrap().map_rgba8(&mut shown);
+    assert_ne!(shown, [255, 0, 0, 255]);
+    let before = count(&mut a, [255, 0, 0, 255]);
+    assert!(before > 90_000, "the canvas and the navigator: {before}");
+    assert_eq!(count(&mut a, shown), 0);
+
+    a.set_monitor_profile(Some(p3.clone()));
+    frames(&mut a, 3);
+    assert_eq!(count(&mut a, [255, 0, 0, 255]), 0, "nothing is left as stored");
+    assert_eq!(count(&mut a, shown), before);
+
+    // the colour dialog opens through it, and follows while it is open
+    let panel = a.widget_named("panel.colors").unwrap();
+    a.ui_mut().select_tab(panel).unwrap();
+    frames(&mut a, 2);
+    let fg = a.widget_named("colors.foreground").unwrap();
+    let r = a.ui().rect(fg).unwrap();
+    let (x, y) = (r.x + r.w / 2, r.y + r.h / 2);
+    a.pointer_moved(x, y);
+    a.pointer_button(1, true, x, y);
+    a.pointer_button(1, false, x, y);
+    frames(&mut a, 2);
+    let picker = a.widget_named("dialog.picker").expect("the colour dialog is open");
+    assert!(a.ui().color_picker_has_display(picker));
+    a.set_monitor_profile(None);
+    assert!(!a.ui().color_picker_has_display(picker));
+    key(&mut a, BK_K_ESCAPE, Mods::NONE);
+    frames(&mut a, 3);
+    assert_eq!(count(&mut a, shown), 0);
+
+    // the settings' own stays
+    let t = temp("monitor");
+    let s = t.join("settings");
+    std::fs::create_dir_all(&s).unwrap();
+    std::fs::write(t.join("own.icc"), Profile::srgb().icc()).unwrap();
+    let text = format!(r#"{{"display_profile": {:?}}}"#, t.join("own.icc").to_str().unwrap());
+    std::fs::write(s.join("settings.txt"), text).unwrap();
+    let mut a = App::new(options(Some(s))).unwrap();
+    a.set_monitor_profile(Some(p3));
+    let mut d = Document::new(8, 8, Depth::U8).unwrap();
+    d.push(Layer::pixels("x", Raster::new(8, 8, PixelFormat::RGBA8).unwrap())).unwrap();
+    let id = a.add_document(d, "x").unwrap();
+    assert_eq!(a.view(id).unwrap().display_profile(), Some(&Profile::srgb()));
+    std::fs::remove_dir_all(&t).unwrap();
+}

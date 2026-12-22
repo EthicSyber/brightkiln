@@ -7,12 +7,16 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
+// The systems' own calls are declared in these; they are not part of the C interface (cbindgen: ignore)
+/// cbindgen:ignore
 #[cfg(target_os = "macos")]
 #[path = "fsevents.rs"]
 mod sys;
+/// cbindgen:ignore
 #[cfg(target_os = "linux")]
 #[path = "inotify.rs"]
 mod sys;
+/// cbindgen:ignore
 #[cfg(windows)]
 #[path = "windows.rs"]
 mod sys;

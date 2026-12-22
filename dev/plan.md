@@ -590,6 +590,14 @@ folder and compares, as before, so a missed or doubled event cannot show a wrong
 back is watched again. Open: on Windows, renaming one of a watched folder's parents is refused by the system while it
 is watched.
 
+## 4b: done
+
+`src/platform/monitor.rs` (each system's call) and `xcb.rs` (libxcb loaded at run time, a connection of our own:
+Xlib's error handler belongs to winit). The app looks at the window's monitor every 300 ms and at its profile's bytes
+at every tenth look, so nothing is read twice while nothing moves. A profile that is sRGB in all but name needs no
+conversion. Open: LUT profiles (a calibrator's own, often) fall back to sRGB; Wayland's colour protocol; the Mac's
+software window is sRGB (see "Between 0.36 and 0.37").
+
 ## Between 0.36 and 0.37
 
 Once 0.36 is released and pushed, we stop and revisit some items before starting 0.37. So far:

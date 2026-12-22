@@ -1,6 +1,8 @@
 //! The C API of the platform services (0.36, `platform`): time zones (`bk_time_zone_*`) and folders watched
 //! by the system (`bk_folder_watch_*`).
 
+#[cfg(feature = "window")]
+use crate::ffi_handle::give_bytes;
 use crate::ffi_handle::{as_ptr, handle_table, out_ptr, out_ref, run};
 use crate::ffi_imaging::{bad, copy_out, input, named_path, opt_text};
 use crate::platform::{FolderWatch, LocalTime, PlatformError, TimeZone};
@@ -13,6 +15,35 @@ use std::time::Duration;
 pub const BK_UTC_LOCAL: i32 = i32::MIN;
 
 handle_table!(ZONES: TimeZone, "time zone");
+
+/// A monitor's profile to C: a buffer, or null and 0.
+#[cfg(feature = "window")]
+pub(crate) fn profile_out(r: Result<Option<Vec<u8>>, crate::WindowError>, data: *mut *mut u8, len: *mut usize) -> i32 {
+    run(|| {
+        let (d, n) = (out_ref(data)?, out_ref(len)?);
+        (*d, *n) = (std::ptr::null_mut(), 0);
+        if let Some(b) = r.map_err(crate::WindowError::fail)? {
+            give_bytes(b, d, n);
+        }
+        Ok(BK_OK)
+    })
+}
+
+/// A window's pixel profile to C: a new handle, or null.
+#[cfg(feature = "window")]
+pub(crate) fn pixel_profile_out(
+    r: Result<Option<crate::imaging::color::Profile>, crate::WindowError>,
+    out_profile: *mut *mut crate::BkImgProfile,
+) -> i32 {
+    run(|| {
+        let o = out_ptr(out_profile, "out_profile")?;
+        *o = std::ptr::null_mut();
+        match r.map_err(crate::WindowError::fail)? {
+            Some(p) => crate::ffi_imaging_color::new_profile(p, o),
+            None => Ok(BK_OK),
+        }
+    })
+}
 
 /// A C `utc_offset` as an option: `None` for `BK_UTC_LOCAL`.
 pub(crate) fn offset_of(o: i32) -> Result<Option<i32>, i32> {

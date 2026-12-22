@@ -1198,6 +1198,8 @@ for _dp in ("bk_display_", "bk_gpu_window_"):
         _dp + "monitor_count": (c_int32, [_P]),
         _dp + "current_monitor": (c_int32, [_P, POINTER(c_uint32)]),
         _dp + "monitor_info": (c_int32, [_P, c_uint32, POINTER(_CMonitorInfo)]),
+        _dp + "monitor_profile": (c_int32, [_P, c_uint32, POINTER(POINTER(c_uint8)), POINTER(c_size_t)]),
+        _dp + "pixel_profile": (c_int32, [_P, POINTER(ctypes.c_void_p)]),
         _dp + "monitor_name": (c_int32, [_P, c_uint32, ctypes.c_void_p, ctypes.c_size_t, POINTER(c_size_t)]),
         _dp + "video_modes": (c_int32, [_P, c_uint32, POINTER(_CVideoMode), ctypes.c_size_t, POINTER(c_size_t)]),
     })
@@ -1537,6 +1539,32 @@ class _WindowControls:
             out.append(Monitor(name, (info.x, info.y), (info.width, info.height), info.refresh_millihertz,
                                info.scale))
         return out
+
+    def get_monitor_profile(self, monitor=None):
+        """Monitor `monitor`'s colour profile as the system keeps it (None: the window's own monitor): its ICC bytes
+        (`imaging.Profile.parse` reads them), or None when the system has none."""
+        i = self.get_current_monitor() if monitor is None else _choice(monitor, "monitor", 2**31 - 1)
+        if i is None:
+            return None
+        p, n = POINTER(c_uint8)(), c_size_t()
+        _check_window(self._c("monitor_profile")(self._need(), i, ctypes.byref(p), ctypes.byref(n)))
+        if not p:
+            return None
+        try:
+            return ctypes.string_at(p, n.value)
+        finally:
+            _L.bk_buffer_free(p, n)
+
+    def get_pixel_profile(self):
+        """The `imaging.Profile` this window's pixels are shown in: convert colours to it, or give it to a canvas view
+        (`imaging.View.display_profile`), and they look right on the screen the window is on. sRGB for a software
+        window on macOS, where the system matches its pixels to the screen itself; else the monitor's. None when the
+        system has none (take it as sRGB). `WindowError` (kind ``"unsupported"``) when it is one brightkiln cannot
+        convert to. It changes with the window's monitor: ask now and then."""
+        from .imaging import Profile
+        p = c_void_p()
+        _check_window(self._c("pixel_profile")(self._need(), ctypes.byref(p)))
+        return Profile._adopt(p.value) if p.value else None
 
     def get_current_monitor(self):
         """The number of the monitor the window is on (its place in `get_monitors()`), or None if the system does

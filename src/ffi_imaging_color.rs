@@ -140,7 +140,7 @@ fn transform(h: *const BkImgTransform) -> Result<Transform, i32> {
     Ok(t)
 }
 
-fn new_profile(p: Profile, o: *mut *mut BkImgProfile) -> Result<i32, i32> {
+pub(crate) fn new_profile(p: Profile, o: *mut *mut BkImgProfile) -> Result<i32, i32> {
     *out(o, "the new profile")? = add(&PROFILES, p) as *mut BkImgProfile;
     Ok(BK_OK)
 }

@@ -4,11 +4,21 @@
 //! Every call is brightkiln's own, straight to the system (its files, its libraries), with the declarations checked
 //! against the system's headers by `scripts/check_*_decls.sh`. No window is needed.
 
+// The system's own calls are declared in here; they are not part of the C interface (cbindgen: ignore)
+/// cbindgen:ignore
+#[cfg(feature = "window")]
+pub(crate) mod monitor;
 mod posix_tz;
+// The system's own calls are declared in here; they are not part of the C interface (cbindgen: ignore)
+/// cbindgen:ignore
 mod system_tz;
 mod time_zone;
 mod tzif;
 mod watch;
+// The system's own calls are declared in here; they are not part of the C interface (cbindgen: ignore)
+/// cbindgen:ignore
+#[cfg(all(target_os = "linux", feature = "window"))]
+mod xcb;
 
 pub(crate) use time_zone::unix_seconds;
 pub use time_zone::{LocalTime, TimeZone};

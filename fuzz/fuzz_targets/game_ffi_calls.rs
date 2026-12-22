@@ -174,6 +174,11 @@ unsafe fn displays(d: usize) {
     refused("bk_display_current_monitor", bk_display_current_monitor(p, &mut m));
     let mut info = std::mem::zeroed::<window_size::MonitorInfo>();
     refused("bk_display_monitor_info", bk_display_monitor_info(p, 0, &mut info));
+    let mut icc = null_mut();
+    refused("bk_display_monitor_profile", bk_display_monitor_profile(p, 0, &mut icc, &mut len));
+    let mut profile = null_mut();
+    refused("bk_display_pixel_profile", bk_display_pixel_profile(p, &mut profile));
+    assert!(icc.is_null() && profile.is_null());
     refused("bk_display_monitor_name", bk_display_monitor_name(p, 0, buf.as_mut_ptr(), buf.len(), &mut len));
     let mut modes = [std::mem::zeroed::<window_size::VideoMode>(); 2];
     refused("bk_display_video_modes", bk_display_video_modes(p, 0, modes.as_mut_ptr(), 2, &mut count));
