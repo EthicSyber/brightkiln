@@ -573,6 +573,16 @@ at 1). Estimated for the Mac: 60 to 90 minutes; the list of the longest steps at
 be. `RUSTC_BOOTSTRAP` is set for the doc tests' rustdoc only; it would let an example use an unstable feature
 unnoticed, which `BK_DOC_TESTS=single` would show.
 
+## 4a1: done
+
+`src/platform`: `tzif.rs` (the reader), `posix_tz.rs` (rules, for any year: the time is reduced by 400-year cycles, so
+the ends of `i64` hold), `system_tz.rs` (which zone the system uses: `TZ`, then `/etc/localtime`, `/etc/timezone`;
+Windows' `GetDynamicTimeZoneInformation` and its yearly rules), `time_zone.rs` (`TimeZone`, `LocalTime`). The browser
+asks its zone once per folder shown. `tests/assets/time_zones` holds nine zone files and what Python's `zoneinfo` says
+of them at 1 600 times (`scripts/make_time_zone_fixtures.py`). The Windows part is tested on real Windows by CI, and
+ran under Wine here. Names of zones on Windows are Windows' own (`Romance Standard Time`); a table to the usual names
+would be data to keep up to date, left out.
+
 ## Between 0.36 and 0.37
 
 Once 0.36 is released and pushed, we stop and revisit some items before starting 0.37. So far:

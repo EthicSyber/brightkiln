@@ -32,7 +32,7 @@ grep '^# piece' "$LIST" | sed 's/^# //' | tee -a "$OUT"
 run "format" cargo fmt --check
 run "clippy (no default features)" cargo clippy --all-targets --no-default-features -- -D warnings
 
-LIBS=""; DOCS=""; TESTS=""; BENCHES=""; PROFILES=""; PYTESTS=""; CTESTS=""
+LIBS=""; DOCS=""; TESTS=""; BENCHES=""; PROFILES=""; PYTESTS=""; CTESTS=""; DECLS=""
 # "features default" (or "features gpu", ...) in the list: the lib, doc and integration tests are built with those
 # features instead of none (the audio and window tests need the default ones).
 FEAT="--no-default-features"; RELFEAT=""
@@ -47,11 +47,14 @@ while IFS= read -r line; do
 ${line#bench }" ;;
         profile\ *) PROFILES="$PROFILES ${line#profile }" ;;
         pytest\ *) PYTESTS="$PYTESTS python/tests/${line#pytest }" ;;
+        decls\ *) DECLS="$DECLS ${line#decls }" ;;
         c\ *) CTESTS="$CTESTS
 ${line#c }" ;;
     esac
 done < "$LIST"
 
+# "decls platform": scripts/check_platform_decls.sh, the system declarations against this system's own headers
+for f in $DECLS; do run "declarations: $f" sh "scripts/check_${f}_decls.sh"; done
 for f in $LIBS; do
     # shellcheck disable=SC2086
     run "lib tests: $f" cargo test --release $FEAT --lib "$f"

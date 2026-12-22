@@ -15,6 +15,7 @@ from collections import namedtuple as _namedtuple
 from ctypes import POINTER, Structure, c_char_p, c_int32, c_int64, c_size_t, c_uint32, c_uint64, c_void_p
 
 from . import _L
+from .platform import UTC_LOCAL
 from ._paths import fspath as _fspath, fsstr as _fsstr
 from . import ui as _ui
 from .imaging import (Cancelled, Format, FormatError, ImagingError, ImagingIOError, InvalidError, LimitError,
@@ -602,10 +603,11 @@ def places():
 
 
 def format_time(seconds, utc_offset=0):
-    """A time (seconds from 1970) as ``YYYY-MM-DD HH:MM``, `utc_offset` seconds from UTC."""
+    """A time (seconds from 1970) as ``YYYY-MM-DD HH:MM``, `utc_offset` seconds from UTC, or with None in the system's
+    time zone (the offset in force there at that time)."""
     s = int(seconds // 1)
     ns = min(int(round((seconds - s) * 1e9)), 999_999_999)
-    return _out(_L.bk_img_format_time, s, ns, int(utc_offset)).decode()
+    return _out(_L.bk_img_format_time, s, ns, UTC_LOCAL if utc_offset is None else int(utc_offset)).decode()
 
 
 # ------------------------------------------------------------------ the dialogs and the panel
@@ -749,7 +751,7 @@ class Browser(_OnUi):
     so folders are made and renamed only inside it), `view` (``"list"`` or ``"grid"``), `sort`, `descending`,
     `folders_first`, `hidden`,
     `filter`, `multiple`, `places` (``{"bookmarks", "recent", "max_recent"}``), `system_places` (a list of
-    ``{"name", "path", "kind"}``; left out: the system's), `utc_offset`, `thumbnail_size`, `watch_ms`.
+    ``{"name", "path", "kind"}``; left out: the system's), `utc_offset` (seconds; left out: the system's time zone), `thumbnail_size`, `watch_ms`.
     `thumbnailer` and `display` as `FileDialog`'s. Give it every event (`handle`: a `BrowserEvent` or None) and
     call `update()` each frame."""
 

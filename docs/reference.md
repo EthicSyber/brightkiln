@@ -14,6 +14,7 @@ Contents, in the tutorial's order:
   [Window modes and monitors](#window-modes-and-monitors), [event](#event), [Event](#event-1), [key](#key),
   [mouse](#mouse)
 - Time: [Clock](#clock), [Scheduler](#scheduler), [Timer](#timer), [timer](#timer-1)
+- The system: [platform](#platform)
 - The GPU: [gpu](#gpu)
 - Sprites: [SpriteSheet](#spritesheet), [Animation](#animation)
 - Game input: [gamepad](#gamepad), [actions](#actions)
@@ -1125,6 +1126,45 @@ True while the timer is still going to fire. A one-shot timer is not active once
 
 The default `Scheduler`. `event.get()`, `Window.events()` and `run()` loops keep it going, so `bk.timer.after(...)` and
 `bk.timer.every(...)` are all most programs need.
+
+## platform
+
+What brightkiln asks the operating system itself (0.36): the local time zone. A failed call raises
+`platform.PlatformError`, a `BrightkilnError` with a `kind` (`"io"`, ...) and a `code`; text or data that is not a
+time zone, or an offset out of range, `platform.InvalidError`, a `ValueError` too.
+
+```python
+from brightkiln import platform
+
+here = platform.TimeZone.local()                      # the system's, read as it is now
+print(here.name, here.at(1_782_907_200))              # 'Europe/Paris' LocalTime(year=2026, month=7, day=1, hour=14, ...)
+
+paris = platform.TimeZone.from_posix("CET-1CEST,M3.5.0,M10.5.0/3")
+assert paris.offset_at(1_767_268_800) == 3600         # 1 January 2026: an hour ahead of UTC
+assert paris.offset_at(1_782_907_200) == 7200         # 1 July: two
+assert paris.abbreviation_at(1_782_907_200) == "CEST"
+```
+
+### platform.TimeZone
+
+Which offset from UTC is in force when, daylight saving time and changes of the past included. Times are seconds from
+1970, as `time.time()` and `os.stat` give them. Made by:
+
+- `TimeZone.local()`: the system's: on macOS and Linux what the `TZ` variable says, else `/etc/localtime`; on Windows
+  the one in its settings; UTC when none can be read. Ask again to see the user change it.
+- `TimeZone.named(name)`: one of the system's: on macOS and Linux the time zone database's (`"Europe/Paris"`), on
+  Windows its own (`"W. Europe Standard Time"`); `"UTC"` everywhere. `PlatformError` when there is none of that name.
+- `TimeZone.from_posix(text)`: from the POSIX `TZ` text, where an offset counts west of Greenwich.
+- `TimeZone.from_tzif(data, name="")`: from a time zone file's bytes (TZif, RFC 9636).
+- `TimeZone.fixed(utc_offset)`: one offset at all times, in seconds, east positive, within 26 hours.
+- `TimeZone.utc()`.
+
+`TimeZone.name` is its name (`""` when the system gives none). `TimeZone.at(seconds)` gives a `platform.LocalTime`:
+`year`, `month`, `day`, `hour`, `minute`, `second`, `weekday` (0 is Sunday), `utc_offset` and `dst` (whether daylight
+saving time was in force). `TimeZone.offset_at(seconds)` is the offset alone, and `TimeZone.abbreviation_at(seconds)`
+the short name (`"CET"`, `"CEST"`; `"+01"` where a zone has no letters, as all of Windows').
+
+`platform.UTC_LOCAL` is C's `BK_UTC_LOCAL`; Python's own options take `utc_offset=None` for the system's time zone.
 
 ## gpu
 
@@ -8358,7 +8398,7 @@ Option and document text errors are `brightkiln.data.DataError`.
   whether it `quit`); an error (`imaging.ImagingError`) names the line.
 - Both take (0.36) `files_root` (a folder the file dialogs keep to and start in; None: anywhere),
   `thumbnail_cache` (a folder for the thumbnails' disk cache; None: memory only), `utc_offset` (seconds from UTC
-  for the dialogs' dates, within 26 hours) and `places` (a list of `browse.Place`; None: the system's), as keywords.
+  for the dialogs' dates, within 26 hours; None: the system's time zone, and UTC in a script) and `places` (a list of `browse.Place`; None: the system's), as keywords.
 - `editor.PLATFORMS`: ``("native", "mac", "other")``, whose shortcuts the app follows.
 
 ## browse
@@ -8405,7 +8445,8 @@ bad option text `data.DataError`.
   (None: all), `browse.DiskCache.usage` (`(files, bytes)`), `browse.DiskCache.prune()` (a `browse.Pruned`: `old`,
   `gone`, `temporary`, `files`, `bytes`), `browse.DiskCache.close()`.
 - `browse.places()`: the system's places that exist, as `browse.Place`s (`name`, `path`, `kind`).
-  `browse.format_time(seconds, utc_offset=0)`: `"YYYY-MM-DD HH:MM"`.
+  `browse.format_time(seconds, utc_offset=0)`: `"YYYY-MM-DD HH:MM"` (`utc_offset=None`: in the system's [time
+  zone](#platform)).
 - `browse.FileDialog(ui, thumbnailer=None, display=None, **options)`: an open or save dialog on a `ui.Ui` (options
   `mode` `"open"` or `"save"`, `title`, `browser` a dict of the panel's options, `filters`, `formats`, `name`,
   `size`; `display` an `imaging.Transform` for the thumbnails). `browse.FileDialog.open()`,
@@ -8420,7 +8461,7 @@ bad option text `data.DataError`.
   `browse.FileDialog.user_places` (bookmarks and recent folders), `browse.FileDialog.close()`.
 - `browse.Browser(ui, parent, thumbnailer=None, display=None, **options)`: the browser as a panel filling `parent`
   (options `folder`, `view` `"list"` or `"grid"`, `sort`, `descending`, `folders_first`, `hidden`, `filter`,
-  `multiple`, `places`, `system_places`, `utc_offset`, `thumbnail_size`, `watch_ms`). `browse.Browser.update()`,
+  `multiple`, `places`, `system_places`, `utc_offset` (seconds; left out: the system's time zone), `thumbnail_size`, `watch_ms`). `browse.Browser.update()`,
   `browse.Browser.busy`, `browse.Browser.handle(event)` (a `browse.BrowserEvent`: `kind` `"activated"`,
   `"selected"` or `"folder_changed"` and its `paths`, or None), `browse.Browser.parts`, `browse.Browser.folder`,
   `browse.Browser.go(path)`, `browse.Browser.state()`, `browse.Browser.set_state(state)`,

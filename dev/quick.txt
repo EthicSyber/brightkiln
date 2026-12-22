@@ -1,6 +1,18 @@
-# piece 0.36 4x: a faster test_all.sh (doc tests built together)
-doc animation
-doc text
-doc compress
+# piece 0.36 4a1: time zones, and the browser's dates in local time
+features default
+decls platform
+lib platform::
+lib imaging::browse
+doc platform
 test api_conventions
+test platform_time_zone
+test imaging_browse_dialog
+test ffi_imaging_browse
+test ffi_editor
+test editor_app
+test editor_script
+c platform_smoke.c
+pytest test_platform.py
+pytest test_browse.py
+pytest test_editor.py
 pytest test_docs.py

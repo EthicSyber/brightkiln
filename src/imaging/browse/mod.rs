@@ -54,7 +54,7 @@ pub use thumb::{
     bucket, folder_thumbnail, thumbnail, thumbnail_of_bytes, Embedded, ThumbOptions, ThumbProfile, ThumbSource,
     Thumbnail, Thumbnailer, ThumbnailerOptions,
 };
-pub use time::format_time;
+pub use time::{format_time, format_time_in};
 pub use watch::{Applied, Change, Watcher};
 
 pub(crate) use folder::natural_cmp;

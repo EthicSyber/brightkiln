@@ -80,7 +80,7 @@ def _places(places):
 
 
 def _options(settings, threads, platform, width=1280, height=800, scale=1.0, out=None, base=None, files_root=None,
-             thumbnail_cache=None, utc_offset=0, places=None):
+             thumbnail_cache=None, utc_offset=None, places=None):
     if platform not in PLATFORMS:
         raise ValueError(f"platform must be one of {PLATFORMS}, not {platform!r}")
     if not isinstance(threads, int) or threads < 0:
@@ -97,11 +97,12 @@ def _options(settings, threads, platform, width=1280, height=800, scale=1.0, out
             setattr(o, f"{name}_len", len(b))
     o.threads, o.platform = threads, PLATFORMS.index(platform)
     o.width, o.height, o.scale = int(width), int(height), float(scale)
-    if isinstance(utc_offset, bool) or not isinstance(utc_offset, int):
-        raise TypeError("utc_offset must be an int (seconds)")
-    if abs(utc_offset) > 26 * 3600:
-        raise ValueError("a UTC offset is within 26 hours (93600 seconds)")
-    o.utc_offset = utc_offset
+    if utc_offset is not None:  # (left out: C's default, the system's time zone)
+        if isinstance(utc_offset, bool) or not isinstance(utc_offset, int):
+            raise TypeError("utc_offset must be an int (seconds) or None")
+        if abs(utc_offset) > 26 * 3600:
+            raise ValueError("a UTC offset is within 26 hours (93600 seconds)")
+        o.utc_offset = utc_offset
     pl = _places(places)
     if pl is not None:
         keep.append(pl)
@@ -109,12 +110,13 @@ def _options(settings, threads, platform, width=1280, height=800, scale=1.0, out
     return o, keep
 
 
-def run(settings=None, open=(), threads=0, platform="native", *, files_root=None, thumbnail_cache=None, utc_offset=0,
+def run(settings=None, open=(), threads=0, platform="native", *, files_root=None, thumbnail_cache=None, utc_offset=None,
         places=None):
     """Opens the editor in a window and runs it until it quits (the close button is Quit; unsaved documents are
     asked about first), then writes its settings into the `settings` folder (None: nothing is kept). `open` lists
     files to open at start. `files_root` keeps the file dialogs to one folder (None: anywhere), `thumbnail_cache`
     is a folder for the thumbnails' disk cache (None: memory only), `utc_offset` (seconds) dates the dialogs' files
+    (None: the system's time zone)
     and `places` (a list of `browse.Place`; None: the system's) are the places the dialogs show. Must be called on
     the main thread. Raises `ImagingError` when this build has no window support or the window cannot be
     opened."""
@@ -128,12 +130,13 @@ def run(settings=None, open=(), threads=0, platform="native", *, files_root=None
 
 
 def run_script(script, out, settings=None, base=None, width=1280, height=800, scale=1.0, threads=0,
-               platform="other", *, files_root=None, thumbnail_cache=None, utc_offset=0, places=None):
+               platform="other", *, files_root=None, thumbnail_cache=None, utc_offset=None, places=None):
     """Runs an app `script` (a str starting with `SCRIPT_HEADER`) with no window: screenshots (PNG, from the
     software renderer), files answered to file dialogs and the settings folder (``settings`` inside `out` unless
     given) go into the folder `out` (made if missing); ``open`` paths are relative to `base` (None: the current
     folder). The window is `width` x `height` physical pixels at `scale`. Shortcuts follow `platform` (``"other"``:
-    Ctrl, the same on every machine). `files_root`, `thumbnail_cache`, `utc_offset` and `places` as `run`'s.
+    Ctrl, the same on every machine). `files_root`, `thumbnail_cache`, `utc_offset` and `places` as `run`'s, but
+    dates are UTC unless `utc_offset` is given, so that a script draws the same everywhere.
     Returns a `ScriptReport`; an error names the line."""
     if not isinstance(script, str):
         raise TypeError(f"script must be a str, not {type(script).__name__}")

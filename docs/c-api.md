@@ -482,6 +482,36 @@ A repeating timer that fell behind is reported once and keeps its rhythm (missed
 sleep) complete the set. `bk_timers_advance` moves a manual clock, which is how the tests run timers exactly and instantly.
 A scheduler is not thread-safe: use one from one thread.
 
+## Time zones
+
+A `BkTimeZone` says which offset from UTC is in force when (0.36). `bk_time_zone_local` gives the system's: on macOS and
+Linux what the `TZ` variable says, else `/etc/localtime`; on Windows the one in its settings; UTC when none can be read.
+Others come from the system's by name (`bk_time_zone_named`: `Europe/Paris`, or Windows' own names there), from the
+POSIX `TZ` text, from a time zone file's bytes (`bk_time_zone_from_tzif`) or from one offset (`bk_time_zone_fixed`).
+
+```c
+#include "brightkiln.h"
+#include <stdio.h>
+#include <string.h>
+
+int main(void) {
+  const char *text = "CET-1CEST,M3.5.0,M10.5.0/3";
+  BkTimeZone *paris = NULL;
+  if (bk_time_zone_from_posix(text, strlen(text), &paris) != BK_OK) return 1;
+  BkLocalTime t;
+  bk_time_zone_at(paris, 1782907200, &t);        /* seconds from 1970, UTC */
+  printf("%04d-%02u-%02u %02u:%02u, %+d s from UTC\n", (int)t.year, t.month, t.day, t.hour, t.minute, t.utc_offset);
+  uint8_t name[16];
+  size_t len;
+  bk_time_zone_abbreviation(paris, 1782907200, name, sizeof name, &len);    /* CEST */
+  bk_time_zone_free(paris);
+  return !(t.hour == 14 && t.dst == 1 && len == 4);
+}
+```
+
+`bk_time_zone_name` gives a zone's name, `bk_time_zone_live_handles` counts the zones not freed. Where a call takes a `utc_offset` (`bk_img_format_time`, `BkEditorOptions`),
+`BK_UTC_LOCAL` stands for the system's time zone, each date shown with the offset in force at its own time.
+
 ## Callback main loops
 
 Windows run their main loop through function pointers, so frames keep coming while the OS is busy with the
@@ -4259,7 +4289,8 @@ The reference list (every `bk_img_` function, grouped):
   name dialog, 3 the completions), `_folder`, `_go`, `_refresh`, `_state` and `_set_state` (`BrowserState` text),
   `_user_places`, `_choice` and `_set_choice` (the format when saving, the filter when opening). The panel
   (`BkImgBrowser *` filling a widget; options as `BrowserOptions` text: `folder`, `view`, `sort`, `descending`,
-  `folders_first`, `hidden`, `filter`, `multiple`, `places`, `system_places`, `utc_offset`, `thumbnail_size`,
+  `folders_first`, `hidden`, `filter`, `multiple`, `places`, `system_places`, `utc_offset` (left out: the system's
+  time zone), `thumbnail_size`,
   `watch_ms`): `bk_img_browser_new`, `_free`, `_update`, `_busy`, `_handle` (`BK_IMG_BROWSER_ACTIVATED`,
   `_SELECTED`, `_FOLDER_CHANGED` or 0), `_event_path`, `_parts`, `_folder`, `_go`, `_state`, `_set_state`,
   `_ask_name` (0 a new folder, 1 renaming), `_user_places`.
@@ -4336,7 +4367,8 @@ by `bk_editor_options_defaults`) holds the settings folder (`settings`, `setting
 `BK_EDITOR_PLATFORM_OTHER`), and for scripts the window's `width`, `height` and `scale`, the output folder (`out`,
 `out_len`) and the folder `open` paths are relative to (`base`, `base_len`). For the file dialogs (0.36): a folder
 they keep to (`files_root`, `files_root_len`), the thumbnails' disk cache folder (`thumbnail_cache`,
-`thumbnail_cache_len`), the UTC offset of their dates in seconds (`utc_offset`) and the places they show (`places`,
+`thumbnail_cache_len`), the UTC offset of their dates in seconds (`utc_offset`; `BK_UTC_LOCAL`, the default, is the system's time zone, and UTC
+in a script) and the places they show (`places`,
 `places_len`: the JSON `bk_img_places` gives; none: the system's). Its first field, `struct_size`, is the struct's
 size as your header has it: `bk_editor_options_defaults` sets it, so always start from that call, and a later
 version that adds fields still reads options made with this header.

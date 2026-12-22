@@ -4389,6 +4389,11 @@
 #define BK_IMG_BROWSER_FOLDER_CHANGED 3
 
 /**
+ * A `utc_offset` that means the system's time zone, each date with the offset in force at its own time.
+ */
+#define BK_UTC_LOCAL INT32_MIN
+
+/**
  * Standard buttons, by position: the bottom face button (A on an Xbox pad, Cross on a PlayStation pad).
  */
 #define BK_PAD_BUTTON_SOUTH 0
@@ -5310,6 +5315,28 @@ typedef struct Projective Projective;
  * An RGBA image in memory that the software renderer draws on, with a clip rectangle.
  */
 typedef struct BkSurface BkSurface;
+
+/**
+ * A time zone: which offset from UTC is in force when, daylight saving time and changes of the past included.
+ *
+ * [`TimeZone::local`] is the system's (or the `TZ` variable's), read as it is at the call: a program that keeps it
+ * asks again to see the user change it. Copies are cheap (shared).
+ *
+ * ```
+ * use brightkiln::platform::TimeZone;
+ *
+ * let paris = TimeZone::from_posix("CET-1CEST,M3.5.0,M10.5.0/3").unwrap();
+ * let (winter, summer) = (1_767_268_800, 1_782_907_200);              // noon UTC on 2026-01-01 and 2026-07-01
+ * assert_eq!((paris.offset_at(winter), paris.offset_at(summer)), (3600, 7200));
+ * assert_eq!((paris.abbreviation_at(winter), paris.abbreviation_at(summer)), ("CET", "CEST"));
+ * let t = paris.at(summer);
+ * assert_eq!((t.year, t.month, t.day, t.hour, t.dst), (2026, 7, 1, 14, 1));
+ *
+ * let here = TimeZone::local();                                        // UTC where the system does not say
+ * println!("{}: {} s from UTC", here.name(), here.offset_at(winter));
+ * ```
+ */
+typedef struct BkTimeZone BkTimeZone;
 
 /**
  * A timer scheduler (see the module docs).
@@ -9451,7 +9478,8 @@ typedef struct {
    */
   size_t thumbnail_cache_len;
   /**
-   * The local time's offset from UTC in seconds, for the dialogs' dates (within 26 hours; 0 by default).
+   * The offset from UTC of the dialogs' dates in seconds, within 26 hours, or `BK_UTC_LOCAL` (the default): the
+   * system's time zone, and UTC for `bk_editor_run_script`, so that a script draws the same everywhere.
    */
   int32_t utc_offset;
   /**
@@ -10127,6 +10155,48 @@ typedef struct {
    */
   BkImgBrowserParts browser;
 } BkImgFileDialogParts;
+
+/**
+ * A time as a clock in some zone shows it ([`TimeZone::at`]).
+ */
+typedef struct {
+  /**
+   * The year (proleptic Gregorian calendar; 0 is 1 BC).
+   */
+  int64_t year;
+  /**
+   * The month, 1 to 12.
+   */
+  uint32_t month;
+  /**
+   * The day of the month, 1 to 31.
+   */
+  uint32_t day;
+  /**
+   * The hour, 0 to 23.
+   */
+  uint32_t hour;
+  /**
+   * The minute, 0 to 59.
+   */
+  uint32_t minute;
+  /**
+   * The second, 0 to 59.
+   */
+  uint32_t second;
+  /**
+   * The weekday, 0 (Sunday) to 6.
+   */
+  uint32_t weekday;
+  /**
+   * The zone's offset from UTC at that time, in seconds (east positive).
+   */
+  int32_t utc_offset;
+  /**
+   * 1 while daylight saving time is in force, else 0.
+   */
+  uint32_t dst;
+} BkLocalTime;
 
 #if defined(BK_WINDOW)
 /**
@@ -22181,7 +22251,7 @@ int32_t bk_img_renderer_render_level(BkImgRenderer *renderer,
 
 /**
  * Fills `o` with the defaults: `struct_size` set, no settings folder, threads 0, the native platform, 1280 x 800 at
- * scale 1, no files root, no thumbnail cache, UTC offset 0, the system's places.
+ * scale 1, no files root, no thumbnail cache, `BK_UTC_LOCAL`, the system's places.
  */
 int32_t bk_editor_options_defaults(BkEditorOptions *o);
 
@@ -23086,7 +23156,8 @@ int32_t bk_img_places(uint8_t *buf,
                       size_t *len);
 
 /**
- * A time (`sec` from 1970 and `nsec`) as `YYYY-MM-DD HH:MM`, `utc_offset` seconds from UTC.
+ * A time (`sec` from 1970 and `nsec`) as `YYYY-MM-DD HH:MM`, `utc_offset` seconds from UTC, or with
+ * `BK_UTC_LOCAL` in the system's time zone (the offset in force there at that time).
  */
 int32_t bk_img_format_time(int64_t sec,
                            uint32_t nsec,
@@ -23332,6 +23403,82 @@ int32_t bk_img_browser_user_places(const BkImgBrowser *browser,
                                    uint8_t *buf,
                                    size_t cap,
                                    size_t *len);
+
+/**
+ * The system's time zone, as it is now, in `*out_zone`: on macOS and Linux what the `TZ` variable says, else
+ * `/etc/localtime`; on Windows the one in its settings; UTC when none of these can be read. Free it with
+ * `bk_time_zone_free`.
+ */
+int32_t bk_time_zone_local(BkTimeZone **out_zone);
+
+/**
+ * A zone of the system's by its name (`len` bytes of UTF-8): on macOS and Linux the time zone database's
+ * (`Europe/Paris`), on Windows its own (`W. Europe Standard Time`); `UTC` everywhere. `BK_ERR_IO` when the system
+ * has none of that name.
+ */
+int32_t bk_time_zone_named(const char *name,
+                           size_t len,
+                           BkTimeZone **out_zone);
+
+/**
+ * A zone from the POSIX `TZ` text (`len` bytes), such as `CET-1CEST,M3.5.0,M10.5.0/3`: an offset there counts west
+ * of Greenwich. `BK_ERR_DECODE` when it is not one.
+ */
+int32_t bk_time_zone_from_posix(const char *text,
+                                size_t len,
+                                BkTimeZone **out_zone);
+
+/**
+ * A zone from a time zone file's `data_len` bytes (TZif, RFC 9636), under a name of your choice (may be null with
+ * 0). `BK_ERR_DECODE` when it is not one.
+ */
+int32_t bk_time_zone_from_tzif(const char *name,
+                               size_t len,
+                               const uint8_t *data,
+                               size_t data_len,
+                               BkTimeZone **out_zone);
+
+/**
+ * A zone with one offset from UTC at all times, in seconds (east positive, within 26 hours).
+ */
+int32_t bk_time_zone_fixed(int32_t utc_offset, BkTimeZone **out_zone);
+
+/**
+ * Frees a time zone. Null is `BK_OK`; a handle not live is `BK_ERR_HANDLE`.
+ */
+int32_t bk_time_zone_free(BkTimeZone *z);
+
+/**
+ * How many time zone handles are live.
+ */
+size_t bk_time_zone_live_handles(void);
+
+/**
+ * The zone's name (`Europe/Paris`): up to `cap` bytes into `buf`, its whole length in `*out_len` (0 when the system
+ * gives its zone without a name).
+ */
+int32_t bk_time_zone_name(const BkTimeZone *z,
+                          uint8_t *buf,
+                          size_t cap,
+                          size_t *out_len);
+
+/**
+ * The date and time a clock there shows at `unix_sec` seconds from 1970 (negative before), with the offset from
+ * UTC in force then.
+ */
+int32_t bk_time_zone_at(const BkTimeZone *z,
+                        int64_t unix_sec,
+                        BkLocalTime *out);
+
+/**
+ * The zone's short name at a time: `CET` or `CEST`; `+01` where it has no letters (all of Windows'). Up to `cap`
+ * bytes into `buf`, its whole length in `*out_len`.
+ */
+int32_t bk_time_zone_abbreviation(const BkTimeZone *z,
+                                  int64_t unix_sec,
+                                  uint8_t *buf,
+                                  size_t cap,
+                                  size_t *out_len);
 
 #if defined(BK_GPU)
 /**

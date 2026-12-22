@@ -84,8 +84,9 @@ pub struct AppOptions {
     pub system_places: Option<Vec<Place>>,
     /// The thumbnails' disk cache folder (default `None`: thumbnails are kept in memory only).
     pub thumbnail_cache: Option<PathBuf>,
-    /// The local time's offset from UTC in seconds, for the dialogs' dates (default 0).
-    pub utc_offset: i32,
+    /// The offset from UTC of the dialogs' dates, in seconds (default `None`: the system's time zone; a script run
+    /// without one shows UTC, so that it draws the same everywhere).
+    pub utc_offset: Option<i32>,
     /// A folder the file dialogs keep to and start in (default `None`: anywhere; see
     /// [`BrowserOptions::root`](crate::imaging::browse::BrowserOptions::root)): for an app working in one folder,
     /// and for tests and fuzzing, so that clicks never make or rename folders elsewhere.
@@ -103,7 +104,7 @@ impl Default for AppOptions {
             threads: 0,
             system_places: None,
             thumbnail_cache: None,
-            utc_offset: 0,
+            utc_offset: None,
             files_root: None,
         }
     }

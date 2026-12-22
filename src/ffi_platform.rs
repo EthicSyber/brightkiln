@@ -1,0 +1,133 @@
+//! The C API of the platform services (0.36, `platform`): time zones (`bk_time_zone_*`).
+
+use crate::ffi_handle::{as_ptr, handle_table, out_ptr, out_ref, run};
+use crate::ffi_imaging::{bad, copy_out, input, opt_text};
+use crate::platform::{LocalTime, PlatformError, TimeZone};
+use crate::BK_OK;
+use std::os::raw::c_char;
+
+/// A `utc_offset` that means the system's time zone, each date with the offset in force at its own time.
+pub const BK_UTC_LOCAL: i32 = i32::MIN;
+
+handle_table!(ZONES: TimeZone, "time zone");
+
+/// A C `utc_offset` as an option: `None` for `BK_UTC_LOCAL`.
+pub(crate) fn offset_of(o: i32) -> Result<Option<i32>, i32> {
+    if o == BK_UTC_LOCAL {
+        return Ok(None);
+    }
+    if o.unsigned_abs() > 26 * 3600 {
+        return Err(bad("a UTC offset is within 26 hours (93600 seconds), or BK_UTC_LOCAL"));
+    }
+    Ok(Some(o))
+}
+
+fn make(out_zone: *mut *mut TimeZone, f: impl FnOnce() -> Result<TimeZone, i32>) -> i32 {
+    run(|| {
+        let o = out_ptr(out_zone, "out_zone")?;
+        *o = std::ptr::null_mut();
+        *o = as_ptr(ZONES.insert(f()?));
+        Ok(BK_OK)
+    })
+}
+
+/// The system's time zone, as it is now, in `*out_zone`: on macOS and Linux what the `TZ` variable says, else
+/// `/etc/localtime`; on Windows the one in its settings; UTC when none of these can be read. Free it with
+/// `bk_time_zone_free`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_time_zone_local(out_zone: *mut *mut TimeZone) -> i32 {
+    make(out_zone, || Ok(TimeZone::local()))
+}
+
+/// A zone of the system's by its name (`len` bytes of UTF-8): on macOS and Linux the time zone database's
+/// (`Europe/Paris`), on Windows its own (`W. Europe Standard Time`); `UTC` everywhere. `BK_ERR_IO` when the system
+/// has none of that name.
+#[no_mangle]
+pub unsafe extern "C" fn bk_time_zone_named(name: *const c_char, len: usize, out_zone: *mut *mut TimeZone) -> i32 {
+    make(out_zone, || {
+        let n = opt_text(name, len, "name")?.unwrap_or("");
+        TimeZone::named(n).map_err(PlatformError::fail)
+    })
+}
+
+/// A zone from the POSIX `TZ` text (`len` bytes), such as `CET-1CEST,M3.5.0,M10.5.0/3`: an offset there counts west
+/// of Greenwich. `BK_ERR_DECODE` when it is not one.
+#[no_mangle]
+pub unsafe extern "C" fn bk_time_zone_from_posix(text: *const c_char, len: usize, out_zone: *mut *mut TimeZone) -> i32 {
+    make(out_zone, || {
+        let t = opt_text(text, len, "text")?.unwrap_or("");
+        TimeZone::from_posix(t).map_err(PlatformError::fail)
+    })
+}
+
+/// A zone from a time zone file's `data_len` bytes (TZif, RFC 9636), under a name of your choice (may be null with
+/// 0). `BK_ERR_DECODE` when it is not one.
+#[no_mangle]
+pub unsafe extern "C" fn bk_time_zone_from_tzif(
+    name: *const c_char,
+    len: usize,
+    data: *const u8,
+    data_len: usize,
+    out_zone: *mut *mut TimeZone,
+) -> i32 {
+    make(out_zone, || {
+        let n = opt_text(name, len, "name")?.unwrap_or("");
+        let b = input(data, data_len, "data")?;
+        TimeZone::from_tzif(n, b).map_err(PlatformError::fail)
+    })
+}
+
+/// A zone with one offset from UTC at all times, in seconds (east positive, within 26 hours).
+#[no_mangle]
+pub unsafe extern "C" fn bk_time_zone_fixed(utc_offset: i32, out_zone: *mut *mut TimeZone) -> i32 {
+    make(out_zone, || TimeZone::fixed(utc_offset).map_err(PlatformError::fail))
+}
+
+/// Frees a time zone. Null is `BK_OK`; a handle not live is `BK_ERR_HANDLE`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_time_zone_free(z: *mut TimeZone) -> i32 {
+    ZONES.free(z as usize)
+}
+
+/// How many time zone handles are live.
+#[no_mangle]
+pub extern "C" fn bk_time_zone_live_handles() -> usize {
+    ZONES.live()
+}
+
+/// The zone's name (`Europe/Paris`): up to `cap` bytes into `buf`, its whole length in `*out_len` (0 when the system
+/// gives its zone without a name).
+#[no_mangle]
+pub unsafe extern "C" fn bk_time_zone_name(z: *const TimeZone, buf: *mut u8, cap: usize, out_len: *mut usize) -> i32 {
+    run(|| {
+        ZONES.with(z as usize, |z| copy_out(z.name().as_bytes(), buf, cap, out_len))?;
+        Ok(BK_OK)
+    })
+}
+
+/// The date and time a clock there shows at `unix_sec` seconds from 1970 (negative before), with the offset from
+/// UTC in force then.
+#[no_mangle]
+pub unsafe extern "C" fn bk_time_zone_at(z: *const TimeZone, unix_sec: i64, out: *mut LocalTime) -> i32 {
+    run(|| {
+        let o = out_ref(out)?;
+        *o = ZONES.with(z as usize, |z| z.at(unix_sec))?;
+        Ok(BK_OK)
+    })
+}
+
+/// The zone's short name at a time: `CET` or `CEST`; `+01` where it has no letters (all of Windows'). Up to `cap`
+/// bytes into `buf`, its whole length in `*out_len`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_time_zone_abbreviation(
+    z: *const TimeZone,
+    unix_sec: i64,
+    buf: *mut u8,
+    cap: usize,
+    out_len: *mut usize,
+) -> i32 {
+    run(|| {
+        ZONES.with(z as usize, |z| copy_out(z.abbreviation_at(unix_sec).as_bytes(), buf, cap, out_len))?;
+        Ok(BK_OK)
+    })
+}

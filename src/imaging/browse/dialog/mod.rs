@@ -61,8 +61,9 @@ pub struct BrowserOptions {
     /// The map thumbnails are shown through (sRGB to the monitor's profile: an
     /// [`imaging::color::Transform`](crate::imaging::color::Transform)); default none.
     pub display: Option<Arc<dyn ColorMap>>,
-    /// The local time's offset from UTC in seconds, for dates (default 0: UTC).
-    pub utc_offset: i32,
+    /// The offset from UTC of the dates shown, in seconds (default `None`: the system's
+    /// [time zone](crate::platform::TimeZone::local), each date with the offset in force then; `Some(0)`: UTC).
+    pub utc_offset: Option<i32>,
     /// The grid's thumbnail boxes, in logical pixels (default 96).
     pub thumbnail_size: f32,
     /// How often the folder is read again for changes (default 1 s; zero: only on F5 and `refresh`).
@@ -83,7 +84,7 @@ impl Default for BrowserOptions {
             system_places: None,
             thumbnailer: None,
             display: None,
-            utc_offset: 0,
+            utc_offset: None,
             thumbnail_size: 96.0,
             watch_interval: Duration::from_secs(1),
         }

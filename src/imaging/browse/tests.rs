@@ -2,9 +2,9 @@
 
 use super::places::{places_in, Env, Os};
 use super::pool::{Pool, Priority, Work, MAX_ABANDONED};
-use super::time::civil;
 use super::*;
 use crate::imaging::ImagingError;
+use crate::platform::civil;
 use std::cmp::Ordering;
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};

@@ -484,7 +484,7 @@ struct BrowserRec {
     multiple: bool,
     places: Rec,
     system_places: Option<Vec<PlaceRec>>,
-    utc_offset: i32,
+    utc_offset: Option<i32>,
     thumbnail_size: f32,
     watch_ms: u64,
 }
@@ -574,11 +574,12 @@ fn browser_fields(o: &mut Obj<'_, '_, '_>, v: &mut BrowserRec) {
     o.opt("multiple", &mut v.multiple, &d.multiple);
     o.opt("places", &mut v.places, &d.places);
     o.some("system_places", &mut v.system_places);
-    o.opt("utc_offset", &mut v.utc_offset, &d.utc_offset);
+    o.some("utc_offset", &mut v.utc_offset);
     o.opt("thumbnail_size", &mut v.thumbnail_size, &d.thumbnail_size);
     o.opt("watch_ms", &mut v.watch_ms, &d.watch_ms);
     o.check("thumbnail_size", (16.0..=1024.0).contains(&v.thumbnail_size), "a thumbnail size is 16 to 1024");
-    o.check("utc_offset", v.utc_offset.abs() <= 26 * 3600, "a UTC offset is within 26 hours");
+    let offset = v.utc_offset.unwrap_or(0).unsigned_abs();
+    o.check("utc_offset", offset <= 26 * 3600, "a UTC offset is within 26 hours");
 }
 
 text_struct!(BrowserRec, browser_fields);
@@ -587,7 +588,8 @@ impl BrowserOptions {
     /// Reads a browser's options from JSON text (for C and Python; the thumbnailer and the display map are given
     /// apart): `folder`, `root` (the folder it keeps to), `view` (`"list"`, `"grid"`), `sort` (as [`BrowserState::from_text`]), `descending`,
     /// `folders_first`, `hidden`, `filter` (as [`ListOptions::from_text`]), `multiple`, `places` (as
-    /// [`UserPlaces::from_text`]), `system_places` (an array of `name`, `path`, `kind`), `utc_offset` (seconds),
+    /// [`UserPlaces::from_text`]), `system_places` (an array of `name`, `path`, `kind`), `utc_offset` (seconds; left
+    /// out: the system's time zone),
     /// `thumbnail_size` and `watch_ms` (milliseconds; 0: no watching thread).
     ///
     /// ```

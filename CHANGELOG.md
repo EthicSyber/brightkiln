@@ -375,6 +375,17 @@
   rustdoc without the option does. `scripts/test_quick.sh` builds its doc tests together too. No library changes.
 - Fixed on the way (0.36 4x): three C smoke tests of `scripts/test_all.sh` (data and the two windows) found the
   library on macOS only.
+- 0.36 4a1: time zones, and the file browser's dates in local time. The new area `platform` (Rust
+  `brightkiln::platform`, C `bk_time_zone_*`, Python `brightkiln.platform`) begins with `TimeZone`: the system's
+  (`local`), one by name (`Europe/Paris`), a POSIX rule (`CET-1CEST,M3.5.0,M10.5.0/3`), the bytes of a TZif file, or a
+  fixed offset; `at` gives the date, time, offset, daylight saving and abbreviation at any second since 1970. The
+  readers are written here: TZif versions 1 to 4 with their footer rules (RFC 9636) on macOS and Linux, Windows' own
+  yearly rules there. The browser and the file dialogs show each date at the offset in force on that date. Migration:
+  `BrowserOptions::utc_offset` and `AppOptions::utc_offset` are `Option<i32>` (Rust), and left out they mean the
+  system's time zone, where the default was UTC: give `Some(0)` (C `utc_offset` 0, Python `utc_offset=0`) for UTC.
+  `BkEditorOptions.utc_offset` starts as `BK_UTC_LOCAL`, which `bk_img_format_time` takes too. App scripts stay in UTC
+  unless given an offset, so their screenshots are the same everywhere.
+- Fixed on the way (0.36 4a1): a `utc_offset` of -2147483648 in option text overflowed.
 
 ## 0.35.0 (2026-12-11)
 

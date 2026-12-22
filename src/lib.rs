@@ -47,6 +47,7 @@
 //! - **Images.** [`imaging`]: [`imaging::Raster`], images in grey, RGB, RGBA or palette modes at 8 or 16 bits or as
 //!   floats, sRGB or linear, stored in copy-on-write tiles, with conversions, dithering, palette quantizing,
 //!   multi-threaded work with thread-independent results and the PNM file family.
+//! - **The system.** [`platform`]: the local time zone, asked of the operating system.
 //! - **Audio** (`audio` feature). The `audio` module: decoding many file formats, buffers, synthesis, effects, a
 //!   mixer with buses and voices, streaming and a soundboard, played through the system's sound output.
 //!
@@ -227,11 +228,14 @@ mod ffi_imaging_color;
 pub use ffi_imaging_color::*;
 mod ffi_imaging_browse;
 pub use ffi_imaging_browse::*;
+mod ffi_platform;
+pub use ffi_platform::*;
 pub mod gamepad;
 mod option_text;
 mod particle_draw;
 mod particle_text;
 pub mod particles;
+pub mod platform;
 pub mod present;
 pub mod rng;
 pub mod sprite;

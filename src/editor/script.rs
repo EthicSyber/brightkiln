@@ -202,6 +202,8 @@ pub fn run_script(text: &str, o: &ScriptOptions) -> Result<ScriptReport, Imaging
     if ao.settings.is_none() {
         ao.settings = Some(o.out.join("settings"));
     }
+    // (a script draws the same wherever it runs)
+    ao.utc_offset = ao.utc_offset.or(Some(0));
     let mut app = App::new(ao)?;
     let mut report = ScriptReport::default();
     let mut clock = 0.0f64;

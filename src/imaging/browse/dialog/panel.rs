@@ -3,12 +3,12 @@
 //! the preview pane; and the model behind them (the listing and its watcher, file details and thumbnails on worker
 //! threads, the history of folders).
 
-use super::rows::{lock, place_key, FileRows, Files, Group, PlaceList, PlaceRows, Shared, GROUPS};
+use super::rows::{lock, place_key, zone_of, FileRows, Files, Group, PlaceList, PlaceRows, Shared, GROUPS};
 use super::text::{clean, crumbs, format_dims, format_size, kind_of};
 use super::{BrowserOptions, BrowserView};
 use crate::actions::Mods;
 use crate::imaging::browse::{
-    format_time, Entry, EntryKind, Filter, InfoOptions, Infos, ListOptions, Listing, Place, Priority, Sort, SortKey,
+    format_time_in, Entry, EntryKind, Filter, InfoOptions, Infos, ListOptions, Listing, Place, Priority, Sort, SortKey,
     Stamp, Thumbnail, Thumbnailer, ThumbnailerOptions, UserPlaces, Watcher,
 };
 use crate::imaging::{ImagingError, PixelFormat};
@@ -186,7 +186,7 @@ pub(crate) struct Panel {
     hidden: bool,
     sort: Sort,
     filter: Filter,
-    utc_offset: i32,
+    utc_offset: Option<i32>,
     watch: std::time::Duration,
     display: Option<Arc<dyn ColorMap>>,
     crumb_row: WidgetId,
@@ -379,7 +379,7 @@ impl Panel {
         ui.set_tab_completes(path_field, true)?;
 
         let files: Shared = Arc::new(Mutex::new(Files {
-            utc_offset: o.utc_offset,
+            zone: zone_of(o.utc_offset),
             folder_icon: Some(ui.register_image(&icon(true))?),
             file_icon: Some(ui.register_image(&icon(false))?),
             ..Files::default()
@@ -587,6 +587,7 @@ impl Panel {
         self.watcher = Some(Watcher::new(&listing, self.watch));
         {
             let mut f = lock(&self.files);
+            f.zone = zone_of(self.utc_offset); // (asked again: the user may have changed it, or travelled)
             f.dims.clear();
             f.set_entries(listing.entries());
         }
@@ -982,13 +983,16 @@ impl Panel {
         let lines: [String; 5] = match sel.as_slice() {
             [] => Default::default(),
             [e] => {
-                let dims = lock(&self.files).dims.get(&e.key).copied();
+                let (dims, zone) = {
+                    let f = lock(&self.files);
+                    (f.dims.get(&e.key).copied(), f.zone.clone())
+                };
                 [
                     e.display_name(),
                     kind_of(e),
                     dims.map(format_dims).unwrap_or_default(),
                     if e.kind == EntryKind::Folder { String::new() } else { format_size(e.size) },
-                    e.modified.map(|t| format_time(t, self.utc_offset)).unwrap_or_default(),
+                    e.modified.map(|t| format_time_in(t, &zone)).unwrap_or_default(),
                 ]
             }
             many => {

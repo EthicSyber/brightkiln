@@ -1,23 +1,42 @@
 //! The row sources of the browser's views: the folder's entries (the table and the grid) and the places (a tree).
 
 use super::text::{format_dims, format_size, kind_of};
-use crate::imaging::browse::{format_time, Entry, EntryKind, Place};
+use crate::imaging::browse::{format_time_in, Entry, EntryKind, Place};
+use crate::platform::TimeZone;
 use crate::ui::{starts_with_folded, ImageId, RowSource, ViewRow};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 /// What the entry views show, shared between the panel (which changes it) and the views' sources (which read it
 /// during layout).
-#[derive(Default)]
 pub(crate) struct Files {
     pub entries: Vec<Entry>,
     /// Entry key to index in `entries`.
     pub index: HashMap<u64, usize>,
     /// Pictures' sizes as shown, by key, as the details come.
     pub dims: HashMap<u64, (u32, u32)>,
-    pub utc_offset: i32,
+    /// The zone the dates are shown in.
+    pub zone: TimeZone,
     pub folder_icon: Option<ImageId>,
     pub file_icon: Option<ImageId>,
+}
+
+impl Default for Files {
+    fn default() -> Files {
+        Files {
+            entries: Vec::new(),
+            index: HashMap::new(),
+            dims: HashMap::new(),
+            zone: TimeZone::utc(),
+            folder_icon: None,
+            file_icon: None,
+        }
+    }
+}
+
+/// The zone of a browser's `utc_offset`: the system's when there is none (an offset out of range: UTC).
+pub(crate) fn zone_of(utc_offset: Option<i32>) -> TimeZone {
+    utc_offset.map_or_else(TimeZone::local, |o| TimeZone::fixed(o).unwrap_or_else(|_| TimeZone::utc()))
 }
 
 impl Files {
@@ -53,7 +72,7 @@ impl RowSource for FileRows {
         row.cell(&if folder { String::new() } else { format_size(e.size) });
         row.cell(&kind_of(e));
         row.cell(&f.dims.get(&e.key).map(|&d| format_dims(d)).unwrap_or_default());
-        row.cell(&e.modified.map(|t| format_time(t, f.utc_offset)).unwrap_or_default());
+        row.cell(&e.modified.map(|t| format_time_in(t, &f.zone)).unwrap_or_default());
         row.icon = if folder { f.folder_icon } else { f.file_icon };
     }
 

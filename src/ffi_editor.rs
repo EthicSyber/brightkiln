@@ -5,6 +5,7 @@ use crate::editor::{AppOptions, ScriptOptions};
 use crate::ffi_collide::out;
 use crate::ffi_imaging::{bad, ierr, input, irun, named_path, opt_path, opt_text};
 use crate::ffi_imaging_doc::{with_hist, BkImgDoc};
+use crate::ffi_platform::{offset_of, BK_UTC_LOCAL};
 use crate::imaging::doc::LayerId;
 use crate::ui::Platform;
 use crate::BK_OK;
@@ -58,7 +59,8 @@ pub struct BkEditorOptions {
     pub thumbnail_cache: *const c_char,
     /// See `thumbnail_cache`.
     pub thumbnail_cache_len: usize,
-    /// The local time's offset from UTC in seconds, for the dialogs' dates (within 26 hours; 0 by default).
+    /// The offset from UTC of the dialogs' dates in seconds, within 26 hours, or `BK_UTC_LOCAL` (the default): the
+    /// system's time zone, and UTC for `bk_editor_run_script`, so that a script draws the same everywhere.
     pub utc_offset: i32,
     /// The places the file dialogs show, as `places_len` bytes of the JSON `bk_img_places` gives (an array of
     /// `name`, `path` and `kind`); null with 0: the system's.
@@ -83,7 +85,7 @@ pub struct BkEditorReport {
 }
 
 /// Fills `o` with the defaults: `struct_size` set, no settings folder, threads 0, the native platform, 1280 x 800 at
-/// scale 1, no files root, no thumbnail cache, UTC offset 0, the system's places.
+/// scale 1, no files root, no thumbnail cache, `BK_UTC_LOCAL`, the system's places.
 #[no_mangle]
 pub unsafe extern "C" fn bk_editor_options_defaults(o: *mut BkEditorOptions) -> i32 {
     irun(|| {
@@ -104,7 +106,7 @@ pub unsafe extern "C" fn bk_editor_options_defaults(o: *mut BkEditorOptions) -> 
             files_root_len: 0,
             thumbnail_cache: std::ptr::null(),
             thumbnail_cache_len: 0,
-            utc_offset: 0,
+            utc_offset: BK_UTC_LOCAL,
             places: std::ptr::null(),
             places_len: 0,
         };
@@ -133,10 +135,7 @@ fn app_options(o: *const BkEditorOptions) -> Result<AppOptions, i32> {
     a.settings = opt_path(o.settings, o.settings_len, "settings folder")?;
     a.files_root = opt_path(o.files_root, o.files_root_len, "files root")?;
     a.thumbnail_cache = opt_path(o.thumbnail_cache, o.thumbnail_cache_len, "thumbnail cache folder")?;
-    if o.utc_offset.unsigned_abs() > 26 * 3600 {
-        return Err(bad("a UTC offset is within 26 hours (93600 seconds)"));
-    }
-    a.utc_offset = o.utc_offset;
+    a.utc_offset = offset_of(o.utc_offset)?;
     if let Some(t) = opt_text(o.places, o.places_len, "places")? {
         a.system_places = Some(crate::imaging::browse::places_from_text(t).map_err(|e| bad(e.to_string()))?);
     }

@@ -730,8 +730,7 @@ why Cargo.toml's license is `(MIT OR Apache-2.0) AND Unicode-3.0`.
   options are set through a batch document; paths are UTF-8; the C demo is POSIX only. Colour management applies
   ICC matrix/TRC (RGB) and grey TRC profiles; other kinds (lookup tables, CMYK, Lab) are kept, not applied.
 - Image editor: the app's window is drawn by the software renderer (no GPU path yet), and its toolbox is text
-  buttons; folders are watched by reading them again, and the dates are UTC unless the app gives an offset, until
-  0.36's platform services. Files are not watched for changes while open. See the guide's limits in each chapter.
+  buttons; folders are watched by reading them again until 0.36's folder watchers. Files are not watched for changes while open. See the guide's limits in each chapter.
 - The callback loop never uses timer-based waiting: macOS may not fire timers while a window is held, so it always polls and
   paces frames by sleeping after each one.
 - On macOS, borderless fullscreen is the instant kind on the current desktop (menu bar and dock hidden), not a

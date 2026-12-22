@@ -14,6 +14,7 @@ use crate::ffi_collide::{lock, out, put};
 use crate::ffi_ecs::{add, find, Table};
 use crate::ffi_imaging::{bad, copy_out, format_num, free_keep, ierr, irun, new_raster, opt_text, raster, BkImgRaster};
 use crate::ffi_imaging_color::transform_map;
+use crate::ffi_platform::BK_UTC_LOCAL;
 use crate::ffi_ui::{rust_event, BkUi, BkUiEvent};
 use crate::imaging::browse::{
     self, Applied, Browser, BrowserEvent, BrowserOptions, BrowserParts, BrowserState, DiskCache, EntryKind, FileDialog,
@@ -22,6 +23,7 @@ use crate::imaging::browse::{
 };
 use crate::imaging::doc::DocFormat;
 use crate::imaging::ImagingError;
+use crate::platform::TimeZone;
 use crate::ui::WidgetId;
 use crate::BK_OK;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -1218,7 +1220,8 @@ pub unsafe extern "C" fn bk_img_places(buf: *mut u8, cap: usize, len: *mut usize
     })
 }
 
-/// A time (`sec` from 1970 and `nsec`) as `YYYY-MM-DD HH:MM`, `utc_offset` seconds from UTC.
+/// A time (`sec` from 1970 and `nsec`) as `YYYY-MM-DD HH:MM`, `utc_offset` seconds from UTC, or with
+/// `BK_UTC_LOCAL` in the system's time zone (the offset in force there at that time).
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_format_time(
     sec: i64,
@@ -1237,7 +1240,10 @@ pub unsafe extern "C" fn bk_img_format_time(
         } else {
             UNIX_EPOCH - Duration::from_secs(sec.unsigned_abs()) + Duration::from_nanos(nsec as u64)
         };
-        let s = browse::format_time(t, utc_offset);
+        let s = match utc_offset {
+            BK_UTC_LOCAL => browse::format_time_in(t, &TimeZone::local()),
+            o => browse::format_time(t, o),
+        };
         Ok(bytes_out(s.as_bytes(), buf, cap, len))
     })
 }

@@ -2146,3 +2146,16 @@ GitHub). None of this applies on the maintainer's Mac.
 - A whole run here (2 cores, other builds beside it): headless tests 22 minutes, the window feature's 23, both sets of
   doc tests under 20 s. `test_gpu_windows_share_a_context_unless_given_one` fails here (no GPU) and stops the script;
   the steps after it were run by hand.
+
+## Time zones, and Windows and macOS code checked here (0.36, 4a1)
+
+- Windows code builds and runs here: `rust-1.91-src`'s library lacks `windows_targets`, so copy it, put back the
+  `windows-targets` dependency of `std/Cargo.toml` (and its `Cargo.lock` entry), take `windows_sys.rs` from Rust
+  1.91.1's sources on GitHub, change `backtrace`'s `windows_link::link!` to `windows_targets::link!`, build
+  `rsbegin.o` and `rsend.o` into the target's `lib` folder, then `cargo-1.91 test --target x86_64-pc-windows-gnu
+  -Zbuild-std` with `__CARGO_TESTS_ONLY_SRC_ROOT` at the copy, mingw-w64 as the linker and Wine as the runner. Run
+  Wine with a clean environment (`env -i`, passing `DISPLAY` and `XAUTHORITY`): with the shell's it dies in `free()`.
+- macOS code type-checks with the `window` and `gpu` features too.
+- cbindgen 0.26 stops at a `c""` literal ("Unrecognized literal") and leaves the header as it was: watch
+  `scripts/gen_header.sh`'s exit code. `platform::c_text("...\0")` stands in for one.
+- The rule's overflow at the ends of `i64` was found under Wine, where the local zone is a rule without a table.

@@ -432,3 +432,9 @@ name = "text_find"
 path = "fuzz_targets/text_find.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "time_zone"
+path = "fuzz_targets/time_zone.rs"
+test = false
+doc = false

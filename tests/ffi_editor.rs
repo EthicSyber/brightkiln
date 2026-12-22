@@ -75,7 +75,7 @@ fn scripts_run_through_c_as_from_rust() {
         assert!(bk_editor_options_defaults(null_mut()) < 0);
         // 0.36: struct_size, the dialogs' folder root, thumbnail cache, UTC offset and places
         assert_eq!(o.struct_size, std::mem::size_of::<BkEditorOptions>());
-        assert_eq!((o.files_root_len, o.thumbnail_cache_len, o.utc_offset, o.places_len), (0, 0, 0, 0));
+        assert_eq!((o.files_root_len, o.thumbnail_cache_len, o.utc_offset, o.places_len), (0, 0, BK_UTC_LOCAL, 0));
         for size in [0, o.struct_size - 1, o.struct_size + 8] {
             let mut z = o;
             z.struct_size = size;
@@ -85,7 +85,7 @@ fn scripts_run_through_c_as_from_rust() {
             );
             assert!(last().contains("struct_size"), "{}", last());
         }
-        for off in [93_601, -93_601, i32::MIN] {
+        for off in [93_601, -93_601, i32::MIN + 1] {
             let mut z = o;
             z.utc_offset = off;
             assert_eq!(

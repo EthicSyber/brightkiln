@@ -1,0 +1,49 @@
+//! What brightkiln asks the operating system itself (0.36): the local [`TimeZone`].
+//!
+//! Every call is brightkiln's own, straight to the system (its files, its libraries), with the declarations checked
+//! against the system's headers by `scripts/check_*_decls.sh`. No window is needed.
+
+mod posix_tz;
+mod system_tz;
+mod time_zone;
+mod tzif;
+
+pub(crate) use time_zone::unix_seconds;
+pub use time_zone::{LocalTime, TimeZone};
+
+crate::error::area_error!(
+    /// What went wrong in a [`platform`](crate::platform) call: a [`kind`](crate::ErrorKind) and a message.
+    /// Data that is not what it should be is [`Decode`](crate::ErrorKind::Decode), a file or folder that cannot be
+    /// read [`Io`](crate::ErrorKind::Io), a value out of range [`Invalid`](crate::ErrorKind::Invalid).
+    PlatformError
+);
+
+/// The date of a day counted from 1970-01-01 (Howard Hinnant's `civil_from_days`).
+pub(crate) fn civil(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    (y, m, d)
+}
+
+/// The day counted from 1970-01-01 of a date (`days_from_civil`); `m` is 1 to 12.
+pub(crate) fn days(y: i64, m: u32, d: u32) -> i64 {
+    let y = y - i64::from(m <= 2);
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let mp = i64::from(if m > 2 { m - 3 } else { m + 9 });
+    let doy = (153 * mp + 2) / 5 + i64::from(d) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// Whether a year has a 29 February.
+pub(crate) fn is_leap(y: i64) -> bool {
+    y.rem_euclid(4) == 0 && (y.rem_euclid(100) != 0 || y.rem_euclid(400) == 0)
+}

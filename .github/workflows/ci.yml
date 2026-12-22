@@ -57,6 +57,7 @@ jobs:
       - run: sh scripts/check_wasapi_decls.sh  # WASAPI declarations vs the MinGW-w64 headers
       - run: sh scripts/check_evdev_decls.sh   # evdev declarations vs linux/input.h
       - run: sh scripts/check_xinput_decls.sh  # XInput declarations vs the MinGW-w64 headers
+      - run: sh scripts/check_platform_decls.sh  # the platform services' declarations vs the MinGW-w64 headers
       - run: cargo build --release --no-default-features --features audio
       - run: gcc -Wall -Wextra -Werror -Iinclude tests/c/abi_smoke.c -Ltarget/release -lbrightkiln -o abi_smoke && LD_LIBRARY_PATH=target/release ./abi_smoke
       - run: gcc -Wall -Wextra -Werror -DBK_AUDIO -Iinclude tests/c/audio_smoke.c -Ltarget/release -lbrightkiln -lpthread -lm -o audio_smoke && LD_LIBRARY_PATH=target/release ./audio_smoke

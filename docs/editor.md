@@ -3230,8 +3230,9 @@ assert b.state()["view"] == "grid"
 ```
 
 **Limits.** Folders are watched by reading them again, so a file changed twice within the interval (or without
-its size or date changing) may be missed; native watchers come with 0.36's platform services, with the local time
-zone (dates are UTC unless the app gives `utc_offset`), dragging files out to other apps and a Trash for deleting.
+its size or date changing) may be missed; native watchers come with 0.36's platform services, with dragging
+files out to other apps and a Trash for deleting. Dates are in the system's time zone, each with the offset in force
+at its own time, unless the app gives a `utc_offset` (0: UTC); a script of the editor app shows UTC.
 Thumbnails are 8-bit and shrunk on stored values; animations give their first frame and TIFF its first page.
 Previews embedded in files carry no profile and are taken as sRGB. A dialog's size is fixed. Paths that are not
 UTF-8 work everywhere in Rust; from C and Python, on Unix only.
