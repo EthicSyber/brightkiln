@@ -38,6 +38,9 @@ enum Kind {
     /// A movable row in a tree whose rows move anywhere (0.34): its key, parent and index, and where it would
     /// go.
     MoveTo { key: u64, parent: Option<u64>, index: usize, to: Option<Target> },
+    /// Rows to be dragged out of the view (0.36): the row pressed, its key, and whether it is to be selected alone if
+    /// the press turns out to be a click.
+    Out { key: u64, flat: usize, alone: bool },
 }
 
 /// Where a row dragged anywhere would go: a parent and an index among its rows (counted with the row still in its
@@ -257,8 +260,33 @@ impl Ui {
         .flatten()
     }
 
+    /// A press on a row of a view whose rows may be dragged out.
+    pub(super) fn begin_out(
+        &mut self,
+        id: WidgetId,
+        flat: usize,
+        alone: bool,
+        p: [f32; 2],
+        before: BTreeSet<u64>,
+    ) -> Option<Drag> {
+        self.with_view(id, |v, src| {
+            let key = v.key_at(src, flat)?;
+            // (a Ctrl press may just have taken the row off the selection)
+            if !v.selection.contains(&key) {
+                return None;
+            }
+            let start = content_at(v, p);
+            let kind = Kind::Out { key, flat, alone };
+            v.gesture = Some(Box::new(Gesture { kind, press: p, start, at: start, started: false, before }));
+            Some(Drag::View { view: id })
+        })
+        .ok()
+        .flatten()
+    }
+
     /// The pointer moved to `p` (logical) while a press on a view is held.
     pub(in crate::ui) fn view_drag_to(&mut self, id: WidgetId, p: [f32; 2]) {
+        let mut out = None;
         let band = self.with_view(id, |v, src| {
             let at = content_at(v, p);
             let g = v.gesture.as_deref_mut()?;
@@ -291,6 +319,11 @@ impl Ui {
                     }
                     Some(false)
                 }
+                Kind::Out { key, .. } => {
+                    out = Some(key);
+                    v.gesture = None;
+                    Some(false)
+                }
                 Kind::MoveTo { key, parent, index, .. } => {
                     let to = target_at(v, src, key, at);
                     if let Some(g) = v.gesture.as_deref_mut() {
@@ -300,6 +333,12 @@ impl Ui {
                 }
             }
         });
+        if let Some(key) = out {
+            // the system has the pointer from here on: the press is over
+            self.drag = None;
+            self.capture = None;
+            self.push_event(UiEvent { widget: id, kind: UiEventKind::DragOut { key } });
+        }
         if let Ok(Some(changed)) = band {
             if changed {
                 self.push_event(UiEvent { widget: id, kind: UiEventKind::Changed });
@@ -317,6 +356,11 @@ impl Ui {
                 let flat = self.view(id).ok().and_then(|v| flat_at(v, g.at));
                 if let Some(f) = flat {
                     self.view_move(id, |_| f, Pick::Only);
+                }
+            }
+            Kind::Out { flat, alone: true, .. } => {
+                if self.with_view(id, |v, src| v.move_to(src, flat, Pick::Select)) == Ok(true) {
+                    self.push_event(UiEvent { widget: id, kind: UiEventKind::Changed });
                 }
             }
             Kind::Band { clear: true, .. } => {
@@ -459,6 +503,8 @@ pub(super) fn overlay(ui: &Ui, cmds: &mut Vec<DrawCmd>, id: WidgetId) {
     let fill = ui.theme.selection;
     let solid = Color { a: 255, ..fill };
     match &g.kind {
+        // (the system shows a drag out)
+        Kind::Out { .. } => {}
         Kind::Band { .. } => {
             let (a, b) = (g.start, g.at);
             let r = super::px_rect(s, [sx(a[0].min(b[0])), sy(a[1].min(b[1])), sx(a[0].max(b[0])), sy(a[1].max(b[1]))]);

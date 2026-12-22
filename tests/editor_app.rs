@@ -735,7 +735,7 @@ fn the_screens_profile_is_applied_everywhere() {
     frames(&mut a, 3);
     let count = |a: &mut App, c: [u8; 4]| {
         let s = a.screenshot();
-        s.as_bytes().chunks_exact(4).filter(|p| *p == c).count()
+        s.as_bytes().as_chunks::<4>().0.iter().filter(|p| **p == c).count()
     };
     let p3 = Profile::display_p3();
     let mut shown = [255, 0, 0, 255];
@@ -782,5 +782,49 @@ fn the_screens_profile_is_applied_everywhere() {
     d.push(Layer::pixels("x", Raster::new(8, 8, PixelFormat::RGBA8).unwrap())).unwrap();
     let id = a.add_document(d, "x").unwrap();
     assert_eq!(a.view(id).unwrap().display_profile(), Some(&Profile::srgb()));
+    std::fs::remove_dir_all(&t).unwrap();
+}
+
+/// 0.36 4c: files dragged out of the Open dialog are for the window to give to the system (`run` does).
+#[test]
+fn files_are_dragged_out_of_the_open_dialog() {
+    use brightkiln::ui::WidgetKind;
+    let t = temp("drag_out");
+    let r = Raster::new(4, 4, PixelFormat::RGBA8).unwrap();
+    png(&t.join("one.png"), &r);
+    png(&t.join("two.png"), &r);
+    let mut a = App::new(options(Some(settings_in(&t)))).unwrap();
+    a.frame(0.0);
+    a.run_command("file.open").unwrap();
+    let mut table = None;
+    for i in 0..400 {
+        a.frame(i as f64 * 0.02);
+        let mut todo = a.ui().dialogs();
+        while let Some(w) = todo.pop() {
+            if a.ui().kind(w) == Some(WidgetKind::Table) && a.ui().is_visible(w) {
+                table = Some(w);
+            }
+            todo.extend(a.ui().children(w).unwrap_or(&[]));
+        }
+        if table.is_some_and(|w| a.ui_mut().view_row_count(w) == Some(3)) && !a.busy() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let table = table.expect("the dialog's table");
+    let two = a.ui_mut().view_row_at(table, 2).unwrap();
+    let r = a.ui().rect(table).unwrap();
+    let y = (r.y..r.y + r.h).find(|&y| a.ui().view_row_at_point(table, r.x + 20, y) == Some(two)).unwrap() + 4;
+    a.pointer_moved(r.x + 20, y);
+    a.pointer_button(1, true, r.x + 20, y);
+    a.frame(10.0);
+    assert!(a.take_drag().is_empty());
+    a.pointer_moved(r.x + 40, y + 12);
+    a.frame(10.1);
+    assert_eq!(a.take_drag(), [t.join("two.png")]);
+    assert!(a.take_drag().is_empty());
+    a.pointer_button(1, false, r.x + 40, y + 12);
+    a.frame(10.2);
+    assert_eq!(a.ui().dialogs().len(), 1, "the dialog stays open");
     std::fs::remove_dir_all(&t).unwrap();
 }

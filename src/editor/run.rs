@@ -42,6 +42,18 @@ pub fn run(o: AppOptions, open: &[PathBuf]) -> Result<(), ImagingError> {
     };
     profile(&d, &mut app);
     let (mut on, mut looked, mut looks) = (d.current_monitor(), std::time::Instant::now(), 0u32);
+    // files dragged out of a file dialog (on Windows this returns when the drag is over)
+    let drag = |d: &mut Display, app: &mut App| {
+        let files = app.take_drag();
+        if !files.is_empty() {
+            if let Err(e) = d.drag_files(&files) {
+                // (a button let go in the meantime is no drag, and nothing to tell of)
+                if e.kind != crate::ErrorKind::Invalid {
+                    app.note(format!("dragging files out: {e}"));
+                }
+            }
+        }
+    };
     let fit = |d: &mut Display, app: &mut App| {
         let (sw, sh) = (d.surface().width(), d.surface().height());
         let _ = app.resize(sw, sh, d.scale_factor() as f32);
@@ -61,6 +73,7 @@ pub fn run(o: AppOptions, open: &[PathBuf]) -> Result<(), ImagingError> {
                 } else {
                     app.handle_event(&e);
                 }
+                drag(d, &mut app);
             }
             RunEvent::Frame => {
                 if looked.elapsed() >= PROFILE_EVERY {
@@ -73,6 +86,7 @@ pub fn run(o: AppOptions, open: &[PathBuf]) -> Result<(), ImagingError> {
                     }
                 }
                 app.frame(start.elapsed().as_secs_f64());
+                drag(d, &mut app);
                 let t = match app.active().and_then(|id| app.title(id)) {
                     Some(t) => format!("{t} - brightkiln image editor"),
                     None => "brightkiln image editor".to_string(),

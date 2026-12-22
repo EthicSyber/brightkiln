@@ -350,6 +350,10 @@ fuzz_target!(|data: &[u8]| {
             14 => {
                 ui.set_viewport(b(1) as u32 * 3, b(2) as u32 * 2);
             }
+            // rows dragged out (0.36 4c2): on and off
+            15 if b(1) & 0xf0 == 0xf0 => {
+                let _ = ui.set_rows_drag_out(grid, b(2) & 1 == 0);
+            }
             15 => match b(1) % 6 {
                 0 => {
                     let (w, h) = (1 + u32::from(b(3)) * 3 % 300, 1 + u32::from(b(2)) * 7 % 500);

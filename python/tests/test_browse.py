@@ -250,3 +250,41 @@ def test_the_browser_panel(pics):
         b.handle("clicked")
     with pytest.raises(im.ImagingError):
         browse.Browser(other, 99)
+
+
+def test_files_dragged_out(pics):
+    """0.36 4c: a dialog's `take_drag`, and the panel's "drag_out" event."""
+    u = ui.Ui(1000, 680)
+    d = browse.FileDialog(u, browser={"folder": pics, "watch_ms": 0, "system_places": []})
+    d.open()
+    pump(u, d)
+    table = d.parts.browser.table
+    key = u.view_row_at(table, 2)
+    x, y, w, h = u.rect(table)
+    top = next(j for j in range(y, y + h) if u.view_row_at_point(table, (x + 20, j)) == key) + 4
+    u.pointer_moved((x + 20, top))
+    u.pointer_button(1, True, (x + 20, top))
+    pump(u, d)
+    assert d.take_drag() == []
+    u.pointer_moved((x + 50, top + 12))
+    pump(u, d)
+    assert d.take_drag() == [os.path.join(pics, "b.png")]
+    assert d.take_drag() == []
+    u.pointer_button(1, False, (x + 50, top + 12))
+
+    u = ui.Ui(1000, 680)
+    b = browse.Browser(u, ui.ROOT, folder=pics, watch_ms=0, system_places=[])
+    pump(u, b)
+    t = b.parts.table
+    u.set_selection(t, [u.view_row_at(t, i) for i in (0, 1)])
+    while u.poll():
+        pass
+    x, y, w, h = u.rect(t)
+    key = u.view_row_at(t, 1)
+    top = next(j for j in range(y, y + h) if u.view_row_at_point(t, (x + 20, j)) == key) + 4
+    u.pointer_button(1, True, (x + 20, top))
+    u.pointer_moved((x + 50, top + 12))
+    got = []
+    while (e := u.poll()) is not None:
+        got.append((e.kind, b.handle(e)))
+    assert got == [("drag_out", browse.BrowserEvent("drag_out", [os.path.join(pics, n) for n in ("sub", "a.png")]))]

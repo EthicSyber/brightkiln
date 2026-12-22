@@ -85,6 +85,9 @@ pub const BK_IMG_BROWSER_ACTIVATED: u32 = 1;
 pub const BK_IMG_BROWSER_SELECTED: u32 = 2;
 /// The folder shown changed (its path).
 pub const BK_IMG_BROWSER_FOLDER_CHANGED: u32 = 3;
+/// Files and folders are dragged out of the browser (0.36; the paths): give them to `bk_display_drag_files` while the
+/// button is held.
+pub const BK_IMG_BROWSER_DRAG_OUT: u32 = 4;
 
 /// A folder listed, and watched when asked. Free with `bk_img_folder_free`.
 #[allow(dead_code)]
@@ -314,6 +317,7 @@ struct DialogH {
     d: FileDialog,
     ui: usize,
     result: Option<FileDialogResult>,
+    dragged: Vec<PathBuf>,
 }
 
 struct BrowserH {
@@ -1302,7 +1306,7 @@ pub unsafe extern "C" fn bk_img_file_dialog_new(
     };
     crate::ffi_ui::with(ui, |u| {
         let d = FileDialog::new(u, o).map_err(ui_err)?;
-        let h = DialogH { d, ui: ui as usize, result: None };
+        let h = DialogH { d, ui: ui as usize, result: None, dragged: Vec::new() };
         *out(out_dialog, "the new dialog")? = add(&DIALOGS, h) as *mut BkImgFileDialog;
         Ok(BK_OK)
     })
@@ -1370,6 +1374,40 @@ pub unsafe extern "C" fn bk_img_file_dialog_handle(
             }
             None => Ok(0),
         }
+    })
+}
+
+/// The files and folders the user has begun to drag out of the dialog since last asked (0.36): how many, mostly 0, and
+/// their paths then with `bk_img_file_dialog_drag_path`. Ask after giving it the UI's events, and give them to
+/// `bk_display_drag_files` while the button is held; the dialog stays open.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_file_dialog_take_drag(
+    dialog: *mut BkImgFileDialog,
+    ui: *mut BkUi,
+    out_count: *mut usize,
+) -> i32 {
+    with_dialog(dialog, ui, |d, _| {
+        let n = out(out_count, "out_count")?;
+        d.dragged = d.d.take_drag();
+        *n = d.dragged.len();
+        Ok(BK_OK)
+    })
+}
+
+/// Path `index` of the last `bk_img_file_dialog_take_drag`, as bytes.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_file_dialog_drag_path(
+    dialog: *const BkImgFileDialog,
+    index: usize,
+    buf: *mut u8,
+    cap: usize,
+    len: *mut usize,
+) -> i32 {
+    irun(|| {
+        let s = find(&DIALOGS, dialog as usize, "file dialog")?;
+        let g = lock(&s);
+        let p = g.dragged.get(index).ok_or_else(|| bad(format!("the drag has no path {index}")))?;
+        Ok(bytes_out(&path_bytes(p), buf, cap, len))
     })
 }
 
@@ -1673,7 +1711,7 @@ pub unsafe extern "C" fn bk_img_browser_busy(browser: *mut BkImgBrowser, ui: *mu
     with_browser(browser, ui, |b, _| Ok(b.b.busy() as i32))
 }
 
-/// Handles one of the UI's events: `BK_IMG_BROWSER_ACTIVATED`, `_SELECTED` or `_FOLDER_CHANGED` when one happened
+/// Handles one of the UI's events: `BK_IMG_BROWSER_ACTIVATED`, `_SELECTED`, `_FOLDER_CHANGED` or `_DRAG_OUT` when one happened
 /// (its paths with `bk_img_browser_event_path`), else 0.
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_browser_handle(
@@ -1689,6 +1727,7 @@ pub unsafe extern "C" fn bk_img_browser_handle(
             Some(BrowserEvent::Activated(_)) => BK_IMG_BROWSER_ACTIVATED,
             Some(BrowserEvent::Selected(_)) => BK_IMG_BROWSER_SELECTED,
             Some(BrowserEvent::FolderChanged(_)) => BK_IMG_BROWSER_FOLDER_CHANGED,
+            Some(BrowserEvent::DragOut(_)) => BK_IMG_BROWSER_DRAG_OUT,
             None => 0,
         };
         if got.is_some() {
@@ -1712,7 +1751,9 @@ pub unsafe extern "C" fn bk_img_browser_event_path(
         let s = find(&BROWSERS, browser as usize, "browser")?;
         let g = lock(&s);
         let paths: Vec<&PathBuf> = match &g.event {
-            Some(BrowserEvent::Activated(p)) | Some(BrowserEvent::Selected(p)) => p.iter().collect(),
+            Some(BrowserEvent::Activated(p) | BrowserEvent::Selected(p) | BrowserEvent::DragOut(p)) => {
+                p.iter().collect()
+            }
             Some(BrowserEvent::FolderChanged(p)) => vec![p],
             None => Vec::new(),
         };

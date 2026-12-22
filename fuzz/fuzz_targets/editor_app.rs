@@ -334,6 +334,10 @@ fuzz_target!(|data: &[u8]| {
         }
         t += 0.05;
         a.frame(t);
+        // files dragged out of a dialog (0.36 4c2) are in the folder the dialogs are kept to
+        for f in a.take_drag() {
+            assert!(f.starts_with(files()), "dragged from outside: {}", f.display());
+        }
         if let Some(text) = a.text_dialog_text() {
             let mut l = brightkiln::imaging::doc::TextLayer::new("");
             l.text = text;

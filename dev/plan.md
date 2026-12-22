@@ -606,6 +606,14 @@ The system swallows the button's release on every system, so the window sends it
 Limits: 10 000 files, 1 MiB of paths. Open: Wayland; no picture beside the pointer on X11 (the pointer's shape shows
 whether the place takes files).
 
+## 4c2: done
+
+The view's gesture `Out` (`src/ui/views/gesture.rs`) ends the press for the `Ui` when it becomes a drag, since the
+system has the pointer from there. The app ignores files dropped on the window they were dragged from. Open: the
+editor's layers and documents cannot be dragged out as files yet.
+
+Piece 4 is complete: `scripts/test_all.sh`, then piece 5 (documentation and release) in a fresh chat.
+
 ## Between 0.36 and 0.37
 
 Once 0.36 is released and pushed, we stop and revisit some items before starting 0.37. So far:

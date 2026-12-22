@@ -2246,6 +2246,13 @@
 #define BK_UI_EVENT_LINK 24
 
 /**
+ * The user dragged rows out of a view that lets them be (`bk_ui_set_rows_drag_out`, 0.36): what is dragged is the
+ * view's selection, `data` the key of the row pressed. While the button is held, give what they stand for to the
+ * system (`bk_display_drag_files` for files).
+ */
+#define BK_UI_EVENT_DRAG_OUT 25
+
+/**
  * `BkUiDrawCmd.kind`: fill `rect` with `color`.
  */
 #define BK_UI_DRAW_RECT 0
@@ -4387,6 +4394,12 @@
  * The folder shown changed (its path).
  */
 #define BK_IMG_BROWSER_FOLDER_CHANGED 3
+
+/**
+ * Files and folders are dragged out of the browser (0.36; the paths): give them to `bk_display_drag_files` while the
+ * button is held.
+ */
+#define BK_IMG_BROWSER_DRAG_OUT 4
 
 /**
  * A `utc_offset` that means the system's time zone, each date with the offset in force at its own time.
@@ -15055,6 +15068,15 @@ int32_t bk_ui_set_rows_move_anywhere(BkUi *ui,
                                      int32_t on);
 
 /**
+ * Lets a view's rows (a grid's items) be dragged out of it (`on` 1): a press on one that becomes a drag queues
+ * `BK_UI_EVENT_DRAG_OUT`, the selection being what is dragged (0.36). Movable rows move instead, and a drag from
+ * empty space, or from a row past its text, is still a rubber band. `BK_ERR_INVALID` for other widgets.
+ */
+int32_t bk_ui_set_rows_drag_out(BkUi *ui,
+                                uint32_t id,
+                                int32_t on);
+
+/**
  * Tells a view its data changed: it asks its source again at the next layout.
  */
 int32_t bk_ui_view_invalidate(BkUi *ui, uint32_t id);
@@ -23234,6 +23256,24 @@ int32_t bk_img_file_dialog_handle(BkImgFileDialog *dialog,
                                   const BkUiEvent *event);
 
 /**
+ * The files and folders the user has begun to drag out of the dialog since last asked (0.36): how many, mostly 0, and
+ * their paths then with `bk_img_file_dialog_drag_path`. Ask after giving it the UI's events, and give them to
+ * `bk_display_drag_files` while the button is held; the dialog stays open.
+ */
+int32_t bk_img_file_dialog_take_drag(BkImgFileDialog *dialog,
+                                     BkUi *ui,
+                                     size_t *out_count);
+
+/**
+ * Path `index` of the last `bk_img_file_dialog_take_drag`, as bytes.
+ */
+int32_t bk_img_file_dialog_drag_path(const BkImgFileDialog *dialog,
+                                     size_t index,
+                                     uint8_t *buf,
+                                     size_t cap,
+                                     size_t *len);
+
+/**
  * What the user chose last: `BK_IMG_DIALOG_OPENED`, `_SAVED` or `_CANCELLED`, and how many paths (1 when saved);
  * 0 before any.
  */
@@ -23357,7 +23397,7 @@ int32_t bk_img_browser_update(BkImgBrowser *browser, BkUi *ui);
 int32_t bk_img_browser_busy(BkImgBrowser *browser, BkUi *ui);
 
 /**
- * Handles one of the UI's events: `BK_IMG_BROWSER_ACTIVATED`, `_SELECTED` or `_FOLDER_CHANGED` when one happened
+ * Handles one of the UI's events: `BK_IMG_BROWSER_ACTIVATED`, `_SELECTED`, `_FOLDER_CHANGED` or `_DRAG_OUT` when one happened
  * (its paths with `bk_img_browser_event_path`), else 0.
  */
 int32_t bk_img_browser_handle(BkImgBrowser *browser,

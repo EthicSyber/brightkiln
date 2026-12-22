@@ -2527,7 +2527,9 @@ in `ascending`; move it in your data and call `bk_ui_view_invalidate`. In a tree
 `bk_ui_set_rows_move_anywhere(ui, view, 1)` (0.34), movable rows also go between any two rows or into a row
 marked `bk_ui_row_set_holds_rows(row, 1)` (its middle third), never into themselves: a move under another parent is
 `BK_UI_EVENT_ROW_MOVED_TO`, with the key in `data`, its index among the new parent's rows in `ascending` and the
-parent in `parent` when `has_parent` is 1 (0: the top level). `bk_ui_row_set_dim(row, 1)` draws a row's text dimmed
+parent in `parent` when `has_parent` is 1 (0: the top level). In a view given `bk_ui_set_rows_drag_out(ui, view, 1)` (0.36)
+a press on a row that becomes a drag queues `BK_UI_EVENT_DRAG_OUT`: what is dragged is the view's selection, to give to
+the system while the button is held (`bk_display_drag_files` for files). `bk_ui_row_set_dim(row, 1)` draws a row's text dimmed
 (undone steps in a history list).
 
 The callbacks run inside Ui calls (layout, drawing, input and the row queries), on the calling thread, while the Ui
@@ -4317,7 +4319,9 @@ The reference list (every `bk_img_` function, grouped):
   thumbnailer to share and a display transform, either null), `_free`, `_open`, `_close`, `_is_open`, `_update`
   (each frame), `_busy`, `_handle` (each `BkUiEvent` the UI polls: 1 when the user is done), `bk_img_file_dialog_result`
   (`BK_IMG_DIALOG_OPENED`, `_SAVED`, `_CANCELLED` and the number of paths), `_result_path`, `_result_format` (the
-  save format as text: `{"bkimage": {}}`, `{"image": {"format": {"png": {}}}}`, ...), `_parts`
+  save format as text: `{"bkimage": {}}`, `{"image": {"format": {"png": {}}}}`, ...),
+  `bk_img_file_dialog_take_drag` and `_drag_path` (0.36: what the user has begun to drag out of the dialog, mostly
+  nothing: ask after `_handle`, and give the paths to the window's drag call while the button is held), `_parts`
   (`BkImgFileDialogParts` holding `BkImgBrowserParts`), `_overlay` (0 the options, 1 the replace question, 2 the
   name dialog, 3 the completions), `_folder`, `_go`, `_refresh`, `_state` and `_set_state` (`BrowserState` text),
   `_user_places`, `_choice` and `_set_choice` (the format when saving, the filter when opening). The panel
@@ -4325,7 +4329,7 @@ The reference list (every `bk_img_` function, grouped):
   `folders_first`, `hidden`, `filter`, `multiple`, `places`, `system_places`, `utc_offset` (left out: the system's
   time zone), `thumbnail_size`,
   `watch_ms`): `bk_img_browser_new`, `_free`, `_update`, `_busy`, `_handle` (`BK_IMG_BROWSER_ACTIVATED`,
-  `_SELECTED`, `_FOLDER_CHANGED` or 0), `_event_path`, `_parts`, `_folder`, `_go`, `_state`, `_set_state`,
+  `_SELECTED`, `_FOLDER_CHANGED`, `_DRAG_OUT` (0.36: files dragged out, their paths for the window's drag call) or 0), `_event_path`, `_parts`, `_folder`, `_go`, `_state`, `_set_state`,
   `_ask_name` (0 a new folder, 1 renaming), `_user_places`.
 
 ## Complete examples

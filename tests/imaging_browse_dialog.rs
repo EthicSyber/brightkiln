@@ -64,6 +64,7 @@ fn options(mode_save: bool, dir: &Path) -> FileDialogOptions {
     o.browser.folder = Some(dir.to_path_buf());
     o.browser.system_places = Some(system(dir.parent().unwrap()));
     o.browser.watch_interval = Duration::ZERO;
+    o.browser.utc_offset = Some(0); // (the dates of the golden images, on every machine)
     o
 }
 
@@ -533,6 +534,7 @@ fn the_browser_panel_gives_events_and_shares_a_thumbnailer() {
     let shared =
         Arc::new(Thumbnailer::new(ThumbnailerOptions { threads: 2, disk: None, ..Default::default() }).unwrap());
     let mut o = BrowserOptions {
+        utc_offset: Some(0),
         folder: Some(dir.clone()),
         view: BrowserView::Grid,
         thumbnailer: Some(Arc::clone(&shared)),
@@ -920,5 +922,58 @@ fn golden_dialogs() {
         }
     }
     let _ = SystemTime::now();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// 0.36 4c: files dragged from the table and the grid, several at once; the dialog stays open and as it was.
+#[test]
+fn files_are_dragged_out() {
+    let dir = temp("drag_out");
+    let (mut ui, mut d) = dialog(false, &dir, |_| ());
+    let drag = |ui: &mut Ui, d: &mut FileDialog, from: (i32, i32)| {
+        ui.pointer_moved(from.0, from.1);
+        ui.pointer_button(1, true, from.0, from.1);
+        ui.pointer_moved(from.0 + 12, from.1 + 9);
+        pump(ui, d);
+        let got = d.take_drag();
+        assert!(d.take_drag().is_empty(), "given once");
+        ui.pointer_button(1, false, from.0 + 12, from.1 + 9);
+        got
+    };
+    let row = |ui: &mut Ui, view: WidgetId, i: usize| {
+        let k = ui.view_row_at(view, i).unwrap();
+        let r = ui.rect(view).unwrap();
+        // the first point of the view on the row, a little further in
+        (r.y..r.y + r.h)
+            .step_by(4)
+            .flat_map(|y| (r.x..r.x + r.w).step_by(8).map(move |x| (x, y)))
+            .find(|&(x, y)| ui.view_row_at_point(view, x, y) == Some(k))
+            .map(|(x, y)| (x + 24, y + 5))
+            .unwrap()
+    };
+    let table = d.parts().browser.table;
+    let at = row(&mut ui, table, 2);
+    assert_eq!(drag(&mut ui, &mut d, at), [dir.join("portrait.png")]);
+    // several selected: all of them, from any
+    let keys: Vec<u64> = [0, 1, 3].map(|i| ui.view_row_at(table, i).unwrap()).to_vec();
+    ui.set_selection(table, &keys).unwrap();
+    let at = row(&mut ui, table, 1);
+    let all = ["Holiday", "beach.qoi", "sunset.png"].map(|n| dir.join(n));
+    assert_eq!(drag(&mut ui, &mut d, at), all);
+    assert_eq!(ui.selection(table).unwrap().len(), 3);
+    // a click on one of them selects it alone
+    ui.pointer_button(1, true, at.0, at.1);
+    assert_eq!(ui.selection(table).unwrap().len(), 3);
+    ui.pointer_button(1, false, at.0, at.1);
+    pump(&mut ui, &mut d);
+    assert_eq!(ui.selection(table).unwrap(), [keys[1]]);
+    assert!(d.take_drag().is_empty() && d.is_open(&ui));
+    // the grid
+    shortcut(&mut ui, BK_K_2, Mods::NONE);
+    ui.set_modifiers(Mods::NONE);
+    pump(&mut ui, &mut d);
+    let grid = d.parts().browser.grid;
+    let at = row(&mut ui, grid, 3);
+    assert_eq!(drag(&mut ui, &mut d, at), [dir.join("sunset.png")]);
     std::fs::remove_dir_all(&dir).unwrap();
 }

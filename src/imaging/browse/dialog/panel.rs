@@ -159,6 +159,8 @@ pub(crate) enum Activation {
     Entered(PathBuf),
     /// These files were activated.
     Files(Vec<PathBuf>),
+    /// These files and folders are dragged out.
+    Dragged(Vec<PathBuf>),
 }
 
 pub(crate) struct Panel {
@@ -303,6 +305,8 @@ impl Panel {
         let multi = if o.multiple { crate::ui::SelectionMode::Multi } else { crate::ui::SelectionMode::Single };
         ui.set_selection_mode(table, multi)?;
         ui.set_selection_mode(grid, multi)?;
+        ui.set_rows_drag_out(table, true)?;
+        ui.set_rows_drag_out(grid, true)?;
         ui.set_selection_mode(places, crate::ui::SelectionMode::Single)?;
         if let Some(d) = &o.display {
             ui.set_thumbnail_display(grid, Some(Arc::clone(d)))?;
@@ -1183,6 +1187,10 @@ impl Panel {
             }
             UiEventKind::Back if e.widget == p.path_field => self.stop_editing(ui),
             UiEventKind::Submitted if e.widget == p.table || e.widget == p.grid => return Some(self.activate(ui)),
+            UiEventKind::DragOut { .. } if e.widget == p.table || e.widget == p.grid => {
+                let paths: Vec<PathBuf> = self.selected(ui).iter().map(|e| self.path_of(e)).collect();
+                return (!paths.is_empty()).then_some(Activation::Dragged(paths));
+            }
             UiEventKind::Changed if e.widget == p.table || e.widget == p.grid => self.details(ui),
             UiEventKind::Changed if e.widget == p.places => {
                 let key = ui.selection(p.places).unwrap_or_default().first().copied()?;

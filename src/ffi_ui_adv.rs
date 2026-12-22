@@ -862,6 +862,14 @@ pub unsafe extern "C" fn bk_ui_set_rows_move_anywhere(ui: *mut BkUi, id: u32, on
     with(ui, |u| ok(u.set_rows_move_anywhere(WidgetId(id), on != 0)))
 }
 
+/// Lets a view's rows (a grid's items) be dragged out of it (`on` 1): a press on one that becomes a drag queues
+/// `BK_UI_EVENT_DRAG_OUT`, the selection being what is dragged (0.36). Movable rows move instead, and a drag from
+/// empty space, or from a row past its text, is still a rubber band. `BK_ERR_INVALID` for other widgets.
+#[no_mangle]
+pub unsafe extern "C" fn bk_ui_set_rows_drag_out(ui: *mut BkUi, id: u32, on: i32) -> i32 {
+    with(ui, |u| ok(u.set_rows_drag_out(WidgetId(id), on != 0)))
+}
+
 /// Tells a view its data changed: it asks its source again at the next layout.
 #[no_mangle]
 pub unsafe extern "C" fn bk_ui_view_invalidate(ui: *mut BkUi, id: u32) -> i32 {

@@ -290,6 +290,8 @@ const OPTIONS_CANCEL: u32 = 2;
 /// std::fs::remove_dir_all(&dir).unwrap();
 /// ```
 pub struct FileDialog {
+    /// Dragged out and not taken yet.
+    dragged: Vec<PathBuf>,
     parts: FileDialogParts,
     panel: Panel,
     mode: FileDialogMode,
@@ -413,6 +415,7 @@ impl FileDialog {
             format: 0,
             choices,
             confirm: None,
+            dragged: Vec::new(),
             options: None,
             name: o.name.clone(),
             opened_once: false,
@@ -473,6 +476,13 @@ impl FileDialog {
             return false;
         }
         self.panel.update(ui)
+    }
+
+    /// The files and folders the user has begun to drag out of the dialog since last asked (0.36; mostly none): ask
+    /// after giving it the `Ui`'s events, and give them to the system while the button is held
+    /// (`Display::drag_files`). The dialog stays open.
+    pub fn take_drag(&mut self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.dragged)
     }
 
     /// Handles one of the `Ui`'s events (give it every event; others are left alone). `Some` when the user is
@@ -570,6 +580,10 @@ impl FileDialog {
                     self.accept(ui)
                 }
             },
+            Activation::Dragged(paths) => {
+                self.dragged = paths;
+                None
+            }
             Activation::Entered(_) | Activation::None => None,
         }
     }

@@ -411,6 +411,16 @@
   `BK_EV_DRAGEND` (Python `DRAGEND`, with `taken`), end it; `Input::drag_ends` in Rust. On Windows the call returns
   when the drag is over, elsewhere at once. Refused with the button up, without files, for a file that is not there,
   and on Wayland.
+- 0.36 4c2: files dragged out of the file dialogs and the browser. Dragging a row by its name, or a thumbnail, drags
+  the selected files to other programs, as copies; a drag from empty space, or from a row past its text, still draws a
+  rubber band, and one of several selected files can be pressed without losing the others (letting go without a drag
+  selects it alone). The editor app does it in its dialogs; an app of its own gives the paths to its window's
+  `drag_files`: `BrowserEvent::DragOut` from the browser and `FileDialog::take_drag` from a dialog (C
+  `BK_IMG_BROWSER_DRAG_OUT`, `bk_img_file_dialog_take_drag` and `_drag_path`, Python `"drag_out"` and
+  `FileDialog.take_drag`), `App::take_drag` for the editor. Any list, tree, table or grid can do the same:
+  `Ui::set_rows_drag_out` and the event `UiEventKind::DragOut` (C `bk_ui_set_rows_drag_out`, `BK_UI_EVENT_DRAG_OUT`,
+  Python `Ui.set_rows_drag_out`, `"drag_out"`). Migration (Rust): `BrowserEvent` has a new value for a `match` that
+  lists them all.
 
 ## 0.35.0 (2026-12-11)
 

@@ -765,6 +765,13 @@ pub enum UiEventKind {
         /// Its index among the new parent's rows.
         index: u32,
     },
+    /// The user dragged rows of a view that lets them be dragged out ([`Ui::set_rows_drag_out`], 0.36): the rows
+    /// dragged are the view's selection now, and the press is over for the `Ui`. While the button is held, give what
+    /// they stand for to the system (`Display::drag_files` for files).
+    DragOut {
+        /// The key of the row under the press.
+        key: u64,
+    },
     /// Tab was pressed in a text input that completes ([`Ui::set_tab_completes`]; 0.34): complete its text.
     Complete,
     /// The user opened a link of a rich label (0.36): clicked it (pressed and released on the same link) or pressed

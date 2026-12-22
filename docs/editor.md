@@ -3006,7 +3006,9 @@ places = {"bookmarks": [{"name": "Shots", "path": "/tmp/shots"}], "recent": ["/t
   matches.
 - **The folder** as a table (name, size, kind, dimensions, date; a click on a header sorts) or a grid of thumbnails
   (folders show four of their pictures). Typing finds a file by its name; a band dragged from empty space selects
-  several (open dialogs select several unless `multiple` is off).
+  several (open dialogs select several unless `multiple` is off). Files dragged from their names or thumbnails go to
+  other programs, as copies (0.36: `Browser` gives `BrowserEvent::DragOut`, a dialog `FileDialog::take_drag`, and the app
+  gives the paths to its window's `drag_files`, as the editor app does).
 - **The preview**: a 256-pixel thumbnail of the selected file and its details.
 - **Open**: the filter button chooses what is listed (the app's `filters`; by default images and documents,
   images, documents, all files).
@@ -3237,8 +3239,7 @@ assert b.state()["view"] == "grid"
 ```
 
 **Limits.** A file changed without its size or date changing is not seen as changed. While Windows watches a folder, the
-folders above it cannot be renamed. Dragging files out to other apps comes with 0.36's platform services; there is no
-Trash for deleting yet. Dates are in the system's time zone, each with the offset in force
+folders above it cannot be renamed. There is no Trash for deleting yet. Dates are in the system's time zone, each with the offset in force
 at its own time, unless the app gives a `utc_offset` (0: UTC); a script of the editor app shows UTC.
 Thumbnails are 8-bit and shrunk on stored values; animations give their first frame and TIFF its first page.
 Previews embedded in files carry no profile and are taken as sRGB. A dialog's size is fixed. Paths that are not

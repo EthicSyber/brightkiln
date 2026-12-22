@@ -2139,7 +2139,8 @@ GitHub). None of this applies on the maintainer's Mac.
 
 ## A faster test_all.sh (0.36, 4x)
 
-- `rustdoc --test --merge-doctests=yes -Zunstable-options` with `RUSTC_BOOTSTRAP=1`: 690 headless doc tests in about 10 s
+- `rustdoc --test --merge-doctests=yes -Zunstable-options` with `RUSTC_BOOTSTRAP=1`: 690 headless doc tests in about
+  10 s
   after the lib is built (one by one: hours). Each still runs in its own process (checked by their pids).
 - `opt-level` 1 for the lib and tests: 7 of the slowest test files ran 186 s unoptimized (60 s to build), 42 s at 1
   (394 s to build, once).
@@ -2181,3 +2182,20 @@ GitHub). None of this applies on the maintainer's Mac.
   the pointer moved by XTEST. A drag between two of our own windows also ran under Wine.
 - Closing an X connection right after a last `XdndLeave` loses the message: make a round trip first.
 - The macOS session cannot be run by a test: try it by hand on the Mac.
+
+## Piece 4's checks and fuzzing (0.36, 4c2)
+
+- Fuzzing piece 4's tip (sandbox, beside the check jobs, read-only outside `/tmp`): `time_zone` 19.2 million runs and
+  `platform_events` 1.13 million in 5 minutes, `option_text` 7.2 million in 4, `game_ffi_calls` 530 000,
+  `browse_ffi_calls` 43 000 and `ui_events` 1 185 in 7, `editor_app` 789 in 10, all clean.
+- `browse_ffi_calls` once stopped with a leak of 32 bytes in `__cxa_thread_atexit_impl`: a thumbnail worker just
+  ending while the leak check looked, not a leak (the input passes alone, four times out of four). `-detect_leaks=0`.
+- `cargo test --release` links every test file with the profile's `lto = true`: about 2 minutes each here, hours for
+  them all. With `CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16` the whole headless set took 25
+  minutes.
+- pytest takes over 20 minutes beside other jobs on 2 cores, which `test_all.sh`'s watchdog takes for a stall: give it
+  `BK_STALL_MINUTES=90` here.
+- The sandbox's clippy is 1.97 (and 1.91); the Mac's 1.99 has lints these lack (`chunks_exact_to_as_chunks` found a test
+  of 4b's), and static.rust-lang.org is not reachable from here. macOS code gets clippy here too:
+  `cargo-1.91 clippy -Zbuild-std=std,panic_abort --target aarch64-apple-darwin`, which found 4a2's `b"...\0"` in
+  `fsevents.rs`.

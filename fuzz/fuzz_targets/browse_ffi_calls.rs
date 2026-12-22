@@ -125,7 +125,18 @@ unsafe fn drain(ui: *mut BkUi, d: *mut BkImgFileDialog, b: *mut BkImgBrowser) {
     while bk_ui_poll(ui, &mut e) == 1 && n < 4096 {
         n += 1;
         assert!(bk_img_file_dialog_handle(d, ui, &e) >= 0);
-        assert!(bk_img_browser_handle(b, ui, &e) >= 0);
+        let did = bk_img_browser_handle(b, ui, &e);
+        assert!(did >= 0);
+        // files dragged out (0.36 4c2) are the root's own, whichever way they come
+        let mut n = 0;
+        if did == BK_IMG_BROWSER_DRAG_OUT as i32 {
+            assert_eq!(bk_img_browser_event_path(b, 0, &mut n, null_mut(), 0, null_mut()), BK_OK);
+            assert!(n > 0, "a drag of nothing");
+            dragged(n, |i, buf, cap, len| bk_img_browser_event_path(b, i, null_mut(), buf, cap, len));
+        }
+        assert_eq!(bk_img_file_dialog_take_drag(d, ui, &mut n), BK_OK);
+        dragged(n, |i, buf, cap, len| bk_img_file_dialog_drag_path(d, i, buf, cap, len));
+        assert!(bk_img_file_dialog_drag_path(d, n, null_mut(), 0, null_mut()) < 0);
     }
     assert!(bk_img_file_dialog_update(d, ui) >= 0);
     assert!(bk_img_browser_update(b, ui) >= 0);
@@ -141,6 +152,15 @@ unsafe fn inside(d: *mut BkImgFileDialog, b: *mut BkImgBrowser) {
     kept(&buf[..len.min(buf.len())]);
     assert_eq!(bk_img_browser_folder(b, buf.as_mut_ptr(), buf.len(), &mut len), BK_OK);
     kept(&buf[..len.min(buf.len())]);
+}
+
+unsafe fn dragged(n: usize, path: impl Fn(usize, *mut u8, usize, *mut usize) -> i32) {
+    let mut buf = vec![0u8; 4096];
+    for i in 0..n {
+        let mut len = 0;
+        assert_eq!(path(i, buf.as_mut_ptr(), buf.len(), &mut len), BK_OK);
+        kept(&buf[..len.min(buf.len())]);
+    }
 }
 
 fn kept(folder: &[u8]) {

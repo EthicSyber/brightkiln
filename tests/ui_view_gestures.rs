@@ -749,3 +749,55 @@ fn tree_rows_move_anywhere_when_asked() {
     let list = ui.add_list(ui.root()).unwrap();
     assert!(ui.set_rows_move_anywhere(list, true).is_err());
 }
+
+// ---- rows dragged out (0.36 4c) ----
+
+#[test]
+fn rows_are_dragged_out_of_a_view() {
+    let mut s = list_scene(SelectionMode::Multi, false, false);
+    let ui = &mut s.ui;
+    let on = |ui: &Ui, i: usize| {
+        let r = row_rect(ui, s.list, i);
+        (r.x + 8, r.y + r.h / 2)
+    };
+    // off at first
+    drag(ui, on(ui, 1), on(ui, 3), Mods::NONE);
+    assert!(!kinds(ui).iter().any(|k| matches!(k, UiEventKind::DragOut { .. })));
+    ui.set_rows_drag_out(s.list, true).unwrap();
+    assert!(ui.rows_drag_out(s.list));
+    // a press on another row selects it, and it is what is dragged; the press is over then
+    let (a, b) = (on(ui, 2), on(ui, 5));
+    ui.pointer_moved(a.0, a.1);
+    ui.pointer_button(1, true, a.0, a.1);
+    ui.pointer_moved(a.0 + 1, a.1 + 1);
+    assert_eq!(kinds(ui), [UiEventKind::Changed], "not far enough yet");
+    ui.pointer_moved(b.0, b.1);
+    ui.pointer_moved(b.0 + 9, b.1);
+    assert_eq!(kinds(ui), [UiEventKind::DragOut { key: 102 }]);
+    ui.pointer_button(1, false, b.0, b.1);
+    assert!(kinds(ui).is_empty());
+    assert_eq!(ui.selection(s.list), Some(vec![102]));
+    // several stay while one of them is pressed; let go without a drag, it is a click
+    ui.set_selection(s.list, &[101, 102, 104]).unwrap();
+    events(ui);
+    drag(ui, on(ui, 1), on(ui, 6), Mods::NONE);
+    assert_eq!(kinds(ui), [UiEventKind::DragOut { key: 101 }]);
+    assert_eq!(ui.selection(s.list), Some(vec![101, 102, 104]));
+    let a = on(ui, 4);
+    ui.pointer_button(1, true, a.0, a.1);
+    ui.pointer_button(1, false, a.0, a.1);
+    assert_eq!((kinds(ui), ui.selection(s.list)), (vec![UiEventKind::Changed], Some(vec![104])));
+    // Ctrl takes a row off: nothing to drag
+    ui.set_modifiers(Mods::CTRL);
+    ui.pointer_button(1, true, a.0, a.1);
+    ui.pointer_moved(a.0 + 40, a.1);
+    ui.pointer_button(1, false, a.0 + 40, a.1);
+    ui.set_modifiers(Mods::NONE);
+    assert_eq!((kinds(ui), ui.selection(s.list)), (vec![UiEventKind::Changed], Some(vec![])));
+    // past the text it is a band still
+    let r1 = row_rect(ui, s.list, 1);
+    drag(ui, (r1.x + r1.w - 10, r1.y + 4), (r1.x + r1.w - 40, row_rect(ui, s.list, 3).y + 2), Mods::NONE);
+    assert_eq!(ui.selection(s.list), Some(vec![101, 102, 103]));
+    assert!(!kinds(ui).iter().any(|k| matches!(k, UiEventKind::DragOut { .. })));
+    assert!(ui.set_rows_drag_out(ui.root(), true).is_err());
+}

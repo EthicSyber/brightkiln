@@ -141,6 +141,8 @@ for _n, _a in {
     "bk_img_file_dialog_update": [_P, _P],
     "bk_img_file_dialog_busy": [_P, _P],
     "bk_img_file_dialog_handle": [_P, _P, _EV],
+    "bk_img_file_dialog_take_drag": [_P, _P, _PS],
+    "bk_img_file_dialog_drag_path": [_P, _S, _P, _S, _PS],
     "bk_img_file_dialog_result": [_P, _PS],
     "bk_img_file_dialog_result_path": [_P, _S, _P, _S, _PS],
     "bk_img_file_dialog_result_format": [_P, _P, _S, _PS],
@@ -206,7 +208,8 @@ DialogResult.__doc__ = """What the user chose in a `FileDialog`: `kind` (``"open
 
 BrowserEvent = _namedtuple("BrowserEvent", "kind paths")
 BrowserEvent.__doc__ = """What happened in a `Browser`: `kind` (``"activated"``: files opened, ``"selected"``: the
-selection changed, ``"folder_changed"``) and its `paths` (a list)."""
+selection changed, ``"folder_changed"``, or
+files and folders dragged out, ``"drag_out"``: give them to `Window.drag_files` while the button is held) and its `paths` (a list)."""
 
 BrowserParts = _namedtuple("BrowserParts", _BROWSER_PARTS)
 BrowserParts.__doc__ = """A browser's widgets (ids); `details` is a tuple of five (name, kind, dimensions, size,
@@ -712,6 +715,13 @@ class FileDialog(_OnUi):
             fmt = _json.loads(_out(_L.bk_img_file_dialog_result_format, self._handle))
         return DialogResult(("", "opened", "saved", "cancelled")[kind], paths, fmt)
 
+    def take_drag(self):
+        """The files and folders the user has begun to drag out of the dialog since last asked (0.36; mostly []): ask
+        after `handle`, and give them to `Window.drag_files` while the button is held. The dialog stays open."""
+        n = c_size_t()
+        self._call(_L.bk_img_file_dialog_take_drag, ctypes.byref(n))
+        return [_str(_out(_L.bk_img_file_dialog_drag_path, self._handle, i)) for i in range(n.value)]
+
     def refresh(self):
         """Reads the folder again now (as F5 does)."""
         self._call(_L.bk_img_file_dialog_refresh)
@@ -778,7 +788,7 @@ class Browser(_OnUi):
         _check(_L.bk_img_browser_event_path(self._handle, 0, ctypes.byref(n), None, 0, None))
         paths = [_str(_out(lambda *a, i=i: _L.bk_img_browser_event_path(self._handle, i, None, *a)))
                  for i in range(n.value)]
-        return BrowserEvent(("", "activated", "selected", "folder_changed")[kind], paths)
+        return BrowserEvent(("", "activated", "selected", "folder_changed", "drag_out")[kind], paths)
 
     @property
     def parts(self):

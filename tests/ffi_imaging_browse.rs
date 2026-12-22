@@ -399,10 +399,26 @@ fn the_browser_panel_through_c_shares_a_thumbnailer() {
         assert_eq!(text(|buf, cap, l| bk_img_browser_folder(b, buf, cap, l)), d.join("sub").to_str().unwrap());
         let st = text(|buf, cap, l| bk_img_browser_state(b, ui, buf, cap, l));
         assert!(st.contains("grid"), "{st}");
+        // all the folder's rows dragged out (0.36 4c): one event with their paths
+        ok(bk_ui_layout(ui));
+        let e = BkUiEvent { widget: parts.grid, kind: BK_UI_EVENT_DRAG_OUT, ..Default::default() };
+        assert_eq!(bk_img_browser_handle(b, ui, &e), 0, "nothing is selected here");
         ok(bk_img_browser_ask_name(b, ui, 0));
         let up = b"..";
         ok(bk_img_browser_go(b, ui, up.as_ptr() as *const c_char, up.len()));
         assert_eq!(text(|buf, cap, l| bk_img_browser_folder(b, buf, cap, l)), d.to_str().unwrap());
+        ok(bk_ui_layout(ui));
+        let mut keys = [0u64; 2];
+        for (i, k) in keys.iter_mut().enumerate() {
+            assert_eq!(bk_ui_view_row_at(ui, parts.grid, i, k), 1);
+        }
+        ok(bk_ui_set_selection(ui, parts.grid, keys.as_ptr(), keys.len()));
+        assert_eq!(bk_img_browser_handle(b, ui, &e), BK_IMG_BROWSER_DRAG_OUT as i32);
+        let mut count = 0;
+        ok(bk_img_browser_event_path(b, 0, &mut count, null_mut(), 0, null_mut()));
+        assert_eq!(count, 2);
+        let p = text(|buf, cap, l| bk_img_browser_event_path(b, 0, null_mut(), buf, cap, l));
+        assert_eq!(p, d.join("sub").to_str().unwrap());
         ok(bk_img_browser_free(b));
         assert_eq!(bk_img_browser_update(b, ui), BK_ERR_HANDLE);
         ok(bk_ui_free(ui));

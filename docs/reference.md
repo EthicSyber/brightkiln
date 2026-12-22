@@ -4038,7 +4038,7 @@ The widget kind names `Ui.kind` returns: ``"row"``, ``"column"``, ``"grid"``, ``
 The `UiEvent.kind` names: ``("clicked", "changed", "submitted", "back", "scrolled", "reordered", "docked",
 "expanded", "collapsed", "toggled", "sorted", "column_resized", "edited", "anim_done", "command", "menu_opened",
 "menu_closed", "dialog_closed", "dialog_response", "thumbnail_wanted", "row_moved", "complete",
-"close_requested", "row_moved_to", "link")``. ``"changed"`` comes only from the user (a checkbox
+"close_requested", "row_moved_to", "link", "drag_out")``. ``"changed"`` comes only from the user (a checkbox
 toggled, a slider moved, text typed, a split's bar moved, a tab picked, a view's selection changed), never from your
 own `set_*` calls; ``"submitted"`` is Enter in a text input (Ctrl+Enter in a text area) or Enter or a double click on
 a view's row (read `Ui.view_cursor`); ``"back"`` is Escape or the back action (on the focused widget, or the root
@@ -4057,7 +4057,8 @@ row's `UiEvent.key` and its new `UiEvent.index` among them, counted with it take
 and call `Ui.view_invalidate`. ``"row_moved_to"`` (in a tree whose rows move anywhere: `Ui.set_rows_move_anywhere`)
 carries the row's `UiEvent.key`, its new parent's key in `UiEvent.parent` (None for the top level) and its
 `UiEvent.index` among that parent's rows. ``"complete"`` is Tab in a text input that completes (`Ui.set_tab_completes`). ``"link"`` (0.36: a rich label's link
-opened, the widget being the label) carries the link's `UiEvent.tag`.
+opened, the widget being the label) carries the link's `UiEvent.tag`. ``"drag_out"`` (0.36: rows dragged out of a view,
+`Ui.set_rows_drag_out`) carries the `UiEvent.key` of the row pressed.
 
 ### ui.BUTTONS
 
@@ -4886,6 +4887,14 @@ siblings still ``"row_moved"``. Other views raise `BrightkilnError`.
 
 How a view's rows are selected: ``"none"``, ``"single"`` (the default) or ``"multi"`` (Ctrl+click,
 Shift+click, Space, Ctrl+A). A narrower mode trims the selection.
+
+### Ui.set_rows_drag_out(view, on=True)
+
+Lets a view's rows (a thumbnail grid's items) be dragged out of it (0.36). A press on one that becomes a drag queues
+``"drag_out"``; what is dragged is the view's selection (`Ui.selection`), several rows staying selected while one of them
+is pressed. The press is over for the `Ui` then: while the button is held, give what the rows stand for to the system
+([Window.drag_files](#windowdrag_filespaths) for files). Movable rows move instead, and a drag from empty space, or from a
+row past its text, is still a rubber band.
 
 ### Ui.selection_mode(view)
 
@@ -8540,7 +8549,9 @@ bad option text `data.DataError`.
   `browse.FileDialog.dismiss()` (closes it from code), `browse.FileDialog.is_open`, `browse.FileDialog.update()`
   (each frame), `browse.FileDialog.busy`, `browse.FileDialog.handle(event)` (each `ui.UiEvent`: a
   `browse.DialogResult` when the user is done, with `kind` `"opened"`, `"saved"` or `"cancelled"`, `paths` and the
-  save `format` as a dict, else None), `browse.FileDialog.parts` (a `browse.DialogParts` holding
+  save `format` as a dict, else None), `browse.FileDialog.take_drag()` (0.36: the paths of
+  what the user has begun to drag out of the dialog, mostly []: ask after `handle`, and give them to
+  `Window.drag_files` while the button is held), `browse.FileDialog.parts` (a `browse.DialogParts` holding
   `browse.BrowserParts`), `browse.FileDialog.overlay(which)` (`"options"`, `"confirm"`, `"name"`,
   `"completions"`: a widget id or None), `browse.FileDialog.choice` (the format or filter's index; settable),
   `browse.FileDialog.folder`, `browse.FileDialog.go(path)`, `browse.FileDialog.refresh()`,
@@ -8550,7 +8561,8 @@ bad option text `data.DataError`.
   (options `folder`, `view` `"list"` or `"grid"`, `sort`, `descending`, `folders_first`, `hidden`, `filter`,
   `multiple`, `places`, `system_places`, `utc_offset` (seconds; left out: the system's time zone), `thumbnail_size`, `watch_ms`). `browse.Browser.update()`,
   `browse.Browser.busy`, `browse.Browser.handle(event)` (a `browse.BrowserEvent`: `kind` `"activated"`,
-  `"selected"` or `"folder_changed"` and its `paths`, or None), `browse.Browser.parts`, `browse.Browser.folder`,
+  `"selected"`, `"folder_changed"` or
+  `"drag_out"` (0.36: files and folders dragged out, to give to `Window.drag_files`) and its `paths`, or None), `browse.Browser.parts`, `browse.Browser.folder`,
   `browse.Browser.go(path)`, `browse.Browser.state()`, `browse.Browser.set_state(state)`,
   `browse.Browser.new_folder()` (as Ctrl+Shift+N), `browse.Browser.rename()` (as F2), `browse.Browser.user_places`,
   `browse.Browser.close()`.

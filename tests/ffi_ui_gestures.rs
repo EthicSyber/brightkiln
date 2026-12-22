@@ -281,3 +281,57 @@ fn rows_move_anywhere_through_c() {
         ok(bk_ui_free(ui));
     }
 }
+
+unsafe extern "C" fn fixed_row(_user: *mut c_void, _h: i32, _p: u64, index: usize, row: *mut BkUiRow) {
+    bk_ui_row_set_key(row, 100 + index as u64);
+    let l = NAMES[index];
+    bk_ui_row_add_cell(row, l.as_ptr() as *const c_char, l.len());
+}
+
+/// 0.36 4c2: rows dragged out of a view.
+#[test]
+fn rows_are_dragged_out_through_c() {
+    unsafe {
+        let mut ui = null_mut();
+        ok(bk_ui_new(320, 240, &mut ui));
+        let mut list = 0;
+        ok(bk_ui_add_list(ui, BK_UI_ROOT, &mut list));
+        let fill = BkUiSize { kind: BK_UI_SIZE_FILL, value: 1.0 };
+        ok(bk_ui_set_size(ui, list, fill, fill));
+        let src = BkUiRowSource {
+            user: null_mut(),
+            count: Some(c_count),
+            row: Some(fixed_row),
+            key: None,
+            parent: None,
+            find: None,
+            release: None,
+        };
+        ok(bk_ui_set_view_source(ui, list, &src));
+        ok(bk_ui_set_rows_drag_out(ui, list, 1));
+        assert_eq!(bk_ui_set_rows_drag_out(ui, BK_UI_ROOT, 1), BK_ERR_INVALID);
+        ok(bk_ui_layout(ui));
+        let mut r = BkUiRect::default();
+        assert_eq!(bk_ui_rect(ui, list, &mut r), 1);
+        let at = |y: i32| {
+            let mut k = 0u64;
+            (bk_ui_view_row_at_point(ui, list, r.x + 8, y, &mut k) == 1).then_some(k)
+        };
+        let y = (r.y..r.y + r.h).find(|&y| at(y) == Some(101)).unwrap() + 4;
+        for on in [1, 0] {
+            ok(bk_ui_set_rows_drag_out(ui, list, on));
+            bk_ui_pointer_button(ui, 1, 1, r.x + 8, y);
+            bk_ui_pointer_moved(ui, r.x + 40, y + 20);
+            bk_ui_pointer_button(ui, 1, 0, r.x + 40, y + 20);
+            let mut e = BkUiEvent::default();
+            let mut out = Vec::new();
+            while bk_ui_poll(ui, &mut e) == 1 {
+                if e.kind == BK_UI_EVENT_DRAG_OUT {
+                    out.push((e.widget, e.data));
+                }
+            }
+            assert_eq!(out, if on == 1 { vec![(list, 101)] } else { Vec::new() });
+        }
+        ok(bk_ui_free(ui));
+    }
+}

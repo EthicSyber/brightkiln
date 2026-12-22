@@ -251,6 +251,8 @@ pub(super) struct ViewState {
     gesture: Option<Box<gesture::Gesture>>,
     /// Whether movable rows may be dropped under another parent (0.34).
     anywhere: bool,
+    /// Rows may be dragged out of the view (0.36).
+    pub(super) out: bool,
 }
 
 impl ViewState {
@@ -284,6 +286,7 @@ impl ViewState {
             typed_at: 0.0,
             gesture: None,
             anywhere: false,
+            out: false,
         }
     }
 
@@ -782,6 +785,20 @@ impl Ui {
         self.view(id).is_ok_and(|v| v.anywhere)
     }
 
+    /// Whether a view's rows (a grid's items) may be dragged out of it (0.36): a press on one that becomes a drag
+    /// queues [`UiEventKind::DragOut`], the selection being what is dragged (a press on a row not selected selects it
+    /// as ever; one on a row of several selected keeps them until the button is released). Movable rows
+    /// ([`ViewRow::movable`]) move instead; a drag from a row past its text, or from empty space, is still a rubber
+    /// band. Off at first.
+    pub fn set_rows_drag_out(&mut self, id: WidgetId, on: bool) -> Result<(), UiError> {
+        self.with_view(id, |v, _| v.out = on)
+    }
+
+    /// Whether a view's rows may be dragged out of it ([`Ui::set_rows_drag_out`]).
+    pub fn rows_drag_out(&self, id: WidgetId) -> bool {
+        self.view(id).is_ok_and(|v| v.out)
+    }
+
     /// A view's selection mode.
     pub fn selection_mode(&self, id: WidgetId) -> Option<SelectionMode> {
         self.view(id).ok().map(|v| v.mode)
@@ -1189,15 +1206,23 @@ impl Ui {
                 } else {
                     Pick::Select
                 };
-                let (changed, double) = self
+                let grid = self.kind(id) == Some(WidgetKind::Thumbnails);
+                let past = !grid && self.row_text_end(id, f).is_some_and(|e| lx > e);
+                let (changed, double, held) = self
                     .with_view(id, |v, src| {
-                        let changed = v.move_to(src, f, pick);
+                        // several rows about to be dragged out stay selected until the press proves a click
+                        let held = v.out
+                            && !past
+                            && pick == Pick::Select
+                            && v.selection.len() > 1
+                            && v.key_at(src, f).is_some_and(|k| v.selection.contains(&k));
+                        let changed = v.move_to(src, f, if held { Pick::Only } else { pick });
                         let key = v.cursor.map(|c| c.0);
                         let double = stepped
                             && pick == Pick::Select
                             && matches!((v.last_press, key), (Some((t, k)), Some(key)) if k == key && now - t <= DOUBLE_CLICK);
                         v.last_press = if double || !stepped { None } else { key.map(|k| (now, k)) };
-                        (changed, double)
+                        (changed, double, held)
                     })
                     .ok()?;
                 if changed {
@@ -1211,8 +1236,11 @@ impl Ui {
                 if movable == Ok(true) {
                     return self.begin_move(id, f, [lx, ly]);
                 }
-                if self.kind(id) != Some(WidgetKind::Thumbnails) && self.row_text_end(id, f).is_some_and(|e| lx > e) {
+                if past {
                     return self.begin_band(id, [lx, ly], before, false);
+                }
+                if self.rows_drag_out(id) && !double {
+                    return self.begin_out(id, f, held, [lx, ly], before);
                 }
                 None
             }

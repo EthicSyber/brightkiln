@@ -36,6 +36,8 @@ cargo +nightly fuzz run -O editor_app fuzz/corpus/editor_app fuzz/seeds/editor_a
 - `decode_bkimage`, `session_script` (0.35): 0.34's text-layer files (versions 2, 3 and 4) and session script
   from `tests/assets/text_layers_034/`, and version 5 files of rich text layers (a first byte of 0 before a
   script).
+- `time_zone` (0.36 4a1): POSIX rules and three zone files, after a first byte (even or odd) that says which and 8
+  bytes of time.
 
 They were made by a short script from `examples/image_editor.txt`, `docs/editor.md` and editor_lab's output, with
 random bytes from a fixed seed; any input is valid, so they never go stale, only less useful.

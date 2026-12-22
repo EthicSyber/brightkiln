@@ -210,6 +210,10 @@ pub struct App {
     display: Option<Profile>,
     /// `display` is the settings' own, which the monitor's does not replace.
     display_set: bool,
+    /// Files dragged out of a file dialog, for the window to give to the system; whether that is going on.
+    drag_out: Vec<PathBuf>,
+    #[cfg_attr(not(feature = "window"), allow(dead_code))]
+    dragging_out: bool,
     /// The last map made from a document's profile to the screen's (their fingerprints, and it, none when the same).
     map_made: Option<(u64, u64, Option<Arc<Transform>>)>,
     docs: Vec<Doc>,
@@ -403,6 +407,8 @@ impl App {
             tool_settings,
             display_set: display.is_some(),
             display,
+            drag_out: Vec::new(),
+            dragging_out: false,
             map_made: None,
             docs: Vec::new(),
             active: None,
@@ -640,6 +646,14 @@ impl App {
     #[cfg_attr(not(feature = "window"), allow(dead_code))]
     pub(crate) fn note(&mut self, text: String) {
         self.notes.push(text);
+    }
+
+    /// The files and folders the user has begun to drag out of a file dialog since last asked (0.36; mostly none), for
+    /// the window to give to the system while the button is held
+    /// (`Display::drag_files`), as `editor::run` does.
+    pub fn take_drag(&mut self) -> Vec<PathBuf> {
+        self.dragging_out |= !self.drag_out.is_empty();
+        std::mem::take(&mut self.drag_out)
     }
 
     /// The thumbnailer the file dialogs share.
@@ -1061,6 +1075,8 @@ impl App {
                 self.pointer_moved(e.a, e.b)
             }
             crate::BK_EV_MOUSEDOWN | crate::BK_EV_MOUSEUP => {
+                // (a press: whatever drag there was is over)
+                self.dragging_out &= e.kind != crate::BK_EV_MOUSEDOWN;
                 self.set_modifiers(mods);
                 self.pointer_button(e.a, e.kind == crate::BK_EV_MOUSEDOWN, e.b, e.c)
             }
@@ -1084,6 +1100,12 @@ impl App {
             crate::BK_EV_FOCUSGAINED => {
                 self.focus_gained();
                 false
+            }
+            // (files let go over the window they came from are not meant for it)
+            crate::BK_EV_DROPFILE if self.dragging_out => true,
+            crate::BK_EV_DRAGEND => {
+                self.dragging_out = false;
+                true
             }
             crate::BK_EV_DROPFILE => {
                 self.open_files(&[PathBuf::from(e.text_str())]);
@@ -1349,7 +1371,9 @@ impl App {
                 DialogUse::SaveAs(_) => &mut self.save_dialog,
                 DialogUse::Export(_) => &mut self.export_dialog,
             };
-            if let Some(r) = dlg.handle(&mut self.ui, &e) {
+            let done = dlg.handle(&mut self.ui, &e);
+            self.drag_out.extend(dlg.take_drag());
+            if let Some(r) = done {
                 let places = dlg.user_places().clone();
                 self.share_places(places);
                 self.dialog = None;

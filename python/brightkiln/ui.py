@@ -59,7 +59,7 @@ KINDS = ("row", "column", "grid", "anchor_box", "label", "button", "image", "che
 EVENT_KINDS = ("clicked", "changed", "submitted", "back", "scrolled", "reordered", "docked", "expanded", "collapsed",
                "toggled", "sorted", "column_resized", "edited", "anim_done", "command", "menu_opened", "menu_closed",
                "dialog_closed", "dialog_response", "thumbnail_wanted", "row_moved", "complete",
-               "close_requested", "row_moved_to", "link")
+               "close_requested", "row_moved_to", "link", "drag_out")
 BUTTONS = ("ok", "ok_cancel", "yes_no", "yes_no_cancel")
 PICKER_PARTS = ("square", "hue", "alpha", "old", "new", "red", "green", "blue", "opacity", "hue_field", "saturation",
                 "value", "hex")
@@ -366,6 +366,7 @@ _sig = {
     "bk_ui_row_set_holds_rows": [_P, c_int32],
     "bk_ui_row_set_dim": [_P, c_int32],
     "bk_ui_set_rows_move_anywhere": [_P, _W, c_int32],
+    "bk_ui_set_rows_drag_out": [_P, _W, c_int32],
     "bk_ui_view_invalidate": [_P, _W],
     "bk_ui_view_row_count": [_P, _W, POINTER(c_size_t)],
     "bk_ui_view_row_at": [_P, _W, c_size_t, POINTER(c_uint64)],
@@ -1562,7 +1563,8 @@ class UiEvent:
     in the source's data and call `Ui.view_invalidate`; for ``"row_moved_to"``, its index among the rows of its new
     parent) and `parent` (for ``"row_moved_to"``: the new parent's key, None for the top level), and `tag` (for
     ``"link"``, 0.36: a rich label's link opened by a click or Enter, the widget being the label; the tag of its
-    span, `text.RichText.push_span`'s `tag`); None where they do not apply. ``"menu_opened"`` and ``"menu_closed"``
+    span, `text.RichText.push_span`'s `tag`); ``"drag_out"`` (0.36: rows dragged out of a view that lets them be, `Ui.set_rows_drag_out`) carries the
+    `key` of the row pressed; what is dragged is the view's selection. None where they do not apply. ``"menu_opened"`` and ``"menu_closed"``
     name a menu."""
 
     __slots__ = ("widget", "kind", "key", "column", "ascending", "anim", "command", "result", "index", "parent",
@@ -2195,7 +2197,7 @@ class Ui:
         if not _check(_L.bk_ui_poll(self._handle, ctypes.byref(e))):
             return None
         kind = EVENT_KINDS[e.kind] if e.kind < len(EVENT_KINDS) else "unknown"
-        if kind in ("expanded", "collapsed", "toggled", "edited", "thumbnail_wanted"):
+        if kind in ("expanded", "collapsed", "toggled", "edited", "thumbnail_wanted", "drag_out"):
             return UiEvent(e.widget, kind, key=e.data)
         if kind == "anim_done":
             return UiEvent(e.widget, kind, anim=e.data)
@@ -2684,6 +2686,13 @@ class Ui:
         ``"row_moved_to"`` (with `parent`, None for the top level, and `index`); one among its siblings still
         ``"row_moved"``."""
         _check(_L.bk_ui_set_rows_move_anywhere(self._handle, _id(view), _bool(on, "on")))
+
+    def set_rows_drag_out(self, view, on=True):
+        """Lets a view's rows (a grid's items) be dragged out of it (0.36): a press on one that becomes a drag queues
+        ``"drag_out"``, the view's `selection` being what is dragged. While the button is held, give what they stand
+        for to the system (`Window.drag_files` for files). Movable rows move instead, and a drag from empty space, or
+        from a row past its text, is still a rubber band."""
+        _check(_L.bk_ui_set_rows_drag_out(self._handle, _id(view), _bool(on, "on")))
 
     def selection_mode(self, view):
         """A view's selection mode."""

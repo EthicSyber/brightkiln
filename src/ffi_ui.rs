@@ -194,6 +194,10 @@ pub const BK_UI_EVENT_ROW_MOVED_TO: u32 = 23;
 /// The user opened a rich label's link (0.36): clicked it, or pressed Enter, Space or accept while it had the
 /// focus; `data` is the link's tag (`bk_rich_text_push_span_tagged`).
 pub const BK_UI_EVENT_LINK: u32 = 24;
+/// The user dragged rows out of a view that lets them be (`bk_ui_set_rows_drag_out`, 0.36): what is dragged is the
+/// view's selection, `data` the key of the row pressed. While the button is held, give what they stand for to the
+/// system (`bk_display_drag_files` for files).
+pub const BK_UI_EVENT_DRAG_OUT: u32 = 25;
 
 /// `BkUiDrawCmd.kind`: fill `rect` with `color`.
 pub const BK_UI_DRAW_RECT: u32 = 0;
@@ -908,6 +912,7 @@ fn c_event_kind(k: UiEventKind) -> u32 {
         UiEventKind::Complete => BK_UI_EVENT_COMPLETE,
         UiEventKind::CloseRequested => BK_UI_EVENT_CLOSE_REQUESTED,
         UiEventKind::LinkActivated { .. } => BK_UI_EVENT_LINK,
+        UiEventKind::DragOut { .. } => BK_UI_EVENT_DRAG_OUT,
     }
 }
 
@@ -944,6 +949,7 @@ pub(crate) fn rust_event(e: &BkUiEvent) -> Option<crate::ui::UiEvent> {
         BK_UI_EVENT_COMPLETE => UiEventKind::Complete,
         BK_UI_EVENT_CLOSE_REQUESTED => UiEventKind::CloseRequested,
         BK_UI_EVENT_LINK => UiEventKind::LinkActivated { tag: key },
+        BK_UI_EVENT_DRAG_OUT => UiEventKind::DragOut { key },
         _ => return None,
     };
     Some(crate::ui::UiEvent { widget: WidgetId(e.widget), kind })
@@ -957,6 +963,7 @@ pub(crate) fn c_event(e: crate::ui::UiEvent) -> BkUiEvent {
         | UiEventKind::Toggled { key }
         | UiEventKind::Edited { key }
         | UiEventKind::ThumbnailWanted { key }
+        | UiEventKind::DragOut { key }
         | UiEventKind::LinkActivated { tag: key } => (key, 0),
         UiEventKind::Sorted { column, ascending } => (column as u64, ascending as u32),
         UiEventKind::RowMoved { key, index } | UiEventKind::RowMovedTo { key, index, .. } => (key, index),

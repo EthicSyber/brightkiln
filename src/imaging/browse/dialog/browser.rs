@@ -18,6 +18,9 @@ pub enum BrowserEvent {
     Selected(Vec<PathBuf>),
     /// The folder shown changed.
     FolderChanged(PathBuf),
+    /// Files and folders are dragged out of the browser (0.36): give them to the system while the button is held
+    /// (`Display::drag_files`).
+    DragOut(Vec<PathBuf>),
 }
 
 /// The image browser as a panel inside the app's own layout (a dock panel, say): places, the path bar, the folder
@@ -74,6 +77,7 @@ impl Browser {
                 self.panel.used(ui);
                 Some(BrowserEvent::Activated(paths))
             }
+            Activation::Dragged(paths) => Some(BrowserEvent::DragOut(paths)),
             _ if selection => Some(BrowserEvent::Selected(self.selection(ui))),
             _ => None,
         }
