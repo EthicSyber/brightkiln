@@ -555,6 +555,32 @@ of a layer already made are not in the app yet.
 
 Piece 3 is complete: `scripts/test_all.sh`, then piece 4 (platform services) in a fresh chat.
 
+## Piece 4, as agreed
+
+Six sub-pieces from 376f283, one tarball each: 4x a faster `scripts/test_all.sh`; 4a1 the time zone; 4a2 folder
+watchers; 4b the monitor's profile; 4c1 files dragged out of a window; 4c2 files dragged from the file dialogs and the
+browser. Choices: dates use the offset in force at each date; `utc_offset` left out is local time, scripts stay UTC;
+native events only trigger a re-read and compare, bursts are grouped, with a slow safety re-read and polling as the
+fallback; the monitor's profile applies to the canvas, thumbnails and colour pickers, the app's `display_profile`
+setting wins, and a LUT profile falls back to sRGB with a note; drags are copies only.
+
+## 4x: done
+
+The Mac's 307 minutes were doc tests built one by one (most of the headless step, and again with the window feature)
+and unoptimized test programs. Merged, the 690 headless doc tests take seconds; `opt-level` 1 costs a longer build
+once and pays it back several times over (7 of the slowest test files in the sandbox: 186 s to run unoptimized, 42 s
+at 1). Estimated for the Mac: 60 to 90 minutes; the list of the longest steps at the end says where the next cut would
+be. `RUSTC_BOOTSTRAP` is set for the doc tests' rustdoc only; it would let an example use an unstable feature
+unnoticed, which `BK_DOC_TESTS=single` would show.
+
+## Between 0.36 and 0.37
+
+Once 0.36 is released and pushed, we stop and revisit some items before starting 0.37. So far:
+
+- Wide colour in the Mac's software window: it is an sRGB window (macOS converts), so a P3 screen's extra colours
+  show only in GPU windows. Showing them means replacing softbuffer's drawing there and converting the whole UI, not
+  only the pictures.
+
 ## How pieces go (from 0.33)
 
 - One tarball per sub-piece, each on top of the one before, applied with `tar xmf`; each checked on the Mac with

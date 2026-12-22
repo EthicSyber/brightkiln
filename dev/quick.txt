@@ -1,19 +1,6 @@
-# piece 0.36 3b2: the Text dialog styles a selection
-features gpu
-lib editor::
-lib text::
-lib ui::
-doc editor
+# piece 0.36 4x: a faster test_all.sh (doc tests built together)
+doc animation
+doc text
+doc compress
 test api_conventions
-test editor_app
-test editor_dialogs
-test editor_guide
-test editor_panels
-test editor_script
-test editor_text
-test image_editor
-test ui_area_links
-test ui_rich_area
-pytest test_editor.py
-pytest test_image_editor.py
 pytest test_docs.py

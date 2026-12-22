@@ -2136,3 +2136,13 @@ GitHub). None of this applies on the maintainer's Mac.
 - Fixed on the way, again in `tool_events`: its fuzzed span could cross one of the layer's own spans (the Mac found
   it in 18 000 runs), which rich text refuses. A refused span is now left out, and the text is checked unchanged. The
   Mac's input passes here; 15 minutes from it clean (35 474 runs).
+
+## A faster test_all.sh (0.36, 4x)
+
+- `rustdoc --test --merge-doctests=yes -Zunstable-options` with `RUSTC_BOOTSTRAP=1`: 690 headless doc tests in about 10 s
+  after the lib is built (one by one: hours). Each still runs in its own process (checked by their pids).
+- `opt-level` 1 for the lib and tests: 7 of the slowest test files ran 186 s unoptimized (60 s to build), 42 s at 1
+  (394 s to build, once).
+- A whole run here (2 cores, other builds beside it): headless tests 22 minutes, the window feature's 23, both sets of
+  doc tests under 20 s. `test_gpu_windows_share_a_context_unless_given_one` fails here (no GPU) and stops the script;
+  the steps after it were run by hand.

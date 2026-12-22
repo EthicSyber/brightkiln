@@ -58,7 +58,7 @@ for f in $LIBS; do
 done
 for f in $DOCS; do
     # shellcheck disable=SC2086
-    run "doc tests: $f" cargo test --release $FEAT --doc "$f"
+    run "doc tests: $f" env RUSTDOC="$PWD/scripts/rustdoc_merged.sh" cargo test --release $FEAT --doc "$f"
 done
 if [ -n "$TESTS" ]; then
     # shellcheck disable=SC2086

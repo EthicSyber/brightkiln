@@ -35,9 +35,11 @@ focused check covers what only the Mac shows (NEON code, Metal, timings).
 prints the minutes so far. It stops a run, naming the step and the processes it was waiting on, when one process (a
 test binary, a C test, pytest; not cargo, compilers or shells) runs longer than `BK_STALL_MINUTES` (20 by default),
 or no new process has started for `BK_QUIET_MINUTES` (30: a compiler or cargo hung). Steps have no time limit unless
-`BK_STEP_MINUTES` is set: on the Mac the headless `cargo test` step takes over 2.5 hours (about 11 minutes to build,
-35 for the test binaries, the doc tests the rest, each compiled on its own), so the first two versions, with a step
-limit of 45 and then 150 minutes, stopped runs that were moving. Fuzzing
+`BK_STEP_MINUTES` is set. Since 0.36 4x it builds the doc tests together (`scripts/rustdoc_merged.sh`; an example
+that does not compile then fails them all, and `cargo test --doc <a part of its path>` names it; `BK_DOC_TESTS=single`
+builds them one by one) and tests at `opt-level` 1 with debug assertions and overflow checks, in `target/debug` beside
+the files of plain `cargo` runs; before, a run took 307 minutes on the Mac, most of it doc tests compiled on their own.
+It ends with its longest steps. Fuzzing
 on the Mac needs `cargo +nightly fuzz run -O <target> ...` (stable refuses `-Z`; the sandbox uses
 `RUSTC_BOOTSTRAP=1` instead), and is not run beside `test_all.sh`, whose slow tests it would push past their limits.
 

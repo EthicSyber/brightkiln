@@ -13,9 +13,23 @@ cd "$(dirname "$0")/.."
 BK_STEP_MINUTES=${BK_STEP_MINUTES:-0}
 BK_QUIET_MINUTES=${BK_QUIET_MINUTES:-30}
 BK_STALL_MINUTES=${BK_STALL_MINUTES:-20}
+# The time went into doc tests built one by one and unoptimized test binaries: the doc tests are built together
+# (scripts/rustdoc_merged.sh; BK_DOC_TESTS=single for the old way), and everything built for testing gets opt-level 1,
+# with debug assertions and overflow checks as in any debug build. No incremental builds and only line tables: a run
+# builds everything once, and its files (beside those of plain `cargo` runs, in target/debug) stay small.
+RUSTDOC_TESTS="$PWD/scripts/rustdoc_merged.sh"
+export CARGO_PROFILE_DEV_OPT_LEVEL="${CARGO_PROFILE_DEV_OPT_LEVEL:-1}" CARGO_PROFILE_DEV_OVERFLOW_CHECKS=true \
+  CARGO_PROFILE_DEV_DEBUG_ASSERTIONS=true CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-line-tables-only}" \
+  CARGO_INCREMENTAL="${CARGO_INCREMENTAL:-0}"
 bk_state=$(mktemp -d "${TMPDIR:-/tmp}/bk_test_all.XXXXXX")
 bk_start=$(date +%s)
+# Notes how long the step now ending took, for the list of the longest at the end.
+bk_step_done() {
+  [ -f "$bk_state/step" ] || return 0
+  printf '%s %s\n' $(( $(date +%s) - $(sed -n 1p "$bk_state/step") )) "$(sed -n 2p "$bk_state/step")" >> "$bk_state/times"
+}
 step() {
+  bk_step_done
   printf '%s\n%s\n' "$(date +%s)" "$1" > "$bk_state/step"
   printf '\n== %s == (%s min in)\n' "$1" $(( ($(date +%s) - bk_start) / 60 ))
 }
@@ -74,7 +88,10 @@ bk_done() {
   c=$?; set +e
   kill "$(cat "$bk_state/watcher")" 2>/dev/null
   if [ -f "$bk_state/stalled" ]; then printf '\ntest_all.sh STALLED in "%s"\n' "$(cat "$bk_state/stalled")" >&2; c=1
-  elif [ $c = 0 ]; then printf '\ntest_all.sh OK (%s min)\n' $(( ($(date +%s) - bk_start) / 60 ))
+  elif [ $c = 0 ]; then
+    bk_step_done
+    printf '\nThe longest steps (seconds):\n'; sort -rn "$bk_state/times" | head -8
+    printf '\ntest_all.sh OK (%s min)\n' $(( ($(date +%s) - bk_start) / 60 ))
   else printf '\ntest_all.sh FAILED in "%s" (exit %s)\n' "$(sed -n 2p "$bk_state/step")" "$c" >&2; fi
   rm -rf "$bk_state"
   exit $c
@@ -102,9 +119,9 @@ sh scripts/check_wasapi_decls.sh
 sh scripts/check_iokit_decls.sh
 sh scripts/check_evdev_decls.sh
 sh scripts/check_xinput_decls.sh
-step "rust tests (headless)"; cargo test --no-default-features
+step "rust tests (headless)"; RUSTDOC="$RUSTDOC_TESTS" cargo test --no-default-features
 step "data formats (release)"; cargo test --release --no-default-features --test data_json --test data_xml
-step "rust tests (with window feature)"; cargo test
+step "rust tests (with window feature)"; RUSTDOC="$RUSTDOC_TESTS" cargo test
 step "rustdoc, no window (no warnings)"; RUSTDOCFLAGS="-D warnings" cargo doc --no-default-features --no-deps
 step "rustdoc, gpu + window (no warnings)"; RUSTDOCFLAGS="-D warnings" cargo doc --features gpu --no-deps
 step "release build (with GPU support)"; cargo build --release --features gpu
@@ -119,7 +136,7 @@ if command -v cbindgen >/dev/null; then step "C header up to date"; sh scripts/c
   step "tile layer C ABI smoke test (GPU part skips if no GPU)"; cc -Wall -Wextra -Werror -DBK_GPU -Iinclude tests/c/tiles_smoke.c -Ltarget/release -lbrightkiln -lm -o /tmp/bk_tiles_smoke && LD_LIBRARY_PATH=target/release DYLD_LIBRARY_PATH=target/release /tmp/bk_tiles_smoke
   step "tile collision C ABI smoke test"; cc -Wall -Wextra -Werror -Iinclude tests/c/tilecollide_smoke.c -Ltarget/release -lbrightkiln -lm -o /tmp/bk_tilecollide_smoke && LD_LIBRARY_PATH=target/release DYLD_LIBRARY_PATH=target/release /tmp/bk_tilecollide_smoke
   step "particles C ABI smoke test (GPU part skips if no GPU)"; cc -Wall -Wextra -Werror -DBK_GPU -Iinclude tests/c/particles_smoke.c -Ltarget/release -lbrightkiln -lm -o /tmp/bk_particles_smoke && LD_LIBRARY_PATH=target/release DYLD_LIBRARY_PATH=target/release /tmp/bk_particles_smoke
-  step "Data C smoke test"; cc -Wall -Wextra -Werror -Iinclude tests/c/data_smoke.c -Ltarget/release -lbrightkiln -lm -o /tmp/data_smoke && DYLD_LIBRARY_PATH=target/release /tmp/data_smoke
+  step "Data C smoke test"; cc -Wall -Wextra -Werror -Iinclude tests/c/data_smoke.c -Ltarget/release -lbrightkiln -lm -o /tmp/data_smoke && LD_LIBRARY_PATH=target/release DYLD_LIBRARY_PATH=target/release /tmp/data_smoke
   step "compress C ABI smoke test"; cc -Wall -Wextra -Werror -Iinclude tests/c/compress_smoke.c -Ltarget/release -lbrightkiln -lm -o /tmp/bk_compress_smoke && LD_LIBRARY_PATH=target/release DYLD_LIBRARY_PATH=target/release /tmp/bk_compress_smoke
   step "imaging C ABI smoke test"; cc -Wall -Wextra -Werror -Iinclude tests/c/imaging_smoke.c -Ltarget/release -lbrightkiln -lm -o /tmp/bk_imaging_smoke && LD_LIBRARY_PATH=target/release DYLD_LIBRARY_PATH=target/release /tmp/bk_imaging_smoke
   step "imaging operations C ABI smoke test"; cc -Wall -Wextra -Werror -Iinclude tests/c/imaging_ops_smoke.c -Ltarget/release -lbrightkiln -lm -o /tmp/bk_imaging_ops_smoke && LD_LIBRARY_PATH=target/release DYLD_LIBRARY_PATH=target/release /tmp/bk_imaging_ops_smoke
@@ -135,8 +152,8 @@ if command -v cbindgen >/dev/null; then step "C header up to date"; sh scripts/c
   step "UI thumbnail grid C ABI smoke test"; cc -Wall -Wextra -Werror -Iinclude tests/c/ui_thumbs_smoke.c -Ltarget/release -lbrightkiln -lm -o /tmp/bk_ui_thumbs_smoke && LD_LIBRARY_PATH=target/release DYLD_LIBRARY_PATH=target/release /tmp/bk_ui_thumbs_smoke
   step "image browser C ABI smoke test (a temporary folder)"; cc -Wall -Wextra -Werror -Iinclude tests/c/imaging_browse_smoke.c -Ltarget/release -lbrightkiln -lm -o /tmp/bk_imaging_browse_smoke && LD_LIBRARY_PATH=target/release DYLD_LIBRARY_PATH=target/release /tmp/bk_imaging_browse_smoke
   step "callback main loop C smoke test (opens windows; skips if none)"; cc -Wall -Wextra -Werror -DBK_GPU -DBK_WINDOW -Iinclude tests/c/run_smoke.c -Ltarget/release -lbrightkiln -o /tmp/bk_run_smoke && if [ -n "$DISPLAY" ] || [ "$(uname)" = "Darwin" ] || ! command -v xvfb-run >/dev/null; then LD_LIBRARY_PATH=target/release DYLD_LIBRARY_PATH=target/release /tmp/bk_run_smoke; else LD_LIBRARY_PATH=target/release xvfb-run -a /tmp/bk_run_smoke; fi
-  step "Window C API display"; cc -Wall -Wextra -Werror -DBK_WINDOW -Iinclude tests/c/display_smoke.c -Ltarget/release -lbrightkiln -o /tmp/display_smoke && DYLD_LIBRARY_PATH=target/release /tmp/display_smoke | tee /tmp/display_smoke.txt && grep -q "display smoke ok" /tmp/display_smoke.txt
-  step "GPU Window C API display "; cc -Wall -Wextra -Werror -DBK_GPU -DBK_WINDOW -Iinclude tests/c/gpu_display_smoke.c -Ltarget/release -lbrightkiln -o /tmp/gpu_display_smoke && DYLD_LIBRARY_PATH=target/release /tmp/gpu_display_smoke
+  step "Window C API display"; cc -Wall -Wextra -Werror -DBK_WINDOW -Iinclude tests/c/display_smoke.c -Ltarget/release -lbrightkiln -o /tmp/display_smoke && LD_LIBRARY_PATH=target/release DYLD_LIBRARY_PATH=target/release /tmp/display_smoke | tee /tmp/display_smoke.txt && grep -q "display smoke ok" /tmp/display_smoke.txt
+  step "GPU Window C API display "; cc -Wall -Wextra -Werror -DBK_GPU -DBK_WINDOW -Iinclude tests/c/gpu_display_smoke.c -Ltarget/release -lbrightkiln -o /tmp/gpu_display_smoke && LD_LIBRARY_PATH=target/release DYLD_LIBRARY_PATH=target/release /tmp/gpu_display_smoke
   step "GPU C ABI smoke test (skips if no GPU)"; cc -Wall -Wextra -Werror -DBK_GPU -Iinclude tests/c/gpu_smoke.c -Ltarget/release -lbrightkiln -o /tmp/bk_gpu_smoke && LD_LIBRARY_PATH=target/release DYLD_LIBRARY_PATH=target/release /tmp/bk_gpu_smoke
 else echo "(skip) cbindgen not installed: cargo install cbindgen --version 0.26.0 --locked"; fi
 step "GPU demo build (used by the Python screen test)"; cargo build --features gpu --example gpu_bounce

@@ -367,6 +367,14 @@
   its commands (`text.bold`, `text.italic`, `text.underline`). The editor guide has a chapter on it, and `editor_app`
   fuzzes it. Text typed over everything in the dialog takes the root style (before, the old spans stayed where they
   fitted).
+- 0.36 4x: a faster `scripts/test_all.sh`, the same tests. The doc tests of a run are built into one program
+  (`scripts/rustdoc_merged.sh`, a `RUSTDOC` wrapper: rustdoc's `--merge-doctests`, each example still in a process of
+  its own) instead of about 690 programs one after another; everything built for testing is optimized a little
+  (`opt-level` 1, with debug assertions and overflow checks as before), so the test programs finish in a quarter of
+  the time; the run ends with a list of its longest steps. `BK_DOC_TESTS=single` builds the doc tests one by one, as a
+  rustdoc without the option does. `scripts/test_quick.sh` builds its doc tests together too. No library changes.
+- Fixed on the way (0.36 4x): three C smoke tests of `scripts/test_all.sh` (data and the two windows) found the
+  library on macOS only.
 
 ## 0.35.0 (2026-12-11)
 
