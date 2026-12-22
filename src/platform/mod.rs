@@ -1,4 +1,5 @@
-//! What brightkiln asks the operating system itself (0.36): the local [`TimeZone`].
+//! What brightkiln asks the operating system itself (0.36): the local [`TimeZone`], and to
+//! tell when a folder changes ([`FolderWatch`]).
 //!
 //! Every call is brightkiln's own, straight to the system (its files, its libraries), with the declarations checked
 //! against the system's headers by `scripts/check_*_decls.sh`. No window is needed.
@@ -7,9 +8,11 @@ mod posix_tz;
 mod system_tz;
 mod time_zone;
 mod tzif;
+mod watch;
 
 pub(crate) use time_zone::unix_seconds;
 pub use time_zone::{LocalTime, TimeZone};
+pub use watch::FolderWatch;
 
 crate::error::area_error!(
     /// What went wrong in a [`platform`](crate::platform) call: a [`kind`](crate::ErrorKind) and a message.

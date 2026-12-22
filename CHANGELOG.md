@@ -386,6 +386,13 @@
   `BkEditorOptions.utc_offset` starts as `BK_UTC_LOCAL`, which `bk_img_format_time` takes too. App scripts stay in UTC
   unless given an offset, so their screenshots are the same everywhere.
 - Fixed on the way (0.36 4a1): a `utc_offset` of -2147483648 in option text overflowed.
+- 0.36 4a2: folders watched by the system. `platform::FolderWatch` (C `bk_folder_watch_*`, Python
+  `platform.FolderWatch`) tells when something in a folder has changed, from inotify, macOS's FSEvents or Windows'
+  `ReadDirectoryChangesW`, each called by brightkiln itself: `changed()` between frames, or `wait` with a time limit.
+  The file dialogs and the browser use it: a change shows after about 40 ms of quiet (250 ms at most while changes
+  keep coming) instead of at the next look, and a folder at rest is read again only every 10 seconds. Where the system
+  cannot watch (a network share, no watches left), they look every `watch_ms` as before; `watch_ms` 0 still turns
+  watching off. A watch does not say what changed, and does not look into subfolders.
 
 ## 0.35.0 (2026-12-11)
 

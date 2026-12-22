@@ -66,7 +66,8 @@ pub struct BrowserOptions {
     pub utc_offset: Option<i32>,
     /// The grid's thumbnail boxes, in logical pixels (default 96).
     pub thumbnail_size: f32,
-    /// How often the folder is read again for changes (default 1 s; zero: only on F5 and `refresh`).
+    /// How often the folder is read again for changes where the system does not tell of them
+    /// ([`Watcher`](super::Watcher); default 1 s; zero: only on F5 and `refresh`).
     pub watch_interval: Duration,
 }
 

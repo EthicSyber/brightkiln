@@ -2159,3 +2159,10 @@ GitHub). None of this applies on the maintainer's Mac.
 - cbindgen 0.26 stops at a `c""` literal ("Unrecognized literal") and leaves the header as it was: watch
   `scripts/gen_header.sh`'s exit code. `platform::c_text("...\0")` stands in for one.
 - The rule's overflow at the ends of `i64` was found under Wine, where the local zone is a rule without a table.
+
+## Folder watchers (0.36, 4a2)
+
+- Wine does not report that a watched folder was removed: `a_folder_removed_ends_its_watch` and
+  `a_folder_that_comes_back_is_watched_again` fail there and are for CI's Windows to judge.
+- `scripts/check_platform_decls.sh` compiles the declarations against mingw's, Linux's and (on the Mac) macOS's
+  headers; `decls platform` in `dev/quick.txt` runs it, so the FSEvents numbers are first checked on the Mac.

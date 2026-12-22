@@ -1129,9 +1129,9 @@ The default `Scheduler`. `event.get()`, `Window.events()` and `run()` loops keep
 
 ## platform
 
-What brightkiln asks the operating system itself (0.36): the local time zone. A failed call raises
-`platform.PlatformError`, a `BrightkilnError` with a `kind` (`"io"`, ...) and a `code`; text or data that is not a
-time zone, or an offset out of range, `platform.InvalidError`, a `ValueError` too.
+What brightkiln asks the operating system itself (0.36): the local time zone, and when a folder changes. A failed call
+raises `PlatformError`, a `BrightkilnError` with a `kind` (`"io"`, ...) and a `code`; text or data that is not a time
+zone, or an offset out of range, `platform.InvalidError`, a `ValueError` too.
 
 ```python
 from brightkiln import platform
@@ -1163,6 +1163,29 @@ Which offset from UTC is in force when, daylight saving time and changes of the 
 `year`, `month`, `day`, `hour`, `minute`, `second`, `weekday` (0 is Sunday), `utc_offset` and `dst` (whether daylight
 saving time was in force). `TimeZone.offset_at(seconds)` is the offset alone, and `TimeZone.abbreviation_at(seconds)`
 the short name (`"CET"`, `"CEST"`; `"+01"` where a zone has no letters, as all of Windows').
+
+### platform.FolderWatch
+
+`FolderWatch(path)` watches one folder through the system (FSEvents, inotify, `ReadDirectoryChangesW`): whether anything
+directly inside it was added, removed, renamed or written. It says that, not what: read the folder again to know, or
+use [`browse.Folder`](#browse), which does all of it.
+
+```python
+import os, tempfile
+from brightkiln import platform
+
+with tempfile.TemporaryDirectory() as folder, platform.FolderWatch(folder) as watch:
+    open(os.path.join(folder, "new.txt"), "w").close()
+    assert watch.wait(10)                             # returns as soon as the system tells of it
+```
+
+- `FolderWatch.changed()`: whether something changed since this or `wait` last said so.
+- `FolderWatch.wait(seconds)`: waits until something changes, at most that long: whether it did. Other threads run.
+- `FolderWatch.is_live`: False once the folder itself is removed, renamed (not told on Windows) or unmounted.
+- `FolderWatch.path`, and `FolderWatch.close()` (also at the end of a `with`).
+
+`platform.PlatformError` when the folder cannot be watched. Changes made by other computers on a network drive may never
+be told, and Windows does not let the folders above a watched one be renamed.
 
 `platform.UTC_LOCAL` is C's `BK_UTC_LOCAL`; Python's own options take `utc_offset=None` for the system's time zone.
 

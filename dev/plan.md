@@ -583,6 +583,13 @@ of them at 1 600 times (`scripts/make_time_zone_fixtures.py`). The Windows part 
 ran under Wine here. Names of zones on Windows are Windows' own (`Romance Standard Time`); a table to the usual names
 would be data to keep up to date, left out.
 
+## 4a2: done
+
+`src/platform/watch`: one file per system behind `FolderWatch`; `imaging/browse/watch.rs` waits on it, then reads the
+folder and compares, as before, so a missed or doubled event cannot show a wrong list. A folder that goes and comes
+back is watched again. Open: on Windows, renaming one of a watched folder's parents is refused by the system while it
+is watched.
+
 ## Between 0.36 and 0.37
 
 Once 0.36 is released and pushed, we stop and revisit some items before starting 0.37. So far:

@@ -4,6 +4,7 @@ import datetime
 import gc
 import os
 import random
+import threading
 import time
 
 import pytest
@@ -96,3 +97,36 @@ def test_handles_are_freed():
     del z
     gc.collect()
     assert bk._L.bk_time_zone_live_handles() == before
+
+
+def test_a_folder_is_watched(tmp_path):
+    with platform.FolderWatch(tmp_path) as w:
+        assert w.path == str(tmp_path) and w.is_live
+        while w.wait(0.3):  # (macOS may tell of the folder's own making)
+            pass
+        assert not w.changed()
+        t = threading.Timer(0.1, lambda: (tmp_path / "x").write_bytes(b"x"))
+        t.start()
+        start = time.monotonic()
+        assert w.wait(20) and time.monotonic() - start < 10
+        t.join()
+        with pytest.raises(ValueError):
+            w.wait(-1)
+    with pytest.raises(platform.PlatformError) as e:
+        w.changed()
+    assert e.value.kind in ("handle", "null")
+    w.close()
+    with pytest.raises(platform.PlatformError) as e:
+        platform.FolderWatch(tmp_path / "none")
+    assert e.value.kind == "io"
+
+
+def test_a_browse_folder_is_told(tmp_path):
+    with browse.Folder(tmp_path, watch=60.0, filter="all") as f:
+        time.sleep(0.3)
+        (tmp_path / "a.txt").write_bytes(b"1")
+        start = time.monotonic()
+        while not len(f):
+            f.poll()
+            assert time.monotonic() - start < 20
+            time.sleep(0.005)

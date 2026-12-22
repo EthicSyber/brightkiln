@@ -1,10 +1,13 @@
-//! The C API of the platform services (0.36, `platform`): time zones (`bk_time_zone_*`).
+//! The C API of the platform services (0.36, `platform`): time zones (`bk_time_zone_*`) and folders watched
+//! by the system (`bk_folder_watch_*`).
 
 use crate::ffi_handle::{as_ptr, handle_table, out_ptr, out_ref, run};
-use crate::ffi_imaging::{bad, copy_out, input, opt_text};
-use crate::platform::{LocalTime, PlatformError, TimeZone};
+use crate::ffi_imaging::{bad, copy_out, input, named_path, opt_text};
+use crate::platform::{FolderWatch, LocalTime, PlatformError, TimeZone};
 use crate::BK_OK;
 use std::os::raw::c_char;
+use std::sync::Arc;
+use std::time::Duration;
 
 /// A `utc_offset` that means the system's time zone, each date with the offset in force at its own time.
 pub const BK_UTC_LOCAL: i32 = i32::MIN;
@@ -130,4 +133,64 @@ pub unsafe extern "C" fn bk_time_zone_abbreviation(
         ZONES.with(z as usize, |z| copy_out(z.abbreviation_at(unix_sec).as_bytes(), buf, cap, out_len))?;
         Ok(BK_OK)
     })
+}
+
+/// A folder watched through the system ([`FolderWatch`], shared so that a wait holds no lock).
+pub struct BkFolderWatch(Arc<FolderWatch>);
+
+handle_table!(WATCHES: BkFolderWatch, "folder watch");
+
+fn watch(w: *const BkFolderWatch) -> Result<Arc<FolderWatch>, i32> {
+    WATCHES.with(w as usize, |w| Arc::clone(&w.0))
+}
+
+/// Watches a folder (`path`, `len` bytes, the system's) through the system (FSEvents, inotify,
+/// `ReadDirectoryChangesW`): whether anything directly inside it was added, removed, renamed or written. It says that,
+/// not what: read the folder again to know (`bk_img_folder_open` does all of it). `BK_ERR_IO` when the folder cannot be
+/// opened, `BK_ERR_UNSUPPORTED` on systems without watching. Free it with `bk_folder_watch_free`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_folder_watch_new(
+    path: *const c_char,
+    len: usize,
+    out_watch: *mut *mut BkFolderWatch,
+) -> i32 {
+    run(|| {
+        let o = out_ptr(out_watch, "out_watch")?;
+        *o = std::ptr::null_mut();
+        let w = FolderWatch::new(named_path(path, len, "folder path")?).map_err(PlatformError::fail)?;
+        *o = as_ptr(WATCHES.insert(BkFolderWatch(Arc::new(w))));
+        Ok(BK_OK)
+    })
+}
+
+/// Frees a folder watch. Null is `BK_OK`; a handle not live is `BK_ERR_HANDLE`. A `bk_folder_watch_wait` under way on
+/// another thread ends as it would have.
+#[no_mangle]
+pub unsafe extern "C" fn bk_folder_watch_free(w: *mut BkFolderWatch) -> i32 {
+    WATCHES.free(w as usize)
+}
+
+/// How many folder watch handles are live.
+#[no_mangle]
+pub extern "C" fn bk_folder_watch_live_handles() -> usize {
+    WATCHES.live()
+}
+
+/// 1 when something changed since this or `bk_folder_watch_wait` last gave 1, else 0.
+#[no_mangle]
+pub unsafe extern "C" fn bk_folder_watch_changed(w: *const BkFolderWatch) -> i32 {
+    run(|| Ok(watch(w)?.changed().into()))
+}
+
+/// Waits until something changes, at most `ms` milliseconds: 1 when it did, 0 when it did not. Gives 0 at once when the
+/// watch is over (`bk_folder_watch_is_live`).
+#[no_mangle]
+pub unsafe extern "C" fn bk_folder_watch_wait(w: *const BkFolderWatch, ms: u64) -> i32 {
+    run(|| Ok(watch(w)?.wait(Duration::from_millis(ms)).into()))
+}
+
+/// 1 while the watch goes on, 0 once the folder itself was removed, renamed (not told on Windows) or unmounted.
+#[no_mangle]
+pub unsafe extern "C" fn bk_folder_watch_is_live(w: *const BkFolderWatch) -> i32 {
+    run(|| Ok(watch(w)?.is_live().into()))
 }

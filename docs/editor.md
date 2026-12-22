@@ -2698,10 +2698,13 @@ filter shows the files brightkiln can open (images and documents, by extension);
 Each entry has a **key**, a number made from its name, that stays the same while the order changes and while the
 folder is watched, so an app keys its rows, its details and its thumbnails by it.
 
-A **watcher** reads the folder again every second (or the interval you give, `watch_ms` in C and Python; zero for
-never) on a thread of its own and gives what changed: entries added, removed, changed (written again: their details
+A **watcher** reads the folder again, on a thread of its own, as soon as the system says that something changed there
+(FSEvents, inotify or `ReadDirectoryChangesW`), and gives what changed: entries added, removed, changed (written again: their details
 and thumbnails are stale) and the folder becoming unreadable or readable again. Applying the changes keeps every
-other entry's key. F5 in the dialogs and `refresh` read it at once.
+other entry's key. F5 in the dialogs and `refresh` read it at once. Systems do not tell everything: changes made
+by other computers on a network drive may go untold, so the folder is also read every ten seconds, and where that finds
+something the system never told, every second from then on (or the interval you give, `watch_ms` in C and Python; zero:
+no watching).
 
 **Details** say what a file is without decoding it: `file_info` reads the first bytes (256 KiB at most, more only
 when a header runs past them) for the kind (image, `.bkimage`, OpenRaster, PSD), the format, the size as shown
@@ -3229,9 +3232,9 @@ assert [e.kind for e in events if e] == ["selected", "activated"]
 assert b.state()["view"] == "grid"
 ```
 
-**Limits.** Folders are watched by reading them again, so a file changed twice within the interval (or without
-its size or date changing) may be missed; native watchers come with 0.36's platform services, with dragging
-files out to other apps and a Trash for deleting. Dates are in the system's time zone, each with the offset in force
+**Limits.** A file changed without its size or date changing is not seen as changed. While Windows watches a folder, the
+folders above it cannot be renamed. Dragging files out to other apps comes with 0.36's platform services; there is no
+Trash for deleting yet. Dates are in the system's time zone, each with the offset in force
 at its own time, unless the app gives a `utc_offset` (0: UTC); a script of the editor app shows UTC.
 Thumbnails are 8-bit and shrunk on stored values; animations give their first frame and TIFF its first page.
 Previews embedded in files carry no profile and are taken as sRGB. A dialog's size is fixed. Paths that are not

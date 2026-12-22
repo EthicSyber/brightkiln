@@ -249,6 +249,8 @@ def test_the_reference_describes_every_public_name():
     missing += [f"text.{n}" for n in text.__all__ if f"text.{n}" not in reference]
     missing += [f"platform.{n}" for n in platform.__all__ if f"platform.{n}" not in reference]
     missing += [f"TimeZone.{n}" for n in dir(platform.TimeZone) if not n.startswith("_") and f"TimeZone.{n}" not in reference]
+    missing += [f"FolderWatch.{n}" for n in dir(platform.FolderWatch)
+                if not n.startswith("_") and f"FolderWatch.{n}" not in reference]
     missing += [f"unicode.{n}" for n in unicode.__all__ if f"unicode.{n}" not in reference]
     missing += [f"editor.{n}" for n in editor.__all__ if f"editor.{n}" not in reference]
     for cls in (browse.Folder, browse.Infos, browse.Thumbnailer, browse.DiskCache, browse.FileDialog, browse.Browser):

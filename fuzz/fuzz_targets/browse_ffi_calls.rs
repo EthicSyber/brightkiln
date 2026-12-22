@@ -7,7 +7,7 @@
 //!   text, choices, events from the UI given back), with stale handles and the wrong `BkUi` refused. Every handle is
 //!   freed. Both browsers keep to the fuzzing folder (`root`): it is checked after every step.
 use brightkiln::imaging::browse::{
-    self, BrowserOptions, FileDialogOptions, ListOptions, ThumbOptions, ThumbnailerOptions,
+    self, BrowserOptions, FileDialogOptions, Filter, ListOptions, Listing, ThumbOptions, ThumbnailerOptions, Watcher,
 };
 use brightkiln::keys::*;
 use brightkiln::*;
@@ -16,6 +16,7 @@ use std::os::raw::c_char;
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 fn dir() -> &'static PathBuf {
     static D: OnceLock<PathBuf> = OnceLock::new();
@@ -181,9 +182,26 @@ fn fresh() {
     fixtures(dir());
 }
 
+/// The names a listing holds.
+fn names(l: &Listing) -> Vec<std::ffi::OsString> {
+    let mut n: Vec<_> = l.entries().iter().map(|e| e.name.clone()).collect();
+    n.sort();
+    n
+}
+
 unsafe fn script(data: &[u8]) {
     fresh();
     let root = dir().to_str().unwrap();
+    // some inputs watch the folder through the system: its changes are told and found (0.36 4a2)
+    let watched = data.first().is_some_and(|b| b & 0x0e == 0x0e).then(|| {
+        let mut w = null_mut();
+        let rc = bk_folder_watch_new(root.as_ptr() as *const c_char, root.len(), &mut w);
+        assert!(rc == BK_OK || rc == BK_ERR_IO, "a system out of watches is a refusal");
+        let all = ListOptions { filter: Filter::All, ..ListOptions::default() };
+        let list = Listing::read(dir(), &all).unwrap();
+        let watcher = Watcher::new(&list, Duration::from_secs(2));
+        (w, list, watcher)
+    });
     let mut ui = null_mut();
     assert_eq!(bk_ui_new(900, 600, &mut ui), BK_OK);
     let save = data.first().is_some_and(|b| b & 1 == 1);
@@ -266,6 +284,21 @@ unsafe fn script(data: &[u8]) {
         }
         drain(ui, d, b);
         inside(d, b);
+    }
+    if let Some((w, mut list, watcher)) = watched {
+        let now = names(&Listing::read(dir(), list.options()).unwrap());
+        let start = Instant::now();
+        while names(&list) != now {
+            assert!(start.elapsed() < Duration::from_secs(30), "the watcher never found {now:?}: {:?}", names(&list));
+            std::thread::sleep(Duration::from_millis(2));
+            list.apply(&watcher.poll(), |_| None);
+        }
+        if !w.is_null() {
+            assert_eq!(bk_folder_watch_is_live(w), 1);
+            assert!(bk_folder_watch_changed(w) >= 0);
+            assert_eq!(bk_folder_watch_free(w), BK_OK);
+            assert_eq!(bk_folder_watch_wait(w, 0), BK_ERR_HANDLE);
+        }
     }
     // the wrong BkUi and freed handles are refused
     let mut other = null_mut();

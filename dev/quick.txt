@@ -1,18 +1,17 @@
-# piece 0.36 4a1: time zones, and the browser's dates in local time
+# piece 0.36 4a2: folders watched by the system
 features default
 decls platform
 lib platform::
 lib imaging::browse
 doc platform
 test api_conventions
-test platform_time_zone
+test platform_watch
+test imaging_browse
 test imaging_browse_dialog
 test ffi_imaging_browse
-test ffi_editor
 test editor_app
-test editor_script
 c platform_smoke.c
+c imaging_browse_smoke.c
 pytest test_platform.py
 pytest test_browse.py
-pytest test_editor.py
 pytest test_docs.py

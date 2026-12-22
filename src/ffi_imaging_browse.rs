@@ -480,8 +480,9 @@ fn bytes_out(b: &[u8], buf: *mut u8, cap: usize, len: *mut usize) -> i32 {
 // ------------------------------------------------------------------ folders
 
 /// Lists a folder (`path`, `len` bytes) with listing options (JSON text: `filter`, `hidden`, `max_entries`, `sort`,
-/// `descending`, `folders_first`; null for the defaults), watching it by reading it again every `watch_ms`
-/// milliseconds (0: only when `bk_img_folder_refresh` asks). Fails when the folder cannot be read.
+/// `descending`, `folders_first`; null for the defaults), watching it with a `watch_ms` over 0: read again
+/// when the system says something changed there, and every `watch_ms` milliseconds where the system cannot be relied on
+/// (0.36; with 0 only when `bk_img_folder_refresh` asks). Fails when the folder cannot be read.
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_folder_open(
     path: *const c_char,

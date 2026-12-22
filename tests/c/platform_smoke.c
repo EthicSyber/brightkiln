@@ -1,4 +1,4 @@
-/* The platform services from C (0.36): time zones. */
+/* The platform services from C (0.36): time zones, and a folder watched. */
 #include "brightkiln.h"
 #include <stdio.h>
 #include <string.h>
@@ -22,6 +22,12 @@ int main(void) {
   CHECK(bk_time_zone_free(z) == BK_OK);
   CHECK(bk_img_format_time(0, 0, BK_UTC_LOCAL, s, sizeof s, &n) == BK_OK && n == 16);
   CHECK(bk_time_zone_live_handles() == 0);
+  BkFolderWatch *w = NULL;
+  CHECK(bk_folder_watch_new(".", 1, &w) == BK_OK && bk_folder_watch_is_live(w) == 1);
+  CHECK(bk_folder_watch_changed(w) >= 0 && bk_folder_watch_wait(w, 1) >= 0);
+  CHECK(bk_folder_watch_free(w) == BK_OK && bk_folder_watch_wait(w, 1) == BK_ERR_HANDLE);
+  CHECK(bk_folder_watch_new("no/such/folder", 14, &w) == BK_ERR_IO && w == NULL);
+  CHECK(bk_folder_watch_live_handles() == 0);
   printf("platform smoke ok\n");
   return 0;
 }

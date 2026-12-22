@@ -47,9 +47,11 @@ enum Kind {
     TileLayer,
     Collider,
     Particles,
+    Zone,
+    Watch,
 }
 
-const KINDS: [Kind; 10] = [
+const KINDS: [Kind; 12] = [
     Kind::Surface,
     Kind::Font,
     Kind::FontSet,
@@ -60,10 +62,12 @@ const KINDS: [Kind; 10] = [
     Kind::TileLayer,
     Kind::Collider,
     Kind::Particles,
+    Kind::Zone,
+    Kind::Watch,
 ];
 
 /// Every kind's live count, in `KINDS` order (and buffers last).
-fn live() -> [usize; 11] {
+fn live() -> [usize; 13] {
     [
         bk_surface_live_handles(),
         bk_font_live_handles(),
@@ -75,6 +79,8 @@ fn live() -> [usize; 11] {
         bk_tile_layer_live_handles(),
         bk_tile_collider_live_handles(),
         bk_particle_set_live_handles(),
+        bk_time_zone_live_handles(),
+        bk_folder_watch_live_handles(),
         bk_buffer_live_handles(),
     ]
 }
@@ -103,6 +109,8 @@ unsafe fn poke(kind: Kind, h: usize) -> i32 {
         Kind::TileLayer => bk_tile_layer_size(h as *const BkTileLayer, &mut u, &mut u),
         Kind::Collider => bk_tile_collider_chunk(h as *const BkTileCollider, &mut u),
         Kind::Particles => bk_particle_set_len(h as *const BkParticleSet, &mut n),
+        Kind::Zone => bk_time_zone_name(h as *const platform::TimeZone, null_mut(), 0, &mut n),
+        Kind::Watch => bk_folder_watch_is_live(h as *const BkFolderWatch),
     }
 }
 
@@ -119,6 +127,8 @@ unsafe fn free(kind: Kind, h: usize) -> i32 {
         Kind::TileLayer => bk_tile_layer_free(h as *mut BkTileLayer),
         Kind::Collider => bk_tile_collider_free(h as *mut BkTileCollider),
         Kind::Particles => bk_particle_set_free(h as *mut BkParticleSet),
+        Kind::Zone => bk_time_zone_free(h as *mut platform::TimeZone),
+        Kind::Watch => bk_folder_watch_free(h as *mut BkFolderWatch),
     }
 }
 
@@ -260,7 +270,7 @@ fuzz_target!(|data: &[u8]| {
     let mut steps = 0;
     while !b.done() && steps < 200 {
         steps += 1;
-        let op = b.get() % 24;
+        let op = b.get() % 25;
         unsafe {
             match op {
                 // ---- surfaces, checked against Rust
@@ -534,6 +544,21 @@ fuzz_target!(|data: &[u8]| {
                         let mut s = null_mut();
                         assert_eq!(bk_particle_set_new(b.get() as u32, &mut s), BK_OK);
                         pool.add(Kind::Particles, s as usize);
+                    }
+                }
+                // ---- time zones (folder watches are only given dead handles here: browse_ffi_calls makes some)
+                23 => {
+                    if pool.live.len() < 4 * MAX {
+                        let mut z = null_mut();
+                        let o = (b.i() as i32).saturating_mul(1000);
+                        let code = bk_time_zone_fixed(o, &mut z);
+                        assert_eq!(code == BK_OK, o.unsigned_abs() <= 26 * 3600);
+                        if code == BK_OK {
+                            let mut t = platform::LocalTime::default();
+                            assert_eq!(bk_time_zone_at(z, b.i() as i64 * 100_000, &mut t), BK_OK);
+                            assert_eq!(t.utc_offset, o);
+                            pool.add(Kind::Zone, z as usize);
+                        }
                     }
                 }
                 // ---- frees, and handles that are not live

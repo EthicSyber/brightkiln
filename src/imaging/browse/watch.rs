@@ -1,12 +1,13 @@
-//! Watching a folder for changes, by reading it again now and then (no system watcher: those need each system's
-//! own calls, which brightkiln does not make yet).
+//! Watching a folder for changes: read again when the system says something changed there
+//! ([`FolderWatch`]), and now and then all the same, for what it does not tell.
 
-use super::folder::{scan, Entry, ListOptions, Listing};
+use super::folder::{scan, Entry, EntryKind, ListOptions, Listing};
+use crate::platform::FolderWatch;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// A change a [`Watcher`] found.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,6 +74,8 @@ struct State {
     truncated: bool,
     queue: Vec<Change>,
     stop: bool,
+    /// The system said that something changed since the last reading.
+    told: bool,
 }
 
 struct Shared {
@@ -89,11 +92,13 @@ impl Shared {
         self.state.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    /// Reads the folder again and queues what changed since the last reading.
-    fn rescan(&self) {
+    /// Reads the folder again and queues what changed since the last reading. Whether something did that the system
+    /// tells (a folder's date changing with its contents is not).
+    fn rescan(&self) -> bool {
         let _one = self.scanning.lock().unwrap_or_else(|p| p.into_inner());
         let found = scan(&self.path, &self.options);
         let mut st = self.lock();
+        let before = st.queue.len();
         match found {
             Err(e) => {
                 if st.failed.as_deref() != Some(e.message.as_str()) {
@@ -130,6 +135,12 @@ impl Shared {
                 st.queue.extend(changes);
             }
         }
+        st.queue[before..].iter().any(|c| !matches!(c, Change::Changed(e) if e.kind == EntryKind::Folder))
+    }
+
+    /// Whether the last reading failed.
+    fn failed(&self) -> bool {
+        self.lock().failed.is_some()
     }
 }
 
@@ -137,10 +148,14 @@ fn same(a: &Entry, b: &Entry) -> bool {
     (a.kind, a.link, a.size, a.modified, a.hidden, &a.error) == (b.kind, b.link, b.size, b.modified, b.hidden, &b.error)
 }
 
-/// Watches a listed folder by reading it again every `interval` on a thread of its own, comparing each entry's
-/// kind, size, date, link and hidden flag; [`Watcher::poll`] gives what changed, for [`Listing::apply`]. A file
-/// changed twice within the interval, or changed without its size or date changing, may be seen once or not at
-/// all.
+/// Watches a listed folder on a thread of its own: it is read again as soon as the system says that something
+/// changed there ([`FolderWatch`](crate::platform::FolderWatch)), comparing each entry's kind, size, date, link and
+/// hidden flag, and [`Watcher::poll`] gives what changed, for [`Listing::apply`]. A file changed without its size or
+/// date changing is not seen.
+///
+/// Systems do not tell everything (changes made by other computers on a network drive), so the folder is read again
+/// every ten seconds too, or every `interval` when that is longer; where that finds something the system never told,
+/// and where the system cannot watch, it is read every `interval` from then on.
 ///
 /// ```
 /// use brightkiln::imaging::browse::{Change, Listing, ListOptions, Watcher};
@@ -175,6 +190,7 @@ impl Watcher {
                 truncated: listing.truncated(),
                 queue: Vec::new(),
                 stop: false,
+                told: false,
             }),
             wake: Condvar::new(),
             scanning: Mutex::new(()),
@@ -211,15 +227,70 @@ impl Drop for Watcher {
     }
 }
 
+/// How often a folder the system watches is read all the same.
+const SURE: Duration = Duration::from_secs(10);
+/// Changes come in bursts: the folder is read once none has come for this long,
+const QUIET: Duration = Duration::from_millis(40);
+/// or this long after the first.
+const LATEST: Duration = Duration::from_millis(250);
+
 fn run(sh: Arc<Shared>, interval: Duration) {
+    let watch = || {
+        let me = Arc::downgrade(&sh);
+        let told = move || {
+            if let Some(sh) = me.upgrade() {
+                sh.lock().told = true;
+                sh.wake.notify_all();
+            }
+        };
+        FolderWatch::telling(&sh.path, Box::new(told)).ok()
+    };
+    // waits for `most` or until `until`; whether to go on
+    let wait = |most: Duration, until: &dyn Fn(&State) -> bool| {
+        let st = sh.lock();
+        let (st, _) = sh.wake.wait_timeout_while(st, most, |s| !s.stop && !until(s)).unwrap_or_else(|p| p.into_inner());
+        !st.stop
+    };
+    let mut native = watch();
+    if native.is_some() {
+        // (what changed between the listing and the watch's start)
+        sh.rescan();
+    }
+    // the system told nothing of a change here: it cannot be relied on
+    let mut deaf = false;
+    // a folder slow to read is not read all the time
+    let mut rest = Duration::ZERO;
     loop {
-        {
-            let st = sh.lock();
-            let (st, _) = sh.wake.wait_timeout_while(st, interval, |s| !s.stop).unwrap_or_else(|p| p.into_inner());
-            if st.stop {
-                return;
+        let every = if native.is_some() && !deaf { interval.max(SURE) } else { interval };
+        if !wait(rest, &|_| false) || !wait(every.saturating_sub(rest), &|s| s.told) {
+            return;
+        }
+        let told = sh.lock().told;
+        if told {
+            let first = Instant::now();
+            while first.elapsed() < LATEST && std::mem::take(&mut sh.lock().told) {
+                if !wait(QUIET, &|s| s.told) {
+                    return;
+                }
             }
         }
-        sh.rescan();
+        sh.lock().told = false;
+        let start = Instant::now();
+        let changed = sh.rescan();
+        rest = (start.elapsed() * 4).min(SURE);
+        // (word may come a moment after the change is seen)
+        if changed && !told && native.is_some() {
+            if !wait(QUIET, &|s| s.told) {
+                return;
+            }
+            deaf |= !sh.lock().told;
+        }
+        // a folder gone may come back, as another one
+        if native.as_ref().is_none_or(|n| !n.is_live()) || sh.failed() {
+            native = if sh.failed() { None } else { watch() };
+            if native.is_some() {
+                sh.rescan();
+            }
+        }
     }
 }

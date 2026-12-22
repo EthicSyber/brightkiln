@@ -509,8 +509,18 @@ int main(void) {
 }
 ```
 
-`bk_time_zone_name` gives a zone's name, `bk_time_zone_live_handles` counts the zones not freed. Where a call takes a `utc_offset` (`bk_img_format_time`, `BkEditorOptions`),
-`BK_UTC_LOCAL` stands for the system's time zone, each date shown with the offset in force at its own time.
+`bk_time_zone_name` gives a zone's name, and `bk_time_zone_live_handles` counts the zones not freed yet. Where a call
+takes a `utc_offset` (`bk_img_format_time`, `BkEditorOptions`), `BK_UTC_LOCAL` stands for the system's time zone, each
+date shown with the offset in force at its own time.
+
+## Watching a folder
+
+`bk_folder_watch_new(path, len, &watch)` watches a folder through the system (FSEvents, inotify,
+`ReadDirectoryChangesW`; 0.36). `bk_folder_watch_changed` gives 1 when anything directly inside was added, removed,
+renamed or written since it was last asked, and `bk_folder_watch_wait(watch, ms)` waits for that (any thread may; a
+thread waiting holds up no other call). They say that something changed, not what: read the folder again, or use
+`bk_img_folder_open`, which does and gives the entries added, removed and changed. `bk_folder_watch_is_live` is 0 once
+the folder itself is gone; `bk_folder_watch_free` ends the watch (`bk_folder_watch_live_handles` counts those not freed).
 
 ## Callback main loops
 
@@ -4261,7 +4271,8 @@ The reference list (every `bk_img_` function, grouped):
 - The image browser (0.34; paths as bytes, UTF-8 or on Unix whatever bytes the system takes, given out up to
   `cap` with the full length in `*len`; answers from worker threads polled one at a time, a failed one's code in
   `*status` and its message from `*_error`; `BK_IMG_PRIORITY_VISIBLE`, `_SOON`, `_LATER`). Folders (`BkImgFolder *`,
-  listed in order and read again by a thread of its own every `watch_ms`, 0 for never; `BkImgEntry` with
+  listed in order and read again by a thread of its own when the
+  system says something changed there, and every `watch_ms` where it cannot be relied on, 0 for never; `BkImgEntry` with
   `BK_IMG_ENTRY_FILE`, `_FOLDER`, `_OTHER`; listing options as text: `filter` (`"openable"`, `"images"`,
   `"documents"`, `"all"` or extensions as `"png,jpg"`), `hidden`, `max_entries`, `sort` (`"name"`, `"size"`,
   `"date"`, `"kind"`, `"dimensions"`), `descending`, `folders_first`): `bk_img_folder_open`, `_free`, `_count`,

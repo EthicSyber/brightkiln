@@ -1,9 +1,10 @@
 #![no_main]
-//! The option texts of 0.36 1c2b: blit, tile body and window options and the editor's places list. Reading never
+//! The option texts of 0.36 1c2b: blit, tile body and window options a browser's options (0.36 4a1)
+//! and the editor's places list. Reading never
 //! panics; options that read write back to text that reads to the same options (window options also pass
 //! `validate`); and C's `_from_text` accepts exactly what Rust does, giving the same options. The first byte picks
 //! the kind.
-use brightkiln::imaging::browse::{places_from_text, places_to_text};
+use brightkiln::imaging::browse::{places_from_text, places_to_text, BrowserOptions};
 use brightkiln::window_size::WindowOptions;
 use brightkiln::{
     bk_blit_options_from_text, bk_tile_body_options_from_text, bk_window_options, bk_window_options_from_text,
@@ -16,7 +17,7 @@ fuzz_target!(|input: &[u8]| {
     let Some((&first, data)) = input.split_first() else { return };
     let Ok(text) = std::str::from_utf8(data) else { return };
     let (p, n) = (text.as_ptr() as *const c_char, text.len());
-    match first % 4 {
+    match first % 5 {
         0 => {
             let mut c = CBlitOptions::default();
             let code = unsafe { bk_blit_options_from_text(p, n, &mut c) };
@@ -56,6 +57,13 @@ fuzz_target!(|input: &[u8]| {
             assert!(o.validate().is_ok());
             let t = o.to_text().expect("options read write back");
             assert_eq!(WindowOptions::from_text(&t), Ok(o));
+        }
+        3 => {
+            let Ok(o) = BrowserOptions::from_text(text) else { return };
+            assert!(o.utc_offset.is_none_or(|s| s.unsigned_abs() <= 26 * 3600));
+            let t = o.to_text().expect("options read write back");
+            let again = BrowserOptions::from_text(&t).expect("written options read");
+            assert_eq!((again.utc_offset, again.to_text().as_ref()), (o.utc_offset, Ok(&t)));
         }
         _ => {
             let Ok(places) = places_from_text(text) else { return };

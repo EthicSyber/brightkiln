@@ -5022,6 +5022,11 @@ typedef struct BkEcsWorld BkEcsWorld;
 typedef struct BkEmitter BkEmitter;
 
 /**
+ * A folder watched through the system ([`FolderWatch`], shared so that a wait holds no lock).
+ */
+typedef struct BkFolderWatch BkFolderWatch;
+
+/**
  * A set of fonts that styles match faces in (bk_sans first). Free with `bk_font_set_free`.
  */
 typedef struct BkFontSet BkFontSet;
@@ -10197,6 +10202,33 @@ typedef struct {
    */
   uint32_t dst;
 } BkLocalTime;
+
+typedef const void *CFTypeRef;
+
+typedef ptrdiff_t CFIndex;
+
+typedef void *FSEventStreamRef;
+
+typedef void (*FSEventStreamCallback)(const void*,
+                                      void*,
+                                      size_t,
+                                      void*,
+                                      const uint32_t*,
+                                      const uint64_t*);
+
+typedef struct {
+  CFIndex version;
+  void *info;
+  const void *retain;
+  const void *release;
+  const void *copy_description;
+} FSEventStreamContext;
+
+typedef struct {
+  int fd;
+  int16_t events;
+  int16_t revents;
+} PollFd;
 
 #if defined(BK_WINDOW)
 /**
@@ -22833,8 +22865,9 @@ int32_t bk_ui_set_thumbnail_display(BkUi *ui,
 
 /**
  * Lists a folder (`path`, `len` bytes) with listing options (JSON text: `filter`, `hidden`, `max_entries`, `sort`,
- * `descending`, `folders_first`; null for the defaults), watching it by reading it again every `watch_ms`
- * milliseconds (0: only when `bk_img_folder_refresh` asks). Fails when the folder cannot be read.
+ * `descending`, `folders_first`; null for the defaults), watching it with a `watch_ms` over 0: read again
+ * when the system says something changed there, and every `watch_ms` milliseconds where the system cannot be relied on
+ * (0.36; with 0 only when `bk_img_folder_refresh` asks). Fails when the folder cannot be read.
  */
 int32_t bk_img_folder_open(const char *path,
                            size_t len,
@@ -23479,6 +23512,95 @@ int32_t bk_time_zone_abbreviation(const BkTimeZone *z,
                                   uint8_t *buf,
                                   size_t cap,
                                   size_t *out_len);
+
+/**
+ * Watches a folder (`path`, `len` bytes, the system's) through the system (FSEvents, inotify,
+ * `ReadDirectoryChangesW`): whether anything directly inside it was added, removed, renamed or written. It says that,
+ * not what: read the folder again to know (`bk_img_folder_open` does all of it). `BK_ERR_IO` when the folder cannot be
+ * opened, `BK_ERR_UNSUPPORTED` on systems without watching. Free it with `bk_folder_watch_free`.
+ */
+int32_t bk_folder_watch_new(const char *path,
+                            size_t len,
+                            BkFolderWatch **out_watch);
+
+/**
+ * Frees a folder watch. Null is `BK_OK`; a handle not live is `BK_ERR_HANDLE`. A `bk_folder_watch_wait` under way on
+ * another thread ends as it would have.
+ */
+int32_t bk_folder_watch_free(BkFolderWatch *w);
+
+/**
+ * How many folder watch handles are live.
+ */
+size_t bk_folder_watch_live_handles(void);
+
+/**
+ * 1 when something changed since this or `bk_folder_watch_wait` last gave 1, else 0.
+ */
+int32_t bk_folder_watch_changed(const BkFolderWatch *w);
+
+/**
+ * Waits until something changes, at most `ms` milliseconds: 1 when it did, 0 when it did not. Gives 0 at once when the
+ * watch is over (`bk_folder_watch_is_live`).
+ */
+int32_t bk_folder_watch_wait(const BkFolderWatch *w,
+                             uint64_t ms);
+
+/**
+ * 1 while the watch goes on, 0 once the folder itself was removed, renamed (not told on Windows) or unmounted.
+ */
+int32_t bk_folder_watch_is_live(const BkFolderWatch *w);
+
+extern void CFRelease(CFTypeRef cf);
+
+extern CFTypeRef CFStringCreateWithBytes(CFTypeRef allocator,
+                                         const uint8_t *bytes,
+                                         CFIndex count,
+                                         uint32_t encoding,
+                                         uint8_t external);
+
+extern CFTypeRef CFArrayCreate(CFTypeRef allocator,
+                               const void *const *values,
+                               CFIndex count,
+                               const void *callbacks);
+
+extern FSEventStreamRef FSEventStreamCreate(CFTypeRef allocator,
+                                            FSEventStreamCallback callback,
+                                            const FSEventStreamContext *context,
+                                            CFTypeRef paths,
+                                            uint64_t since,
+                                            double latency,
+                                            uint32_t flags);
+
+extern void FSEventStreamSetDispatchQueue(FSEventStreamRef stream, void *queue);
+
+extern uint8_t FSEventStreamStart(FSEventStreamRef stream);
+
+extern void FSEventStreamStop(FSEventStreamRef stream);
+
+extern void FSEventStreamInvalidate(FSEventStreamRef stream);
+
+extern void FSEventStreamRelease(FSEventStreamRef stream);
+
+extern void *dispatch_queue_create(const char *label, const void *attr);
+
+extern void dispatch_sync_f(void *queue, void *context, void (*work)(void*));
+
+extern void dispatch_release(void *object);
+
+extern int close(int fd);
+
+extern ptrdiff_t read(int fd, void *buf, size_t count);
+
+extern ptrdiff_t write(int fd, const void *buf, size_t count);
+
+extern int poll(PollFd *fds, unsigned long nfds, int timeout);
+
+extern int eventfd(uint32_t initval, int flags);
+
+extern int inotify_init1(int flags);
+
+extern int inotify_add_watch(int fd, const char *path, uint32_t mask);
 
 #if defined(BK_GPU)
 /**
