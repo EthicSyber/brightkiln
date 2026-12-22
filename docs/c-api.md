@@ -456,6 +456,20 @@ if (e.kind == BK_EV_DROPFILE) {
 }
 ```
 
+**Files dragged out** (0.36). `bk_display_drag_files(d, paths, lens, n)` (`bk_gpu_window_drag_files` for a GPU window) drags
+files out of the window to another program. Call it while the primary button is held, when a press on what stands for them
+becomes a drag. The program they are dropped on is offered a copy, never to move them. `BK_EV_MOUSEUP` and then
+`BK_EV_DRAGEND` (18; `a` is 1 when they were taken) tell the end; on Windows the call returns only then, on macOS and X11
+at once. On Wayland it gives `BK_ERR_UNSUPPORTED`.
+
+```
+if (e.kind == BK_EV_MOUSEDOWN && e.a == 1) {
+  const char *path = "picture.png";
+  size_t len = strlen(path);
+  bk_display_drag_files(d, &path, &len, 1);
+}
+```
+
 Keys have one table: `bk_key_count()` and `bk_key_info()` list every key with its code, its constant's name and a
 readable name, which is how the Python constants are generated.
 

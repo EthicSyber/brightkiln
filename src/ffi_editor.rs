@@ -3,7 +3,7 @@
 
 use crate::editor::{AppOptions, ScriptOptions};
 use crate::ffi_collide::out;
-use crate::ffi_imaging::{bad, ierr, input, irun, named_path, opt_path, opt_text};
+use crate::ffi_imaging::{bad, ierr, input, irun, named_path, opt_path, opt_text, path_list};
 use crate::ffi_imaging_doc::{with_hist, BkImgDoc};
 use crate::ffi_platform::{offset_of, BK_UTC_LOCAL};
 use crate::imaging::doc::LayerId;
@@ -194,20 +194,7 @@ pub unsafe extern "C" fn bk_editor_run(
 ) -> i32 {
     irun(|| {
         let app = app_options(opts)?;
-        let mut open = Vec::with_capacity(n.min(1024));
-        if n > 0 {
-            let bytes = n.checked_mul(std::mem::size_of::<usize>()).ok_or_else(|| bad("too many paths"))?;
-            let ps = input(paths as *const u8, bytes, "paths")?;
-            let ls = input(lens as *const u8, bytes, "lengths")?;
-            for i in 0..n {
-                let p = ps.as_ptr() as *const *const c_char;
-                let l = ls.as_ptr() as *const usize;
-                // SAFETY: both arrays hold `n` items (checked as bytes above).
-                let (p, l) = unsafe { (*p.add(i), *l.add(i)) };
-                open.push(named_path(p, l, "path")?);
-            }
-        }
-        run_window(app, &open)
+        run_window(app, &path_list(paths, lens, n)?)
     })
 }
 

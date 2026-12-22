@@ -104,6 +104,12 @@ test = false
 doc = false
 
 [[bin]]
+name = "platform_events"
+path = "fuzz_targets/platform_events.rs"
+test = false
+doc = false
+
+[[bin]]
 name = "png_roundtrip"
 path = "fuzz_targets/png_roundtrip.rs"
 test = false

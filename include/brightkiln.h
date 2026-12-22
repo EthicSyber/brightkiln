@@ -4857,6 +4857,13 @@
 
 #if defined(BK_WINDOW)
 /**
+ * A drag of files out of the window ended ([`Display::drag_files`], 0.36).
+ */
+#define BK_EV_DRAGEND 18
+#endif
+
+#if defined(BK_WINDOW)
+/**
  * Modifier keys held, as a bit mask in `InputEvent::mods`.
  */
 #define BK_MOD_SHIFT 1
@@ -5758,6 +5765,8 @@ typedef struct {
  *   `c` = the path's serial (from 1, per window; the full path stays available by it for the window's last 256
  *   paths), `d` = the full path's length in bytes. A drag that hovered ends with its `BK_EV_DROPFILE` events or a
  *   `BK_EV_DROPCANCEL`. These events carry no pointer position.
+ * - `BK_EV_DRAGEND` (a drag of files out of the window ended, `bk_display_drag_files`): `a` = 1 when another program
+ *   took the files, else 0. The `BK_EV_MOUSEUP` of the button that dragged comes just before it.
  * - `BK_EV_QUIT`, `BK_EV_FOCUSGAINED`, `BK_EV_FOCUSLOST`: no payload.
  *
  * `mods` holds the modifier keys (`BK_MOD_*`) held when the event happened. `window` is the id of the window the
@@ -24104,6 +24113,16 @@ int32_t bk_gpu_window_monitor_name(const BkGpuWindow *d,
 
 #if (defined(BK_GPU) && defined(BK_WINDOW))
 /**
+ * `bk_display_drag_files` for a GPU window.
+ */
+int32_t bk_gpu_window_drag_files(const BkGpuWindow *d,
+                                 const char *const *paths,
+                                 const size_t *lens,
+                                 size_t n);
+#endif
+
+#if (defined(BK_GPU) && defined(BK_WINDOW))
+/**
  * `bk_display_monitor_profile` for a GPU window.
  */
 int32_t bk_gpu_window_monitor_profile(const BkGpuWindow *d,
@@ -24306,6 +24325,21 @@ int32_t bk_display_set_cursor(const BkDisplay *d,
  * The cursor shape set for the window (`BK_CURSOR_ARROW` until `bk_display_set_cursor`, and for a null window).
  */
 uint32_t bk_display_cursor(const BkDisplay *d);
+#endif
+
+#if defined(BK_WINDOW)
+/**
+ * Drags `n` files (`paths`, each `lens[i]` bytes, the system's) out of the window to another program (0.36): call it
+ * while the primary button is held, when a press on what stands for them becomes a drag. The program they are dropped
+ * on is offered a copy, never to move them. `BK_EV_MOUSEUP` and `BK_EV_DRAGEND` (`a` = 1 when they were taken) tell
+ * the end; on Windows the call returns only then, on macOS and X11 at once. `BK_ERR_INVALID` without files or with
+ * the button up, `BK_ERR_IO` for a file that is not there, `BK_ERR_LIMIT` for more than 10 000 files or 1 MiB of
+ * paths, `BK_ERR_UNSUPPORTED` on Wayland.
+ */
+int32_t bk_display_drag_files(const BkDisplay *d,
+                              const char *const *paths,
+                              const size_t *lens,
+                              size_t n);
 #endif
 
 #if defined(BK_WINDOW)

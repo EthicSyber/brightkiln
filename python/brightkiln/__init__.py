@@ -824,7 +824,7 @@ class Font:
  FOCUSGAINED, FOCUSLOST, TEXTINPUT, DROPFILE) = range(1, 15)
 TIMER = 15  # made by the library itself (see Scheduler), not by the window system
 # Files dragged over a window (one event per file as the drag comes in), and a drag that left or was given up.
-DROPHOVER, DROPCANCEL = 16, 17
+DROPHOVER, DROPCANCEL, DRAGEND = 16, 17, 18
 
 # Modifier keys, as bits of `Event.mods` and the result of `key.get_mods()`. SUPER is the Command key on macOS
 # and the Windows key elsewhere.
@@ -971,7 +971,7 @@ class Event:
     otherwise. See the reference for which type has which."""
 
     __slots__ = ("type", "key", "pos", "button", "size", "mods", "text", "rel", "wheel", "precise", "repeat", "scancode", "path", "timer",
-                 "window_size", "scale", "window", "index")
+                 "window_size", "scale", "window", "index", "taken")
 
     def __init__(self, type, **kw):
         self.type = type
@@ -1022,6 +1022,8 @@ def _convert_kind(e):
         return Event(t, text=e.text.decode("utf-8", "replace"), mods=mods)
     if t in (DROPFILE, DROPHOVER):
         return Event(t, path=_drop_path(e), index=e.a, mods=mods)
+    if t == DRAGEND:
+        return Event(t, taken=bool(e.a), mods=mods)
     if t == VIDEORESIZE:
         return Event(t, size=(e.a, e.b), window_size=(e.c, e.d), scale=float(e.fx), mods=mods)
     return Event(t, mods=mods)
@@ -1199,6 +1201,7 @@ for _dp in ("bk_display_", "bk_gpu_window_"):
         _dp + "current_monitor": (c_int32, [_P, POINTER(c_uint32)]),
         _dp + "monitor_info": (c_int32, [_P, c_uint32, POINTER(_CMonitorInfo)]),
         _dp + "monitor_profile": (c_int32, [_P, c_uint32, POINTER(POINTER(c_uint8)), POINTER(c_size_t)]),
+        _dp + "drag_files": (c_int32, [_P, POINTER(ctypes.c_char_p), POINTER(c_size_t), c_size_t]),
         _dp + "pixel_profile": (c_int32, [_P, POINTER(ctypes.c_void_p)]),
         _dp + "monitor_name": (c_int32, [_P, c_uint32, ctypes.c_void_p, ctypes.c_size_t, POINTER(c_size_t)]),
         _dp + "video_modes": (c_int32, [_P, c_uint32, POINTER(_CVideoMode), ctypes.c_size_t, POINTER(c_size_t)]),
@@ -1539,6 +1542,20 @@ class _WindowControls:
             out.append(Monitor(name, (info.x, info.y), (info.width, info.height), info.refresh_millihertz,
                                info.scale))
         return out
+
+    def drag_files(self, paths):
+        """Drags files (a list of paths) out of the window to another program: call it while the left button is held,
+        when a press on what stands for them becomes a drag. The program they are dropped on is offered a copy, never
+        to move them. `MOUSEBUTTONUP` and `DRAGEND` (its `taken`: whether a program took them) tell the end; on
+        Windows the call returns only then, on macOS and X11 at once. `WindowError` with the button up (kind
+        ``"invalid"``), for a file that is not there (``"io"``) and on Wayland (``"unsupported"``)."""
+        if isinstance(paths, (str, bytes)) or hasattr(paths, "__fspath__"):
+            raise TypeError("drag_files takes a list of paths")
+        from ._paths import fspath
+        b = [fspath(p) for p in paths]
+        n = len(b)
+        arr, lens = (ctypes.c_char_p * max(n, 1))(*b), (c_size_t * max(n, 1))(*[len(p) for p in b])
+        _check_window(self._c("drag_files")(self._need(), arr, lens, n))
 
     def get_monitor_profile(self, monitor=None):
         """Monitor `monitor`'s colour profile as the system keeps it (None: the window's own monitor): its ICC bytes
@@ -2221,7 +2238,7 @@ __all__ = [
     "Scheduler", "Timer", "timer", "TIMER",
     "QUIT", "KEYDOWN", "KEYUP", "MOUSEMOTION", "MOUSEBUTTONDOWN", "MOUSEBUTTONUP", "VIDEORESIZE", "MOUSEWHEEL",
     "MOUSEENTER", "MOUSELEAVE", "FOCUSGAINED", "FOCUSLOST", "TEXTINPUT", "DROPFILE",
-    "DROPHOVER", "DROPCANCEL",
+    "DROPHOVER", "DROPCANCEL", "DRAGEND",
     "CURSOR_ARROW", "CURSOR_TEXT", "CURSOR_HAND", "CURSOR_CROSSHAIR", "CURSOR_WAIT", "CURSOR_RESIZE_EW",
     "CURSOR_RESIZE_NS", "CURSOR_RESIZE_NWSE", "CURSOR_RESIZE_NESW", "CURSOR_MOVE", "CURSOR_NOT_ALLOWED", "CURSOR_GRAB", "CURSOR_GRABBING", "CURSOR_AUTO",
     "KMOD_NONE", "KMOD_SHIFT", "KMOD_CTRL", "KMOD_ALT", "KMOD_SUPER",

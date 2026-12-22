@@ -652,6 +652,31 @@ list.
 
 The number of the monitor the window is on (mostly), or `None` if the system does not say.
 
+### display.drag_files(paths)
+
+Drags files (a list of paths) out of the window to another program (0.36). Call it while the left button is held, when a
+press on what stands for them becomes a drag: the system takes over until the button is released, and the program they
+are dropped on is offered a **copy**, never to move them. A `MOUSEBUTTONUP` and a `DRAGEND` event (whose `taken` says
+whether a program took them) tell the end. On Windows the call returns only then, on macOS and X11 at once.
+
+`WindowError` with the button up or without files (kind `"invalid"`), for a file that is not there (`"io"`), for more than
+10 000 files or 1 MiB of paths (`"limit"`), and on Wayland (`"unsupported"`).
+
+```python no-run
+import brightkiln as bk
+
+bk.display.set_mode((320, 240), "press to drag a file out")
+while True:
+    for e in bk.event.get():
+        if e.type == bk.QUIT:
+            raise SystemExit
+        if e.type == bk.MOUSEBUTTONDOWN and e.button == 1:
+            bk.display.drag_files(["picture.png"])
+        if e.type == bk.DRAGEND:
+            print("taken" if e.taken else "not taken")
+    bk.display.flip()
+```
+
 ### display.get_monitor_profile(monitor=None)
 
 A monitor's colour profile as the system keeps it (0.36), as ICC bytes (`imaging.Profile.parse` reads them), or `None`
@@ -905,6 +930,7 @@ What `event.get()` (or `Window.events()`) returns. Every event has `type` and `m
 | `scale` | `VIDEORESIZE` | the window's scale factor: screen pixels per logical pixel (see `display.get_scale()`) |
 | `path` | `DROPFILE`, `DROPHOVER` | the full path of the file dropped on (or dragged over) the window, however long |
 | `index` | `DROPFILE`, `DROPHOVER` | the file's place among the files of one drop or drag: 0 for the first |
+| `taken` | `DRAGEND` | True when another program took the files dragged out of the window |
 | `timer` | `TIMER` | the `Timer` that fired |
 
 ### Event types
@@ -929,6 +955,8 @@ What `event.get()` (or `Window.events()`) returns. Every event has `type` and `m
 - `DROPHOVER`: a file is being dragged over the window, one event per file as the drag comes in (not as it moves).
   A drag that hovered ends with its `DROPFILE` events or with `DROPCANCEL`.
 - `DROPCANCEL`: the files dragged over the window left it, or the drag was given up, without a drop.
+- `DRAGEND`: a drag of files out of the window ended (`display.drag_files`, 0.36), just after the `MOUSEBUTTONUP` of the
+  button that dragged; `taken` says whether another program took them.
 
 Drop events carry no pointer position: the operating system does not report the pointer during a drag. They are
 reported on macOS, Windows and X11; Wayland does not report them yet.
@@ -1483,6 +1511,16 @@ list.
 ### Window.get_current_monitor()
 
 The number of the monitor the window is on (mostly), or `None` if the system does not say.
+
+### Window.drag_files(paths)
+
+Drags files (a list of paths) out of the window to another program (0.36). Call it while the left button is held, when a
+press on what stands for them becomes a drag: the system takes over until the button is released, and the program they
+are dropped on is offered a **copy**, never to move them. A `MOUSEBUTTONUP` and a `DRAGEND` event (whose `taken` says
+whether a program took them) tell the end. On Windows the call returns only then, on macOS and X11 at once.
+
+`WindowError` with the button up or without files (kind `"invalid"`), for a file that is not there (`"io"`), for more than
+10 000 files or 1 MiB of paths (`"limit"`), and on Wayland (`"unsupported"`).
 
 ### Window.get_monitor_profile(monitor=None)
 

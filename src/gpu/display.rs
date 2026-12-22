@@ -17,7 +17,7 @@ use crate::display::{
     set_driver, set_grab, set_window_mode, take_event_loop, unregister_window, video_modes, window_closing,
     window_mode, with_event_loop, Input, InputEvent, PointerState, RunEvent, Shown, BK_EV_RESIZED,
 };
-use crate::display::{current_profile, monitor_profile};
+use crate::display::{current_profile, drag_files, monitor_profile};
 use crate::window_size::WindowError;
 use crate::window_size::{
     check_limits, pick_vsync, CursorGrab, MonitorInfo, SurfaceMode, VideoMode, VsyncMode, WindowMode, WindowOptions,
@@ -550,6 +550,12 @@ impl GpuDisplay {
     /// keeps its size and is scaled to fit; a following one takes the new size.
     pub fn set_size(&self, w: u32, h: u32) {
         let _ = self.window.request_inner_size(winit::dpi::LogicalSize::new(w, h));
+    }
+
+    /// Drags files out of the window to another program (0.36), exactly as
+    /// [`Display::drag_files`](crate::Display::drag_files).
+    pub fn drag_files(&self, files: &[impl AsRef<std::path::Path>]) -> Result<(), WindowError> {
+        drag_files(&self.window, &self.input, files)
     }
 
     /// Run the callback-driven main loop: `handler` gets input events and a `Frame` event each time a frame

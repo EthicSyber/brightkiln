@@ -2174,3 +2174,10 @@ GitHub). None of this applies on the maintainer's Mac.
 - cbindgen exports the `extern` blocks of every module it reads, whatever its `cfg`: a module declaring system calls
   needs `/// cbindgen:ignore` on its `mod` line (4a2 shipped a header with `poll` and FSEvents in it; found by 4c1's
   header, which declared `PollFd` twice and did not compile). `audit_api.py --check` catches it now.
+
+## Files dragged out (0.36, 4c1)
+
+- `python/tests/test_drag_files.py` plays the other program under Xvfb: its own XDND target windows with python-xlib,
+  the pointer moved by XTEST. A drag between two of our own windows also ran under Wine.
+- Closing an X connection right after a last `XdndLeave` loses the message: make a round trip first.
+- The macOS session cannot be run by a test: try it by hand on the Mac.

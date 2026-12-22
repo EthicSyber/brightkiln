@@ -56,3 +56,68 @@ _Static_assert(offsetof(xcb_screen_t, root) == 0 && sizeof(xcb_window_t) == 4 &&
 _Static_assert(offsetof(xcb_intern_atom_reply_t, atom) == 8, "intern_atom_reply");
 _Static_assert(offsetof(xcb_get_property_reply_t, format) == 1 && offsetof(xcb_get_property_reply_t, type) == 8 &&
                offsetof(xcb_get_property_reply_t, bytes_after) == 12 && sizeof(xcb_get_property_reply_t) == 32, "get_property_reply");
+
+/* xcb.rs: what a drag needs */
+SAME(xcb_generate_id, uint32_t (*)(xcb_connection_t *));
+SAME(xcb_flush, int (*)(xcb_connection_t *));
+SAME(xcb_get_file_descriptor, int (*)(xcb_connection_t *));
+SAME(xcb_poll_for_event, xcb_generic_event_t *(*)(xcb_connection_t *));
+SAME(xcb_create_window, xcb_void_cookie_t (*)(xcb_connection_t *, uint8_t, xcb_window_t, xcb_window_t, int16_t, int16_t,
+                                              uint16_t, uint16_t, uint16_t, uint16_t, xcb_visualid_t, uint32_t,
+                                              const void *));
+SAME(xcb_destroy_window, xcb_void_cookie_t (*)(xcb_connection_t *, xcb_window_t));
+SAME(xcb_change_property, xcb_void_cookie_t (*)(xcb_connection_t *, uint8_t, xcb_window_t, xcb_atom_t, xcb_atom_t,
+                                                uint8_t, uint32_t, const void *));
+SAME(xcb_set_selection_owner, xcb_void_cookie_t (*)(xcb_connection_t *, xcb_window_t, xcb_atom_t, xcb_timestamp_t));
+SAME(xcb_grab_pointer, xcb_grab_pointer_cookie_t (*)(xcb_connection_t *, uint8_t, xcb_window_t, uint16_t, uint8_t,
+                                                     uint8_t, xcb_window_t, xcb_cursor_t, xcb_timestamp_t));
+SAME(xcb_grab_pointer_reply, xcb_grab_pointer_reply_t *(*)(xcb_connection_t *, xcb_grab_pointer_cookie_t,
+                                                           xcb_generic_error_t **));
+SAME(xcb_ungrab_pointer, xcb_void_cookie_t (*)(xcb_connection_t *, xcb_timestamp_t));
+SAME(xcb_change_active_pointer_grab, xcb_void_cookie_t (*)(xcb_connection_t *, xcb_cursor_t, xcb_timestamp_t, uint16_t));
+SAME(xcb_grab_keyboard, xcb_grab_keyboard_cookie_t (*)(xcb_connection_t *, uint8_t, xcb_window_t, xcb_timestamp_t,
+                                                       uint8_t, uint8_t));
+SAME(xcb_grab_keyboard_reply, xcb_grab_keyboard_reply_t *(*)(xcb_connection_t *, xcb_grab_keyboard_cookie_t,
+                                                             xcb_generic_error_t **));
+SAME(xcb_ungrab_keyboard, xcb_void_cookie_t (*)(xcb_connection_t *, xcb_timestamp_t));
+SAME(xcb_query_pointer, xcb_query_pointer_cookie_t (*)(xcb_connection_t *, xcb_window_t));
+SAME(xcb_query_pointer_reply, xcb_query_pointer_reply_t *(*)(xcb_connection_t *, xcb_query_pointer_cookie_t,
+                                                             xcb_generic_error_t **));
+SAME(xcb_send_event, xcb_void_cookie_t (*)(xcb_connection_t *, uint8_t, xcb_window_t, uint32_t, const char *));
+SAME(xcb_open_font, xcb_void_cookie_t (*)(xcb_connection_t *, xcb_font_t, uint16_t, const char *));
+SAME(xcb_create_glyph_cursor, xcb_void_cookie_t (*)(xcb_connection_t *, xcb_cursor_t, xcb_font_t, xcb_font_t, uint16_t,
+                                                    uint16_t, uint16_t, uint16_t, uint16_t, uint16_t, uint16_t,
+                                                    uint16_t));
+COOKIE(xcb_void_cookie_t); COOKIE(xcb_grab_pointer_cookie_t); COOKIE(xcb_grab_keyboard_cookie_t);
+COOKIE(xcb_query_pointer_cookie_t);
+_Static_assert(sizeof(xcb_generic_event_t) == 36, "a generic event");
+_Static_assert(offsetof(xcb_grab_pointer_reply_t, status) == 1 && offsetof(xcb_grab_keyboard_reply_t, status) == 1, "grabs");
+#define FIELD(t, f, n) _Static_assert(offsetof(t, f) == (n), #t "." #f)
+FIELD(xcb_query_pointer_reply_t, same_screen, 1); FIELD(xcb_query_pointer_reply_t, child, 12);
+FIELD(xcb_query_pointer_reply_t, root_x, 16); FIELD(xcb_query_pointer_reply_t, mask, 24);
+_Static_assert((XCB_EVENT_MASK_BUTTON_RELEASE | XCB_EVENT_MASK_POINTER_MOTION) == (0x8 | 0x40), "event mask");
+_Static_assert(XCB_KEY_PRESS == 2 && XCB_BUTTON_RELEASE == 5 && XCB_MOTION_NOTIFY == 6 && XCB_SELECTION_CLEAR == 29 &&
+               XCB_SELECTION_REQUEST == 30 && XCB_SELECTION_NOTIFY == 31 && XCB_CLIENT_MESSAGE == 33, "events");
+_Static_assert(XCB_KEY_BUT_MASK_BUTTON_1 == 0x100 && XCB_ATOM_ATOM == 4 && XCB_WINDOW_CLASS_INPUT_ONLY == 2 &&
+               XCB_GRAB_MODE_ASYNC == 1 && XCB_GRAB_STATUS_SUCCESS == 0 && XCB_PROP_MODE_REPLACE == 0, "values");
+FIELD(xcb_button_release_event_t, detail, 1); FIELD(xcb_button_release_event_t, time, 4);
+FIELD(xcb_motion_notify_event_t, time, 4); FIELD(xcb_key_press_event_t, detail, 1);
+FIELD(xcb_client_message_event_t, format, 1); FIELD(xcb_client_message_event_t, window, 4);
+FIELD(xcb_client_message_event_t, type, 8); FIELD(xcb_client_message_event_t, data, 12);
+FIELD(xcb_selection_request_event_t, time, 4); FIELD(xcb_selection_request_event_t, requestor, 12);
+FIELD(xcb_selection_request_event_t, selection, 16); FIELD(xcb_selection_request_event_t, target, 20);
+FIELD(xcb_selection_request_event_t, property, 24);
+FIELD(xcb_selection_notify_event_t, time, 4); FIELD(xcb_selection_notify_event_t, requestor, 8);
+FIELD(xcb_selection_notify_event_t, selection, 12); FIELD(xcb_selection_notify_event_t, target, 16);
+FIELD(xcb_selection_notify_event_t, property, 20);
+
+/* drag/x11.rs */
+#include <X11/Xlib.h>
+#include <X11/cursorfont.h>
+#include <dlfcn.h>
+SAME(XUngrabPointer, int (*)(Display *, Time));
+SAME(XSync, int (*)(Display *, Bool));
+SAME(dlopen, void *(*)(const char *, int));
+SAME(dlsym, void *(*)(void *, const char *));
+_Static_assert(sizeof(Time) == sizeof(unsigned long) && sizeof(Bool) == 4 && RTLD_NOW == 2, "Xlib and dl");
+_Static_assert(XC_hand2 == 60 && XC_circle == 24, "the cursor font");

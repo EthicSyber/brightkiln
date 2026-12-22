@@ -7,6 +7,10 @@
 // The system's own calls are declared in here; they are not part of the C interface (cbindgen: ignore)
 /// cbindgen:ignore
 #[cfg(feature = "window")]
+pub(crate) mod drag;
+// The system's own calls are declared in here; they are not part of the C interface (cbindgen: ignore)
+/// cbindgen:ignore
+#[cfg(feature = "window")]
 pub(crate) mod monitor;
 mod posix_tz;
 // The system's own calls are declared in here; they are not part of the C interface (cbindgen: ignore)
@@ -30,6 +34,28 @@ crate::error::area_error!(
     /// read [`Io`](crate::ErrorKind::Io), a value out of range [`Invalid`](crate::ErrorKind::Invalid).
     PlatformError
 );
+
+/// Drives what reads the system's messages here (inotify's and X11's events, XDND's answers) with any bytes,
+/// checking what must always hold: for the fuzzer.
+#[doc(hidden)]
+pub fn check_events(input: &[u8]) {
+    #[cfg(feature = "window")]
+    drag::xdnd::check(input);
+    #[cfg(target_os = "linux")]
+    watch::check_events(input);
+    #[cfg(all(target_os = "linux", feature = "window"))]
+    input.as_chunks::<32>().0.iter().for_each(|b| {
+        let _ = xcb::Event::read(b);
+    });
+    let _ = input;
+}
+
+/// A C string from a text that ends in `\0`. (`c""` literals stop cbindgen 0.26.)
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
+pub(crate) fn c_text(s: &'static str) -> *const std::ffi::c_char {
+    assert!(s.ends_with('\0'));
+    s.as_ptr() as *const std::ffi::c_char
+}
 
 /// The date of a day counted from 1970-01-01 (Howard Hinnant's `civil_from_days`).
 pub(crate) fn civil(days: i64) -> (i64, u32, u32) {

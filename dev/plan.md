@@ -598,6 +598,14 @@ at every tenth look, so nothing is read twice while nothing moves. A profile tha
 conversion. Open: LUT profiles (a calibrator's own, often) fall back to sRGB; Wayland's colour protocol; the Mac's
 software window is sRGB (see "Between 0.36 and 0.37").
 
+## 4c1: done
+
+`src/platform/drag`: `mac.rs`, `windows.rs` (its own COM objects), `x11.rs` (a thread with its own connection, the
+pointer grabbed from winit's) and `xdnd.rs` (the protocol alone, versions 3 to 5, tested and fuzzed without a server).
+The system swallows the button's release on every system, so the window sends it itself before `BK_EV_DRAGEND`.
+Limits: 10 000 files, 1 MiB of paths. Open: Wayland; no picture beside the pointer on X11 (the pointer's shape shows
+whether the place takes files).
+
 ## Between 0.36 and 0.37
 
 Once 0.36 is released and pushed, we stop and revisit some items before starting 0.37. So far:

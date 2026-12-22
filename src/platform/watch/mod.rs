@@ -33,6 +33,9 @@ mod sys {
     }
 }
 
+#[cfg(target_os = "linux")]
+pub(super) use sys::check_events;
+
 type Told = Box<dyn Fn() + Send + Sync>;
 
 /// Where a system's watcher leaves word, from a thread of its own.

@@ -1,16 +1,10 @@
-# piece 0.36 4b: the monitor's colour profile
+# piece 0.36 4c1: files dragged out of a window
 features default
 decls platform
 lib platform::
-lib editor::
 doc platform
 test api_conventions
-test editor_app
-test editor_dialogs
-test editor_panels
-test editor_text
-test imaging_browse_dialog
 c display_smoke.c -DBK_WINDOW
+pytest test_drag_files.py
 pytest test_monitor_profile.py
-pytest test_editor.py
 pytest test_docs.py

@@ -290,6 +290,13 @@ int main(void) {
   int32_t rc = bk_display_pixel_profile(d, &shown);
   CHECK((rc == BK_OK || rc == BK_ERR_UNSUPPORTED) && (shown == NULL || bk_img_profile_free(shown) == BK_OK), 160);
   CHECK(bk_display_pixel_profile(NULL, &shown) == BK_ERR_NULL && bk_display_pixel_profile(d, NULL) == BK_ERR_NULL, 161);
+  /* files dragged out: only while the button is held, and only files (0.36) */
+  const char *file = "tests/c/display_smoke.c";
+  size_t file_len = strlen(file);
+  CHECK(bk_display_drag_files(d, &file, &file_len, 1) < 0 && *last_error(), 162);
+  CHECK(bk_display_drag_files(d, NULL, NULL, 0) == BK_ERR_INVALID, 163);
+  CHECK(bk_display_drag_files(d, NULL, &file_len, 1) == BK_ERR_NULL, 164);
+  CHECK(bk_display_drag_files(NULL, &file, &file_len, 1) == BK_ERR_NULL, 165);
 
   BkSurface *ds = surface_of(d);
   CHECK(bk_surface_free(ds) == BK_ERR_INVALID, 151); /* the window's: it frees it */

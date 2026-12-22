@@ -66,6 +66,8 @@ pub const BK_EV_DROPFILE: u32 = 14;
 pub const BK_EV_DROPHOVER: u32 = 16;
 /// The files dragged over the window left it, or the drag was given up, without a drop.
 pub const BK_EV_DROPCANCEL: u32 = 17;
+/// A drag of files out of the window ended ([`Display::drag_files`], 0.36).
+pub const BK_EV_DRAGEND: u32 = 18;
 
 /// Modifier keys held, as a bit mask in `InputEvent::mods`.
 pub const BK_MOD_SHIFT: u32 = 1;
@@ -100,6 +102,8 @@ pub const BK_WHEEL_PIXELS_PER_LINE: f32 = 20.0;
 ///   `c` = the path's serial (from 1, per window; the full path stays available by it for the window's last 256
 ///   paths), `d` = the full path's length in bytes. A drag that hovered ends with its `BK_EV_DROPFILE` events or a
 ///   `BK_EV_DROPCANCEL`. These events carry no pointer position.
+/// - `BK_EV_DRAGEND` (a drag of files out of the window ended, `bk_display_drag_files`): `a` = 1 when another program
+///   took the files, else 0. The `BK_EV_MOUSEUP` of the button that dragged comes just before it.
 /// - `BK_EV_QUIT`, `BK_EV_FOCUSGAINED`, `BK_EV_FOCUSLOST`: no payload.
 ///
 /// `mods` holds the modifier keys (`BK_MOD_*`) held when the event happened. `window` is the id of the window the
@@ -303,6 +307,9 @@ pub(crate) fn poll_input(input: &Rc<RefCell<Input>>, shown: (u32, u32)) -> Optio
     let empty = {
         let mut inp = input.borrow_mut();
         inp.shown = shown;
+        for e in inp.drag_end() {
+            inp.enqueue(e);
+        }
         inp.queue.is_empty()
     };
     if empty {
@@ -312,6 +319,43 @@ pub(crate) fn poll_input(input: &Rc<RefCell<Input>>, shown: (u32, u32)) -> Optio
     let e = inp.queue.pop_front()?;
     inp.deliver(&e);
     Some(e)
+}
+
+/// Starts dragging files out of a window (see [`Display::drag_files`]).
+pub(crate) fn drag_files(
+    w: &Window,
+    input: &Rc<RefCell<Input>>,
+    files: &[impl AsRef<std::path::Path>],
+) -> Result<(), WindowError> {
+    {
+        let mut i = input.borrow_mut();
+        for e in i.drag_end() {
+            i.enqueue(e);
+        }
+        if i.drag.is_some() {
+            return Err(WindowError::invalid("files are being dragged already"));
+        }
+        if i.state.buttons & 1 == 0 {
+            return Err(WindowError::invalid("files are dragged while the primary button is held"));
+        }
+    }
+    let slot = crate::platform::drag::start(w, files)?;
+    input.borrow_mut().drag = Some(slot);
+    Ok(())
+}
+
+/// The ends of drags since last asked, by window.
+fn drag_ends() -> Vec<(WindowId, Vec<InputEvent>)> {
+    SESSION.with(|s| {
+        let Ok(s) = s.try_borrow() else { return Vec::new() };
+        s.windows
+            .iter()
+            .filter_map(|e| {
+                let ev = e.input.upgrade()?.try_borrow_mut().ok()?.drag_end();
+                (!ev.is_empty()).then_some((e.id, ev))
+            })
+            .collect()
+    })
 }
 
 /// How many events a window's queue holds before the oldest are dropped (a window nobody polls).
@@ -1149,6 +1193,8 @@ pub(crate) struct Input {
     // The kind of the file event translated last (BK_EV_DROPFILE / BK_EV_DROPHOVER, 0 after any other event) and
     // its place in its drop.
     batch: (u32, i32),
+    // A drag of files out of the window, until its end is told.
+    drag: Option<std::sync::Arc<crate::platform::drag::Slot>>,
     // Mode changes under way or held.
     pub(crate) modes: ModeChanger<ModeTarget>,
 }
@@ -1172,6 +1218,7 @@ impl Input {
             drops: VecDeque::new(),
             drop_serial: 0,
             batch: (0, 0),
+            drag: None,
             modes: ModeChanger::new(),
         }
     }
@@ -1188,8 +1235,8 @@ impl Input {
     /// Queue an event for the program. A backlog (a window nobody polls) is kept in bounds: from
     /// `QUEUE_MERGE_FROM` events on, motion and size changes in a row merge into one; beyond `QUEUE_CAP` the oldest
     /// event is dropped, but first applied to the input state, so held keys and buttons, the pointer and the focus
-    /// stay right. `BK_EV_QUIT`, `BK_EV_RESIZED` (a following surface takes its size from it) and `BK_EV_DROPFILE`
-    /// (it cannot be had again) are never dropped.
+    /// stay right. `BK_EV_QUIT`, `BK_EV_RESIZED` (a following surface takes its size from it), `BK_EV_DROPFILE`
+    /// and `BK_EV_DRAGEND` (they cannot be had again) are never dropped.
     pub(crate) fn enqueue(&mut self, e: InputEvent) {
         if self.queue.len() >= QUEUE_MERGE_FROM {
             if let Some(last) = self.queue.back_mut() {
@@ -1209,8 +1256,10 @@ impl Input {
         }
         self.queue.push_back(e);
         while self.queue.len() > QUEUE_CAP {
-            let Some(i) =
-                self.queue.iter().position(|q| !matches!(q.kind, BK_EV_QUIT | BK_EV_RESIZED | BK_EV_DROPFILE))
+            let Some(i) = self
+                .queue
+                .iter()
+                .position(|q| !matches!(q.kind, BK_EV_QUIT | BK_EV_RESIZED | BK_EV_DROPFILE | BK_EV_DRAGEND))
             else {
                 break;
             };
@@ -1460,6 +1509,29 @@ impl Input {
             WindowEvent::HoveredFileCancelled => one(BK_EV_DROPCANCEL, 0, 0, 0, 0),
             _ => Vec::new(),
         }
+    }
+
+    /// The events of a drag of files that has ended since last asked: the release of the button that dragged, which
+    /// the system kept, and `BK_EV_DRAGEND`.
+    fn drag_end(&mut self) -> Vec<InputEvent> {
+        let Some(taken) = self.drag.as_ref().and_then(|d| d.ended()) else { return Vec::new() };
+        self.drag = None;
+        let mut out = Vec::new();
+        // (the window may have heard of the release after all)
+        let down = self.queue.iter().rev().find_map(|q| match (q.kind, q.a) {
+            (BK_EV_MOUSEDOWN, 1) => Some(true),
+            (BK_EV_MOUSEUP, 1) => Some(false),
+            _ => None,
+        });
+        if down.unwrap_or(self.state.buttons & 1 != 0) {
+            let (x, y) = self.last_pos.unwrap_or(self.state.pos);
+            out.push(InputEvent::new(BK_EV_MOUSEUP, 1, x, y, 0, self.mods));
+        }
+        out.push(InputEvent::new(BK_EV_DRAGEND, taken.into(), 0, 0, 0, self.mods));
+        for e in &mut out {
+            e.window = self.id;
+        }
+        out
     }
 
     fn key_events(&mut self, e: &KeyEvent) -> Vec<InputEvent> {
@@ -1944,6 +2016,41 @@ fn feed<D, H: FnMut(&mut D, RunEvent) -> bool>(
     false
 }
 
+/// Gives the running window its own events. `true`: stop the loop.
+fn feed_main<D: Shown, H: FnMut(&mut D, RunEvent) -> bool>(
+    d: &mut D,
+    evs: Vec<InputEvent>,
+    handler: &mut H,
+    panicked: &mut Option<Panic>,
+) -> bool {
+    for i in evs {
+        d.deliver(&i);
+        let resized = i.kind == BK_EV_RESIZED;
+        let r = catch_unwind(AssertUnwindSafe(|| handler(d, RunEvent::Input(i))));
+        drain_closed();
+        match r {
+            Ok(true) => {
+                if resized {
+                    d.request_redraw(); // redraw at the new size right away, even mid-drag
+                }
+            }
+            Ok(false) => return true,
+            Err(p) => {
+                *panicked = Some(p);
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Leaves events in a window's queue (one that is polled).
+fn queue_events(id: WindowId, evs: Vec<InputEvent>) {
+    let input = SESSION.with(|s| s.try_borrow().ok()?.windows.iter().find(|e| e.id == id)?.input.upgrade());
+    let Some(input) = input else { return };
+    let _ = input.try_borrow_mut().map(|mut i| evs.into_iter().for_each(|e| i.enqueue(e)));
+}
+
 /// Marks the window running a loop (restored on drop, even when unwinding).
 struct RunGuard(Option<WindowId>);
 
@@ -2044,28 +2151,8 @@ pub(crate) fn run_loop<D: Shown>(
                     }
                 }
                 other => {
-                    for i in d.translate(&other) {
-                        d.deliver(&i);
-                        let resized = i.kind == BK_EV_RESIZED;
-                        let r = catch_unwind(AssertUnwindSafe(|| handler(d, RunEvent::Input(i))));
-                        drain_closed();
-                        match r {
-                            Ok(true) => {
-                                if resized {
-                                    d.request_redraw(); // redraw at the new size right away, even mid-drag
-                                }
-                            }
-                            Ok(false) => {
-                                stop = true;
-                                break;
-                            }
-                            Err(p) => {
-                                panicked = Some(p);
-                                stop = true;
-                                break;
-                            }
-                        }
-                    }
+                    let evs = d.translate(&other);
+                    stop = feed_main(d, evs, &mut handler, &mut panicked);
                 }
             },
             Event::WindowEvent { window_id, event } if is_joined(window_id) => match event {
@@ -2097,6 +2184,16 @@ pub(crate) fn run_loop<D: Shown>(
                 // it keeps calling a polling handler, but timer-based waits (`WaitUntil`) may not fire.
                 elwt.set_control_flow(ControlFlow::Poll);
                 advance_modes();
+                for (id, evs) in drag_ends() {
+                    stop |= if id == main_id {
+                        feed_main(d, evs, &mut handler, &mut panicked)
+                    } else if is_joined(id) {
+                        feed(d, id, evs, &mut handler, &mut panicked)
+                    } else {
+                        queue_events(id, evs);
+                        false
+                    };
+                }
                 // Events that waited in a window's queue from before it joined the loop.
                 for id in joined_ids(main_id) {
                     let evs = take_queued(id);
@@ -2494,6 +2591,37 @@ impl Display {
     /// Ask the window system to resize the window to `w` x `h` (logical pixels); it may decline.
     pub fn set_size(&self, w: u32, h: u32) {
         let _ = self.st.window.request_inner_size(winit::dpi::LogicalSize::new(w, h));
+    }
+
+    /// Drags files out of the window to another program (0.36): call it when a press on what stands for them becomes a
+    /// drag, while the primary button is still held. The system takes over until the button is released: the files
+    /// show under the pointer (macOS) or in its shape, and the program they are dropped on is offered a **copy**, never
+    /// to move them. A `BK_EV_MOUSEUP` and a [`BK_EV_DRAGEND`] event tell the end. On Windows the call returns
+    /// only then; on macOS and X11 at once.
+    ///
+    /// An error of kind [`Invalid`](crate::ErrorKind::Invalid) without files or with the button up,
+    /// [`Io`](crate::ErrorKind::Io) for a file that is not there, [`Limit`](crate::ErrorKind::Limit) for more than
+    /// 10 000 files or 1 MiB of paths, [`Unsupported`](crate::ErrorKind::Unsupported) on Wayland.
+    ///
+    /// ```no_run
+    /// use brightkiln::{Display, RunEvent, BK_EV_DRAGEND, BK_EV_MOUSEDOWN, BK_EV_QUIT};
+    /// let mut d = Display::open(320, 240, "press to drag a file out").unwrap();
+    /// d.run(60, |d, ev| match ev {
+    ///     RunEvent::Input(e) if e.kind == BK_EV_MOUSEDOWN => {
+    ///         d.drag_files(&["picture.png"]).unwrap_or_else(|e| println!("{e}"));
+    ///         true
+    ///     }
+    ///     RunEvent::Input(e) if e.kind == BK_EV_DRAGEND => {
+    ///         println!("{}", if e.a == 1 { "taken" } else { "not taken" });
+    ///         true
+    ///     }
+    ///     RunEvent::Input(e) => e.kind != BK_EV_QUIT,
+    ///     RunEvent::Frame => true,
+    /// })
+    /// .unwrap();
+    /// ```
+    pub fn drag_files(&self, files: &[impl AsRef<std::path::Path>]) -> Result<(), WindowError> {
+        drag_files(&self.st.window, &self.st.input, files)
     }
 
     /// Run the callback-driven main loop: `handler` gets input events and a `Frame` event each time a frame

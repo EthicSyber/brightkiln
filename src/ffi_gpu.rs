@@ -889,6 +889,21 @@ mod window {
         }
     }
 
+    /// `bk_display_drag_files` for a GPU window.
+    #[no_mangle]
+    pub unsafe extern "C" fn bk_gpu_window_drag_files(
+        d: *const GpuDisplay,
+        paths: *const *const std::os::raw::c_char,
+        lens: *const usize,
+        n: usize,
+    ) -> i32 {
+        let d = gwin_or!(d);
+        crate::ffi_handle::run(|| {
+            let files = crate::ffi_imaging::path_list(paths, lens, n)?;
+            d.drag_files(&files).map(|()| BK_OK).map_err(crate::WindowError::fail)
+        })
+    }
+
     /// `bk_display_monitor_profile` for a GPU window.
     #[no_mangle]
     pub unsafe extern "C" fn bk_gpu_window_monitor_profile(

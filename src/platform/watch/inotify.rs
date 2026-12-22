@@ -92,6 +92,10 @@ fn masks(mut b: &[u8]) -> u32 {
     all
 }
 
+pub(in crate::platform) fn check_events(input: &[u8]) {
+    let _ = masks(input);
+}
+
 pub(super) struct Watch {
     stop: Arc<Fd>,
     thread: Option<JoinHandle<()>>,

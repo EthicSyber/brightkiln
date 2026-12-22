@@ -404,6 +404,13 @@
 - Fixed on the way (0.36 4b): the C header listed the system calls 4a2's folder watchers declare (`poll`, `read`,
   `FSEventStreamCreate`, ...) as if they were brightkiln's. `scripts/audit_api.py --check` now refuses any name in the
   header that does not begin as brightkiln's do.
+- 0.36 4c1: files dragged out of a window to other programs. `Display::drag_files` and `GpuDisplay::drag_files` (C
+  `bk_display_drag_files`, `bk_gpu_window_drag_files`, Python `drag_files`), called while the primary button is held,
+  give files to the system's own drag: `NSDraggingSession` on macOS, XDND on X11, OLE's `DoDragDrop` on Windows, each
+  written here. The other program is offered a copy, never to move the files. The button's release and a new event,
+  `BK_EV_DRAGEND` (Python `DRAGEND`, with `taken`), end it; `Input::drag_ends` in Rust. On Windows the call returns
+  when the drag is over, elsewhere at once. Refused with the button up, without files, for a file that is not there,
+  and on Wayland.
 
 ## 0.35.0 (2026-12-11)
 

@@ -418,6 +418,18 @@ pub(crate) fn path_arg(p: *const c_char, len: usize) -> Result<PathBuf, i32> {
     named_path(p, len, "path")
 }
 
+/// `n` paths from C, each `lens[i]` bytes.
+pub(crate) fn path_list(paths: *const *const c_char, lens: *const usize, n: usize) -> Result<Vec<PathBuf>, i32> {
+    if n == 0 {
+        return Ok(Vec::new());
+    }
+    let bytes = n.checked_mul(std::mem::size_of::<usize>()).ok_or_else(|| bad("too many paths"))?;
+    let ps = input(paths as *const u8, bytes, "paths")?.as_ptr() as *const *const c_char;
+    let ls = input(lens as *const u8, bytes, "lengths")?.as_ptr() as *const usize;
+    // SAFETY: both arrays hold `n` items (checked as bytes above).
+    (0..n).map(|i| unsafe { named_path(*ps.add(i), *ls.add(i), "path") }).collect()
+}
+
 /// A path argument named `what` in its error.
 pub(crate) fn named_path(p: *const c_char, len: usize, what: &str) -> Result<PathBuf, i32> {
     // SAFETY: the caller promises `len` readable bytes at a non-null `p`.

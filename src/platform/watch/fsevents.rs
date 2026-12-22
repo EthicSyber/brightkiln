@@ -169,7 +169,7 @@ impl Watch {
                 drop(Box::from_raw(info));
                 return Err(none());
             }
-            let queue = dispatch_queue_create(b"brightkiln.folder-watch\0".as_ptr() as *const c_char, null());
+            let queue = dispatch_queue_create(crate::platform::c_text("brightkiln.folder-watch\0"), null());
             FSEventStreamSetDispatchQueue(stream, queue);
             let started = FSEventStreamStart(stream) != 0;
             let w = Watch { stream, queue, info };

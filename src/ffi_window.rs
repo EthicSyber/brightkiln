@@ -140,6 +140,26 @@ pub unsafe extern "C" fn bk_display_cursor(d: *const Display) -> u32 {
     win(d).map_or(0, |d| d.cursor().into())
 }
 
+/// Drags `n` files (`paths`, each `lens[i]` bytes, the system's) out of the window to another program (0.36): call it
+/// while the primary button is held, when a press on what stands for them becomes a drag. The program they are dropped
+/// on is offered a copy, never to move them. `BK_EV_MOUSEUP` and `BK_EV_DRAGEND` (`a` = 1 when they were taken) tell
+/// the end; on Windows the call returns only then, on macOS and X11 at once. `BK_ERR_INVALID` without files or with
+/// the button up, `BK_ERR_IO` for a file that is not there, `BK_ERR_LIMIT` for more than 10 000 files or 1 MiB of
+/// paths, `BK_ERR_UNSUPPORTED` on Wayland.
+#[no_mangle]
+pub unsafe extern "C" fn bk_display_drag_files(
+    d: *const Display,
+    paths: *const *const std::os::raw::c_char,
+    lens: *const usize,
+    n: usize,
+) -> i32 {
+    let d = crate::display_ffi::win_or!(d);
+    crate::ffi_handle::run(|| {
+        let files = crate::ffi_imaging::path_list(paths, lens, n)?;
+        d.drag_files(&files).map(|()| BK_OK).map_err(crate::WindowError::fail)
+    })
+}
+
 /// The full path of a file dropped on (`BK_EV_DROPFILE`) or dragged over (`BK_EV_DROPHOVER`) the window, by the
 /// serial in its event's `c`, as the system's bytes (any bytes on Unix; UTF-8, or WTF-8 for unpaired surrogates, on
 /// Windows) copied into `buf` (at most `cap` bytes, no terminator; `buf` may be null with `cap` 0 to ask the length),

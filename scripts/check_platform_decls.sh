@@ -13,17 +13,17 @@ consts() { sh scripts/rust_consts_to_c.sh "$1" "$2"; }
 CC=x86_64-w64-mingw32-gcc
 if command -v $CC >/dev/null; then
   part src/platform/system_tz.rs '^#\[cfg(windows)\]' '^#\[cfg(not(windows))\]'
-  { consts "$tmp/part.rs" ""; consts src/platform/watch/windows.rs ""; } > "$tmp/win.h"
+  { consts "$tmp/part.rs" ""; consts src/platform/watch/windows.rs ""; consts src/platform/drag/windows.rs "TYMED_HGLOBAL DVASPECT_CONTENT DATADIR_GET"; } > "$tmp/win.h"
   $CC -std=gnu11 -fsyntax-only -Wall -Wextra -Werror "-DBK_RUST_CONSTS=\"$tmp/win.h\"" tests/c/platform_win_decls.c
   echo "platform: Windows' declarations match the MinGW-w64 headers ($(grep -c _Static_assert "$tmp/win.h") constants)"
 else
   echo "platform: Windows skipped ($CC not installed)"
 fi
 
-if [ "$(uname)" = "Linux" ] && ! printf '#include <xcb/xcb.h>\n' | cc -fsyntax-only -x c - 2>/dev/null; then
-  echo "platform: Linux skipped (libxcb1-dev is not installed)"
+if [ "$(uname)" = "Linux" ] && ! printf '#include <xcb/xcb.h>\n#include <X11/Xlib.h>\n' | cc -fsyntax-only -x c - 2>/dev/null; then
+  echo "platform: Linux skipped (libxcb1-dev and libx11-dev are not installed)"
 elif [ "$(uname)" = "Linux" ]; then
-  consts src/platform/watch/inotify.rs "" > "$tmp/linux.h"
+  { consts src/platform/watch/inotify.rs ""; consts src/platform/xcb.rs "BUTTON_RELEASE_AND_MOTION"; } > "$tmp/linux.h"
   cc -std=gnu11 -fsyntax-only -Wall -Wextra -Werror "-DBK_RUST_CONSTS=\"$tmp/linux.h\"" tests/c/platform_linux_decls.c
   echo "platform: Linux's declarations match the C library's headers ($(grep -c _Static_assert "$tmp/linux.h") constants)"
 else
@@ -33,6 +33,9 @@ fi
 if [ "$(uname)" = "Darwin" ]; then
   cc -std=gnu11 -Wall -Wextra -Werror tests/c/platform_mac_decls.c -framework CoreServices -framework CoreGraphics -framework CoreFoundation \
     -o "$tmp/mac"
+  "$tmp/mac"
+  cc -Wall -Wextra -Werror -fobjc-arc tests/c/platform_mac_decls.m -framework AppKit -o "$tmp/mac_m"
+  "$tmp/mac_m"
   # each constant the Rust file declares is one the C file checks
   for v in $(sed -n 's/^const K_[A-Z0-9_]*: u[0-9]* = \(0x[0-9a-f_]*\);.*/\1/p' src/platform/watch/fsevents.rs | tr -d _); do
     grep -qi "$v" tests/c/platform_mac_decls.c || grep -q "0x0*${v#0x0}" tests/c/platform_mac_decls.c ||
