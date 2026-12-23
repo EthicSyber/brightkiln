@@ -339,6 +339,64 @@ assert back.text[0].key == "Comment" and back.text[0].value == "made by image_la
 print(back.density)   # PNG stores metres: (11811, 11811, 'meter')
 ```
 
+```rust
+use brightkiln::imaging::{self, Density, DensityUnit, EncodeOptions, Format, ImageMeta, PixelFormat, Raster, TextEntry};
+
+let meta = ImageMeta {
+    density: Some(Density { x: 300, y: 300, unit: DensityUnit::Inch }),
+    text: vec![TextEntry::new("Comment", "made by image_lab")],
+    ..ImageMeta::default()
+};
+let r = Raster::new(8, 8, PixelFormat::RGB8).unwrap();
+let png = imaging::encode(&r, &meta, &EncodeOptions::for_format(Format::Png).unwrap()).unwrap();
+let back = imaging::decode(&png, &Default::default()).unwrap().meta;
+assert_eq!(back.text_value("Comment"), Some("made by image_lab"));
+println!("{:?}", back.density); // PNG stores metres: 11811 a metre
+```
+
+```c
+#include <stdint.h>
+#include <string.h>
+#include "brightkiln.h"
+
+int main(void) {
+    BkImgPixelFormat rgb = {BK_IMG_MODE_RGB, BK_IMG_DEPTH_U8, BK_IMG_SPACE_SRGB};
+    BkImgRaster *r = NULL;
+    BkImgMeta *m = NULL;
+    if (bk_img_raster_new(8, 8, &rgb, &r) != BK_OK || bk_img_meta_new(&m) != BK_OK) return 1;
+
+    BkImgMetaFields f = {0};
+    f.has_density = 1;
+    f.density_x = f.density_y = 300;
+    f.density_unit = BK_IMG_DENSITY_INCH;
+    if (bk_img_meta_update_fields(m, &f, BK_IMG_META_SET_DENSITY) != BK_OK) return 1;   /* that field alone */
+    BkImgText comment = {0};
+    comment.key = "Comment", comment.key_len = 7;
+    comment.value = "made by image_lab", comment.value_len = 17;
+    if (bk_img_meta_insert_text(m, 0, &comment) != BK_OK) return 1;
+
+    uint8_t *png = NULL;
+    size_t len = 0, at = 0, n = 0;
+    const char *o = "{\"png\": {}}";
+    if (bk_img_encode(r, m, o, strlen(o), NULL, &png, &len) != BK_OK) return 1;
+    BkImgDecoded back;
+    if (bk_img_decode(png, len, NULL, 0, NULL, &back) != BK_OK) return 1;
+    uint8_t value[32];
+    int ok = bk_img_meta_find_text(back.meta, "Comment", 7, &at) == 1
+             && bk_img_meta_text(back.meta, at, BK_IMG_TEXT_VALUE, value, sizeof value, &n) == BK_OK
+             && n == 17 && memcmp(value, "made by image_lab", 17) == 0;
+    bk_img_meta_fields(back.meta, &f);
+    ok = ok && f.density_x == 11811 && f.density_unit == BK_IMG_DENSITY_METER;          /* PNG stores metres */
+
+    bk_img_raster_free(back.raster);
+    bk_img_meta_free(back.meta);
+    bk_buffer_free(png, len);
+    bk_img_meta_free(m);
+    bk_img_raster_free(r);
+    return ok ? 0 : 1;
+}
+```
+
 ## Controls: threads, cancelling and progress
 
 Long calls take a control: how many threads to use (0, the default, is one per core), a cancel flag any thread may
@@ -364,6 +422,22 @@ except imaging.Cancelled:
     print("cancelled")
 ctl.reset()                                        # the flag stays set until reset
 small = imaging.Raster.new(64, 64, imaging.RGB8).gaussian_blur(sigma_x=2, control=ctl)
+```
+
+```rust
+use brightkiln::imaging::filter::{gaussian_blur, FilterOptions, GaussianBlur};
+use brightkiln::imaging::{ErrorKind, PixelFormat, Raster};
+use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
+
+let stop = Arc::new(AtomicBool::new(false));
+let base = FilterOptions { threads: 2, cancel: Some(stop.clone()), ..Default::default() };
+let blur = GaussianBlur { base, ..GaussianBlur::new(2.0) };
+let r = Raster::new(64, 64, PixelFormat::RGB8).unwrap();
+
+stop.store(true, Ordering::Relaxed); // any thread may do this, at any time
+assert_eq!(gaussian_blur(&r, &blur).unwrap_err().kind, ErrorKind::Cancelled); // already set: it does not start
+stop.store(false, Ordering::Relaxed);
+assert!(gaussian_blur(&r, &blur).is_ok());
 ```
 
 ```c
@@ -422,6 +496,36 @@ let step = Step::from_text(r#"{"gaussian_blur": {"sigma_x": 2, "sigma_y": 2}}"#,
     .unwrap();
 let b = Pipeline::new().then(step).apply(&r, &Default::default(), &Default::default()).unwrap();
 assert_eq!(a, b.raster);
+```
+
+```c
+#include <stdint.h>
+#include <string.h>
+#include "brightkiln.h"
+
+int main(void) {
+    BkImgPixelFormat rgba = {BK_IMG_MODE_RGBA, BK_IMG_DEPTH_U8, BK_IMG_SPACE_SRGB};
+    BkImgRaster *r = NULL;
+    if (bk_img_raster_new(40, 30, &rgba, &r) != BK_OK) return 1;
+    float white[4] = {1, 1, 1, 1}, spread[4];
+    bk_img_raster_set_pixel(r, 20, 15, white);
+
+    const char *blur = "{\"gaussian_blur\": {\"sigma_x\": 2, \"sigma_y\": 2}}";
+    const char *small = "{\"resize\": {\"long_edge\": 20}}";
+    BkImgImage soft, out;
+    if (bk_img_apply(r, NULL, blur, strlen(blur), NULL, NULL, &soft) != BK_OK) return 1;
+    bk_img_raster_get_pixel(soft.raster, 22, 15, spread);
+    if (bk_img_apply(soft.raster, soft.meta, small, strlen(small), NULL, NULL, &out) != BK_OK) return 1;
+    uint32_t w = 0, h = 0;
+    bk_img_raster_info(out.raster, &w, &h, NULL);
+
+    bk_img_raster_free(out.raster);
+    bk_img_meta_free(out.meta);
+    bk_img_raster_free(soft.raster);
+    bk_img_meta_free(soft.meta);
+    bk_img_raster_free(r);
+    return spread[3] > 0 && w == 20 && h == 15 ? 0 : 1;
+}
 ```
 
 ```python
@@ -485,6 +589,22 @@ int main(void) {
 }
 ```
 
+```rust
+use brightkiln::imaging::batch::{Anchor, Overlay, Pipeline, Step};
+use brightkiln::imaging::composite::Composite;
+use brightkiln::imaging::{PixelFormat, Raster};
+
+let photo = Raster::new(64, 48, PixelFormat::RGBA8).unwrap();
+let mut logo = Raster::new(8, 8, PixelFormat::RGBA8).unwrap();
+logo.fill([1.0; 4]);
+let mut overlay = Overlay::new(logo, Anchor::BottomRight);
+overlay.margin = (2, 2);
+overlay.composite = Composite { opacity: 0.8, ..Composite::default() };
+let p = Pipeline::new().then(Step::Overlay(Box::new(overlay)));
+let out = p.apply(&photo, &Default::default(), &Default::default()).unwrap();
+assert_ne!(out.raster.get_pixel(60, 44), photo.get_pixel(60, 44));
+```
+
 ```python
 from brightkiln import imaging
 
@@ -523,6 +643,72 @@ gif = imaging.encode_animated(anim, "gif")
 back = imaging.decode_animated(gif).animation
 assert len(back) == 4
 assert back.canvases()[3].tobytes() == frames[3].tobytes()
+```
+
+```rust
+use brightkiln::imaging::{self, AnimatedRaster, Delay, EncodeOptions, Format, PixelFormat, Raster};
+use brightkiln::Rect;
+
+let frames: Vec<Raster> = (0..4)
+    .map(|i| {
+        let mut c = Raster::new(32, 32, PixelFormat::RGBA8).unwrap();
+        c.fill([0.1, 0.1, 0.3, 1.0]);
+        let square = [255, 200, 0, 255].repeat(64);
+        c.write_rect(Rect { x: i * 8, y: 12, w: 8, h: 8 }, PixelFormat::RGBA8, &square, 32).unwrap(); // moving right
+        c
+    })
+    .collect();
+let pictures = frames.iter().map(|f| (f.clone(), Delay { num: 1, den: 10 }));
+let anim = AnimatedRaster::from_canvases(pictures, true).unwrap();
+let gif = imaging::encode_animated(&anim, &EncodeOptions::for_format(Format::Gif).unwrap()).unwrap();
+let back = imaging::decode_animated(&gif, &Default::default()).unwrap().animation;
+assert_eq!(back.frames.len(), 4);
+let last = back.canvases(&Default::default()).unwrap().last().unwrap().unwrap();
+assert_eq!(last.to_bytes(), frames[3].to_bytes());
+```
+
+```c
+#include <stdint.h>
+#include <string.h>
+#include "brightkiln.h"
+
+int main(void) {
+    BkImgPixelFormat rgba = {BK_IMG_MODE_RGBA, BK_IMG_DEPTH_U8, BK_IMG_SPACE_SRGB};
+    BkImgRaster *frames[4] = {0};
+    BkImgFrame delays[4];
+    memset(delays, 0, sizeof delays);
+    float blue[4] = {0.1f, 0.1f, 0.3f, 1};
+    uint8_t square[8 * 8 * 4];
+    for (int i = 0; i < 64; i++) memcpy(square + 4 * i, "\xff\xc8\x00\xff", 4);
+    for (uint32_t i = 0; i < 4; i++) {
+        BkImgRect at = {i * 8, 12, 8, 8};                                        /* a square moving right */
+        if (bk_img_raster_new(32, 32, &rgba, &frames[i]) != BK_OK || bk_img_raster_fill(frames[i], blue) != BK_OK) return 1;
+        if (bk_img_raster_write(frames[i], &at, &rgba, square, sizeof square, 0) != BK_OK) return 1;
+        delays[i].delay_num = 1, delays[i].delay_den = 10;
+    }
+    BkImgAnim *anim = NULL;
+    const BkImgRaster *const *pictures = (const BkImgRaster *const *)frames;
+    if (bk_img_anim_from_canvases(pictures, delays, 4, 1, &anim) != BK_OK) return 1;
+
+    uint8_t *gif = NULL;
+    size_t len = 0;
+    const char *o = "{\"gif\": {}}";
+    if (bk_img_encode_animated(anim, o, strlen(o), NULL, &gif, &len) != BK_OK) return 1;
+    BkImgDecodedAnim back;
+    if (bk_img_decode_animated(gif, len, NULL, 0, NULL, &back) != BK_OK) return 1;
+    BkImgAnimInfo info;
+    bk_img_anim_info(back.anim, &info);
+    BkImgRaster *last = NULL;
+    if (bk_img_anim_compose(back.anim, 3, NULL, 0, NULL, &last) != BK_OK) return 1;
+    int ok = info.frames == 4 && bk_img_raster_equal(last, frames[3]) == 1;
+
+    bk_img_raster_free(last);
+    bk_img_anim_free(back.anim);
+    bk_buffer_free(gif, len);
+    bk_img_anim_free(anim);
+    for (int i = 0; i < 4; i++) bk_img_raster_free(frames[i]);
+    return ok ? 0 : 1;
+}
 ```
 
 TIFF files can hold several pages: `tiff_pages` lists them, decoding with `{"page": i}` reads one, and
@@ -657,6 +843,57 @@ def stamp(raster, meta):
 p = imaging.Pipeline().then("resize", exact=[16, 16]).custom(stamp, "stamp")
 out = p.apply(imaging.Raster.new(32, 32, imaging.RGBA8))
 assert p.names() == ["resize", "stamp"] and out.get_pixel(0, 0) == (1.0, 0.0, 0.0, 1.0)
+```
+
+```rust
+use brightkiln::imaging::batch::{CustomStep, Pipeline, Size, Step};
+use brightkiln::imaging::{PixelFormat, Raster};
+
+let stamp = CustomStep::new("stamp", |mut r: Raster, meta| {
+    r.set_pixel(0, 0, [1.0, 0.0, 0.0, 1.0]);
+    Ok((r, meta))
+});
+let small = Step::from_text(r#"{"resize": {"exact": [16, 16]}}"#, &Default::default(), &mut Default::default()).unwrap();
+assert!(matches!(small, Step::Resize { size: Size::Exact(16, 16), .. }));
+let p = Pipeline::new().then(small).then(Step::Custom(stamp));
+let photo = Raster::new(32, 32, PixelFormat::RGBA8).unwrap();
+let out = p.apply(&photo, &Default::default(), &Default::default()).unwrap();
+assert_eq!(p.steps[1].name(), "stamp");
+assert_eq!(out.raster.get_pixel(0, 0), Some([1.0, 0.0, 0.0, 1.0]));
+```
+
+```c
+#include <stdint.h>
+#include <string.h>
+#include "brightkiln.h"
+
+static int32_t stamp(void *user, const BkImgRaster *raster, const BkImgMeta *meta, BkImgImage *out) {
+    (void)user, (void)meta;
+    float red[4] = {1, 0, 0, 1};
+    int32_t code = bk_img_raster_clone(raster, &out->raster);   /* out->meta stays null: the input's is kept */
+    return code != BK_OK ? code : bk_img_raster_set_pixel(out->raster, 0, 0, red);
+}
+
+int main(void) {
+    BkImgPixelFormat rgba = {BK_IMG_MODE_RGBA, BK_IMG_DEPTH_U8, BK_IMG_SPACE_SRGB};
+    BkImgRaster *photo = NULL;
+    BkImgPipeline *p = NULL;
+    const char *small = "{\"resize\": {\"exact\": [16, 16]}}";
+    BkImgCustomStep step = {stamp, NULL, NULL};
+    if (bk_img_raster_new(32, 32, &rgba, &photo) != BK_OK || bk_img_pipeline_new(&p) != BK_OK) return 1;
+    if (bk_img_pipeline_insert_step(p, 0, small, strlen(small), NULL) != BK_OK) return 1;
+    if (bk_img_pipeline_insert_custom(p, 1, "stamp", 5, &step) != BK_OK) return 1;
+
+    BkImgImage out;
+    float px[4];
+    if (bk_img_pipeline_apply(p, photo, NULL, NULL, 0, NULL, &out) != BK_OK) return 1;
+    bk_img_raster_get_pixel(out.raster, 0, 0, px);
+    bk_img_raster_free(out.raster);
+    bk_img_meta_free(out.meta);
+    bk_img_pipeline_free(p);
+    bk_img_raster_free(photo);
+    return px[0] == 1 && px[1] == 0 ? 0 : 1;
+}
 ```
 
 In C, `run` gets handles it must not free (they live only during the call), and gives new handles through its
@@ -857,6 +1094,64 @@ assert bad.status == "failed" and bad.error_kind == "format"
 print(report.to_text().splitlines()[1])               #   "format": "brightkiln_report",
 ```
 
+```rust
+use brightkiln::imaging::batch::{Batch, Input, ItemStatus, Output, Pipeline, Step};
+use brightkiln::imaging::{ErrorKind, ImageMeta, PixelFormat, Raster};
+
+let small = Step::from_text(r#"{"resize": {"exact": [8, 8]}}"#, &Default::default(), &mut Default::default()).unwrap();
+let mut batch = Batch::new(Pipeline::new().then(small), Output::Memory);
+let raster = Raster::new(16, 16, PixelFormat::RGB8).unwrap();
+batch.inputs.push(Input::Image { name: "good.png".into(), raster, meta: ImageMeta::default() });
+batch.inputs.push(Input::Bytes { name: "bad.png".into(), bytes: b"not an image".to_vec() });
+let report = batch.run(&Default::default());
+println!("{}", report.summary()); // 2 items: 1 done, 1 failed
+let (good, bad) = (&report.items[0], &report.items[1]);
+assert_eq!(good.status, ItemStatus::Done);
+assert!(good.outputs[0].bytes.as_ref().unwrap().starts_with(b"\x89PNG"));
+assert!(matches!(&bad.status, ItemStatus::Failed(e) if e.kind == ErrorKind::Format));
+assert!(report.to_text("".as_ref()).contains("brightkiln_report"));
+```
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+int main(void) {
+    BkImgPixelFormat rgb = {BK_IMG_MODE_RGB, BK_IMG_DEPTH_U8, BK_IMG_SPACE_SRGB};
+    BkImgRaster *r = NULL;
+    BkImgPipeline *p = NULL;
+    BkImgBatch *batch = NULL;
+    BkImgReport *report = NULL;
+    const char *small = "{\"resize\": {\"exact\": [8, 8]}}";
+    if (bk_img_raster_new(16, 16, &rgb, &r) != BK_OK || bk_img_pipeline_new(&p) != BK_OK) return 1;
+    if (bk_img_pipeline_insert_step(p, 0, small, strlen(small), NULL) != BK_OK || bk_img_batch_new(p, &batch) != BK_OK) return 1;
+    if (bk_img_batch_add_input_raster(batch, "good.png", 8, r, NULL) != BK_OK) return 1;
+    if (bk_img_batch_add_input_bytes(batch, "bad.png", 7, (const uint8_t *)"not an image", 12) != BK_OK) return 1;
+    if (bk_img_batch_run(batch, NULL, 0, NULL, NULL, NULL, &report) != BK_OK) return 1;
+
+    uint8_t line[128];
+    size_t n = 0;
+    bk_img_report_summary(report, line, sizeof line, &n);
+    printf("%.*s\n", (int)n, (const char *)line);                 /* 2 items: 1 done, 1 failed */
+    BkImgItem good, bad;
+    if (bk_img_report_item(report, 0, &good) != BK_OK || bk_img_report_item(report, 1, &bad) != BK_OK) return 1;
+    printf("%.*s: %.*s\n", (int)bad.name_len, (const char *)bad.name, (int)bad.error_len, (const char *)bad.error);
+    int ok = good.status == BK_IMG_ITEM_DONE && bad.status == BK_IMG_ITEM_FAILED && bad.error_kind == BK_IMG_E_FORMAT;
+
+    uint8_t *png = NULL;
+    size_t len = 0;
+    ok = ok && bk_img_report_item_output_bytes(report, 0, 0, &png, &len) == BK_OK && memcmp(png, "\x89PNG", 4) == 0;
+    bk_buffer_free(png, len);
+    bk_img_report_free(report);
+    bk_img_batch_free(batch);
+    bk_img_pipeline_free(p);
+    bk_img_raster_free(r);
+    return ok ? 0 : 1;
+}
+```
+
 ## Colour management
 
 A raster's values mean colours only through a colour profile: sRGB's code 255 red is a less saturated red than
@@ -990,6 +1285,55 @@ try:
     imaging.encode(imaging.Raster.new(8, 8, imaging.RGB8), "jpeg", quality=101)
 except data.DataError as e:
     print(e.path, e.message)
+```
+
+```rust
+use brightkiln::imaging::{self, EncodeOptions, ErrorKind, Format, Limits, OpenOptions, PixelFormat, Raster};
+
+let r = Raster::new(8, 8, PixelFormat::RGB8).unwrap();
+let png = imaging::encode(&r, &Default::default(), &EncodeOptions::for_format(Format::Png).unwrap()).unwrap();
+let mut damaged = png.clone();
+damaged[40..48].fill(0);
+let e = imaging::decode(&damaged, &OpenOptions::default()).unwrap_err();
+assert_eq!(e.kind, ErrorKind::Format);
+println!("{e} (at {:?})", e.offset);
+
+let small = OpenOptions { limits: Limits { max_width: 4, ..Limits::default() }, ..OpenOptions::default() };
+assert_eq!(imaging::decode(&png, &small).unwrap_err().kind, ErrorKind::Limit);
+```
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+int main(void) {
+    BkImgPixelFormat rgb = {BK_IMG_MODE_RGB, BK_IMG_DEPTH_U8, BK_IMG_SPACE_SRGB};
+    BkImgRaster *r = NULL;
+    uint8_t *png = NULL, *none = NULL;
+    size_t len = 0, no_len = 0;
+    const char *o = "{\"png\": {}}", *small = "{\"limits\": {\"max_width\": 4}}", *bad = "{\"jpeg\": {\"quality\": 101}}";
+    if (bk_img_raster_new(8, 8, &rgb, &r) != BK_OK || bk_img_encode(r, NULL, o, strlen(o), NULL, &png, &len) != BK_OK) return 1;
+
+    BkImgDecoded out;
+    if (bk_img_decode(png, len, small, strlen(small), NULL, &out) != BK_ERR_LIMIT) return 2;
+    memset(png + 40, 0, 8);                                     /* damage it */
+    if (bk_img_decode(png, len, NULL, 0, NULL, &out) != BK_ERR_DECODE) return 3;
+    uint32_t kind = 0;
+    uint8_t has_offset = 0, why[256];
+    uint64_t offset = 0;
+    bk_img_error(&kind, &has_offset, &offset);
+    size_t n = bk_last_error_message(why, sizeof why);
+    printf("%.*s (at %llu)\n", (int)(n < sizeof why ? n : sizeof why), (const char *)why, (unsigned long long)offset);
+    if (kind != BK_IMG_E_FORMAT) return 4;
+
+    if (bk_img_encode(r, NULL, bad, strlen(bad), NULL, &none, &no_len) != BK_ERR_INVALID) return 5;
+    bk_img_error(&kind, &has_offset, &offset);                  /* option text refused: bk_data_error_* say where */
+    bk_buffer_free(png, len);
+    bk_img_raster_free(r);
+    return kind == BK_IMG_E_TEXT ? 0 : 6;
+}
 ```
 
 `limits` (`Limits` in Rust) caps the width, height, pixel count, memory and metadata a file may ask for; files

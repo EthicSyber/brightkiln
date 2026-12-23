@@ -1500,6 +1500,48 @@ assert [s.name for s in doc.history.steps] == ["select ellipse", "gaussian blur"
 assert doc.flatten().tobytes()[:4] == bytes([230, 40, 30, 255])
 ```
 
+From C, `bk_img_doc_filter` takes a `BkImgPipeline`:
+
+```c
+#include <stdint.h>
+#include <string.h>
+#include "brightkiln.h"
+
+int main(void) {
+    BkImgDoc *doc = NULL;
+    BkImgRaster *r = NULL, *flat = NULL;
+    BkImgPixelFormat rgba = {BK_IMG_MODE_RGBA, BK_IMG_DEPTH_U8, BK_IMG_SPACE_SRGB};
+    static uint8_t px[64 * 32 * 4];
+    for (int i = 0; i < 64 * 32; i++) memcpy(px + 4 * i, i % 64 < 32 ? "\xe6\x28\x1e\xff" : "\x14\x3c\xc8\xff", 4);
+    if (bk_img_doc_new(64, 32, BK_IMG_DEPTH_U8, &doc) != BK_OK) return 1;
+    if (bk_img_raster_from_bytes(64, 32, &rgba, px, sizeof px, 0, &r) != BK_OK) return 1;
+    BkImgNewLayer top = {0, 0, "photo", 5};
+    uint64_t photo = 0;
+    if (bk_img_doc_add_pixels(doc, &top, r, 0, 0, &photo) != BK_OK) return 1;
+    bk_img_raster_free(r);
+    bk_img_doc_history_on(doc, NULL);
+
+    BkImgPipeline *blur = NULL;
+    const char *step = "{\"gaussian_blur\": {\"sigma_x\": 3, \"sigma_y\": 3}}";
+    if (bk_img_pipeline_new(&blur) != BK_OK || bk_img_pipeline_insert_step(blur, 0, step, strlen(step), NULL) != BK_OK) return 1;
+    if (bk_img_doc_select_ellipse(doc, 16, 4, 32, 24, BK_IMG_SELECT_REPLACE, 1) != BK_OK) return 1;
+    if (bk_img_doc_filter(doc, photo, 0, blur) != BK_OK) return 1;           /* 0: its pixels, not its mask */
+    bk_img_pipeline_free(blur);
+
+    uint8_t name[32], corner[4];
+    size_t n = 0;
+    bk_img_doc_history_step(doc, 1, name, sizeof name, &n, NULL);
+    int ok = n == 13 && memcmp(name, "gaussian blur", 13) == 0;
+    BkImgRect one = {0, 0, 1, 1};
+    if (bk_img_doc_flatten(doc, NULL, &flat) != BK_OK) return 1;
+    bk_img_raster_read(flat, &one, &rgba, corner, sizeof corner, 0);
+    ok = ok && memcmp(corner, "\xe6\x28\x1e\xff", 4) == 0;                  /* outside the selection: as it was */
+    bk_img_raster_free(flat);
+    bk_img_doc_free(doc);
+    return ok ? 0 : 1;
+}
+```
+
 ## Previews
 
 A preview computes a filter's pixels on a thread of its own, so a view can show them while the user moves a
@@ -2994,6 +3036,47 @@ places = {"bookmarks": [{"name": "Shots", "path": "/tmp/shots"}], "recent": ["/t
 # browse.FileDialog(u, browser={"places": places, "system_places": []}) shows them; d.user_places gives them back
 ```
 
+```rust
+use brightkiln::imaging::browse::{places, UserPlaces};
+
+for p in places() {
+    println!("{} ({:?}): {}", p.name, p.kind, p.path.display());
+}
+let mut mine = UserPlaces::default();
+mine.add_bookmark("Shots", "/tmp/shots");
+mine.add_recent("/tmp");
+let text = mine.to_text().unwrap(); // kept between runs; BrowserOptions::places takes it back
+assert_eq!(UserPlaces::from_text(&text).unwrap(), mine);
+```
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+int main(void) {
+    static uint8_t text[16384];
+    size_t n = 0;
+    if (bk_img_places(text, sizeof text, &n) != BK_OK || n > sizeof text) return 1;
+    printf("%.*s\n", (int)n, (const char *)text);        /* a list: name, path and kind of each */
+
+    /* the user's own go in a browser's or dialog's options, and come back from it */
+    BkUi *ui = NULL;
+    BkImgBrowser *b = NULL;
+    const char *o = "{\"folder\": \".\", \"system_places\": [], \"watch_ms\": 0, \"places\": "
+                    "{\"bookmarks\": [{\"name\": \"Shots\", \"path\": \"/tmp/shots\"}], \"recent\": [\"/tmp\"]}}";
+    if (bk_ui_new(800, 500, &ui) != BK_OK) return 1;
+    if (bk_img_browser_new(ui, BK_UI_ROOT, o, strlen(o), NULL, NULL, &b) != BK_OK) return 1;
+    if (bk_img_browser_user_places(b, text, sizeof text - 1, &n) != BK_OK || n >= sizeof text) return 1;
+    text[n] = 0;
+    int ok = strstr((const char *)text, "/tmp/shots") != NULL;
+    bk_img_browser_free(b);
+    bk_ui_free(ui);
+    return ok ? 0 : 1;
+}
+```
+
 ### The open and save dialogs
 
 `FileDialog` is a `ui` dialog made once and opened as often as needed: `FileDialogOptions::open()` to pick files,
@@ -3236,6 +3319,100 @@ for k in (keys.K_HOME, keys.K_RETURN):
     events += [b.handle(e) for e in iter(u.poll, None)]
 assert [e.kind for e in events if e] == ["selected", "activated"]
 assert b.state()["view"] == "grid"
+```
+
+```rust
+use brightkiln::actions::Mods;
+use brightkiln::imaging::browse::{Browser, BrowserEvent, BrowserOptions, BrowserView};
+use brightkiln::imaging::{self, EncodeOptions, PixelFormat, Raster};
+use brightkiln::keys::{BK_K_HOME, BK_K_RETURN};
+use brightkiln::ui::Ui;
+use std::time::Duration;
+
+let dir = std::env::temp_dir().join(format!("bk_guide_browser_{}", std::process::id()));
+std::fs::create_dir_all(&dir).unwrap();
+let r = Raster::new(8, 8, PixelFormat::RGBA8).unwrap();
+imaging::save(dir.join("cat.png"), &r, &Default::default(), &EncodeOptions::Png(Default::default())).unwrap();
+
+let mut ui = Ui::new(800, 500);
+let root = ui.root();
+let o = BrowserOptions {
+    folder: Some(dir.clone()),
+    view: BrowserView::Grid,
+    system_places: Some(Vec::new()),
+    watch_interval: Duration::ZERO,
+    ..Default::default()
+};
+let mut b = Browser::new(&mut ui, root, o).unwrap();
+let mut quiet = 0;
+while quiet < 3 {
+    ui.layout(); // the frames before the user acts
+    while let Some(e) = ui.poll() {
+        b.handle(&mut ui, &e);
+    }
+    quiet = if b.update(&mut ui) || b.busy() { 0 } else { quiet + 1 };
+    std::thread::sleep(Duration::from_millis(5));
+}
+ui.focus(b.parts().grid).unwrap();
+let mut events = Vec::new();
+for k in [BK_K_HOME, BK_K_RETURN] {
+    ui.key(k, true, Mods::NONE);
+    ui.key(k, false, Mods::NONE);
+    while let Some(e) = ui.poll() {
+        events.extend(b.handle(&mut ui, &e));
+    }
+}
+assert!(matches!(&events[..], [BrowserEvent::Selected(s), BrowserEvent::Activated(a)] if s == a && a.len() == 1));
+assert_eq!(b.view(), BrowserView::Grid);
+std::fs::remove_dir_all(&dir).unwrap();
+```
+
+```c
+#include <stdint.h>
+#include <string.h>
+#include "brightkiln.h"
+
+int main(void) {
+    BkImgPixelFormat rgba = {BK_IMG_MODE_RGBA, BK_IMG_DEPTH_U8, BK_IMG_SPACE_SRGB};
+    BkImgRaster *r = NULL;
+    if (bk_img_raster_new(8, 8, &rgba, &r) != BK_OK || bk_img_save("cat.png", 7, r, NULL, NULL, 0, NULL) != BK_OK) return 1;
+    bk_img_raster_free(r);
+
+    BkUi *ui = NULL;
+    BkImgBrowser *b = NULL;
+    BkUiEvent e;
+    const char *o = "{\"folder\": \".\", \"view\": \"grid\", \"filter\": \"images\", \"system_places\": [], "
+                    "\"watch_ms\": 0}";
+    if (bk_ui_new(800, 500, &ui) != BK_OK) return 1;
+    if (bk_img_browser_new(ui, BK_UI_ROOT, o, strlen(o), NULL, NULL, &b) != BK_OK) return 1;
+    for (int quiet = 0; quiet < 3;) {                     /* the frames before the user acts */
+        bk_ui_layout(ui);
+        while (bk_ui_poll(ui, &e) == 1) bk_img_browser_handle(b, ui, &e);
+        quiet = bk_img_browser_update(b, ui) == 1 || bk_img_browser_busy(b, ui) == 1 ? 0 : quiet + 1;
+    }
+    BkImgBrowserParts parts;
+    bk_img_browser_parts(b, &parts);
+    bk_ui_focus(ui, parts.grid);
+
+    int32_t got[2] = {0, 0};
+    uint8_t path[1024];
+    size_t n = 0, count = 0, len = 0;
+    const int32_t keys[2] = {BK_K_HOME, BK_K_RETURN};
+    for (int k = 0; k < 2; k++) {
+        bk_ui_key(ui, keys[k], 1, 0);
+        bk_ui_key(ui, keys[k], 0, 0);
+        while (bk_ui_poll(ui, &e) == 1) {
+            int32_t what = bk_img_browser_handle(b, ui, &e);  /* 0: not one of these */
+            if (what > 0 && n < 2) got[n++] = what;
+            if (what > 0) bk_img_browser_event_path(b, 0, &count, path, sizeof path, &len);
+        }
+    }
+    int ok = got[0] == BK_IMG_BROWSER_SELECTED && got[1] == BK_IMG_BROWSER_ACTIVATED && count == 1
+             && len >= 7 && memcmp(path + len - 7, "cat.png", 7) == 0;
+    bk_img_browser_free(b);
+    bk_ui_free(ui);
+    return ok ? 0 : 1;
+}
 ```
 
 **Limits.** A file changed without its size or date changing is not seen as changed. While Windows watches a folder, the

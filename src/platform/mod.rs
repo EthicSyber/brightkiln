@@ -3,6 +3,16 @@
 //!
 //! Every call is brightkiln's own, straight to the system (its files, its libraries), with the declarations checked
 //! against the system's headers by `scripts/check_*_decls.sh`. No window is needed.
+//!
+//! ```
+//! use brightkiln::platform::TimeZone;
+//! use std::time::SystemTime;
+//!
+//! let now = TimeZone::local().at_system(SystemTime::now());
+//! println!("{:02}:{:02} here, {} s from UTC", now.hour, now.minute, now.utc_offset);
+//! let tokyo = TimeZone::fixed(9 * 3600).unwrap();
+//! assert_eq!(tokyo.at(0).hour, 9); // 1970-01-01 00:00 UTC
+//! ```
 
 // The system's own calls are declared in here; they are not part of the C interface (cbindgen: ignore)
 /// cbindgen:ignore

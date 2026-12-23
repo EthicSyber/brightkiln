@@ -17,7 +17,11 @@ cc -o "$bk_dir/scan" "$bk_dir/scan.c" >/dev/null 2>&1 || { echo "(scan check ski
 perl -MTime::HiRes=time -e '
   my ($program, $most) = @ARGV;
   my @took;
-  for (1, 2) { my $t = time; system($program); push @took, time - $t; }
+  for (1, 2) {
+    my $t = time;
+    if (system($program) != 0) { print "(scan check skipped: its program did not run)\n"; exit 0; }
+    push @took, time - $t;
+  }
   printf "macOS scan check: a new program took %.2f s to run the first time, %.2f s the second\n", @took;
   exit 0 if $took[0] - $took[1] < $most;
   print <<"END";

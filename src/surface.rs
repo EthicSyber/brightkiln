@@ -70,6 +70,19 @@ impl Surface {
     }
 
     /// Panicking convenience for tests/examples; prefer `try_new` at API boundaries.
+    ///
+    /// ```
+    /// use brightkiln::{Color, Rect, Surface};
+    ///
+    /// let (black, green) = (Color::new(0, 0, 0, 255), Color::new(0, 255, 0, 255));
+    /// let mut s = Surface::new(64, 48); // transparent black
+    /// s.fill(black);
+    /// s.rect(Rect { x: -10, y: 4, w: 20, h: 8 }, green); // what falls outside is left out
+    /// s.circle(40, 24, 10, Color::new(255, 255, 255, 128)); // half see-through: blended
+    /// assert_eq!(s.get(9, 4), Some(green));
+    /// assert_eq!(s.get(40, 24), Some(Color::new(128, 128, 128, 255)));
+    /// assert_eq!(s.get(64, 0), None);
+    /// ```
     pub fn new(w: u32, h: u32) -> Self {
         Self::try_new(w, h).expect("surface too large")
     }

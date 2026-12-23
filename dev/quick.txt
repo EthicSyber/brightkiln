@@ -1,4 +1,11 @@
-# piece 0.36 5a2: the audio guide in Rust, C and Python
-features default
-doc AudioGuide
+# piece 0.36 5a3: the guides and references in Rust, C and Python
+features gpu
+doc Guide
+doc gpu
+doc surface
+doc display
+doc platform
+doc text
+test editor_guide
+test text_guide
 pytest test_docs.py

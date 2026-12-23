@@ -241,6 +241,19 @@ The pixels as raw RGBA bytes, row by row from the top-left: `width * height * 4`
 
 Drawing functions. The first argument is the target (a `Surface` or `gpu.Canvas`) and the second a colour.
 
+```python
+import brightkiln as bk
+
+s = bk.Surface((64, 48))
+s.fill((20, 24, 32))
+bk.draw.rect(s, (90, 160, 90), (4, 4, 24, 16))                  # filled
+bk.draw.rect(s, (255, 255, 255), (4, 4, 24, 16), width=2)       # its outline, inside the same rectangle
+bk.draw.circle(s, (240, 170, 60, 128), (44, 24), 12)            # half see-through
+bk.draw.line(s, (255, 0, 0), (0, 47), (63, 47))
+bk.draw.polygon(s, (60, 120, 240), [(8, 40), (20, 40), (14, 28)])
+assert s.get_at((10, 10)) == (90, 160, 90, 255) and s.get_at((4, 4)) == (255, 255, 255, 255)
+```
+
 ### draw.rect(surf, color, rect, width=0)
 
 `rect` is `(x, y, width, height)`. With `width=0` the rectangle is filled; with `width > 0` it is an outline
@@ -266,6 +279,19 @@ outline is drawn, as lines of that width.
 ## image
 
 Loading and saving pictures.
+
+```python
+import brightkiln as bk
+
+s = bk.Surface((16, 16))
+s.fill((200, 40, 40))
+bk.image.save(s, "red.png")
+again = bk.image.load("red.png")
+assert again.get_size() == (16, 16) and again.to_bytes() == s.to_bytes()
+assert bk.image.loads(bk.image.dumps(s)).to_bytes() == s.to_bytes()    # the same in memory
+```
+
+More formats, metadata, animations and deeper pixels are in [imaging](#imaging).
 
 ### image.load(path)
 
@@ -496,7 +522,18 @@ surrogates and indices outside the text.
   right, none overlapping, whatever the case (unless `match_case`) and however accents were typed, between grapheme
   clusters. `unicode.fold_case(s)`: `s` with its case folded away (full case folding), to compare by.
 - `unicode.script(c)` (ISO 15924: `"Latn"`, `"Zyyy"`), `unicode.general_category(c)` (`"Lu"`),
-  `unicode.east_asian_width(c)` (`"W"`, `"Na"`, ...), `unicode.combining_class(c)` (0 to 240, 0.36), and `unicode.VERSION` (`(17, 0, 0)`).
+  `unicode.east_asian_width(c)` (`"W"`, `"Na"`, ...), `unicode.combining_class(c)` (0 to 240, 0.36), and
+  `unicode.VERSION` (`(17, 0, 0)`).
+
+```python
+from brightkiln import unicode
+
+hello = "Hi \U0001F44B\U0001F3FD!"                              # a waving hand with a skin tone: one cluster
+assert unicode.graphemes(hello) == ["H", "i", " ", "\U0001F44B\U0001F3FD", "!"]
+assert unicode.width(hello) == 6                                # the hand is two cells wide
+assert [w for w, is_word in unicode.words("It's 3.5 km.") if is_word] == ["It's", "3.5", "km"]
+assert unicode.find_all("Stra\u00dfe, STRASSE", "strasse") == [(0, 6), (8, 15)]
+```
 
 ## display
 
@@ -1032,6 +1069,27 @@ Mouse state and cursor control, for the window opened most recently (`RuntimeErr
 are in the coordinates of the window's surface or canvas, however the window is scaled. State reflects the events you
 have been given.
 
+```python window
+import brightkiln as bk
+
+screen = bk.display.set_mode((320, 240), "arrows move, a click jumps")
+x, y = 160, 120
+running = True
+while running:
+    for e in bk.event.get():
+        if e.type == bk.QUIT:
+            running = False
+        elif e.type == bk.MOUSEBUTTONDOWN:
+            x, y = e.pos
+    x += 3 * (bk.key.is_down(bk.K_RIGHT) - bk.key.is_down(bk.K_LEFT))
+    y += 3 * (bk.key.is_down(bk.K_DOWN) - bk.key.is_down(bk.K_UP))
+    bk.mouse.set_cursor("hand" if bk.mouse.is_down(bk.BUTTON_LEFT) else "arrow")
+    screen.fill((20, 24, 32))
+    bk.draw.circle(screen, (240, 170, 60), (x, y), 20)
+    bk.display.flip()
+bk.display.close()
+```
+
 ### mouse.get_pos()
 
 The pointer's `(x, y)` as of the last event you were given.
@@ -1090,6 +1148,15 @@ equals the number and whose `str` is the word.
 
 Keeps a loop to a steady frame rate.
 
+```python
+import brightkiln as bk
+
+clock = bk.Clock()
+for frame in range(3):                                          # your loop
+    ms = clock.tick(100)                                        # waits: at most 100 frames a second
+print(f"{ms} ms since the last frame, {clock.get_fps():.0f} fps")
+```
+
 ### Clock()
 
 Create a clock. Make one before your loop.
@@ -1112,6 +1179,20 @@ automatically inside `event.get()`, `Window.events()` and every frame of a `run(
 your own thread, between your own frames, and never needs locking; its precision is that of your loop. If a program falls
 behind, a repeating timer fires once for the ticks it missed and keeps its rhythm: missed ticks are skipped, never replayed.
 Timers that are due together run in the order they were made. A scheduler holds at most 100,000 timers.
+
+```python
+import brightkiln as bk
+
+clock = bk.Scheduler(manual=True)                               # its time moves only when told to: for tests, replays
+log = []
+clock.after(1200, lambda: log.append("spawn"))                  # once
+blink = clock.every(500, lambda: log.append("blink"))           # again and again
+for _ in range(20):
+    clock.advance(100)
+    clock.update()                                              # runs what is due
+assert log == ["blink", "blink", "spawn", "blink", "blink"]
+blink.cancel()
+```
 
 ### Scheduler(manual=False)
 
@@ -8643,6 +8724,16 @@ How many native audio objects are alive, of every kind (for finding leaks).
 
 Interleaved 32-bit float samples with a sample rate and a channel count (1 to 8).
 
+```python
+from brightkiln import audio
+
+beep = audio.tone(880, 0.2).fade_out(2000)
+beep.save_wav("beep.wav")
+again = audio.load("beep.wav")
+assert (again.sample_rate, again.channels, again.frames) == (48000, 1, 9600)
+assert len(again.slice(0, 4800)) == 4800
+```
+
 ### AudioBuffer(sample_rate=48000, channels=1, frames=0)
 
 Silence. `AudioBuffer.from_samples(samples, sample_rate=48000, channels=1)` copies interleaved floats (any sequence of
@@ -8702,6 +8793,20 @@ Free the native buffer now.
 
 Plays many sounds at once: voices, buses, a limiter and effects. It renders into buffers; to hear it, use an
 `AudioOutput`'s mixer.
+
+```python sound
+from brightkiln import audio
+
+with audio.AudioOutput.default() as speakers:                   # an output's mixer is what you hear
+    mixer = speakers.mixer
+    music = mixer.add_bus("music")
+    mixer.set_bus_volume(music, 0.5)
+    song = mixer.play_stream(audio.AudioStream("song.ogg"), bus=music, loops=0)
+    jump = mixer.load(audio.load("jump.wav"))
+    voice = mixer.play(jump, pan=-0.3)
+    assert mixer.is_playing(song) and mixer.is_playing(voice)
+    mixer.stop(song, fade=4800)
+```
 
 ### Mixer(sample_rate=48000, channels=2)
 
@@ -8815,6 +8920,16 @@ The ranges are those of [the audio guide](audio.md#effects); values outside them
 ## Soundboard
 
 Pads over one mixer.
+
+```python
+from brightkiln import audio
+
+mixer = audio.Mixer()
+board = audio.Soundboard(mixer, "kit")
+board.add_pad(audio.Pad("kick", key=ord("a")), audio.tone(60, 0.15, amplitude=0.8))
+assert board.press_key(ord("a")) == [0]                         # the pads it pressed
+assert board.is_active(0)
+```
 
 ### Soundboard(mixer, name="soundboard")
 

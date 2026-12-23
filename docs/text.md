@@ -38,7 +38,7 @@ library, the Python ones in a temporary folder.
 | rich text in a UI text area (0.36) | `Ui::add_rich_text_area`, `apply_text_style` | `bk_ui_add_rich_text_area`, `bk_ui_apply_text_style` | `Ui.add_rich_text_area`, `apply_text_style` |
 | positions in the text | byte offsets (`usize`) | byte offsets (`size_t`) | `str` indices |
 | Unicode's rules | `brightkiln::unicode` | `bk_unicode_*` | `brightkiln.unicode` |
-| errors | `TextError` | a negative code, `bk_error_message` | `text.TextError` (a `ValueError`) |
+| errors | `TextError` | a negative code, `bk_last_error_message` | `text.TextError` (a `ValueError`) |
 
 Rust and C count positions in UTF-8 bytes; Python counts `str` indices (code points) and converts them on the way
 in and out, so `"naïve"[3:]` is `"ve"` in every Python call. A position inside a character, or past the end, is an
@@ -321,6 +321,31 @@ assert [(s.start, s.end) for s in rich.spans] == [(0, 13), (0, 7)]
 assert rich.spans[0].style.to_css() == "color: #000080"   # named colours read back as hex
 ```
 
+```c
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(text) (text), strlen(text)
+
+int main(void) {
+  BkRichText *rich = NULL;
+  if (bk_rich_text_new(S("one two three"), S("font-size: 18px"), &rich)) return 1;
+  if (bk_rich_text_push_span(rich, 4, 13, S("color: navy"))) return 2;            /* "two three" */
+  if (bk_rich_text_push_span(rich, 4, 7, S("font-style: italic"))) return 3;      /* "two", inside it */
+  if (bk_rich_text_push_span(rich, 0, 6, S("")) != BK_ERR_INVALID) return 4;      /* crosses the navy span */
+
+  if (bk_rich_text_replace_range(rich, 7, 7, S("-ish"))) return 5;                /* typed at the italic span's end */
+  if (bk_rich_text_replace_range(rich, 0, 4, S(""))) return 6;                    /* "one " deleted: the spans move back */
+  uint8_t text[32], css[64];
+  size_t n = 0, start = 0, end = 0;
+  bk_rich_text_text(rich, text, sizeof text, &n);
+  if (n != 13 || memcmp(text, "two-ish three", 13)) return 7;
+  if (bk_rich_text_span(rich, 1, &start, &end, css, sizeof css, &n) || start != 0 || end != 7) return 8;
+  bk_rich_text_free(rich);
+  return 0;
+}
+```
+
 ### Tags and links
 
 A span can carry a tag (0.36): a number of your own, 0 for none, that layout ignores and hit testing reports.
@@ -438,6 +463,36 @@ layout.relayout(width=None, align=text.Align.CENTER)
 assert len(layout.lines()) == 2
 layout.set_width(60)                      # rewrap only
 assert len(layout.lines()) > 2
+```
+
+```c
+#include <math.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(text) (text), strlen(text)
+
+int main(void) {
+  BkFontSet *fonts = NULL;
+  BkRichText *rich = NULL;
+  BkLayout *layout = NULL;
+  if (bk_font_set_new(&fonts) || bk_rich_text_new(S("Kilns fire clay into\nstoneware."), S("font-size: 16px"), &rich)) return 1;
+  if (bk_font_set_layout(fonts, rich, S("{\"width\": 100, \"align\": \"justify\"}"), &layout)) return 2;
+  BkTextLine l[8];
+  size_t n = 0;
+  if (bk_layout_lines(layout, l, 8, &n) || n != 3) return 3;
+  if (l[0].end_kind != BK_TEXT_LINE_WRAP || l[1].end_kind != BK_TEXT_LINE_BREAK || l[2].end_kind != BK_TEXT_LINE_END) return 4;
+  if (fabsf(l[0].x + l[0].width - 100) >= 1e-3f || l[0].hanging <= 0) return 5;   /* justified; its last space hangs */
+
+  /* no width (below 0): lines break at "\n" only */
+  if (bk_layout_relayout(layout, S("{\"align\": \"center\"}")) || bk_layout_set_width(layout, -1)) return 6;
+  if (bk_layout_lines(layout, l, 8, &n) || n != 2) return 7;
+  if (bk_layout_set_width(layout, 60) || bk_layout_lines(layout, l, 8, &n) || n <= 2) return 8;   /* rewrap only */
+  bk_layout_free(layout);
+  bk_rich_text_free(rich);
+  bk_font_set_free(fonts);
+  return 0;
+}
 ```
 
 ## Hit testing: carets and selections
@@ -600,8 +655,52 @@ layout.draw(theirs)
 assert mine.to_bytes() == theirs.to_bytes()
 ```
 
-In C the same loop runs over `bk_layout_glyphs` and `bk_layout_glyph_bitmap`, blending with `bk_surface_set_pixel`
-(the C API guide has it). The UI's laid-out lines give their glyphs the same way (`bk_ui_draw_layout_glyphs`,
+```c
+#include <math.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(text) (text), strlen(text)
+
+int main(void) {
+  BkFontSet *fonts = NULL;
+  BkRichText *rich = NULL;
+  BkLayout *layout = NULL;
+  BkSurface *mine = NULL, *theirs = NULL;
+  if (bk_font_set_new(&fonts) || bk_rich_text_new(S("Own glyphs"), S("font-size: 22px; color: #a03010"), &rich)) return 1;
+  if (bk_font_set_layout(fonts, rich, NULL, 0, &layout)) return 2;
+  if (bk_surface_new(120, 32, &mine) || bk_surface_new(120, 32, &theirs)) return 3;
+
+  BkTextGlyph glyphs[32];
+  size_t count = 0;
+  static uint8_t coverage[64 * 64];
+  if (bk_layout_glyphs(layout, glyphs, 32, &count) || count > 32) return 4;
+  for (size_t i = 0; i < count; i++) {                 /* pens for a layout drawn at (0, 0) */
+    const BkTextGlyph *g = &glyphs[i];
+    BkTextGlyphBitmap b;
+    if (bk_layout_glyph_bitmap(layout, g, coverage, sizeof coverage, &b)) return 5;
+    uint32_t c[4];
+    for (int k = 0; k < 4; k++) c[k] = (uint32_t)roundf(g->color[k] * 255);
+    for (uint32_t row = 0; row < b.height; row++)
+      for (uint32_t col = 0; col < b.width; col++) {
+        uint32_t t = c[3] * coverage[row * b.width + col] + 128;
+        uint32_t a = (t + (t >> 8)) >> 8;              /* alpha times coverage, rounded */
+        if (a) bk_surface_set_pixel(mine, g->pen_x + b.left + (int32_t)col, g->pen_y - b.top + (int32_t)row,
+                                    c[0] << 24 | c[1] << 16 | c[2] << 8 | a);
+      }
+  }
+  if (bk_layout_draw(layout, theirs, 0, 0)) return 6;
+  int same = memcmp(bk_surface_pixels(mine), bk_surface_pixels(theirs), 120 * 32 * 4) == 0;
+  bk_surface_free(theirs);
+  bk_surface_free(mine);
+  bk_layout_free(layout);
+  bk_rich_text_free(rich);
+  bk_font_set_free(fonts);
+  return same ? 0 : 7;
+}
+```
+
+The UI's laid-out lines give their glyphs the same way (`bk_ui_draw_layout_glyphs`,
 `Ui.draw_layout_glyphs`), already placed where the UI draws them.
 
 ## Unicode text
@@ -1037,8 +1136,35 @@ u.key(bk.K_RETURN, True)
 assert u.selected_text(notes) == "Kiln"
 ```
 
-In C: `bk_ui_add_find_bar(ui, parent, field, &bar)`, `bk_ui_open_find_bar(ui, bar, replace)`, `bk_ui_close_find_bar`,
-`bk_ui_is_find_bar_open` and `bk_ui_find_bar_part(ui, bar, BK_UI_FIND_MATCH_CASE, &widget)`.
+```c
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(text) (text), strlen(text)
+
+int main(void) {
+  BkUi *ui = NULL;
+  uint32_t col = 0, notes = 0, bar = 0, match_case = 0;
+  if (bk_ui_new(400, 300, &ui) || bk_ui_add_column(ui, BK_UI_ROOT, &col)) return 1;
+  if (bk_ui_add_text_area(ui, col, S("Fire the kiln. Kilns cool slowly."), &notes)) return 2;
+  if (bk_ui_add_find_bar(ui, col, notes, &bar)) return 3;
+  if (bk_ui_find_bar_part(ui, bar, BK_UI_FIND_MATCH_CASE, &match_case)) return 4;
+  bk_ui_set_text(ui, match_case, S("Respecter la casse"));
+
+  bk_ui_set_text_selection(ui, notes, 9, 13);          /* "kiln" */
+  bk_ui_focus(ui, notes);
+  bk_ui_key(ui, BK_K_F, 1, BK_UI_MOD_CTRL);
+  bk_ui_key(ui, BK_K_RETURN, 1, 0);
+  uint8_t text[16];
+  size_t n = 0;
+  bk_ui_selected_text(ui, notes, text, sizeof text, &n);
+  bk_ui_free(ui);
+  return n == 4 && memcmp(text, "Kiln", 4) == 0 ? 0 : 5;
+}
+```
+
+In C, `bk_ui_open_find_bar(ui, bar, replace)` and `bk_ui_close_find_bar` open and close it, and
+`bk_ui_is_find_bar_open` tells.
 
 ## Text layers
 
@@ -1160,7 +1286,7 @@ otherwise. Box drawing and block elements come with bk_mono, the terminal's font
 ## Errors and limits
 
 - Styles that do not read are errors with their reason and byte offset (`TextError`, `BK_ERR_INVALID` with
-  `bk_error_message`, `text.TextError`); so are spans crossing others or past the text's end, positions inside a
+  `bk_last_error_message`, `text.TextError`); so are spans crossing others or past the text's end, positions inside a
   character, and families a set lacks where one is named (`set_generic`, `push_fallback`).
 - Font files are read by brightkiln's own reader, which refuses damaged tables with an error (nothing is added to
   the set) and never panics or reads past a file. A glyph whose outline is damaged draws nothing.

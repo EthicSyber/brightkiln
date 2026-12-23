@@ -207,6 +207,59 @@ assert zipfile.ZipFile(io.BytesIO(w.finish())).read("archive/old.txt") == b"bzip
 assert compress.safe_path("archive/./old.txt") == "archive/old.txt"
 ```
 
+```rust
+use brightkiln::compress::zip::{safe_path, EntryOptions, ZipLimits, ZipReader, ZipWriter};
+
+let mut w = ZipWriter::new(Vec::new());
+w.add("old.txt", &b"some old text ".repeat(20), &EntryOptions::default()).unwrap();
+let old = w.finish().unwrap();
+
+let mut r = ZipReader::from_bytes(&old, &ZipLimits::default()).unwrap();
+let entry = r.entries()[0].clone();
+let raw = r.raw_data(0).unwrap(); // the compressed bytes, as stored
+let mut w = ZipWriter::new(Vec::new());
+w.add_raw(&entry, &raw, Some("archive/old.txt")).unwrap(); // copied without recompressing
+let copy = w.finish().unwrap();
+let mut r = ZipReader::from_bytes(&copy, &ZipLimits::default()).unwrap();
+assert_eq!(r.read_name("archive/old.txt").unwrap(), b"some old text ".repeat(20));
+
+assert_eq!(safe_path("archive/./old.txt").unwrap(), "archive/old.txt"); // before writing it to disk
+assert!(safe_path("../../etc/passwd").is_err());
+```
+
+```c
+#include <stdint.h>
+#include <string.h>
+#include "brightkiln.h"
+
+int main(void) {
+    BkZipWriter *w = NULL;
+    BkZipReader *r = NULL;
+    uint8_t *zip = NULL, *copy = NULL, *data = NULL;
+    size_t zip_len = 0, copy_len = 0, len = 0, at = 0;
+    if (bk_zip_writer_new(&w) || bk_zip_writer_add(w, "old.txt", 7, (const uint8_t *)"some old text", 13, NULL, 0)) return 1;
+    if (bk_zip_writer_finish(w, &zip, &zip_len) || bk_zip_writer_free(w)) return 2;
+
+    if (bk_zip_reader_from_bytes(zip, zip_len, NULL, 0, &r) || bk_zip_writer_new(&w)) return 3;
+    if (bk_zip_writer_add_raw(w, r, 0, "archive/old.txt", 15)) return 4;      /* copied without recompressing */
+    if (bk_zip_writer_finish(w, &copy, &copy_len) || bk_zip_writer_free(w) || bk_zip_reader_free(r)) return 5;
+
+    if (bk_zip_reader_from_bytes(copy, copy_len, NULL, 0, &r)) return 6;
+    if (bk_zip_reader_find(r, "archive/old.txt", 15, &at) != 1 || bk_zip_reader_read(r, at, &data, &len)) return 7;
+    int ok = len == 13 && memcmp(data, "some old text", 13) == 0;
+
+    uint8_t path[64];
+    size_t path_len = 0;
+    ok = ok && bk_zip_safe_path("archive/./old.txt", 17, path, sizeof path, &path_len) == BK_OK && path_len == 15;
+    ok = ok && bk_zip_safe_path("../../etc/passwd", 16, path, sizeof path, &path_len) == BK_ERR_INVALID;
+    bk_buffer_free(data, len);
+    bk_zip_reader_free(r);
+    bk_buffer_free(copy, copy_len);
+    bk_buffer_free(zip, zip_len);
+    return ok ? 0 : 8;
+}
+```
+
 ## ZIP64, limits and errors
 
 **ZIP64** is read wherever it appears, and written when an entry, an offset or the entry count needs it
@@ -261,4 +314,35 @@ file[crc] ^= 1;
 let e = ZipReader::from_bytes(&file, &ZipLimits::default()).unwrap().read(0).unwrap_err();
 assert_eq!(e.kind, ErrorKind::Checksum);
 println!("{e}"); // entry 0: its CRC-32 does not match its data at byte ...
+```
+
+```c
+#include <stdint.h>
+#include <string.h>
+#include "brightkiln.h"
+
+int main(void) {
+    static const uint8_t zeros[100000];
+    BkZipWriter *w = NULL;
+    BkZipReader *r = NULL;
+    uint8_t *zip = NULL, *data = NULL;
+    size_t zip_len = 0, len = 0;
+    if (bk_zip_writer_new(&w) || bk_zip_writer_add(w, "big.bin", 7, zeros, sizeof zeros, NULL, 0)) return 1;
+    if (bk_zip_writer_finish(w, &zip, &zip_len) || bk_zip_writer_free(w)) return 2;
+
+    const char *small = "{\"max_entry_size\": 50000}";
+    if (bk_zip_reader_from_bytes(zip, zip_len, small, strlen(small), &r)) return 3;
+    if (bk_zip_reader_read(r, 0, &data, &len) != BK_ERR_LIMIT) return 4;
+    bk_zip_reader_free(r);
+
+    zip[zip_len - 22 - 46 - 7 + 16] ^= 1;   /* the central directory's CRC of the entry */
+    if (bk_zip_reader_from_bytes(zip, zip_len, NULL, 0, &r)) return 5;
+    if (bk_zip_reader_read(r, 0, &data, &len) != BK_ERR_DECODE) return 6;
+    uint32_t kind = 0;
+    uint64_t offset = 0;
+    bk_compress_error(&kind, &offset);
+    bk_zip_reader_free(r);
+    bk_buffer_free(zip, zip_len);
+    return kind == BK_COMPRESS_E_CHECKSUM ? 0 : 7;
+}
 ```

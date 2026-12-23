@@ -11,6 +11,21 @@
 //!   geometry and hit testing by grapheme cluster (see "Lines"), drawn onto surfaces ([`Layout::draw`]) and GPU
 //!   canvases (`Canvas::draw_layout`, with the `gpu` feature).
 //!
+//! ```
+//! use brightkiln::text::{FontSet, LayoutOptions, RichText, Style};
+//! use brightkiln::{Color, Surface};
+//!
+//! let fonts = FontSet::new(); // holds bk_sans, the built-in font
+//! let mut rich = RichText::new("Hello, bold world", Style::from_css("font-size: 20px; color: #203040").unwrap());
+//! rich.push_span(7..11, Style::from_css("font-weight: bold").unwrap()).unwrap();
+//! let layout = fonts.layout(&rich, &LayoutOptions::new().width(110.0));
+//! assert_eq!(layout.lines().len(), 2); // wrapped after "bold "
+//!
+//! let mut page = Surface::new(120, 60);
+//! page.fill(Color::new(255, 255, 255, 255));
+//! layout.draw(&fonts, &mut page, 4, 4);
+//! ```
+//!
 //! Right-to-left text is laid out left to right in the order it is stored until bidi reordering comes (with
 //! shaping, in Type III).
 //!

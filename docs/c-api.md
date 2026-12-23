@@ -153,7 +153,7 @@ int main(void) {
   const uint8_t *ttf = bk_font_builtin_data(&len);    /* the library's own bytes: do not free */
   if (!ttf || len < 4 || ttf[0] != 0 || ttf[1] != 1) return 5;
   BkFont *copy = NULL;
-  bk_font_load(ttf, len, &copy);              /* draws exactly like bk_font_builtin() */
+  bk_font_load(ttf, len, &copy);              /* draws exactly like the built-in font */
   if (!copy) return 6;
 
   bk_font_free(copy);
@@ -188,7 +188,7 @@ into UTF-8 text (an offset inside a UTF-8 sequence, or text that is not UTF-8, g
   typing at a span's end joins it; spans left empty go), `_text`, `_root`, `_span_count` and `_span`. A span can
   carry a tag (0.36): `bk_rich_text_push_span_tagged(rich, start, end, css, len, tag)` adds one with a number of
   yours (0 for none; a link's target in a table you keep, say), `bk_rich_text_span_tag` reads it back.
-- **Layouts** (`BkLayout`, from `bk_font_set_layout(set, rich, options)`): options are text, `{"width": 200,
+- **Layouts** (`BkLayout`, from `bk_font_set_layout(set, rich, options, len, &layout)`): options are text, `{"width": 200,
   "align": "center", "tab_size": 4}` (`width` in pixels, left out for no wrapping; `align` one of `start` or
   `left`, `end` or `right`, `center`, `justify`; tab stops every `tab_size` spaces, 8 by default). A layout owns a
   copy of its text and its set, so both may be freed first. `bk_layout_relayout` changes the options it is given
@@ -271,6 +271,25 @@ code point as `wcwidth` counts), `bk_unicode_script` (the ISO 15924 code, `Zyyy`
 (0.36): `bk_unicode_find` gives the matches of a query as `BkFindMatch` byte ranges, ignoring case unless `flags` has
 `BK_FIND_MATCH_CASE`, whole words only with `BK_FIND_WHOLE_WORD`, and `bk_unicode_fold_case` folds case away.
 
+```c
+#include <stdint.h>
+#include <string.h>
+#include "brightkiln.h"
+
+int main(void) {
+  const char *s = "Hi \xf0\x9f\x91\x8b\xf0\x9f\x8f\xbd!";          /* "Hi", a waving hand with a skin tone, "!" */
+  size_t cuts[16], n = 0, cells = 0;
+  if (bk_unicode_graphemes(s, strlen(s), cuts, 16, &n)) return 1;
+  if (n != 6 || cuts[4] - cuts[3] != 8) return 2;           /* H, i, a space, the hand (8 bytes), "!" */
+  if (bk_unicode_width(s, strlen(s), 0, &cells) || cells != 6) return 3;     /* the hand is two cells wide */
+
+  const char *text = "Stra\xc3\x9f" "e, STRASSE";            /* "Strasse" twice, once with a sharp s */
+  BkFindMatch found[4];
+  if (bk_unicode_find(text, strlen(text), "strasse", 7, BK_FIND_WHOLE_WORD, found, 4, &n)) return 4;
+  return n == 2 && found[0].start == 0 && found[0].end == 7 && found[1].start == 9 ? 0 : 5;
+}
+```
+
 ## Drawing on surfaces
 
 A `BkSurface` is an RGBA image in memory. Every drawing call takes any `int32_t` coordinates (what falls outside the
@@ -328,16 +347,16 @@ int main(void) {
 ## The GPU
 
 With `BK_GPU` defined (and a library built with the `gpu` feature), the same drawing runs on the graphics card.
-`bk_gpu_context_new()` opens a device without a window (`NULL` if there is none; free with `bk_gpu_context_free`), and
-`bk_gpu_context_adapter_name(ctx, buf, cap)` describes it (copied to `buf`, not zero-terminated; returns the full
-length). A GPU window has its own context and a canvas (see [More than one window](#more-than-one-window)).
+`bk_gpu_context_new(&ctx)` opens a device without a window (`BK_ERR_GPU` if there is none; free with
+`bk_gpu_context_free`), and `bk_gpu_context_adapter_name(ctx, buf, cap, &len)` describes it (copied to `buf`, not
+zero-terminated; the full length in `len`). A GPU window has its own context and a canvas (see [More than one window](#more-than-one-window)).
 
-- **Canvases:** `bk_gpu_canvas_new(ctx, w, h)` (`NULL` on failure; free with `bk_gpu_canvas_free`, never a window's
-  own canvas), `bk_gpu_canvas_width` and `bk_gpu_canvas_height`. Drawing is queued: `bk_gpu_canvas_flush(c)` sends
-  it to the GPU, and `bk_gpu_canvas_read(c)` flushes and copies the canvas into a new `BkSurface` (`NULL` on failure).
+- **Canvases:** `bk_gpu_canvas_new(ctx, w, h, &canvas)` (free with `bk_gpu_canvas_free`, never a window's own
+  canvas), `bk_gpu_canvas_width` and `bk_gpu_canvas_height`. Drawing is queued: `bk_gpu_canvas_flush(c)` sends
+  it to the GPU, and `bk_gpu_canvas_read(c, &surface)` flushes and copies the canvas into a new `BkSurface`.
   `bk_gpu_canvas_clear(c, rgba)` fills the whole canvas, discarding what was drawn before it.
-- **Images:** `bk_gpu_image_new(ctx, surface)` uploads a surface (`NULL` on failure; free with `bk_gpu_image_free`;
-  `bk_gpu_image_width` and `bk_gpu_image_height`); `bk_gpu_window_image_new(window, surface)` makes one for a window's
+- **Images:** `bk_gpu_image_new(ctx, surface, &image)` uploads a surface (free with `bk_gpu_image_free`;
+  `bk_gpu_image_width` and `bk_gpu_image_height`); `bk_gpu_window_image_new(window, surface, &image)` makes one for a window's
   canvas. `bk_gpu_blit(canvas, image, x, y)` draws it; the image and canvas must belong to the same context
   (`BK_ERR_INVALID` otherwise). `bk_gpu_canvas_blit_ex` is under [Sprites and clipping](#sprites-and-clipping).
 - **Shapes,** with the same arguments and the same pixels as the surface calls (within 2 per channel):
@@ -347,8 +366,8 @@ length). A GPU window has its own context and a canvas (see [More than one windo
   `bk_gpu_canvas_draw_particle_set(canvas, set, &style, image, camera)` and `bk_gpu_canvas_draw_emitter(canvas,
   emitter, &style, image, camera)` draw in one batch what the `bk_surface_draw_*` twins draw (see
   [Particles](#particles)); the image must belong to the canvas's context.
-- **The GPU window's twins** of the software window's calls work the same way: `bk_gpu_window_open(w, h, title)` (main
-  thread; `NULL` on failure), `bk_gpu_window_set_title`, `bk_gpu_window_set_size` (`bk_display_set_title(d, title)`
+- **The GPU window's twins** of the software window's calls work the same way: `bk_gpu_window_open(w, h, title, &window)`
+  (main thread), `bk_gpu_window_set_title`, `bk_gpu_window_set_size` (`bk_display_set_title(d, title)`
   and `bk_display_set_size(d, w, h)` for the software window: a zero-terminated title, and a size in logical pixels
   that the window system may decline), `bk_gpu_window_adapter_name` (like the context's),
   [input](#input) (`bk_gpu_window_key_down`, `bk_gpu_window_pressed_keys`, `bk_gpu_window_pointer_state`,
@@ -358,9 +377,7 @@ length). A GPU window has its own context and a canvas (see [More than one windo
   `bk_gpu_window_set_window_mode`, `bk_gpu_window_monitor_count`, `bk_gpu_window_current_monitor`,
   `bk_gpu_window_monitor_info`, `bk_gpu_window_monitor_name`, `bk_gpu_window_video_modes`).
 
-A GPU program needs a device, so this example is not run by the tests:
-
-```
+```c gpu
 #define BK_GPU 1
 #include <stdint.h>
 #include <stdio.h>
@@ -416,14 +433,47 @@ You can also ask for the current state instead of watching events:
 
 ```
 int32_t bk_display_key_down(const BkDisplay *d, int32_t key);                          /* 1 held, 0 not */
-size_t  bk_display_pressed_keys(const BkDisplay *d, int32_t *out, size_t cap);         /* the keys held; returns how many */
+int32_t bk_display_pressed_keys(const BkDisplay *d, int32_t *out, size_t cap, size_t *out_count); /* the keys held */
 int32_t bk_display_pointer_state(const BkDisplay *d, BkPointerState *out);             /* pointer, buttons, mods, focus */
 int32_t bk_display_set_key_repeat(BkDisplay *d, int32_t enabled);
 int32_t bk_display_set_cursor_visible(const BkDisplay *d, int32_t visible);
 int32_t bk_display_set_cursor_grab(const BkDisplay *d, uint32_t mode);                 /* 0 free, 1 confined, 2 locked */
 int32_t bk_display_set_cursor(const BkDisplay *d, uint32_t shape);                     /* a BK_CURSOR_* shape */
 uint32_t bk_display_cursor(const BkDisplay *d);                                        /* the shape set */
-size_t  bk_display_drop_path(const BkDisplay *d, uint32_t serial, uint8_t *buf, size_t cap); /* a dropped file's path */
+int32_t bk_display_drop_path(const BkDisplay *d, uint32_t serial, uint8_t *buf, size_t cap,
+                             size_t *out_len);                                         /* a dropped file's path */
+```
+
+A polling loop takes the events that came, asks for the state, draws and shows the frame:
+
+```c window
+#include <stdio.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkDisplay *d = NULL;
+  BkSurface *s = NULL;
+  if (bk_display_open(320, 240, "arrows move, a click jumps", &d)) {
+    fprintf(stderr, "could not open a window\n");
+    return 1;
+  }
+  bk_display_surface(d, &s);                                  /* the window's own: never free it */
+  int x = 160, y = 120, running = 1;
+  while (running) {
+    BkInputEvent e;
+    while (bk_display_poll(d, &e) == 1) {
+      if (e.kind == BK_EV_QUIT) running = 0;
+      if (e.kind == BK_EV_KEYDOWN && e.a == BK_K_ESCAPE) running = 0;
+      if (e.kind == BK_EV_MOUSEDOWN) x = e.b, y = e.c;         /* a: the button; b and c: where */
+    }
+    x += 3 * (bk_display_key_down(d, BK_K_RIGHT) == 1) - 3 * (bk_display_key_down(d, BK_K_LEFT) == 1);
+    y += 3 * (bk_display_key_down(d, BK_K_DOWN) == 1) - 3 * (bk_display_key_down(d, BK_K_UP) == 1);
+    bk_surface_fill(s, 0x141820ffu);
+    bk_draw_circle(s, x, y, 20, 0xf0aa3cffu);
+    bk_display_flip(d);
+  }
+  return bk_display_close(d) == BK_OK ? 0 : 2;
+}
 ```
 
 Every one of these has a `bk_gpu_window_` twin for the GPU window. The state answers as of the last event you were
@@ -440,15 +490,15 @@ constants are always built, because a UI reports them without a window (`bk_ui_c
 drag enters it, and `BK_EV_DROPCANCEL` (17) when the drag leaves without a drop (15 is not used by windows). For the
 two file events, `text` holds the path (cut to fit `BK_TEXT_CAP`), `a` the file's place in its drop (0 for the first),
 `c` the path's serial and `d` its full length in bytes. When `d` is `BK_TEXT_CAP` or more, fetch the whole path by its
-serial with `bk_display_drop_path`, which copies it (no terminator) and returns its length; each window keeps its last
-256 paths, and 0 means the serial is not kept. A dropped-file event is never dropped from a full queue. The events
+serial with `bk_display_drop_path`, which copies it (no terminator) and gives its length; each window keeps its last
+256 paths, and a length of 0 means the serial is not kept. A dropped-file event is never dropped from a full queue. The events
 carry no pointer position. They are reported on macOS, Windows and X11, not yet on Wayland.
 
 ```
 if (e.kind == BK_EV_DROPFILE) {
-  size_t n = (size_t)e.d;
+  size_t n = (size_t)e.d, len = 0;
   char *path = malloc(n + 1);
-  if (path && bk_display_drop_path(d, (uint32_t)e.c, (uint8_t *)path, n) == n) {
+  if (path && !bk_display_drop_path(d, (uint32_t)e.c, (uint8_t *)path, n, &len) && len == n) {
     path[n] = 0;
     open_file(path);
   }
@@ -470,7 +520,7 @@ if (e.kind == BK_EV_MOUSEDOWN && e.a == 1) {
 }
 ```
 
-Keys have one table: `bk_key_count()` and `bk_key_info()` list every key with its code, its constant's name and a
+Keys have one table: `bk_key_count` and `bk_key_info` list every key with its code, its constant's name and a
 readable name, which is how the Python constants are generated.
 
 ## Timers
@@ -478,17 +528,29 @@ readable name, which is how the Python constants are generated.
 A `BkTimers` scheduler holds no function pointers: you add a timer and get an id, and ask which ids are due. Keep your own
 table of what each id means. That keeps the interface the same in every language.
 
-```
-BkTimers *t = NULL;
-bk_timers_new(0, &t);                       /* 0: real time; nonzero: a manual clock (see bk_timers_advance) */
-uint32_t blink, spawn;
-bk_timers_add(t, 500, 500, &blink);                   /* first in 500 ms, then every 500 ms */
-bk_timers_add(t, 2000, 0, &spawn);                    /* once, in 2000 ms (repeat 0 = one-shot) */
+```c
+#include <stdint.h>
+#include "brightkiln.h"
 
-uint32_t due[16];
-size_t n = bk_timers_poll(t, due, 16);                /* in your loop: the ids that are due now, earliest first */
-for (size_t i = 0; i < n; i++) { /* ... what each id means is up to you ... */ }
-bk_timers_free(t);
+int main(void) {
+  BkTimers *t = NULL;
+  uint32_t blink = 0, spawn = 0, due[16];
+  if (bk_timers_new(1, &t)) return 1;                       /* 0: real time; 1: a clock moved by hand, as here */
+  bk_timers_add(t, 500, 500, &blink);                       /* first in 500 ms, then every 500 ms */
+  bk_timers_add(t, 1200, 0, &spawn);                        /* once, in 1200 ms (repeat 0) */
+
+  int blinks = 0, spawns = 0;
+  for (int frame = 0; frame < 20; frame++) {                /* your loop */
+    bk_timers_advance(t, 100);                              /* (a real clock moves by itself) */
+    size_t n = bk_timers_poll(t, due, 16);                  /* the ids that are due now, earliest first */
+    for (size_t i = 0; i < n; i++) {
+      if (due[i] == blink) blinks++;
+      if (due[i] == spawn) spawns++;
+    }
+  }
+  bk_timers_free(t);
+  return blinks == 4 && spawns == 1 ? 0 : 2;
+}
 ```
 
 A repeating timer that fell behind is reported once and keeps its rhythm (missed ticks are skipped). `bk_timers_cancel`,
@@ -536,18 +598,59 @@ thread waiting holds up no other call). They say that something changed, not wha
 `bk_img_folder_open`, which does and gives the entries added, removed and changed. `bk_folder_watch_is_live` is 0 once
 the folder itself is gone; `bk_folder_watch_free` ends the watch (`bk_folder_watch_live_handles` counts those not freed).
 
+```c
+#include <stdio.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkFolderWatch *watch = NULL;
+  if (bk_folder_watch_new(".", 1, &watch)) return 1;
+  FILE *f = fopen("new.txt", "w");
+  if (!f || fclose(f)) return 2;
+  int told = bk_folder_watch_wait(watch, 10000);            /* returns as soon as the system tells of it */
+  bk_folder_watch_free(watch);
+  return told == 1 ? 0 : 3;
+}
+```
+
 ## Callback main loops
 
 Windows run their main loop through function pointers, so frames keep coming while the OS is busy with the
 window:
 
-```
-int32_t on_event(void *user, const BkInputEvent *event);   /* return 0 to stop, nonzero to continue */
-int32_t on_frame(void *user, BkGpuWindow *window);         /* draw on the window's canvas; return 0 to stop */
-bk_gpu_window_run(window, on_event, on_frame, user_data, 0 /* fps: 0 = display refresh */);
+```c window
+#include <stdio.h>
+#include "brightkiln.h"
+
+static int32_t on_event(void *user, const BkInputEvent *e) {
+  (void)user;
+  return e->kind != BK_EV_QUIT;                             /* 0 stops the loop */
+}
+
+static int32_t on_frame(void *user, BkDisplay *d) {
+  int *x = user;
+  BkSurface *s = NULL;
+  bk_display_surface(d, &s);
+  bk_surface_fill(s, 0x141820ffu);
+  bk_draw_circle(s, *x = (*x + 2) % 320, 120, 20, 0xf0aa3cffu);
+  return 1;                                                 /* show it and go on; 0 stops the loop */
+}
+
+int main(void) {
+  BkDisplay *d = NULL;
+  int x = 0;
+  if (bk_display_open(320, 240, "a run loop", &d)) {
+    fprintf(stderr, "could not open a window\n");
+    return 1;
+  }
+  int32_t code = bk_display_run(d, on_event, on_frame, &x, 60);   /* fps; 0: as fast as it can */
+  bk_display_close(d);
+  return code == BK_OK ? 0 : 2;
+}
 ```
 
-`bk_display_run` does the same for the software window. The frame callback must not call the flip function:
+`bk_gpu_window_run` does the same for a GPU window, whose frame callback draws on its canvas (with `fps` 0 at the
+display's rate). The frame callback must not call the flip function:
 the loop presents the frame itself.
 
 ## Window size and high-DPI screens
@@ -607,7 +710,7 @@ with 0 one per logical pixel. Mouse positions are always in the surface's pixels
 (minimized) the surface keeps its size. `bk_surface_resize` resizes any surface the same way.
 
 ```
-BkDisplay *bk_display_open_ex(const BkWindowOptions *opts, const char *title, size_t title_len);
+int32_t bk_display_open_ex(const BkWindowOptions *opts, const char *title, size_t title_len, BkDisplay **out_display);
 int32_t bk_display_set_surface_mode(BkDisplay *d, uint32_t mode, int32_t high_dpi); /* switch at any time */
 int32_t bk_display_surface_mode(const BkDisplay *d);                                /* BK_SURFACE_FIXED or _FOLLOW */
 int32_t bk_display_high_dpi(const BkDisplay *d);
@@ -671,14 +774,16 @@ int32_t bk_display_window_mode_changing(const BkDisplay *d);     /* 1 while a mo
 int32_t bk_display_monitor_count(const BkDisplay *d);
 int32_t bk_display_current_monitor(const BkDisplay *d, uint32_t *out);     /* BK_ERR_INVALID if unknown */
 int32_t bk_display_monitor_info(const BkDisplay *d, uint32_t i, BkMonitorInfo *out);
-size_t bk_display_monitor_name(const BkDisplay *d, uint32_t i, uint8_t *buf, size_t cap);
-size_t bk_display_video_modes(const BkDisplay *d, uint32_t i, BkVideoMode *out, size_t cap); /* largest first */
+int32_t bk_display_monitor_name(const BkDisplay *d, uint32_t i, uint8_t *buf, size_t cap, size_t *out_len);
+int32_t bk_display_video_modes(const BkDisplay *d, uint32_t i, BkVideoMode *out, size_t cap,
+                               size_t *out_count);                       /* largest first */
 int32_t bk_display_monitor_profile(const BkDisplay *d, uint32_t i, uint8_t **out_data, size_t *out_len); /* ICC bytes */
 int32_t bk_display_pixel_profile(const BkDisplay *d, BkImgProfile **out_profile);
 
 int32_t bk_gpu_window_vsync(const BkGpuWindow *d);                 /* BK_VSYNC_* in use */
 int32_t bk_gpu_window_set_vsync(BkGpuWindow *d, uint32_t mode);    /* returns the mode now in use */
-size_t bk_gpu_window_vsync_modes(const BkGpuWindow *d, uint32_t *out, size_t cap); /* always has BK_VSYNC_FIFO */
+int32_t bk_gpu_window_vsync_modes(const BkGpuWindow *d, uint32_t *out, size_t cap,
+                                  size_t *out_count);              /* always has BK_VSYNC_FIFO */
 ```
 
 A mode change asked for while an earlier one is still under way (going in and out of fullscreen is animated on some
@@ -743,7 +848,10 @@ give `BK_ERR_INVALID`; return 0 to stop the loop, then close it. Calling a run c
 All windows share the loop's `fps`; with `fps` 0, GPU windows using `BK_VSYNC_FIFO` each wait for the display, so
 several of them share its rate: give the loop an `fps`, or use `BK_VSYNC_IMMEDIATE` on the extra windows.
 
-```
+```c window
+#include <stdio.h>
+#include "brightkiln.h"
+
 static int32_t draw_tool(void *user, BkDisplay *tool) {
   (void)user;
   BkSurface *s = NULL;
@@ -760,22 +868,26 @@ static int32_t draw_game(void *user, BkDisplay *game) {
   return 1;
 }
 
-BkDisplay *game = NULL;
-bk_display_open(320, 180, "game", &game);
-BkDisplay *tool = NULL;
-bk_display_open(160, 120, "tool", &tool);
-BkDisplayFrameFn f = {NULL, draw_tool, NULL};
-bk_display_set_on_frame(tool, &f);
-bk_display_run(game, NULL, draw_game, NULL, 60);  /* closing the tool hides it; closing the game stops */
-bk_display_close(tool);
-bk_display_close(game);
+int main(void) {
+  BkDisplay *game = NULL, *tool = NULL;
+  if (bk_display_open(320, 180, "game", &game) || bk_display_open(160, 120, "tool", &tool)) {
+    fprintf(stderr, "could not open the windows\n");
+    return 1;
+  }
+  BkDisplayFrameFn f = {NULL, draw_tool, NULL};
+  bk_display_set_on_frame(tool, &f);
+  bk_display_run(game, NULL, draw_game, NULL, 60);  /* closing the tool hides it; closing the game stops */
+  bk_display_close(tool);
+  bk_display_close(game);
+  return 0;
+}
 ```
 
 ```
 uint32_t bk_display_window_id(const BkDisplay *d);
 uint32_t bk_gpu_window_id(const BkGpuWindow *d);
-BkGpuWindow *bk_gpu_window_open_shared(const BkWindowOptions *opts, const char *title, size_t title_len,
-                                       const BkGpuContext *ctx);
+int32_t bk_gpu_window_open_shared(const BkWindowOptions *opts, const char *title, size_t title_len,
+                                  const BkGpuContext *ctx, BkGpuWindow **out_window);
 int32_t bk_display_set_on_frame(BkDisplay *d, const BkDisplayFrameFn *cb);
 int32_t bk_display_has_on_frame(const BkDisplay *d);
 int32_t bk_gpu_window_set_on_frame(BkGpuWindow *d, const BkGpuFrameFn *cb);
@@ -1099,8 +1211,8 @@ int main(void) {
 
 On the GPU, `bk_gpu_canvas_to_image` copies a canvas, as it is now, into a new `BkGpuImage` without leaving the GPU
 (render to texture): draw something once, then blit it scaled, turned or faded like any image, even onto the same
-canvas. For a window, make the offscreen canvas on `bk_gpu_window_context(window)` (a new context handle; free it
-with `bk_gpu_context_free`) so its images can be drawn on the window's canvas.
+canvas. For a window, make the offscreen canvas on `bk_gpu_window_context(window, &ctx)` (a new context handle; free
+it with `bk_gpu_context_free`) so its images can be drawn on the window's canvas.
 
 ## Collision
 
@@ -2040,7 +2152,7 @@ viewport, and a removed or never-made id is `BK_ERR_INVALID` (as is a call that 
   `_set_max_chars` (null for no limit)/`_max_chars`, `_type_text`; `bk_ui_viewport_point` maps a physical pixel to
   image pixels (1 inside, 0 outside). Your own `set` calls queue no events.
 - **Focus and input**: `bk_ui_focus`, `_focused` (1 with the id, 0 for none), `_clear_focus`,
-  `_set_key_nav`/`_key_nav`; `bk_ui_key(code, down, mods)` with `BK_K_*` codes and `BK_UI_MOD_*` bits (the actions
+  `_set_key_nav`/`_key_nav`; `bk_ui_key(ui, code, down, mods)` with `BK_K_*` codes and `BK_UI_MOD_*` bits (the actions
   layer's bits: Ctrl 1, Shift 2, Alt 4, Super 8, not the window's `BK_MOD_*`); `bk_ui_pointer_moved`,
   `_pointer_button`, `_pointer_left`; `bk_ui_handle_event` (`BK_WINDOW`) takes a `BkInputEvent` and converts its
   modifiers itself; `bk_ui_handle_actions` reads a `BkActions` through a `BkUiNav` of action ids. Each input call
@@ -3700,6 +3812,44 @@ int main(void) {
   checks that everything is closed.
 - **Leaks**: `bk_data_doc_live_handles`, `bk_data_reader_live_handles` and `bk_data_writer_live_handles` count the
   documents, readers and writers not yet freed (`bk_ecs_entity_map_live_handles` the entity maps).
+
+```c
+#include <stdint.h>
+#include <string.h>
+#include "brightkiln.h"
+
+int main(void) {
+  /* JSON arriving in pieces, as from a network: add up its numbers without keeping it */
+  const char *pieces[] = {"{\"scores\": [12, 3", "0, 8", "], \"name\": \"Ada\"}"};
+  BkDataReader *r = NULL;
+  BkDataEvent e;
+  if (bk_data_reader_new(BK_DATA_JSON, NULL, &r)) return 1;
+  int64_t sum = 0;
+  for (size_t next = 0;;) {
+    int32_t got = bk_data_reader_next(r, &e);
+    if (got == BK_DATA_END) break;
+    if (got < 0) return 2;                                  /* bk_data_error_position says where */
+    if (got == BK_DATA_NEED_MORE) {
+      if (next < 3) bk_data_reader_feed(r, (const uint8_t *)pieces[next], strlen(pieces[next])), next++;
+      else bk_data_reader_finish(r);
+    } else if (e.kind == BK_DATA_EV_INT) {
+      sum += e.i;
+    }
+  }
+  bk_data_reader_free(r);
+
+  BkDataWriter *w = NULL;
+  BkDataEvent list = {.kind = BK_DATA_EV_START_ARRAY}, value = {.kind = BK_DATA_EV_INT, .i = sum};
+  BkDataEvent end = {.kind = BK_DATA_EV_END_ARRAY};
+  uint8_t text[32];
+  size_t n = 0;
+  if (bk_data_writer_new(BK_DATA_JSON, NULL, &w)) return 3;
+  if (bk_data_writer_write(w, &list) || bk_data_writer_write(w, &value) || bk_data_writer_write(w, &end)) return 4;
+  if (bk_data_writer_finish(w) || bk_data_writer_take(w, text, sizeof text, &n)) return 5;
+  bk_data_writer_free(w);
+  return sum == 50 && n >= 4 && memcmp(text, "[50]", 4) == 0 ? 0 : 6;
+}
+```
 
 ### Components as data
 

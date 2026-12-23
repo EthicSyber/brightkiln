@@ -2302,6 +2302,26 @@ impl Shown for Display {
 
 impl Display {
     /// Open a `w` x `h` window (logical pixels) with a fixed surface of that size, scaled to fill the window.
+    ///
+    /// ```no_run
+    /// use brightkiln::keys::{BK_K_LEFT, BK_K_RIGHT};
+    /// use brightkiln::{Color, Display, BK_EV_QUIT};
+    ///
+    /// let mut d = Display::open(320, 240, "the arrows move it").unwrap();
+    /// let mut x = 160;
+    /// 'game: loop {
+    ///     while let Some(e) = d.poll() {
+    ///         if e.kind == BK_EV_QUIT {
+    ///             break 'game;
+    ///         }
+    ///     }
+    ///     x += 3 * (i32::from(d.key_down(BK_K_RIGHT)) - i32::from(d.key_down(BK_K_LEFT)));
+    ///     d.surface().fill(Color::new(20, 24, 32, 255));
+    ///     d.surface().circle(x, 120, 20, Color::new(240, 170, 60, 255));
+    ///     d.flip().unwrap();
+    ///     std::thread::sleep(std::time::Duration::from_millis(16));
+    /// }
+    /// ```
     pub fn open(w: u32, h: u32, title: &str) -> Result<Self, WindowError> {
         Self::open_with(&WindowOptions::new(w, h), title)
     }

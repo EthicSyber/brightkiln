@@ -648,10 +648,19 @@ spawn shapes and ECS kinds already taking words, 1c3's open point is closed.
 calls. Found: `audio::analysis` (`spectrum`, `goertzel`, `dominant_frequency`) has no C or Python calls; listed below
 rather than added here, since 5a changes documentation.
 
+## 5a3: done
+
+The 17 sections, C and Python examples in their references, module examples in rustdoc. The C guide's calls had
+drifted (16 of them, from 1c1 to 1c3's changes of results and out-parameters): `test_the_docs_calls_match_the_header`
+now holds them to the header. Seen, not changed: the UI's modifier bits (`BK_UI_MOD_CTRL` 1) and the window's
+(`BK_MOD_CTRL` 2) differ, which an example of its own got wrong at first; listed below.
+
 ## Between 0.36 and 0.37
 
 Once 0.36 is released and pushed, we stop and revisit some items before starting 0.37. So far:
 
+- Modifier bits: `bk_ui_key` takes `BK_UI_MOD_*` (Ctrl 1, Shift 2, Alt 4), window events give `BK_MOD_*` (Shift 1,
+  Ctrl 2, Alt 4). Passing one for the other compiles and does the wrong thing; one set of bits would be a break.
 - `audio::analysis` from C and Python (the audio guide's "Measuring sound" is Rust only).
 - GitHub CI's first runs of 0.36 (Windows code, the docs job), which start with the push.
 - Wide colour in the Mac's software window: it is an sRGB window (macOS converts), so a P3 screen's extra colours

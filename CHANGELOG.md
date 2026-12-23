@@ -439,6 +439,15 @@
   heard. Every section with an example has it in all three languages, except the analysis calls, which only Rust has,
   and the MP3 notes. The examples that play through the speakers are run by the tests too, on a silent output, the
   tutorial's first two included.
+- 0.36 5a3: the other guides, the C guide, the Python reference and the Rust docs. Every section of the imaging, text,
+  editor and compression guides with an example has it in Rust, C and Python (17 had one or two). The C guide has
+  examples for Unicode text, input, timers, watching a folder, run loops, several windows and streamed data, and the
+  tests now run its GPU and window ones; the Python reference gained ones for drawing, pictures, Unicode, input,
+  clocks, timers, sound buffers, the mixer and the soundboard; the Rust docs for `gpu`, `text`, `platform`, `Surface::new`
+  and `Display::open`. Fixed: 16 calls in the C guide still had the arguments of before 0.36 (the GPU's `_new` calls said to
+  return null, lists and names their count), and the text guide named a `bk_error_message` that does not exist; the doc
+  tests now compare every C call written in the docs with the header. Fixed on the way: `mac_scan_check.sh` says so
+  when its program did not run, rather than taking that for a fast one.
 
 ## 0.35.0 (2026-12-11)
 

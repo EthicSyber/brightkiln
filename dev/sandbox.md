@@ -2237,3 +2237,14 @@ GitHub). None of this applies on the maintainer's Mac.
   the test files) and get a silent output for the default one (`docs_runner.py`, `tests/c/doc_budget.h`): they show the
   real call and still run anywhere. Rust's have no such stand-in and are `no_run`.
 - C examples read no input: `getchar()` ("press Enter") returns at once under the tests, which give them an empty stdin.
+
+## The guides and references (0.36, 5a3)
+
+- A guide's Rust example that does not compile fails the whole merged doc test run without saying where: run
+  `cargo test --doc -- ImagingGuide` (one by one, about a second each) while writing.
+- apt's `mesa-vulkan-drivers` gives a software Vulkan here: GPU doc examples and `test_docs.py`'s `gpu` ones run with
+  a library built with `--features gpu` (under Xvfb for the windows).
+- Prose drifts where compiled examples cannot: signatures in the text and in plain code blocks are now compared with
+  the header by argument count, strings and comments taken out first. It does not see a changed type or meaning.
+- cbindgen copies the docs of a type C sees into the header, Rust examples included (`Surface`, `Display`): put an
+  example on a method (`Surface::new`) or the module instead. `check_header.sh` catches it.

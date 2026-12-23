@@ -137,23 +137,6 @@ GUIDES = ["audio.md", "compress.md", "editor.md", "imaging.md", "text.md"]
 NOT_IN_EVERY_LANGUAGE = {
     ("audio.md", "Measuring sound"): "the analysis calls are Rust's only",
     ("audio.md", "MP3 notes"): "about two of the test files; decoding is the same from C and Python",
-    ("compress.md", "Reading an archive"): "Rust and C to be written",
-    ("compress.md", "ZIP64, limits and errors"): "C to be written",
-    ("editor.md", "Filters"): "C to be written",
-    ("editor.md", "Places"): "Rust and C to be written",
-    ("editor.md", "The browser panel"): "Rust and C to be written",
-    ("imaging.md", "Metadata"): "Rust and C to be written",
-    ("imaging.md", "Controls: threads, cancelling and progress"): "Rust to be written",
-    ("imaging.md", "Operations"): "C to be written",
-    ("imaging.md", "Steps that need pictures: sources"): "Rust to be written",
-    ("imaging.md", "Animations and pages"): "Rust and C to be written",
-    ("imaging.md", "Custom steps"): "Rust and C to be written",
-    ("imaging.md", "Reports"): "Rust and C to be written",
-    ("imaging.md", "Errors and limits"): "Rust and C to be written",
-    ("text.md", "Rich text"): "C to be written",
-    ("text.md", "Layouts"): "C to be written",
-    ("text.md", "Drawing your own glyphs"): "C to be written",
-    ("text.md", "A ready-made find bar"): "C to be written",
 }
 
 
@@ -226,6 +209,47 @@ def test_the_docs_use_no_old_c_names():
             text = re.sub(r"^- \*\*Naming\.\*\*.*?(?=^- )", "", text, flags=re.M | re.S)
         used += [f"{name}: {n}" for n in old if re.search(rf"\b{n}\b", text)]
     assert not used, used
+
+
+def split_arguments(text):
+    """The arguments of a call, at the commas outside brackets."""
+    parts, depth, part = [], 0, ""
+    for ch in text:
+        depth += (ch in "([{") - (ch in ")]}")
+        if ch == "," and depth == 0:
+            parts.append(part)
+            part = ""
+        else:
+            part += ch
+    return [p for p in parts + [part] if p.strip() not in ("", "void")]
+
+
+def calls(text):
+    """``(name, arguments)`` of each ``bk_...(...)``, its strings and comments taken out first."""
+    text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
+    text = re.sub(r'"(?:[^"\\\n]|\\.)*"', "0", text)
+    for m in re.finditer(r"\b(bk_\w+)\(", text):
+        depth, end = 1, m.end()
+        while depth and end < len(text):
+            depth += (text[end] == "(") - (text[end] == ")")
+            end += 1
+        yield m.group(1), split_arguments(text[m.end():end - 1])
+
+
+def test_the_docs_calls_match_the_header():
+    """C calls written in the text, and in blocks that are not compiled, have the arguments the header has. (`c`
+    blocks are compiled; `bk_x` alone, and `bk_x(...)`, say nothing of them.)"""
+    header = open(os.path.join(ROOT, "include", "brightkiln.h"), encoding="utf-8").read()
+    declared = {n: len(args) for n, args in calls(header)}
+    wrong = []
+    for name in doc_files() + [os.path.join(os.pardir, "README.md")]:
+        text = re.sub(r"^```c\b.*?^```", "", open(os.path.join(DOCS, name), encoding="utf-8").read(), flags=re.M | re.S)
+        for call, args in calls(text):
+            if call not in declared:
+                wrong.append(f"{name}: {call} is not in the header")
+            elif "..." not in " ".join(args) and len(args) != declared[call]:
+                wrong.append(f"{name}: {call}({', '.join(' '.join(a.split()) for a in args)}) takes {declared[call]}")
+    assert not wrong, "\n".join(wrong)
 
 
 def test_relative_links_resolve():

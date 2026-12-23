@@ -4,6 +4,24 @@
 //! software [`Surface`], turn into a [`GpuImage`] to draw elsewhere ([`Canvas::to_image`]) or, with the
 //! `window` feature, show in a `GpuDisplay`. Blending uses the same
 //! straight-alpha "over" formula as the software renderer, and the output matches it pixel for pixel.
+//!
+//! ```
+//! use brightkiln::gpu::{Canvas, GpuContext, GpuImage};
+//! use brightkiln::{Color, Rect, Surface};
+//!
+//! let Ok(ctx) = GpuContext::new_headless() else { return }; // no GPU here
+//! let mut picture = Surface::new(4, 4);
+//! picture.fill(Color::new(255, 0, 0, 255));
+//! let picture = GpuImage::from_surface(&ctx, &picture).unwrap(); // uploaded once, drawn as often as you like
+//!
+//! let mut canvas = Canvas::new(&ctx, 32, 32).unwrap();
+//! canvas.clear(Color::new(0, 0, 0, 255));
+//! canvas.fill_rect(Rect { x: 2, y: 2, w: 8, h: 8 }, Color::new(0, 255, 0, 255));
+//! canvas.blit(&picture, 20, 20);
+//! let pixels = canvas.read_pixels().unwrap(); // what was queued is drawn, then copied back
+//! assert_eq!(pixels.get(4, 4), Some(Color::new(0, 255, 0, 255)));
+//! assert_eq!(pixels.get(21, 21), Some(Color::new(255, 0, 0, 255)));
+//! ```
 #![forbid(unsafe_code)]
 
 use crate::anim::SpriteSheet;
