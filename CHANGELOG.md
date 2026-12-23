@@ -387,12 +387,12 @@
   unless given an offset, so their screenshots are the same everywhere.
 - Fixed on the way (0.36 4a1): a `utc_offset` of -2147483648 in option text overflowed.
 - 0.36 4a2: folders watched by the system. `platform::FolderWatch` (C `bk_folder_watch_*`, Python
-  `platform.FolderWatch`) tells when something in a folder has changed, from inotify, macOS's FSEvents or Windows'
-  `ReadDirectoryChangesW`, each called by brightkiln itself: `changed()` between frames, or `wait` with a time limit.
-  The file dialogs and the browser use it: a change shows after about 40 ms of quiet (250 ms at most while changes
-  keep coming) instead of at the next look, and a folder at rest is read again only every 10 seconds. Where the system
-  cannot watch (a network share, no watches left), they look every `watch_ms` as before; `watch_ms` 0 still turns
-  watching off. A watch does not say what changed, and does not look into subfolders.
+  `platform.FolderWatch`) tells when something in a folder has changed, from inotify, macOS's kqueue (FSEvents until
+  after 4c2) or Windows' `ReadDirectoryChangesW`, each called by brightkiln itself: `changed()` between frames, or
+  `wait` with a time limit. The file dialogs and the browser use it: a change shows after about 40 ms of quiet (250 ms
+  at most while changes keep coming) instead of at the next look, and a folder at rest is read again only every 10
+  seconds. Where the system cannot watch (a network share, no watches left), they look every `watch_ms` as before;
+  `watch_ms` 0 still turns watching off. A watch does not say what changed, and does not look into subfolders.
 - 0.36 4b: the monitor's colour profile. `Display::monitor_profile(i)` and `GpuDisplay`'s (C
   `bk_display_monitor_profile`, `bk_gpu_window_monitor_profile`, Python `get_monitor_profile`) give a monitor's ICC
   profile from the system: Core Graphics, X11's `_ICC_PROFILE`, Windows' `GetICMProfileW`. `pixel_profile()` gives the
@@ -421,10 +421,12 @@
   `Ui::set_rows_drag_out` and the event `UiEventKind::DragOut` (C `bk_ui_set_rows_drag_out`, `BK_UI_EVENT_DRAG_OUT`,
   Python `Ui.set_rows_drag_out`, `"drag_out"`). Migration (Rust): `BrowserEvent` has a new value for a `match` that
   lists them all.
-- Fixed on the way (0.36 4, after 4c2): on macOS a folder watch could wait without end for the system's fseventsd
-  (found on the Mac: `FSEventStreamStart` waiting minutes for its answer after many watches made and dropped at once),
-  and with it the browser's watcher, which then never read the folder again. The stream is now started and ended on
-  its own queue: `FolderWatch::new` waits for the answer two seconds at most, and dropping a watch never waits.
+- 0.36 4 (after 4c2): macOS folders are watched through kqueue instead of FSEvents. FSEvents asks the system's
+  fseventsd for each watch, and on the Mac that answered late or not at all after many watches (`FSEventStreamStart`
+  waiting minutes, then refusing, with the tests made to fail rather than hang in between); kqueue is the kernel's own
+  word, with no one to wait for. A watch covers the folder (entries added, removed, renamed) and each entry in it for
+  being written, up to 64 entries a watch and 160 in all, one file descriptor each, opened for events only; past that
+  a file written in place is found by the browser's reading again every 10 seconds. Nothing else changes.
 
 ## 0.35.0 (2026-12-11)
 

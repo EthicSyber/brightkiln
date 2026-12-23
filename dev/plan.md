@@ -26,7 +26,8 @@ pieces:
    backends already make them: IOKit and CoreFoundation, evdev and inotify, XInput, ALSA, WASAPI, with their
    declarations checked by `scripts/check_*_decls.sh`): 4a the local time zone (our own TZif
    reader with the POSIX TZ footer on macOS and Linux; Windows' time zone calls) and native folder watchers
-   (FSEvents, inotify, `ReadDirectoryChangesW`), the browser's `utc_offset` from the time zone; 4b the monitor's ICC
+   (FSEvents, inotify, `ReadDirectoryChangesW`; kqueue on macOS since after 4c2), the browser's `utc_offset` from
+   the time zone; 4b the monitor's ICC
    profile (ColorSync, X11's `_ICC_PROFILE`, `GetICMProfileW`) applied to the editor's view; 4c dragging files out to
    other apps (`NSDraggingSession`, XDND written here, OLE `DoDragDrop`). X11 only on Linux for 4b and 4c.
 5. **Documentation and release**: 5a every guide, the references and the tutorial, in Rust, C and Python alike (every
@@ -613,8 +614,10 @@ system has the pointer from there. The app ignores files dropped on the window t
 editor's layers and documents cannot be dragged out as files yet.
 
 After 4c2, `scripts/test_all.sh` on the Mac stopped in `imaging_browse`'s `watching`, and `platform_watch` hung:
-`sample` showed `FSEventStreamStart` waiting in `fseventsd`'s answer. Fixed in a tarball of its own (see the
-CHANGELOG); the sandbox only type-checks and lints this code, so the Mac's `platform_watch` is its test.
+`sample` showed `FSEventStreamStart` waiting in `fseventsd`'s answer. Started on a queue of its own, the next run
+failed instead (watches refused or told of nothing after a long run), so macOS now watches through kqueue
+(`src/platform/watch/kqueue.rs`), as agreed with the user. The sandbox only type-checks and lints this code, so the
+Mac's `platform_watch` is its test.
 
 Piece 4 is complete: `scripts/test_all.sh`, then piece 5 (documentation and release) in a fresh chat.
 

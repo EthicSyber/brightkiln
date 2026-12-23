@@ -37,9 +37,9 @@ if [ "$(uname)" = "Darwin" ]; then
   cc -Wall -Wextra -Werror -fobjc-arc tests/c/platform_mac_decls.m -framework AppKit -o "$tmp/mac_m"
   "$tmp/mac_m"
   # each constant the Rust file declares is one the C file checks
-  for v in $(sed -n 's/^const K_[A-Z0-9_]*: u[0-9]* = \(0x[0-9a-f_]*\);.*/\1/p' src/platform/watch/fsevents.rs | tr -d _); do
+  for v in $(sed -n 's/^const [A-Z0-9_]*: [iu][0-9]* = \(0x[0-9a-f_]*\);.*/\1/p' src/platform/watch/kqueue.rs | tr -d _); do
     grep -qi "$v" tests/c/platform_mac_decls.c || grep -q "0x0*${v#0x0}" tests/c/platform_mac_decls.c ||
-      { echo "fsevents.rs has a constant the check does not: $v"; exit 1; }
+      { echo "kqueue.rs has a constant the check does not: $v"; exit 1; }
   done
   echo "platform: macOS's declarations match Apple's headers"
 else

@@ -2703,7 +2703,7 @@ Each entry has a **key**, a number made from its name, that stays the same while
 folder is watched, so an app keys its rows, its details and its thumbnails by it.
 
 A **watcher** reads the folder again, on a thread of its own, as soon as the system says that something changed there
-(FSEvents, inotify or `ReadDirectoryChangesW`), and gives what changed: entries added, removed, changed (written again: their details
+(kqueue, inotify or `ReadDirectoryChangesW`), and gives what changed: entries added, removed, changed (written again: their details
 and thumbnails are stale) and the folder becoming unreadable or readable again. Applying the changes keeps every
 other entry's key. F5 in the dialogs and `refresh` read it at once. Systems do not tell everything: changes made
 by other computers on a network drive may go untold, so the folder is also read every ten seconds, and where that finds

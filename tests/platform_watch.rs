@@ -85,8 +85,8 @@ fn what_cannot_be_watched() {
         let e = FolderWatch::new(p).err().unwrap();
         assert_eq!(e.kind, ErrorKind::Io, "{e}");
     }
-    // many, made and dropped at once, never waiting long (on macOS the system may take its time to answer)
-    for _ in 0..10 {
+    // many, made and dropped at once, never waiting long
+    for _ in 0..50 {
         let start = Instant::now();
         let w: Vec<_> = (0..4).map(|_| FolderWatch::new(&t.0).unwrap()).collect();
         std::fs::write(&f, b"x").unwrap();
@@ -173,4 +173,25 @@ fn the_c_api() {
         assert!(w.is_null());
     }
     assert_eq!(bk_folder_watch_live_handles(), before);
+}
+
+/// A folder of more entries than one watch covers (64 on macOS) still tells of each entry added, and of a file written
+/// among the first ones.
+#[test]
+fn a_full_folder() {
+    let t = Temp::new("full");
+    for i in 0..100 {
+        std::fs::write(t.0.join(format!("{i:03}.png")), b"x").unwrap();
+    }
+    let w = FolderWatch::new(&t.0).unwrap();
+    settle(&w);
+    std::fs::write(t.0.join("000.png"), b"xy").unwrap();
+    assert!(w.wait(LONG), "a write is told");
+    settle(&w);
+    std::fs::write(t.0.join("new.png"), b"x").unwrap();
+    assert!(w.wait(LONG), "a new entry is told");
+    settle(&w);
+    std::fs::remove_file(t.0.join("099.png")).unwrap();
+    assert!(w.wait(LONG), "a removed entry is told");
+    assert!(w.is_live());
 }

@@ -176,7 +176,7 @@ def _seconds(t):
 
 
 class FolderWatch:
-    """Watches one folder through the system (FSEvents, inotify, ``ReadDirectoryChangesW``): whether anything directly
+    """Watches one folder through the system (kqueue, inotify, ``ReadDirectoryChangesW``): whether anything directly
     inside it was added, removed, renamed or written since last asked. It says that, not what: read the folder again
     to know (`browse.Folder` does all of it). Changes made by other computers on a network drive may never be told.
     `PlatformError` when the folder cannot be watched. `close` it, or use it in a ``with``."""

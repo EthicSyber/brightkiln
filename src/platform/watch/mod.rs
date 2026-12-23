@@ -1,4 +1,4 @@
-//! [`FolderWatch`]: the system's own word that something changed in a folder (FSEvents on macOS, inotify on Linux,
+//! [`FolderWatch`]: the system's own word that something changed in a folder (kqueue on macOS, inotify on Linux,
 //! `ReadDirectoryChangesW` on Windows). It says that, not what: what changed is found by reading the folder again,
 //! which is right however many changes the system ran together or dropped.
 
@@ -10,7 +10,7 @@ use std::time::Duration;
 // The systems' own calls are declared in these; they are not part of the C interface (cbindgen: ignore)
 /// cbindgen:ignore
 #[cfg(target_os = "macos")]
-#[path = "fsevents.rs"]
+#[path = "kqueue.rs"]
 mod sys;
 /// cbindgen:ignore
 #[cfg(target_os = "linux")]
@@ -138,7 +138,7 @@ impl FolderWatch {
     }
 
     /// Whether the watch still goes on: it is over once the folder itself is removed, renamed (not told on Windows)
-    /// or unmounted, and on macOS when the system refuses it after `new` stopped waiting for its answer.
+    /// or unmounted.
     pub fn is_live(&self) -> bool {
         self.signal.live()
     }

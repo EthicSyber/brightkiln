@@ -1,4 +1,4 @@
-# piece 0.36 4 (after 4c2): macOS folder watching never waits on fseventsd
+# piece 0.36 4 (after 4c2): macOS folders watched through kqueue
 features default
 decls platform
 lib platform::

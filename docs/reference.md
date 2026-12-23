@@ -1207,7 +1207,7 @@ the short name (`"CET"`, `"CEST"`; `"+01"` where a zone has no letters, as all o
 
 ### platform.FolderWatch
 
-`FolderWatch(path)` watches one folder through the system (FSEvents, inotify, `ReadDirectoryChangesW`): whether anything
+`FolderWatch(path)` watches one folder through the system (kqueue, inotify, `ReadDirectoryChangesW`): whether anything
 directly inside it was added, removed, renamed or written. It says that, not what: read the folder again to know, or
 use [`browse.Folder`](#browse), which does all of it.
 

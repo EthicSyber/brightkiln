@@ -175,7 +175,7 @@ fn watch(w: *const BkFolderWatch) -> Result<Arc<FolderWatch>, i32> {
     WATCHES.with(w as usize, |w| Arc::clone(&w.0))
 }
 
-/// Watches a folder (`path`, `len` bytes, the system's) through the system (FSEvents, inotify,
+/// Watches a folder (`path`, `len` bytes, the system's) through the system (kqueue, inotify,
 /// `ReadDirectoryChangesW`): whether anything directly inside it was added, removed, renamed or written. It says that,
 /// not what: read the folder again to know (`bk_img_folder_open` does all of it). `BK_ERR_IO` when the folder cannot be
 /// opened, `BK_ERR_UNSUPPORTED` on systems without watching. Free it with `bk_folder_watch_free`.

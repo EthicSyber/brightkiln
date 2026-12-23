@@ -529,7 +529,7 @@ date shown with the offset in force at its own time.
 
 ## Watching a folder
 
-`bk_folder_watch_new(path, len, &watch)` watches a folder through the system (FSEvents, inotify,
+`bk_folder_watch_new(path, len, &watch)` watches a folder through the system (kqueue, inotify,
 `ReadDirectoryChangesW`; 0.36). `bk_folder_watch_changed` gives 1 when anything directly inside was added, removed,
 renamed or written since it was last asked, and `bk_folder_watch_wait(watch, ms)` waits for that (any thread may; a
 thread waiting holds up no other call). They say that something changed, not what: read the folder again, or use

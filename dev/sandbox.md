@@ -2166,7 +2166,7 @@ GitHub). None of this applies on the maintainer's Mac.
 - Wine does not report that a watched folder was removed: `a_folder_removed_ends_its_watch` and
   `a_folder_that_comes_back_is_watched_again` fail there and are for CI's Windows to judge.
 - `scripts/check_platform_decls.sh` compiles the declarations against mingw's, Linux's and (on the Mac) macOS's
-  headers; `decls platform` in `dev/quick.txt` runs it, so the FSEvents numbers are first checked on the Mac.
+  headers; `decls platform` in `dev/quick.txt` runs it, so the macOS numbers are first checked on the Mac.
 
 ## The monitor's profile (0.36, 4b)
 
@@ -2202,3 +2202,6 @@ GitHub). None of this applies on the maintainer's Mac.
 
 - macOS code that hangs can be seen on the Mac with `sample <pid> 3 -file out.txt` (each thread's stack): that is how
   `FSEventStreamStart` waiting in `fseventsd` was found.
+- FSEvents is no good for many short-lived watches: `fseventsd` answered `FSEventStreamStart` late, then refused,
+  after a run of tests making and dropping hundreds of streams. kqueue (EVFILT_VNODE) asks the kernel only; it is
+  type-checked and linted here like the rest of the macOS code.
