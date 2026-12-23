@@ -2230,3 +2230,10 @@ GitHub). None of this applies on the maintainer's Mac.
   loop stops after six frames.
 - `test_docs.py` checks that a guide's section with an example has all three languages (`NOT_IN_EVERY_LANGUAGE` lists
   the rest and must shrink with them), that `#anchors` exist as GitHub makes them, and that renamed C names are gone.
+
+## The audio guide (0.36, 5a2)
+
+- Doc examples tagged `sound` (```` ```python sound ````, ```` ```c sound ````) find `jump.wav` and `song.ogg` beside them (two of
+  the test files) and get a silent output for the default one (`docs_runner.py`, `tests/c/doc_budget.h`): they show the
+  real call and still run anywhere. Rust's have no such stand-in and are `no_run`.
+- C examples read no input: `getchar()` ("press Enter") returns at once under the tests, which give them an empty stdin.

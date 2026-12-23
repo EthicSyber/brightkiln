@@ -3,14 +3,19 @@
 brightkiln reads audio files, holds sound in memory, makes sound from nothing, measures it, converts it, and writes
 WAV files. Everything here is written in this crate: there are no audio libraries underneath.
 
-Audio is behind the `audio` feature, which is on by default, and can be used from **Rust**, **C** and **Python**
-([From Python](#from-python), [From C](#from-c)). Sound output is written for **macOS**, **Linux** and **Windows** (see
-[How it is checked](#how-it-is-checked) for what has been run where). The **mixer**, with its **effects** (filters, delay, reverb, a
+Audio is behind the `audio` feature, which is on by default, and is the same from **Rust**, **C** and **Python**: each
+section shows all three ([From C](#from-c) lists every C call, [the reference](reference.md#audio) every Python one). Sound output is
+written for **macOS**, **Linux** and **Windows** (see [How it is checked](#how-it-is-checked) for what has been run
+where). The **mixer**, with its **effects** (filters, delay, reverb, a
 compressor, distortion, chorus and flanger), and the **soundboard** render to buffers you can write to a file, which is also
 how they are tested. Long files can be [streamed](#streaming): played while they are read.
 
-Every example on this page is compiled and run by `cargo test`, from the root of the repository.
+New to this? Start with [Playing a sound or a song](#playing-a-sound-or-a-song): it is most of what a game needs.
 
+Every example on this page is compiled and run by the tests: the Rust ones by `cargo test`, from the root of the
+repository, the C and Python ones by `python/tests/test_docs.py`.
+
+- [Playing a sound or a song](#playing-a-sound-or-a-song)
 - [A first example](#a-first-example)
 - [Reading files](#reading-files)
 - [The formats](#the-formats)
@@ -28,6 +33,138 @@ Every example on this page is compiled and run by `cargo test`, from the root of
 - [Limits and errors](#limits-and-errors)
 - [How it is checked](#how-it-is-checked)
 - [Where the numbers come from](#where-the-numbers-come-from)
+
+## Playing a sound or a song
+
+Playing a sound takes three steps: **open** the speakers, **load** the sound, **play** it. `jump.wav` stands for a file
+of your own: WAV, AIFF, CAF, FLAC, Ogg Vorbis or MP3.
+
+```python sound
+import time
+from brightkiln import audio
+
+speakers = audio.AudioOutput.default()          # 1. open the speakers (once, when your program starts)
+mixer = speakers.mixer
+jump = mixer.load(audio.load("jump.wav"))       # 2. load the sound (once)
+
+voice = mixer.play(jump)                        # 3. play it, as often as you like
+while mixer.is_playing(voice):                  # playing goes on by itself: wait, or the program ends first
+    time.sleep(0.05)
+```
+
+```rust,no_run
+use brightkiln::audio::{decode::decode_file, mixer::PlayOptions, output::AudioOutput};
+use std::{thread::sleep, time::Duration};
+
+let speakers = AudioOutput::start_default().unwrap();                 // 1. open the speakers (once)
+let jump = speakers.load(&decode_file("jump.wav").unwrap()).unwrap(); // 2. load the sound (once)
+
+// 3. play it, as often as you like
+let voice = speakers.with_mixer(|m| m.play(jump, &PlayOptions::default())).unwrap();
+while speakers.with_mixer(|m| m.is_playing(voice)) {                  // playing goes on by itself: wait for it
+    sleep(Duration::from_millis(50));
+}
+```
+
+```c sound
+#define BK_AUDIO 1
+#include <stdio.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkAudioOutput *speakers = NULL;
+  BkMixer *mixer = NULL;
+  BkAudioBuffer *file = NULL;
+  uint64_t jump = 0, voice = 0;
+
+  /* 1. open the speakers (once, when your program starts) */
+  if (bk_audio_output_start_default(&speakers) || bk_audio_output_mixer(speakers, &mixer)) return 1;
+  /* 2. load the sound (once); 8 is the length of its name */
+  if (bk_audio_decode_file("jump.wav", 8, &file) || bk_mixer_load(mixer, file, &jump)) return 2;
+  /* 3. play it, as often as you like (NULL: the usual volume and pitch) */
+  if (bk_mixer_play(mixer, jump, NULL, &voice)) return 3;
+
+  printf("Playing. Press Enter to end.\n");      /* playing goes on by itself: the program must not end first */
+  getchar();
+  bk_audio_buffer_free(file);
+  bk_mixer_free(mixer);
+  bk_audio_output_free(speakers);
+  return 0;
+}
+```
+
+In a game you wait for nothing: the game's own loop keeps the program going, and you play a sound when something happens.
+
+**A song** is long, so it is read while it plays instead of being loaded whole. That is one call instead of two:
+
+```python sound
+import time
+from brightkiln import audio
+
+speakers = audio.AudioOutput.default()
+mixer = speakers.mixer
+song = mixer.play_stream(audio.AudioStream("song.ogg"))
+while mixer.is_playing(song):
+    time.sleep(0.05)
+```
+
+```rust,no_run
+use brightkiln::audio::stream::{StreamDecoder, StreamOptions};
+use brightkiln::audio::{mixer::PlayOptions, output::AudioOutput};
+use std::{thread::sleep, time::Duration};
+
+let speakers = AudioOutput::start_default().unwrap();
+let file = StreamDecoder::open("song.ogg").unwrap();
+let (song, _) = speakers.play_stream(file, &PlayOptions::default(), &StreamOptions::default()).unwrap();
+while speakers.with_mixer(|m| m.is_playing(song)) {
+    sleep(Duration::from_millis(50));
+}
+```
+
+```c sound
+#define BK_AUDIO 1
+#include <stdio.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkAudioOutput *speakers = NULL;
+  BkMixer *mixer = NULL;
+  BkAudioStream *file = NULL;
+  uint64_t song = 0;
+  if (bk_audio_output_start_default(&speakers) || bk_audio_output_mixer(speakers, &mixer)) return 1;
+  if (bk_audio_stream_open("song.ogg", 8, &file) || bk_mixer_play_stream(mixer, file, NULL, NULL, &song)) return 2;
+
+  printf("Playing. Press Enter to end.\n");
+  getchar();
+  bk_audio_stream_free(file);
+  bk_mixer_free(mixer);
+  bk_audio_output_free(speakers);
+  return 0;
+}
+```
+
+The things most programs want next (`mixer` in Rust is the one `speakers.with_mixer(|mixer| ...)` gives you):
+
+| To | Python | Rust | C |
+|---|---|---|---|
+| play at half volume | `mixer.play(jump, volume=0.5)` | `PlayOptions { volume: 0.5, ..PlayOptions::default() }` | `opt.volume = 0.5f` |
+| repeat until stopped | `loops=0` | `looping: Loop::Forever` | `opt.loops = 0` |
+| stop | `mixer.stop(voice)` | `mixer.stop(voice, 0)` | `bk_mixer_stop(mixer, voice, 0)` |
+| pause, go on | `mixer.pause(voice)`, `mixer.resume(voice)` | `mixer.pause(voice)`, `mixer.resume(voice)` | `bk_mixer_pause(mixer, voice)`, `bk_mixer_resume(mixer, voice)` |
+| change the volume while it plays | `mixer.set_volume(voice, 0.3)` | `mixer.set_volume(voice, 0.3)` | `bk_mixer_set_volume(mixer, voice, 0.3f)` |
+
+In C, `opt` is a `BkPlayOptions` filled by `bk_play_options_default(&opt)`, given to `bk_mixer_play` in place of `NULL`.
+
+**If you hear nothing:**
+
+- The program ended, or `speakers` was closed or dropped, before the sound had played. Keep it for as long as you want
+  sound.
+- There is no sound output: opening it fails, with the reason. A game that should run anyway can open a silent one
+  instead (`AudioOutput.silent()`, `AudioOutput::start_silent(48000, 2)`, `bk_audio_output_start_silent`).
+- The file could not be read: the error says whether it is missing, damaged, or a format brightkiln does not read
+  (such as `.m4a`; see [The formats](#the-formats)).
+
+The rest of this page is what you can do beyond that: change sounds, make them, mix them, and play them from pads.
 
 ## A first example
 
@@ -48,14 +185,50 @@ let bytes = encode_wav(&sound, WavFormat::Pcm16).unwrap();
 std::fs::write(std::env::temp_dir().join("brightkiln_doc_first.wav"), bytes).unwrap();
 ```
 
+```c sound
+#define BK_AUDIO 1
+#include <stdio.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkAudioBuffer *sound = NULL;
+  uint32_t rate = 0;
+  uint16_t channels = 0;
+  size_t frames = 0;
+  if (bk_audio_decode_file("jump.wav", 8, &sound)) return 1;
+  bk_audio_buffer_info(sound, &rate, &channels, &frames);
+  printf("%u Hz, %u channel(s), %.2f s\n", rate, channels, (double)frames / rate);
+
+  if (bk_audio_buffer_normalize(sound, 0.9f, NULL)) return 2;  /* make the loudest sample 0.9 */
+  if (bk_audio_buffer_fade_out(sound, 1000)) return 3;         /* the last 1000 frames fade to silence */
+  if (bk_audio_save_wav(sound, "first.wav", 9, BK_WAV_PCM16)) return 4;
+  bk_audio_buffer_free(sound);
+  return 0;
+}
+```
+
+```python sound
+from brightkiln import audio
+
+sound = audio.load("jump.wav")
+print(f"{sound.sample_rate} Hz, {sound.channels} channel(s), {sound.duration:.2f} s")
+
+sound.normalize(0.9)      # make the loudest sample 0.9
+sound.fade_out(1000)      # the last 1000 frames fade to silence
+sound.save_wav("first.wav")
+```
+
 Everything that can fail returns `Result<_, AudioError>`: an `AudioError` has a `kind` (`brightkiln::ErrorKind`:
 `Decode` for a damaged or unknown file, `Unsupported` for a known format that is not supported, `Io` for a file that
 cannot be read, `Limit`, `Device`, `Invalid` for arguments, `Cancelled`) and a `message`, a sentence that says what is
-wrong (what it shows when printed). Nothing in the audio code panics on bad input.
+wrong (what it shows when printed). C calls return a negative `BK_ERR_*` code and keep the message for
+`bk_last_error_message`; Python raises `audio.AudioError`, with the same `kind` (in lower case) and message.
+Nothing in the audio code panics on bad input.
 
 ## Reading files
 
-Three functions, all in `brightkiln::audio::decode`:
+Three functions, all in `brightkiln::audio::decode` (C `bk_audio_decode_file`, `bk_audio_decode` and
+`bk_audio_detect_format`; Python `audio.load`, `audio.loads` and `audio.detect_format`):
 
 | Function | What it does |
 |---|---|
@@ -72,6 +245,39 @@ let sound = decode(&bytes).unwrap();
 assert_eq!(sound.channels(), 1);
 ```
 
+```c
+#define BK_AUDIO 1
+#include <string.h>
+#include "brightkiln.h"
+
+int main(void) {
+  /* a file in memory: here, one just made */
+  BkAudioBuffer *beep = NULL, *sound = NULL;
+  uint8_t *bytes = NULL, name[16];
+  size_t len = 0;
+  if (bk_audio_tone(BK_WAVE_SINE, 0.5f, 440.0, 0.1, 8000, 0.5f, &beep)) return 1;
+  if (bk_audio_encode_wav(beep, BK_WAV_PCM16, &bytes, &len)) return 2;
+
+  size_t n = bk_audio_detect_format(bytes, len, name, sizeof name);
+  if (n != 3 || memcmp(name, "wav", 3)) return 3;
+  uint16_t channels = 0;
+  if (bk_audio_decode(bytes, len, &sound) || bk_audio_buffer_info(sound, NULL, &channels, NULL)) return 4;
+  bk_buffer_free(bytes, len);
+  bk_audio_buffer_free(sound);
+  bk_audio_buffer_free(beep);
+  return channels == 1 ? 0 : 5;
+}
+```
+
+```python sound
+from brightkiln import audio
+
+data = open("song.ogg", "rb").read()
+assert audio.detect_format(data) == "ogg"
+sound = audio.loads(data)
+assert sound.channels == 2
+```
+
 Recognising a format is not the same as supporting it. A few formats are recognised so that the error can say what the
 file is:
 
@@ -82,6 +288,34 @@ use brightkiln::ErrorKind;
 let error = decode_file("tests/assets/audio/tone_aac.m4a").unwrap_err();
 assert_eq!(error.kind, ErrorKind::Unsupported);
 assert!(error.message.contains("not supported yet"), "{error}");
+```
+
+```c
+#define BK_AUDIO 1
+#include <stdio.h>
+#include "brightkiln.h"
+
+int main(void) {
+  const uint8_t m4a[] = "\0\0\0\x20" "ftypM4A \0\0\0\0M4A mp42isom\0\0\0\0";  /* the start of an .m4a file */
+  BkAudioBuffer *sound = NULL;
+  uint8_t why[256];
+  if (bk_audio_decode(m4a, sizeof m4a - 1, &sound) != BK_ERR_UNSUPPORTED) return 1;
+  size_t n = bk_last_error_message(why, sizeof why);
+  printf("%.*s\n", (int)(n < sizeof why ? n : sizeof why), (const char *)why);
+  return 0;
+}
+```
+
+```python
+from brightkiln import audio
+
+m4a = b"\0\0\0\x20ftypM4A \0\0\0\0M4A mp42isom\0\0\0\0"  # the start of an .m4a file
+try:
+    audio.loads(m4a)
+except audio.AudioError as error:
+    assert error.kind == "unsupported" and "not supported yet" in str(error)
+else:
+    raise AssertionError("it was read")
 ```
 
 **A long decode can be cancelled.** `decode_on`, `decode_file_on` and the stream's `open_on`, `from_bytes_on` and
@@ -101,6 +335,39 @@ let sound = decode_file_on("tests/assets/audio/tone.flac", &runner).unwrap();
 assert!(sound.frames() > 0);
 stop.store(true, Ordering::Relaxed); // as another thread would, to stop a decode under way
 assert!(decode_file_on("tests/assets/audio/tone.flac", &runner).unwrap_err().is_cancelled());
+```
+
+```c sound
+#define BK_AUDIO 1
+#include "brightkiln.h"
+
+int main(void) {
+  BkControl *control = NULL;
+  BkAudioBuffer *sound = NULL, *none = NULL;
+  if (bk_control_new(&control)) return 1;
+  if (bk_audio_decode_file_ctl("jump.wav", 8, control, &sound)) return 2;
+  bk_control_cancel(control);  /* as another thread would, to stop a decode under way */
+  if (bk_audio_decode_file_ctl("jump.wav", 8, control, &none) != BK_ERR_CANCELLED) return 3;
+  bk_audio_buffer_free(sound);
+  bk_control_free(control);
+  return 0;
+}
+```
+
+```python sound
+import brightkiln as bk
+from brightkiln import audio
+
+control = bk.Control()
+sound = audio.load("jump.wav", control=control)
+assert sound.frames > 0
+control.cancel()          # as another thread would, to stop a decode under way
+try:
+    audio.load("jump.wav", control=control)
+except audio.Cancelled:
+    pass
+else:
+    raise AssertionError("it was not cancelled")
 ```
 
 **A damaged file** gives back what could be decoded before the damage when there is any, and an error when there is
@@ -176,13 +443,58 @@ mix.mix_in(&stereo, 0, 1.0).unwrap();                               // add it to
 assert!((mix.peak() - 2.0 * stereo.peak()).abs() < 1e-5);
 ```
 
+```c
+#define BK_AUDIO 1
+#include <math.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkAudioBuffer *a = NULL, *stereo = NULL, *mix = NULL;
+  float peak = 0, twice = 0;
+  if (bk_audio_tone(BK_WAVE_SINE, 0.5f, 440.0, 1.0, 44100, 0.5f, &a)) return 1;  /* 1 second of A, half scale */
+  if (bk_audio_buffer_gain_db(a, -6.0f) || bk_audio_buffer_level(a, &peak, NULL)) return 2;
+  if (fabsf(peak - 0.25f) >= 0.01f) return 3;                      /* 6 dB quieter: about half again */
+
+  if (bk_audio_buffer_to_channels(a, 2, &stereo)) return 4;         /* the same sound in both channels */
+  uint16_t channels = 0;
+  size_t frames = 0;
+  bk_audio_buffer_info(stereo, NULL, &channels, &frames);
+  if (channels != 2 || frames != 44100) return 5;
+
+  if (bk_audio_buffer_clone(stereo, &mix) || bk_audio_buffer_mix_in(mix, stereo, 0, 1.0f)) return 6;
+  bk_audio_buffer_level(stereo, &peak, NULL);
+  bk_audio_buffer_level(mix, &twice, NULL);                         /* added to itself: twice as loud */
+  bk_audio_buffer_free(mix);
+  bk_audio_buffer_free(stereo);
+  bk_audio_buffer_free(a);
+  return fabsf(twice - 2 * peak) < 1e-5f ? 0 : 7;
+}
+```
+
+```python
+from brightkiln import audio
+
+a = audio.tone(440, 1.0, sample_rate=44100, amplitude=0.5)   # 1 second of A, half scale
+a.gain_db(-6)                                                # 6 dB quieter: about half again
+assert abs(a.peak() - 0.25) < 0.01
+
+stereo = a.to_channels(2)                                    # the same sound in both channels
+assert (stereo.channels, stereo.frames) == (2, 44100)
+
+mix = stereo.copy()
+mix.mix_in(stereo)                                           # add it to itself: twice as loud
+assert abs(mix.peak() - 2 * stereo.peak()) < 1e-5
+```
+
 `append`, `concat` and `mix_in` need buffers with the same sample rate and channel count, and say so in the error if they
 do not match. Convert first with `to_channels` and `resampled`.
 
 ## Writing WAV files
 
 `brightkiln::audio::wav::encode_wav(&buffer, format)` gives the bytes of a WAV file. Writing them is up to you
-(`std::fs::write`). The format is one of:
+(`std::fs::write`). C's `bk_audio_encode_wav` and `bk_audio_save_wav`, and Python's `AudioBuffer.to_wav` and
+`AudioBuffer.save_wav`, give the bytes or write the file. The format is one of (C `BK_WAV_PCM16`, `BK_WAV_PCM24` and
+`BK_WAV_FLOAT32`; Python `"pcm16"`, `"pcm24"` and `"float32"`):
 
 | `WavFormat` | |
 |---|---|
@@ -198,6 +510,35 @@ use brightkiln::audio::wav::{encode_wav, WavFormat};
 let original = tone(Waveform::Triangle, 330.0, 0.25, 22050, 0.8).unwrap();
 let bytes = encode_wav(&original, WavFormat::Float32).unwrap();
 assert_eq!(decode(&bytes).unwrap(), original); // float32 loses nothing
+```
+
+```c
+#define BK_AUDIO 1
+#include <string.h>
+#include "brightkiln.h"
+
+int main(void) {
+  static float before[8000], after[8000];
+  BkAudioBuffer *original = NULL, *read = NULL;
+  uint8_t *bytes = NULL;
+  size_t len = 0, n = 0, m = 0;
+  if (bk_audio_tone(BK_WAVE_TRIANGLE, 0.5f, 330.0, 0.25, 22050, 0.8f, &original)) return 1;
+  if (bk_audio_encode_wav(original, BK_WAV_FLOAT32, &bytes, &len) || bk_audio_decode(bytes, len, &read)) return 2;
+  bk_audio_buffer_read(original, 0, before, 8000, &n);
+  bk_audio_buffer_read(read, 0, after, 8000, &m);
+  bk_buffer_free(bytes, len);
+  bk_audio_buffer_free(read);
+  bk_audio_buffer_free(original);
+  return n == m && !memcmp(before, after, n * sizeof *before) ? 0 : 3;  /* float32 loses nothing */
+}
+```
+
+```python
+from brightkiln import audio
+
+original = audio.tone(330, 0.25, wave="triangle", sample_rate=22050, amplitude=0.8)
+data = original.to_wav("float32")
+assert audio.loads(data).samples() == original.samples()   # float32 loses nothing
 ```
 
 ## Making sound
@@ -226,9 +567,58 @@ let _glide = sweep(Waveform::Sine, 200.0, 2000.0, 1.0, 44100, 0.5, SweepCurve::E
 let _rain = noise(NoiseKind::Pink, 1.0, 44100, 0.3, 42).unwrap();
 ```
 
+```c
+#define BK_AUDIO 1
+#include <stdint.h>
+#include <stdio.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkAudioBuffer *a = NULL, *hiss = NULL, *part = NULL;
+  double hz = 0;
+  if (bk_audio_note_frequency("A4", 2, &hz) || hz != 440.0 || bk_audio_midi_frequency(81) != 880.0) return 1;
+  if (bk_audio_tone(BK_WAVE_SQUARE, 0.5f, hz, 0.5, 8000, 0.5f, &a)) return 2;
+  if (bk_audio_noise(BK_NOISE_PINK, 0.25, 8000, 0.1f, 7, &hiss)) return 3;
+  if (bk_audio_buffer_mix_in(a, hiss, 2000, 1.0f) || bk_audio_buffer_fade_out(a, 800)) return 4;
+  float factor = 0, peak = 0;
+  if (bk_audio_buffer_normalize(a, 0.8f, &factor) || bk_audio_buffer_level(a, &peak, NULL)) return 5;
+  if (bk_audio_buffer_slice(a, 0, 1000, &part)) return 6;
+  uint32_t rate = 0;
+  uint16_t channels = 0;
+  size_t frames = 0;
+  bk_audio_buffer_info(part, &rate, &channels, &frames);
+  printf("%u Hz, %u channel(s), %zu frames, peak %.2f\n", rate, channels, frames, peak);
+
+  uint8_t *wav = NULL;
+  size_t len = 0;
+  char name[8];
+  if (bk_audio_encode_wav(part, BK_WAV_PCM16, &wav, &len)) return 7;
+  size_t name_len = bk_audio_detect_format(wav, len, (uint8_t *)name, sizeof name);
+  printf("%.*s, %zu bytes\n", (int)name_len, name, len);
+  bk_buffer_free(wav, len);
+  bk_audio_buffer_free(part);
+  bk_audio_buffer_free(hiss);
+  bk_audio_buffer_free(a);
+  return frames == 1000 && name_len == 3 ? 0 : 8;
+}
+```
+
+```python
+from brightkiln import audio
+
+assert abs(audio.note_frequency("A4") - 440) < 1e-9
+
+note = audio.tone(audio.note_frequency("C4"), 0.5, wave="saw", sample_rate=44100, amplitude=0.6)
+note.envelope(attack=0.01, decay=0.1, sustain=0.6, release=0.2)
+assert abs(note.samples()[-1]) < 0.01                      # it dies away to nothing
+
+glide = audio.sweep(200, 2000, 1.0, amplitude=0.5, curve="exponential")
+rain = audio.noise(1.0, kind="pink", amplitude=0.3, seed=42)
+```
+
 ## Measuring sound
 
-`brightkiln::audio::analysis`:
+`brightkiln::audio::analysis` (from Rust only, so far):
 
 | Function | |
 |---|---|
@@ -263,11 +653,35 @@ let at_48k = one_second.resampled(48000).unwrap();
 assert_eq!((at_48k.sample_rate(), at_48k.frames()), (48000, 48000));
 ```
 
+```c
+#define BK_AUDIO 1
+#include "brightkiln.h"
+
+int main(void) {
+  BkAudioBuffer *one_second = NULL, *at_48k = NULL;
+  uint32_t rate = 0;
+  size_t frames = 0;
+  if (bk_audio_tone(BK_WAVE_SINE, 0.5f, 440.0, 1.0, 44100, 0.5f, &one_second)) return 1;
+  if (bk_audio_buffer_resample(one_second, 48000, &at_48k)) return 2;
+  bk_audio_buffer_info(at_48k, &rate, NULL, &frames);
+  bk_audio_buffer_free(at_48k);
+  bk_audio_buffer_free(one_second);
+  return rate == 48000 && frames == 48000 ? 0 : 3;
+}
+```
+
+```python
+from brightkiln import audio
+
+at_48k = audio.tone(440, 1.0, sample_rate=44100).resampled(48000)
+assert (at_48k.sample_rate, at_48k.frames) == (48000, 48000)
+```
+
 ## The mixer
 
 `brightkiln::audio::mixer::Mixer` plays many sounds at once into one stream. It does not touch the sound card: you ask it
 for audio with `render(frames)` (or `render_into(&mut slice)`) and do what you like with the result, such as writing a WAV
-file. A sound-output backend will do the same thing for each block the device wants.
+file. A [sound output](#sound-output) does the same thing for each block the device wants.
 
 | Word | Meaning |
 |---|---|
@@ -289,6 +703,46 @@ let one_second = mixer.render(44100).unwrap();
 assert_eq!((one_second.channels(), one_second.frames()), (2, 44100));
 assert!(one_second.peak() > 0.1);
 assert_eq!(mixer.voice_count(), 0); // both were shorter than a second, and have ended
+```
+
+```c
+#define BK_AUDIO 1
+#include <stdio.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkAudioBuffer *beep = NULL, *out = NULL;
+  BkMixer *mixer = NULL;
+  uint64_t sound = 0, voice = 0;
+  if (bk_audio_tone(BK_WAVE_SINE, 0.5f, 880.0, 0.1, 48000, 0.5f, &beep) || bk_mixer_new(48000, 2, &mixer)) return 1;
+  BkPlayOptions opt;
+  bk_play_options_default(&opt);
+  opt.pan = -0.5f;
+  if (bk_mixer_load(mixer, beep, &sound) || bk_mixer_play(mixer, sound, &opt, &voice)) return 2;
+  if (bk_mixer_render(mixer, 4800, &out)) return 3;
+  float peak = 0;
+  bk_audio_buffer_level(out, &peak, NULL);
+  printf("peak %.3f\n", peak);
+  bk_audio_buffer_free(out);
+  bk_mixer_free(mixer);
+  bk_audio_buffer_free(beep);
+  return 0;
+}
+```
+
+```python
+from brightkiln import audio
+
+mixer = audio.Mixer(44100, 2)                            # 44.1 kHz, stereo
+note = mixer.load(audio.tone(440, 0.5, sample_rate=44100))
+
+mixer.play(note, pan=-0.8)                               # on the left
+mixer.play(note, pan=0.8, pitch=1.5)                     # on the right, a fifth up
+
+one_second = mixer.render(44100)
+assert (one_second.channels, one_second.frames) == (2, 44100)
+assert one_second.peak() > 0.1
+assert mixer.voice_count == 0                            # both were shorter than a second, and have ended
 ```
 
 ### What a voice can do
@@ -331,6 +785,54 @@ assert!(!mixer.is_playing(voice));
 assert_eq!(mixer.take_events(), vec![MixerEvent::Finished(voice)]);
 ```
 
+```c
+#define BK_AUDIO 1
+#include "brightkiln.h"
+
+int main(void) {
+  static float block[2 * 44100];
+  BkAudioBuffer *tone = NULL;
+  BkMixer *mixer = NULL;
+  uint64_t hum = 0, voice = 0;
+  if (bk_audio_tone(BK_WAVE_TRIANGLE, 0.5f, 110.0, 0.1, 44100, 0.4f, &tone) || bk_mixer_new(44100, 2, &mixer)) return 1;
+  if (bk_mixer_load(mixer, tone, &hum)) return 2;
+
+  BkPlayOptions opt;
+  bk_play_options_default(&opt);
+  opt.loops = 0;                                    /* for ever */
+  opt.fade_in_frames = 4410;
+  if (bk_mixer_play(mixer, hum, &opt, &voice)) return 3;
+  bk_mixer_render_into(mixer, block, 2 * 44100);    /* a whole second, ten times the sound's length: it loops */
+  if (bk_mixer_is_playing(mixer, voice) != 1) return 4;
+
+  bk_mixer_stop(mixer, voice, 2205);                /* fade out over 50 ms */
+  bk_mixer_render_into(mixer, block, 2 * 4410);
+  if (bk_mixer_is_playing(mixer, voice) != 0) return 5;
+  BkMixerEvent event;
+  size_t n = 0;
+  bk_mixer_take_events(mixer, &event, 1, &n);
+  bk_mixer_free(mixer);
+  bk_audio_buffer_free(tone);
+  return n == 1 && event.kind == BK_MIXER_EVENT_FINISHED && event.voice == voice ? 0 : 6;
+}
+```
+
+```python
+from brightkiln import audio
+
+mixer = audio.Mixer(44100, 2)
+hum = mixer.load(audio.tone(110, 0.1, wave="triangle", sample_rate=44100, amplitude=0.4))
+
+voice = mixer.play(hum, loops=0, fade_in=4410)           # 0: until it is stopped
+mixer.render(44100)                                      # a whole second, ten times the sound's length: it loops
+assert mixer.is_playing(voice)
+
+mixer.stop(voice, fade=2205)                             # fade out over 50 ms
+mixer.render(4410)
+assert not mixer.is_playing(voice)
+assert mixer.events() == [("finished", voice)]
+```
+
 **Pan.** A mono sound is panned with a constant-power law, so it keeps its loudness wherever it sits (3 dB down in each
 side at the centre). A stereo sound is *balanced* instead: at the centre it passes unchanged, and panning left or right
 turns the other side down in a straight line. On a mono mixer there is no pan, and a stereo sound is mixed down.
@@ -365,6 +867,65 @@ mixer.set_limiter(true, 0.95, 0.1).unwrap();
 assert!(mixer.render(22050).unwrap().peak() <= 0.95);
 
 mixer.set_bus_muted(music, true).unwrap(); // the music goes quiet (smoothly); the effects carry on
+```
+
+```c
+#define BK_AUDIO 1
+#include "brightkiln.h"
+
+int main(void) {
+  BkAudioBuffer *low = NULL, *high = NULL, *out = NULL;
+  BkMixer *mixer = NULL;
+  uint32_t music = 0, effects = 0;
+  uint64_t drone = 0, beep = 0, voice = 0;
+  if (bk_mixer_new(44100, 2, &mixer)) return 1;
+  if (bk_mixer_add_bus(mixer, "music", 5, BK_BUS_MASTER, &music)) return 2;
+  if (bk_mixer_add_bus(mixer, "effects", 7, BK_BUS_MASTER, &effects)) return 3;
+  bk_mixer_set_bus_volume(mixer, music, 0.4f);
+
+  if (bk_audio_tone(BK_WAVE_SQUARE, 0.5f, 55.0, 0.1, 44100, 0.9f, &low)) return 4;
+  if (bk_audio_tone(BK_WAVE_SINE, 0.5f, 880.0, 0.1, 44100, 0.9f, &high)) return 5;
+  if (bk_mixer_load(mixer, low, &drone) || bk_mixer_load(mixer, high, &beep)) return 6;
+  BkPlayOptions opt;
+  bk_play_options_default(&opt);
+  opt.loops = 0;
+  opt.bus = music;
+  if (bk_mixer_play(mixer, drone, &opt, &voice)) return 7;
+  opt.bus = effects;
+  if (bk_mixer_play(mixer, beep, &opt, &voice)) return 8;
+
+  /* the limiter: whatever is playing, the output never goes above 0.95. It comes back up over 100 ms */
+  float peak = 0;
+  if (bk_mixer_set_limiter(mixer, 1, 0.95f, 0.1) || bk_mixer_render(mixer, 22050, &out)) return 9;
+  bk_audio_buffer_level(out, &peak, NULL);
+
+  bk_mixer_set_bus_muted(mixer, music, 1);  /* the music goes quiet (smoothly); the effects carry on */
+  bk_audio_buffer_free(out);
+  bk_audio_buffer_free(high);
+  bk_audio_buffer_free(low);
+  bk_mixer_free(mixer);
+  return peak <= 0.95f ? 0 : 10;
+}
+```
+
+```python
+from brightkiln import audio
+
+mixer = audio.Mixer(44100, 2)
+music = mixer.add_bus("music")
+effects = mixer.add_bus("effects")
+mixer.set_bus_volume(music, 0.4)
+
+drone = mixer.load(audio.tone(55, 0.1, wave="square", sample_rate=44100, amplitude=0.9))
+beep = mixer.load(audio.tone(880, 0.1, sample_rate=44100, amplitude=0.9))
+mixer.play(drone, bus=music, loops=0)
+mixer.play(beep, bus=effects, loops=0)
+
+# the limiter: whatever is playing, the output never goes above 0.95. It comes back up over 100 ms
+mixer.set_limiter(True, ceiling=0.95, release=0.1)
+assert mixer.render(22050).peak() <= 0.951               # (a float32 0.95, read as a Python float)
+
+mixer.set_bus_muted(music, True)                         # the music goes quiet (smoothly); the effects carry on
 ```
 
 A bus plays into its parent, so a volume on a bus multiplies with the volumes above it. `add_bus(name, parent)` makes a bus
@@ -402,6 +963,77 @@ assert!(mixer.is_playing(voice)); // the note was 0.3 s, but its echoes are stil
 let wide = mixer.add_effect(EffectTarget::Bus(hall), Chorus::default()).unwrap();
 mixer.set_effect_bypassed(wide, true);
 mixer.remove_effect(wide);
+```
+
+```c
+#define BK_AUDIO 1
+#include <stdint.h>
+#include <stdio.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkAudioBuffer *blip = NULL;
+  BkMixer *m = NULL;
+  if (bk_audio_tone(BK_WAVE_TRIANGLE, 0.5f, 330.0, 0.05, 8000, 0.5f, &blip) || bk_mixer_new(8000, 2, &m)) return 1;
+  uint64_t sound = 0, a = 0, b = 0, fx_id = 0;
+  uint32_t sfx = 0, found = 0;
+  if (bk_mixer_load(m, blip, &sound) || bk_mixer_add_bus(m, "sfx", 3, BK_BUS_MASTER, &sfx)) return 2;
+  if (bk_mixer_bus_by_name(m, "sfx", 3, &found) != 1 || found != sfx) return 3;
+
+  BkEffect fx;
+  bk_effect_default(BK_EFFECT_FILTER, &fx);
+  fx.filter_kind = BK_FILTER_LOW_PASS;
+  fx.freq_hz = 1200.0f;
+  if (bk_mixer_add_effect(m, BK_TARGET_BUS, sfx, SIZE_MAX, &fx, &fx_id)) return 4;
+  bk_mixer_set_bus_volume(m, sfx, 0.8f);
+
+  BkPlayOptions opt;
+  bk_play_options_default(&opt);
+  opt.bus = sfx;
+  if (bk_mixer_play(m, sound, &opt, &a)) return 5;
+  opt.loops = 0;                                    /* for ever */
+  if (bk_mixer_play(m, sound, &opt, &b)) return 6;
+  bk_mixer_set_pan(m, b, 0.75f);
+
+  static float block[2 * 800];
+  bk_mixer_render_into(m, block, 2 * 800);          /* 0.1 s: voice a has ended, b loops */
+  if (bk_mixer_stop(m, b, 80) != 1) return 7;
+  bk_mixer_render_into(m, block, 2 * 800);
+
+  BkMixerEvent ev[8];
+  size_t n = 0, playing = 0, max = 0;
+  bk_mixer_take_events(m, ev, 8, &n);
+  for (size_t i = 0; i < n; i++)
+    printf("voice %s: %s\n", ev[i].voice == a ? "a" : "b", ev[i].kind == BK_MIXER_EVENT_FINISHED ? "finished" : "stolen");
+  bk_mixer_voices(m, &playing, &max);
+  printf("%zu playing of %zu, effect still there: %d\n", playing, max, bk_mixer_set_effect_bypassed(m, fx_id, 1));
+  bk_mixer_free(m);
+  bk_audio_buffer_free(blip);
+  return n == 2 && playing == 0 ? 0 : 8;
+}
+```
+
+```python
+from brightkiln import audio
+
+mixer = audio.Mixer(48000, 2)
+hall = mixer.add_bus("hall")
+mixer.add_effect(audio.Reverb(decay_secs=2.5), bus=hall)
+mixer.add_effect(audio.Compressor(), bus=audio.MASTER)
+
+note = mixer.load(audio.tone(220, 0.3, wave="saw"))
+voice = mixer.play(note, bus=hall)
+sweep = mixer.add_effect(audio.Filter("low_pass", 400), voice=voice)
+mixer.add_effect(audio.Delay(time_secs=0.12), voice=voice)
+
+mixer.render(4800)
+mixer.set_effect(sweep, audio.Filter("low_pass", 4000))  # glides there over 20 ms: no click
+mixer.render(48000)
+assert mixer.is_playing(voice)                           # the note was 0.3 s, but its echoes are still ringing
+
+wide = mixer.add_effect(audio.Chorus(), bus=hall)
+mixer.set_bypassed(wide)
+mixer.remove_effect(wide)
 ```
 
 | Effect | What it does | Settings |
@@ -480,6 +1112,65 @@ mixer.render(4410).unwrap();
 assert!(!board.is_active(&mixer, open_pad) && !board.is_active(&mixer, closed_pad));
 ```
 
+```c
+#define BK_AUDIO 1
+#include <stdint.h>
+#include <stdio.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkAudioBuffer *kick = NULL;
+  BkMixer *m = NULL;
+  BkSoundboard *board = NULL, *copy = NULL;
+  if (bk_audio_tone(BK_WAVE_SINE, 0.5f, 60.0, 0.2, 8000, 0.9f, &kick) || bk_mixer_new(8000, 2, &m)) return 1;
+  if (bk_sound_board_new(m, "drums", 5, &board)) return 2;
+  BkPad pad;
+  bk_pad_default("kick", 4, &pad);
+  pad.has_key = 1;
+  pad.key = BK_K_SPACE;
+  size_t index = 0, count = 0, pads[4];
+  if (bk_sound_board_add_pad(board, &pad, kick, &index)) return 3;
+  if (bk_sound_board_press_key(board, BK_K_SPACE, pads, 4, &count) || count != 1) return 4;
+  printf("pad %zu active: %d\n", pads[0], bk_sound_board_is_active(board, pads[0]));
+  bk_sound_board_stop_all(board);
+
+  uint8_t *json = NULL;
+  size_t len = 0, problems = 0;
+  char buf[64];
+  if (bk_sound_board_to_json(board, &json, &len)) return 5;
+  if (bk_sound_board_from_json(m, (const char *)json, len, ".", 1, 0, &copy)) return 6;
+  bk_sound_board_pad_count(copy, &count);
+  bk_sound_board_problems(copy, (uint8_t *)buf, sizeof buf, &problems);
+  printf("copy: %zu pad(s), has sound: %d, problems: %zu bytes\n", count, bk_sound_board_has_sound(copy, 0), problems);
+  bk_buffer_free(json, len);
+  bk_sound_board_free(copy);
+  bk_sound_board_free(board);
+  bk_mixer_free(m);
+  bk_audio_buffer_free(kick);
+  return count == 1 ? 0 : 7;
+}
+```
+
+```python
+from brightkiln import audio
+
+mixer = audio.Mixer(44100, 2)
+board = audio.Soundboard(mixer, "drums")
+
+hiss = audio.noise(2.0, sample_rate=44100, amplitude=0.2, seed=1)
+tick = audio.noise(0.05, sample_rate=44100, amplitude=0.2, seed=2)
+open_pad = board.add_pad(audio.Pad("hat open", choke_group=1, key=1), hiss)
+closed_pad = board.add_pad(audio.Pad("hat closed", choke_group=1, key=2), tick)
+
+board.press(open_pad)
+mixer.render(4410)
+assert board.is_active(open_pad)
+
+board.press_key(2)                                       # the key bound to the closed hat: it chokes the open one
+mixer.render(4410)
+assert not board.is_active(open_pad) and not board.is_active(closed_pad)
+```
+
 `press(&mut mixer, pad)` starts a pad (it returns the voice, or `None` if it started nothing: the pad has no sound, or it
 was a loop pad that the press switched off). `release` ends a hold pad. `press_key` and `release_key` do the same for every
 pad bound to a key. `stop_pad` and `stop_all` stop things, `is_active` asks. If the mixer refuses, because every voice is busy
@@ -546,6 +1237,65 @@ assert_eq!(Layout::load(dir.join("copy.json")).unwrap(), layout);
 assert!(decode_file(dir.join("beep.wav").to_str().unwrap()).is_ok());
 ```
 
+```c
+#define BK_AUDIO 1
+#include <string.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkAudioBuffer *beep = NULL, *out = NULL;
+  BkMixer *mixer = NULL;
+  BkSoundboard *made = NULL, *board = NULL;
+  uint32_t sfx = 0;
+  uint64_t voice = 0;
+  /* a sound, and a layout that uses it: a board whose pad names a file */
+  if (bk_audio_tone(BK_WAVE_SINE, 0.5f, 660.0, 0.2, 44100, 0.5f, &beep)) return 1;
+  if (bk_audio_save_wav(beep, "beep.wav", 8, BK_WAV_FLOAT32) || bk_mixer_new(44100, 2, &mixer)) return 2;
+  if (bk_mixer_add_bus(mixer, "sfx", 3, BK_BUS_MASTER, &sfx) || bk_sound_board_new(mixer, "demo", 4, &made)) return 3;
+  BkPad pad;
+  bk_pad_default("beep", 4, &pad);
+  strcpy((char *)pad.file, "beep.wav");
+  strcpy((char *)pad.bus, "sfx");
+  size_t index = 0;
+  if (bk_sound_board_add_pad(made, &pad, NULL, &index) || bk_sound_board_save(made, "demo.json", 9)) return 4;
+  bk_sound_board_free(made);
+  bk_mixer_free(mixer);
+
+  /* load it into a mixer: the buses are created, the sounds read; a pad whose file is missing is kept without one */
+  size_t problems = 0;
+  float peak = 0;
+  if (bk_mixer_new(44100, 2, &mixer) || bk_sound_board_load(mixer, "demo.json", 9, 0, &board)) return 5;
+  bk_sound_board_problems(board, NULL, 0, &problems);
+  if (problems != 0 || bk_sound_board_press(board, 0, &voice) != 1) return 6;
+  if (bk_mixer_render(mixer, 1000, &out) || bk_audio_buffer_level(out, &peak, NULL)) return 7;
+  bk_audio_buffer_free(out);
+  bk_sound_board_free(board);
+  bk_mixer_free(mixer);
+  bk_audio_buffer_free(beep);
+  return peak > 0.1f ? 0 : 8;
+}
+```
+
+```python
+from brightkiln import audio
+
+# a sound, and a layout that uses it: a board whose pad names a file
+audio.tone(660, 0.2, sample_rate=44100).save_wav("beep.wav", "float32")
+mixer = audio.Mixer(44100, 2)
+mixer.add_bus("sfx")
+made = audio.Soundboard(mixer, "demo")
+made.add_pad(audio.Pad("beep", file="beep.wav", bus="sfx"))
+made.save("demo.json")
+
+# load it into a mixer: the buses are created, the sounds read; a pad whose file is missing is kept without one
+mixer = audio.Mixer(44100, 2)
+board = audio.Soundboard.load(mixer, "demo.json")
+assert not board.problems
+board.press(0)
+assert mixer.render(1000).peak() > 0.1
+assert board.to_json() == made.to_json()                 # and what you have now can be saved again
+```
+
 **File paths are restricted.** Unless you pass `trusted = true`, a pad's file must be relative and stay inside the layout's
 folder: no `..`, no absolute paths. That way a layout from somewhere else cannot make your program read arbitrary files.
 Pass `true` for layouts you wrote yourself that point elsewhere.
@@ -605,7 +1355,47 @@ assert!(output.with_mixer(|m| m.is_playing(voice)));
 output.stop();
 ```
 
-The soundboard works the same way: `output.with_mixer(|mixer| board.press(mixer, pad))`.
+```c
+#define BK_AUDIO 1
+#include "brightkiln.h"
+
+int main(void) {
+  BkAudioOutput *output = NULL;
+  BkMixer *mixer = NULL;
+  BkAudioBuffer *tone = NULL;
+  uint64_t hum = 0, voice = 0;
+  if (bk_audio_output_start_silent(44100, 2, &output) || bk_audio_output_mixer(output, &mixer)) return 1;
+  if (bk_audio_tone(BK_WAVE_SINE, 0.5f, 110.0, 0.5, 44100, 0.3f, &tone) || bk_mixer_load(mixer, tone, &hum)) return 2;
+  BkPlayOptions opt;
+  bk_play_options_default(&opt);
+  opt.loops = 0;                                    /* for ever */
+  if (bk_mixer_play(mixer, hum, &opt, &voice)) return 3;
+
+  BkOutputStatus status = {0};
+  while (status.callbacks < 3) bk_audio_output_status(output, &status);  /* the device asks for block after block */
+  int playing = bk_mixer_is_playing(mixer, voice);
+  bk_audio_output_free(output);                     /* stops the sound */
+  bk_mixer_free(mixer);
+  bk_audio_buffer_free(tone);
+  return playing == 1 ? 0 : 4;
+}
+```
+
+```python
+import time
+from brightkiln import audio
+
+with audio.AudioOutput.silent(44100, 2) as output:
+    hum = output.mixer.load(audio.tone(110, 0.5, sample_rate=44100, amplitude=0.3))
+    voice = output.mixer.play(hum, loops=0)
+    time.sleep(0.1)
+    assert output.status()["callbacks"] > 0              # the device has been asking for sound
+    assert output.mixer.is_playing(voice)
+```
+
+The soundboard works the same way: `output.with_mixer(|mixer| board.press(mixer, pad))`. From C and Python an output's
+mixer is an ordinary one (`bk_audio_output_mixer`, `AudioOutput.mixer`), and each call on it is such a change: keep them
+short (play, stop, change a volume). Loading a sound converts it before the mixer is taken, as in Rust.
 
 ## Streaming
 
@@ -628,6 +1418,50 @@ while stream.read(&mut samples, 1000).unwrap() > 0 {}   // 1000 frames at a time
 assert_eq!(samples, decode_file("tests/assets/audio/stereo_44k.mp3").unwrap().samples());
 stream.seek(4410).unwrap();                             // to the exact frame
 assert_eq!(stream.position(), 4410);
+```
+
+```c sound
+#define BK_AUDIO 1
+#include <string.h>
+#include "brightkiln.h"
+
+int main(void) {
+  static float piece[2 * 1000], whole[2 * 1000];
+  BkAudioStream *stream = NULL;
+  BkAudioBuffer *all = NULL;
+  uint32_t rate = 0;
+  uint16_t channels = 0;
+  if (bk_audio_stream_open("song.ogg", 8, &stream)) return 1;               /* only the headers are read */
+  bk_audio_stream_info(stream, &rate, &channels, NULL);
+  if (rate != 44100 || channels != 2 || bk_audio_decode_file("song.ogg", 8, &all)) return 2;
+
+  size_t got = 0, at = 0, n = 0;
+  while (!bk_audio_stream_read(stream, piece, 1000, &got) && got > 0) {      /* 1000 frames at a time */
+    bk_audio_buffer_read(all, 2 * at, whole, 2 * got, &n);
+    if (n != 2 * got || memcmp(piece, whole, n * sizeof *piece)) return 3;  /* what decoding it whole gives */
+    at += got;
+  }
+  if (bk_audio_stream_seek(stream, 4410)) return 4;                         /* to the exact frame */
+  bk_audio_buffer_free(all);
+  bk_audio_stream_free(stream);
+  return at > 0 ? 0 : 5;
+}
+```
+
+```python sound
+from array import array
+from brightkiln import audio
+
+stream = audio.AudioStream("song.ogg")                   # only the headers are read
+assert (stream.format, stream.sample_rate, stream.channels) == ("ogg", 44100, 2)
+
+samples = array("f")
+while (piece := stream.read(1000)) is not None:          # 1000 frames at a time
+    samples.extend(piece.samples())
+assert samples == audio.load("song.ogg").samples()
+
+stream.seek(4410)                                        # to the exact frame
+assert stream.position == 4410
 ```
 
 **A stream voice.** `Mixer::play_stream` plays a `StreamDecoder` as a voice that does everything a voice does: stop, pause,
@@ -665,7 +1499,56 @@ assert_eq!(status.underruns, 0);        // the ring never ran dry
 assert!(status.error.is_none());
 ```
 
-**With an output**, use `AudioOutput::play_stream`: it reads the start of the stream before it takes the mixer, so what is
+```c sound
+#define BK_AUDIO 1
+#include "brightkiln.h"
+
+int main(void) {
+  static float out[2 * 1024];
+  BkMixer *mixer = NULL;
+  BkAudioStream *stream = NULL;
+  uint64_t voice = 0;
+  if (bk_mixer_new(48000, 2, &mixer) || bk_audio_stream_open("song.ogg", 8, &stream)) return 1;
+  BkPlayOptions opt;
+  bk_play_options_default(&opt);
+  opt.volume = 0.8f;
+  opt.loops = 2;
+  BkStreamOptions manual;
+  bk_stream_options_default(&manual);
+  manual.reading = BK_STREAM_READ_MANUAL;
+  if (bk_mixer_play_stream(mixer, stream, &opt, &manual, &voice)) return 2;
+
+  for (int block = 0; block < 20; block++) {
+    if (block == 10) bk_mixer_seek(mixer, voice, 0);  /* back to the start; it waits until that part has been read */
+    bk_audio_stream_pump(stream);                     /* with BK_STREAM_READ_THREAD the reader thread does this */
+    bk_mixer_render_into(mixer, out, 2 * 1024);
+  }
+  BkStreamStatus status;
+  if (bk_audio_stream_status(stream, &status)) return 3;
+  bk_audio_stream_free(stream);
+  bk_mixer_free(mixer);
+  return status.underruns == 0 && !status.has_error ? 0 : 4;  /* the ring never ran dry */
+}
+```
+
+```python sound
+from brightkiln import audio
+
+mixer = audio.Mixer(48000, 2)
+stream = audio.AudioStream("song.ogg")
+voice = mixer.play_stream(stream, volume=0.8, loops=2, reading="manual")
+for block in range(20):
+    if block == 10:
+        mixer.seek(voice, 0)                             # back to the start; it waits until that has been read
+    stream.pump()                                        # with reading="thread" the reader thread does this
+    mixer.render(1024)
+status = stream.status()
+assert status["underruns"] == 0                          # the ring never ran dry
+assert status["error"] is None
+```
+
+**With an output**, use `AudioOutput::play_stream` (from C and Python, `bk_mixer_play_stream` and `Mixer.play_stream` on
+the output's mixer do the same): it reads the start of the stream before it takes the mixer, so what is
 already playing is not interrupted. (`Mixer::prepare_stream` and `Mixer::add_prepared_stream` are the two halves, for doing
 the same with a mixer of your own on another thread.)
 
@@ -683,46 +1566,9 @@ the same with a mixer of your own on another thread.)
 ## From Python
 
 `brightkiln.audio` wraps the C interface below, so it gives exactly the samples the Rust API gives (the tests compare them
-bit for bit). To learn it step by step (playing a sound, streamed music, buses, effects and the soundboard), read the
-tutorial's [Sound and music](tutorial.md#19-sound-and-music) chapter; `python3 python/audio_demo.py` puts it all in a
-small game. Every name is described in [the Python reference](reference.md#audio).
-
-```python
-from brightkiln import audio
-
-# Offline: render to a buffer, which you can save.
-mixer = audio.Mixer(48000, 2)
-kick = mixer.load(audio.tone(60, 0.15, amplitude=0.8).envelope(0.002, 0.1, 0.0, 0.04))
-lead = mixer.load(audio.tone(audio.note_frequency("A4"), 0.5, wave="saw", amplitude=0.3))
-music = mixer.add_bus("music")
-mixer.add_effect(audio.Filter("low_pass", 1800), bus=music)
-mixer.add_effect(audio.Reverb(decay_secs=1.2, mix=0.2), bus=audio.MASTER)
-mixer.set_limiter(True, ceiling=0.9)
-mixer.play(kick)
-voice = mixer.play(lead, bus=music, pan=0.3, loops=2)
-out = mixer.render(48000)
-print(out, round(out.peak(), 3), mixer.is_playing(voice))
-
-# A soundboard over the same mixer: keys trigger pads.
-board = audio.Soundboard(mixer, "kit")
-board.add_pad(audio.Pad("kick", key=32), audio.tone(60, 0.15, amplitude=0.8))
-print(board.press_key(32))
-
-# Live: an output's mixer is what you hear. silent() needs no sound card; default() opens the real one.
-with audio.AudioOutput.silent() as speakers:
-    beep = speakers.mixer.load(audio.tone(880, 0.1))
-    speakers.mixer.play(beep, volume=0.5)
-    # A long file plays while it is read; the stream reports how the reading goes.
-    audio.tone(220, 3.0, amplitude=0.3).save_wav("song.wav")   # any WAV, AIFF, CAF, FLAC, Ogg Vorbis or MP3 file
-    song = audio.AudioStream("song.wav")
-    voice = speakers.mixer.play_stream(song, volume=0.6, loops=0)
-    print(song.status()["underruns"], song.format)
-```
-
-In a game, open the output once with `AudioOutput.default()`, load your sounds at the start, and call
-`speakers.mixer.play(...)` from your game-style polling loop when things happen. Keep what you do to an output's mixer short
-(play, stop, change a volume): while a call runs, the audio thread's next block is silent. `load` does its slow part before
-taking the mixer.
+bit for bit). The tutorial's [Sound and music](tutorial.md#19-sound-and-music) chapter goes through it step by step, and
+`python3 python/audio_demo.py` puts it all in a small game. Every name is described in
+[the Python reference](reference.md#audio).
 
 ## From C
 
@@ -730,33 +1576,9 @@ The same in C: `bk_audio_*` for buffers, files and synthesis, `bk_audio_stream_*
 `bk_sound_board_*` and `bk_audio_output_*`.
 Define `BK_AUDIO` before including the header to see these declarations. [The C guide](c-api.md#audio) gives the
 conventions (handles written through the last argument, `BK_ERR_HANDLE` for freed ones, 1/0 answers for lookups);
-`tests/c/audio_smoke.c` is a complete program. Every call below returns `BK_OK` or a negative `BK_ERR_*` code unless it
-says otherwise; output pointers marked "may be null" can be left out.
-
-```c
-#define BK_AUDIO 1
-#include <stdio.h>
-#include "brightkiln.h"
-
-int main(void) {
-  BkAudioBuffer *beep = NULL, *out = NULL;
-  BkMixer *mixer = NULL;
-  uint64_t sound = 0, voice = 0;
-  if (bk_audio_tone(BK_WAVE_SINE, 0.5f, 880.0, 0.1, 48000, 0.5f, &beep) || bk_mixer_new(48000, 2, &mixer)) return 1;
-  BkPlayOptions opt;
-  bk_play_options_default(&opt);
-  opt.pan = -0.5f;
-  if (bk_mixer_load(mixer, beep, &sound) || bk_mixer_play(mixer, sound, &opt, &voice)) return 2;
-  if (bk_mixer_render(mixer, 4800, &out)) return 3;
-  float peak = 0;
-  bk_audio_buffer_level(out, &peak, NULL);
-  printf("peak %.3f\n", peak);
-  bk_audio_buffer_free(out);
-  bk_mixer_free(mixer);
-  bk_audio_buffer_free(beep);
-  return 0;
-}
-```
+`tests/c/audio_smoke.c` is a complete program. The sections above have an example of each part; this one lists every
+call. Each returns `BK_OK` or a negative `BK_ERR_*` code unless it says otherwise; output pointers marked "may be null"
+can be left out.
 
 ### Buffers in C
 
@@ -791,42 +1613,6 @@ int main(void) {
 - **Pitches:** `bk_audio_note_frequency(name, len, &hz)` reads a note name such as `A4`, `C#3` or `Bb2`
   (`BK_ERR_INVALID` for anything else); `bk_audio_midi_frequency(note)` returns the frequency of a MIDI note number
   directly (69 is 440 Hz; fractions are cents).
-
-```c
-#define BK_AUDIO 1
-#include <stdint.h>
-#include <stdio.h>
-#include "brightkiln.h"
-
-int main(void) {
-  BkAudioBuffer *a = NULL, *hiss = NULL, *part = NULL;
-  double hz = 0;
-  if (bk_audio_note_frequency("A4", 2, &hz) || hz != 440.0 || bk_audio_midi_frequency(81) != 880.0) return 1;
-  if (bk_audio_tone(BK_WAVE_SQUARE, 0.5f, hz, 0.5, 8000, 0.5f, &a)) return 2;
-  if (bk_audio_noise(BK_NOISE_PINK, 0.25, 8000, 0.1f, 7, &hiss)) return 3;
-  if (bk_audio_buffer_mix_in(a, hiss, 2000, 1.0f) || bk_audio_buffer_fade_out(a, 800)) return 4;
-  float factor = 0, peak = 0;
-  if (bk_audio_buffer_normalize(a, 0.8f, &factor) || bk_audio_buffer_level(a, &peak, NULL)) return 5;
-  if (bk_audio_buffer_slice(a, 0, 1000, &part)) return 6;
-  uint32_t rate = 0;
-  uint16_t channels = 0;
-  size_t frames = 0;
-  bk_audio_buffer_info(part, &rate, &channels, &frames);
-  printf("%u Hz, %u channel(s), %zu frames, peak %.2f\n", rate, channels, frames, peak);
-
-  uint8_t *wav = NULL;
-  size_t len = 0;
-  char name[8];
-  if (bk_audio_encode_wav(part, BK_WAV_PCM16, &wav, &len)) return 7;
-  size_t name_len = bk_audio_detect_format(wav, len, (uint8_t *)name, sizeof name);
-  printf("%.*s, %zu bytes\n", (int)name_len, name, len);
-  bk_buffer_free(wav, len);
-  bk_audio_buffer_free(part);
-  bk_audio_buffer_free(hiss);
-  bk_audio_buffer_free(a);
-  return frames == 1000 && name_len == 3 ? 0 : 8;
-}
-```
 
 ### The mixer in C
 
@@ -866,54 +1652,6 @@ int main(void) {
   `curve`, at most `cap`, with the full count in `fx.curve_len` and `fx.curve` set to null).
   `bk_mixer_effects(m, target_kind, target, ids, cap, &count)` lists a target's effects in order.
 
-```c
-#define BK_AUDIO 1
-#include <stdint.h>
-#include <stdio.h>
-#include "brightkiln.h"
-
-int main(void) {
-  BkAudioBuffer *blip = NULL;
-  BkMixer *m = NULL;
-  if (bk_audio_tone(BK_WAVE_TRIANGLE, 0.5f, 330.0, 0.05, 8000, 0.5f, &blip) || bk_mixer_new(8000, 2, &m)) return 1;
-  uint64_t sound = 0, a = 0, b = 0, fx_id = 0;
-  uint32_t sfx = 0, found = 0;
-  if (bk_mixer_load(m, blip, &sound) || bk_mixer_add_bus(m, "sfx", 3, BK_BUS_MASTER, &sfx)) return 2;
-  if (bk_mixer_bus_by_name(m, "sfx", 3, &found) != 1 || found != sfx) return 3;
-
-  BkEffect fx;
-  bk_effect_default(BK_EFFECT_FILTER, &fx);
-  fx.filter_kind = BK_FILTER_LOW_PASS;
-  fx.freq_hz = 1200.0f;
-  if (bk_mixer_add_effect(m, BK_TARGET_BUS, sfx, SIZE_MAX, &fx, &fx_id)) return 4;
-  bk_mixer_set_bus_volume(m, sfx, 0.8f);
-
-  BkPlayOptions opt;
-  bk_play_options_default(&opt);
-  opt.bus = sfx;
-  if (bk_mixer_play(m, sound, &opt, &a)) return 5;
-  opt.loops = 0;                                    /* for ever */
-  if (bk_mixer_play(m, sound, &opt, &b)) return 6;
-  bk_mixer_set_pan(m, b, 0.75f);
-
-  static float block[2 * 800];
-  bk_mixer_render_into(m, block, 2 * 800);          /* 0.1 s: voice a has ended, b loops */
-  if (bk_mixer_stop(m, b, 80) != 1) return 7;
-  bk_mixer_render_into(m, block, 2 * 800);
-
-  BkMixerEvent ev[8];
-  size_t n = 0, playing = 0, max = 0;
-  bk_mixer_take_events(m, ev, 8, &n);
-  for (size_t i = 0; i < n; i++)
-    printf("voice %s: %s\n", ev[i].voice == a ? "a" : "b", ev[i].kind == BK_MIXER_EVENT_FINISHED ? "finished" : "stolen");
-  bk_mixer_voices(m, &playing, &max);
-  printf("%zu playing of %zu, effect still there: %d\n", playing, max, bk_mixer_set_effect_bypassed(m, fx_id, 1));
-  bk_mixer_free(m);
-  bk_audio_buffer_free(blip);
-  return n == 2 && playing == 0 ? 0 : 8;
-}
-```
-
 ### The soundboard in C
 
 - **Making one:** `bk_sound_board_new(m, name, len, &board)` is empty, over mixer `m` (which it keeps alive).
@@ -940,45 +1678,6 @@ int main(void) {
 - **Saving:** `bk_sound_board_to_json(board, &bytes, &len)` (the mixer's buses and the pads; release with
   `bk_buffer_free`) and `bk_sound_board_save(board, path, len)`.
 
-```c
-#define BK_AUDIO 1
-#include <stdint.h>
-#include <stdio.h>
-#include "brightkiln.h"
-
-int main(void) {
-  BkAudioBuffer *kick = NULL;
-  BkMixer *m = NULL;
-  BkSoundboard *board = NULL, *copy = NULL;
-  if (bk_audio_tone(BK_WAVE_SINE, 0.5f, 60.0, 0.2, 8000, 0.9f, &kick) || bk_mixer_new(8000, 2, &m)) return 1;
-  if (bk_sound_board_new(m, "drums", 5, &board)) return 2;
-  BkPad pad;
-  bk_pad_default("kick", 4, &pad);
-  pad.has_key = 1;
-  pad.key = BK_K_SPACE;
-  size_t index = 0, count = 0, pads[4];
-  if (bk_sound_board_add_pad(board, &pad, kick, &index)) return 3;
-  if (bk_sound_board_press_key(board, BK_K_SPACE, pads, 4, &count) || count != 1) return 4;
-  printf("pad %zu active: %d\n", pads[0], bk_sound_board_is_active(board, pads[0]));
-  bk_sound_board_stop_all(board);
-
-  uint8_t *json = NULL;
-  size_t len = 0, problems = 0;
-  char buf[64];
-  if (bk_sound_board_to_json(board, &json, &len)) return 5;
-  if (bk_sound_board_from_json(m, (const char *)json, len, ".", 1, 0, &copy)) return 6;
-  bk_sound_board_pad_count(copy, &count);
-  bk_sound_board_problems(copy, (uint8_t *)buf, sizeof buf, &problems);
-  printf("copy: %zu pad(s), has sound: %d, problems: %zu bytes\n", count, bk_sound_board_has_sound(copy, 0), problems);
-  bk_buffer_free(json, len);
-  bk_sound_board_free(copy);
-  bk_sound_board_free(board);
-  bk_mixer_free(m);
-  bk_audio_buffer_free(kick);
-  return count == 1 ? 0 : 7;
-}
-```
-
 ### Output and streams in C
 
 - `bk_audio_output_start_default(&out)` opens the system's default sound output and starts it (`BK_ERR_DEVICE` if
@@ -990,24 +1689,6 @@ int main(void) {
 - `bk_audio_stream_info(s, &rate, &channels, &frames)` gives what the file says (`frames` -1 if it does not say; any
   pointer may be null; works in every state) and `bk_audio_stream_format(s, buf, cap, &len)` its format's name (not
   zero-terminated). The rest of streaming is in [the C guide](c-api.md#audio).
-
-```text
-BkAudioOutput *out = NULL;
-BkMixer *m = NULL;
-BkAudioStream *music = NULL;
-uint64_t voice = 0;
-bk_audio_output_start_default(&out);                       /* or bk_audio_output_start_silent(48000, 2, &out) */
-bk_audio_output_mixer(out, &m);
-bk_audio_stream_open("music.ogg", 9, &music);
-BkPlayOptions opt;  bk_play_options_default(&opt);  opt.loops = 0;
-BkStreamOptions so; bk_stream_options_default(&so);
-bk_mixer_play_stream(m, music, &opt, &so, &voice);          /* plays through the speakers */
-/* ... later */
-bk_mixer_stop(m, voice, 4800);
-bk_audio_stream_free(music);
-bk_mixer_free(m);
-bk_audio_output_free(out);
-```
 
 ## MP3 notes
 
@@ -1048,7 +1729,7 @@ middle of a stream (frames whose data is missing come out silent until enough ha
 | A layout file | 1 MiB |
 | A stream's read-ahead | 0.05 to 30 seconds (and, for short loops, up to 8 times as many blocks as that) |
 
-Going over a limit is an error, never a crash. The constants are `BK_AUDIO_MAX_CHANNELS`, `BK_AUDIO_MIN_SAMPLE_RATE`,
+Going over a limit is an error, never a crash. The constants (in C too) are `BK_AUDIO_MAX_CHANNELS`, `BK_AUDIO_MIN_SAMPLE_RATE`,
 `BK_AUDIO_MAX_SAMPLE_RATE` and `BK_AUDIO_MAX_SAMPLES` in `brightkiln::audio`, and `BK_AUDIO_MAX_FILE_BYTES` in
 `brightkiln::audio::decode`.
 
@@ -1058,6 +1739,33 @@ use brightkiln::audio::AudioBuffer;
 assert!(AudioBuffer::new(500, 1).is_err());     // below 1000 Hz
 assert!(AudioBuffer::new(44100, 9).is_err());   // more than 8 channels
 assert!(AudioBuffer::silence(44100, 2, usize::MAX / 8).is_err()); // far too long
+```
+
+```c
+#define BK_AUDIO 1
+#include "brightkiln.h"
+
+int main(void) {
+  BkAudioBuffer *none = NULL;
+  if (bk_audio_buffer_new(500, 1, 10, &none) >= 0) return 1;            /* below 1000 Hz */
+  if (bk_audio_buffer_new(44100, 9, 10, &none) >= 0) return 2;          /* more than 8 channels */
+  if (bk_audio_buffer_new(44100, 2, SIZE_MAX / 8, &none) >= 0) return 3; /* far too long */
+  return none == NULL ? 0 : 4;
+}
+```
+
+```python
+from brightkiln import audio
+
+for rate, channels, frames in [(500, 1, 10),             # below 1000 Hz
+                               (44100, 9, 10),           # more than 8 channels
+                               (44100, 2, 2**60)]:       # far too long
+    try:
+        audio.AudioBuffer(rate, channels, frames)
+    except (audio.AudioError, ValueError):
+        pass
+    else:
+        raise AssertionError((rate, channels, frames))
 ```
 
 ## How it is checked

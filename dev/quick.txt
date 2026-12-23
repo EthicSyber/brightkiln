@@ -1,10 +1,4 @@
-# piece 0.36 5a1: tooling for the documentation
+# piece 0.36 5a2: the audio guide in Rust, C and Python
 features default
+doc AudioGuide
 pytest test_docs.py
-pytest test_setters.py
-pytest test_cursor_drop.py
-pytest test_input.py
-pytest test_demos.py
-pytest test_window_demo.py
-pytest test_editor_lab.py
-pytest test_imaging_doc_tools.py

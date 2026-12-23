@@ -6,9 +6,10 @@ that holds the font the examples load. Tags after the language say what an examp
     ```python           runs anywhere
     ```python window    opens a window (needs a display)
     ```python gpu       needs a GPU (or the software fallback)
+    ```python sound     plays through the default sound output (a silent one here), and may read jump.wav and song.ogg
     ```python no-run    shown but never run (a fragment)
     ```c                compiled against the built library and run; the same tags (a window's loops get a frame
-                        budget from tests/c/doc_budget.h, and the headers' BK_WINDOW and BK_GPU are defined)
+                        budget from tests/c/doc_budget.h, and the header's BK_WINDOW and BK_GPU are defined)
 
 BRIGHTKILN_REQUIRE_GPU and BRIGHTKILN_REQUIRE_DISPLAY turn a missing GPU or display into a failure instead of
 a skip."""
@@ -28,7 +29,8 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 DOCS = os.path.join(ROOT, "docs")
 RUNNER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "docs_runner.py")
 FONT = os.path.join(ROOT, "tests", "assets", "DejaVuSans.ttf")
-KNOWN_TAGS = {"window", "gpu", "no-run"}
+KNOWN_TAGS = {"window", "gpu", "sound", "no-run"}
+SOUNDS = {"jump.wav": "tone_pcm16.wav", "song.ogg": "stereo_44k.ogg"}  # what examples call them, and which they are
 FENCE = re.compile(r"^```(\w+)([^\n]*)\n(.*?)^```", re.M | re.S)
 
 
@@ -75,6 +77,9 @@ def test_example_runs(doc, lang, tags, code, tmp_path):
         if "gpu" in tags and not gpu.HAS_WINDOW:
             _skip_or_fail("the library has no GPU window support", "BRIGHTKILN_REQUIRE_GPU")
     shutil.copy(FONT, tmp_path / "DejaVuSans.ttf")
+    if "sound" in tags:
+        for name, asset in SOUNDS.items():
+            shutil.copy(os.path.join(ROOT, "tests", "assets", "audio", asset), tmp_path / name)
     if lang == "c":
         return run_c_example(code, tmp_path, tags)
     script = tmp_path / "example.py"
@@ -93,8 +98,10 @@ def run_c_example(code, tmp_path, tags=()):
         pytest.skip("needs a C compiler and a built libbrightkiln (cargo build --release)")
     (tmp_path / "prog.c").write_text(code, encoding="utf-8")
     extra = ["-DBK_GPU"] if "gpu" in tags else []
-    if "window" in tags:
-        extra += ["-DBK_WINDOW", "-include", os.path.join(ROOT, "tests", "c", "doc_budget.h")]
+    extra += ["-DBK_WINDOW"] if "window" in tags else []
+    extra += ["-DBK_AUDIO=1"] if "sound" in tags else []
+    if "window" in tags or "sound" in tags:
+        extra += ["-include", os.path.join(ROOT, "tests", "c", "doc_budget.h")]
     build = subprocess.run(
         [cc, "-Wall", "-Wextra", "-Werror", *extra, f"-I{os.path.join(ROOT, 'include')}", "prog.c", f"-L{libdir}", "-lbrightkiln", "-lm", "-o", "prog"],
         cwd=tmp_path,
@@ -103,7 +110,8 @@ def run_c_example(code, tmp_path, tags=()):
     )
     assert build.returncode == 0, build.stderr
     env = dict(os.environ, LD_LIBRARY_PATH=libdir, DYLD_LIBRARY_PATH=libdir)
-    run = subprocess.run([str(tmp_path / "prog")], cwd=tmp_path, capture_output=True, text=True, env=env, timeout=60)
+    run = subprocess.run([str(tmp_path / "prog")], cwd=tmp_path, stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env,
+                         timeout=60)
     if run.returncode != 0 and "window" in tags and "could not open" in run.stderr:
         _skip_or_fail(f"a window could not be opened here: {run.stderr.strip().splitlines()[-1]}", "BRIGHTKILN_REQUIRE_DISPLAY")
     assert run.returncode == 0, f"the C example exited with {run.returncode}:\n{run.stdout}{run.stderr}"
@@ -124,9 +132,11 @@ def test_the_c_api_docs_name_every_function():
 
 
 # The guides that show Rust, C and Python side by side: a section with an example has one in each language.
-GUIDES = ["compress.md", "editor.md", "imaging.md", "text.md"]
+GUIDES = ["audio.md", "compress.md", "editor.md", "imaging.md", "text.md"]
 # Sections that do not, and why. An entry no longer needed fails the test, so the list only says what is true.
 NOT_IN_EVERY_LANGUAGE = {
+    ("audio.md", "Measuring sound"): "the analysis calls are Rust's only",
+    ("audio.md", "MP3 notes"): "about two of the test files; decoding is the same from C and Python",
     ("compress.md", "Reading an archive"): "Rust and C to be written",
     ("compress.md", "ZIP64, limits and errors"): "C to be written",
     ("editor.md", "Filters"): "C to be written",

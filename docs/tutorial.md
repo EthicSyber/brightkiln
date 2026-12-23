@@ -4028,7 +4028,7 @@ and when. Three steps, then: open the output, load your sounds, play them when t
 
 ### Your first sound
 
-```python no-run
+```python sound
 import time
 from brightkiln import audio
 
@@ -4044,7 +4044,7 @@ raises `BrightkilnError`. `AudioOutput.silent()` is an output with no sound card
 sound is thrown away. It is what the examples below use, so they run anywhere; put `default()` in its place to hear
 them. A game that should still run without sound can try one, then the other:
 
-```python no-run
+```python sound
 import brightkiln as bk
 from brightkiln import audio
 

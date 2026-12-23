@@ -2,9 +2,10 @@
 
     python docs_runner.py example.py
 
-The example runs exactly as written, with one difference: loops that would run until you close the window get
+The example runs exactly as written, with two differences: loops that would run until you close the window get
 a small budget so they end by themselves. A polling loop sees a QUIT event after a few calls to `event.get()`
-(or `Window.events()`), and a `run()` loop stops after a few frames. Everything else is the real library."""
+(or `Window.events()`), and a `run()` loop stops after a few frames. The default sound output is a silent one, so
+examples that play sound run on machines without a sound card, and quietly. Everything else is the real library."""
 import os
 import sys
 
@@ -12,7 +13,7 @@ BUDGET = 6
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import brightkiln as bk  # noqa: E402
-from brightkiln import gpu  # noqa: E402
+from brightkiln import audio, gpu  # noqa: E402
 
 
 def quit_after_budget(original):
@@ -59,6 +60,8 @@ bk.display.run = lambda on_frame, *args, **kwargs: _display_run(stop_after_budge
 
 _window_run = gpu.Window.run
 gpu.Window.run = lambda self, on_frame, *args, **kwargs: _window_run(self, stop_after_budget(on_frame), *args, **kwargs)
+
+audio.AudioOutput.default = staticmethod(audio.AudioOutput.silent)
 
 path = sys.argv[1]
 with open(path, encoding="utf-8") as f:

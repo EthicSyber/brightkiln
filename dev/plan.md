@@ -642,10 +642,17 @@ Apache-2.0. CI is written now and first judged after the push, then revised betw
 checks, C examples with windows (`tests/c/doc_budget.h`), and `bk.CursorShape` and `bk.CursorGrab`: with body kinds,
 spawn shapes and ECS kinds already taking words, 1c3's open point is closed.
 
+## 5a2: done
+
+`docs/audio.md`: the C and Python sections' examples moved into the sections they are about, "From C" keeps the list of
+calls. Found: `audio::analysis` (`spectrum`, `goertzel`, `dominant_frequency`) has no C or Python calls; listed below
+rather than added here, since 5a changes documentation.
+
 ## Between 0.36 and 0.37
 
 Once 0.36 is released and pushed, we stop and revisit some items before starting 0.37. So far:
 
+- `audio::analysis` from C and Python (the audio guide's "Measuring sound" is Rust only).
 - GitHub CI's first runs of 0.36 (Windows code, the docs job), which start with the push.
 - Wide colour in the Mac's software window: it is an sRGB window (macOS converts), so a P3 screen's extra colours
   show only in GPU windows. Showing them means replacing softbuffer's drawing there and converting the whole UI, not

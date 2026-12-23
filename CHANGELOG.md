@@ -434,6 +434,11 @@
   0.36 replaced are gone from the docs; C examples can open windows. Python: `bk.CursorShape` and `bk.CursorGrab`, so
   `set_cursor`, `Ui.set_widget_cursor` and `mouse.set_grab` take words (`"hand"`, `"confined"`) as well as the
   constants, which are now their members: equal to the same numbers, but printed as the word.
+- 0.36 5a2: the audio guide in Rust, C and Python. It starts with "Playing a sound or a song": open the speakers, load,
+  play, a song played while it is read, the few things most programs want next, and what to look at when nothing is
+  heard. Every section with an example has it in all three languages, except the analysis calls, which only Rust has,
+  and the MP3 notes. The examples that play through the speakers are run by the tests too, on a silent output, the
+  tutorial's first two included.
 
 ## 0.35.0 (2026-12-11)
 
