@@ -7,7 +7,8 @@ that holds the font the examples load. Tags after the language say what an examp
     ```python window    opens a window (needs a display)
     ```python gpu       needs a GPU (or the software fallback)
     ```python no-run    shown but never run (a fragment)
-    ```c                compiled against the built library and run
+    ```c                compiled against the built library and run; the same tags (a window's loops get a frame
+                        budget from tests/c/doc_budget.h, and the headers' BK_WINDOW and BK_GPU are defined)
 
 BRIGHTKILN_REQUIRE_GPU and BRIGHTKILN_REQUIRE_DISPLAY turn a missing GPU or display into a failure instead of
 a skip."""
@@ -66,8 +67,6 @@ def test_the_examples_were_found():
 
 @pytest.mark.parametrize("doc,lang,tags,code", RUNNABLE)
 def test_example_runs(doc, lang, tags, code, tmp_path):
-    if lang == "c":
-        return run_c_example(code, tmp_path)
     if "gpu" in tags and not (gpu.HAS_GPU and gpu.is_available()):
         _skip_or_fail("no GPU is available here", "BRIGHTKILN_REQUIRE_GPU")
     if "window" in tags:
@@ -76,6 +75,8 @@ def test_example_runs(doc, lang, tags, code, tmp_path):
         if "gpu" in tags and not gpu.HAS_WINDOW:
             _skip_or_fail("the library has no GPU window support", "BRIGHTKILN_REQUIRE_GPU")
     shutil.copy(FONT, tmp_path / "DejaVuSans.ttf")
+    if lang == "c":
+        return run_c_example(code, tmp_path, tags)
     script = tmp_path / "example.py"
     script.write_text(code, encoding="utf-8")
     r = subprocess.run([sys.executable, RUNNER, str(script)], cwd=tmp_path, capture_output=True, text=True, timeout=120)
@@ -84,15 +85,18 @@ def test_example_runs(doc, lang, tags, code, tmp_path):
     assert r.returncode == 0, f"{doc} example failed:\n{r.stderr}"
 
 
-def run_c_example(code, tmp_path):
+def run_c_example(code, tmp_path, tags=()):
     cc = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
     libdir = os.path.join(ROOT, "target", "release")
     has_lib = any(os.path.exists(os.path.join(libdir, n)) for n in ("libbrightkiln.so", "libbrightkiln.dylib"))
     if not cc or not has_lib or sys.platform == "win32":
         pytest.skip("needs a C compiler and a built libbrightkiln (cargo build --release)")
     (tmp_path / "prog.c").write_text(code, encoding="utf-8")
+    extra = ["-DBK_GPU"] if "gpu" in tags else []
+    if "window" in tags:
+        extra += ["-DBK_WINDOW", "-include", os.path.join(ROOT, "tests", "c", "doc_budget.h")]
     build = subprocess.run(
-        [cc, "-Wall", "-Wextra", "-Werror", f"-I{os.path.join(ROOT, 'include')}", "prog.c", f"-L{libdir}", "-lbrightkiln", "-o", "prog"],
+        [cc, "-Wall", "-Wextra", "-Werror", *extra, f"-I{os.path.join(ROOT, 'include')}", "prog.c", f"-L{libdir}", "-lbrightkiln", "-lm", "-o", "prog"],
         cwd=tmp_path,
         capture_output=True,
         text=True,
@@ -100,6 +104,8 @@ def run_c_example(code, tmp_path):
     assert build.returncode == 0, build.stderr
     env = dict(os.environ, LD_LIBRARY_PATH=libdir, DYLD_LIBRARY_PATH=libdir)
     run = subprocess.run([str(tmp_path / "prog")], cwd=tmp_path, capture_output=True, text=True, env=env, timeout=60)
+    if run.returncode != 0 and "window" in tags and "could not open" in run.stderr:
+        _skip_or_fail(f"a window could not be opened here: {run.stderr.strip().splitlines()[-1]}", "BRIGHTKILN_REQUIRE_DISPLAY")
     assert run.returncode == 0, f"the C example exited with {run.returncode}:\n{run.stdout}{run.stderr}"
 
 
@@ -115,6 +121,101 @@ def test_the_c_api_docs_name_every_function():
         sys.path.pop(0)
     missing = check_c_docs.undocumented(C_DOCUMENTED, ROOT)
     assert not missing, f"C functions not named in docs/c-api.md or docs/audio.md: {missing}"
+
+
+# The guides that show Rust, C and Python side by side: a section with an example has one in each language.
+GUIDES = ["compress.md", "editor.md", "imaging.md", "text.md"]
+# Sections that do not, and why. An entry no longer needed fails the test, so the list only says what is true.
+NOT_IN_EVERY_LANGUAGE = {
+    ("compress.md", "Reading an archive"): "Rust and C to be written",
+    ("compress.md", "ZIP64, limits and errors"): "C to be written",
+    ("editor.md", "Filters"): "C to be written",
+    ("editor.md", "Places"): "Rust and C to be written",
+    ("editor.md", "The browser panel"): "Rust and C to be written",
+    ("imaging.md", "Metadata"): "Rust and C to be written",
+    ("imaging.md", "Controls: threads, cancelling and progress"): "Rust to be written",
+    ("imaging.md", "Operations"): "C to be written",
+    ("imaging.md", "Steps that need pictures: sources"): "Rust to be written",
+    ("imaging.md", "Animations and pages"): "Rust and C to be written",
+    ("imaging.md", "Custom steps"): "Rust and C to be written",
+    ("imaging.md", "Reports"): "Rust and C to be written",
+    ("imaging.md", "Errors and limits"): "Rust and C to be written",
+    ("text.md", "Rich text"): "C to be written",
+    ("text.md", "Layouts"): "C to be written",
+    ("text.md", "Drawing your own glyphs"): "C to be written",
+    ("text.md", "A ready-made find bar"): "C to be written",
+}
+
+
+def sections(text):
+    """``(heading, languages)`` of each section, `#` lines inside examples left alone."""
+    found, fence = [("", set())], False
+    for line in text.splitlines():
+        if line.startswith("```"):
+            fence = not fence
+            if fence:
+                found[-1][1].add(re.match(r"\w*", line[3:]).group(0))
+        elif not fence and re.match(r"#{2,6} ", line):
+            found.append((line.lstrip("#").strip(), set()))
+    return found
+
+
+def test_the_guides_show_every_language():
+    wanted = {"rust", "c", "python"}
+    lacking = {}
+    for doc in GUIDES:
+        for heading, languages in sections(open(os.path.join(DOCS, doc), encoding="utf-8").read()):
+            if languages & wanted and not languages >= wanted:
+                lacking[(doc, heading)] = sorted(wanted - languages)
+    unlisted = {k: v for k, v in lacking.items() if k not in NOT_IN_EVERY_LANGUAGE}
+    assert not unlisted, f"guide sections with an example but not in every language: {unlisted}"
+    done = [k for k in NOT_IN_EVERY_LANGUAGE if k not in lacking]
+    assert not done, f"these have every language now; take them out of NOT_IN_EVERY_LANGUAGE: {done}"
+
+
+def anchors(text):
+    """The anchors GitHub gives a page's headings."""
+    found, counts, fence = set(), {}, False
+    for line in text.splitlines():
+        if line.startswith("```"):
+            fence = not fence
+        m = None if fence else re.match(r"#{1,6} (.*)", line)
+        if m:
+            words = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", m.group(1)).replace("`", "").strip().lower()
+            slug = re.sub(r"[^\w\- ]", "", words).replace(" ", "-")
+            n = counts.get(slug, 0)
+            counts[slug] = n + 1
+            found.add(f"{slug}-{n}" if n else slug)
+    return found
+
+
+def test_links_to_headings_resolve():
+    files = [os.path.join(DOCS, f) for f in doc_files()] + [os.path.join(ROOT, f) for f in ("README.md", "ROADMAP.md")]
+    broken = []
+    for path in files:
+        text = FENCE.sub("", open(path, encoding="utf-8").read())
+        for target in re.findall(r"\[[^\]]*\]\(([^)\s]*#[^)\s]+)\)", text):
+            file_part, anchor = target.split("#", 1)
+            to = os.path.normpath(os.path.join(os.path.dirname(path), file_part)) if file_part else path
+            if re.match(r"^https?:", target) or not to.endswith(".md") or not os.path.exists(to):
+                continue  # (a missing file is test_relative_links_resolve's)
+            if anchor not in anchors(open(to, encoding="utf-8").read()):
+                broken.append(f"{os.path.relpath(path, ROOT)} -> {target}")
+    assert not broken, broken
+
+
+def test_the_docs_use_no_old_c_names():
+    """The names kept as `#define`s for one version appear only where the C guide says what they became."""
+    header = open(os.path.join(ROOT, "include", "brightkiln.h"), encoding="utf-8").read()
+    old = re.findall(r"^#define (bk_\w+) bk_\w+$", header[header.index("Deprecated names, kept"):], re.M)
+    assert old, "no deprecated names in the header: this test can go"
+    used = []
+    for name in doc_files() + [os.path.join(os.pardir, "README.md")]:
+        text = open(os.path.join(DOCS, name), encoding="utf-8").read()
+        if name == "c-api.md":
+            text = re.sub(r"^- \*\*Naming\.\*\*.*?(?=^- )", "", text, flags=re.M | re.S)
+        used += [f"{name}: {n}" for n in old if re.search(rf"\b{n}\b", text)]
+    assert not used, used
 
 
 def test_relative_links_resolve():

@@ -43,6 +43,13 @@ It ends with its longest steps. Fuzzing
 on the Mac needs `cargo +nightly fuzz run -O <target> ...` (stable refuses `-Z`; the sandbox uses
 `RUSTC_BOOTSTRAP=1` instead), and is not run beside `test_all.sh`, whose slow tests it would push past their limits.
 
+macOS scans each newly built program before its first run: about 40 s for each of our test programs, waited for
+outside the tests' own times, which made a `test_all.sh` run take 408 minutes; with the scan off it took 52. Off for
+programs run from a terminal: System Settings > Privacy & Security > Developer Tools, the terminal app turned on
+(`sudo spctl developer-mode enable-terminal` makes Terminal show there), then quit and reopen it. Both scripts start
+with `scripts/mac_scan_check.sh`, which times a new program's first run against its second and warns, with those
+steps, when the first takes `BK_SCAN_SECONDS` (1) longer.
+
 `scripts/test_quick.sh` runs `cargo fmt --check`, clippy without default features, and what `dev/quick.txt` lists
 for the sub-piece: system declarations (`decls platform` runs `scripts/check_platform_decls.sh`), lib test filters, doc test filters (`doc ImagingGuide`), integration tests, C tests, pytest
 files, bench rows with the FNV-1a each file must show, and `tests/imaging_profile.rs` workloads sampled with `sample`. It writes one report, `~/prof/quick.txt` (to send back),

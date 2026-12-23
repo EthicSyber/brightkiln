@@ -173,3 +173,30 @@ def test_mode_words():
     assert dict(back) == dict(o)
     with pytest.raises(ValueError, match="window_mode"):
         bk.WindowOptions((4, 4), window_mode="fullscreen")
+
+
+def test_cursor_words():
+    from brightkiln import ui
+
+    assert bk.CURSOR_HAND is bk.CursorShape.HAND and bk.CURSOR_HAND == 2 and bk.CURSOR_AUTO == 255
+    assert [int(s) for s in bk.CursorShape] == [*range(13), 255]
+    assert str(bk.CURSOR_RESIZE_NWSE) == "resize_nwse" and bk.CursorGrab.LOCKED == bk.GRAB_LOCKED == 2
+    u = ui.Ui(200, 100)
+    field = u.add_text_input(u.root, "")
+    for word, shape in (("hand", bk.CURSOR_HAND), ("not_allowed", bk.CURSOR_NOT_ALLOWED), ("auto", bk.CURSOR_AUTO)):
+        u.set_widget_cursor(field, word)
+        assert u.widget_cursor(field) is shape
+    assert u.cursor() is bk.CURSOR_ARROW
+    with pytest.raises(ValueError, match="one of arrow, text, hand"):
+        u.set_widget_cursor(field, "pointer")
+    u.close()
+    # a window's calls refuse `auto`, before any window is asked
+    for bad in ("auto", bk.CURSOR_AUTO, 13, -1):
+        with pytest.raises(ValueError):
+            bk.mouse.set_cursor(bad)
+    with pytest.raises(TypeError):
+        bk.mouse.set_cursor(None)
+    with pytest.raises(ValueError, match="none, confined, locked"):
+        bk.mouse.set_grab("free")
+    with pytest.raises(ValueError):
+        bk.mouse.set_grab(3)

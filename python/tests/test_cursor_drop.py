@@ -33,7 +33,7 @@ def test_ui_cursor_without_a_window():
     for bad in (13, 254, -1):
         with pytest.raises(ValueError):
             u.set_widget_cursor(field, bad)
-    for bad in (True, 1.0, "text"):
+    for bad in (True, 1.0, None):
         with pytest.raises(TypeError):
             u.set_widget_cursor(field, bad)
     u.pointer_left()

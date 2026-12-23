@@ -523,8 +523,8 @@ and invalidates the old surface.
 - `vsync` (0.36) is taken for `gpu.Window`'s sake and checked (`"fifo"`, `"mailbox"`, `"immediate"`, or
   `VSYNC_FIFO`, ...); the software window paces by frame rate.
 
-Modes (0.36): calls take a mode as its word (as the option text writes it), as a member of `bk.WindowMode` /
-`bk.VsyncMode`, or as its number; getters (`get_window_mode`, `get_vsync`, `WindowOptions.window_mode`, ...) give the
+Modes (0.36): calls take a mode as its word (as the option text writes it), as a member of `bk.WindowMode` or
+`bk.VsyncMode` (and `bk.CursorShape` and `bk.CursorGrab` for cursors), or as its number; getters (`get_window_mode`, `get_vsync`, `WindowOptions.window_mode`, ...) give the
 member, which equals the number and the old constants (`bk.BORDERLESS == 1`) and whose `str` is the word.
 
 The keywords' defaults are the C API's (`bk_window_options`), and a `bk.WindowOptions` (below) passes them all at
@@ -798,9 +798,11 @@ True while the pointer is over this window.
 
 ### display.set_cursor(shape)
 
-Show the cursor as `shape` (a `CURSOR_` constant) while it is over this window. Cheap to call every frame: the window
-system is asked only when the shape changes. A hidden cursor keeps its shape and shows it again when it is shown. A
-value that is not a shape raises `ValueError` (`CURSOR_AUTO` too: it is only for UI widgets), a non-int `TypeError`.
+Show the cursor as `shape` (a word such as `"hand"`, or a `CURSOR_` constant, see
+[Cursor constants](#cursor-constants)) while it is over this window. Cheap to call every frame: the window system is
+asked only when the shape changes. A hidden cursor keeps its shape and shows it again when it is shown. A value that
+is not a shape raises `ValueError` (`CURSOR_AUTO` too: it is only for UI widgets); anything but a word or an int
+raises `TypeError`.
 
 ### display.get_cursor()
 
@@ -1052,18 +1054,18 @@ Show or hide the mouse cursor while it is over the window.
 
 ### mouse.set_grab(mode)
 
-Grab the cursor. `GRAB_NONE` (0 or `False`) releases it; `GRAB_CONFINED` (1 or `True`) keeps it inside the window;
-`GRAB_LOCKED` (2) holds it in place so you can steer with `Event.rel`. Platforms differ: macOS supports both grabbing
+Grab the cursor. `"none"` (`GRAB_NONE`, 0 or `False`) releases it; `"confined"` (`GRAB_CONFINED`, 1 or `True`) keeps
+it inside the window; `"locked"` (`GRAB_LOCKED`, 2) holds it in place so you can steer with `Event.rel`. Platforms differ: macOS supports both grabbing
 modes, X11 only confines, and Windows only confines. A mode the platform does not support raises `BrightkilnError`
 saying so. Any other value raises `ValueError`.
 
 ### GRAB_NONE, GRAB_CONFINED, GRAB_LOCKED
 
-The modes for `mouse.set_grab`: 0, 1 and 2.
+The modes for `mouse.set_grab`: 0, 1 and 2, the members of `bk.CursorGrab` (`"none"`, `"confined"`, `"locked"`).
 
 ### mouse.set_cursor(shape)
 
-Show the cursor as `shape` (a `CURSOR_` constant) while it is over the window, as `display.set_cursor` does for the
+Show the cursor as `shape` (a word or a `CURSOR_` constant) while it is over the window, as `display.set_cursor` does for the
 main window.
 
 ### mouse.get_cursor()
@@ -1079,6 +1081,10 @@ Shapes for `set_cursor` on a window, and what `ui.Ui.cursor()` reports: `CURSOR_
 (9), `CURSOR_NOT_ALLOWED` (10), `CURSOR_GRAB` (11, an open hand: something to drag, such as a view to pan) and
 `CURSOR_GRABBING` (12, a closed hand: being dragged). On Windows the two hands show as the pointing hand.
 `CURSOR_AUTO` (255) is only for `ui.Ui.set_widget_cursor`: it takes a widget's own cursor away.
+
+They are the members of `bk.CursorShape` (0.36), which calls also take as a word, the constant's name in lower case
+without `CURSOR_`: `"arrow"`, `"text"`, `"hand"`, `"resize_ew"`, `"not_allowed"`, ... Getters give the member, which
+equals the number and whose `str` is the word.
 
 ## Clock
 
@@ -4344,7 +4350,7 @@ from brightkiln import ui
 u = ui.Ui(320, 200)
 view = u.add_viewport(u.root, u.register_image(bk.Surface((64, 64))))
 u.set_size(view, 200, 120)
-u.set_widget_cursor(view, bk.CURSOR_CROSSHAIR)   # aim in the game view
+u.set_widget_cursor(view, "crosshair")   # aim in the game view
 u.layout()
 u.pointer_moved((20, 20))
 assert u.cursor() == bk.CURSOR_CROSSHAIR
@@ -4354,7 +4360,7 @@ assert u.cursor() == bk.CURSOR_ARROW
 
 ### Ui.set_widget_cursor(widget, shape)
 
-Give a widget a cursor shape of its own (a `CURSOR_` constant), shown over it and over its descendants that have none
+Give a widget a cursor shape of its own (a word or a `CURSOR_` constant), shown over it and its descendants that have none
 of their own or of their kind (a text input inside keeps its I-beam). `CURSOR_AUTO` takes it away. Removing the
 widget forgets it. A value that is neither raises `ValueError`.
 

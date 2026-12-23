@@ -2204,4 +2204,29 @@ GitHub). None of this applies on the maintainer's Mac.
   `FSEventStreamStart` waiting in `fseventsd` was found.
 - FSEvents is no good for many short-lived watches: `fseventsd` answered `FSEventStreamStart` late, then refused,
   after a run of tests making and dropping hundreds of streams. kqueue (EVFILT_VNODE) asks the kernel only; it is
-  type-checked and linted here like the rest of the macOS code.
+  type-checked and linted here like the rest of the macOS code. Do not go back to FSEvents for the browser's or
+  `FolderWatch`'s watches: under load the call that starts a stream waits in `register_with_server` for `fseventsd`,
+  a process shared with the whole Mac, so our code can neither time it out nor cancel it, and moving it to a queue of
+  its own only turned the hang into refused watches. What FSEvents would add (whole trees in one watch) is not used.
+
+## Clippy 1.99, which the sandbox cannot install
+
+- The Mac lints with 1.99, the sandbox with 1.97 and 1.91. Look for these by hand in new code (tests, examples, demos
+  and doc examples too; each test file is a crate of its own, so `src/lib.rs`'s allows do not reach it):
+  - `chunks_exact(4)` or any constant length, and `chunks_exact_mut`: `as_chunks::<4>().0` / `as_chunks_mut::<4>().0`
+    (`chunks_exact_to_as_chunks`).
+  - `AtomicUsize::fetch_update` (every atomic's) is deprecated, and its new name is not in 1.91: use `fetch_add` and
+    undo it when over the limit (`src/platform/watch/kqueue.rs`'s `take_one`), or a `compare_exchange_weak` loop.
+  - `x & x.wrapping_neg()`: `manual_isolate_lowest_one`.
+- `git diff <base> | grep -nE '^\+.*(chunks_exact(_mut)?\([0-9]|fetch_update|wrapping_neg\(\))'` before each delivery.
+
+## Documentation tooling (0.36, 5a1)
+
+- `scripts/mac_scan_check.sh` is tried here with stand-ins for `uname` and `cc` on PATH (a "program" that sleeps the
+  first time); its assembly builds with `clang -target arm64-apple-macos14 -c`. Its limit is a guess until it has run
+  on the Mac with the setting off and on.
+- C examples in the docs that open windows are tagged like Python's (```` ```c window ````, `gpu`) and built with
+  `tests/c/doc_budget.h` in front, which ends their loops: polling sees `BK_EV_QUIT` at the sixth empty poll, a run
+  loop stops after six frames.
+- `test_docs.py` checks that a guide's section with an example has all three languages (`NOT_IN_EVERY_LANGUAGE` lists
+  the rest and must shrink with them), that `#anchors` exist as GitHub makes them, and that renamed C names are gone.

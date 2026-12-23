@@ -427,6 +427,13 @@
   word, with no one to wait for. A watch covers the folder (entries added, removed, renamed) and each entry in it for
   being written, up to 64 entries a watch and 160 in all, one file descriptor each, opened for events only; past that
   a file written in place is found by the browser's reading again every 10 seconds. Nothing else changes.
+- 0.36 5a1: tooling for the documentation. `scripts/test_all.sh` and `test_quick.sh` warn at the start when macOS is
+  scanning every newly built program (`scripts/mac_scan_check.sh`), and say which setting turns it off: with the scan
+  a run took 408 minutes, without it 52. The doc tests also check that a guide's section with an example shows it in
+  Rust, C and Python (the sections still lacking one are listed), that links to headings resolve, and that the C names
+  0.36 replaced are gone from the docs; C examples can open windows. Python: `bk.CursorShape` and `bk.CursorGrab`, so
+  `set_cursor`, `Ui.set_widget_cursor` and `mouse.set_grab` take words (`"hand"`, `"confined"`) as well as the
+  constants, which are now their members: equal to the same numbers, but printed as the word.
 
 ## 0.35.0 (2026-12-11)
 

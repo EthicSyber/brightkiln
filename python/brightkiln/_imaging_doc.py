@@ -9,7 +9,7 @@ from collections import namedtuple as _namedtuple
 from contextlib import contextmanager as _contextmanager
 from ctypes import POINTER, Structure, c_char_p, c_float, c_int32, c_size_t, c_uint8, c_uint32, c_uint64, c_void_p
 
-from . import _L, text as _textmod
+from . import _L, CursorShape as _CursorShape, text as _textmod
 from ._paths import fsopt as _fsopt, fspath as _fspath
 from .data import DataError
 from .imaging import (ImagingError, GREY8, RGBA8, Format, Meta, Pipeline, Projective, Raster, _buffer, _bytes_out, _check, _ctl,
@@ -3049,7 +3049,7 @@ class Tools:
         """``(name, shape)``: the cursor the tool wants (a name of `TOOL_CURSORS`) and the nearest ``CURSOR_*``."""
         c, s = c_uint32(), c_uint32()
         _check(_L.bk_img_tools_cursor(self._live(), ctypes.byref(c), ctypes.byref(s)))
-        return TOOL_CURSORS[c.value], s.value
+        return TOOL_CURSORS[c.value], _CursorShape._out(s.value)
 
     def update_view(self, doc, view):
         """Starts drawing what `view` should show of `doc`: a free transform's preview while one is open, else the

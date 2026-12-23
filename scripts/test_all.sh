@@ -98,6 +98,7 @@ bk_done() {
 }
 trap bk_done EXIT
 trap 'exit 130' INT TERM
+sh scripts/mac_scan_check.sh  # (on a Mac: warns when macOS scans every new program, which takes hours)
 step "format";  cargo fmt --check
 step "clippy (default features)"; cargo clippy --all-targets -- -D warnings
 step "clippy (no window)"; cargo clippy --all-targets --no-default-features -- -D warnings

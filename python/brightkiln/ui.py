@@ -34,7 +34,7 @@ from ctypes import c_void_p
 
 from . import BrightkilnError, Event, Surface, _CEvent, _L, _last_error, _rgba
 from ._paths import fspath as _fspath
-from . import CURSOR_AUTO as _CURSOR_AUTO
+from . import CursorShape as _CursorShape
 from . import _cursor_shape
 from . import Font as _Font
 from . import actions as _actions
@@ -1880,7 +1880,7 @@ class Ui:
         Otherwise `CURSOR_ARROW`."""
         shape = c_uint32()
         _check(_L.bk_ui_cursor(self._handle, ctypes.byref(shape)))
-        return shape.value
+        return _CursorShape._out(shape.value)
 
     def hovered_link(self):
         """The link under the pointer (0.36): ``(label, tag)``, the rich label and its link's span's tag, or None.
@@ -1891,18 +1891,17 @@ class Ui:
         return (w.value, t.value) if found else None
 
     def set_widget_cursor(self, widget, shape):
-        """Give a widget a cursor shape of its own (a `CURSOR_` constant), shown over it and over its descendants
+        """Give a widget a cursor shape of its own (a word or a `CURSOR_` constant), shown over it and its descendants
         that have none of their own or of their kind; `CURSOR_AUTO` takes it away. For example `CURSOR_CROSSHAIR`
         on a game viewport or `CURSOR_HAND` on a button."""
-        if shape != _CURSOR_AUTO or isinstance(shape, bool):
-            shape = _cursor_shape(shape)
+        shape = _cursor_shape(shape, auto=True)
         _check(_L.bk_ui_set_widget_cursor(self._handle, _id(widget), shape))
 
     def widget_cursor(self, widget):
         """A widget's own cursor shape, or `CURSOR_AUTO` if it has none (see `set_widget_cursor`)."""
         shape = c_uint32()
         _check(_L.bk_ui_widget_cursor(self._handle, _id(widget), ctypes.byref(shape)))
-        return shape.value
+        return _CursorShape._out(shape.value)
 
     def layout(self):
         """Run the layout now if anything changed (drawing and input do it themselves)."""

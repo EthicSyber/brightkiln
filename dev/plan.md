@@ -621,10 +621,32 @@ Mac's `platform_watch` is its test.
 
 Piece 4 is complete: `scripts/test_all.sh`, then piece 5 (documentation and release) in a fresh chat.
 
+## Piece 5: agreed
+
+From 782afff (4's kqueue commit; `test_all.sh` passed, 52 minutes with the scan off). Split: 5a1 tooling and notes;
+5a2 the audio guide; 5a3 the other guides, the C guide, the Python reference and the Rust docs' module examples; 5a4
+to 5a7 the Rust and C tutorials (chapters 1 to 12, 13 to 15, 16, 17 to 22) with the README last; 5b1 "File dialogs" and
+the demo folders; 5b2 to 5b5 the demos in all three languages (windows and input; collision, tiles, particles; UI, tool
+panels, entities; audio, data); 5c1 the CI docs job; 5c2 the release. 5a in one chat, 5b and 5c in fresh ones.
+
+Choices: one tutorial per language (`tutorial.md` Python, `tutorial-rust.md`, `tutorial-c.md`, the same chapters), the
+guides side by side; Rust's reference is `cargo doc`; no new audio call; demos in `demos/<area>/<name>.{rs,c,py}` with
+their files beside them, `examples/` keeping the bench and the reference writers; every demo complete in each language;
+"golden" is the three versions writing the same files on the same machine from a run without a window (C built with
+`-ffp-contract=off`), not stored pictures; Rust examples that open windows are compiled only. The licence stays MIT or
+Apache-2.0. CI is written now and first judged after the push, then revised between 0.36 and 0.37.
+
+## 5a1: done
+
+`scripts/mac_scan_check.sh` (in `test_all.sh` and `test_quick.sh`), the notes from piece 4, the doc tests' three new
+checks, C examples with windows (`tests/c/doc_budget.h`), and `bk.CursorShape` and `bk.CursorGrab`: with body kinds,
+spawn shapes and ECS kinds already taking words, 1c3's open point is closed.
+
 ## Between 0.36 and 0.37
 
 Once 0.36 is released and pushed, we stop and revisit some items before starting 0.37. So far:
 
+- GitHub CI's first runs of 0.36 (Windows code, the docs job), which start with the push.
 - Wide colour in the Mac's software window: it is an sRGB window (macOS converts), so a P3 screen's extra colours
   show only in GPU windows. Showing them means replacing softbuffer's drawing there and converting the whole UI, not
   only the pictures.

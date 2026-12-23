@@ -833,22 +833,95 @@ KMOD_NONE, KMOD_SHIFT, KMOD_CTRL, KMOD_ALT, KMOD_SUPER = 0, 1, 2, 4, 8
 # Mouse buttons, as `Event.button` reports them.
 BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, BUTTON_BACK, BUTTON_FORWARD = 1, 2, 3, 4, 5
 
-# Cursor grab modes for `mouse.set_grab`.
-GRAB_NONE, GRAB_CONFINED, GRAB_LOCKED = 0, 1, 2
+class _Mode(_enum.IntEnum):
+    """A mode: equal to C's number (so the old constants and numbers still compare equal), with the word the
+    option text writes as its `str` and `word`."""
 
-# Mouse cursor shapes, for `set_cursor` on a window (or `mouse.set_cursor`) and what `ui.Ui.cursor()` reports.
-# CURSOR_AUTO only takes a UI widget's own cursor away (`ui.Ui.set_widget_cursor`).
+    @property
+    def word(self):
+        """The mode's word, as the option text writes it (``"borderless"``)."""
+        return self.name.lower()
+
+    def __str__(self):
+        return self.word
+
+    @classmethod
+    def _arg(cls, v, name):
+        """C's number for a member, a number or a word (numbers C does not know are left for C to refuse)."""
+        if isinstance(v, str):
+            for m in cls:
+                if m.word == v:
+                    return int(m)
+            raise ValueError(f"unknown {name} {v!r}: one of {', '.join(m.word for m in cls)}")
+        if isinstance(v, bool) or not isinstance(v, int):
+            raise TypeError(f"{name} must be a word ({', '.join(m.word for m in cls)}) or an int")
+        if not 0 <= v <= 2**32 - 1:
+            raise ValueError(f"{name} must be in 0..{2**32 - 1}")
+        return int(v)
+
+    @classmethod
+    def _out(cls, v):
+        """The member for C's number (an int C gave that Python does not know stays an int)."""
+        try:
+            return cls(v)
+        except ValueError:
+            return v
+
+
+class CursorGrab(_Mode):
+    """How `mouse.set_grab` holds the cursor: ``"none"``, ``"confined"`` (it cannot leave the window) or
+    ``"locked"`` (it stays put and you read `Event.rel`). `set_grab` takes the word, the member, the number, or a
+    bool."""
+
+    NONE = 0
+    CONFINED = 1
+    LOCKED = 2
+
+
+GRAB_NONE, GRAB_CONFINED, GRAB_LOCKED = CursorGrab
+
+
+class CursorShape(_Mode):
+    """A mouse cursor's shape, for `set_cursor` on a window (or `mouse.set_cursor`), `ui.Ui.set_widget_cursor` and
+    what `ui.Ui.cursor()` reports: ``"arrow"``, ``"text"``, ``"hand"``, ``"crosshair"``, ``"wait"``,
+    ``"resize_ew"``, ``"resize_ns"``, ``"resize_nwse"``, ``"resize_nesw"``, ``"move"``, ``"not_allowed"``,
+    ``"grab"`` or ``"grabbing"``; ``"auto"`` only takes a UI widget's own cursor away (`ui.Ui.set_widget_cursor`).
+    Calls take the word, the member or the number; getters give the member, equal to the number."""
+
+    ARROW = 0
+    TEXT = 1
+    HAND = 2
+    CROSSHAIR = 3
+    WAIT = 4
+    RESIZE_EW = 5
+    RESIZE_NS = 6
+    RESIZE_NWSE = 7
+    RESIZE_NESW = 8
+    MOVE = 9
+    NOT_ALLOWED = 10
+    GRAB = 11
+    GRABBING = 12
+    AUTO = 255
+
+
+# The same shapes as constants.
 (CURSOR_ARROW, CURSOR_TEXT, CURSOR_HAND, CURSOR_CROSSHAIR, CURSOR_WAIT, CURSOR_RESIZE_EW, CURSOR_RESIZE_NS,
- CURSOR_RESIZE_NWSE, CURSOR_RESIZE_NESW, CURSOR_MOVE, CURSOR_NOT_ALLOWED, CURSOR_GRAB, CURSOR_GRABBING) = range(13)
-CURSOR_AUTO = 255
+ CURSOR_RESIZE_NWSE, CURSOR_RESIZE_NESW, CURSOR_MOVE, CURSOR_NOT_ALLOWED, CURSOR_GRAB, CURSOR_GRABBING,
+ CURSOR_AUTO) = CursorShape
 
 
-def _cursor_shape(shape):
-    if isinstance(shape, bool) or not isinstance(shape, int):
-        raise TypeError(f"the cursor shape must be a CURSOR_ constant (an int), not {type(shape).__name__}")
-    if not 0 <= shape <= CURSOR_GRABBING:
-        raise ValueError("the cursor shape must be a CURSOR_ constant (0 to 12)")
-    return shape
+def _cursor_shape(shape, auto=False):
+    """C's number for a cursor shape (a word, a member or a number); `CURSOR_AUTO` only where `auto` allows it."""
+    if isinstance(shape, bool) or not isinstance(shape, (int, str)):
+        raise TypeError(f"the cursor shape must be a word or a CURSOR_ constant, not {type(shape).__name__}")
+    if isinstance(shape, str):
+        shape = CursorShape._arg(shape, "cursor shape")
+    if shape == CURSOR_AUTO and not auto:
+        raise ValueError("CURSOR_AUTO is only for ui.Ui.set_widget_cursor")
+    if shape != CURSOR_AUTO and not 0 <= shape <= CURSOR_GRABBING:
+        raise ValueError("the cursor shape must be a word or a CURSOR_ constant (0 to 12)")
+    return int(shape)
+
 
 # Scroll distances reported in pixels (touchpads) are divided by this to express them in lines.
 WHEEL_PIXELS_PER_LINE = 20.0
@@ -1112,41 +1185,6 @@ class _CVideoMode(ctypes.Structure):
 class _CMonitorInfo(ctypes.Structure):
     _fields_ = [("x", c_int32), ("y", c_int32), ("width", c_uint32), ("height", c_uint32),
                 ("refresh_millihertz", c_uint32), ("scale", ctypes.c_double)]
-
-
-class _Mode(_enum.IntEnum):
-    """A mode: equal to C's number (so the old constants and numbers still compare equal), with the word the
-    option text writes as its `str` and `word`."""
-
-    @property
-    def word(self):
-        """The mode's word, as the option text writes it (``"borderless"``)."""
-        return self.name.lower()
-
-    def __str__(self):
-        return self.word
-
-    @classmethod
-    def _arg(cls, v, name):
-        """C's number for a member, a number or a word (numbers C does not know are left for C to refuse)."""
-        if isinstance(v, str):
-            for m in cls:
-                if m.word == v:
-                    return int(m)
-            raise ValueError(f"unknown {name} {v!r}: one of {', '.join(m.word for m in cls)}")
-        if isinstance(v, bool) or not isinstance(v, int):
-            raise TypeError(f"{name} must be a word ({', '.join(m.word for m in cls)}) or an int")
-        if not 0 <= v <= 2**32 - 1:
-            raise ValueError(f"{name} must be in 0..{2**32 - 1}")
-        return int(v)
-
-    @classmethod
-    def _out(cls, v):
-        """The member for C's number (an int C gave that Python does not know stays an int)."""
-        try:
-            return cls(v)
-        except ValueError:
-            return v
 
 
 class WindowMode(_Mode):
@@ -1425,7 +1463,7 @@ class _WindowControls:
         return bool(self._pointer_state().inside)
 
     def set_cursor(self, shape):
-        """Show the cursor as `shape` (a `CURSOR_` constant) while it is over this window, for example
+        """Show the cursor as `shape` (a word such as ``"hand"``, or a `CURSOR_` constant) while it is over this window, for example
         `win.set_cursor(ui.cursor())` once a frame. Cheap to call every frame (the window system is asked only when
         the shape changes); a hidden cursor keeps its shape for when it shows again."""
         shape = _cursor_shape(shape)
@@ -1433,7 +1471,7 @@ class _WindowControls:
 
     def get_cursor(self):
         """The cursor shape set for this window (`CURSOR_ARROW` until `set_cursor`)."""
-        return int(self._c("cursor")(self._need()))
+        return CursorShape._out(int(self._c("cursor")(self._need())))
 
     def get_follow(self):
         """True if the drawing surface (a GPU window's canvas) follows the window's size (see `set_follow`)."""
@@ -1876,7 +1914,7 @@ class mouse:
 
     @staticmethod
     def set_cursor(shape):
-        """Show the cursor as `shape` (a `CURSOR_` constant) while it is over the window. Cheap to call every
+        """Show the cursor as `shape` (a word such as ``"hand"``, or a `CURSOR_` constant) while it is over the window. Cheap to call every
         frame; a hidden cursor keeps its shape for when it shows again."""
         shape = _cursor_shape(shape)
         prefix, handle = _input_target()
@@ -1886,14 +1924,14 @@ class mouse:
     def get_cursor():
         """The cursor shape set for the window (`CURSOR_ARROW` until `set_cursor`)."""
         prefix, handle = _input_target()
-        return int(getattr(_L, prefix + "cursor")(handle))
+        return CursorShape._out(int(getattr(_L, prefix + "cursor")(handle)))
 
     @staticmethod
     def set_grab(mode):
-        """Grab the cursor: `GRAB_NONE` (or False), `GRAB_CONFINED` (or True: it cannot leave the window) or
-        `GRAB_LOCKED` (it stays put and you read `Event.rel`). Not every platform supports every mode; an
-        unsupported one raises BrightkilnError."""
-        mode = int(mode)
+        """Grab the cursor: ``"none"`` (`GRAB_NONE`, or False), ``"confined"`` (`GRAB_CONFINED`, or True: it cannot
+        leave the window) or ``"locked"`` (`GRAB_LOCKED`: it stays put and you read `Event.rel`). Not every platform
+        supports every mode; an unsupported one raises BrightkilnError."""
+        mode = CursorGrab._arg(mode, "mode") if isinstance(mode, str) else int(mode)
         if mode not in (GRAB_NONE, GRAB_CONFINED, GRAB_LOCKED):
             raise ValueError("mode must be GRAB_NONE, GRAB_CONFINED or GRAB_LOCKED")
         prefix, handle = _input_target()
@@ -2244,7 +2282,7 @@ __all__ = [
     "KMOD_NONE", "KMOD_SHIFT", "KMOD_CTRL", "KMOD_ALT", "KMOD_SUPER",
     "BUTTON_LEFT", "BUTTON_MIDDLE", "BUTTON_RIGHT", "BUTTON_BACK", "BUTTON_FORWARD",
     "GRAB_NONE", "GRAB_CONFINED", "GRAB_LOCKED", "WHEEL_PIXELS_PER_LINE", "KEY_NAMES",
-    "WindowMode", "VsyncMode",
+    "WindowMode", "VsyncMode", "CursorShape", "CursorGrab",
     "WINDOWED", "BORDERLESS", "MAXIMIZED", "EXCLUSIVE", "VideoMode", "Monitor", "BlitOptions", "WindowOptions",
 ]
 from . import collide  # noqa: E402

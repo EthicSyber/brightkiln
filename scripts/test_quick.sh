@@ -28,6 +28,7 @@ run() { # name, command...
 log "brightkiln focused check: $(git rev-parse --short HEAD 2>/dev/null) $(date '+%Y-%m-%d %H:%M')"
 log "$(uname -sm); $(rustc --version)"
 grep '^# piece' "$LIST" | sed 's/^# //' | tee -a "$OUT"
+sh scripts/mac_scan_check.sh | tee -a "$OUT"
 
 run "format" cargo fmt --check
 run "clippy (no default features)" cargo clippy --all-targets --no-default-features -- -D warnings
