@@ -1,0 +1,131 @@
+# What editor_demo plays without a window (--out FOLDER): picking, moving, sorting, editing, the layouts, saving and the
+# second view. demo_common.py (and .rs, .h) says what the words do; the demo's own word, `view`, is about the second view:
+# its events (`view click X Y`, `view move X Y`, `view wheel N`, `view close`) and its picture (`view shot NAME W H`).
+# The window starts at 1100 x 700.
+frames 30
+state
+shot start
+# pick in the tree, in the table and in the game
+click 1 60 133
+frames 4
+shot sliding
+frames 20
+state
+click 1 230 537
+click 1 230 537
+frames 20
+click 1 481 178
+frames 20
+state
+# move it, and then its whole group
+down right
+down down
+frames 20
+up down
+up right
+state
+click 1 70 202
+frames 2
+click 1 500 250
+frames 2
+down left
+frames 15
+up left
+state
+tap n
+tap n
+frames 20
+state
+shot moved
+# sort by name, then the other way, then by x
+click 1 230 491
+frames 3
+click 1 230 491
+frames 3
+state
+click 1 370 491
+frames 3
+state
+shot sorted
+# edit in the inspector: a name, the size, hidden
+click 1 980 108
+type 2
+tap return
+frames 3
+state
+click 1 887 515
+frames 3
+state
+shot edited
+# the World page: pause, no grid, slower bobbing, save
+click 1 840 43
+frames 5
+shot world
+click 1 756 78
+click 1 756 107
+frames 4
+state
+click 1 860 135
+frames 3
+state
+shot paused
+click 1 766 167
+frames 3
+# notes
+click 1 312 462
+click 1 400 560
+type Level 2: 
+frames 2
+state
+tap escape
+# delete the selection, then a whole group
+tap delete
+state
+click 1 70 87
+frames 3
+click 1 500 60
+tap delete
+frames 3
+state
+shot deleted
+# load what was saved
+tap f9
+frames 10
+state
+# the layouts, and the notes afloat
+tap f2
+frames 5
+state
+shot layout2
+tap f3
+frames 5
+state
+shot floating
+tap f2
+frames 5
+# a smaller window on a sharper screen
+resize 1400 900 1.5
+frames 10
+state
+shot sharp
+# the second view
+tap f6
+view shot view_start 640 420
+view wheel 1
+view wheel 1
+view move 320 210
+view move 5 5
+view click 100 100
+view shot view_zoomed 500 500
+state
+view click 320 330
+state
+view wheel -1
+view shot view_far 640 200
+view close
+state
+click 1 60 60
+tap escape
+frames 2
+tap escape
+state

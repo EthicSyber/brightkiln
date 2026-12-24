@@ -7,7 +7,6 @@ from demo_files import DEMOS, ROOT
 LANGUAGES = {".rs": "Rust", ".c": "C", ".py": "Python"}
 # Demos not in every language yet. An entry no longer needed fails the test, so the list only says what is true.
 STILL_TO_WRITE = {
-    "ui/ui_demo": {"Rust", "C"}, "ui/editor_demo": {"Rust", "C"}, "ecs/ecs_demo": {"Rust", "C"},
     "audio/audio_demo": {"Rust", "C"}, "audio/sound_demo": {"C", "Python"}, "data/data_demo": {"Rust", "C"},
 }
 

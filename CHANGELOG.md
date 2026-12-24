@@ -506,6 +506,15 @@
   number in the three languages. No library code changed.
 - 0.36 5b3, fixed on the way: `particles_demo` drew what it last said over the list of keys, unreadable; it now stands
   under the bar.
+- 0.36 5b4: `ui_demo`, `editor_demo` and `ecs_demo` in Rust, C and Python, each whole in each language, with a script beside
+  each (`ui_demo.txt`, `editor_demo.txt`, `ecs_demo.txt`) that the three play for `--out FOLDER`; their pictures, logs and
+  saved worlds match byte for byte. `demos/common/` shows a UI's scene in its viewport, and a demo can ask a script to draw
+  after every step (the UI's immediate style answers from what was drawn last). No library code changed.
+- 0.36 5b4, fixed on the way: in `ui_demo`'s light theme dialogs, menus, lists, thumbnails, scroll bars, selected text and
+  placeholders had no colours of their own (a dialog's text could not be read), nor had the debug overlay's label and
+  checkbox; its greeting lay over the key hints, and in a small window the overlay lay over the HUD. `editor_demo`'s
+  properties panel cut off its inputs and component names. `ecs_demo`'s ship started, and came back, drawn pointing right
+  while it fired up.
 
 ## 0.35.0 (2026-12-11)
 

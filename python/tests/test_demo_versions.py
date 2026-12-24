@@ -33,6 +33,9 @@ DEMOS = {
     "collide_demo": [[], ["--poll", "--top-down"], ["--gpu"], ["--gpu", "--poll", "--top-down"]],
     "tilemap_demo": LOOPS,
     "particles_demo": LOOPS,
+    "ui_demo": LOOPS,
+    "editor_demo": [*LOOPS, ["--view"], ["--view", "--poll"], ["--view", "--gpu"], ["--view", "--gpu", "--poll"]],
+    "ecs_demo": LOOPS,
 }
 
 
@@ -125,6 +128,8 @@ def test_the_rust_and_c_versions_run_in_a_window(language, name, args, rust_demo
     assert ("loop: polling" in r.stdout) == ("--poll" in args or name == "gamepad_demo"), r.stdout
     if "--second" in args:
         assert "second window opened (id " in r.stdout and "second window closed" in r.stdout, r.stdout
+    if "--view" in args:
+        assert "view window opened (id " in r.stdout and "view window closed" in r.stdout, r.stdout
 
 
 @pytest.mark.skipif(not os.environ.get("DISPLAY") and sys.platform != "darwin", reason="needs a display (try xvfb-run)")

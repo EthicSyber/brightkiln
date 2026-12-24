@@ -13,7 +13,8 @@ name and press Enter to be greeted. F4 (or the pad's Back/View button) shows a d
 the immediate style. F2 (or the top face button) switches between the dark and light themes, F3 (or the
 left face button) the scale between 1x and 1.25x on top of the screen's own (2x on most high-DPI screens). The light
 theme is the text file demos/ui/themes/light.txt: edit it while the demo runs and press F5 to reload it. Esc quits
-from the game. `--frames N` quits after N frames; `--log-stalls` prints any long pause between frames.
+from the game. `--frames N` quits after N frames; `--log-stalls` prints any long pause between frames; `--out FOLDER`
+opens no window: it plays ui_demo.txt, a script of keys, clicks and window sizes, and writes pictures and a log.
 
 How it is built (see the tutorial's UI chapter):
 
@@ -139,10 +140,12 @@ class Game:
     """Everything but the window: the UI, the actions and the little game. Tests drive it with made-up events, virtual
     pads and `step`."""
 
+    draw_every_frame = True  # for a script: a click on the debug overlay is answered until the next draw
+
     def __init__(self, second_font=None):
         self.ctl = actions.Actions(DEFAULTS)
         self.ui = u = ui.Ui(W, H)
-        self.running, self.log, self.clicks = True, [], []
+        self.running, self.log, self.said, self.clicks = True, [], [], []
         self.acc, self.ticks, self.score = 0.0, 0, 0
         self.x, self.y, self.face, self.goal, self.boost = WORLD_W / 2, WORLD_H / 2, 0.0, None, 0.0
         self.speed, self.volume, self.trail_on, self.stars_on, self.name = 140.0, 60.0, True, True, ""
@@ -176,7 +179,7 @@ class Game:
         u.add_image(self.hud, icon)
         self.score_label = u.add_label(self.hud, "")
         self.hello = u.add_label(stage, "")
-        u.set_anchor(self.hello, "bottom", (0, -10))
+        u.set_anchor(self.hello, "bottom_left", (8, -10))
         # Two short lines rather than one long one: the stage is never narrower than what it holds.
         self.hint = u.add_column(stage)
         u.set_anchor(self.hint, "bottom_right", (-8, -8))
@@ -185,7 +188,7 @@ class Game:
                            u.add_label(self.hint, "F4: debug   F5: reload   Esc: quit")]
         # The debug overlay: an empty column the immediate-style helper fills while it is shown (F4).
         self.debug = u.add_column(stage)
-        u.set_anchor(self.debug, "top_right", (-8, 8))
+        u.set_anchor(self.debug, "top_right", (-8, 52))  # below the HUD, which it would meet in a small window
         u.set_padding(self.debug, 8)
         u.set_gap(self.debug, 4)
         u.set_visible(self.debug, False)
@@ -303,6 +306,7 @@ class Game:
         print(line, flush=True)
         self.log.append(line)
         del self.log[:-4]
+        self.said.append(line)
         self.ui.set_text(self.status, line[:38])
 
     # ---- the look
@@ -479,7 +483,7 @@ class Game:
             self.say(f"{u.kind(w)} changed")
         elif kind == "submitted" and w == self.name_input:
             self.name = u.text(w).strip()
-            self.say(f"name: {self.name!r}")
+            self.say(f"name: {demo.quoted(self.name)}")
             u.focus(self.view)
         elif kind == "command":
             self.on_command(ev.command)
@@ -547,14 +551,18 @@ class Game:
             if im.created:
                 self.debug_style(im.last)
             self.frozen = im.checkbox("Freeze the gems", self.frozen)
+            if im.created:
+                self.debug_style(im.last)
             with im.row():
                 im.label("Orbit")
+                if im.created:
+                    self.debug_style(im.last)
                 self.orbit = im.slider(0, 2, self.orbit)
                 if im.created:
                     u.set_slider_step(im.last, 0.1)
             for i, (gx, gy) in enumerate(self.gems()):
                 with im.row(id=f"gem{i}"):  # one row per gem, kept with its gem
-                    im.label(f"gem {i + 1}: {math.hypot(gx - self.x, gy - self.y):3.0f} px")
+                    im.label(f"gem {i + 1}: {demo.length(gx - self.x, gy - self.y):3.0f} px")
                     if im.created:
                         self.debug_style(im.last)
                     if im.button("Go"):
@@ -574,11 +582,15 @@ class Game:
                     self.x, self.y, self.goal = WORLD_W / 2, WORLD_H / 2, None
                     self.say("teleported home")
 
-    def debug_style(self, label):
-        s = self.ui.style(label)
-        s.normal.text = (240, 240, 250, 255)
+    def debug_style(self, widget):
+        """Light text whatever the theme, as the overlay is dark: a label's, or the checkbox's in every state."""
+        s = self.ui.style(widget)
+        for state in (s.normal, s.hovered, s.pressed):
+            state.text = (240, 240, 250, 255)
+            if self.ui.kind(widget) == "checkbox":
+                state.background = (40, 44, 60, 255)  # its mark has the text's colour
         s.text_px = 15
-        self.ui.set_style(label, s)
+        self.ui.set_style(widget, s)
 
     # ---- the game
 
@@ -654,6 +666,20 @@ class Game:
                (self.x - fx * 9 + fy * 9, self.y - fy * 9 - fx * 9)]
         bk.draw.polygon(target, self.ship_color, [at(px, py) for px, py in pts])
 
+    def state(self):
+        """Where everything is, for a script's log."""
+        u = self.ui
+        goal = "none" if self.goal is None else f"{self.goal[0]:.3f},{self.goal[1]:.3f}"
+        on = " ".join(name for name, yes in (("trail", self.trail_on), ("stars", self.stars_on), ("debug", self.debug_on),
+                                             ("frozen", self.frozen)) if yes)
+        r, g, b = self.ship_color
+        return (f"tick {self.ticks}: ship {self.x:.3f},{self.y:.3f} facing {self.face:.2f} to {goal}, gems {self.score} at "
+                f"{self.phase:.4f}, speed {self.speed:.1f}, volume {self.volume:.1f}, orbit {self.orbit:.2f}, on [{on}], "
+                f"theme {self.theme_name}, scale {self.factor:g} of {self.base_scale:g}, name {demo.quoted(self.name)}, "
+                f"backdrop {self.backdrop}, colour #{r:02x}{g:02x}{b:02x}, focus {u.focused or 0}, "
+                f"dialogs {len(u.dialogs())}, scene {self.scene_size[0]}x{self.scene_size[1]}, "
+                f"running: {'yes' if self.running else 'no'}")
+
     def draw(self, target):
         """Draw a frame on a Surface (software) or a gpu.Canvas (GPU): the game into its render target, then the UI."""
         u = self.ui
@@ -675,6 +701,12 @@ class Game:
 def main():
     argv = sys.argv[1:]
     opts, use_gpu = demo.Options(argv), "--gpu" in argv
+    if opts.out:
+        golden, game = demo.Golden(opts.out), Game()
+        demo.play(golden, demo.read_text(demo.beside(__file__, "ui_demo.txt")), game, (W, H))
+        game.close()
+        golden.close()
+        return
     stats = demo.Stats(opts.log_stalls)
     pads = gp.Gamepads()
     game = Game()
@@ -685,6 +717,7 @@ def main():
 
     def frame(target):
         game.step(stats.tick(), pads)
+        game.said.clear()
         win.set_cursor(game.cursor())  # after input, so it is the cursor for where the pointer is now
         game.draw(target)
         return game.running and (opts.frames is None or stats.frames < opts.frames)

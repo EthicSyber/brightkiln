@@ -101,6 +101,21 @@ path = "demos/particles/particles_demo.rs"
 required-features = ["window"]
 
 [[example]]
+name = "ui_demo"
+path = "demos/ui/ui_demo.rs"
+required-features = ["window"]
+
+[[example]]
+name = "editor_demo"
+path = "demos/ui/editor_demo.rs"
+required-features = ["window"]
+
+[[example]]
+name = "ecs_demo"
+path = "demos/ecs/ecs_demo.rs"
+required-features = ["window"]
+
+[[example]]
 name = "bounce_gpu"
 path = "demos/windows/bounce_gpu.rs"
 required-features = ["gpu", "window"]

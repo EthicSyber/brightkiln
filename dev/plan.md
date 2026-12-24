@@ -730,6 +730,14 @@ walked in the same order, so the logs agree. `demo_common` gained drawing of til
 The Rust and C tutorials still send readers to the Python demos (`python3 demos/...`): 5b5 changes those lines in one sweep,
 once every demo is there. Next: 5b4.
 
+## 5b4: done
+
+`ui_demo`, `editor_demo` and `ecs_demo` in Rust and C. The editor's scripts have the word `view` (click, move, wheel, close
+and shot in the second view's window). `demo_common` gained `show_scene` (a UI's viewport filled with a picture of the scene)
+and `draw_every_frame`. The ECS demos hash the world's text into the log, so a component written on one side only shows at
+once; writes also mark a component changed, which the flash and the physics sync act on, so the three write at the same
+places. Next: 5b5.
+
 ## Between 0.36 and 0.37
 
 Once 0.36 is released and pushed, we stop and revisit some items before starting 0.37. So far:

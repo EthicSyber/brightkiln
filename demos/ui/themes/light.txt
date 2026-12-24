@@ -1,5 +1,5 @@
 brightkiln theme 1
-# ui_demo.py's light theme: dark text on pale widgets. Everything not set here keeps the
+# ui_demo's light theme: dark text on pale widgets. Everything not set here keeps the
 # default (dark) theme's value. Edit it while the demo runs and press F5 to reload it.
 
 # Text on plain widgets
@@ -34,7 +34,7 @@ button.disabled.background = 236 236 240
 button.disabled.border = 210 212 220
 button.disabled.text = 150 154 168
 
-# Checkboxs
+# Checkboxes
 checkbox.normal.background = 250 250 252
 checkbox.normal.border = 150 160 190
 checkbox.normal.text = 30 34 48
@@ -73,4 +73,91 @@ slider.pressed.background = 190 198 218
 slider.pressed.border = 30 40 80
 slider.pressed.text = 30 80 200
 
+# Dialogs and menus
+dialog.normal.background = 250 250 252
+dialog.normal.border = 150 160 190
+dialog.normal.text = 30 34 48
+dialog.hovered.background = 250 250 252
+dialog.hovered.border = 150 160 190
+dialog.hovered.text = 30 34 48
+dialog.pressed.background = 250 250 252
+dialog.pressed.border = 150 160 190
+dialog.pressed.text = 30 34 48
+dialog.disabled.background = 250 250 252
+dialog.disabled.border = 150 160 190
+dialog.disabled.text = 30 34 48
+dialog_title.normal.background = 226 230 240
+dialog_title.normal.border = 0 0 0 0
+dialog_title.normal.text = 30 34 48
+dialog_title.hovered.background = 226 230 240
+dialog_title.hovered.border = 0 0 0 0
+dialog_title.hovered.text = 30 34 48
+dialog_title.pressed.background = 226 230 240
+dialog_title.pressed.border = 0 0 0 0
+dialog_title.pressed.text = 30 34 48
+dialog_title.disabled.background = 226 230 240
+dialog_title.disabled.border = 0 0 0 0
+dialog_title.disabled.text = 150 154 168
+menu.normal.background = 250 250 252
+menu.normal.border = 150 160 190
+menu.normal.text = 30 34 48
+menu.hovered.background = 250 250 252
+menu.hovered.border = 150 160 190
+menu.hovered.text = 30 34 48
+menu.pressed.background = 250 250 252
+menu.pressed.border = 150 160 190
+menu.pressed.text = 30 34 48
+menu.disabled.background = 250 250 252
+menu.disabled.border = 150 160 190
+menu.disabled.text = 30 34 48
+menu_item.normal.text = 30 34 48
+menu_item.hovered.background = 206 216 240
+menu_item.hovered.text = 30 34 48
+menu_item.pressed.background = 206 216 240
+menu_item.pressed.text = 30 34 48
+menu_item.disabled.text = 150 154 168
+
+# Lists, trees, tables and thumbnail grids, with their rows and scroll bars
+view.normal.background = 250 250 252
+view.normal.border = 150 160 190
+view.normal.text = 30 34 48
+view.hovered.background = 250 250 252
+view.hovered.border = 150 160 190
+view.hovered.text = 30 34 48
+view.pressed.background = 250 250 252
+view.pressed.border = 150 160 190
+view.pressed.text = 30 34 48
+view.disabled.background = 236 236 240
+view.disabled.border = 210 212 220
+view.disabled.text = 150 154 168
+row.normal.border = 90 110 170
+row.normal.text = 30 34 48
+row.hovered.background = 226 230 240
+row.hovered.border = 90 110 170
+row.hovered.text = 30 34 48
+row.pressed.background = 206 216 240
+row.pressed.border = 60 70 110
+row.pressed.text = 30 34 48
+row.disabled.text = 150 154 168
+thumbnail.normal.border = 90 110 170
+thumbnail.normal.text = 30 34 48
+thumbnail.hovered.background = 226 230 240
+thumbnail.hovered.border = 90 110 170
+thumbnail.hovered.text = 30 34 48
+thumbnail.pressed.background = 206 216 240
+thumbnail.pressed.border = 60 70 110
+thumbnail.pressed.text = 30 34 48
+thumbnail.disabled.text = 150 154 168
+scrollbar.normal.background = 226 230 240
+scrollbar.normal.text = 150 160 190
+scrollbar.hovered.background = 226 230 240
+scrollbar.hovered.text = 110 122 160
+scrollbar.pressed.background = 226 230 240
+scrollbar.pressed.text = 40 100 220
+scrollbar.disabled.background = 236 236 240
+scrollbar.disabled.text = 210 212 220
+
 focus = 230 120 20   # the keyboard focus outline
+selection = 90 140 240 110
+selection_inactive = 128 128 136 96
+placeholder = 214 218 230

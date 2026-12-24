@@ -379,9 +379,38 @@ static inline void draw_emitter(const Target *t, const BkEmitter *emitter, const
   draw_particles(t, particles, n, style, p, camera);
 }
 
+/* A new widget's (or a font's, a command's ...) id from the call that makes it, whose last argument is where the id goes:
+ * MADE(bk_ui_add_row, ui, parent). A call that fails ends the program. */
+#define MADE(call, ...) made(call(__VA_ARGS__, made_slot()), #call)
+
+static inline uint32_t *made_slot(void) {
+  static uint32_t id;
+  return &id;
+}
+
+static inline uint32_t made(int32_t status, const char *what) {
+  check(status, what);
+  return *made_slot();
+}
+
 /* Draws a user interface on a target. */
 static inline void draw_ui(BkUi *ui, const Target *t) {
   ON(t, bk_ui_draw(ui, t->surface), bk_ui_draw_canvas(ui, t->canvas));
+}
+
+/* Shows what was drawn off the screen as a registered image of a user interface, of the same size (a GPU canvas stays on
+ * the GPU: nothing is read back). */
+static inline void show_scene(BkUi *ui, uint32_t image, const Target *scene) {
+#if defined(BK_GPU)
+  if (scene->canvas) {
+    BkGpuImage *drawn = NULL;
+    check(bk_gpu_canvas_to_image(scene->canvas, &drawn), "taking a canvas as a picture");
+    check(bk_ui_set_gpu_image(ui, image, drawn), "showing a canvas");
+    bk_gpu_image_free(drawn);
+    return;
+  }
+#endif
+  check(bk_ui_update_image(ui, image, scene->surface), "showing a scene");
 }
 
 /* An empty target to draw on off the screen: a surface, or a canvas on the GPU context given. */
@@ -643,6 +672,9 @@ typedef struct {
   void (*opened)(void *user, const Target *target, BkGpuContext *context, double scale); /* once, before the loop */
   uint32_t (*cursor)(const void *user);                                                  /* the cursor to show */
   int (*word)(void *user, const char *word, const char *rest); /* a script's word of the game's own; 0: unknown */
+  /* Whether a script draws every frame, as a window does: for a game that drawing moves on (the UI's immediate style
+   * answers for a click until the next draw). */
+  int draw_every_frame;
 } Game;
 
 typedef struct {
@@ -720,12 +752,15 @@ static inline void script_event(const Game *g, BkInputEvent e, uint32_t mods) {
   g->handle(g->user, &e);
 }
 
-static inline void script_frames(const Game *g, int n) {
-  while (n-- > 0) g->step(g->user, 1.0 / 60);
+static inline void script_frames(const Game *g, int n, const Target *surface) {
+  while (n-- > 0) {
+    g->step(g->user, 1.0 / 60);
+    if (g->draw_every_frame) g->draw(g->user, surface, NULL);
+  }
 }
 
 /* `tap ctrl+s`: the modifiers down, the key, a frame, all up again, a frame. */
-static inline int script_tap(const Game *g, char *keys) {
+static inline int script_tap(const Game *g, char *keys, const Target *surface) {
   static const struct {
     const char *name;
     uint32_t bit;
@@ -748,13 +783,13 @@ static inline int script_tap(const Game *g, char *keys) {
   int code = key_code(keys);
   if (!code) return 0;
   script_event(g, new_event(BK_EV_KEYDOWN, code, 0, 0, 0), mods);
-  script_frames(g, 1);
+  script_frames(g, 1, surface);
   script_event(g, new_event(BK_EV_KEYUP, code, 0, 0, 0), mods);
   while (n) {
     mods &= ~all[held[--n]].bit;
     script_event(g, new_event(BK_EV_KEYUP, all[held[n]].code, 0, 0, 0), mods);
   }
-  script_frames(g, 1);
+  script_frames(g, 1, surface);
   return 1;
 }
 
@@ -787,9 +822,9 @@ static inline void play_script(const Golden *golden, const char *path, const Gam
     sscanf(rest, "%lf %lf %lf %lf", &v[0], &v[1], &v[2], &v[3]);
     int a = (int)v[0], b = (int)v[1], c = (int)v[2], ok = 1;
     if (strcmp(word, "frames") == 0) {
-      script_frames(g, a);
+      script_frames(g, a, &surface);
     } else if (strcmp(word, "tap") == 0) {
-      ok = script_tap(g, rest);
+      ok = script_tap(g, rest, &surface);
     } else if (strcmp(word, "down") == 0 || strcmp(word, "up") == 0) {
       ok = key_code(rest) != 0;
       script_event(g, new_event(*word == 'd' ? BK_EV_KEYDOWN : BK_EV_KEYUP, key_code(rest), 0, 0, 0), 0);
@@ -803,9 +838,9 @@ static inline void play_script(const Golden *golden, const char *path, const Gam
       script_event(g, new_event(BK_EV_MOUSEUP, a, b, c, 0), 0);
     } else if (strcmp(word, "click") == 0) {
       script_event(g, new_event(BK_EV_MOUSEDOWN, a, b, c, 0), 0);
-      script_frames(g, 1);
+      script_frames(g, 1, &surface);
       script_event(g, new_event(BK_EV_MOUSEUP, a, b, c, 0), 0);
-      script_frames(g, 1);
+      script_frames(g, 1, &surface);
     } else if (strcmp(word, "wheel") == 0) {
       BkInputEvent e = new_event(BK_EV_MOUSEWHEEL, c, (int)v[3], 0, 0);
       e.fx = (float)v[0], e.fy = (float)v[1];

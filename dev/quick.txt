@@ -1,4 +1,4 @@
-# piece 0.36 5b3: the collision, tile and particle demos in Rust, C and Python
+# piece 0.36 5b4: the UI, tool panel and entity demos in Rust, C and Python
 features gpu
 pytest test_demo_files.py
 pytest test_demo_versions.py

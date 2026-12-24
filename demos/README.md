@@ -32,9 +32,9 @@ do), which Rust and Python never do: without it a demo works, but its files can 
 | `collision/collide_demo` | collision and physics: a platformer and a top-down room, with a debug view | Rust, C, Python |
 | `tiles/tilemap_demo` | a scrolling tile-map platformer through a following, zooming camera (its level: `tilemap_level.txt`) | Rust, C, Python |
 | `particles/particles_demo` | a fountain, a carried torch, explosions and snow, with replays (its effects: `presets/`) | Rust, C, Python |
-| `ui/ui_demo` | a settings panel with every kind of widget beside a game in a viewport, with a HUD (its light theme: `themes/`) | Python |
-| `ui/editor_demo` | tool panels: a docked level editor over an ECS world, with an outliner, an inspector and a second view | Python |
-| `ecs/ecs_demo` | an arena game built on the ECS: systems, syncs, hierarchy, save and load | Python |
+| `ui/ui_demo` | a settings panel with every kind of widget beside a game in a viewport, with a HUD (its light theme: `themes/`) | Rust, C, Python |
+| `ui/editor_demo` | tool panels: a docked level editor over an ECS world, with an outliner, an inspector and a second view | Rust, C, Python |
+| `ecs/ecs_demo` | an arena game built on the ECS: systems, syncs, hierarchy, save and load | Rust, C, Python |
 | `audio/audio_demo` | effects from where they happen, streamed music, buses, a hum that follows you, drum pads | Python |
 | `audio/sound_demo` | an arpeggio and a beat through the default output: whether sound works here | Rust |
 | `data/data_demo` | a level-data browser: JSON, CSV and XML files, streaming, broken files, a saved world | Python |

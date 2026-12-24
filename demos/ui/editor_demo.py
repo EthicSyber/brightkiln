@@ -17,7 +17,8 @@ a stack, beside one, or out into a floating window); F2 (or the top face button)
 layouts, F3 (or the left face button) floats the notes. F6 opens a second window, "view 2": the level alone,
 zoomed in on the selection (the mouse wheel zooms, a click there picks); F6 again or its close button closes it.
 Tab moves the focus through the panels; Esc goes back to the game, and quits from there. `--frames N` quits after N
-frames; `--log-stalls` prints any long pause.
+frames; `--log-stalls` prints any long pause; `--out FOLDER` opens no window: it plays editor_demo.txt, a script of
+keys, clicks and window sizes, and writes pictures, a log and the world it saved.
 
 How it is built (see the tutorial's UI chapter and its chapter on entities and systems):
 
@@ -98,7 +99,7 @@ split horizontal
   3 split vertical
     2 tabs *game
     1 tabs *objects notes
-  1.5 tabs *props
+  2 tabs *props
 """,
     """brightkiln dock 1
 split horizontal
@@ -137,11 +138,13 @@ class Game:
     """Everything but the window: the editor's UI, the actions and the world. Tests drive it with made-up events,
     virtual pads and `step`."""
 
+    draw_every_frame = True  # for a script: a click on the World page's buttons is answered until the next draw
+
     def __init__(self, save_path=None):
         self.ctl = actions.Actions(DEFAULTS)
         self.ui = u = ui.Ui(W, H)
         self.save_path = save_path or os.path.join(tempfile.gettempdir(), "editor_demo_world.txt")
-        self.running, self.log, self.clicks = True, [], []
+        self.running, self.log, self.said, self.clicks = True, [], [], []
         self.acc, self.ticks = 0.0, 0
         self.world = w = ecs.World()
         self.Look = w.register("Look", [("shape", "enum", ["round", "box"]), ("size", "f32"), ("color", "color"),
@@ -156,6 +159,7 @@ class Game:
         self.insp = self.hiding = None  # the inspector (made by `properties`) and the jump before its slide-in
         self.base_scale, self.mouse = 1.0, None  # the window's scale factor; the pointer when no widget took it
         self.view_wanted, self.view_zoom, self.view_size, self.view_mouse = False, 2.0, (VIEW_W, VIEW_H), None
+        self.shots = []  # a script's pictures of the second view
 
         main = u.add_column(u.root)
         u.set_size(main, ui.Size.fill(), ui.Size.fill())
@@ -329,6 +333,7 @@ class Game:
         print(line, flush=True)
         self.log.append(line)
         del self.log[:-40]
+        self.said.append(line)
 
     def in_panel(self):
         """Whether a panel widget (not the game's viewport) has the focus."""
@@ -452,7 +457,7 @@ class Game:
         for e in self.objects():
             lk = self.look(e)
             x, y = self.position(e)
-            d = math.hypot(x - wx, y - wy)
+            d = demo.length(x - wx, y - wy)
             if lk["visible"] and d <= lk["size"] + 4 and (best is None or d < best[0]):
                 best = (d, e)
         return None if best is None else best[1]
@@ -539,7 +544,7 @@ class Game:
                             # A retained widget inside an immediate scope: the scope keeps what it did not make.
                             self.insp = u.add_inspector(col)
                             u.set_size(self.insp, ui.Size.fill(), ui.Size.fill())
-                            u.set_inspector_name_width(self.insp, 110)
+                            u.set_inspector_name_width(self.insp, 130)
                             u.set_inspector_source(self.insp, self.source)
                         if e is None:
                             im.label("Nothing selected")
@@ -630,6 +635,46 @@ class Game:
             if e == self.selected:
                 bk.draw.circle(target, (255, 255, 255, 200), c, r + max(3, int(4 * k)), 2)
 
+    def state(self):
+        """Where everything is, for a script's log."""
+        w, u, e = self.world, self.ui, self.current()
+        objects = []
+        for o in self.sorted_objects():
+            (x, y), look = w.global_transform(o).pos, self.look(o)
+            objects.append(f"{self.name(o)} {x:.1f},{y:.1f} {look['shape']} {look['size']:.1f}"
+                           + ("" if look["visible"] else " hidden"))
+        where = "the start" if self.sort[0] is None else COLUMNS[self.sort[0]]
+        on = " ".join(name for name, yes in (("paused", self.paused), ("grid", self.grid_on), ("view", self.view_wanted))
+                      if yes)
+        return (f"tick {self.ticks}: {len(w)} entities, selected {self.name(e) or 'nothing'}, by {where} "
+                f"{'up' if self.sort[1] else 'down'}: {'; '.join(objects)}. on [{on}], bob {self.bob_speed:.2f}, layout "
+                f"{self.layout_index + 1} with {len(u.dock_floats(self.dock))} floating, notes "
+                f"{u.text_line_count(self.notes)} lines, zoom {self.view_zoom:.3f}, focus {u.focused or 0}, scene "
+                f"{self.scene_size[0]}x{self.scene_size[1]}, running: {'yes' if self.running else 'no'}")
+
+    def word(self, word, rest):
+        """The script's own word, `view`: `view click X Y`, `view move X Y`, `view wheel N` and `view close` are events of
+        the second view's window, and `view shot NAME W H` is its picture at that size (`shots` keeps it)."""
+        what, _, rest = rest.partition(" ")
+        if word != "view" or what not in ("click", "move", "wheel", "close", "shot"):
+            raise ValueError(f"the script has a word this demo does not know: {word} {what}")
+        if what == "shot":
+            name, w, h = rest.split()
+            target = bk.Surface((int(w), int(h)))
+            self.draw_view(target)
+            self.shots.append((name, target))
+        elif what == "close":
+            self.handle_view(bk.Event(bk.QUIT))
+        elif what == "wheel":
+            self.handle_view(bk.Event(bk.MOUSEWHEEL, wheel=(0.0, float(rest)), precise=False, pos=(0, 0)))
+        else:
+            x, y = (int(v) for v in rest.split())
+            if what == "click":
+                self.handle_view(bk.Event(bk.MOUSEBUTTONDOWN, button=1, pos=(x, y)))
+            else:
+                self.handle_view(bk.Event(bk.MOUSEMOTION, pos=(x, y), rel=(0, 0)))
+                self.say(f"view 2's cursor: {'a hand' if self.view_cursor() == bk.CURSOR_HAND else 'an arrow'}")
+
     def draw(self, target):
         """Draw a frame on a Surface (software) or a gpu.Canvas (GPU): the level into its render target, then the UI."""
         u = self.ui
@@ -651,6 +696,15 @@ class Game:
 def main():
     argv = sys.argv[1:]
     opts, use_gpu = demo.Options(argv), "--gpu" in argv
+    if opts.out:
+        golden = demo.Golden(opts.out)
+        game = Game(golden.path("world.txt"))
+        demo.play(golden, demo.read_text(demo.beside(__file__, "editor_demo.txt")), game, (W, H))
+        for name, surface in game.shots:
+            golden.shot(name, surface)
+        game.close()
+        golden.close()
+        return
     stats = demo.Stats(opts.log_stalls)
     pads = gp.Gamepads()
     game = Game(argv[argv.index("--save") + 1] if "--save" in argv else None)
@@ -702,6 +756,7 @@ def main():
 
     def frame(target):
         game.step(stats.tick(), pads)
+        game.said.clear()
         sync_view()
         win.set_cursor(game.cursor())  # after input, so it is the cursor for where the pointer is now
         game.draw(target)

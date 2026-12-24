@@ -2298,4 +2298,9 @@ GitHub). None of this applies on the maintainer's Mac.
   unstable-options --target aarch64-apple-darwin` (5b2).
 - A colour in C is `0xRRGGBBAA`: hashing or writing its bytes needs them taken from the top, red first (5b3).
 - `clang-format` with Google's style, 120 columns and pointers to the right (`*p`) gives the C demos' layout (5b3).
+- The UI's immediate style answers until the next draw: a script that only steps sees a button pressed for many frames, so
+  such a demo draws after every step (`draw_every_frame`, 5b4).
+- In C, set `BkUiTheme.struct_size` before loading a theme; `bk_ui_style`, `bk_ui_parent` and `bk_ui_imm_last` give `BK_OK`,
+  while `bk_ui_rect`, `bk_ui_focused` and `bk_ui_poll` give 1 or 0 (5b4).
+- An entity's bits are `generation << 32 | (index + 1)`; Rust's `Entity::index` is one less than the low half (5b4).
 - `target/release/libbrightkiln.so` can be a link into another worktree's `target` while no library code changes.

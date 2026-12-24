@@ -111,7 +111,8 @@ MOD_KEYS = {"shift": (bk.KMOD_SHIFT, bk.K_LSHIFT), "ctrl": (bk.KMOD_CTRL, bk.K_L
 def play(golden, script, game, size):
     """Plays a script (a text file's lines) on a `game` and writes what comes of it. The game has `handle(event)`,
     `step(dt)`, `draw(surface)`, `state()` (a line of text), `said` (the lines it said since they were last taken, which go
-    into the log) and, for words of its own, `word(word, rest)`. The words every script may use:
+    into the log) and, for words of its own, `word(word, rest)`. A game that drawing moves on (the UI's immediate style
+    answers for a click until the next draw) sets `draw_every_frame`. The words every script may use:
 
         frames N               N steps of 1/60 s
         tap KEY, down KEY, up KEY
@@ -139,6 +140,8 @@ def play(golden, script, game, size):
     def frames(n):
         for _ in range(n):
             game.step(1 / 60)
+            if getattr(game, "draw_every_frame", False):
+                game.draw(surface[0])
             take()
 
     def take():

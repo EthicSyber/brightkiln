@@ -1,0 +1,146 @@
+# What ui_demo plays without a window (--out FOLDER): the game, then every widget of its panel, by keyboard and mouse.
+# demo_common.py (and .rs, .h) says what the words do. The window starts at 960 x 600.
+frames 30
+state
+shot start
+# fly by keys, boosting, then send the ship with a click
+down right
+down space
+frames 25
+up space
+down down
+frames 10
+up right
+up down
+state
+click 1 200 200
+frames 12
+state
+shot flying
+frames 60
+# the panel: a name typed, the sliders and checkboxes by keys
+click 1 800 83
+type Ana "Nim" 
+type Ü
+frames 3
+shot name
+tap return
+frames 3
+state
+tap f1
+tap right
+tap right
+tap down
+tap left
+tap down
+tap space
+tap down
+tap space
+state
+shot panel
+tap escape
+frames 5
+state
+# a slider dragged with the mouse, a checkbox and two buttons clicked
+press 1 800 148
+move 850 148
+frames 2
+release 1 850 148
+click 1 760 179
+click 1 690 277
+state
+shot light
+click 1 800 277
+frames 5
+state
+shot scaled
+click 1 800 340
+tap f3
+tap f3
+frames 2
+state
+tap f5
+# the backdrops: a click, the arrows
+click 1 720 440
+frames 10
+state
+tap right
+tap down
+frames 4
+state
+shot backdrop
+# Reset asks first: no, then yes
+click 1 665 318
+frames 3
+state
+shot question
+tap escape
+frames 2
+state
+click 1 665 318
+frames 2
+tap return
+frames 3
+state
+# the ship's colour, from the picker
+click 1 760 318
+frames 3
+click 1 415 187
+click 1 535 170
+shot colour
+state
+tap return
+frames 3
+state
+# the context menu, and its shortcut
+click 3 300 300
+frames 2
+shot menu
+tap down
+tap return
+frames 2
+state
+click 3 720 440
+frames 2
+shot menu_backdrop
+tap down
+tap return
+frames 2
+state
+tap ctrl+r
+frames 2
+state
+# the debug overlay: freeze, the orbit, a cheat, home
+tap f4
+frames 3
+state
+click 1 296 109
+click 1 400 135
+frames 20
+state
+shot debug
+click 1 412 235
+frames 15
+state
+click 1 365 340
+type Gems
+tap return
+frames 2
+state
+click 1 524 340
+tap f2
+frames 2
+state
+shot debug_dark
+tap f4
+frames 2
+# a smaller, sharper window
+resize 1500 1000 1.5
+frames 10
+state
+shot large
+click 1 500 500
+frames 30
+state
+tap escape
+state

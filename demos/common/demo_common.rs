@@ -385,6 +385,17 @@ pub fn draw_ui(ui: &mut brightkiln::ui::Ui, target: &mut Target) {
     on_target!(target, s => ui.draw(s), c => ui.draw_canvas(c))
 }
 
+/// Shows what was drawn off the screen as a registered image of a user interface, of the same size (a GPU canvas stays on
+/// the GPU: nothing is read back).
+pub fn show_scene(ui: &mut brightkiln::ui::Ui, image: brightkiln::ui::ImageId, scene: &mut Offscreen) -> Result<()> {
+    match scene {
+        Offscreen::Surface(s) => ui.update_image(image, s)?,
+        #[cfg(feature = "gpu")]
+        Offscreen::Canvas(c) => ui.set_gpu_image(image, c.to_image()?)?,
+    }
+    Ok(())
+}
+
 /// A picture to draw: a surface, or an image on the GPU.
 pub enum Picture {
     Surface(Surface),
@@ -640,6 +651,11 @@ pub trait Game {
     fn cursor(&self) -> Option<CursorShape> {
         None
     }
+    /// Whether a script draws every frame, as a window does: for a game that drawing moves on (the UI's immediate style
+    /// answers for a click until the next draw).
+    fn draw_every_frame(&self) -> bool {
+        false
+    }
     /// A line of text about where the game is.
     fn state(&mut self) -> String;
     /// The lines the game said since they were last taken, which go into the log.
@@ -712,7 +728,7 @@ pub fn play(golden: &mut Golden, script: &str, game: &mut impl Game, (w, h): (u3
             game.handle(&e);
         };
         match word {
-            "frames" => frames(golden, game, int(0)?),
+            "frames" => frames(golden, game, int(0)?, &mut surface),
             "tap" => {
                 let mut parts: Vec<&str> = rest.split('+').collect();
                 let key = key_code(parts.pop().unwrap_or_default()).ok_or_else(bad)?;
@@ -724,13 +740,13 @@ pub fn play(golden: &mut Golden, script: &str, game: &mut impl Game, (w, h): (u3
                     sent(key_event(BK_EV_KEYDOWN, code, held));
                 }
                 sent(key_event(BK_EV_KEYDOWN, key, held));
-                frames(golden, game, 1);
+                frames(golden, game, 1, &mut surface);
                 game.handle(&key_event(BK_EV_KEYUP, key, held));
                 for (bit, code) in mods.into_iter().rev() {
                     held &= !bit;
                     game.handle(&key_event(BK_EV_KEYUP, code, held));
                 }
-                frames(golden, game, 1);
+                frames(golden, game, 1, &mut surface);
             }
             "down" => sent(key_event(BK_EV_KEYDOWN, key_code(rest).ok_or_else(bad)?, held)),
             "up" => sent(key_event(BK_EV_KEYUP, key_code(rest).ok_or_else(bad)?, held)),
@@ -740,9 +756,9 @@ pub fn play(golden: &mut Golden, script: &str, game: &mut impl Game, (w, h): (u3
             "release" => sent(event(BK_EV_MOUSEUP, int(0)?, int(1)?, int(2)?, 0)),
             "click" => {
                 sent(event(BK_EV_MOUSEDOWN, int(0)?, int(1)?, int(2)?, 0));
-                frames(golden, game, 1);
+                frames(golden, game, 1, &mut surface);
                 game.handle(&event(BK_EV_MOUSEUP, int(0)?, int(1)?, int(2)?, 0));
-                frames(golden, game, 1);
+                frames(golden, game, 1, &mut surface);
             }
             "wheel" => {
                 let (fx, fy) = (*n.first().ok_or_else(bad)? as f32, *n.get(1).ok_or_else(bad)? as f32);
@@ -772,10 +788,13 @@ fn take(golden: &mut Golden, game: &mut impl Game) {
     }
 }
 
-fn frames(golden: &mut Golden, game: &mut impl Game, n: i32) {
+fn frames(golden: &mut Golden, game: &mut impl Game, n: i32, surface: &mut Surface) {
     take(golden, game);
     for _ in 0..n {
         game.step(1.0 / 60.0);
+        if game.draw_every_frame() {
+            game.draw(&mut Target::Surface(surface));
+        }
         take(golden, game);
     }
 }

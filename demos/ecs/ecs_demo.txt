@@ -1,0 +1,61 @@
+# What ecs_demo plays without a window (--out FOLDER). demo_common.py (and .rs, .h) says what the words do.
+frames 12
+state
+shot start
+# collect the coin on the way left, to below the drone at the wall; face up and fire: three hits
+down left
+frames 92
+up left
+tap up
+state
+down space
+frames 24
+state
+shot flash
+frames 26
+up space
+state
+shot missed
+frames 40
+state
+tap f5
+# to the right-hand wall: a drone there goes with its pods, and with C held the next one sets its pods free
+down right
+frames 183
+up right
+tap up
+down space
+frames 30
+state
+shot chase
+frames 14
+state
+down c
+frames 46
+up space
+up c
+state
+shot free_pods
+frames 60
+state
+# back to what was saved, and on from there the other way
+tap f9
+frames 1
+state
+shot loaded
+down up
+frames 60
+state
+down right
+frames 60
+up up
+frames 120
+up right
+state
+shot bumped
+tap r
+state
+frames 20
+state
+tap escape
+state

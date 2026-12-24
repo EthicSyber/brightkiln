@@ -9,7 +9,8 @@ shoot the drones (three hits each). A drone carries a spinning ring of two pods:
 and pods with it, but while C (or the left face button) is held the pods are set free and keep turning where they
 were. F5 saves the world as text, F9 loads it back, R (or the top face button) starts again, Esc quits. `--save PATH`
 picks the save file (default: ecs_demo_world.txt in the temp directory); `--frames N` quits after N frames;
-`--log-stalls` prints any long pause.
+`--log-stalls` prints any long pause; `--out FOLDER` opens no window: it plays ecs_demo.txt, a script of keys, and
+writes pictures, a log and the world it saved.
 
 How it is built (see the tutorial's chapter on entities and systems):
 
@@ -139,7 +140,8 @@ class Game:
     def __init__(self, save_path=None):
         self.ctl = actions.Actions(DEFAULTS)
         self.save_path = save_path or os.path.join(tempfile.gettempdir(), "ecs_demo_world.txt")
-        self.running, self.log = True, []
+        self.running, self.log, self.said = True, [], []
+        self.font = bk.Font.builtin()
         self.acc, self.ticks = 0.0, 0
         self.held = {"move": (0.0, 0.0), "fire": False, "detach": False}
         self.pictures = sheets()
@@ -204,7 +206,7 @@ class Game:
             w.add(e, self.Wall, color=(56, 66, 96, 255) if i < 4 else (70, 110, 120, 255))
         ship = w.spawn()
         w.add(ship, ecs.Name, name="ship")
-        w.set_transform(ship, ecs.Transform((ARENA_W / 2, ARENA_H - 120)))
+        w.set_transform(ship, ecs.Transform((ARENA_W / 2, ARENA_H - 120), -90.0))  # facing up
         w.add(ship, ecs.Velocity)
         w.add(ship, ecs.Collider, shape="circle", size=(11.0, 0.0), kind="dynamic", layer=HERO, restitution=0.3)
         w.add(ship, ecs.Sprite, image=SHIP, pivot=(12.0, 12.0), z=3)
@@ -247,6 +249,7 @@ class Game:
         print(line, flush=True)
         self.log.append(line)
         del self.log[:-3]
+        self.said.append(line)
 
     # ---- finding things (no ids kept: queries)
 
@@ -380,7 +383,8 @@ class Game:
                 continue
             if h["team"] == "player":
                 world.set(e, self.Health, hp=SHIP_HP)
-                world.set_transform(e, ecs.Transform((ARENA_W / 2, ARENA_H - 120)))
+                world.set_transform(e, ecs.Transform((ARENA_W / 2, ARENA_H - 120), -90.0))
+                world.set(e, self.Ship, facing=(0.0, -1.0))
                 g = self.game_entity()
                 world.set(g, self.Score, points=world.get_field(g, self.Score, "points") // 2)
                 continue
@@ -489,9 +493,22 @@ class Game:
             look = self.looks[id(ctx)] = (ctx, {k: (ctx.image(p), s) for k, (p, s) in self.pictures.items()})
         return look[1]
 
-    def draw(self, target, font):
+    def state(self):
+        """Where everything is, for a script's log; the number at its end stands for the whole world's text."""
+        w, (cx, cy), s = self.world, self.camera.center, self.points()
+        ship = w.transform(self.player())
+        health = " ".join(str(w.get_field(e, self.Health, "hp")) for e in w.query(self.Health))
+        h = 0xcbf29ce484222325  # 64-bit FNV-1a
+        for byte in w.to_text().encode():
+            h = (h ^ byte) * 0x100000001b3 & 0xffffffffffffffff
+        return (f"tick {self.ticks}: ship {ship.pos[0]:.3f}, {ship.pos[1]:.3f} at {ship.angle:.2f}, camera {cx:.3f}, {cy:.3f}, "
+                f"score {s['points']}, coins {s['coins']}, wave {s['wave']}, kills {s['kills']}, health {health}, "
+                f"entities {len(w)}, sprites {len(w.sprite_draws())}, particles {self.particles.particle_count()}, "
+                f"world {h:016x}, running: {'yes' if self.running else 'no'}")
+
+    def draw(self, target, font=None):
         """Draw a frame on a Surface or a gpu.Canvas; the calls are the same."""
-        w, cam = self.world, self.camera
+        w, cam, font = self.world, self.camera, font or self.font
         target.set_clip(None)
         target.fill(BG)
         target.set_clip(cam.viewport)
@@ -516,6 +533,13 @@ class Game:
 def main():
     argv = sys.argv[1:]
     opts, use_gpu = demo.Options(argv), "--gpu" in argv
+    if opts.out:
+        golden = demo.Golden(opts.out)
+        game = Game(golden.path("world.txt"))
+        demo.play(golden, demo.read_text(demo.beside(__file__, "ecs_demo.txt")), game, (W, H))
+        game.close()
+        golden.close()
+        return
     font = bk.Font.builtin()
     stats = demo.Stats(opts.log_stalls)
     pads = gp.Gamepads()
@@ -526,6 +550,7 @@ def main():
 
     def frame(target):
         game.step(stats.tick(), pads)
+        game.said.clear()
         game.draw(target, font)
         return game.running and (opts.frames is None or stats.frames < opts.frames)
 
