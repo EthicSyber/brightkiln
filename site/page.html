@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+<meta name="description" content="{{description}}">
+<link rel="canonical" href="{{address}}">
+<meta property="og:title" content="{{title}}">
+<meta property="og:description" content="{{description}}">
+<meta property="og:image" content="{{site}}images/icon-512.png">
+<link rel="icon" href="{{root}}images/icon-64.png">
+<link rel="preload" href="{{root}}bk_sans.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="stylesheet" href="{{root}}style.css">
+<script>
+document.documentElement.classList.add("js");
+try { const t = localStorage.getItem("theme"); if (t) document.documentElement.dataset.theme = t; } catch (e) {}
+</script>
+<script src="{{root}}site.js" defer></script>
+</head>
+<body class="{{kind}}" data-root="{{root}}">
+<a class="skip" href="#top">Skip to the text</a>
+<header class="bar">
+  <div>
+  <button type="button" class="open-menu" aria-expanded="false" aria-controls="menu">Menu</button>
+  <a class="name" href="{{root}}"><img src="{{root}}images/icon-64.png" alt="" width="36" height="36">brightkiln</a>
+  <nav aria-label="Main">
+    <a href="{{tutorial}}">Tutorial</a>
+    <a href="{{repo}}/blob/main/ROADMAP.md" rel="external">Roadmap</a>
+    <a href="{{repo}}" rel="external">GitHub</a>
+  </nav>
+  <div class="search" role="search">
+    <input type="search" placeholder="Search" aria-label="Search the documentation" autocomplete="off" spellcheck="false"
+      role="combobox" aria-expanded="false" aria-controls="found" aria-autocomplete="list">
+    <kbd aria-hidden="true">/</kbd>
+    <div id="found" role="listbox" aria-label="Search results" hidden></div>
+  </div>
+  <button type="button" class="theme" aria-label="Theme: system"><i>Theme: </i><span>System</span></button>
+  </div>
+</header>
+{{body}}
+<footer>
+  <p>brightkiln {{version}}. Free to use under the <a href="{{repo}}/blob/main/LICENSE-MIT" rel="external">MIT</a> or
+  <a href="{{repo}}/blob/main/LICENSE-APACHE" rel="external">Apache 2.0</a> licence, whichever suits you.
+  Copyright © 2026 EthicSyber.</p>
+</footer>
+</body>
+</html>

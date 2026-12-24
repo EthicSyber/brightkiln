@@ -1,4 +1,12 @@
 # Changelog
+## 0.36.1 (unreleased)
+
+- A website for the documentation, its first part: `scripts/build_site.py` builds it from `docs/*.md` with Python's standard
+  library alone, into `target/site` (`--serve` shows it on this computer). So far the home page and the tutorial's chapter on
+  sprites and transforms, in Rust, C and Python with a switch that keeps your place; dark and light, on phones, with search. A
+  link that leads nowhere stops the build. It stands in until Web Kiln builds the site in 0.38. The commit IDs quoted here
+  and in `dev/` are those of the repository's rewritten history.
+
 ## 0.36.0 (2026-12-24)
 
 Consolidation. A pass over the whole library, so that its areas, written over thirty versions, follow one set of rules:
@@ -2788,7 +2796,7 @@ guide for the three languages (`docs/imaging.md`), a tutorial chapter, and the i
   stream, the tables shared by the page in JPEGTables (optimized from the counts of every unit), with the
   YCbCrSubsampling, YCbCrPositioning and ReferenceBlackWhite tags; strips are whole MCU rows (rows per strip
   rounded up), tiles a whole number of MCUs wide. The file is the same for any thread count. Every existing JPEG
-  and TIFF file is byte for byte as before (2 191 checked against f5890de). Each unit decodes to exactly the pixels
+  and TIFF file is byte for byte as before (2 191 checked against b1e7d25). Each unit decodes to exactly the pixels
   of a standalone JPEG file of its rectangle; libtiff (`tiff2rgba`), tifffile and Pillow decode our files within
   1 to 4 levels of our decoder (more at 4:1:1, where libjpeg repeats chroma), at 0.95 to 0.98 times the size of
   `tiffcp -c jpeg:75` with the same PSNR. Bench (sandbox, 6 MP photo): strips encode 65 ms and decode 61 ms,
@@ -2799,7 +2807,7 @@ guide for the three languages (`docs/imaging.md`), a tutorial chapter, and the i
   (alpha flattened in 16 bits), every colour and subsampling, with restarts. Quality-scaled tables keep values up
   to 32 767 (16-bit DQT where a value passes 255, as libjpeg without forced baseline), Huffman tables are always
   optimized, the DCT's columns run in 64 bits. 8-bit files are byte for byte as before (2 191 checked against
-  f5890de). libjpeg-turbo 3.2.1 (imagecodecs) decodes our 12-bit files within 4 levels of 4 095 of our decoder, and
+  b1e7d25). libjpeg-turbo 3.2.1 (imagecodecs) decodes our 12-bit files within 4 levels of 4 095 of our decoder, and
   ours are 0.997 to 1.003 times its size at the same PSNR. Tests: `imaging_jpeg_precision` (every subsampling,
   progressive equal to sequential, threads, 16-bit tables, flat and extreme samples, alpha, YCCK, errors);
   `jpeg_roundtrip` writes 12-bit files too (105 000 runs in 10 minutes, no crash). The lossy bench gained two
@@ -2854,7 +2862,7 @@ guide for the three languages (`docs/imaging.md`), a tutorial chapter, and the i
   reads the raster's rows in its bands (no RGBA copy for RGB8 / RGBA8); the boolean writer renormalizes in one
   shift; the tokens are walked on threads, a group of rows at a time, and each partition's coder runs on a thread
   of its own. One-thread encodes run as before; a golden check of 848 encodes (lossy and lossless, 1 and 3
-  threads) matches c0c3fa0.
+  threads) matches 1bcd36f.
 - Piece 4k4c, `FrameLayout::Optimized` on frames already small (files unchanged): the rebuild compares states and
   candidates with the composed canvas only inside the rectangles that change (the frame before's and this
   frame's), draws them on one scratch canvas and takes them back instead of cloning whole canvases, reads the

@@ -507,7 +507,7 @@ fn colours_and_decorations_paint_in_order() {
     }
 }
 
-/// 0.34's files and scripts (written at 9c3a664 by a program of that commit): versions 2, 3 and 4 read as rich
+/// 0.34's files and scripts (written at d4d6863 by a program of that commit): versions 2, 3 and 4 read as rich
 /// text layers drawn where 0.34 drew them (bk_sans and the fixture font have no kerning: the same pixels to a code
 /// at glyph edges, from 32-bit positions), and a script of 0.34's text steps plays the same way.
 #[test]

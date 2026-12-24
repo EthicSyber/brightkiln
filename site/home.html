@@ -1,0 +1,106 @@
+<main id="top">
+<div class="hero">
+  <div>
+    <h1>Raw material, Forged from the Kiln</h1>
+    <p class="lede">brightkiln is one library for games, the tools to make them, and media processing. It is written in Rust,
+    in-house, and does the same from Rust, C and Python.</p>
+    <p class="status"><strong>Version {{version}}:</strong> 2D games, user interfaces, text, sound, images and an image
+    editor. Web documents come next.</p>
+    <p class="actions"><a class="button main" href="{{to docs/tutorial.md}}">Start the tutorial</a>
+    <a class="button" href="{{repo}}" rel="external">View on GitHub</a></p>
+  </div>
+  <div class="program">
+    <div class="program-head">
+      <span>Your first picture</span>
+      <div class="tabs" role="group" aria-label="Language">{{tabs}}</div>
+    </div>
+    {{programs}}
+    <figure>{{picture first.png A yellow circle and a red rectangle on dark blue}}
+      <figcaption><b>first.png</b>The same picture from all three languages.</figcaption></figure>
+  </div>
+</div>
+
+<section>
+  <div class="split">
+    <div class="mark"><img class="on-dark" src="images/mark-512.png" alt="" width="512" height="512">
+      <img class="on-light" src="images/icon-512.png" alt="" width="512" height="512"></div>
+    <div>
+      <h2>One core, three ways in</h2>
+      <p class="intro">Everything is made once, in Rust, and each language reaches the same code. A picture, a sound or a
+      replay comes out the same whichever you write in.</p>
+      <ul class="layers">
+        <li class="core"><h3>Rust, the core</h3>
+          <p>The renderer, the mixer, the physics, the font reader, every image and audio format: written here, not
+          wrapped.</p></li>
+        <li class="middle"><h3>C, the bridge</h3>
+          <p>One header, <code>brightkiln.h</code>, made from the Rust source. Other languages can bind to it too.</p></li>
+        <li><h3>Python, the quick start</h3>
+          <p>A package over the C interface, with Python's own types and errors.</p></li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>What is in today</h2>
+  <p class="intro">Each part works on its own, and they are made to work together.</p>
+  <dl class="areas">
+    <div><dt><a href="{{to docs/tutorial.md#2-colours-alpha-and-shapes}}">Drawing</a></dt>
+      <dd>Shapes, pictures and sprites, in software or on the GPU.</dd></div>
+    <div><dt><a href="{{to docs/tutorial.md#5-opening-a-window}}">Windows and input</a></dt>
+      <dd>Sharp on high-DPI screens; keyboard, mouse, gamepads, and actions players can rebind.</dd></div>
+    <div><dt><a href="{{to docs/tutorial.md#13-collision}}">2D games</a></dt>
+      <dd>Collision and physics, a camera, tile maps and particles.</dd></div>
+    <div><dt><a href="{{to docs/tutorial.md#17-entities-and-systems}}">Entities and data</a></dt>
+      <dd>A world of entities with systems and prefabs; JSON, XML, CSV and a binary form.</dd></div>
+    <div><dt><a href="{{to docs/tutorial.md#16-user-interface}}">User interface</a></dt>
+      <dd>Game menus and docked tool panels, with lists, trees, tables and text editing.</dd></div>
+    <div><dt><a href="{{to docs/text.md}}">Text</a></dt>
+      <dd>Its own font reader and text engine, styled the way CSS styles text.</dd></div>
+    <div><dt><a href="{{to docs/audio.md}}">Sound</a></dt>
+      <dd>WAV, AIFF, CAF, FLAC, Ogg Vorbis and MP3, a mixer with effects, and streaming.</dd></div>
+    <div><dt><a href="{{to docs/imaging.md}}">Images</a></dt>
+      <dd>PNG, JPEG, WebP, TIFF, GIF and more, with filters, resizing and batches.</dd></div>
+    <div><dt><a href="{{to docs/editor.md}}">Image editor</a></dt>
+      <dd>Layers, masks, painting and undo, as an app or as a library with no window.</dd></div>
+  </dl>
+</section>
+
+<section>
+  <h2>Checked before it ships</h2>
+  <p class="intro">These are counted from the repository each time this page is built.</p>
+  <table class="checks">
+    <thead><tr><th scope="col">Check</th><th scope="col">Count</th><th scope="col">What it means</th></tr></thead>
+    <tbody>
+      <tr><td>Examples in the docs</td><td class="result">{{count examples}}</td>
+        <td>In Rust, C and Python. The tests compile or run them, so they stay true.</td></tr>
+      <tr><td>Functions in the C interface</td><td class="result">{{count functions}}</td>
+        <td>Each is named in the C guide. A test fails when one is left out.</td></tr>
+      <tr><td>Fuzz targets</td><td class="result">{{count fuzz}}</td>
+        <td>Programs that feed random and damaged input to the file readers, the text engine, the UI and the C calls.</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2>Roadmap</h2>
+  <p class="intro">About five pieces a version, each shipped in the three languages with tests, docs and a demo.</p>
+  <ol class="timeline">
+    <li class="done"><h3>{{release 0.34.0}}</h3><p>Layers, selections, painting and colour management, as an app and a library.</p></li>
+    <li class="done"><h3>{{release 0.35.0}}</h3><p>brightkiln's own text engine, from font files to laid-out rich text.</p></li>
+    <li class="now"><h3>{{release 0.36.0}}</h3><p>One set of rules over the whole library, and documentation in all three languages.</p></li>
+    <li><h3>{{release 0.37.0}}</h3><p>Reading and writing web documents to the web's own standards.</p></li>
+    <li><h3>{{release 0.38.0}}</h3><p>Building pages and whole sites, this one included.</p></li>
+    <li><h3>{{release 0.39.0}}</h3><p>Arrays, linear algebra, statistics and charts.</p></li>
+    <li><h3>{{release 0.40.0}}</h3><p>Full-screen apps in a terminal, on brightkiln's own layer.</p></li>
+  </ol>
+  <p class="after"><a href="{{to ROADMAP.md}}">The full roadmap</a>, through 3D, animation, modelling and video</p>
+</section>
+
+<section>
+  <h2>Try it</h2>
+  <p class="intro">You need <a href="https://rustup.rs" rel="external">Rust</a>, and Python for this demo. Linux needs a few
+  system packages first: the <a href="{{to README.md#quick-start}}">README</a> lists them.</p>
+  {{commands}}
+</section>
+</main>

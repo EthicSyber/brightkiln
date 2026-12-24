@@ -21,7 +21,7 @@ A piece's prompt says what is new (goal, scope, anything that overrides these fi
   prompt asks for one, and write code only after it is approved.
 - Lean mode: short messages, no restating, long work in background jobs, few polls.
 - Deliver one tarball of changed and new files against the base commit (say which files are deleted), applied with
-  `cd ~/Downloads/bk/brightkiln-0.4.1 && tar xmf ~/Downloads/<name>.tar.gz` (`m`: files get the time they are
+  `cd ~/Developer/brightkiln && tar xmf ~/Downloads/<name>.tar.gz` (`m`: files get the time they are
   unpacked, so cargo rebuilds them), plus one CHANGELOG bullet for the piece.
 - The maintainer runs `scripts/test_all.sh` and the benches on an M4 Pro Mac, then commits.
 - Add what a piece teaches to `dev/sandbox.md` (or the other `dev/` files) in the same delivery.
@@ -33,6 +33,7 @@ A piece's prompt says what is new (goal, scope, anything that overrides these fi
 - `src/compress/`: inflate, deflate, zlib, gzip, Huffman tables, `Limits`.
 - `src/imaging/`: `Raster`, `Runner` and the codecs (`png/`, `jpeg/`, `bmp.rs`, `qoi.rs`, `tiff/`, `webp/`, `pnm.rs`),
   `file.rs` (`Format`, `decode` / `encode`), `filter/`, `resample/`, `adjust/`, `composite/`, `meta.rs`, `orient.rs`.
+- `site/`: the website's look, behaviour and home page (`scripts/build_site.py` builds it from `docs/`).
 - `include/`: the generated C header (`scripts/gen_header.sh`, checked by `scripts/check_header.sh`).
 - `tests/`: integration tests (`tests/support/` holds the test writers); `fuzz/`: cargo-fuzz targets;
   `python/tests/`: pytest, including the reference tests; `docs/`: the guides; `demos/<area>/`: the demos, each in Rust,

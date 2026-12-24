@@ -425,7 +425,7 @@ GitHub). None of this applies on the maintainer's Mac.
 
 ## The encoder's serial parts (4k4b1)
 
-- The golden encode kit (`/home/claude/golden/genc.rs`, 848 lines) gave the same lines for c0c3fa0 and 4k4b1 on 1
+- The golden encode kit (`/home/claude/golden/genc.rs`, 848 lines) gave the same lines for 1bcd36f and 4k4b1 on 1
   and 3 threads; lossless efforts 7 to 9 only on sources under 20 000 pixels (our VP8L encoder is slow there).
 - Thread-sharing inside nested `Runner::items` calls is fine (each call starts its own scoped threads), but a
   runner given to tries as `single()` hid all the encoder's parallel parts: profile the threads' call trees, not
@@ -1791,7 +1791,7 @@ GitHub). None of this applies on the maintainer's Mac.
   `profile_ffi_calls` clean; `browse_ffi_calls` once reported 128 bytes "leaked" in `__cxa_thread_atexit_impl`
   (the C library's record of a thread-local destructor for browse pool threads still alive at exit), which the
   input does not repeat (3 replays clean): timing, not our memory. `view_ffi_calls` wrote two slow units (12 bytes,
-  26 and 29 s under ASan) that take the same time on the base commit (3a5d706): older than 1c1, left for later.
+  26 and 29 s under ASan) that take the same time on the base commit (d7ea23a): older than 1c1, left for later.
 - `tests/ffi_handles.rs` failed on the Mac (more cores) where it passed here: its two threaded tests made surfaces
   without the lock the counting tests hold, so a count could include theirs. In a test file that compares
   `*_live_handles`, every test that makes handles of that kind takes the same lock.
@@ -2334,3 +2334,12 @@ GitHub). None of this applies on the maintainer's Mac.
 - All of pytest took 43 minutes here alone: ten of its files build a release example of their own, 200 s each, so CI's
   `python` job is the one to watch. The other checks of the release, one after another, took about 2.5 hours.
 - `pip install psd-tools pyora` and a debug `bounce_gpu` (built with `--features gpu`) let the Python tests skipped here run.
+
+## The website (pre-site s1)
+
+- Chrome and Playwright are in the sandbox: serve the site (`build_site.py --serve --port 8123`) and take pictures at 1440 and
+  390 pixels wide, dark and light (`color_scheme`), checking `scrollWidth - innerWidth` is 0 and the console is empty.
+- `site/images/first.png` is what the tutorial's chapter 1 saves: run its Python program again if it changes.
+- Frames of the demos, for the home page later: `demos/<area>/<name>.py --out FOLDER` with the default features. Good ones:
+  tilemap_demo `bridge`, editor_demo `start`, particles_demo `explosions`, ui_demo `light`, the editor guide's `05-adjusted`.
+- The Mac's own Python is 3.9: no backslash or reused quote inside an f-string's braces. `uv run --python 3.9` checks it.

@@ -102,7 +102,7 @@ written with the optimized frame layout, APNG and lossy WebP). `scripts/test_qui
 it writes nothing), so it starts after the setup and stops well before the end:
 
 ```
-cd ~/Downloads/bk/brightkiln-0.4.1
+cd ~/Developer/brightkiln
 cargo test --release --no-default-features --test imaging_profile --no-run
 B="$PWD/$(ls -t target/release/deps/imaging_profile-* | grep -v '\.d$' | head -1)"
 mkdir -p ~/prof

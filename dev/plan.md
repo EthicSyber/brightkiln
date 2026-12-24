@@ -6,12 +6,11 @@ it did.
 0.35.0 (Type I) is released and tagged v0.35.0; its pieces are in the CHANGELOG's 0.35.0 section, grouped by area,
 and its open points are below.
 
-0.36.0 is written (5c2, below). Once `scripts/test_all.sh` passes on it: tag v0.36.0, push, read CI's first runs, then
-"Between 0.36 and 0.37" below, before 0.37 starts.
+0.36.0 is released (v0.36.0). Now: "Between 0.36 and 0.37" below, before 0.37 starts.
 
 ## Pieces
 
-Agreed from 082456a (v0.35.0). 0.36 is a pass over the whole library (ROADMAP) plus what 0.35 left open, in five
+Agreed from b717e46 (v0.35.0). 0.36 is a pass over the whole library (ROADMAP) plus what 0.35 left open, in five
 pieces:
 
 1. **Audit and conventions**: 1a the inventory below (agreed before any API changes), with `scripts/audit_api.py`
@@ -291,7 +290,7 @@ start. `scripts/test_all.sh` runs after 1c3; then piece 2 (one text unit, rich t
 
 ## Piece 2: agreed
 
-From e6f6e97 (after 1c3's `test_all.sh`). Split: 2a (the UI's text API in bytes, the inactive selection colour),
+From 162c2d9 (after 1c3's `test_all.sh`). Split: 2a (the UI's text API in bytes, the inactive selection colour),
 2b1 (span tags, `Layout::span_at`, links in labels), 2b2 (text areas holding `RichText`, styling a selection,
 links in text areas), 2b3 (long lines in chunks); `scripts/test_all.sh` after 2b3.
 
@@ -393,7 +392,7 @@ every copy and cut, including a plain field's.
 
 ## 2b3: agreed
 
-From the 2b2b commit (f395b0f). Split: 2b3a (chunks, edits, the IME, drawing and hit testing, heights, runs and
+From the 2b2b commit (18122eb). Split: 2b3a (chunks, edits, the IME, drawing and hit testing, heights, runs and
 links, the `text_chunks` fuzz target, `editor_bench` rows), 2b3b (a width change without reshaping: new chunks built
 from slices of the old chunks' shaped text; the docs and notes); `scripts/test_all.sh` after 2b3b.
 
@@ -465,7 +464,7 @@ a new scale; `set_scale` and `set_thumbnail_size` now drop stale copies at once 
 
 ## Piece 3: agreed
 
-From 65c8a7d. Split: 3a0 (normalization), 3a1 (the fold table, case folding, search in `unicode`), 3a2 (find and
+From 04190ee. Split: 3a0 (normalization), 3a1 (the fold table, case folding, search in `unicode`), 3a2 (find and
 replace in the UI's text fields), 3a3 (a ready-made find bar), then in a fresh chat 3b1 (rich text through the
 editor's tools, Rust, C and Python) and 3b2 (the editor app's Text dialog: styling a selection, the find bar; docs
 and notes); `scripts/test_all.sh` after 3b2.
@@ -561,7 +560,7 @@ Piece 3 is complete: `scripts/test_all.sh`, then piece 4 (platform services) in 
 
 ## Piece 4, as agreed
 
-Six sub-pieces from 376f283, one tarball each: 4x a faster `scripts/test_all.sh`; 4a1 the time zone; 4a2 folder
+Six sub-pieces from b00d4ec, one tarball each: 4x a faster `scripts/test_all.sh`; 4a1 the time zone; 4a2 folder
 watchers; 4b the monitor's profile; 4c1 files dragged out of a window; 4c2 files dragged from the file dialogs and the
 browser. Choices: dates use the offset in force at each date; `utc_offset` left out is local time, scripts stay UTC;
 native events only trigger a re-read and compare, bursts are grouped, with a slow safety re-read and polling as the
@@ -626,7 +625,7 @@ Piece 4 is complete: `scripts/test_all.sh`, then piece 5 (documentation and rele
 
 ## Piece 5: agreed
 
-From 782afff (4's kqueue commit; `test_all.sh` passed, 52 minutes with the scan off). Split: 5a1 tooling and notes;
+From 15da4e3 (4's kqueue commit; `test_all.sh` passed, 52 minutes with the scan off). Split: 5a1 tooling and notes;
 5a2 the audio guide; 5a3 the other guides, the C guide, the Python reference and the Rust docs' module examples; 5a4
 to 5a7 the Rust and C tutorials (chapters 1 to 12, 13 to 15, 16, 17 to 22) with the README last; 5b1 "File dialogs" and
 the demo folders; 5b2 to 5b5 the demos in all three languages (windows and input; collision, tiles, particles; UI, tool
@@ -767,25 +766,75 @@ The aliases that go in 0.37 are the `#define`s under `BK_NO_DEPRECATED` in the h
 
 ## Between 0.36 and 0.37
 
-Once 0.36 is released and pushed, we stop and revisit some items before starting 0.37. So far:
+Agreed 2026-12-24. v0.36.0 is released: `scripts/test_all.sh` passed on 5c2 (117 minutes, against 52 before; the four clippy
+steps took about 12 each). The commits' author address was then changed over the whole history, which gave every commit a
+new ID (the ones quoted in these notes and the CHANGELOG are the new ones), and v0.36.0 (a361601) was pushed to a new private
+`EthicSyber/brightkiln`, with GitHub Actions off. `cargo clean` on the Mac then removed 492 GiB: run it after each release,
+and see whether the next `test_all.sh` is faster.
 
-- Modifier bits: `bk_ui_key` takes `BK_UI_MOD_*` (Ctrl 1, Shift 2, Alt 4), window events give `BK_MOD_*` (Shift 1,
-  Ctrl 2, Alt 4). Passing one for the other compiles and does the wrong thing; one set of bits would be a break.
-- winit 0.29's bindings (objc2 0.4.1) panic in debug builds on macOS 26 when screens are listed; `Cargo.toml` turns the
-  check off here, but a program that depends on brightkiln has to do it too. A newer winit would end that (0.36 5b2).
-- A call that holds the mixer when the sound thread wants it makes that block silent (about 5 ms, which can be heard):
-  `sound_demo` loses one now and then. Handing changes over without a shared lock would end it (0.36 5b5).
-- `audio::analysis` from C and Python (the audio guide's "Measuring sound" is Rust only).
-- `SaveFormat::write` from C and Python (one call to save a document as a save dialog's result says), and a whole name
-  typed in the save dialog, over the selected stem, getting a second extension (0.36 5b1).
-- Constants for the cursor's grab modes in C, and names of gamepad buttons and axes in Rust and C (0.36 5b2).
-- Drawing an emitter or a particle set in one call from C, which has to copy the particles out first (0.36 5b3).
-- GitHub CI's first runs of 0.36 (Windows code, the docs job), which start with the push. Seen while writing the docs job and
-  left as they are: `header-and-c-abi` builds 7 of the C smoke tests `test_all.sh` runs (none of imaging, text, UI or
-  platform), and the weekly `fuzz` list stops at 0.32's targets.
-- Wide colour in the Mac's software window: it is an sRGB window (macOS converts), so a P3 screen's extra colours
-  show only in GPU windows. Showing them means replacing softbuffer's drawing there and converting the whole UI, not
+### The order
+
+1. The pre-site, before the repo is public (below).
+2. Before going public: check that GitHub shows the rewritten history. (The icon, `assets/icon/original-leonardo.png`, is the
+   maintainer's own, made on a paid Leonardo AI plan.)
+3. Make the repo public; turn on Pages and Actions (standard runners are free for public repos).
+4. 0.36.1 (below), then 0.37.
+
+### The pre-site
+
+It stands in until Web Kiln builds the real site in 0.38, which keeps the same page addresses. The address assumed is
+`https://ethicsyber.github.io/brightkiln/`.
+
+- One Python script of our own, standard library only, building from `docs/*.md`: `scripts/build_site.py`, with `site/`
+  holding the look, the behaviour and the home page.
+- The home page's layout follows embercell's site (<https://ethicsyber.github.io/embercell/>), the maintainer's reference for a
+  clean look, in brightkiln's colours, which come from `assets/banner` and `assets/icon`: dark slate, off-white, flame blue with orange highlights, bk_sans
+  headings; a light version too.
+- Pages: home, tutorials by chapter with a language switch, guides, Python and C references by area, the Rust reference from
+  `cargo doc`, roadmap, changelog. A side menu, a contents list, previous and next, search, phones.
+- **s1** (done): the script, the look, the home page and one chapter (11, sprites and transforms) in the three languages, for
+  the maintainer to judge. `DRAFT_CHAPTER` in the script holds the rest back: the menu lists it without links, and links in
+  the text go to the files on GitHub. Addresses are `tutorial/<language>/<chapter's title>/`, without the chapter's number,
+  so a chapter put in between moves none; a heading's anchor is GitHub's.
+- Left out for now, for later: pictures of the demos on the home page (`dev/sandbox.md` says how to make them).
+- **s2**: everything else, a test that every link resolves, and a GitHub Pages workflow. Known before it starts: a line in
+  `docs/editor.md` starts with `>` (GitHub shows it as a quotation, and the script stops on it).
+
+### 0.36.1 (no breaking changes)
+
+1. CI: fix what the first run shows (the Windows code and the docs job have never run there), set the time limits, add what
+   is missing: `header-and-c-abi` builds 7 of the C smoke tests `test_all.sh` runs (none of imaging, text, UI or platform),
+   and the weekly `fuzz` list stops at 0.32's targets.
+2. PyPI: `pip install brightkiln`, the GPU renderer included. The bindings are ctypes, so one py3-none wheel per platform:
+   macOS arm64 and x86_64, Windows x86_64, Linux x86_64 and aarch64. `_load()` in `python/brightkiln/__init__.py` already looks
+   beside the package first. Needed: `pyproject.toml`, a wheel build script, a CI job that builds, installs on a clean
+   machine, tests and uploads (trusted publishing), and Linux wheels for older distributions with the X11/xcb libraries they
+   need. TestPyPI first. No `brightkiln` was found on PyPI on 2026-12-24.
+3. Sound dropouts: a call that holds the mixer when the sound thread wants it makes that block silent (about 5 ms, which can
+   be heard); `sound_demo` loses one now and then. Handing changes over without a shared lock would end it (0.36 5b5).
+4. Small gaps between languages: `audio::analysis` from C and Python (the audio guide's "Measuring sound" is Rust only);
+   `SaveFormat::write` from C and Python (one call to save a document as a save dialog's result says); constants for the
+   cursor's grab modes in C; names of gamepad buttons and axes in Rust and C; drawing an emitter or a particle set in one
+   call from C, which has to copy the particles out first. Also a whole name typed in the save dialog, over the selected
+   stem, getting a second extension (0.36 5b1 to 5b3).
+5. A newer winit, alone and last; it moves to 0.37 if it grows. winit 0.29's bindings (objc2 0.4.1) panic in debug builds on
+   macOS 26 when screens are listed; `Cargo.toml` turns the check off here, but a program that depends on brightkiln has to
+   do it too (0.36 5b2).
+
+### Later
+
+- Start of 0.37: one set of modifier bits (breaking), with the deprecated C names going. `bk_ui_key` takes `BK_UI_MOD_*`
+  (Ctrl 1, Shift 2, Alt 4), window events give `BK_MOD_*` (Shift 1, Ctrl 2, Alt 4): passing one for the other compiles and
+  does the wrong thing.
+- A piece of its own: cancelling inside image decoding and encoding.
+- Not planned yet: wide colour in the Mac's software window. It is an sRGB window (macOS converts), so a P3 screen's extra
+  colours show only in GPU windows. Showing them means replacing softbuffer's drawing there and converting the whole UI, not
   only the pictures.
+
+### Decided
+
+- Licensing stays as it is (MIT or Apache-2.0, Copyright (c) 2026 EthicSyber). No extra credit line for Claude: the
+  Co-Authored-By lines cover it.
 
 ## How pieces go (from 0.33)
 

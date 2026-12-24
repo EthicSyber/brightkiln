@@ -873,7 +873,7 @@ module others will reuse.
   applies synthesis); `doc_fix::text_layer` and `test_font` (a `fontgen` font of 2048 units with overlapping
   strokes; since 6a spans, areas and justify from a second `Lcg` seeded by the first, so the main sequence is
   0.34's); `tests/assets/text_layers_034/` (0.34's files and a script with their flattened PNGs, written at
-  9c3a664 by a throwaway example; `version_4_files_and_scripts_draw_where_0_34_drew_them`); fuzz `text_layer`,
+  d4d6863 by a throwaway example; `version_4_files_and_scripts_draw_where_0_34_drew_them`); fuzz `text_layer`,
   `text_style`; `tests/ffi_imaging_doc_text.rs`, `python/tests/test_imaging_doc_text.py`.
 
 ## Filters and previews (`imaging/doc/filter.rs`, 0.34 2e)

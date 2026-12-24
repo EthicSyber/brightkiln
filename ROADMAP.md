@@ -100,7 +100,8 @@ Each version is about five pieces, agreed at its start; the order can change as 
   allowlist HTML sanitizer for untrusted input; a static site builder (pages, navigation, checked links, a sitemap)
   with assets made through imaging (responsive image sets, sprite sheets with their CSS, favicons). brightkiln's own
   docs site is built from `docs/*.md` with it, along with HTML reports of golden-image failures, fuzz runs and
-  benches.
+  benches. Until then a small site made by a script of its own (`scripts/build_site.py`) stands in; this version
+  replaces it and keeps its page addresses.
 - **0.39.0, numerics**: brightkiln's own numerical library, for the rest of it to build on: n-dimensional arrays
   (integer, float and complex elements, strided views, slicing, broadcasting) and their arithmetic; linear algebra
   (matrices of any size; LU, QR, Cholesky, SVD and eigenvalues; solving and least squares), with small fixed-size
