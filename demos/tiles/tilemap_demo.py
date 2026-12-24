@@ -8,7 +8,8 @@ Walk with the arrows, A/D, the left stick or the d-pad; jump with Space, Z or th
 - (or the shoulder buttons, or the mouse wheel): the zoom keeps the point under the mouse where it is. P turns pixel
 snapping on and off, B shows or hides the backgrounds, F1 (or the pad's View/Back button) the debug view (collision
 rectangles and chunk edges), and a left click names the tile under the mouse. R resets; Esc quits. `--frames N` quits
-after N frames; `--log-stalls` prints any long pause between frames.
+after N frames; `--log-stalls` prints any long pause between frames; `--out FOLDER` opens no window: it plays
+tilemap_demo.txt, a script of keys and clicks, and writes pictures and a log.
 
 Cracked blocks crumble a moment after you stand on them and grow back a few seconds later (once you are out of the
 way). Three sets of them: a bridge over a bottomless chasm, stepping stones over spikes, and part of a roof that drops
@@ -243,7 +244,8 @@ class Game:
         self.pcam = cm.Camera(VIEWPORT)  # the parallax camera, filled in again for each backdrop every frame
         self.sheet, self.coin_image, self.cloud_image = make_sheet(), make_coin(), make_distant_cloud()
         self.tilesets = {}  # one TileSet per kind of target: "software", or each GPU context
-        self.running, self.debug, self.log, self.mouse = True, False, [], None
+        self.running, self.debug, self.log, self.said, self.mouse = True, False, [], [], None
+        self.font = bk.Font.builtin()
         self.acc, self.ticks, self.wheel = 0.0, 0, 0.0
         self.level = tiles.TileLayer.load(LEVEL_PATH)
         self.say(f"level: {self.level.width}x{self.level.height} cells of {self.level.tile_size[0]:.0f}")
@@ -265,6 +267,7 @@ class Game:
         print(line, flush=True)
         self.log.append(line)
         del self.log[:-3]
+        self.said.append(line)
 
     def cell_block(self, cells):
         """The world rectangle of a block of cells (x, y, width, height)."""
@@ -553,7 +556,26 @@ class Game:
             self.tilesets[key] = (tiles.TileSet(images[0], (FRAME, FRAME)), *images[1:])
         return self.tilesets[key]
 
-    def draw(self, target, font, t=None):
+    def state(self):
+        """Where everything is, for a script's log."""
+        (x, y), (cx, cy), (ox, oy) = self.player.position, self.cam.center, self.cam.origin
+        blocks = " ".join(f"{x},{y}:{left}" for (x, y), left in sorted((self.crumbling | self.gone).items()))
+        fades = ", ".join(str(layer.opacity) for _, layer, _ in self.rooms)
+        return (f"tick {self.ticks}: player {x:.3f}, {y:.3f} moving {self.vel[0]:.2f}, {self.vel[1]:.2f} "
+                f"{'on the ground' if self.grounded else 'in the air'}, camera {cx:.3f}, {cy:.3f} from {ox:.3f}, {oy:.3f} "
+                f"zoom {self.cam.zoom:.4f}, coins {self.score}, deaths {self.deaths}, blocks [{blocks}], covers {fades}, "
+                f"particles {self.particle_count()}, solids {len(self.walls.rects())}, "
+                f"running: {'yes' if self.running else 'no'}")
+
+    def word(self, word, rest):
+        """The script's own word, `place X Y`: puts the player there, and the camera with it."""
+        if word != "place":
+            raise ValueError(f"the script has a word this demo does not know: {word}")
+        self.place(*(float(v) for v in rest.split()))
+        self.cam.center = self.player.position
+
+    def draw(self, target, font=None, t=None):
+        font = font or self.font
         t = self.ticks * STEP if t is None else t
         tileset, coin, cloud = self.tileset(target)
         cam = self.cam
@@ -599,7 +621,7 @@ class Game:
         for i in range(1, math.ceil(b.w / size)):  # the collider's chunk edges: rectangles never cross them
             x0, y0 = cam.world_to_screen((i * size, b.y))
             x1, y1 = cam.world_to_screen((i * size, b.max[1]))
-            bk.draw.line(target, DIM, (round(x0), round(y0)), (round(x1), round(y1)))
+            bk.draw.line(target, DIM, (demo.half_up(x0), demo.half_up(y0)), (demo.half_up(x1), demo.half_up(y1)))
         for r in self.walls.rects():
             if r.overlaps(seen):
                 bk.draw.rect(target, HOT, cam.world_rect_to_screen(r), 1)
@@ -626,6 +648,12 @@ class Game:
 def main():
     argv = sys.argv[1:]
     opts, use_gpu = demo.Options(argv), "--gpu" in argv
+    if opts.out:
+        golden, game = demo.Golden(opts.out), Game()
+        demo.play(golden, demo.read_text(demo.beside(__file__, "tilemap_demo.txt")), game, (W, H))
+        game.close()
+        golden.close()
+        return
     font = bk.Font.builtin()
     stats = demo.Stats(opts.log_stalls)
     pads = gp.Gamepads()
@@ -634,6 +662,7 @@ def main():
 
     def frame(target):
         game.step(stats.tick(), pads)
+        game.said.clear()
         game.draw(target, font)
         return game.running and (opts.frames is None or stats.frames < opts.frames)
 

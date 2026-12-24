@@ -499,6 +499,13 @@
   current monitor, a mode change): winit's bindings check each message against the system's declaration in debug builds
   only, and one of them now differs in sign. `Cargo.toml` turns that check off for the one crate (objc2 0.4.1); a program
   that depends on brightkiln needs the same two lines for its own debug builds on a Mac (in the Rust tutorial).
+- 0.36 5b3: `collide_demo`, `tilemap_demo` and `particles_demo` in Rust, C and Python, each whole in each language, with a
+  script beside each (`collide_demo.txt`, `tilemap_demo.txt`, `particles_demo.txt`) that the three play for `--out FOLDER`;
+  their pictures and logs match byte for byte, the particles down to a fingerprint of every one. `demos/common/` draws
+  tile layers and particles on either renderer. In Python, `particles_demo`'s fingerprint is a 64-bit FNV-1a, the same
+  number in the three languages. No library code changed.
+- 0.36 5b3, fixed on the way: `particles_demo` drew what it last said over the list of keys, unreadable; it now stands
+  under the bar.
 
 ## 0.35.0 (2026-12-11)
 

@@ -30,6 +30,9 @@ DEMOS = {
     "input_demo": [[], ["--gpu"], ["--grab", "confined", "--repeat"]],
     "gamepad_demo": [["--virtual"]],
     "actions_demo": [*LOOPS[:3], ["--gpu", "--poll", "--virtual"]],
+    "collide_demo": [[], ["--poll", "--top-down"], ["--gpu"], ["--gpu", "--poll", "--top-down"]],
+    "tilemap_demo": LOOPS,
+    "particles_demo": LOOPS,
 }
 
 

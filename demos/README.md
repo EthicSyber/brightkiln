@@ -29,9 +29,9 @@ do), which Rust and Python never do: without it a demo works, but its files can 
 | `input/input_demo` | everything the library reports from the keyboard, the mouse and the window | Rust, C, Python |
 | `input/gamepad_demo` | connected pads and their live state (`--virtual`: no pad needed) | Rust, C, Python |
 | `input/actions_demo` | a game read through input actions, with a controls screen | Rust, C, Python |
-| `collision/collide_demo` | collision and physics: a platformer and a top-down room, with a debug view | Python |
-| `tiles/tilemap_demo` | a scrolling tile-map platformer through a following, zooming camera (its level: `tilemap_level.txt`) | Python |
-| `particles/particles_demo` | a fountain, a carried torch, explosions and snow, with replays (its effects: `presets/`) | Python |
+| `collision/collide_demo` | collision and physics: a platformer and a top-down room, with a debug view | Rust, C, Python |
+| `tiles/tilemap_demo` | a scrolling tile-map platformer through a following, zooming camera (its level: `tilemap_level.txt`) | Rust, C, Python |
+| `particles/particles_demo` | a fountain, a carried torch, explosions and snow, with replays (its effects: `presets/`) | Rust, C, Python |
 | `ui/ui_demo` | a settings panel with every kind of widget beside a game in a viewport, with a HUD (its light theme: `themes/`) | Python |
 | `ui/editor_demo` | tool panels: a docked level editor over an ECS world, with an outliner, an inspector and a second view | Python |
 | `ecs/ecs_demo` | an arena game built on the ECS: systems, syncs, hierarchy, save and load | Python |

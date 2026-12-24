@@ -86,6 +86,21 @@ path = "demos/windows/window_demo.rs"
 required-features = ["window"]
 
 [[example]]
+name = "collide_demo"
+path = "demos/collision/collide_demo.rs"
+required-features = ["window"]
+
+[[example]]
+name = "tilemap_demo"
+path = "demos/tiles/tilemap_demo.rs"
+required-features = ["window"]
+
+[[example]]
+name = "particles_demo"
+path = "demos/particles/particles_demo.rs"
+required-features = ["window"]
+
+[[example]]
 name = "bounce_gpu"
 path = "demos/windows/bounce_gpu.rs"
 required-features = ["gpu", "window"]

@@ -330,6 +330,55 @@ static inline void blit(const Target *t, const Picture *p, double x, double y, c
      bk_gpu_canvas_blit_ex(t->canvas, p->image, (float)x, (float)y, o));
 }
 
+/* Draws a tile layer through a camera, its tiles the frames of a picture made for this kind of target. */
+static inline void draw_tiles(const Target *t, const BkTileLayer *layer, const Picture *p, const BkSpriteSheet *sheet,
+                              const BkCamera *camera) {
+  ON(t, bk_surface_draw_tiles(t->surface, layer, p->surface, sheet, camera),
+     bk_gpu_canvas_draw_tiles(t->canvas, layer, p->image, sheet, camera));
+}
+
+/* Draws particles through a camera; `p` is the picture of a style with a sprite sheet, else NULL. */
+static inline void draw_particles(const Target *t, const BkParticle *particles, size_t n, const BkParticleStyle *style,
+                                  const Picture *p, const BkCamera *camera) {
+  ON(t, bk_surface_draw_particles(t->surface, particles, n, style, p ? p->surface : NULL, camera),
+     bk_gpu_canvas_draw_particles(t->canvas, particles, n, style, p ? p->image : NULL, camera));
+}
+
+/* Room for `n` particles, kept from call to call (a set or an emitter gives copies of its particles). */
+static inline BkParticle *particle_room(size_t n) {
+  static BkParticle *room = NULL;
+  static size_t have = 0;
+  if (n > have) {
+    free(room);
+    have = 2 * n;
+    room = malloc(have * sizeof *room);
+    if (!room) die("out of memory");
+  }
+  return room;
+}
+
+/* Draws every particle of a set, as draw_particles does. */
+static inline void draw_particle_set(const Target *t, const BkParticleSet *set, const BkParticleStyle *style,
+                                     const Picture *p, const BkCamera *camera) {
+  size_t n = 0;
+  check(bk_particle_set_particle_count(set, &n), "counting particles");
+  if (!n) return;
+  BkParticle *particles = particle_room(n);
+  check(bk_particle_set_particles(set, particles, n, &n), "a set's particles");
+  draw_particles(t, particles, n, style, p, camera);
+}
+
+/* Draws an emitter's particles, as draw_particles does. */
+static inline void draw_emitter(const Target *t, const BkEmitter *emitter, const BkParticleStyle *style,
+                                const Picture *p, const BkCamera *camera) {
+  size_t n = 0;
+  check(bk_emitter_count(emitter, &n), "counting particles");
+  if (!n) return;
+  BkParticle *particles = particle_room(n);
+  check(bk_emitter_particles(emitter, particles, n, &n), "an emitter's particles");
+  draw_particles(t, particles, n, style, p, camera);
+}
+
 /* Draws a user interface on a target. */
 static inline void draw_ui(BkUi *ui, const Target *t) {
   ON(t, bk_ui_draw(ui, t->surface), bk_ui_draw_canvas(ui, t->canvas));

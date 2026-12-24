@@ -11,7 +11,8 @@ C turns particle collision on and off. Zoom with = and - (or the shoulder button
 starts over with them (edit one while the demo runs to tune an effect; a broken file is reported with its line and the
 old presets stay). T replays everything since the last reset from the same seed and checks that the last frame comes
 out the same; R resets; Esc quits. `--frames N` quits after N frames; `--log-stalls` prints any long pause between
-frames.
+frames; `--out FOLDER` opens no window: it plays particles_demo.txt, a script of keys and clicks, and writes pictures
+and a log.
 
 How it is built: every effect is a `brightkiln.particles.EmitterConfig`, read from a particle preset file in
 demos/particles/presets/ (fountain.txt, flame.txt, sparks.txt, smoke.txt, snow.txt) with `EmitterConfig.load`.
@@ -42,7 +43,6 @@ demos/particles/presets/ (fountain.txt, flame.txt, sparks.txt, smoke.txt, snow.t
 The game runs on a fixed 1/60 s step and keeps every input it read since the last reset. Every random number comes
 from seeds, so replaying those inputs from the same seeds gives the same particles, bit for bit: T shows that.
 """
-import hashlib
 import os
 import struct
 import sys
@@ -164,12 +164,14 @@ def level_shapes():
 
 
 def fingerprint(*sources):
-    """A short hash of every particle's position, size, angle and colour: the same frame gives the same text."""
-    h = hashlib.sha256()
+    """A hash (64-bit FNV-1a) of every particle's position, size, angle and colour: the same frame gives the same text,
+    in Rust and C too."""
+    h = 0xcbf29ce484222325
     for source in sources:
         for p in source.particles():
-            h.update(struct.pack("<4f4B", *p.pos, p.size, p.angle, *p.color))
-    return h.hexdigest()[:12]
+            for byte in struct.pack("<4f4B", *p.pos, p.size, p.angle, *p.color):
+                h = (h ^ byte) * 0x100000001b3 & 0xffffffffffffffff
+    return f"{h:016x}"
 
 
 class Game:
@@ -185,7 +187,8 @@ class Game:
         self.level = level_shapes()
         self.sheet = bk.SpriteSheet(self.drops, (DROP, DROP))
         self.looks = {}  # per kind of target: the fountain's style and the hills' tile set
-        self.running, self.log, self.mouse, self.clicks = True, [], None, []
+        self.running, self.log, self.said, self.mouse, self.clicks = True, [], [], None, []
+        self.font = bk.Font.builtin()
         self.acc, self.wheel, self.playback, self.goal = 0.0, 0.0, None, None
         self.fountain = self.snow = self.glow = self.smoke = None
         self.reset()
@@ -198,6 +201,7 @@ class Game:
         print(line, flush=True)
         self.log.append(line)
         del self.log[:-3]
+        self.said.append(line)
 
     def reset(self, replaying=False):
         """Everything back to the start, from the same seeds."""
@@ -398,7 +402,17 @@ class Game:
             self.looks[key] = (style, tiles.TileSet(hill, (FRAME, FRAME)))
         return self.looks[key]
 
-    def draw(self, target, font):
+    def state(self):
+        """Where everything is, for a script's log; the fingerprint stands for every particle."""
+        (x, y), (cx, cy) = self.torch, self.cam.center
+        counts = " ".join(f"{k} {v}" for k, v in self.counts().items())
+        on = "".join(name for name, yes in (("f", self.fountain_on), ("s", self.snow_on), ("c", self.collide_on)) if yes)
+        return (f"tick {self.ticks}: torch {x:.3f}, {y:.3f}, camera {cx:.3f}, {cy:.3f} zoom {self.cam.zoom:.4f}, {counts}, "
+                f"flame {self.space}, on [{on}], hits {self.hits}, explosions {self.explosions}, frame {self.frame_print()}, "
+                f"running: {'yes' if self.running else 'no'}")
+
+    def draw(self, target, font=None):
+        font = font or self.font
         drops, hill_tiles = self.look(target)
         cam = self.cam
         target.set_clip(None)
@@ -411,7 +425,8 @@ class Game:
         for r in ROCKS:
             bk.draw.rect(target, GROUND_COLOR, cam.world_rect_to_screen(r))
         a, b = (cam.world_to_screen(p) for p in RAMP)
-        bk.draw.line(target, (150, 140, 170), a, b, max(2, round(3 * cam.zoom)))
+        a, b = (tuple(demo.half_up(v) for v in p) for p in (a, b))
+        bk.draw.line(target, (150, 140, 170), a, b, max(2, demo.half_up(3 * cam.zoom)))
         target.draw_particles(self.fountain, drops, cam)
         target.draw_particles(self.smoke, px.Style(shape="square"), cam)
         tx, ty = self.torch
@@ -433,12 +448,18 @@ class Game:
             status += f"  REPLAY {len(self.inputs)}/{len(self.playback)}"
         font.draw(target, status, (12, 25), 13, DIM)
         if self.log:
-            font.draw(target, self.log[-1][:44], (W - 300, 6), 13, TEXT)
+            font.draw(target, self.log[-1][:80], (12, HUD + 6), 13, TEXT)  # under the bar: the keys fill it
 
 
 def main():
     argv = sys.argv[1:]
     opts, use_gpu = demo.Options(argv), "--gpu" in argv
+    if opts.out:
+        golden, game = demo.Golden(opts.out), Game()
+        demo.play(golden, demo.read_text(demo.beside(__file__, "particles_demo.txt")), game, (W, H))
+        game.close()
+        golden.close()
+        return
     font = bk.Font.builtin()
     stats = demo.Stats(opts.log_stalls)
     pads = gp.Gamepads()
@@ -447,6 +468,7 @@ def main():
 
     def frame(target):
         game.step(stats.tick(), pads)
+        game.said.clear()
         game.draw(target, font)
         return game.running and (opts.frames is None or stats.frames < opts.frames)
 

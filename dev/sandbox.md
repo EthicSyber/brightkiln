@@ -2296,4 +2296,6 @@ GitHub). None of this applies on the maintainer's Mac.
 - The sandbox cannot see a Mac's debug-only panics (objc2 checks messages when its own `debug_assertions` are on). What a
   profile gives each crate on a Mac shows without its toolchain: `RUSTC_BOOTSTRAP=1 cargo build --unit-graph -Z
   unstable-options --target aarch64-apple-darwin` (5b2).
+- A colour in C is `0xRRGGBBAA`: hashing or writing its bytes needs them taken from the top, red first (5b3).
+- `clang-format` with Google's style, 120 columns and pointers to the right (`*p`) gives the C demos' layout (5b3).
 - `target/release/libbrightkiln.so` can be a link into another worktree's `target` while no library code changes.

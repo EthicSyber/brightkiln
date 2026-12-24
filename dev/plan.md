@@ -718,7 +718,17 @@ does) and the C ones against the release library: a demo joins by a line in its 
 
 Noticed, for the revisit after 0.36: C has no constants for the cursor's grab modes (`bk_display_set_cursor_grab` takes 0,
 1 and 2 by its documentation), and no names for gamepad buttons and axes, which Python has (`gamepad.button_name`): the
-demos write both out, in Rust too for the names. Next: 5b3.
+demos write both out, in Rust too for the names.
+
+## 5b3: done
+
+`collide_demo`, `tilemap_demo` and `particles_demo` in Rust and C. The scripts have one word of a demo's own, the tilemap's
+`place X Y`. Where Python keeps dicts and sets (crumbling blocks, touched bodies), Rust uses ordered maps and C fixed arrays
+walked in the same order, so the logs agree. `demo_common` gained drawing of tile layers and particles (Rust: `tile_set`,
+`tiles`, `particles`, `sprite_particles`; C: `draw_tiles`, `draw_particles`, `draw_particle_set`, `draw_emitter`).
+
+The Rust and C tutorials still send readers to the Python demos (`python3 demos/...`): 5b5 changes those lines in one sweep,
+once every demo is there. Next: 5b4.
 
 ## Between 0.36 and 0.37
 
@@ -732,6 +742,7 @@ Once 0.36 is released and pushed, we stop and revisit some items before starting
 - `SaveFormat::write` from C and Python (one call to save a document as a save dialog's result says), and a whole name
   typed in the save dialog, over the selected stem, getting a second extension (0.36 5b1).
 - Constants for the cursor's grab modes in C, and names of gamepad buttons and axes in Rust and C (0.36 5b2).
+- Drawing an emitter or a particle set in one call from C, which has to copy the particles out first (0.36 5b3).
 - GitHub CI's first runs of 0.36 (Windows code, the docs job), which start with the push.
 - Wide colour in the Mac's software window: it is an sRGB window (macOS converts), so a P3 screen's extra colours
   show only in GPU windows. Showing them means replacing softbuffer's drawing there and converting the whole UI, not

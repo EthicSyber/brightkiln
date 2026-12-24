@@ -1,7 +1,5 @@
-# piece 0.36 5b2: the window and input demos in Rust, C and Python
+# piece 0.36 5b3: the collision, tile and particle demos in Rust, C and Python
 features gpu
 pytest test_demo_files.py
 pytest test_demo_versions.py
 pytest test_demos.py
-pytest test_window_demo.py
-pytest test_gpu_screen.py

@@ -1,0 +1,94 @@
+# What tilemap_demo plays without a window (--out FOLDER). demo_common.py (and .rs, .h) says what the words do; the
+# demo's own word, `place X Y`, puts the player there.
+frames 40
+state
+shot start
+# the first platforms: a coin, a hard landing
+down right
+frames 30
+tap space
+frames 50
+up right
+state
+place 160 330
+frames 8
+state
+shot coin
+place 300 100
+frames 90
+state
+shot landed
+# zooming about the mouse, then about the player
+move 200 300
+wheel 0 2 200 300
+frames 20
+state
+shot zoomed
+click 1 200 300
+click 1 480 540
+click 1 5 5
+move 500 20
+tap -
+tap -
+tap -
+frames 5
+tap -
+wheel 0 -0.5 700 400
+frames 5
+state
+shot far
+click 1 30 60
+tap =
+tap =
+tap p
+tap f1
+frames 10
+state
+shot debug
+tap b
+frames 2
+shot plain
+tap b
+tap p
+# the secret room
+place 1650 580
+frames 40
+state
+shot secret
+# the crumbling roof over the attic
+tap f1
+place 1712 260
+frames 45
+state
+shot attic
+frames 60
+state
+# the bridge over the chasm, and the fall
+place 640 590
+frames 10
+down right
+frames 20
+state
+shot bridge
+up right
+frames 30
+state
+shot debris
+frames 120
+state
+# spikes
+place 848 590
+frames 5
+place 944 560
+frames 60
+state
+shot spikes
+down left
+frames 200
+state
+up left
+tap r
+frames 3
+state
+tap escape
+state

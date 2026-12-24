@@ -1,0 +1,63 @@
+# What particles_demo plays without a window (--out FOLDER). demo_common.py (and .rs, .h) says what the words do.
+frames 40
+state
+shot start
+# carry the torch to the fountain, its flame in local space, then in world space
+down right
+down up
+frames 30
+up up
+tap l
+frames 40
+state
+shot trail
+up right
+# explosions at the torch and under the mouse
+tap space
+frames 6
+click 1 480 300
+click 1 480 20
+frames 8
+state
+shot explosions
+# closer, then farther than the level allows
+tap =
+tap =
+frames 20
+state
+shot close
+tap -
+tap -
+tap -
+tap -
+frames 3
+state
+# the same again from the seed
+tap t
+frames 100
+shot replaying
+frames 120
+state
+# no snow, no fountain, nothing solid
+tap n
+tap f
+tap c
+tap space
+frames 45
+state
+shot falling
+tap p
+frames 5
+state
+# the ramp and its sparks
+down d
+frames 240
+up d
+click 1 430 330
+frames 30
+state
+shot ramp
+tap r
+state
+tap escape
+state

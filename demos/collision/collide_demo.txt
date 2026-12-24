@@ -1,0 +1,98 @@
+# What collide_demo plays without a window (--out FOLDER): the platformer, then the top-down room.
+# demo_common.py (and .rs, .h) says what the words do.
+frames 20
+state
+shot start
+# jump onto the low block's ceiling from below, a short hop, and a crate and a ball pushed along
+down d
+frames 6
+tap space
+frames 40
+state
+up d
+tap b
+frames 10
+tap b
+frames 45
+state
+shot dropped
+down a
+frames 20
+tap z
+frames 30
+up a
+move 700 300
+frames 30
+tap x
+frames 6
+shot fire
+frames 40
+state
+# up the 30 degree slope, over the coin on it, to the steep one
+down right
+frames 90
+state
+shot slope
+frames 60
+tap space
+frames 50
+up right
+state
+shot steep
+# more crates than fit in one place, and shots at them
+down left
+frames 40
+up left
+tap b
+frames 20
+tap b
+frames 20
+tap b
+frames 20
+tap b
+frames 30
+tap b
+move 40 520
+click 1 40 520
+frames 5
+click 1 40 520
+frames 60
+state
+shot pile
+tap f1
+frames 30
+shot plain
+tap r
+frames 5
+state
+tap f1
+# seen from above: walls, pillars, the corridor
+tap tab
+frames 10
+down right
+frames 45
+state
+down down
+frames 60
+up right
+tap b
+frames 25
+tap b
+frames 25
+up down
+move 300 60
+frames 10
+state
+shot topdown
+tap x
+frames 30
+down up
+down right
+frames 120
+up up
+frames 100
+state
+shot corridor
+up right
+tap escape
+state

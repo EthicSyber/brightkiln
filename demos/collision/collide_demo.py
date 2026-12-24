@@ -10,7 +10,8 @@ Platformer: walk with the arrows, A/D, the left stick or the d-pad; jump with Sp
 Top-down: move in eight directions and slide along walls, round pillars and angled blocks, and through the corridor.
 In both: fire a bullet (a swept cast) with X or the left face button; the mouse casts a ray from the player; F1 or
 the pad's View/Back button turns the debug view on and off; Tab or Menu/Start switches between the two; R resets;
-Esc quits. `--frames N` quits after N frames; `--log-stalls` prints any long pause between frames.
+Esc quits. `--frames N` quits after N frames; `--log-stalls` prints any long pause between frames;
+`--out FOLDER` opens no window: it plays collide_demo.txt, a script of keys and clicks, and writes pictures and a log.
 Physics: B or the right face button drops a crate or a ball (in turn) that falls, bounces and stacks; walk into
 them to push them, shoot them to knock them about. Collect the coins: they are sensors, which report the player
 touching them but push nothing.
@@ -124,7 +125,8 @@ class Game:
     def __init__(self, mode="platformer"):
         self.ctl = actions.Actions(DEFAULTS)
         self.world = co.World(CELL)
-        self.running, self.debug, self.log, self.mouse = True, True, [], None
+        self.running, self.debug, self.log, self.said, self.mouse = True, True, [], [], None
+        self.font = bk.Font.builtin()
         self.acc, self.ticks = 0.0, 0
         self.load(mode)
 
@@ -136,6 +138,7 @@ class Game:
         print(line, flush=True)
         self.log.append(line)
         del self.log[:-3]
+        self.said.append(line)
 
     # ---- setting up
 
@@ -359,14 +362,14 @@ class Game:
         if hit is None:
             self.move_player(motion)
             return
-        n = math.hypot(*motion)
+        n = demo.length(*motion)
         t = max(0.0, hit[1].t - 0.01 / n) if n else 0.0
         self.move_player((motion[0] * t, motion[1] * t))
         self.touching.add(hit[0].id)
 
     def tick_topdown(self):
         mx, my = self.ctl.vector("move_x", "move_y")
-        n = math.hypot(mx, my)
+        n = demo.length(mx, my)
         if n:
             self.facing = (mx / n, my / n)
         if n > 1:
@@ -384,7 +387,7 @@ class Game:
         if len(self.bullets) >= 8:
             return
         c, (fx, fy) = self.shape().center, self.facing
-        n = math.hypot(fx, fy) or 1.0
+        n = demo.length(fx, fy) or 1.0
         self.bullets.append([c, (fx / n * BULLET_SPEED, fy / n * BULLET_SPEED), BULLET_LIFE])
 
     def tick_bullets(self):
@@ -414,7 +417,17 @@ class Game:
 
     # ---- drawing (the same calls on a Surface or a gpu.Canvas)
 
-    def draw(self, target, font):
+    def state(self):
+        """Where everything is, for a script's log."""
+        x, y = self.player.position
+        about = " ".join(f"{b.position[0]:.2f},{b.position[1]:.2f}" for b in self.dropped)
+        flags = "".join(name for name, on in (("f", self.on_floor), ("w", self.on_wall), ("c", self.on_ceiling)) if on)
+        return (f"tick {self.ticks} {self.mode}: player {x:.3f}, {y:.3f} moving {self.vel[0]:.2f}, {self.vel[1]:.2f} "
+                f"touching [{flags}] hits {len(self.hits)}, coins {self.score}, bodies {len(self.world)}, "
+                f"dropped [{about}], running: {'yes' if self.running else 'no'}")
+
+    def draw(self, target, font=None):
+        font = font or self.font
         target.fill(BG)
         if self.debug:
             self.draw_cells(target)
@@ -518,6 +531,12 @@ def arrow(target, color, p, n, length):
 def main():
     argv = sys.argv[1:]
     opts, use_gpu = demo.Options(argv), "--gpu" in argv
+    if opts.out:
+        golden, game = demo.Golden(opts.out), Game()
+        demo.play(golden, demo.read_text(demo.beside(__file__, "collide_demo.txt")), game, (W, H))
+        game.close()
+        golden.close()
+        return
     font = bk.Font.builtin()
     stats = demo.Stats(opts.log_stalls)
     pads = gp.Gamepads()
@@ -526,6 +545,7 @@ def main():
 
     def frame(target):
         game.step(stats.tick(), pads)
+        game.said.clear()
         game.draw(target, font)
         return game.running and (opts.frames is None or stats.frames < opts.frames)
 

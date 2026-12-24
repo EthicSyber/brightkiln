@@ -19,9 +19,12 @@
 //! A demo works out positions in `f64`, as Python does, and rounds to the library's types only when it calls it.
 #![allow(dead_code)] // each demo uses its own part of this file
 
+use brightkiln::camera::Camera2D;
 #[cfg(feature = "gpu")]
 use brightkiln::gpu::{Canvas, GpuContext, GpuDisplay, GpuImage};
 use brightkiln::keys::{BK_K_LALT, BK_K_LCTRL, BK_K_LSHIFT, BK_K_LSUPER};
+use brightkiln::particles::{Particle, ParticleShape, ParticleSprite, ParticleStyle};
+use brightkiln::tiles::{TileLayer, TileSet};
 use brightkiln::*;
 use std::path::{Path, PathBuf};
 #[cfg(feature = "gpu")]
@@ -307,6 +310,63 @@ impl Target<'_> {
         }
     }
 
+    /// Tiles for this target: `image` cut into `w` x `h` frames (uploaded to the GPU for a canvas).
+    pub fn tile_set(&self, image: &Surface, w: u32, h: u32) -> Result<Tiles> {
+        let sheet = SpriteSheet::grid(image.width(), image.height(), w, h).ok_or("no whole frame fits the image")?;
+        Ok(match self.picture(image)? {
+            Picture::Surface(s) => Tiles::Surface(TileSet::new(s, sheet)),
+            #[cfg(feature = "gpu")]
+            Picture::Image(i) => Tiles::Image(TileSet::new(i, sheet)),
+        })
+    }
+
+    /// Draws a tile layer through a camera, with tiles made for this kind of target ([`Target::tile_set`]).
+    pub fn tiles(&mut self, layer: &TileLayer, tiles: &Tiles, camera: &Camera2D) {
+        match (self, tiles) {
+            (Target::Surface(s), Tiles::Surface(t)) => s.draw_tiles(layer, t, camera),
+            #[cfg(feature = "gpu")]
+            (Target::Canvas(c), Tiles::Image(t)) => c.draw_tiles(layer, t, camera),
+            #[cfg(feature = "gpu")]
+            _ => panic!("tiles for the other renderer"),
+        }
+    }
+
+    /// Draws particles as squares or discs through a camera.
+    pub fn particles<'p>(
+        &mut self,
+        particles: impl IntoIterator<Item = &'p Particle>,
+        shape: ParticleShape,
+        blend: BlendMode,
+        camera: &Camera2D,
+    ) {
+        on_target!(self,
+            s => s.draw_particles(particles, &ParticleStyle::solid(shape).with_blend(blend), Some(camera)),
+            c => c.draw_particles(particles, &ParticleStyle::solid(shape).with_blend(blend), Some(camera)))
+    }
+
+    /// Draws particles as the first `frames` frames of a tile set, each played once over the particle's life.
+    pub fn sprite_particles<'p>(
+        &mut self,
+        particles: impl IntoIterator<Item = &'p Particle>,
+        tiles: &Tiles,
+        frames: u32,
+        camera: &Camera2D,
+    ) {
+        match (self, tiles) {
+            (Target::Surface(s), Tiles::Surface(t)) => {
+                let style = ParticleStyle::sprite(ParticleSprite::frames(&t.image, &t.sheet, 0, frames));
+                s.draw_particles(particles, &style, Some(camera));
+            }
+            #[cfg(feature = "gpu")]
+            (Target::Canvas(c), Tiles::Image(t)) => {
+                let style = ParticleStyle::sprite(ParticleSprite::frames(&t.image, &t.sheet, 0, frames));
+                c.draw_particles(particles, &style, Some(camera));
+            }
+            #[cfg(feature = "gpu")]
+            _ => panic!("tiles for the other renderer"),
+        }
+    }
+
     /// `surface` as something this target can draw: itself, or uploaded to the GPU (do it once, draw it often).
     pub fn picture(&self, surface: &Surface) -> Result<Picture> {
         Ok(on_target!(self, _s => Picture::Surface(surface.clone()),
@@ -330,6 +390,13 @@ pub enum Picture {
     Surface(Surface),
     #[cfg(feature = "gpu")]
     Image(GpuImage),
+}
+
+/// A tile set to draw with: of a surface, or of an image on the GPU.
+pub enum Tiles {
+    Surface(TileSet<Surface>),
+    #[cfg(feature = "gpu")]
+    Image(TileSet<GpuImage>),
 }
 
 /// A target off the screen, whose drawing can be drawn elsewhere ([`Offscreen::picture`]).
