@@ -37,7 +37,7 @@ const VERSION: u16 = 5;
 /// The version of documents with guides, without text layers (what every brightkiln from 0.34's 4a reads).
 const VERSION_4: u16 = 4;
 
-/// The version of documents drawn in linear light, without guides or text layers (what every brightkiln from 4a3
+/// The version of documents drawn in linear light, without guides or text layers (what every brightkiln from 0.34
 /// reads).
 const VERSION_3: u16 = 3;
 

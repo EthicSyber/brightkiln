@@ -96,7 +96,7 @@ fn text_bench() {
 /// wrapped text area of 10 MB (lines of about 100 bytes) taking a new width (every line laid out again, most not
 /// cached). Rows hash the caret, the row count and what is drawn. 4c2b2: a caret blink (a step showing or hiding
 /// the caret, then the frame drawn) in both, and typing into the 10 MB area; the 10 MB area estimates the rows of
-/// lines far from the view, so a new width lays out only the cached lines and those near the view. 0.36 2b3: the
+/// lines far from the view, so a new width lays out only the cached lines and those near the view. 0.36: the
 /// 1 MB line is laid out in chunks, so a keystroke shapes about 4 KiB of it (where it reshaped the whole line); rows
 /// for a composition in the wrapped line, the line taking a new width, and typing into a 1 MB line holding tabs.
 /// `cargo test --release --no-default-features --test text_bench -- --ignored --nocapture editor_bench`.
@@ -123,7 +123,7 @@ fn editor_bench() {
     let t = ui.add_text_area(ui.root(), &line).unwrap();
     ui.set_size(t, Size::Fixed(780.0), Size::Fixed(380.0)).unwrap();
     ui.focus(t).unwrap();
-    // (A byte offset on a character boundary: offsets inside one are refused since 0.36 2a.)
+    // (A byte offset on a character boundary: offsets inside one are refused since 0.36.)
     let mid = ui.text(t).unwrap().floor_char_boundary(ui.text_len(t).unwrap() / 2);
     ui.set_text_selection(t, mid, mid).unwrap();
     ui.draw_list();
@@ -144,7 +144,7 @@ fn editor_bench() {
         ui.step(0.5).unwrap();
         draw_hash(&mut ui) ^ rects(&mut ui)
     });
-    // 0.36 2b3: an IME composition in the 1 MB wrapped line (the composed line keeps the other chunks), and the line
+    // 0.36: an IME composition in the 1 MB wrapped line (the composed line keeps the other chunks), and the line
     // taking a new width (its chunks cut again where the new rows start).
     row("editor_compose_1mb_wrapped", line.len(), || {
         ui.ime_preedit("日本", None);
@@ -194,7 +194,7 @@ fn editor_bench() {
         draw_hash(&mut ui) ^ ui.scroll_content_size(t).unwrap().1 as u64
     });
     ui.focus(t).unwrap();
-    // (A byte offset on a character boundary: offsets inside one are refused since 0.36 2a.)
+    // (A byte offset on a character boundary: offsets inside one are refused since 0.36.)
     let mid = ui.text(t).unwrap().floor_char_boundary(ui.text_len(t).unwrap() / 2);
     ui.set_text_selection(t, mid, mid).unwrap();
     ui.draw_list();

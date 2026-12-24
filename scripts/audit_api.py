@@ -4,7 +4,7 @@
     python3 scripts/audit_api.py           # from the repo: prints the report (dev/plan.md's inventory came from it)
     python3 scripts/audit_api.py --check   # exits 1, naming each call, if a C call breaks the conventions
 
-`--check` (0.36 1c2b; run by tests/api_conventions.rs) holds the C API to the conventions 0.36 set: every call returns
+`--check` (0.36; run by tests/api_conventions.rs) holds the C API to the conventions 0.36 set: every call returns
 a status (`int32_t`) unless it is a `*_live_handles` count or listed in VALUE_CALLS (calls that cannot fail on a
 valid handle, as the 0.36 audit found them: add a new one there only if it truly cannot fail); every `_new` has a
 `_free` (but NO_FREE); every `_free` returns a status; handle out-parameters are named `out_*`; and Python names every
@@ -135,12 +135,12 @@ VALUE_CALLS = {
 # `_new` calls whose objects another call frees (documented with the call).
 NO_FREE = {"bk_gpu_window_image"}  # freed with bk_gpu_image_free
 
-# Names in the header without the library's prefix, from before this was checked (0.36 4b).
+# Names in the header without the library's prefix, from before this was checked (0.36).
 OLD_NAMES = {"BusId", "Mods", "Projective", "MAX_GUIDES", "GUIDE_REACH", "RULER_MAJOR_GAP", "RULER_MINOR_GAP"}
 
 if check:
     problems = []
-    # a system's functions and types, declared in a module cbindgen reads (0.36 4b): `/// cbindgen:ignore` on the module
+    # a system's functions and types, declared in a module cbindgen reads (0.36): `/// cbindgen:ignore` on the module
     names = set(re.findall(r"^extern\s[^;(]*?(\w+)\(", hdr_nc, re.M)) | set(re.findall(r"^\} (\w+);", hdr_nc, re.M))
     names |= set(re.findall(r"^typedef [^{};()]*?(\w+);", hdr_nc, re.M))
     names |= set(re.findall(r"^typedef [^{};()]*\(\*(\w+)\)", hdr_nc, re.M)) | set(re.findall(r"^#define (\w+)", hdr_nc, re.M))

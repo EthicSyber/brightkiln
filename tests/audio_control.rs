@@ -1,4 +1,4 @@
-//! 0.36 1c2a: audio's cancel flag (Rust `_on` forms, C `_ctl` forms) and the typed errors' C statuses for audio,
+//! 0.36: audio's cancel flag (Rust `_on` forms, C `_ctl` forms) and the typed errors' C statuses for audio,
 //! windows, actions, gamepads and timers.
 #![cfg(feature = "audio")]
 

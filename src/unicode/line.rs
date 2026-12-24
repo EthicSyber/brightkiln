@@ -535,7 +535,7 @@ impl FusedIterator for LineBreaks<'_> {}
 /// Where [`line_breaks`] can start on `s` and still give `s`'s own opportunities after byte `from` (a char
 /// boundary): the start of the character before one, ending at or before `from`, that holds no state the rules look
 /// back through (a letter, not a space, numeric, regional indicator or combining character), with no combining
-/// character after it; 0 when none is found within a few hundred characters (0.36 2b3, long lines in chunks).
+/// character after it; 0 when none is found within a few hundred characters (0.36, long lines in chunks).
 pub(crate) fn restart_before(s: &str, from: usize) -> usize {
     let lb = |c: char| Props::of(c).lb();
     let plain = |c: char| matches!(lb(c), Lb::Al | Lb::Hl | Lb::Id | Lb::H2 | Lb::H3 | Lb::Jl | Lb::Jv | Lb::Jt);
@@ -559,7 +559,7 @@ pub(crate) fn restart_before(s: &str, from: usize) -> usize {
 }
 
 /// The line break opportunities of `s` after byte `from` and up to byte `to` (both included at `to`), exactly as
-/// [`line_breaks`] of the whole of `s` gives them, from a restart point found by [`restart_before`] (0.36 2b3).
+/// [`line_breaks`] of the whole of `s` gives them, from a restart point found by [`restart_before`] (0.36).
 pub(crate) fn line_breaks_in(s: &str, from: usize, to: usize) -> impl Iterator<Item = LineBreak> + '_ {
     let q = restart_before(s, from);
     line_breaks(&s[q..])
@@ -570,7 +570,7 @@ pub(crate) fn line_breaks_in(s: &str, from: usize, to: usize) -> impl Iterator<I
 
 /// The end of the elements the rules look at after a boundary at `pos`: three elements on (their combining
 /// characters included), so an edit at or after it leaves the opportunities before `pos` as they were; past the
-/// text's end (`s.len() + 1`) when the rules look at its end (0.36 2b3).
+/// text's end (`s.len() + 1`) when the rules look at its end (0.36).
 pub(crate) fn context_end(s: &str, pos: usize) -> usize {
     let mut at = pos.min(s.len());
     while !s.is_char_boundary(at) {

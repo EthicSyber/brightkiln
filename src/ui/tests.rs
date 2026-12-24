@@ -373,7 +373,7 @@ fn events_queue_in_order() {
     assert_eq!(got, [b, a, b]);
 }
 
-// ---- piece 2: controls, focus and navigation ----
+// ---- controls, focus and navigation ----
 
 use crate::actions::{Actions, Binding, Mods, RawInput};
 use crate::keys::*;

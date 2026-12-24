@@ -161,7 +161,7 @@ pub(crate) enum Route {
     /// A byte move: the source turned by `o`, its top left at (`x`, `y`) in output coordinates.
     Lossless { o: Orientation, x: i64, y: i64 },
     /// The source turned by `o` (at unit scale, top left at the origin), then scaled by (`sx`, `sy`) and moved
-    /// by (`tx`, `ty`): 3b1's separable resize.
+    /// by (`tx`, `ty`): the separable resize.
     Resize { o: Orientation, sx: f64, sy: f64, tx: f64, ty: f64 },
     /// A nearest pick of the source pixel under each mapped centre.
     Nearest,

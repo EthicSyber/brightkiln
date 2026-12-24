@@ -647,7 +647,7 @@ fn word_segments_by_hand() {
     assert_eq!(next_word_boundary(&long, 3000), long.len());
 }
 
-/// 0.36 2b3: a window of a text's opportunities from a restart point is the whole text's, for every window of
+/// 0.36: a window of a text's opportunities from a restart point is the whole text's, for every window of
 /// strings joined from the conformance file's cases (spaces, numbers, quotes and combining marks across joins).
 #[test]
 fn line_breaks_in_a_window_are_the_whole_texts() {
@@ -685,7 +685,7 @@ fn line_breaks_in_a_window_are_the_whole_texts() {
     assert!(restarts > windows / 4, "restarts {restarts} of {windows}: the windows must start inside the text");
 }
 
-/// 0.36 2b3: an edit at or after `context_end(pos)` leaves the opportunities before `pos` as they were.
+/// 0.36: an edit at or after `context_end(pos)` leaves the opportunities before `pos` as they were.
 #[test]
 fn context_end_bounds_what_the_rules_look_at() {
     let text = unicode_test_file("LineBreakTest.txt");

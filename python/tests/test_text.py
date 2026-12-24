@@ -215,7 +215,7 @@ def test_layouts_draw_on_gpu_canvases():
 
 
 def test_span_tags_and_hit_testing():
-    # 0.36 2b1: a tag rides on a span; layout ignores it; span_at reports the innermost tagged span under a point.
+    # 0.36: a tag rides on a span; layout ignores it; span_at reports the innermost tagged span under a point.
     t = RichText("ñ ab ab\nab", Style.from_css("font-size: 10px"))
     t.push_span(2, 4, Style(), tag=1)
     t.push_span(5, 10, "", tag=2**64 - 1)

@@ -1,4 +1,4 @@
-//! Time zones (0.36 4a1): files of the time zone database read as Python's reader reads them
+//! Time zones (0.36): files of the time zone database read as Python's reader reads them
 //! (scripts/make_time_zone_fixtures.py), POSIX rules, damaged input, the system's own zone, and the C API.
 
 use brightkiln::platform::TimeZone;

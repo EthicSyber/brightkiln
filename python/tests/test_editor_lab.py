@@ -194,7 +194,7 @@ def test_the_python_demo_writes_every_file(python_files):
     assert summary[0] == "canvas 320x200, 8-bit, 7 layers"
     assert '3 pixels "stripes" multiply 0.500 clipped' in summary
     assert "renderer: 4 tiles drawn, 2 kept" in summary
-    ora = summary.index("reopened: OpenRaster, 5 layers, 16-bit, 0 warnings")  # OpenRaster's lines follow (1b2b)
+    ora = summary.index("reopened: OpenRaster, 5 layers, 16-bit, 0 warnings")  # OpenRaster's lines follow
     tail, summary = summary[ora - 4:], summary[:ora - 4]
     assert summary[-9] == "deep: 16-bit"
     assert summary[-8].startswith("scene.bkimage: ") and summary[-8].endswith(" bytes, read back equal")
@@ -204,17 +204,17 @@ def test_the_python_demo_writes_every_file(python_files):
     assert summary[-3:-1] == ["read back: 8 files match", "safe paths: 10 of 10"]
     assert summary[-1].startswith("copy.zip: 9 entries, ")
     assert tail[0].startswith("scene.ora: ") and tail[0].endswith(" bytes, 3 warnings")
-    psd = tail.index("reopened: PSD, 6 layers, 16-bit, 0 warnings")  # PSD's lines follow (1b3b)
+    psd = tail.index("reopened: PSD, 6 layers, 16-bit, 0 warnings")  # PSD's lines follow
     tail, psd_lines = tail[:psd - 4], tail[psd - 4:]
-    sel = next(i for i, l in enumerate(psd_lines) if l.startswith("ellipse: "))  # the selections' lines (2b)
+    sel = next(i for i, l in enumerate(psd_lines) if l.startswith("ellipse: "))  # the selections' lines
     psd_lines, sel_lines = psd_lines[:sel], psd_lines[sel:]
-    paint = next(i for i, l in enumerate(sel_lines) if l.startswith("brush: "))  # painting's lines (2c1)
+    paint = next(i for i, l in enumerate(sel_lines) if l.startswith("brush: "))  # painting's lines
     sel_lines, paint_lines = sel_lines[:paint], sel_lines[paint:]
-    geom = next(i for i, l in enumerate(paint_lines) if l.startswith("selection bounds: "))  # geometry's (2d1)
+    geom = next(i for i, l in enumerate(paint_lines) if l.startswith("selection bounds: "))  # geometry's
     paint_lines, geom_lines = paint_lines[:geom], paint_lines[geom:]
-    xf = next(i for i, l in enumerate(geom_lines) if l.startswith("move the sun: "))  # layer transforms' (2d2)
+    xf = next(i for i, l in enumerate(geom_lines) if l.startswith("move the sun: "))  # layer transforms'
     geom_lines, xf_lines = geom_lines[:xf], geom_lines[xf:]
-    tx = next(i for i, l in enumerate(xf_lines) if l.startswith("add a title: "))  # text layers' (2d3)
+    tx = next(i for i, l in enumerate(xf_lines) if l.startswith("add a title: "))  # text layers'
     xf_lines, text_lines = xf_lines[:tx], xf_lines[tx:]
     assert text_lines[:10] == ["add a title: shows 120x54 at 100,16", "add a note, skewed: shows 78x15 at 221,158",
                                "edit the title: 2 lines, 24 carets", "move the note: shows 78x15 at 215,162",
@@ -227,25 +227,25 @@ def test_the_python_demo_writes_every_file(python_files):
     fl = next(i for i, l in enumerate(text_lines) if l.startswith("select a soft ellipse: "))  # filters' (2e)
     text_lines, filter_lines = text_lines[:fl], text_lines[fl:]
     assert text_lines[10].endswith(" bytes, 10 entries") and text_lines[11:] == ["played back: the same document"]
-    vl = next(i for i, l in enumerate(filter_lines) if l.startswith("view: "))  # the canvas view's (3a)
+    vl = next(i for i, l in enumerate(filter_lines) if l.startswith("view: "))  # the canvas view's
     filter_lines, view_lines = filter_lines[:vl], filter_lines[vl:]
     assert filter_lines[:-2] == FILTER_LINES, filter_lines
     assert filter_lines[-2].endswith(" bytes, 9 entries") and filter_lines[-1] == "played back: the same document"
-    ul = next(i for i, l in enumerate(view_lines) if l.startswith("ui: "))  # the editor's UI's (3b)
+    ul = next(i for i, l in enumerate(view_lines) if l.startswith("ui: "))  # the editor's UI's
     view_lines, ui_lines = view_lines[:ul], view_lines[ul:]
-    dl = next(i for i, l in enumerate(ui_lines) if l.startswith("dialogs: "))  # the editor's dialogs (3b2)
+    dl = next(i for i, l in enumerate(ui_lines) if l.startswith("dialogs: "))  # the editor's dialogs
     ui_lines, dialog_lines = ui_lines[:dl], ui_lines[dl:]
-    cl = next(i for i, l in enumerate(dialog_lines) if l.startswith("colours: "))  # the editor's colours (3b2b)
+    cl = next(i for i, l in enumerate(dialog_lines) if l.startswith("colours: "))  # the editor's colours
     dialog_lines, colour_lines = dialog_lines[:cl], dialog_lines[cl:]
-    tl = next(i for i, l in enumerate(colour_lines) if l.startswith("thumbs: "))  # the browser grid (3b3)
+    tl = next(i for i, l in enumerate(colour_lines) if l.startswith("thumbs: "))  # the browser grid
     colour_lines, thumb_lines = colour_lines[:tl], colour_lines[tl:]
     ol = next(i for i, l in enumerate(thumb_lines) if l.startswith("tools: "))  # the tool controller (3c3, 3c4)
     thumb_lines, tool_lines = thumb_lines[:ol], thumb_lines[ol:]
-    kl = next(i for i, l in enumerate(tool_lines) if l.startswith("color: "))  # colour management (4a4)
+    kl = next(i for i, l in enumerate(tool_lines) if l.startswith("color: "))  # colour management
     tool_lines, color_lines = tool_lines[:kl], tool_lines[kl:]
-    bl = next(i for i, l in enumerate(color_lines) if l.startswith("browser: "))  # the image browser (4b3b)
+    bl = next(i for i, l in enumerate(color_lines) if l.startswith("browser: "))  # the image browser
     color_lines, browser_lines = color_lines[:bl], color_lines[bl:]
-    gl = next(i for i, l in enumerate(browser_lines) if l.startswith("guides: "))  # guides, rulers, snapping (5a1)
+    gl = next(i for i, l in enumerate(browser_lines) if l.startswith("guides: "))  # guides, rulers, snapping
     browser_lines, guide_lines = browser_lines[:gl], browser_lines[gl:]
     assert guide_lines == GUIDE_LINES, guide_lines
     assert browser_lines == BROWSER_LINES, browser_lines
@@ -315,7 +315,7 @@ def test_the_python_demo_writes_every_file(python_files):
         root = ET.fromstring(z.read("stack.xml"))
         assert (root.tag, root.get("w"), root.get("h")) == ("image", "320", "200")
         assert all(l.get("src") in z.namelist() for l in root.iter("layer"))
-    # Python's zipfile reads the archive and its copy (1b2a)
+    # Python's zipfile reads the archive and its copy
     import zipfile
     with zipfile.ZipFile(io.BytesIO(files["archive/lab.zip"])) as z:
         assert z.testzip() is None

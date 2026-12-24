@@ -720,7 +720,7 @@ fn every_tool_command_is_in_a_menu() {
     }
 }
 
-/// 0.36 4b: canvases, the navigator, layer thumbnails, swatches and the colour picker go through the screen's profile, and
+/// 0.36: canvases, the navigator, layer thumbnails, swatches and the colour picker go through the screen's profile, and
 /// back; a profile of the settings' own is kept.
 #[test]
 fn the_screens_profile_is_applied_everywhere() {
@@ -785,7 +785,7 @@ fn the_screens_profile_is_applied_everywhere() {
     std::fs::remove_dir_all(&t).unwrap();
 }
 
-/// 0.36 4c: files dragged out of the Open dialog are for the window to give to the system (`run` does).
+/// 0.36: files dragged out of the Open dialog are for the window to give to the system (`run` does).
 #[test]
 fn files_are_dragged_out_of_the_open_dialog() {
     use brightkiln::ui::WidgetKind;

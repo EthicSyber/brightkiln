@@ -40,15 +40,15 @@ pub(super) struct Rich {
     pub typing: Option<(usize, Arc<Style>)>,
     /// The rich text read back, made when asked.
     pub out: OnceCell<RichText>,
-    /// How links were last laid out: the theme's link colours and the tag under the pointer (0.36 2b2b).
+    /// How links were last laid out: the theme's link colours and the tag under the pointer (0.36).
     pub links: (Color, Color, u64),
     /// The root's decoration is each run's own unless the run sets one, rather than drawn across them all, so a run
-    /// can be without it (0.36 3b2: the editor app's Text dialog).
+    /// can be without it (0.36: the editor app's Text dialog).
     pub own_lines: bool,
 }
 
-/// The runs of the text a rich area last copied, kept by the `Ui` beside the text it put on the clipboard (0.36
-/// 2b2b): a paste of that same text into a rich area brings them along.
+/// The runs of the text a rich area last copied, kept by the `Ui` beside the text it put on the clipboard (0.36):
+/// a paste of that same text into a rich area brings them along.
 #[derive(Clone, Debug)]
 pub(in crate::ui) struct ClipRuns(pub(super) RunLines);
 
@@ -352,7 +352,7 @@ impl TextEditor {
         self.line_rich_in(ctx, l, text, pre, None)
     }
 
-    /// [`Self::line_rich`] of bytes `range` of `text` alone (0.36 2b3: a piece of a long line).
+    /// [`Self::line_rich`] of bytes `range` of `text` alone (0.36: a piece of a long line).
     pub(super) fn line_rich_in(
         &self,
         ctx: &geo::Ctx,
@@ -421,7 +421,7 @@ impl TextEditor {
         }
     }
 
-    /// The link (its tag) at the caret: its run's, with nothing selected (0.36 2b2b).
+    /// The link (its tag) at the caret: its run's, with nothing selected (0.36).
     pub(super) fn link_at_caret(&self) -> Option<u64> {
         let r = self.rich.as_ref()?;
         if self.anchor != self.caret {
@@ -509,7 +509,7 @@ impl Ui {
     }
 
     /// [`Ui::set_rich_text`] on a text area whose runs each carry the root's decoration unless they set their own
-    /// (`Rich::own_lines`; 0.36 3b2). A root size in `em` is not for this call.
+    /// (`Rich::own_lines`; 0.36). A root size in `em` is not for this call.
     pub(crate) fn set_area_own_lines(&mut self, id: WidgetId, rich: &RichText) -> Result<(), UiError> {
         self.area_set_rich(id, rich)?;
         if let Some(r) = self.editor_mut(id).and_then(|e| e.rich.as_mut()) {
@@ -686,8 +686,7 @@ impl Ui {
     }
 
     /// Make bytes `start..end` of a text area a link with `tag` (a number of the program's own, as
-    /// [`RichText::push_tagged_span`] takes it), or no link with 0, as one undo step. Links show and open in 0.36's
-    /// 2b2b. Errors: as [`Ui::apply_text_style`].
+    /// [`RichText::push_tagged_span`] takes it), or no link with 0, as one undo step. Errors: as [`Ui::apply_text_style`].
     pub fn set_text_link(&mut self, id: WidgetId, start: usize, end: usize, tag: u64) -> Result<(), UiError> {
         let e = self.area_range(id, start, end)?;
         let changed = start < end && e.restyle(start, end, &mut |r| Run { len: r.len, style: r.style.clone(), tag });
@@ -733,13 +732,13 @@ impl TextEditor {
 }
 
 impl Ui {
-    /// Whether Ctrl (Command on a Mac) is held, as of the last key: what makes a text area's links open (0.36 2b2b).
+    /// Whether Ctrl (Command on a Mac) is held, as of the last key: what makes a text area's links open (0.36).
     pub(in crate::ui) fn link_mod(&self) -> bool {
         let held = if self.menus.platform == crate::ui::Platform::Mac { Mods::SUPER } else { Mods::CTRL };
         self.mods.contains(held)
     }
 
-    /// The link (its tag) under window pixel (x, y) of an enabled rich text area, as last laid out (0.36 2b2b).
+    /// The link (its tag) under window pixel (x, y) of an enabled rich text area, as last laid out (0.36).
     pub(in crate::ui) fn area_link_at(&self, id: WidgetId, x: i32, y: i32) -> Option<u64> {
         let n = self.node(id).ok()?;
         let Content::Text(e) = &n.content else { return None };
@@ -755,7 +754,7 @@ impl Ui {
         e.link_at(i64::from(y - view.y) + i64::from(oy), x - view.x + ox)
     }
 
-    /// The link at a text area's caret (0.36 2b2b).
+    /// The link at a text area's caret (0.36).
     pub(in crate::ui) fn area_link_at_caret(&self, id: WidgetId) -> Option<u64> {
         self.editor(id).filter(|e| e.multi).and_then(TextEditor::link_at_caret)
     }

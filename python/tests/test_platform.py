@@ -1,4 +1,4 @@
-"""The platform services from Python (0.36 4a): every zone of this machine's time zone database read as Python's own
+"""The platform services from Python (0.36): every zone of this machine's time zone database read as Python's own
 `zoneinfo` reads it, the local zone, and errors."""
 import datetime
 import gc

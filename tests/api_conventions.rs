@@ -1,4 +1,4 @@
-//! The C API keeps to the conventions 0.36 set (0.36 1c2b): `scripts/audit_api.py --check` reads the header,
+//! The C API keeps to the conventions 0.36 set: `scripts/audit_api.py --check` reads the header,
 //! `src/ffi_*.rs` and the Python bindings and names every call that breaks them (a call that can fail without a
 //! status, a `_new` without a `_free`, a `_free` without a status, a handle out-parameter not named `out_*`, a C call
 //! the Python bindings never name). Needs `python3` on the PATH, as the Python tests do.

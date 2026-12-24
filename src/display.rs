@@ -2743,7 +2743,7 @@ impl Display {
 
 #[cfg(test)]
 mod tests {
-    // --- The app-wide hold for native fullscreen, two-step changes, simple-fullscreen stacking (5b2c) ---
+    // --- The app-wide hold for native fullscreen, two-step changes, simple-fullscreen stacking ---
 
     #[test]
     fn native_gate_waits_for_busy_windows_and_the_gap() {

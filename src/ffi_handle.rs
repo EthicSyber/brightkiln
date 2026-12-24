@@ -1,4 +1,4 @@
-//! Checked C handles for the game layer's objects (0.36 1c1): surfaces, fonts, timers, animations, GPU contexts,
+//! Checked C handles for the game layer's objects (0.36): surfaces, fonts, timers, animations, GPU contexts,
 //! canvases and images, windows and byte buffers. A handle is a number from [`crate::next_handle`] looked up in a
 //! table, never reused, so a freed or made-up handle is `BK_ERR_HANDLE` instead of undefined behaviour, as the
 //! other areas' handles have been.

@@ -1,7 +1,7 @@
 //! Colour transform timings (0.34): `cargo test --release --no-default-features --test imaging_color_bench --
 //! --ignored --nocapture`. A 6 MP RGBA picture from sRGB to Display P3 at 8 and 16 bits, on one thread and on all
 //! (best of 3, ms, with the output's FNV-1a so machines and versions can be compared), the tables built once first;
-//! `doc_linear_light` (4a3) flattens a document on stored values and in linear light.
+//! `doc_linear_light` flattens a document on stored values and in linear light.
 
 use brightkiln::imaging::color::{Profile, Transform};
 use brightkiln::imaging::{Depth, Mode, PixelFormat, Raster, Runner};

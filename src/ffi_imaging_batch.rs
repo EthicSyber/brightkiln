@@ -1,4 +1,4 @@
-//! The C API for pipelines and batch runs (5d1): `bk_img_pipeline_*` (steps as text, custom steps of the caller's
+//! The C API for pipelines and batch runs: `bk_img_pipeline_*` (steps as text, custom steps of the caller's
 //! own code, applied to a raster or an animation), `bk_img_batch_*` (documents, inputs in memory, the run with a
 //! callback per item in item order), `bk_img_report_*` (totals, items, outputs, the `brightkiln_report` text), and
 //! `bk_control_progress`. The results are those of the Rust calls with the same text.

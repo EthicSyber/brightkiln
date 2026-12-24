@@ -1,15 +1,15 @@
 #![no_main]
-//! Rich text areas against a model (0.36 2b2a1): fuzzed rich text given to a text area (nested spans of any
+//! Rich text areas against a model (0.36): fuzzed rich text given to a text area (nested spans of any
 //! style, links, a root with a size in pixels), then fuzzed calls on fuzzed ranges: styles applied property by
 //! property, properties cleared, links set and taken off, and text replaced (taking the style of the character
 //! before it, and a link's tag only inside the link). The model keeps one flat style and one tag per byte, and
 //! after every step the area's text read back must look as the model does, byte by byte
 //! (`text::check_same_look`), and pass its own checks (`Ui::check_text_field`: runs covering each line, none empty,
 //! neighbours differing). Rich text given to the area must read back looking as given. At the end, undoing every
-//! step gives back the rich text as given, and redoing every step the last one. 0.36 2b2a2: rows of their own
+//! step gives back the rich text as given, and redoing every step the last one. 0.36: rows of their own
 //! heights: the area wraps or not and changes size, and fuzzed keys and clicks move the caret through rows of mixed
 //! sizes; after every step it is laid out and drawn, its line heights check themselves, and the caret shows inside
-//! the area. 0.36 2b3: with the first byte's top bit, the area lays lines of more than a few bytes out in chunks,
+//! the area. 0.36: with the first byte's top bit, the area lays lines of more than a few bytes out in chunks,
 //! each checked against the line laid out whole.
 
 use brightkiln::text::{
@@ -178,7 +178,7 @@ impl Model {
 fuzz_target!(|data: &[u8]| {
     let mut ui = Ui::new(320, 240);
     let mut model = Model::from_rich(&RichText::new(TEXTS[0], Style::new().size_px(14.0)));
-    // 0.36 2b3: with the first byte's top bit, lines of more than a few bytes are laid out in chunks.
+    // 0.36: with the first byte's top bit, lines of more than a few bytes are laid out in chunks.
     if data.first().is_some_and(|b| b & 0x80 != 0) {
         brightkiln::ui::set_text_chunks(12 + usize::from(data[0] & 15), 3 + usize::from(data[0] >> 4 & 7));
     }
@@ -275,7 +275,7 @@ fuzz_target!(|data: &[u8]| {
                 ui.focus(area).unwrap();
             }
             5 if g(0) & 0x40 != 0 => {
-                // Finding and replacing (0.36 3a2): the new text in the style and link of the match's first character.
+                // Finding and replacing (0.36): the new text in the style and link of the match's first character.
                 let q = [TOKENS[g(3) as usize % TOKENS.len()], "e", "SECOND", "d w", "b"][g(4) as usize % 5];
                 let o = FindOptions { match_case: g(5) & 1 != 0, whole_word: g(5) & 2 != 0 };
                 let with = TOKENS[g(6) as usize % TOKENS.len()];

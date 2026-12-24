@@ -1,4 +1,4 @@
-//! Find and replace in text inputs and text areas (0.36 3a2): the matches of a query followed through edits,
+//! Find and replace in text inputs and text areas (0.36): the matches of a query followed through edits,
 //! underlaid, stepped through, counted and replaced, against `unicode::find` on the whole text; rich areas keep
 //! the style of what is replaced; one undo step; the character limit.
 

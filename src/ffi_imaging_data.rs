@@ -1,4 +1,4 @@
-//! The C API for imaging operations on two images and those that give data out (5c2): blending and compositing,
+//! The C API for imaging operations on two images and those that give data out: blending and compositing,
 //! histograms, auto levels and auto contrast settings, edges with their direction, palettes (`bk_img_blend`,
 //! `bk_img_composite`, `bk_img_histogram*`, `bk_img_auto_*_settings`, `bk_img_edges`, `bk_img_quantize`,
 //! `bk_img_uniform_palette`, `bk_img_grey_palette`). Options are text, read by the same visitors as the steps.

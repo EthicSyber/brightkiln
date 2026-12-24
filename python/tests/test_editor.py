@@ -82,7 +82,7 @@ def test_tabs_are_made_closable():
 
 
 def test_scripts_take_the_dialogs_options(tmp_path):
-    """0.36 1c2b: `files_root`, `thumbnail_cache`, `utc_offset` and `places` reach C's `BkEditorOptions`."""
+    """0.36: `files_root`, `thumbnail_cache`, `utc_offset` and `places` reach C's `BkEditorOptions`."""
     from brightkiln import browse
     root = tmp_path / "root"
     root.mkdir()

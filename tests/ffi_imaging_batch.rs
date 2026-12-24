@@ -1,4 +1,4 @@
-//! Pipelines and batch runs through C against Rust (5d1): the golden batch document loaded, run and written back
+//! Pipelines and batch runs through C against Rust: the golden batch document loaded, run and written back
 //! through C gives Rust's files, bytes and report; pipelines built from text, step by step, with pictures from a
 //! sources handle, applied to rasters and animations; inputs and outputs in memory; the `on_item` callback in item
 //! order and cancelling from it; progress counts; custom steps of C code on worker threads (their errors, and

@@ -6,63 +6,63 @@ It builds a layered document from formulas: a sky, a sun with stripes clipped to
 one through a mask) and a warming adjustment over everything. Then it flattens the document, draws a rectangle of it,
 hides the adjustment (and counts the canvas tiles that changed), draws it with a renderer that keeps its tiles, and
 turns it to 16 bits. Everything goes into OUT_FOLDER/document (made if missing), with a summary of the layers. Then
-(1b1) its files, in OUT_FOLDER/files: it saves the document as scene.bkimage, reads it back (equal) and its preview,
+its files, in OUT_FOLDER/files: it saves the document as scene.bkimage, reads it back (equal) and its preview,
 exports it as a JPEG, imports flat.png as a document, and writes each layer to its own file, trimmed, in layers/.
-Then (1b2a) a zip archive, in OUT_FOLDER/archive: lab.zip packs the flattened PNG and the .bkimage file (stored,
+Then a zip archive, in OUT_FOLDER/archive: lab.zip packs the flattened PNG and the .bkimage file (stored,
 and deflated), the layer files and a note with a Unicode name, is read back and checked against the files, and its
-entries are copied as they are into copy.zip, one renamed. Then (1b2b) OpenRaster, in OUT_FOLDER/openraster: the
+entries are copied as they are into copy.zip, one renamed. Then OpenRaster, in OUT_FOLDER/openraster: the
 document saved as scene.ora (what OpenRaster cannot hold baked into pixels, each change a warning, printed), opened
-again, its layers listed and flattened into flat.png (the same picture as the document's). Then (1b3b) PSD, in
+again, its layers listed and flattened into flat.png (the same picture as the document's). Then PSD, in
 OUT_FOLDER/psd: the document saved as scene.psd (the warnings printed), opened again with its warnings, its layers
-listed and flattened, and the file's flattened image decoded through imaging.open into composite.png. Then (2a1) the history, in OUT_FOLDER/history: the 8-bit document edited in five named steps
+listed and flattened, and the file's flattened image decoded through imaging.open into composite.png. Then the history, in OUT_FOLDER/history: the 8-bit document edited in five named steps
 (a brush stroke of twelve dabs, the sun moved, an opacity slider merged into one step, the warm layer hidden, the
 near hill removed), each step's bytes listed, then two steps undone and one redone, each with the canvas tiles it
-changed, drawn by one renderer. Then (2a2) the session recorded as it went is saved as session.json, read back
-and played onto the document as it was, giving the same document (flattened into played.png). Then (2b)
+changed, drawn by one renderer. Then the session recorded as it went is saved as session.json, read back
+and played onto the document as it was, giving the same document (flattened into played.png). Then
 selections, in OUT_FOLDER/selection: an ellipse, a rectangle added, a lasso taken out, the magic wand met with it,
 grown and feathered, each step's selected pixels counted (no canvas tile changes), the result saved as
 selection.png, the warming layer masked by it (masked.png), undone and redone, and the session saved as
-session.json and played back. Then (2c1) painting, in OUT_FOLDER/painting, inside an ellipse selected, recorded
+session.json and played back. Then painting, in OUT_FOLDER/painting, inside an ellipse selected, recorded
 with hashes: a brush stroke with pen pressure on a new layer (it grows), an eraser stroke painted live in three
 parts (each part's tiles counted), a clone of the sun, the far hill's mask painted, a colour picked and painted with
-an image tip, then (2c2) a bucket fill, a gradient over the sky, and shapes (a rectangle filled and stroked, an
+an image tip, then a bucket fill, a gradient over the sky, and shapes (a rectangle filled and stroked, an
 ellipse, a polygon with round joins, a line with round caps); each step's changed tiles listed, the result flattened
-into painted.png, and the session saved as session.json and played back (its hashes checked). Then (2d1) geometry,
+into painted.png, and the session saved as session.json and played back (its hashes checked). Then geometry,
 in OUT_FOLDER/geometry, recorded with hashes: an ellipse selected and its bounds, the canvas cropped with a margin
 around it, cropped to the selection (what is outside dropped), grown with the old canvas at the bottom right, turned
 a quarter turn, mirrored, turned by 15 degrees (the canvas growing to fit) and resampled; each step's canvas and
 bytes kept listed, the result saved as turned.png, three steps undone and one redone (redone.png), and the session
-saved as session.json and played back. Then (2d2) layer transforms, in OUT_FOLDER/transforms, recorded with hashes:
+saved as session.json and played back. Then layer transforms, in OUT_FOLDER/transforms, recorded with hashes:
 the sun and its stripes moved, the stripes turned a quarter turn, the hills flipped, the far hill's mask moved on its
 own, the sky tilted (a parallelogram) and the near hill put in perspective (a quad), a rectangle of the sky moved and
 squeezed into a quad, the selection moved and scaled; what each layer shows listed, the result saved as
 transformed.png, each step's bytes kept listed, three steps undone and one redone (redone.png), and the session
-saved as session.json and played back. Then (2d3) text layers, in OUT_FOLDER/text: a title and a skewed note added,
+saved as session.json and played back. Then text layers, in OUT_FOLDER/text: a title and a skewed note added,
 edited, moved, flipped, turned with the canvas, one rasterized, saved as a version 5 text.bkimage and played back.
 Then (2e) filters, in OUT_FOLDER/filters, recorded with hashes: a soft ellipse selected, the sky blurred inside it,
 the far hill's mask smoothed, the sun sharpened and brightened (two steps as one), a preview of the near hill's
 median replaced by a newer blur's preview of the view's lower half (its progress, saved as preview.png) and
 applied; each step's changed tiles listed, the result saved as filtered.png, two steps undone and one redone, and
-the session saved as session.json and played back. Then (3a) the canvas view, in OUT_FOLDER/view: a view of 240 x
+the session saved as session.json and played back. Then the canvas view, in OUT_FOLDER/view: a view of 240 x
 160 pixels sharing the document's render cache, an ellipse selected, fitted, then rendered headless at 1/3, 1/2,
 100%, 200% and 800% (the pixel grid shows) about one point (zoom_*.png), at a device scale of 2 (retina_200.png),
 with the selection's ants at two phases (ants_0.png, ants_3.png), with a user grid, the sun's bounds, two guides and
 a static outline (overlays.png), and after the stripes are hidden, which redraws only the chunks over them
 (changed.png, the chunks counted); the canvas pixel under the view's centre, and level 2 of the tile pyramid
-(level_2.png). Then (3b) the editor's UI, in OUT_FOLDER/ui: a menu bar (File with a Recent submenu, Edit, View with a Zoom
+(level_2.png). Then the editor's UI, in OUT_FOLDER/ui: a menu bar (File with a Recent submenu, Edit, View with a Zoom
 submenu), a context menu on the canvas viewport and shortcuts (one only while the canvas has focus), driven headless
 from the keyboard and the pointer; the events listed, three frames drawn (view_menu.png, context.png, file_menu.png),
-the shortcuts written as shortcuts.txt, then changed from text and a colliding change refused. Then (3b2) a layer's
-properties in a modal dialog (dialog.png with a question stacked over it, message.png). Then (3b2b) colours: a
+the shortcuts written as shortcuts.txt, then changed from text and a colliding change refused. Then a layer's
+properties in a modal dialog (dialog.png with a question stacked over it, message.png). Then colours: a
 colour dialog at 16 bits answered from its fields, and a picker at 8 bits used by the pointer (picker.png). Then
-(4a) colour, in OUT_FOLDER/color: the working profile, the document converted to Display P3 (p3.png) and drawn in
+colour, in OUT_FOLDER/color: the working profile, the document converted to Display P3 (p3.png) and drawn in
 linear light (linear.png, linear.bkimage of version 3), a view through an sRGB display (display_srgb.png) and a
 swatch's colour there, an export to sRGB with the profile embedded (export_srgb.png) and a profile of its own
-(gamma18.icc). Then (4b) the image browser, in OUT_FOLDER/browser (the current folder for that section, so the paths
+(gamma18.icc). Then the image browser, in OUT_FOLDER/browser (the current folder for that section, so the paths
 it prints are relative to it): four pictures and a folder with fixed dates in pictures/, listed by name, size and
 dimensions (the details read on worker threads), thumbnails made twice through a disk cache in cache/ (decoded, then
 found on disk; the cache's file names listed), and a save dialog driven headless: a name typed over an existing file,
-the replace question answered Yes, the path and the format's text printed. Then (5a1) guides, in OUT_FOLDER/guides:
+the replace question answered Yes, the path and the format's text printed. Then guides, in OUT_FOLDER/guides:
 three guides kept in the document, read back from guides.bkimage (version 4) and guides.psd, moved by a crop
 (undone); a view's ruler marks (pixels along the top, millimetres down the left); with snapping on, a guide dragged
 out of the left ruler onto the canvas's centre, the sun moved until an edge meets a guide, a free transform set by
@@ -197,7 +197,7 @@ def run(out, threads=0):
 
 
 def history(src, out, control, lines):
-    """The history (2a1): five named steps, two undone and one redone, drawn by one renderer."""
+    """The history: five named steps, two undone and one redone, drawn by one renderer."""
     folder = os.path.join(out, "history")
     os.makedirs(folder, exist_ok=True)
     doc = src.copy()
@@ -237,7 +237,7 @@ def history(src, out, control, lines):
     lines.append("renderer: %d tiles drawn" % view.tiles_drawn)
     h = doc.history
     lines.append("history: %d to undo, %d to redo" % (h.undo_steps, h.redo_steps))
-    # the session as a script (2a2), played back onto the document as it was
+    # the session as a script, played back onto the document as it was
     script = doc.take_script()
     path = os.path.join(folder, "session.json")
     script.save(path)
@@ -249,7 +249,7 @@ def history(src, out, control, lines):
 
 
 def selections(src, out, control, threads, lines):
-    """Selections (2b): made and changed in named steps, a layer masked by one, the session played back."""
+    """Selections: made and changed in named steps, a layer masked by one, the session played back."""
     folder = os.path.join(out, "selection")
     os.makedirs(folder, exist_ok=True)
     doc = src.copy()
@@ -304,7 +304,7 @@ def diamond():
 
 
 def painting(src, out, control, threads, lines):
-    """Painting (2c1): strokes inside a selection, live and whole, recorded with hashes and played back."""
+    """Painting: strokes inside a selection, live and whole, recorded with hashes and played back."""
     folder = os.path.join(out, "painting")
     os.makedirs(folder, exist_ok=True)
     doc = src.copy()
@@ -377,7 +377,7 @@ def canvas_line(what, doc):
 
 
 def geometry(src, out, control, threads, lines):
-    """Geometry (2d1): the canvas cropped, resized and turned, undone and redone, played back."""
+    """Geometry: the canvas cropped, resized and turned, undone and redone, played back."""
     folder = os.path.join(out, "geometry")
     os.makedirs(folder, exist_ok=True)
     doc = src.copy()
@@ -432,7 +432,7 @@ def selected(what, doc):
 
 
 def transforms(src, out, control, threads, lines):
-    """Layer transforms (2d2): layers moved, turned, flipped and transformed, the selection's contents moved and
+    """Layer transforms: layers moved, turned, flipped and transformed, the selection's contents moved and
     transformed, the selection itself, undone and redone, played back."""
     folder = os.path.join(out, "transforms")
     os.makedirs(folder, exist_ok=True)
@@ -493,7 +493,7 @@ def laid_out(what, doc, layer):
 
 
 def texts(src, out, control, threads, lines):
-    """Text layers (2d3): a title and a note added, edited, moved, flipped and turned with the canvas, one
+    """Text layers: a title and a note added, edited, moved, flipped and turned with the canvas, one
     rasterized, undone and redone, saved as a version 5 .bkimage, played back."""
     folder = os.path.join(out, "text")
     os.makedirs(folder, exist_ok=True)
@@ -593,7 +593,7 @@ def filters(src, out, control, threads, lines):
 
 
 def canvas_view(doc, out, control, threads, lines):
-    """The canvas view (3a): headless renders at several zooms, a device scale of 2, the ants at two phases, grids,
+    """The canvas view: headless renders at several zooms, a device scale of 2, the ants at two phases, grids,
     bounds and guides, and a document change redrawing only its chunks."""
     folder = os.path.join(out, "view")
     os.makedirs(folder, exist_ok=True)
@@ -638,7 +638,7 @@ def canvas_view(doc, out, control, threads, lines):
 
 
 def files(doc, out, control, lines):
-    """The document's files (1b1): saved, read back, exported, imported, and layer by layer."""
+    """The document's files: saved, read back, exported, imported, and layer by layer."""
     folder = os.path.join(out, "files")
     os.makedirs(folder, exist_ok=True)
     path = os.path.join(folder, "scene.bkimage")
@@ -662,7 +662,7 @@ def files(doc, out, control, lines):
 
 
 def archive(out, lines):
-    """A zip archive of the files (1b2a): written, read back and checked, its names made safe, and copied raw."""
+    """A zip archive of the files: written, read back and checked, its names made safe, and copied raw."""
     folder = os.path.join(out, "archive")
     os.makedirs(folder, exist_ok=True)
 
@@ -713,7 +713,7 @@ def archive(out, lines):
 
 
 def openraster(doc, out, control, lines):
-    """OpenRaster (1b2b): saved with its warnings, opened again and compared."""
+    """OpenRaster: saved with its warnings, opened again and compared."""
     folder = os.path.join(out, "openraster")
     os.makedirs(folder, exist_ok=True)
     path = os.path.join(folder, "scene.ora")
@@ -734,7 +734,7 @@ def openraster(doc, out, control, lines):
 
 
 def psd(doc, out, control, lines):
-    """PSD (1b3b): saved with its warnings, opened again with its warnings, and its flattened image decoded."""
+    """PSD: saved with its warnings, opened again with its warnings, and its flattened image decoded."""
     folder = os.path.join(out, "psd")
     os.makedirs(folder, exist_ok=True)
     path = os.path.join(folder, "scene.psd")
@@ -759,7 +759,7 @@ def psd(doc, out, control, lines):
 
 
 def editor_ui(out, lines):
-    """The editor's UI (3b): a menu bar, a submenu, a context menu on the canvas viewport and shortcuts, driven by keys
+    """The editor's UI: a menu bar, a submenu, a context menu on the canvas viewport and shortcuts, driven by keys
     and the pointer headless; the events, the shortcuts text and three drawn frames."""
     folder = os.path.join(out, "ui")
     os.makedirs(folder, exist_ok=True)
@@ -864,7 +864,7 @@ def editor_ui(out, lines):
 
 
 def editor_dialogs(out, lines):
-    """The editor's dialogs (3b2): a layer's properties in a dialog that holds, a question stacked over it and a
+    """The editor's dialogs: a layer's properties in a dialog that holds, a question stacked over it and a
     message, driven by keys headless; the events and two drawn frames."""
     folder = os.path.join(out, "ui")
     u = ui.Ui(480, 300)
@@ -931,7 +931,7 @@ def editor_dialogs(out, lines):
 
 
 def editor_colours(out, lines):
-    """The editor's colours (3b2b): a colour dialog at 16 bits answered from its fields, and a picker at 8 bits used by
+    """The editor's colours: a colour dialog at 16 bits answered from its fields, and a picker at 8 bits used by
     the pointer; the colours, the recent colours and a drawn frame."""
     folder = os.path.join(out, "ui")
     u = ui.Ui(520, 420)
@@ -1006,7 +1006,7 @@ class LayerItems(ui.RowSource):
 
 
 def editor_thumbs(out, lines):
-    """The editor's browser grid (3b3): 40 layer pictures as thumbnails, given late (the even ones first), moved
+    """The editor's browser grid: 40 layer pictures as thumbnails, given late (the even ones first), moved
     through by keys, a context menu on an item, the byte budget and the grid's end; the events and two drawn
     frames."""
     folder = os.path.join(out, "ui")
@@ -1181,7 +1181,7 @@ class ToolRun:
 
 
 def editor_tools(src, out, control, threads, lines):
-    """The tool controller (3c3, 3c4): a scripted session through a view at scale 1.5 (selections, a move, a free
+    """The tool controller: a scripted session through a view at scale 1.5 (selections, a move, a free
     transform, a smoothed pen stroke with pressure, the pen's eraser end, a fill, a gradient with an end dragged, an
     eyedropper pick, text, a crop), the view turned and mirrored with the brush's outline over it, the steps played
     back from a script."""
@@ -1277,7 +1277,7 @@ def editor_tools(src, out, control, threads, lines):
 
 
 def editor_color(doc, out, control, threads, lines):
-    """Colour (4a): the working profile, the document converted to Display P3 and drawn in linear light, a view
+    """Colour: the working profile, the document converted to Display P3 and drawn in linear light, a view
     through an sRGB display, an export to sRGB with the profile embedded, and a profile of its own."""
     folder = os.path.join(out, "color")
     os.makedirs(folder, exist_ok=True)
@@ -1329,7 +1329,7 @@ def browser_pixel(s):
 
 
 def editor_browser(out, lines):
-    """The image browser (4b), in OUT_FOLDER/browser, which this section works in (as the current folder, given
+    """The image browser, in OUT_FOLDER/browser, which this section works in (as the current folder, given
     back at the end) so that every path it uses or prints is relative to it: pictures and a folder with fixed
     dates, listed and sorted by name, size and dimensions (from file details on worker threads), thumbnails made
     twice through a disk cache (decoded, then found on disk; the cache's file names are the MD5 of the relative
@@ -1447,7 +1447,7 @@ def _guide_list(doc):
 
 
 def editor_guides(src, out, control, threads, lines):
-    """Guides, rulers, snapping and numbers (5a1): guides kept in the document (saved in a version 4 .bkimage and in
+    """Guides, rulers, snapping and numbers: guides kept in the document (saved in a version 4 .bkimage and in
     a PSD, moved by a crop), the rulers' marks of a view, a guide dragged out of a ruler and snapped to the canvas's
     centre, a layer moved until its edge snaps to a guide, a free transform set by numbers, a crop box set by
     numbers with a ratio, and a colour sampled for the app."""

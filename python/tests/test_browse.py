@@ -253,7 +253,7 @@ def test_the_browser_panel(pics):
 
 
 def test_files_dragged_out(pics):
-    """0.36 4c: a dialog's `take_drag`, and the panel's "drag_out" event."""
+    """0.36: a dialog's `take_drag`, and the panel's "drag_out" event."""
     u = ui.Ui(1000, 680)
     d = browse.FileDialog(u, browser={"folder": pics, "watch_ms": 0, "system_places": []})
     d.open()

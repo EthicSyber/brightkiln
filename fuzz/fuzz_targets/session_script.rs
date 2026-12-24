@@ -74,7 +74,7 @@ fuzz_target!(|data: &[u8]| {
                 }
             }
             5 if b & 0x30 == 0x30 => {
-                // merges and groups (5a3): of two or three layers, or a group taken apart
+                // merges and groups: of two or three layers, or a group taken apart
                 let ids = h.document().ids();
                 if ids.is_empty() {
                     continue;

@@ -246,7 +246,7 @@ fn field_number(text: &str, lo: f64, hi: f64) -> Option<f64> {
 
 /// A swatch's or strip's pixels: the colours (straight 8-bit RGBA) over a checkerboard of `cell` pixels, row by row:
 /// `fill(y, row)` writes row `y`'s `w` colours (4 bytes each), which go through the display map if any, then are mixed
-/// over the checkerboard straight into the image's buffer (0.36 2x: one `Surface::set` a pixel made large pickers
+/// over the checkerboard straight into the image's buffer (0.36: one `Surface::set` a pixel made large pickers
 /// slow, under a fuzzer's instrumentation most of all).
 fn over_checker(
     w: u32,
@@ -1049,7 +1049,7 @@ fn paint(kind: u8, w: u32, h: u32, hue: f64, c: [u16; 4], cell: u32, map: Option
 mod tests {
     use super::*;
 
-    // 0.36 2x: the painting as it was (one `Surface::set` a pixel), which the painting by rows must match to the byte.
+    // 0.36: the painting as it was (one `Surface::set` a pixel), which the painting by rows must match to the byte.
     /// A swatch's or strip's pixels: the colour (straight 8-bit RGBA) over a checkerboard of `cell` pixels.
     fn over_checker_ref(
         w: u32,

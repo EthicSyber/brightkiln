@@ -62,8 +62,8 @@ pub enum DrawCmd {
     PushClip(Rect),
     /// End the limit set by the matching `PushClip`.
     PopClip,
-    /// Lines of laid-out text (wrapping labels, rich labels, labels cut with an ellipsis; text fields from 0.35
-    /// 4c2b) with the layout's top-left corner at (x, y): only `lines` are drawn. Text without a colour of its own
+    /// Lines of laid-out text (wrapping labels, rich labels, labels cut with an ellipsis; text fields from
+    /// 0.35) with the layout's top-left corner at (x, y): only `lines` are drawn. Text without a colour of its own
     /// is drawn in `color`; text with one (a rich label's span) keeps it, its alpha scaled by `color`'s. Draw it
     /// with [`DrawCmd::draw_layout`] and the UI's [font set](Ui::font_set).
     Layout {

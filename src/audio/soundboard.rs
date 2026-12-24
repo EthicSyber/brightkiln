@@ -1122,7 +1122,7 @@ mod tests {
         assert_eq!(l.pads, vec![PadSpec::new("a")], "unknown fields are ignored and the usual values fill the gaps");
     }
 
-    /// Fixed in 0.36 1c1: pads' files were read through a lossy text form of their path, so a layout in a folder
+    /// Fixed in 0.36: pads' files were read through a lossy text form of their path, so a layout in a folder
     /// whose name is not UTF-8 loaded without its sounds.
     #[cfg(unix)]
     #[test]

@@ -1,4 +1,4 @@
-//! The game layer's C objects as checked handles (0.36 1c1): every constructor gives a status and its handle through
+//! The game layer's C objects as checked handles (0.36): every constructor gives a status and its handle through
 //! an `out_*` pointer, a freed or made-up handle is `BK_ERR_HANDLE` (never undefined behaviour), `_free` returns a
 //! status, `*_live_handles` counts, and byte buffers are checked when given back. Also: two threads drawing two
 //! surfaces onto each other do not deadlock, and a free racing a draw on another thread is safe.

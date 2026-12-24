@@ -66,8 +66,8 @@ pub struct ViewRow {
     /// Whether other rows may be dropped into this one (a folder or a group; 0.34), in a tree whose rows may
     /// move anywhere ([`Ui::set_rows_move_anywhere`]).
     pub holds_rows: bool,
-    /// Whether the row's text is drawn dimmed, as a disabled row's (steps undone in a history list, say; 0.34
-    /// 5a3). It is still selected and clicked as any row.
+    /// Whether the row's text is drawn dimmed, as a disabled row's (steps undone in a history list, say;
+    /// 0.34). It is still selected and clicked as any row.
     pub dim: bool,
 }
 

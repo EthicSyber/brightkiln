@@ -552,7 +552,7 @@ fn hit_testing_invariants_on_random_text() {
     }
 }
 
-// ---- drawing (4b2) ----
+// ---- drawing ----
 
 #[test]
 fn layouts_draw_plain_text_as_fonts_do() {
@@ -748,7 +748,7 @@ fn drawing_lines_and_skipping_what_cannot_show() {
     assert!(s.as_bytes().iter().all(|&v| v == 0), "a transparent paint hides both");
 }
 
-/// 0.36 2b3b: shaped text cut and joined again is the text shaped whole; and a piece shaped on past where it is cut
+/// 0.36: shaped text cut and joined again is the text shaped whole; and a piece shaped on past where it is cut
 /// (as a long line's chunk is) joins the next piece's shaping as one shaping of both (DejaVu Sans kerns "AV").
 #[test]
 fn shaped_text_cuts_and_joins() {

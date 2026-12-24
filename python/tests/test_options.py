@@ -1,4 +1,4 @@
-"""The game layer's options as text from Python (0.36 1c2b): `BlitOptions`, `WindowOptions` and
+"""The game layer's options as text from Python (0.36): `BlitOptions`, `WindowOptions` and
 `tiles.TileBodyOptions` read and write the C API's option text, pass as ``**options`` to the calls they stand for,
 and take C's defaults, as do the keywords of those calls."""
 import inspect

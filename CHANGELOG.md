@@ -1,12 +1,36 @@
 # Changelog
-## 0.36.0 (unreleased)
+## 0.36.0 (2026-12-24)
 
-- 0.36 1a: the library audit. `scripts/audit_api.py` reports where the C API, the Rust sources and the Python
-  bindings stray from the conventions set since the first game layer (calls that can fail but return no status,
-  `_free` calls without one, out-parameters not named `out_*`, paths, options, controls, C calls Python never makes
-  and crate-private Rust the C API reaches), and `dev/plan.md` holds the inventory checked by hand and agreed, which
-  1b and 1c carry out. No library changes.
-- 0.36 1b1: paths, names, errors and Rust's missing calls, for imaging, documents, the browser, data and zip. Paths
+Consolidation. A pass over the whole library, so that its areas, written over thirty versions, follow one set of rules:
+every C object is a checked handle and every C call that can fail returns a status; errors have a kind and a message;
+long calls everywhere take one control that can cancel them; paths are the system's own bytes; modes are enums in Rust and
+words in Python; settings are changed in one call that cannot lose another thread's change. The UI's text areas hold rich
+text with links, count as the text engine counts, stay quick in lines of any length, and gain find and replace, which
+matches by Unicode's case folding and normalization; the image editor's Text dialog styles any part of a text layer. A new
+area, `platform`, makes its own calls to macOS, Linux and Windows: time zones, watched folders, monitors' colour profiles
+and files dragged out to other programs. The documentation is whole in the three languages: a tutorial each for Rust, C
+and Python with the same 22 chapters, every guide's section in all three, and every demo written in all three, each trio
+writing the same files byte for byte, all of it run by the tests and by CI.
+
+### Moving from 0.35
+
+Each change is described where it is listed below, most with a "Migration" of their own.
+
+- The old C names still compile for this version, as `#define`s of the new ones, and go in 0.37 (`BK_NO_DEPRECATED` leaves
+  them out): the calls that joined words (`bk_particleset_*` is `bk_particle_set_*`, also `bk_tilelayer_*`,
+  `bk_tilecollider_*`, `bk_soundboard_*`) and `BkImgControl` with `bk_img_control_*` (`BkControl`, `bk_control_*`).
+- C: the game layer's constructors return a status and give the object through a last `out_*` pointer; handles are
+  numbers, no longer pointers; `BkUiTheme` and `BkEditorOptions` start with `struct_size`.
+- C and Rust: positions in the UI's text fields are bytes, not characters. Python's stay `str` indices.
+- Rust: errors that were a `String` are types with a `kind` and a `message`; window modes, cursors and vsync are enums;
+  `BrowserEvent` has a new value; `utc_offset` is an `Option`, and left out it means the system's time
+  zone (in C and Python too), where it was UTC.
+- Python: `Document.export_layers_to` returns the paths written, not how many; the areas' errors are all
+  `BrightkilnError`s.
+
+### Conventions: handles, results, errors, paths, options
+
+- Paths, names, errors and Rust's missing calls, for imaging, documents, the browser, data and zip. Paths
   through the C API are the system's bytes in and out (`src/ffi_path.rs`): on Unix any bytes but NUL, so a file
   name that is not UTF-8 opens, saves and comes back from a report as it is (where the file system takes one:
   Linux's do, macOS's refuse it as "Illegal byte sequence"); on Windows UTF-8 with WTF-8's form for
@@ -24,7 +48,7 @@
   crumb), then OK, moved the entry into the new folder under its new name. Both now act in the folder they were
   asked in (a rename in its entry's own folder). Found when `browse_ffi_calls`, run on random seeds, wandered out
   of its folder and renamed and made folders across the sandbox's `/home`.
-- 0.36 1b1: a root for the file dialogs and the browser panel: `BrowserOptions::root` (`"root"` in the options'
+- A root for the file dialogs and the browser panel: `BrowserOptions::root` (`"root"` in the options'
   text, so C and Python too) keeps a browser inside one folder: it starts there, going above it and places, typed
   paths, links and states outside it are refused with a message, and the save dialog refuses a typed path whose
   folder is outside. `AppOptions::files_root` gives the editor app's dialogs one. The `browse_ffi_calls` and
@@ -33,7 +57,7 @@
   starts the New dialog at 64 by 48 pixels and types numbers of at most 3 digits into dialogs (a 1920 by 1080
   picture took 25 s under the fuzzer's instrumentation, and typed 8000-pixel pictures ran out of its 2 GB), so
   30-minute runs no longer do little but replay slow inputs. Python option text takes path-like values as their `str`.
-- 0.36 1b2: one control for long calls. C's `BkImgControl` is `BkControl` (`bk_control_new`, `_free`,
+- One control for long calls. C's `BkImgControl` is `BkControl` (`bk_control_new`, `_free`,
   `_cancel`, `_reset`, `_cancelled`, `_threads`, `_set_threads`, `_progress`, `_live_handles`), and the long calls
   outside imaging take one through `_ctl` forms for its cancel flag: `bk_data_parse_ctl`, `bk_data_load_ctl`,
   `bk_deflate_ctl`, `bk_inflate_ctl`, `bk_zip_reader_open_ctl`, `bk_zip_reader_read_ctl`, `bk_zip_writer_add_ctl`,
@@ -52,7 +76,7 @@
   `ecs::WorldTextError` gain a `kind` (`data::ErrorKind`, `ecs::WorldTextErrorKind`: `Invalid`, `Io`, `Cancelled`)
   and are `#[non_exhaustive]`, so they are made with `DataError::new` and `WorldTextError::new` (new), not
   struct literals.
-- 0.36 1c1: the game layer's C objects as checked handles, results through `out_*` pointers, one naming rule and
+- The game layer's C objects as checked handles, results through `out_*` pointers, one naming rule and
   paths as the system's bytes. Surfaces, fonts, the text engine's font sets, rich texts and layouts, animations,
   timers, windows, GPU contexts, canvases and images are numbers in a table, never reused, as the other areas'
   handles have been: a freed, made-up or wrong-kind handle is `BK_ERR_HANDLE` instead of undefined behaviour, every
@@ -88,7 +112,7 @@
   re-exported from the crate root like the other areas'.
 - Fixed: a soundboard layout in a folder whose name is not UTF-8 loaded without its sounds (each pad's file was read
   through a lossy text form of its path).
-- 0.36 1c2a: typed errors and audio's control. The calls that gave `Result<_, String>` give an error with a kind
+- Typed errors and audio's control. The calls that gave `Result<_, String>` give an error with a kind
   and a message: `audio::AudioError` (every audio call: buffers, decoding, synthesis, the mixer, streams, the
   soundboard, outputs), `window_size::WindowError` (`Display`, `GpuDisplay`'s window calls, `WindowOptions`,
   `cursor`), `actions::ActionsError`, `gamepad::GamepadError` and `timers::TimersError`, each `#[non_exhaustive]`
@@ -113,7 +137,7 @@
   actions, gamepad or timers error as a `String` uses `.message` or `.to_string()` (no `From<_> for String`);
   `Soundboard::press_key` gives an `Option<AudioError>`; `?` from these calls into a `String` error needs
   `.map_err(|e| e.to_string())`.
-- 0.36 1c2b: modes as enums, option structs as text, Rust's C-only calls public, the editor's dialog options and
+- Modes as enums, option structs as text, Rust's C-only calls public, the editor's dialog options and
   a check of the C API's conventions. Rust's windows take and give `SurfaceMode`, `WindowMode`, `VsyncMode`,
   `CursorGrab` and `cursor::CursorShape` (`#[repr(u32)]` with the C numbers, `u32::from` and `try_from` between
   them), and so do the UI's and the image tools' cursors (`Ui::cursor`, `ToolCursor::shape`, `editor::App::cursor`);
@@ -143,7 +167,7 @@
   `pick_vsync` takes and gives `VsyncMode` (no error); `WindowOptions` keeps its `u32` fields
   (`SurfaceMode::Follow.into()`). Migration (C): `BkEditorOptions` begins with `struct_size` and has new fields at
   the end: options filled by `bk_editor_options_defaults` need only a rebuild, options made by hand set them.
-- 0.36 1c3: setters that cannot lose a change, C and Python parity with Rust, a fuzz target for the game layer and
+- Setters that cannot lose a change, C and Python parity with Rust, a fuzz target for the game layer and
   mode words in Python. Settings read, changed and written back in two calls lost another thread's change made in
   between (Python's `imaging.Layer`, `Meta` and `Animation` properties and `collide.World`'s settings did so): new C
   calls write only the fields a mask names, in one locked call, `bk_img_doc_layer_update` (`BK_IMG_LAYER_SET_*`),
@@ -173,7 +197,10 @@
   each is refused and that every kind's live count is back where it started after each input (the fuzz crate builds
   brightkiln with `window` for the display calls). Migration (Python): `Document.export_layers_to` returns a list of
   paths, not a count (`len()` of it is the count).
-- 0.36 2a: one text unit for the UI. Text inputs' and text areas' positions are byte offsets into the text's
+
+### The UI: rich text areas, links, finding
+
+- One text unit for the UI. Text inputs' and text areas' positions are byte offsets into the text's
   UTF-8 on character boundaries, as the text engine's layouts and rich text count, in Rust and C: `Ui::caret`,
   `text_selection`, `set_text_selection`, `replace_range` and `text_len` (`bk_ui_caret`, `bk_ui_text_selection`,
   `_set_text_selection`, `_replace_range`, `_text_len`), and the IME composition's cursor (`Ui::ime_preedit`,
@@ -195,7 +222,7 @@
   for other text an offset inside a character is now an error, so most such code fails loudly); C code fills a
   `BkUiTheme` only after setting `struct_size` (`bk_ui_theme_default` and `bk_ui_theme` no longer take a zeroed or
   uninitialised struct).
-- 0.36 2b1: span tags and links. A `RichText` span carries a tag (`Span::tag`, a `u64` of the program's own, 0 for
+- Span tags and links. A `RichText` span carries a tag (`Span::tag`, a `u64` of the program's own, 0 for
   none): `RichText::push_tagged_span` (`push_span` is it with 0), carried by `replace_range` as the span is;
   `RichText::tagged_span_at` and `tagged_spans`. Layout ignores tags (glyphs and lines as without them), and
   `Layout::span_at(x, y)` gives the innermost tagged span under a point (`TaggedSpan`: the tag and the span's whole
@@ -214,7 +241,7 @@
   label links (set again over fuzzed ranges) and checks that the hovered link and every link event name a link the
   label has. Migration: `BkUiTheme` gains `link` and `link_hover` at its end, and `BK_UI_EVENT_LINK` is a new event
   kind (a `match` on `UiEventKind` outside the crate already needs a `_` arm).
-- 0.36 2b2a1: rich text areas. A text area holds rich text (`Ui::add_rich_text_area`, `set_rich_text` on a text
+- Rich text areas. A text area holds rich text (`Ui::add_rich_text_area`, `set_rich_text` on a text
   area; C `bk_ui_add_rich_text_area`, Python `Ui.add_rich_text_area`): each line keeps flat runs of one style and
   one tag, the given spans folded into them under the root style (sizes stay relative to the root's where the spans
   made them relative, `bolder` and `lighter` become weights, `em` lengths move to each piece's own size;
@@ -231,8 +258,8 @@
   (unstyled). A new differential fuzz target, `rich_area`, checks an area against a model with one style per byte
   (fuzzed rich text in, styles, clearing, links and replacements on fuzzed ranges, undoing and redoing it all) and
   rich text read back against rich text given (`text::check_same_look`); `ui_events` styles its text area and
-  `text_ffi_calls` drives the new C calls beside a Rust `Ui`. Rows keep the theme's line height until 2b2a2.
-- 0.36 2b2a2: rows of their own heights in rich text areas. A rich area's rows take their heights from their
+  `text_ffi_calls` drives the new C calls beside a Rust `Ui`.
+- Rows of their own heights in rich text areas. A rich area's rows take their heights from their
   layouts (a line with larger text is taller, wrapped rows each as tall as their own text), and the rows below move
   down; drawing, clicks, the caret (as tall as its row), the selection, the IME composition, revealing the caret and
   the scrollbar all go by each row's top and height. Each line's height is kept in a Fenwick tree, known once it is
@@ -242,7 +269,7 @@
   factor of the font size (the theme's line height over its size) unless its rich text's root sets one, so larger
   text gets room. Plain areas keep every row at the line height, as before. `rich_area` fuzzes keys, clicks,
   wrapping, sizes and scales over rows of mixed heights, checking the heights and that the caret shows.
-- 0.36 2b2b: links in text areas and the clipboard. A rich text area's tagged runs are links: drawn in the theme's
+- Links in text areas and the clipboard. A rich text area's tagged runs are links: drawn in the theme's
   `link` colour where their style sets none, reported by `Ui::hovered_link` (C `bk_ui_hovered_link`, Python
   `Ui.hovered_link`) and opened by Ctrl+click (Command+click on a Mac) or Ctrl+Enter (Command+Enter) with the caret
   in one and nothing selected, queuing `UiEventKind::LinkActivated` with the area as its widget; a plain click
@@ -252,7 +279,7 @@
   it, and a paste of that same text into a rich area brings them along (cut to the character limit like the text);
   other text, and pastes into plain fields, go in plain, and Ctrl+Shift+V (Command+Shift+V) pastes plain into a rich
   area. `ui_events` accepts link events from its text area too.
-- 0.36 2b3a: long lines in chunks. A text field's line of more than 8 KiB is laid out in chunks of about 4 KiB, so
+- Long lines in chunks. A text field's line of more than 8 KiB is laid out in chunks of about 4 KiB, so
   an edit shapes the chunk it falls in (and one or two after it) instead of the whole line: typing into a 1 MB line
   shaped all of it on every keystroke. Wrapping, a chunk starts where one of the line's rows starts, its layout runs
   on to a cut at a line break opportunity (a grapheme boundary when there is none within 16 KiB), and it keeps every
@@ -271,7 +298,7 @@
   chunked and whole, driven by the same steps and drawn alike); `ui_events` and `rich_area` can chunk their fields.
 - Fixed: composing in a text field's line that does not wrap left the line's width unmeasured (the composed layout
   never set it), so the field could not scroll to a caret past its width while composing.
-- 0.36 2b3b: a new width cuts a long line again without shaping it. A wrapping line's chunks are cut where its rows
+- A new width cuts a long line again without shaping it. A wrapping line's chunks are cut where its rows
   start, so a new width needs new chunks: they are built from the shaped text the old chunks hold (each over its own
   bytes, where its shaping had the text after it, so kerning across the old cuts is the whole line's), joined where
   a new chunk crosses an old cut (a run or a style going on is joined, as shaping the two as one would have made it),
@@ -292,39 +319,18 @@
   found with the composition and finds them again once it is elsewhere, whatever moved the caret.
   `Ui::check_text_field` checks every wrapped line's rows whose layout is cached (texts up to 64 KiB), not only
   the caret's.
-- 0.36 2b3b: chunks shaped from where the script restarts. A chunk is shaped from the last character of an
+- Chunks shaped from where the script restarts. A chunk is shaped from the last character of an
   explicit script at or before its start (where the script Common characters take, and so the shaping runs, start
   over), then cut at its start, so every shaping of a chunk (made, laid out again, or cut from others) is the
   whole line's.
-- 0.36 2x: colour pickers painted by rows. A picker's square, strips and swatches are painted into one buffer a
+- Colour pickers painted by rows. A picker's square, strips and swatches are painted into one buffer a
   row at a time (each strip's and swatch's colours worked out once a row), not pixel by pixel through
   `Surface::set`; the images are the same to the byte. A picker at a large UI scale paints faster, the more so
   in debug and fuzzing builds (`tests/ui_bench.rs`, ignored, run by hand).
-- The MIT license and the README name the copyright holder and author: `Copyright (c) 2026 EthicSyber`.
 - Fixed: a thumbnail grid that is not laid out (hidden, or in a tab that does not show) kept the copies made for
   its old box side after a new UI scale, so `Ui::thumbnail_image` could give a copy larger than the box. A new
   scale or thumbnail size now drops every grid's stale copies at once, not at the grid's next layout.
-- Fixed: `editor_bench` (ignored, run by hand) set the caret of its 1 MB line and 10 MB area at the text's middle
-  byte, which can fall inside a character: refused since 0.36 2a, so the 10 MB rows did not run.
-- 0.36 3a0: Unicode normalization. `unicode::nfc` and `nfd` give text in UAX #15's canonical forms (`é` as one
-  character, or `e` and U+0301, and marks in one order), borrowing text that is in the form already; `is_nfc`,
-  `is_nfd` and `combining_class` with them. From C `bk_unicode_nfc`, `_nfd`, `_is_nfc`, `_is_nfd` and
-  `_combining_class`, from Python `unicode.nfc`, `nfd`, `is_nfc`, `is_nfd` and `combining_class`. The tables
-  (`src/unicode/norm_tables.rs`, 60 KB) are written by `scripts/gen_unicode.py` from `UnicodeData.txt`,
-  `CompositionExclusions.txt` and `DerivedNormalizationProps.txt`, and every case of `NormalizationTest.txt` runs
-  from Rust and Python. For find in text fields (3a1, 3a2) and Web Kiln's host names (0.37).
-- 0.36 3a1: case folding and finding text. `unicode::find(text, query, FindOptions { match_case, whole_word })` gives
-  the byte ranges of a query's matches, compared by full case folding (`ß` and `SS`) unless the case matters and
-  by canonical equivalence always (`é`, or `e` and U+0301), between grapheme boundaries, whole words by UAX #29's
-  boundaries, in time linear in the text; `unicode::fold_case` folds case away. From C `bk_unicode_find` (with
-  `BK_FIND_MATCH_CASE`, `BK_FIND_WHOLE_WORD`, `BkFindMatch`) and `bk_unicode_fold_case`, from Python
-  `unicode.find_all` and `fold_case`. The folding table (7 KB) is written by `scripts/gen_unicode.py` from
-  `CaseFolding.txt`. A new fuzz target, `text_find`, compares the search with its definition tried plainly.
-- 0.36 3a1: type-ahead in lists, trees and grids and Tab's completion in the file dialogs' path field compare as
-  finding does: `strass` finds `Straße`, and an accent typed as one character finds a file name that macOS keeps
-  as letter and mark. `ui::starts_with_folded` takes its prefix in any case (it had to come lowercased). Typing
-  `stras` alone no longer gets at `Straße`: its `s` would be half of the `ß`.
-- 0.36 3a2: find and replace in text inputs and text areas. `Ui::set_find` looks for a query in a field (as
+- Find and replace in text inputs and text areas. `Ui::set_find` looks for a query in a field (as
   `unicode::find` matches, with its `FindOptions`): every match is underlaid with the theme's new `find_match` colour,
   the one selected with `find_current`, focused or not, and they follow the text as it is edited. `Ui::find_next` goes
   to the next match or the one before, round the ends; `Ui::find_status` gives which one it is and how many there are;
@@ -334,7 +340,7 @@
   `_find_query`, `_find_next`, `_find_status`, `_replace_match`, `_replace_all` and the two colours at
   `BkUiTheme`'s end; from Python the same as `Ui` methods. Lines are searched when they first show or are counted,
   and again only after they change. The text guide has a chapter on it.
-- 0.36 3a3: a ready-made find bar. `Ui::add_find_bar` makes one for a text input or text area, placed where the app wants
+- A ready-made find bar. `Ui::add_find_bar` makes one for a text input or text area, placed where the app wants
   it and hidden until opened: the query, "3 / 12", next and previous, Match case, Whole word, and for replacing a
   second field, Replace, Replace all and In selection. Ctrl+F (Command+F) in the field opens it with the text selected
   as the query, Ctrl+H (Command+Alt+F) for replacing; Ctrl+G and Ctrl+Shift+G step through the matches from the field
@@ -342,20 +348,44 @@
   from it queues `Changed` on the field. `Ui::open_find_bar`, `close_find_bar`, `is_find_bar_open` and
   `find_bar_part` (to style its widgets or give their texts in another language), `WidgetKind::FindBar`; the same from
   C (`bk_ui_add_find_bar`, ..., `BK_UI_FIND_*`) and Python (`ui.FIND_BAR_PARTS`).
-- Fixed after 0.36 3a3 (found by `text_chunks`): while composing in a line, the mark a selected or found line break
+- Fixed (from fuzzing `text_chunks`): while composing in a line, the mark a selected or found line break
   has after the line's last row was missing, or taken from the wrong part of a long line: the line's end was looked
   for without the composed text.
-- 0.36 3b1: rich text through the editor's tools. The text tool takes styled text as well as plain:
+
+### Unicode text
+
+- Unicode normalization. `unicode::nfc` and `nfd` give text in UAX #15's canonical forms (`é` as one
+  character, or `e` and U+0301, and marks in one order), borrowing text that is in the form already; `is_nfc`,
+  `is_nfd` and `combining_class` with them. From C `bk_unicode_nfc`, `_nfd`, `_is_nfc`, `_is_nfd` and
+  `_combining_class`, from Python `unicode.nfc`, `nfd`, `is_nfc`, `is_nfd` and `combining_class`. The tables
+  (`src/unicode/norm_tables.rs`, 60 KB) are written by `scripts/gen_unicode.py` from `UnicodeData.txt`,
+  `CompositionExclusions.txt` and `DerivedNormalizationProps.txt`, and every case of `NormalizationTest.txt` runs
+  from Rust and Python. For finding in text fields and Web Kiln's host names (0.37).
+- Case folding and finding text. `unicode::find(text, query, FindOptions { match_case, whole_word })` gives
+  the byte ranges of a query's matches, compared by full case folding (`ß` and `SS`) unless the case matters and
+  by canonical equivalence always (`é`, or `e` and U+0301), between grapheme boundaries, whole words by UAX #29's
+  boundaries, in time linear in the text; `unicode::fold_case` folds case away. From C `bk_unicode_find` (with
+  `BK_FIND_MATCH_CASE`, `BK_FIND_WHOLE_WORD`, `BkFindMatch`) and `bk_unicode_fold_case`, from Python
+  `unicode.find_all` and `fold_case`. The folding table (7 KB) is written by `scripts/gen_unicode.py` from
+  `CaseFolding.txt`. A new fuzz target, `text_find`, compares the search with its definition tried plainly.
+- Type-ahead in lists, trees and grids and Tab's completion in the file dialogs' path field compare as
+  finding does: `strass` finds `Straße`, and an accent typed as one character finds a file name that macOS keeps
+  as letter and mark. `ui::starts_with_folded` takes its prefix in any case (it had to come lowercased). Typing
+  `stras` alone no longer gets at `Straße`: its `s` would be half of the `ß`.
+
+### The image editor
+
+- Rich text through the editor's tools. The text tool takes styled text as well as plain:
   `Tools::wanted_rich_text` gives the rich text of what the last `ToolEvent::TextWanted` asked for (the text layer's as
   it is, or for a new layer no text under the root style the text options and the foreground colour give), and
   `Tools::set_rich_text` gives it back changed, root style, spans and tags as they are, as one step (`"add text"` or
   `"edit text"`; none when nothing changed). A family the styles name that the layer has no font for is taken from the
   document's other text layers. From C `bk_img_tools_wanted_rich_text` and `bk_img_tools_set_rich_text`, from Python
   `imaging.Tools.wanted_rich_text` and `set_rich_text`. `tool_events` and `tools_ffi_calls` drive them.
-- Fixed on the way (0.36 3b1): a new text layer in a family (the text tool's `text.family` option) took only the first
+- Fixed: a new text layer in a family (the text tool's `text.family` option) took only the first
   of the faces the document has for it, so bold text was emboldened from the regular face though the document held the
   bold one. It takes every face of the family now.
-- 0.36 3b2: the editor app's Text dialog styles any part of a text layer. The dialog shows the layer's text in its own
+- The editor app's Text dialog styles any part of a text layer. The dialog shows the layer's text in its own
   styles, with a row of controls for the selected text (family, size, bold, italic, underline, strikethrough, colour,
   clear; blank where it differs), Ctrl+B, Ctrl+I and Ctrl+U (Command on a Mac), and a find bar (Ctrl+F, Ctrl+H). With
   nothing selected a change is for the text typed next. Sizes show in proportion to the root style's at the size of the
@@ -367,15 +397,10 @@
   its commands (`text.bold`, `text.italic`, `text.underline`). The editor guide has a chapter on it, and `editor_app`
   fuzzes it. Text typed over everything in the dialog takes the root style (before, the old spans stayed where they
   fitted).
-- 0.36 4x: a faster `scripts/test_all.sh`, the same tests. The doc tests of a run are built into one program
-  (`scripts/rustdoc_merged.sh`, a `RUSTDOC` wrapper: rustdoc's `--merge-doctests`, each example still in a process of
-  its own) instead of about 690 programs one after another; everything built for testing is optimized a little
-  (`opt-level` 1, with debug assertions and overflow checks as before), so the test programs finish in a quarter of
-  the time; the run ends with a list of its longest steps. `BK_DOC_TESTS=single` builds the doc tests one by one, as a
-  rustdoc without the option does. `scripts/test_quick.sh` builds its doc tests together too. No library changes.
-- Fixed on the way (0.36 4x): three C smoke tests of `scripts/test_all.sh` (data and the two windows) found the
-  library on macOS only.
-- 0.36 4a1: time zones, and the file browser's dates in local time. The new area `platform` (Rust
+
+### Platform services
+
+- Time zones, and the file browser's dates in local time. The new area `platform` (Rust
   `brightkiln::platform`, C `bk_time_zone_*`, Python `brightkiln.platform`) begins with `TimeZone`: the system's
   (`local`), one by name (`Europe/Paris`), a POSIX rule (`CET-1CEST,M3.5.0,M10.5.0/3`), the bytes of a TZif file, or a
   fixed offset; `at` gives the date, time, offset, daylight saving and abbreviation at any second since 1970. The
@@ -385,15 +410,14 @@
   system's time zone, where the default was UTC: give `Some(0)` (C `utc_offset` 0, Python `utc_offset=0`) for UTC.
   `BkEditorOptions.utc_offset` starts as `BK_UTC_LOCAL`, which `bk_img_format_time` takes too. App scripts stay in UTC
   unless given an offset, so their screenshots are the same everywhere.
-- Fixed on the way (0.36 4a1): a `utc_offset` of -2147483648 in option text overflowed.
-- 0.36 4a2: folders watched by the system. `platform::FolderWatch` (C `bk_folder_watch_*`, Python
-  `platform.FolderWatch`) tells when something in a folder has changed, from inotify, macOS's kqueue (FSEvents until
-  after 4c2) or Windows' `ReadDirectoryChangesW`, each called by brightkiln itself: `changed()` between frames, or
+- Fixed: a `utc_offset` of -2147483648 in option text overflowed.
+- Folders watched by the system. `platform::FolderWatch` (C `bk_folder_watch_*`, Python
+  `platform.FolderWatch`) tells when something in a folder has changed, from inotify, macOS's kqueue or Windows' `ReadDirectoryChangesW`, each called by brightkiln itself: `changed()` between frames, or
   `wait` with a time limit. The file dialogs and the browser use it: a change shows after about 40 ms of quiet (250 ms
   at most while changes keep coming) instead of at the next look, and a folder at rest is read again only every 10
   seconds. Where the system cannot watch (a network share, no watches left), they look every `watch_ms` as before;
   `watch_ms` 0 still turns watching off. A watch does not say what changed, and does not look into subfolders.
-- 0.36 4b: the monitor's colour profile. `Display::monitor_profile(i)` and `GpuDisplay`'s (C
+- The monitor's colour profile. `Display::monitor_profile(i)` and `GpuDisplay`'s (C
   `bk_display_monitor_profile`, `bk_gpu_window_monitor_profile`, Python `get_monitor_profile`) give a monitor's ICC
   profile from the system: Core Graphics, X11's `_ICC_PROFILE`, Windows' `GetICMProfileW`. `pixel_profile()` gives the
   one the window's pixels are shown in, the one to convert to: the monitor's, but sRGB for a software window on macOS,
@@ -401,17 +425,17 @@
   swatches and colour pickers through it, following the window to another monitor and a profile changed under it; the
   `display_profile` setting still wins, and `App::set_monitor_profile` does the same for an app with a window of its
   own. A profile made of tables (LUT) is not used yet: sRGB stands in, with a note. Not on Wayland.
-- Fixed on the way (0.36 4b): the C header listed the system calls 4a2's folder watchers declare (`poll`, `read`,
+- Fixed: the C header listed the system calls the folder watchers declare (`poll`, `read`,
   `FSEventStreamCreate`, ...) as if they were brightkiln's. `scripts/audit_api.py --check` now refuses any name in the
   header that does not begin as brightkiln's do.
-- 0.36 4c1: files dragged out of a window to other programs. `Display::drag_files` and `GpuDisplay::drag_files` (C
+- Files dragged out of a window to other programs. `Display::drag_files` and `GpuDisplay::drag_files` (C
   `bk_display_drag_files`, `bk_gpu_window_drag_files`, Python `drag_files`), called while the primary button is held,
   give files to the system's own drag: `NSDraggingSession` on macOS, XDND on X11, OLE's `DoDragDrop` on Windows, each
   written here. The other program is offered a copy, never to move the files. The button's release and a new event,
   `BK_EV_DRAGEND` (Python `DRAGEND`, with `taken`), end it; `Input::drag_ends` in Rust. On Windows the call returns
   when the drag is over, elsewhere at once. Refused with the button up, without files, for a file that is not there,
   and on Wayland.
-- 0.36 4c2: files dragged out of the file dialogs and the browser. Dragging a row by its name, or a thumbnail, drags
+- Files dragged out of the file dialogs and the browser. Dragging a row by its name, or a thumbnail, drags
   the selected files to other programs, as copies; a drag from empty space, or from a row past its text, still draws a
   rubber band, and one of several selected files can be pressed without losing the others (letting go without a drag
   selects it alone). The editor app does it in its dialogs; an app of its own gives the paths to its window's
@@ -421,25 +445,21 @@
   `Ui::set_rows_drag_out` and the event `UiEventKind::DragOut` (C `bk_ui_set_rows_drag_out`, `BK_UI_EVENT_DRAG_OUT`,
   Python `Ui.set_rows_drag_out`, `"drag_out"`). Migration (Rust): `BrowserEvent` has a new value for a `match` that
   lists them all.
-- 0.36 4 (after 4c2): macOS folders are watched through kqueue instead of FSEvents. FSEvents asks the system's
+- macOS folders are watched through kqueue, not FSEvents. FSEvents asks the system's
   fseventsd for each watch, and on the Mac that answered late or not at all after many watches (`FSEventStreamStart`
   waiting minutes, then refusing, with the tests made to fail rather than hang in between); kqueue is the kernel's own
   word, with no one to wait for. A watch covers the folder (entries added, removed, renamed) and each entry in it for
   being written, up to 64 entries a watch and 160 in all, one file descriptor each, opened for events only; past that
   a file written in place is found by the browser's reading again every 10 seconds. Nothing else changes.
-- 0.36 5a1: tooling for the documentation. `scripts/test_all.sh` and `test_quick.sh` warn at the start when macOS is
-  scanning every newly built program (`scripts/mac_scan_check.sh`), and say which setting turns it off: with the scan
-  a run took 408 minutes, without it 52. The doc tests also check that a guide's section with an example shows it in
-  Rust, C and Python (the sections still lacking one are listed), that links to headings resolve, and that the C names
-  0.36 replaced are gone from the docs; C examples can open windows. Python: `bk.CursorShape` and `bk.CursorGrab`, so
-  `set_cursor`, `Ui.set_widget_cursor` and `mouse.set_grab` take words (`"hand"`, `"confined"`) as well as the
-  constants, which are now their members: equal to the same numbers, but printed as the word.
-- 0.36 5a2: the audio guide in Rust, C and Python. It starts with "Playing a sound or a song": open the speakers, load,
+
+### The guides, the tutorials and the demos
+
+- The audio guide in Rust, C and Python. It starts with "Playing a sound or a song": open the speakers, load,
   play, a song played while it is read, the few things most programs want next, and what to look at when nothing is
   heard. Every section with an example has it in all three languages, except the analysis calls, which only Rust has,
   and the MP3 notes. The examples that play through the speakers are run by the tests too, on a silent output, the
   tutorial's first two included.
-- 0.36 5a3: the other guides, the C guide, the Python reference and the Rust docs. Every section of the imaging, text,
+- The other guides, the C guide, the Python reference and the Rust docs. Every section of the imaging, text,
   editor and compression guides with an example has it in Rust, C and Python (17 had one or two). The C guide has
   examples for Unicode text, input, timers, watching a folder, run loops, several windows and streamed data, and the
   tests now run its GPU and window ones; the Python reference gained ones for drawing, pictures, Unicode, input,
@@ -448,7 +468,7 @@
   return null, lists and names their count), and the text guide named a `bk_error_message` that does not exist; the doc
   tests now compare every C call written in the docs with the header. Fixed on the way: `mac_scan_check.sh` says so
   when its program did not run, rather than taking that for a fast one.
-- 0.36 5a4: the tutorial in Rust (`docs/tutorial-rust.md`) and in C (`docs/tutorial-c.md`), chapters 1 to 12: from a
+- The tutorial in Rust (`docs/tutorial-rust.md`) and in C (`docs/tutorial-c.md`), chapters 1 to 12: from a
   first picture through windows, input, a small game, timers, the GPU and sprites to input actions, with the Python
   tutorial's chapters and sections, written for each language (a Rust game as a struct with a step and a frame, timers
   as ids to look up, C state behind the callbacks' pointer). Every example is a complete program: Rust's are doc tests
@@ -457,24 +477,24 @@
   sections. `test_all.sh` and CI now run the doc tests with the `gpu` feature: the `gpu` module's examples were in no
   full run before. Fixed on the way: the Python tutorial's text example drew its label and its two lines over the
   heading, and the C examples' frame budget ended only one of an example's two polled windows.
-- 0.36 5a5: chapters 13 to 15 of the Rust and C tutorials: collision (shapes, rays, the grid, move-and-slide, casts,
+- Chapters 13 to 15 of the Rust and C tutorials: collision (shapes, rays, the grid, move-and-slide, casts,
   layers, the physics world), the camera and tile maps, and particles, with 31 more examples in each, written for
   the language: Rust slides through a world's grid with a `QueryFilter` and borrows a set's emitters by id, C takes
   lists into arrays of its own and compares a yes or no with 1. All are built and run, but for Rust's one windowed
   example (compiled only).
-- 0.36 5a6: chapter 16 of the Rust and C tutorials, the user interface: menus, layout, controls, focus and pads,
+- Chapter 16 of the Rust and C tutorials, the user interface: menus, layout, controls, focus and pads,
   themes and their files, viewports, scale, the GPU, the draw list, immediate panels, docks, views, menus and
   shortcuts, dialogs, colour pickers, thumbnail grids, property inspectors and animation, with 24 more examples in
   each. Rust implements the row and property sources as traits and shares its data through an `Arc<Mutex>`; C gives
   them as structs of callbacks. All are built and run, but for Rust's two windowed examples (compiled only).
-- 0.36 5a7: chapters 17 to 22 of the Rust and C tutorials, which completes them: entities and systems, data formats,
+- Chapters 17 to 22 of the Rust and C tutorials, which completes them: entities and systems, data formats,
   sound and music, images and photos, the image editor and what to do when something goes wrong, with 29 more
   examples in each. Rust's components and mapped types come from macros, C's from field lists and small functions of
   the program's own. The tests now hold all three tutorials to the same sections, and the editor chapter's scripts
   and pictures in each to the demo's. The README names the three tutorials.
-- 0.36 5a7, fixed on the way: the Python tutorial and the imaging guide gave `brightness_contrast` a contrast of 0.1
+- Fixed: the Python tutorial and the imaging guide gave `brightness_contrast` a contrast of 0.1
   and 0.2, which makes a picture almost flat grey (1 is unchanged); they now raise it (1.1 and 1.2).
-- 0.36 5b1: "File dialogs" in the three tutorials (chapter 21): a **Save As...** command opening the library's save
+- "File dialogs" in the three tutorials (chapter 21): a **Save As...** command opening the library's save
   dialog, the events pumped each frame, the document written in the format chosen there and the dialog's state kept
   between runs, each a whole program the tests run. The demos moved into `demos/`, a folder for each area with the Rust,
   C and Python versions side by side and the files they read beside them (`tilemap_level.txt`, `presets/`, `themes/`,
@@ -483,7 +503,7 @@
   `bounce_gpu`, as in Python). `python/tests/test_demo_files.py` holds the folders, the list and Cargo.toml together, and
   names the demos still to be written in a language. Removed: `python/demo.py`, a check of the first drawing calls from
   before the test suite. No library code changed.
-- 0.36 5b2: the window and input demos in Rust, C and Python: `bounce`, `bounce_gpu`, `sprite_demo`, `window_demo`,
+- The window and input demos in Rust, C and Python: `bounce`, `bounce_gpu`, `sprite_demo`, `window_demo`,
   `input_demo`, `gamepad_demo` and `actions_demo`, each whole in each language (both loops, both window kinds, every
   option). `--out FOLDER` runs a demo without a window, on a fixed step, and writes its pictures and a log; the three
   versions write the same files, byte for byte. Where a demo is played, all three play one script beside it
@@ -492,45 +512,74 @@
   `python/tests/test_demo_versions.py` compares the files and runs the Rust and C versions in windows. In Python,
   `actions_demo` places its gems with brightkiln's own `Rng`, and `input_demo`, `gamepad_demo` and the ball are classes
   that run without a window. No library code changed.
-- 0.36 5b2, fixed on the way: Esc did nothing in `window_demo` while its list of video modes had the focus (the UI takes
+- Fixed: Esc did nothing in `window_demo` while its list of video modes had the focus (the UI takes
   the key and gives a `back` event, which the demo ignored); in `gamepad_demo` the line listing a fifth pad was drawn over
   the panels' edge.
-- 0.36 5b2, fixed on the way: on macOS 26 a debug build panicked as soon as it asked about a monitor (`monitor_info`, the
+- Fixed: on macOS 26 a debug build panicked as soon as it asked about a monitor (`monitor_info`, the
   current monitor, a mode change): winit's bindings check each message against the system's declaration in debug builds
   only, and one of them now differs in sign. `Cargo.toml` turns that check off for the one crate (objc2 0.4.1); a program
   that depends on brightkiln needs the same two lines for its own debug builds on a Mac (in the Rust tutorial).
-- 0.36 5b3: `collide_demo`, `tilemap_demo` and `particles_demo` in Rust, C and Python, each whole in each language, with a
+- `collide_demo`, `tilemap_demo` and `particles_demo` in Rust, C and Python, each whole in each language, with a
   script beside each (`collide_demo.txt`, `tilemap_demo.txt`, `particles_demo.txt`) that the three play for `--out FOLDER`;
   their pictures and logs match byte for byte, the particles down to a fingerprint of every one. `demos/common/` draws
   tile layers and particles on either renderer. In Python, `particles_demo`'s fingerprint is a 64-bit FNV-1a, the same
   number in the three languages. No library code changed.
-- 0.36 5b3, fixed on the way: `particles_demo` drew what it last said over the list of keys, unreadable; it now stands
+- Fixed: `particles_demo` drew what it last said over the list of keys, unreadable; it now stands
   under the bar.
-- 0.36 5b4: `ui_demo`, `editor_demo` and `ecs_demo` in Rust, C and Python, each whole in each language, with a script beside
+- `ui_demo`, `editor_demo` and `ecs_demo` in Rust, C and Python, each whole in each language, with a script beside
   each (`ui_demo.txt`, `editor_demo.txt`, `ecs_demo.txt`) that the three play for `--out FOLDER`; their pictures, logs and
   saved worlds match byte for byte. `demos/common/` shows a UI's scene in its viewport, and a demo can ask a script to draw
   after every step (the UI's immediate style answers from what was drawn last). No library code changed.
-- 0.36 5b4, fixed on the way: in `ui_demo`'s light theme dialogs, menus, lists, thumbnails, scroll bars, selected text and
+- Fixed: in `ui_demo`'s light theme dialogs, menus, lists, thumbnails, scroll bars, selected text and
   placeholders had no colours of their own (a dialog's text could not be read), nor had the debug overlay's label and
   checkbox; its greeting lay over the key hints, and in a small window the overlay lay over the HUD. `editor_demo`'s
   properties panel cut off its inputs and component names. `ecs_demo`'s ship started, and came back, drawn pointing right
   while it fired up.
-- 0.36 5b5: `audio_demo`, `data_demo` and `sound_demo` in Rust, C and Python, so every demo is now whole in each language.
+- `audio_demo`, `data_demo` and `sound_demo` in Rust, C and Python, so every demo is now whole in each language.
   `audio_demo.txt` and `data_demo.txt` are the scripts the three play for `--out FOLDER`; the audio demos also write what
   would have been heard (`heard.wav`, `sound.wav`), rendered from the mixer by hand, and the data demo every file it made,
   all the same byte for byte. `sound_demo` takes `--silent` (no sound card needed). The Rust and C tutorials send readers
   to the demos of their own language. No library code changed.
-- 0.36 5b5, fixed on the way: in `data_demo` a node opened in one document's tree opened the node with the same number in
+- Fixed: in `data_demo` a node opened in one document's tree opened the node with the same number in
   the others (each document now keeps its own), an edited node claimed to be read from "line 0, column 0", and the
   inspector cut off "attributes"; `audio_demo` drew its last line partly below the window.
-- 0.36 5c1: GitHub's CI reviews the documentation: a `docs` job on Linux, macOS and Windows builds the Rust reference with
+
+### Tests, tools, licence and release
+
+- The library audit. `scripts/audit_api.py` reports where the C API, the Rust sources and the Python
+  bindings stray from the conventions set since the first game layer (calls that can fail but return no status,
+  `_free` calls without one, out-parameters not named `out_*`, paths, options, controls, C calls Python never makes
+  and crate-private Rust the C API reaches); the inventory it began, checked by hand, is what this version's changes
+  of conventions carry out.
+- The MIT license and the README name the copyright holder and author: `Copyright (c) 2026 EthicSyber`.
+- Fixed: `editor_bench` (ignored, run by hand) set the caret of its 1 MB line and 10 MB area at the text's middle
+  byte, which can fall inside a character: refused since offsets count bytes, so the 10 MB rows did not run.
+- A faster `scripts/test_all.sh`, the same tests. The doc tests of a run are built into one program
+  (`scripts/rustdoc_merged.sh`, a `RUSTDOC` wrapper: rustdoc's `--merge-doctests`, each example still in a process of
+  its own) instead of about 690 programs one after another; everything built for testing is optimized a little
+  (`opt-level` 1, with debug assertions and overflow checks as before), so the test programs finish in a quarter of
+  the time; the run ends with a list of its longest steps. `BK_DOC_TESTS=single` builds the doc tests one by one, as a
+  rustdoc without the option does. `scripts/test_quick.sh` builds its doc tests together too. No library changes.
+- Fixed: three C smoke tests of `scripts/test_all.sh` (data and the two windows) found the
+  library on macOS only.
+- Tooling for the documentation. `scripts/test_all.sh` and `test_quick.sh` warn at the start when macOS is
+  scanning every newly built program (`scripts/mac_scan_check.sh`), and say which setting turns it off: with the scan
+  a run took 408 minutes, without it 52. The doc tests also check that a guide's section with an example shows it in
+  Rust, C and Python (the sections still lacking one are listed), that links to headings resolve, and that the C names
+  0.36 replaced are gone from the docs; C examples can open windows. Python: `bk.CursorShape` and `bk.CursorGrab`, so
+  `set_cursor`, `Ui.set_widget_cursor` and `mouse.set_grab` take words (`"hand"`, `"confined"`) as well as the
+  constants, which are now their members: equal to the same numbers, but printed as the word.
+- GitHub's CI reviews the documentation: a `docs` job on Linux, macOS and Windows builds the Rust reference with
   no warning allowed, compiles and runs every Rust example (headless, then with every feature), and runs `test_docs.py` and
   `test_demo_files.py` against a library with every feature (the Python and C examples, links, headings, names and calls).
   On Linux a missing GPU, display or C compiler fails it instead of skipping (`BRIGHTKILN_REQUIRE_CC` is new). The other jobs
   leave the documentation to it, and its doc tests are built into one program, as `scripts/test_all.sh` builds them, the
   weekly sanitizer run's too. No library code changed.
-- 0.36 5c1, fixed on the way: the README's Rust examples were never compiled by the tests; they are doc tests now. Links are
+- Fixed: the README's Rust examples were never compiled by the tests; they are doc tests now. Links are
   checked in `demos/README.md`, `ROADMAP.md`, `CLAUDE.md` and `dev/plan.md` too.
+- The release: version 0.36.0 (`bk_version()` 0x002400); README (platform services, finding in text fields, limits that no
+  longer hold taken out); ROADMAP (0.36.0 done); the user-facing docs, API docs, demos and comments without the development
+  plan's labels.
 
 ## 0.35.0 (2026-12-11)
 

@@ -1914,7 +1914,7 @@ class Projective:
         return f"Projective({list(self._m)!r})"
 
 
-# ------------------------------------------------------------------ two images and data out (5c2)
+# ------------------------------------------------------------------ two images and data out
 
 class _HistInfo(Structure):
     _fields_ = [("depth", c_uint32), ("bins", c_size_t), ("channels", c_uint32), ("has_luma", c_uint8),
@@ -2090,7 +2090,7 @@ __all__ += ["blend", "composite", "histogram", "Histogram", "ChannelCounts", "au
             "auto_contrast_settings", "edges", "quantize", "uniform_palette", "grey_palette"]
 
 
-# ------------------------------------------------------------------ pipelines and batch runs (5d)
+# ------------------------------------------------------------------ pipelines and batch runs
 
 class _CustomStep(Structure):
     _fields_ = [("run", c_void_p), ("release", c_void_p), ("user", c_void_p)]

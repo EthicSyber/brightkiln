@@ -1,5 +1,5 @@
 //! The editor app from C (0.34): `bk_editor_run` (a window; the `window` feature) and `bk_editor_run_script`
-//! (no window); the history's state and the layer merges and groups of 5a3 on a document handle.
+//! (no window); the history's state and the layer merges and groups on a document handle.
 
 use crate::editor::{AppOptions, ScriptOptions};
 use crate::ffi_collide::out;
@@ -209,7 +209,7 @@ fn run_window(_app: AppOptions, _open: &[PathBuf]) -> Result<i32, i32> {
     Err(crate::ffi_collide::fail(crate::BK_ERR_UNSUPPORTED, "this build of brightkiln has no window support"))
 }
 
-// ------------------------------------------------------------------ the history's state, merges and groups (5a3)
+// ------------------------------------------------------------------ the history's state, merges and groups
 
 /// The history's state to `*state` (0.34): a number that changes with every change to the document (and with
 /// undo and redo), equal again when the document is back where it was; an app compares it with the one it saved

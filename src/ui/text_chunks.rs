@@ -1,4 +1,4 @@
-//! Long lines in chunks (0.36 2b3): a line of more than [`CHUNK_ABOVE`] bytes is laid out as pieces ("parts") of
+//! Long lines in chunks (0.36): a line of more than [`CHUNK_ABOVE`] bytes is laid out as pieces ("parts") of
 //! about [`CHUNK`] bytes, so an edit shapes the part it falls in (and one or two after it) instead of the whole line.
 //!
 //! Wrapping, a part starts where one of the line's rows starts: its layout runs on to a cut (a line break
@@ -217,7 +217,7 @@ fn has_separator(line: &str) -> bool {
 }
 
 /// A line's shaped text in pieces as it was shaped (each piece's bytes, and its shaped text), covering the line
-/// (0.36 2b3b: a new width cuts a long line again without shaping it again).
+/// (0.36: a new width cuts a long line again without shaping it again).
 struct Shapes(Vec<(Range<usize>, Shaped)>);
 
 impl Shapes {
@@ -638,7 +638,7 @@ impl TextEditor {
 
     /// A wrapping long line's chunks `old` cut again for the width now set, from their shaped text (the cached parts'
     /// as they were laid out, the others shaped again as they were): no part is shaped again where every part was
-    /// cached (0.36 2b3b).
+    /// cached (0.36).
     pub(super) fn recut(&mut self, ctx: &Ctx, l: usize, old: Chunks) {
         let mut pieces = Vec::with_capacity(old.parts.len());
         for p in &old.parts {

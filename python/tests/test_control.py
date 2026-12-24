@@ -1,4 +1,4 @@
-"""One control for long calls (0.36 1b2): `brightkiln.Control` at the package root (`imaging.Control` the same
+"""One control for long calls (0.36): `brightkiln.Control` at the package root (`imaging.Control` the same
 class), `brightkiln.Cancelled` (`imaging.Cancelled` one too), and ``control=`` on the long data, compress, zip and
 ECS calls: the same results with a control, `Cancelled` and nothing changed with a cancelled one, no handle left."""
 import gc

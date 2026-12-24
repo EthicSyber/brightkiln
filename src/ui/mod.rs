@@ -775,7 +775,7 @@ pub enum UiEventKind {
     /// Tab was pressed in a text input that completes ([`Ui::set_tab_completes`]; 0.34): complete its text.
     Complete,
     /// The user opened a link of a rich label (0.36): clicked it (pressed and released on the same link) or pressed
-    /// Enter, Space or the accept action while it had the keyboard focus; or a link of a rich text area (0.36 2b2b):
+    /// Enter, Space or the accept action while it had the keyboard focus; or a link of a rich text area (0.36):
     /// clicked it with Ctrl (Command on a Mac) held, or pressed Ctrl+Enter (Command+Enter) with the caret in it. The
     /// widget is the label or text area; `tag` is the link's span's tag
     /// ([`RichText::push_tagged_span`](crate::text::RichText::push_tagged_span)).

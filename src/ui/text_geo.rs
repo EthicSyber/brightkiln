@@ -6,13 +6,13 @@
 //! line's row starts are kept (one flat array); full layouts are cached up to [`CACHE_TEXT`] bytes of text, the least
 //! recently used dropped first and shaped again when they show.
 //!
-//! A wrapping text area of more than [`CACHE_TEXT`] characters (4c2b2) rows only the lines near what shows (the
+//! A wrapping text area of more than [`CACHE_TEXT`] characters rows only the lines near what shows (the
 //! view and a margin around it, the caret's line, the lines a vertical move crosses): the others get an estimated
 //! number of rows (from the bytes per full row of the lines rowed so far), so a new width costs what the cached
 //! layouts and the view need. A line above the view that becomes exact moves the scrolling by the rows it gained or
 //! lost, so what shows stays put; the scrollbar is approximate until then.
 //!
-//! Rows of a plain text area are all the line height (0.36 2b2a2: so a row's top is its number times it). A rich text
+//! Rows of a plain text area are all the line height (0.36: so a row's top is its number times it). A rich text
 //! area's rows take their heights from their layouts: each line's height (all its rows) is kept in a Fenwick tree
 //! ([`Heights`]), known once the line is laid out and guessed until then (its rows times the line height), so a
 //! row's top, the row at a height and the text's height cost a logarithm of the lines. A line above the view whose
@@ -109,14 +109,14 @@ pub(super) struct Lines {
     pub widths: Vec<Option<i32>>,
     /// The caret's line laid out with the IME composition in it: (line, caret byte, composition, layout).
     composed: Option<(usize, usize, String, Arc<Layout>)>,
-    /// A rich text area's line heights (0.36 2b2a2; `None` until rows are found, and always for plain text).
+    /// A rich text area's line heights (0.36; `None` until rows are found, and always for plain text).
     hts: Option<Heights>,
-    /// Long lines' chunks (0.36 2b3; `text_chunks.rs`), and the composed line's while composing in a long line.
+    /// Long lines' chunks (0.36; `text_chunks.rs`), and the composed line's while composing in a long line.
     chunks: Vec<Option<Box<Chunks>>>,
     composed_ch: Option<(usize, usize, String, Box<Chunks>)>,
     /// Lines of more bytes than the first are laid out in chunks of about the second ([`set_text_chunks`]).
     sizes: (usize, usize),
-    /// The line whose rows were last found with the IME composition in it (0.36 2b3: found again once the
+    /// The line whose rows were last found with the IME composition in it (0.36: found again once the
     /// composition is elsewhere or gone, whatever moved the caret).
     comp_line: Option<usize>,
 }

@@ -809,7 +809,7 @@ fn fields_stay_consistent_through_random_events() {
     ESTIMATE_ABOVE.with(|c| c.set(CACHE_TEXT));
 }
 
-// ---------------------------------------------------------------- rows of their own heights (0.36 2b2a2)
+// ---------------------------------------------------------------- rows of their own heights (0.36)
 
 use crate::text::{RichText, Style};
 
@@ -952,7 +952,7 @@ fn estimated_rich_rows_stay_consistent() {
     ESTIMATE_ABOVE.with(|c| c.set(CACHE_TEXT));
 }
 
-// ---------------------------------------------------------------- long lines in chunks (0.36 2b3)
+// ---------------------------------------------------------------- long lines in chunks (0.36)
 
 use crate::ui::set_text_chunks;
 
@@ -1233,7 +1233,7 @@ fn lines_with_separators_that_do_not_wrap_stay_whole() {
     ui.check_text_field(a).unwrap();
 }
 
-/// Fixed in 0.36 2b3: composing in a line that does not wrap measured the line without its width (the composed
+/// Fixed in 0.36: composing in a line that does not wrap measured the line without its width (the composed
 /// layout never gave one), so the area could not scroll to a caret past its width.
 #[test]
 fn composing_far_along_a_line_that_does_not_wrap_shows_the_caret() {
@@ -1251,7 +1251,7 @@ fn composing_far_along_a_line_that_does_not_wrap_shows_the_caret() {
     assert!(ui.scroll_offset(a).unwrap().0 > 100.0);
 }
 
-/// 0.36 2b3a (found by `rich_area`): a line height smaller than the font puts the baseline below the row's box,
+/// 0.36 (found by `rich_area`): a line height smaller than the font puts the baseline below the row's box,
 /// and a long line that does not wrap is as high in chunks as whole.
 #[test]
 fn a_small_line_height_in_chunks_that_do_not_wrap() {
@@ -1269,7 +1269,7 @@ fn a_small_line_height_in_chunks_that_do_not_wrap() {
     ui.check_text_field(a).unwrap();
 }
 
-/// 0.36 2b3b: a new width cuts a long line again from the shaped text its parts hold: nothing is shaped again when
+/// 0.36: a new width cuts a long line again from the shaped text its parts hold: nothing is shaped again when
 /// every part is cached, and the rows are the line's laid out whole.
 #[test]
 fn a_new_width_shapes_nothing_again() {
@@ -1300,7 +1300,7 @@ fn a_new_width_shapes_nothing_again() {
     }
 }
 
-/// Fixed in 0.36 2b3 (found by `text_chunks`, in lines laid out whole as in chunks): undo applies its edits before
+/// Fixed in 0.36 (found by `text_chunks`, in lines laid out whole as in chunks): undo applies its edits before
 /// restoring the selection, so the line the caret left was found from its old offset in the new text; an undo that
 /// put text back into a line before the composition's left the composition's line with rows found with it.
 #[test]

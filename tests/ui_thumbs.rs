@@ -563,7 +563,7 @@ fn golden_thumbs() {
 
 #[test]
 fn a_hidden_grid_drops_its_copies_on_a_new_scale_or_size() {
-    // 0.36 2x (found by ui_events): a grid that is not laid out kept copies made for a larger side.
+    // 0.36 (found by ui_events): a grid that is not laid out kept copies made for a larger side.
     let mut s = thumb_scene(480, 320, 1.0, 100);
     let keys = wanted(&mut s.ui);
     let big = Surface::new(400, 40);

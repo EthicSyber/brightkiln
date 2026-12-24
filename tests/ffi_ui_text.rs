@@ -361,7 +361,7 @@ fn draw_list_indices_font_sets_placeholders_and_focus() {
 
 #[test]
 fn links_through_c() {
-    // 0.36 2b1: a rich label's tagged spans are links; hovering, clicking and the event as in Rust.
+    // 0.36: a rich label's tagged spans are links; hovering, clicking and the event as in Rust.
     let mut rust = Ui::new(300, 60);
     let mut r = RichText::plain("Read the guide");
     r.push_tagged_span(9..14, Style::new(), 42).unwrap();

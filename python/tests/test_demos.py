@@ -1548,7 +1548,7 @@ def test_ui_demo_gamepad_navigates_the_panel_through_actions():
             tap(gamepad.BUTTON_WEST)
             assert u.scale == 1.25
             _ui_click(game, _centre(game, game.reset_btn))
-            tap(gamepad.BUTTON_SOUTH)                          # Reset asks first (3b2): accept presses Yes
+            tap(gamepad.BUTTON_SOUTH)                          # Reset asks first: accept presses Yes
             assert game.speed == 140 and game.trail_on and u.checked(game.trail_box)
     finally:
         game.close()

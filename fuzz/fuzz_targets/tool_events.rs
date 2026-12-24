@@ -4,7 +4,7 @@
 //! commands, tool and option changes, through views of fuzzed scale, zoom, rotation and mirror. Every event is
 //! taken (the values are in range), no step is left open between gestures, the overlay draws, a script recorded
 //! from the start plays back to the same document, and undoing every step gets the first document back. Documents
-//! may be drawn in linear light (4a3).
+//! may be drawn in linear light.
 #[path = "../../tests/support/doc_fix.rs"]
 mod doc_fix;
 

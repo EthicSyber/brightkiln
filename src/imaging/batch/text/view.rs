@@ -1,6 +1,7 @@
 //! The text of a canvas view's settings (0.34): what [`ViewSettings`] holds, as one JSON object for the C and
-//! Python views (guides belong to the document since 5a1; their text is here too). Keys left out take their defaults; `null` turns off what can be off (the
-//! edge, the pixel grid, the user grid, the bounds). And a view's overlay (3c4) as a JSON array of shapes.
+//! Python views (guides belong to the document; their text is here too). Keys left out take their defaults; `null`
+//! turns off what can be off (the edge, the pixel grid, the user grid, the bounds). And a view's overlay as a JSON
+//! array of shapes.
 
 use super::doc::{read_obj, read_root, write_obj, write_root};
 use super::io::{put_one, variant, Ctx, Obj, Text};

@@ -7,68 +7,68 @@
  * one through a mask) and a warming adjustment over everything. Then it flattens the document, draws a rectangle of
  * it, hides the adjustment (and counts the canvas tiles that changed), draws it with a renderer that keeps its
  * tiles, and turns it to 16 bits. Everything goes into OUT_FOLDER/document (made if missing), with a summary of the
- * layers. Then (1b1) its files, in OUT_FOLDER/files: it saves the document as scene.bkimage, reads it back (equal)
+ * layers. Then its files, in OUT_FOLDER/files: it saves the document as scene.bkimage, reads it back (equal)
  * and its preview, exports it as a JPEG, imports flat.png as a document, and writes each layer to its own file,
- * trimmed, in layers/. Then (1b2a) a zip archive, in OUT_FOLDER/archive: lab.zip packs the flattened PNG and the
+ * trimmed, in layers/. Then a zip archive, in OUT_FOLDER/archive: lab.zip packs the flattened PNG and the
  * .bkimage file (stored, and deflated), the layer files and a note with a Unicode name, is read back and checked
- * against the files, and its entries are copied as they are into copy.zip, one renamed. Then (1b2b) OpenRaster, in
+ * against the files, and its entries are copied as they are into copy.zip, one renamed. Then OpenRaster, in
  * OUT_FOLDER/openraster: the document saved as scene.ora (what OpenRaster cannot hold baked into pixels, each change
  * a warning, printed), opened again, its layers listed and flattened into flat.png (the same picture as the
- * document's). Then (1b3b) PSD, in OUT_FOLDER/psd: the document saved as scene.psd (the warnings printed), opened
+ * document's). Then PSD, in OUT_FOLDER/psd: the document saved as scene.psd (the warnings printed), opened
  * again with its warnings, its layers listed and flattened, and the file's flattened image decoded through
- * bk_img_open into composite.png. Then (2a1) the history, in OUT_FOLDER/history: the 8-bit document edited in five
+ * bk_img_open into composite.png. Then the history, in OUT_FOLDER/history: the 8-bit document edited in five
  * named steps (a brush stroke of twelve dabs, the sun moved, an opacity slider merged into one step, the warm layer
  * hidden, the near hill removed), each step's bytes listed, then two steps undone and one redone, each with the
- * canvas tiles it changed, drawn by one renderer. Then (2a2) the session recorded as it went is saved as
+ * canvas tiles it changed, drawn by one renderer. Then the session recorded as it went is saved as
  * session.json, read back and played onto the document as it was, giving the same document (flattened into
- * played.png). Then (2b) selections, in OUT_FOLDER/selection: an ellipse, a rectangle added, a lasso taken out, the
+ * played.png). Then selections, in OUT_FOLDER/selection: an ellipse, a rectangle added, a lasso taken out, the
  * magic wand met with it, grown and feathered, each step's selected pixels counted (no canvas tile changes), the
  * result saved as selection.png, the warming layer masked by it (masked.png), undone and redone, and the session
- * saved as session.json and played back. Then (2c1) painting, in OUT_FOLDER/painting, inside an ellipse selected,
+ * saved as session.json and played back. Then painting, in OUT_FOLDER/painting, inside an ellipse selected,
  * recorded with hashes: a brush stroke with pen pressure on a new layer (it grows), an eraser stroke painted live in
  * three parts (each part's tiles counted), a clone of the sun, the far hill's mask painted, a colour picked and
- * painted with an image tip, then (2c2) a bucket fill, a gradient over the sky, and shapes (a rectangle filled and
+ * painted with an image tip, then a bucket fill, a gradient over the sky, and shapes (a rectangle filled and
  * stroked, an ellipse, a polygon with round joins, a line with round caps); each step's changed tiles listed, the
  * result flattened into painted.png, and the session saved as session.json and played back (its hashes checked).
- * Then (2d1) geometry, in OUT_FOLDER/geometry, recorded with hashes: an ellipse selected and its bounds, the canvas
+ * Then geometry, in OUT_FOLDER/geometry, recorded with hashes: an ellipse selected and its bounds, the canvas
  * cropped with a margin around it, cropped to the selection (what is outside dropped), grown with the old canvas at
  * the bottom right, turned a quarter turn, mirrored, turned by 15 degrees (the canvas growing to fit) and
  * resampled; each step's canvas and bytes kept listed, the result saved as turned.png, three steps undone and one
- * redone (redone.png), and the session saved as session.json and played back. Then (2d2) layer transforms, in
+ * redone (redone.png), and the session saved as session.json and played back. Then layer transforms, in
  * OUT_FOLDER/transforms, recorded with hashes: the sun and its stripes moved, the stripes turned a quarter turn, the
  * hills flipped, the far hill's mask moved on its own, the sky tilted (a parallelogram) and the near hill put in
  * perspective (a quad), a rectangle of the sky moved and squeezed into a quad, the selection moved and scaled; what
  * each layer shows listed, the result saved as transformed.png, each step's bytes kept listed, three steps undone
- * and one redone (redone.png), and the session saved as session.json and played back. Then (2d3) text layers, in
+ * and one redone (redone.png), and the session saved as session.json and played back. Then text layers, in
  * OUT_FOLDER/text: a title and a skewed note added, edited, moved, flipped, turned with the canvas, one rasterized,
  * saved as a version 5 text.bkimage and played back. Then (2e) filters, in OUT_FOLDER/filters, recorded with hashes:
  * a soft ellipse selected, the sky blurred inside it, the far hill's mask smoothed, the sun sharpened and brightened
  * (two steps as one), a preview of the near hill's median replaced by a newer blur's preview of the view's lower half
  * (its progress, saved as preview.png) and applied; each step's changed tiles listed, the result saved as
- * filtered.png, two steps undone and one redone, and the session saved as session.json and played back. Then (3a)
+ * filtered.png, two steps undone and one redone, and the session saved as session.json and played back. Then
  * the canvas view, in OUT_FOLDER/view: a view of 240 x 160 pixels sharing the document's render cache, an ellipse
  * selected, fitted, then rendered headless at 1/3, 1/2, 100%, 200% and 800% (the pixel grid shows) about one point
  * (zoom_*.png), at a device scale of 2 (retina_200.png), with the selection's ants at two phases (ants_0.png,
  * ants_3.png), with a user grid, the sun's bounds, two guides and a static outline (overlays.png), and after the
  * stripes are hidden, which redraws only the chunks over them (changed.png, the chunks counted); the canvas pixel
- * under the view's centre, and level 2 of the tile pyramid (level_2.png). Then (3b) the editor's UI, in OUT_FOLDER/ui:
+ * under the view's centre, and level 2 of the tile pyramid (level_2.png). Then the editor's UI, in OUT_FOLDER/ui:
  * a menu bar (File with a Recent submenu, Edit, View with a Zoom submenu), a context menu on the canvas viewport and
  * shortcuts (one only while the canvas has focus), driven headless from the keyboard and the pointer; the events
  * listed, three frames drawn (view_menu.png, context.png, file_menu.png), the shortcuts written as shortcuts.txt,
- * then changed from text and a colliding change refused. Then (3b2) a layer's properties in a modal dialog: the
+ * then changed from text and a colliding change refused. Then a layer's properties in a modal dialog: the
  * name typed, the box and the slider changed from the keyboard, OK answered by a dialog that holds while a question
  * stacked over it is answered (dialog.png), then a message of the result (message.png); the events listed. Then
- * (3b2b) colours: a colour dialog at 16 bits answered from its hex and hue fields (its codes, floats and the recent
- * colours listed), and a picker at 8 bits with presets clicked on its square and a preset (picker.png). Then (4a)
+ * colours: a colour dialog at 16 bits answered from its hex and hue fields (its codes, floats and the recent
+ * colours listed), and a picker at 8 bits with presets clicked on its square and a preset (picker.png). Then
  * colour, in OUT_FOLDER/color: the working profile, the document converted to Display P3 (p3.png) and drawn in linear
  * light (linear.png, linear.bkimage of version 3), a view through an sRGB display (display_srgb.png) and a swatch's
  * colour there, an export to sRGB with the profile embedded (export_srgb.png) and a profile of its own (gamma18.icc).
- * Then (4b) the image browser, in OUT_FOLDER/browser (the current folder for that section, so the paths it prints
+ * Then the image browser, in OUT_FOLDER/browser (the current folder for that section, so the paths it prints
  * are relative to it): four pictures and a folder with fixed dates in pictures/, listed by name, size and dimensions
  * (the details read on worker threads), thumbnails made twice through a disk cache in cache/ (decoded, then found on
  * disk; the cache's file names listed), and a save dialog driven headless: a name typed over an existing file, the
  * replace question answered Yes, the path and the format's text printed (POSIX: chdir, getcwd and utime). Then
- * (5a1) guides, in OUT_FOLDER/guides: three guides kept in the document, read back from guides.bkimage (version 4)
+ * guides, in OUT_FOLDER/guides: three guides kept in the document, read back from guides.bkimage (version 4)
  * and guides.psd, moved by a crop (undone); a view's ruler marks (pixels along the top, millimetres down the left);
  * with snapping on, a guide dragged out of the left ruler onto the canvas's centre, the sun moved until an edge
  * meets a guide, a free transform set by numbers (turned, mirrored, widened), a colour sampled for the app, and a
@@ -246,7 +246,7 @@ static void describe(BkImgDoc *doc, uint64_t parent, int depth) {
     }
 }
 
-/* The document's files (1b1): saved, read back, exported, imported, and layer by layer. */
+/* The document's files: saved, read back, exported, imported, and layer by layer. */
 static void files(BkImgDoc *doc) {
     make_dir(at("files"));
     char path[4096];
@@ -322,7 +322,7 @@ static void zadd(BkZipWriter *w, const char *name, const uint8_t *data, size_t l
     check(bk_zip_writer_add(w, name, strlen(name), data, len, opts, opts ? strlen(opts) : 0), name);
 }
 
-/* A zip archive of the files (1b2a): written, read back and checked, its names made safe, and copied raw. */
+/* A zip archive of the files: written, read back and checked, its names made safe, and copied raw. */
 static void archive(void) {
     make_dir(at("archive"));
     enum { MAX = 64 };
@@ -447,7 +447,7 @@ static size_t warning_lines(int print) {
     return n;
 }
 
-/* OpenRaster (1b2b): saved with its warnings, opened again and compared. */
+/* OpenRaster: saved with its warnings, opened again and compared. */
 static void openraster(BkImgDoc *doc) {
     make_dir(at("openraster"));
     char path[4096];
@@ -480,7 +480,7 @@ static void openraster(BkImgDoc *doc) {
     bk_img_doc_free(back.doc);
 }
 
-/* PSD (1b3b): saved with its warnings, opened again with its warnings, and its flattened image decoded. */
+/* PSD: saved with its warnings, opened again with its warnings, and its flattened image decoded. */
 static void psd(BkImgDoc *doc) {
     make_dir(at("psd"));
     char path[4096];
@@ -540,7 +540,7 @@ static void begin(BkImgDoc *doc, const char *name, const char *merge) {
     check(bk_img_doc_step_begin(doc, name, strlen(name), merge, merge ? strlen(merge) : 0), name);
 }
 
-/* The history (2a1): five named steps, two undone and one redone, drawn by one renderer. */
+/* The history: five named steps, two undone and one redone, drawn by one renderer. */
 static void history(BkImgDoc *src) {
     make_dir(at("history"));
     BkImgDoc *doc = NULL;
@@ -622,7 +622,7 @@ static void history(BkImgDoc *src) {
     line("renderer: %llu tiles drawn", (unsigned long long)drawn);
     check(bk_img_doc_history_info(doc, &hi), "history");
     line("history: %zu to undo, %zu to redo", hi.undo_steps, hi.redo_steps);
-    /* the session as a script (2a2), played back onto the document as it was */
+    /* the session as a script, played back onto the document as it was */
     BkImgScript *script = NULL;
     check(bk_img_doc_record_take(doc, &script), "the script");
     const char *p = at("history/session.json");
@@ -664,7 +664,7 @@ static void selected(BkImgDoc *doc, size_t *n, unsigned long long *sum) {
     bk_img_raster_free(s);
 }
 
-/* Selections (2b): made and changed in named steps, a layer masked by one, the session played back. */
+/* Selections: made and changed in named steps, a layer masked by one, the session played back. */
 static void selections(BkImgDoc *src, size_t threads) {
     make_dir(at("selection"));
     BkImgDoc *doc = NULL;
@@ -758,7 +758,7 @@ static uint64_t stamp_of(BkImgDoc *doc) {
     return s;
 }
 
-/* Painting (2c1): strokes inside a selection, live and whole, recorded with hashes and played back. */
+/* Painting: strokes inside a selection, live and whole, recorded with hashes and played back. */
 static void painting(BkImgDoc *src, size_t threads) {
     make_dir(at("painting"));
     BkImgDoc *doc = NULL;
@@ -1114,7 +1114,7 @@ static uint64_t add_text(BkImgDoc *doc, const char *name, const char *settings) 
     return id;
 }
 
-/* Text layers (2d3): a title and a note added, edited, moved, flipped and turned with the canvas, one rasterized,
+/* Text layers: a title and a note added, edited, moved, flipped and turned with the canvas, one rasterized,
    undone and redone, saved as a version 5 .bkimage, played back. */
 static void texts(BkImgDoc *src, size_t threads) {
     make_dir(at("text"));
@@ -1293,7 +1293,7 @@ static void view_line(BkImgView *v, const char *what) {
     line("view: %s %.4f, origin %lld %lld", what, z, (long long)ox, (long long)oy);
 }
 
-/* The canvas view (3a): headless renders at several zooms, a device scale of 2, the ants at two phases, grids,
+/* The canvas view: headless renders at several zooms, a device scale of 2, the ants at two phases, grids,
  * bounds and guides, and a document change redrawing only its chunks. */
 static void canvas_view(BkImgDoc *doc, size_t threads) {
     make_dir(at("view"));
@@ -1372,7 +1372,7 @@ static void canvas_view(BkImgDoc *doc, size_t threads) {
     bk_img_cache_free(cache);
 }
 
-/* The editor's UI (3b): a menu bar, a submenu, a context menu on the canvas viewport and shortcuts, driven by keys
+/* The editor's UI: a menu bar, a submenu, a context menu on the canvas viewport and shortcuts, driven by keys
  * and the pointer headless; the events, the shortcuts text and three drawn frames. */
 static BkUi *eu;
 
@@ -1533,7 +1533,7 @@ static void editor_ui(void) {
     check(bk_ui_free(eu), "free");
 }
 
-/* The events so far, one line each (3b2's kinds by name). */
+/* The events so far, one line each (the kinds by name). */
 static void ed_log(void) {
     BkUiEvent e;
     while (bk_ui_poll(eu, &e) == 1) {
@@ -1565,7 +1565,7 @@ static size_t ed_open(void) {
     return n;
 }
 
-/* The editor's dialogs (3b2): a layer's properties in a dialog that holds, a question stacked over it and a
+/* The editor's dialogs: a layer's properties in a dialog that holds, a question stacked over it and a
  * message, driven by keys headless; the events and two drawn frames. */
 static void editor_dialogs(void) {
     uint32_t col, w, props_button, props, body, name, visible, opacity, ok, question, message;
@@ -1642,7 +1642,7 @@ static void ec_click(int x, int y) {
     bk_ui_pointer_button(eu, 1, 0, x, y);
 }
 
-/* The editor's colours (3b2b): a colour dialog at 16 bits answered from its fields, and a picker at 8 bits used by
+/* The editor's colours: a colour dialog at 16 bits answered from its fields, and a picker at 8 bits used by
  * the pointer; the colours, the recent colours and a drawn frame. */
 static void editor_colours(void) {
     uint32_t row, picker, d, p;
@@ -1818,7 +1818,7 @@ static void et_shot(const char *rel) {
     save(rel, r);
 }
 
-/* The editor's browser grid (3b3): 40 layer pictures as thumbnails, given late (the even ones first), moved through
+/* The editor's browser grid: 40 layer pictures as thumbnails, given late (the even ones first), moved through
  * by keys, a context menu on an item, the byte budget and the grid's end; the events and two drawn frames. */
 static void editor_thumbs(void) {
     uint64_t asked[64], end[64];
@@ -1887,7 +1887,7 @@ static void editor_thumbs(void) {
     check(bk_ui_free(eu), "free");
 }
 
-/* ------------------------------------------------------------------ the tool controller (3c3, 3c4) */
+/* ------------------------------------------------------------------ the tool controller */
 
 /* A tool session: the controller, the document, the view, the clock and what the events said. */
 static BkImgTools *tt;
@@ -2031,7 +2031,7 @@ static void tshot(const char *rel) {
     save(rel, r);
 }
 
-/* The tool controller (3c3, 3c4): a scripted session through a view at scale 1.5 (selections, a move, a free
+/* The tool controller: a scripted session through a view at scale 1.5 (selections, a move, a free
    transform, a smoothed pen stroke with pressure, the pen's eraser end, a fill, a gradient with an end dragged, an
    eyedropper pick, text, a crop), the view turned and mirrored with the brush's outline over it, the steps played
    back from a script. */
@@ -2201,7 +2201,7 @@ static const char *guide_list(BkImgDoc *doc) {
     return out;
 }
 
-/* Guides, rulers, snapping and numbers (5a1): guides kept in the document (saved in a version 4 .bkimage and in a
+/* Guides, rulers, snapping and numbers: guides kept in the document (saved in a version 4 .bkimage and in a
  * PSD, moved by a crop), the rulers' marks of a view, a guide dragged out of a ruler and snapped to the canvas's
  * centre, a layer moved until its edge snaps to a guide, a free transform set by numbers, a crop box set by numbers
  * with a ratio, and a colour sampled for the app. */
@@ -2338,7 +2338,7 @@ static const char *profile_name(BkImgProfile *p, char *buf, size_t cap) {
     return buf;
 }
 
-/* Colour (4a): the working profile, the document converted to Display P3 and drawn in linear light, a view through
+/* Colour: the working profile, the document converted to Display P3 and drawn in linear light, a view through
  * an sRGB display, an export to sRGB with the profile embedded, and a profile of its own. */
 static void editor_color(BkImgDoc *doc, size_t threads) {
     make_dir(at("color"));
@@ -2511,7 +2511,7 @@ static const char *btext(BkUi *u, uint32_t id) {
     return buf;
 }
 
-/* The image browser (4b), in OUT_FOLDER/browser, which this section works in (as the current folder, given back at
+/* The image browser, in OUT_FOLDER/browser, which this section works in (as the current folder, given back at
  * the end) so that every path it uses or prints is relative to it: pictures and a folder with fixed dates, listed
  * and sorted by name, size and dimensions (from file details on worker threads), thumbnails made twice through a
  * disk cache (decoded, then found on disk; the cache's file names are the MD5 of the relative path, a 0 byte and the

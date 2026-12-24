@@ -205,7 +205,7 @@ int main(void) {
   CHECK(bk_rich_text_span_count(back, &n) == BK_OK && n == 3, 99); /* the link, then "bold" and " words" bold */
   CHECK(bk_rich_text_span_tag(back, 0, &tag) == BK_OK && tag == 42, 100);
   bk_rich_text_free(back);
-  /* Ctrl+Enter with the caret in the link opens it (0.36 2b2b). */
+  /* Ctrl+Enter with the caret in the link opens it (0.36). */
   BkUiEvent ev;
   while (bk_ui_poll(ui, &ev) == 1) {
   }

@@ -472,7 +472,7 @@ pub unsafe extern "C" fn bk_img_view_set_settings(view: *mut BkImgView, text: *c
     })
 }
 
-/// The view's rotation in degrees, clockwise, from 0 up to 360 (3c1: the view turns about its centre).
+/// The view's rotation in degrees, clockwise, from 0 up to 360 (the view turns about its centre).
 #[no_mangle]
 pub unsafe extern "C" fn bk_img_view_rotation(view: *const BkImgView, degrees: *mut f64) -> i32 {
     with_view(view, |v| {

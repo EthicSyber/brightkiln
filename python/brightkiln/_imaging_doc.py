@@ -732,7 +732,7 @@ class Document:
         _check(_L.bk_img_doc_changed_since(self._handle, s, rects, n.value, ctypes.byref(n)))
         return [_rect_out(rects[i]) for i in range(n.value)]
 
-    # ---------------------------------------------------------------- history (2a1)
+    # ---------------------------------------------------------------- history
 
     def history_on(self, max_bytes=1 << 30, max_steps=100):
         """Turns the history on (or, when it is on, changes its limits): from now on every change is a step of its
@@ -798,7 +798,7 @@ class Document:
             raise
         self.end_step()
 
-    # ---------------------------------------------------------------- session scripts (2a2)
+    # ---------------------------------------------------------------- session scripts
 
     def start_recording(self, hashes=False):
         """Starts recording the document's changes as a `Script` (until `take_script`). The history's steps so far
@@ -832,7 +832,7 @@ class Document:
         finally:
             rec.script = self.take_script()
 
-    # ---------------------------------------------------------------- selections (2b)
+    # ---------------------------------------------------------------- selections
 
     @property
     def selection(self):
@@ -943,7 +943,7 @@ class Document:
         """How many threads the selection and painting tools use (0: one per core); results never depend on it."""
         _check(_L.bk_img_doc_set_threads(self._handle, _uint(threads, "threads")))
 
-    # ---------------------------------------------------------------- painting (2c1)
+    # ---------------------------------------------------------------- painting
 
     def stroke(self, layer, points, color=(0, 0, 0, 1), blend="normal", tip=None, mask=False, **brush):
         """Paints a brush stroke on `layer` (its mask with `mask`) through `points` (``(x, y)`` or ``(x, y,
@@ -1068,7 +1068,7 @@ class Document:
         _check(_L.bk_img_doc_pick(self._handle, int(x), int(y), t, len(t), c))
         return tuple(c)
 
-    # ---------------------------------------------------------------- geometry (2d1)
+    # ---------------------------------------------------------------- geometry
 
     @property
     def selection_bounds(self):
@@ -1125,7 +1125,7 @@ class Document:
         """Mirrors the whole document top to bottom (`orient("mirror_vertical")`)."""
         self.orient("mirror_vertical")
 
-    # ---------------------------------------------------------------- layer transforms (2d2)
+    # ---------------------------------------------------------------- layer transforms
 
     def content_bounds(self, layer, parts="both"):
         """The smallest ``(x, y, width, height)`` holding what `parts` ("both", "content" or "mask") of `layer`
@@ -1192,7 +1192,7 @@ class Document:
         m = _doubles(_matrix(projective), 9, "a projective map")
         _check(_L.bk_img_doc_select_transform(self._handle, m, 1 if nearest else 0))
 
-    # ------------------------------------------------------------------ text layers (2d3)
+    # ------------------------------------------------------------------ text layers
 
     def add_text(self, text="", font=None, face=0, size=None, color=None, align="left", line_spacing=None,
                  placement=None, antialias=True, name="", parent=None, index=None, style=None, spans=None,
@@ -1344,7 +1344,7 @@ class Document:
         finally:
             _L.bk_buffer_free(d, n.value)
 
-    # ---------------------------------------------------------------- files (1b1)
+    # ---------------------------------------------------------------- files
 
     @classmethod
     def from_image(cls, raster, meta=None):
@@ -1934,7 +1934,7 @@ class Renderer:
         return self._stats()[1]
 
 
-# ------------------------------------------------------------------ files (1b1)
+# ------------------------------------------------------------------ files
 
 LayerFile = _namedtuple("LayerFile", "id name data")
 LayerFile.__doc__ = """One file of `Document.export_layers`: the layer's `id`, the file `name` (extension included;
@@ -2020,7 +2020,7 @@ def read_preview(data, **options):
     return Raster._adopt(out.value) if out.value else None
 
 
-# ------------------------------------------------------------------ canvas views and render caches (3a3)
+# ------------------------------------------------------------------ canvas views and render caches
 
 _D = ctypes.c_double
 _PD, _PI64 = POINTER(ctypes.c_double), POINTER(ctypes.c_int64)
@@ -2574,7 +2574,7 @@ class View:
         x, y = pos
         _check(_L.bk_img_view_draw_gpu(self._live(), canvas._h, int(x), int(y)))
 
-    # ---------------------------------------------------------------- turning and overlays (3c4)
+    # ---------------------------------------------------------------- turning and overlays
 
     @property
     def rotation(self):
@@ -2627,7 +2627,7 @@ for _n, _a in {
     _fn.restype, _fn.argtypes = c_int32, _a
 
 
-# -------------------------------------------------------------------- the tool controller (3c3, 3c4)
+# -------------------------------------------------------------------- the tool controller
 
 TOOLS = ("move", "marquee", "lasso", "wand", "pan", "zoom", "rotate_view", "crop", "brush", "eraser", "eyedropper",
          "fill", "gradient", "text")
@@ -3129,7 +3129,7 @@ for _n, _a in {
 _L.bk_img_tools_live_handles.restype, _L.bk_img_tools_live_handles.argtypes = c_size_t, []
 
 
-# -------------------------------------------------------------------- guides, rulers, numbers (5a1)
+# -------------------------------------------------------------------- guides, rulers, numbers
 
 RULER_UNITS = ("pixels", "inches", "centimeters", "millimeters")
 

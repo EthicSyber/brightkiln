@@ -1205,7 +1205,7 @@ def test_immediate_dock_panels():
 
 
 def test_label_links():
-    # 0.36 2b1: a rich label's tagged spans are links: hovered (the hand cursor), opened by a click or by Enter.
+    # 0.36: a rich label's tagged spans are links: hovered (the hand cursor), opened by a click or by Enter.
     from brightkiln import text
     u = ui.Ui(400, 100)
     rich = text.RichText("Read the guide or the FAQ.")
@@ -1239,7 +1239,7 @@ def test_label_links():
 
 
 def test_rich_text_areas():
-    # 0.36 2b2a1: text areas holding rich text as flat runs, styling a range or the selection, the style of a range,
+    # 0.36: text areas holding rich text as flat runs, styling a range or the selection, the style of a range,
     # undo, and reading back flat; positions are str indices.
     from brightkiln import text
     u = ui.Ui(400, 200)
@@ -1284,7 +1284,7 @@ def test_rich_text_areas():
 
 
 def test_rich_text_area_links_and_clipboard():
-    # 0.36 2b2b: a rich area's links open with Ctrl+Enter (and Ctrl+click), and copying carries styles between
+    # 0.36: a rich area's links open with Ctrl+Enter (and Ctrl+click), and copying carries styles between
     # rich areas.
     from brightkiln import text
     u = ui.Ui(400, 200)

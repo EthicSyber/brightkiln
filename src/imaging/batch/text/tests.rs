@@ -1471,7 +1471,7 @@ fn relative_paths_by_their_parts() {
     assert_eq!(r("/a/c", "/a/../b").as_deref(), None);
 }
 
-// ---- steps added for the C and Python APIs (5c) ----
+// ---- steps added for the C and Python APIs ----
 
 /// Each new step does what its operation does by hand.
 #[test]
@@ -1691,7 +1691,7 @@ fn convert_and_quantize_steps_stop_when_cancelled() {
     }
 }
 
-// ---- run options, apply options and the report document (5d1) ----
+// ---- run options, apply options and the report document ----
 
 #[test]
 fn run_and_apply_options_round_trip() {

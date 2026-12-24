@@ -399,7 +399,7 @@ fn the_browser_panel_through_c_shares_a_thumbnailer() {
         assert_eq!(text(|buf, cap, l| bk_img_browser_folder(b, buf, cap, l)), d.join("sub").to_str().unwrap());
         let st = text(|buf, cap, l| bk_img_browser_state(b, ui, buf, cap, l));
         assert!(st.contains("grid"), "{st}");
-        // all the folder's rows dragged out (0.36 4c): one event with their paths
+        // all the folder's rows dragged out (0.36): one event with their paths
         ok(bk_ui_layout(ui));
         let e = BkUiEvent { widget: parts.grid, kind: BK_UI_EVENT_DRAG_OUT, ..Default::default() };
         assert_eq!(bk_img_browser_handle(b, ui, &e), 0, "nothing is selected here");

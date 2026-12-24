@@ -296,7 +296,7 @@ pub struct Layout {
     break_width: f32,
     /// The rich text's tagged spans, in the order pushed ([`Layout::span_at`]).
     tags: Vec<TaggedSpan>,
-    /// Where the pen starts on the first line (0.36 2b3: a piece of a longer line that does not wrap, so its tabs
+    /// Where the pen starts on the first line (0.36: a piece of a longer line that does not wrap, so its tabs
     /// stop where the whole line's would).
     indent: f32,
     /// The pen after the last line's clusters, before the letter spacing and kerning taken off its end.
@@ -338,7 +338,7 @@ impl Layout {
         Layout::new_part(set, text, options, None, 0.0)
     }
 
-    /// A layout of a piece of a longer text (0.36 2b3): with the break opportunities the whole text has there
+    /// A layout of a piece of a longer text (0.36): with the break opportunities the whole text has there
     /// (`breaks`, offsets in this text, the end left out; `None`: this text's own), the first line's pen starting
     /// at `indent`.
     pub(crate) fn new_part(
@@ -352,7 +352,7 @@ impl Layout {
     }
 
     /// [`Self::new_part`] with `text` already shaped (by `set`): its text and styles, `shaped` cut from shaping a
-    /// longer text (0.36 2b3).
+    /// longer text (0.36).
     pub(crate) fn new_shaped(
         set: &FontSet,
         text: &RichText,
@@ -451,7 +451,7 @@ impl Layout {
         self.run(set);
     }
 
-    /// [`Self::relayout`] with the first line's pen starting at `indent` (0.36 2b3).
+    /// [`Self::relayout`] with the first line's pen starting at `indent` (0.36).
     pub(crate) fn relayout_part(&mut self, set: &FontSet, options: &LayoutOptions, indent: f32) {
         self.indent = if indent.is_finite() { indent.max(0.0) } else { 0.0 };
         self.relayout(set, options);
@@ -459,17 +459,17 @@ impl Layout {
 
     /// Each grapheme cluster's advance before its line's pen takes it (tabs aside, whose advance depends on the pen):
     /// the pen after a piece of a line that does not wrap is its start plus these, added one by one as laying out
-    /// adds them (0.36 2b3).
+    /// adds them (0.36).
     pub(crate) fn advances(&self) -> Vec<f32> {
         self.clusters.iter().map(|c| if c.raw.is_finite() { c.raw.max(0.0) } else { 0.0 }).collect()
     }
 
-    /// Where the first line's pen starts (0.36 2b3).
+    /// Where the first line's pen starts (0.36).
     pub(crate) fn indent(&self) -> f32 {
         self.indent
     }
 
-    /// The pen after the last line's clusters, before the letter spacing and kerning taken off its end (0.36 2b3:
+    /// The pen after the last line's clusters, before the letter spacing and kerning taken off its end (0.36:
     /// where the next piece of a line that does not wrap starts).
     pub(crate) fn end_pen(&self) -> f32 {
         self.end_pen

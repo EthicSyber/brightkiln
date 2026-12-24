@@ -1,4 +1,4 @@
-//! Tests for piece 3: built-in game components, their syncs, sprite drawing and the editor views.
+//! Tests for the built-in game components, their syncs, sprite drawing and the editor views.
 
 use super::*;
 use crate::anim::{Animation, Playback, SpriteSheet};

@@ -1,5 +1,5 @@
 #![no_main]
-//! The option texts of 0.36 1c2b: blit, tile body and window options a browser's options (0.36 4a1)
+//! The option texts of 0.36: blit, tile body and window options a browser's options (0.36)
 //! and the editor's places list. Reading never
 //! panics; options that read write back to text that reads to the same options (window options also pass
 //! `validate`); and C's `_from_text` accepts exactly what Rust does, giving the same options. The first byte picks

@@ -1,4 +1,4 @@
-//! Span tags (0.36 2b1): carried by rich text edits, ignored by layout, reported by hit testing.
+//! Span tags (0.36): carried by rich text edits, ignored by layout, reported by hit testing.
 
 use brightkiln::text::{Affinity, FontSet, LayoutOptions, RichText, Style};
 

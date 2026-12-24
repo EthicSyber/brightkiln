@@ -1,4 +1,4 @@
-//! One control for long calls (0.36 1b2): the Rust `_on` forms of the data, compress, zip and ECS calls give the
+//! One control for long calls (0.36): the Rust `_on` forms of the data, compress, zip and ECS calls give the
 //! plain calls' results with a cancel flag that is not set (their smaller steps included), stop with their
 //! module's cancelled error when it is set before or during the call, and leave things as they were; the C
 //! `_ctl` forms through a `BkControl` likewise, with `BK_ERR_CANCELLED`, and the imaging control's old names

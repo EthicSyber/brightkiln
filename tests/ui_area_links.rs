@@ -1,4 +1,4 @@
-//! Links in rich text areas and the clipboard (0.36 2b2b): tagged runs drawn in the theme's link colours, reported
+//! Links in rich text areas and the clipboard (0.36): tagged runs drawn in the theme's link colours, reported
 //! by `hovered_link`, opened by Ctrl+click (Command on a Mac) or Ctrl+Enter with the caret in one, the hand cursor
 //! only while the modifier is held; copy and paste carrying styles and links between rich areas.
 

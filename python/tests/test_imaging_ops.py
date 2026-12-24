@@ -1,6 +1,6 @@
-"""brightkiln.imaging operations (5c): Raster.apply and the step methods made from the step table, pictures given
+"""brightkiln.imaging operations: Raster.apply and the step methods made from the step table, pictures given
 as rasters, indexing and dithering through convert, option errors with their place, the control's threads and
-cancel flag; blending, compositing, histograms, auto settings, edges and palettes (5c2); and no handles left
+cancel flag; blending, compositing, histograms, auto settings, edges and palettes; and no handles left
 behind."""
 import gc
 import threading
@@ -184,7 +184,7 @@ def test_no_handles_left_behind():
     assert live() == before
 
 
-# ---- two images and data out (5c2) ----
+# ---- two images and data out ----
 
 def test_blend_and_composite():
     a, b = photo(), photo().invert()

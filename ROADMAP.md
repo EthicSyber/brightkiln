@@ -73,20 +73,18 @@ docs and a demo.
   by the software and GPU renderers, and the UI's labels and text fields on it; 5 bk_sans grown to Latin, Greek,
   Cyrillic and symbols with composite glyphs from fontgen; 6 rich text layers in the image editor, the whole engine
   from C and Python, a guide and the text_lab demo in the three languages.
+- **0.36.0, consolidation** (done): 1 one set of conventions over the whole library (checked C handles, statuses,
+  errors with a kind, one control for long calls, paths as the system's bytes, modes as enums and words, options as text,
+  setters that cannot lose a change); 2 byte offsets in the UI's text, span tags and links, rich text areas, long lines
+  laid out in chunks; 3 Unicode normalization and case folding, find and replace with a ready-made bar, and the editor's
+  Text dialog styling any part of a text layer; 4 platform services (time zones, folder watchers, monitors' colour
+  profiles, files dragged out); 5 a tutorial in each language, every guide and demo in Rust, C and Python, and a CI job
+  reviewing the documentation.
 
 ## Next, in order
 
 Each version is about five pieces, agreed at its start; the order can change as needs show up.
 
-- **0.36.0, consolidation**: a pass over the whole library after the editor and the text engine: every guide, the
-  tutorial and the references brought up to date, and older APIs brought into line with the conventions set since
-  (naming, options as text, controls, errors, paths that are not UTF-8 from C and Python), with the demos
-  refreshed; and platform services, brightkiln's own small layer over each system's calls (Mac, Linux, Windows):
-  native folder watchers, the local time zone, the monitor's ICC profile and dragging files out to other apps; find
-  (and replace) in text areas, matching case-insensitively by Unicode's case folding (`CaseFolding.txt`). The
-  tutorial gains "File dialogs" (an app's Save As... command opening a save dialog, events pumped each frame, the
-  document written in the chosen format and the dialog's state kept between runs, in Rust, C and Python), written
-  against 0.34's editor app; and the whole documentation pass ends with a review by CI tests on GitHub.
 - **0.37.0, Web Kiln I: HTML, CSS and URLs as data**: HTML parsed to the WHATWG HTML Standard: the full tokenizer
   and every tree-construction insertion mode, including the adoption agency algorithm, foster parenting, `<template>`,
   foreign content (SVG, MathML) and fragment parsing in a context; all named character references; encoding sniffing

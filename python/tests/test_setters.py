@@ -1,4 +1,4 @@
-"""Setters that cannot lose a change (0.36 1c3): `imaging.Layer`, `Meta`, `Animation` and `collide.World` properties
+"""Setters that cannot lose a change (0.36): `imaging.Layer`, `Meta`, `Animation` and `collide.World` properties
 write only their own field in one locked C call, so threads setting different properties at once keep every
 change; `Meta`'s lists are replaced whole; `Batch` settings; mode words for windows."""
 import threading

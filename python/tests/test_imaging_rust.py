@@ -218,7 +218,7 @@ def _with_pictures(v, pics):
 
 
 def test_operations_match_rust(ref):
-    """Every step on every source (5c): Raster.apply and the step's method give Rust's pixels, metadata and
+    """Every step on every source: Raster.apply and the step's method give Rust's pixels, metadata and
     errors."""
     folder, cases = ref
     sources = {s["name"]: raster_of(folder, s["raster"]) for s in cases["sources"]}
@@ -257,7 +257,7 @@ def test_operations_match_rust(ref):
 
 
 def test_batches_match_rust(ref):
-    """The golden batch document run from Python (5d): the same report text and output bytes as Rust's run; and a
+    """The golden batch document run from Python: the same report text and output bytes as Rust's run; and a
     memory batch through the same steps."""
     folder, cases = ref
     c = cases["batches"]

@@ -316,7 +316,7 @@ def test_handles_are_released():
 
 
 def test_built_in_components_have_typed_getters_and_setters():
-    """0.36 1c2b: the built-in components besides `Transform2D` as values (defaults from C's `_init` calls)."""
+    """0.36: the built-in components besides `Transform2D` as values (defaults from C's `_init` calls)."""
     w = ecs.World()
     e = w.spawn()
     assert (w.velocity(e), w.sprite(e), w.collider(e), w.camera_follow(e), w.name(e), w.body(e)) == \

@@ -1,5 +1,5 @@
 #![no_main]
-//! Time zone files and POSIX `TZ` text (0.36 4a1). The first byte picks which, eight bytes a time; reading never
+//! Time zone files and POSIX `TZ` text (0.36). The first byte picks which, eight bytes a time; reading never
 //! panics, an offset is within 26 hours at every time, a clock's fields are in their ranges and go back to the time
 //! they came from, and C says what Rust says (a refusal in both).
 use brightkiln::platform::{LocalTime, TimeZone};

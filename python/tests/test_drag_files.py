@@ -1,4 +1,4 @@
-"""Files dragged out of a window (0.36 4c): on X11, dropped on another program's window and on one of our own, refused,
+"""Files dragged out of a window (0.36): on X11, dropped on another program's window and on one of our own, refused,
 left and given up. Presses are real ones, made with xdotool."""
 import os
 import shutil

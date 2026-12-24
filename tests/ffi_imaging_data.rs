@@ -1,4 +1,4 @@
-//! Imaging operations on two images and those giving data out, through C against Rust (5c2): blending and
+//! Imaging operations on two images and those giving data out, through C against Rust: blending and
 //! compositing (masks from a sources handle), histograms, auto levels and auto contrast settings (step text that
 //! `bk_img_apply` turns into the same result), edges with their direction, and palettes for one or several rasters;
 //! option text errors with their place, cancelling, hostile arguments and no handle left behind.

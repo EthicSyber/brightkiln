@@ -1,8 +1,8 @@
 //! Writes the Rust imaging results for python/tests/test_imaging_rust.py to compare with the same calls made from
 //! Python (through the C API): source rasters, files encoded with a list of option texts, those files decoded with
 //! a list of decoding option texts, conversions and probes; animations encoded, decoded and composed, TIFF pages,
-//! and metadata entries written to files; every step applied to every source (5c); the golden batch document run
-//! and a memory batch (5d). Usage: `cargo run --example imaging_ffi_reference --
+//! and metadata entries written to files; every step applied to every source; the golden batch document run
+//! and a memory batch. Usage: `cargo run --example imaging_ffi_reference --
 //! OUT_DIR` (writes OUT_DIR/cases.json and one raw file per raster or encoded file). Each case holds the option
 //! text exactly as written here; Python builds its keyword arguments from it.
 

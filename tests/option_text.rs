@@ -1,4 +1,4 @@
-//! The game layer's option structs as text (0.36 1c2b): blit, tile body and window options read and written from
+//! The game layer's option structs as text (0.36): blit, tile body and window options read and written from
 //! Rust and C the same way, and the mode enums against C's numbers.
 
 use brightkiln::cursor::CursorShape;

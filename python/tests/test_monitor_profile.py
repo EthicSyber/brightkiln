@@ -1,4 +1,4 @@
-"""The monitor's colour profile (0.36 4b): on X11, what `_ICC_PROFILE` on the root window holds."""
+"""The monitor's colour profile (0.36): on X11, what `_ICC_PROFILE` on the root window holds."""
 import os
 import sys
 

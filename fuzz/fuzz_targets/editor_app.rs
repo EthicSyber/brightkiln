@@ -86,7 +86,7 @@ fn extra(ui: &mut Ui) -> Option<[WidgetId; 5]> {
     Some([col, wrap, fixed, rich, area])
 }
 
-/// One step with the Text dialog (0.36 3b2): opened by a click of the text tool on the canvas, text typed, a piece
+/// One step with the Text dialog (0.36): opened by a click of the text tool on the canvas, text typed, a piece
 /// selected, a control clicked, a size set, a key pressed, the colour or the family menu answered.
 fn text_dialog(a: &mut App, v: u8, p: u8, q: u8) {
     const PARTS: [&str; 9] =
@@ -327,14 +327,14 @@ fuzz_target!(|data: &[u8]| {
                 }
             }
         }
-        // the monitor's profile found and lost (0.36 4b), as `run` does when the window changes monitor
+        // the monitor's profile found and lost (0.36), as `run` does when the window changes monitor
         if b(0) == 0xfe {
             use brightkiln::imaging::color::Profile;
             a.set_monitor_profile([None, Some(Profile::display_p3()), Some(Profile::srgb())][b(1) as usize % 3].take());
         }
         t += 0.05;
         a.frame(t);
-        // files dragged out of a dialog (0.36 4c2) are in the folder the dialogs are kept to
+        // files dragged out of a dialog (0.36) are in the folder the dialogs are kept to
         for f in a.take_drag() {
             assert!(f.starts_with(files()), "dragged from outside: {}", f.display());
         }

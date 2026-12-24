@@ -288,7 +288,7 @@ unsafe extern "C" fn fixed_row(_user: *mut c_void, _h: i32, _p: u64, index: usiz
     bk_ui_row_add_cell(row, l.as_ptr() as *const c_char, l.len());
 }
 
-/// 0.36 4c2: rows dragged out of a view.
+/// 0.36: rows dragged out of a view.
 #[test]
 fn rows_are_dragged_out_through_c() {
     unsafe {

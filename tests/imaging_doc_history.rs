@@ -339,7 +339,7 @@ fn replacing_keeps_only_ids_the_document_gave() {
 
 #[test]
 fn pixel_edits_that_change_nothing_make_no_step() {
-    // a fix (2d1): an `edit_pixels` or `edit_mask` whose closure changed no pixel kept a step, which a script of
+    // a fix: an `edit_pixels` or `edit_mask` whose closure changed no pixel kept a step, which a script of
     // the session (recording only what changed) then lacked
     let mut doc = Document::new(8, 8, Depth::U8).unwrap();
     let id = doc.push(Layer::pixels("p", red(4, 4))).unwrap();

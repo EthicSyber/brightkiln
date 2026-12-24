@@ -1,4 +1,4 @@
-//! The C calls that changed shape in 0.36 1c1, in their old shapes (a handle or null, a value), built on the new
+//! The C calls that changed shape in 0.36, in their old shapes (a handle or null, a value), built on the new
 //! ones, so the older ABI tests keep checking behaviour unchanged. Imported by name, so they shadow the glob import
 //! of `brightkiln::*`. The new shapes themselves are tested in `tests/ffi_handles.rs`.
 #![allow(dead_code, clippy::missing_safety_doc)]

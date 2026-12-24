@@ -1,4 +1,4 @@
-//! The cost of C handles on hot drawing calls (0.36 1c1): many small calls, where a handle lookup weighs most.
+//! The cost of C handles on hot drawing calls (0.36): many small calls, where a handle lookup weighs most.
 //! `cargo test --release --no-default-features --test ffi_handles_bench -- --ignored --nocapture`
 //! prints one row per call: nanoseconds per call, best of 5.
 #![allow(clippy::missing_safety_doc)]

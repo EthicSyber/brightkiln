@@ -705,7 +705,7 @@ pub const ANCHORS: [Anchor; 9] = [
 pub const SAMPLERS: [Sampler; 6] =
     [Sampler::Nearest, Sampler::Bilinear, Sampler::CatmullRom, Sampler::Mitchell, Sampler::Lanczos3, Sampler::Box];
 
-/// A random geometry command (2d1) for the document as it is: crops (some to the selection, which may fail),
+/// A random geometry command for the document as it is: crops (some to the selection, which may fail),
 /// canvas and image sizes, orientations and rotations, keeping canvases small (only shrinking past 200 x 150).
 pub fn geometry(rng: &mut Lcg, d: &Document) -> Command {
     let (w, h) = (d.width(), d.height());
@@ -1017,7 +1017,7 @@ pub const ORIENTS: [Orientation; 8] = [
     Orientation::Rotate270,
 ];
 
-/// A random layer transform (2d2) for the document as it is: moves, free transforms and turns of any layer (some
+/// A random layer transform for the document as it is: moves, free transforms and turns of any layer (some
 /// locked, or naming a part it lacks: those fail), and moves and transforms of the selection's contents.
 pub fn layer_transform(rng: &mut Lcg, d: &Document) -> Option<Command> {
     let (w, h) = (d.width(), d.height());

@@ -4245,19 +4245,19 @@ The reference list (every `bk_img_` function, grouped):
   `bk_img_meta_text_count`, `_text`, `_text_info`, `_insert_text`, `_remove_text`, `_find_text`; raw PNG chunks
   (`BK_IMG_CHUNK_*`) `bk_img_meta_chunk_count`, `_chunk`, `_insert_chunk`, `_remove_chunk`; raw JPEG segments
   `bk_img_meta_segment_count`, `_segment`, `_insert_segment`, `_remove_segment`.
-- Operations (5c): one step as text (`{"gaussian_blur": {"sigma_x": 2}}`, a pipeline document's step) through
+- Operations: one step as text (`{"gaussian_blur": {"sigma_x": 2}}`, a pipeline document's step) through
   `bk_img_apply` (results in `BkImgImage`: a new raster and metadata), with the step's pictures and data by name from a
   sources handle (`bk_img_sources_new`, `_free`, `_live_handles`, `_add_image`, `_add_bytes`, `_count`, `_clear`;
   never from files); `bk_img_step_count`, `bk_img_step_name`, `bk_img_step_normalize`; `bk_img_orient` (EXIF 1 to
   8), `bk_img_auto_orient`. A control's cancel flag stops a step, and `bk_img_raster_convert`, while it runs.
-- Two images and data out (5c2; option kinds `BK_IMG_OPTIONS_BLEND`, `_COMPOSITE`, `_HISTOGRAM`, `_EDGES`,
+- Two images and data out (option kinds `BK_IMG_OPTIONS_BLEND`, `_COMPOSITE`, `_HISTOGRAM`, `_EDGES`,
   `_AUTO_LEVELS`, `_QUANTIZE`): `bk_img_blend`, `bk_img_composite` (a mask by name from a sources handle);
   histograms (`BkImgHistogramInfo`, `BkImgChannelCounts`, `BK_IMG_HIST_LUMA`) `bk_img_histogram`,
   `bk_img_histogram_free`, `_live_handles`, `_info`, `_bins`, `_channel`; `bk_img_auto_levels_settings` and `bk_img_auto_contrast_settings`
   (levels step text for `bk_img_apply`, freed with `bk_buffer_free`); `bk_img_edges` (magnitude and direction);
   palettes into 1 024 bytes: `bk_img_quantize` (one palette for several rasters), `bk_img_uniform_palette`,
   `bk_img_grey_palette`.
-- Pipelines (5d1; apply options as text: `limits`, `compose`): `bk_img_pipeline_new`, `_from_text`, `_load`,
+- Pipelines (apply options as text: `limits`, `compose`): `bk_img_pipeline_new`, `_from_text`, `_load`,
   `_to_text`, `_save`, `_clone`, `_free`, `_live_handles`, `_step_count`, `_step_name`, `_step_text`,
   `_insert_step`, `_remove_step`, `_apply`, `_apply_animated`, `_insert_custom` (code of your own:
   `BkImgCustomStep` with `run`, `release` and `user`; its errors through `bk_img_set_error`).

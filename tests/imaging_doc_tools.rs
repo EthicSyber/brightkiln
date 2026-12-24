@@ -1214,7 +1214,7 @@ fn the_overlay_follows_the_gesture() {
     let _ = Rect { x: 0, y: 0, w: 1, h: 1 };
 }
 
-// ------------------------------------------------------------------ free transform (3c2)
+// ------------------------------------------------------------------ free transform
 
 use brightkiln::imaging::doc::Resampling;
 use brightkiln::imaging::resample::{Projective, Sampler};
@@ -1450,7 +1450,7 @@ impl Rig {
     }
 }
 
-// ------------------------------------------------------------------ crop (3c2)
+// ------------------------------------------------------------------ crop
 
 /// What a crop of a box (centre, size, turn) does, as the documentation says.
 fn crop_cmds(h: &mut History, centre: (f64, f64), w: u32, hh: u32, theta: f64, delete: bool) {

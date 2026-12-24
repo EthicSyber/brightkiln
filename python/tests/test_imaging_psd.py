@@ -97,7 +97,7 @@ def test_sixteen_bit_from_psd_tools():
     assert [l.name for l in doc.layers] == ["first é", "grp", "clip"]
 
 
-# ------------------------------------------------------------------ writing (1b3b)
+# ------------------------------------------------------------------ writing
 
 def solid(w, h, rgba):
     return imaging.Raster.from_bytes(w, h, imaging.RGBA8, bytes(rgba) * (w * h))

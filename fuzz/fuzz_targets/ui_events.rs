@@ -1,6 +1,6 @@
 #![no_main]
-//! Event sequences on all of the UI's 0.34 additions: menus (3b1), modal dialogs (3b2a), colour pickers (3b2b) and
-//! thumbnail grids (3b3): a menu bar with submenus, a context menu, commands and shortcuts, a dialog with a text
+//! Event sequences on all of the UI's 0.34 additions: menus, modal dialogs, colour pickers and
+//! thumbnail grids: a menu bar with submenus, a context menu, commands and shortcuts, a dialog with a text
 //! input, a checkbox, a context menu and a colour picker of its own, built-in questions and colour dialogs stacked
 //! over it, a picker in the main tree, and a thumbnail grid of up to 10 000 items with the context menu too, driven
 //! by fuzzed pointer moves, buttons, the wheel, keys with modifiers, typed text, and changes from code (opening menus
@@ -18,15 +18,15 @@
 //! and alignments changed from code, the text fields' alignment, placeholders, IME compositions, the window's focus
 //! and the caret's theme keys; after every step each text field checks itself (`Ui::check_text_field`: positions
 //! that convert as counting does, the selection in order, rows in order and matching the caret line's layout, the
-//! caret found again by hit testing). 0.36 2a: positions are bytes; selections and replacements set from code at
+//! caret found again by hit testing). 0.36: positions are bytes; selections and replacements set from code at
 //! fuzzed offsets (inside characters too, which must be refused, and only those), the converters to characters and
-//! back checked against counting. 0.36 2b1: the rich label holds links (tagged spans, set again from code over
+//! back checked against counting. 0.36: the rich label holds links (tagged spans, set again from code over
 //! fuzzed ranges), hovered, clicked and walked by Tab; the hovered link and every link event name a link the label
-//! has. 0.36 2b2a1: the text area takes styles, cleared properties and links on fuzzed ranges, styles for its
+//! has. 0.36: the text area takes styles, cleared properties and links on fuzzed ranges, styles for its
 //! selection or the next typed text, rich text, undo and redo between the typing; its runs check themselves.
-//! 0.36 2b2b: the text area's links are hovered, Ctrl+clicked and opened by Ctrl+Enter, and copying and pasting
+//! 0.36: the text area's links are hovered, Ctrl+clicked and opened by Ctrl+Enter, and copying and pasting
 //! (plain too, with Shift) carries styles between it and the text input; a link event names a link its widget has.
-//! 0.36 2b3: with the first byte's top bit the text fields lay their lines out in chunks of a few bytes, and each
+//! 0.36: with the first byte's top bit the text fields lay their lines out in chunks of a few bytes, and each
 //! chunked line is checked against the line laid out whole.
 use brightkiln::actions::Mods;
 use brightkiln::keys::*;
@@ -188,7 +188,7 @@ fn build() -> (Ui, Vec<WidgetId>, Vec<CommandId>, WidgetId, WidgetId) {
             ws.push(ui.color_picker_part(p, part).unwrap());
         }
     }
-    // Find bars (0.36 3a3) of the text area and the dialog's text input.
+    // Find bars (0.36) of the text area and the dialog's text input.
     for (parent, field) in [(col, ws[4]), (body, field)] {
         let bar = ui.add_find_bar(parent, field).unwrap();
         ws.push(bar);
@@ -281,7 +281,7 @@ fn check(ui: &mut Ui, grid: WidgetId, given: &[u64], ws: &[WidgetId]) {
 }
 
 fuzz_target!(|data: &[u8]| {
-    // 0.36 2b3: with the first byte's top bit, text fields lay lines of more than a few bytes out in chunks (each
+    // 0.36: with the first byte's top bit, text fields lay lines of more than a few bytes out in chunks (each
     // checked against the line laid out whole by `check_text_field`).
     if data.first().is_some_and(|b| b & 0x80 != 0) {
         brightkiln::ui::set_text_chunks(16 + usize::from(data[0] & 15), 4 + usize::from(data[0] >> 4 & 7));
@@ -350,7 +350,7 @@ fuzz_target!(|data: &[u8]| {
             14 => {
                 ui.set_viewport(b(1) as u32 * 3, b(2) as u32 * 2);
             }
-            // rows dragged out (0.36 4c2): on and off
+            // rows dragged out (0.36): on and off
             15 if b(1) & 0xf0 == 0xf0 => {
                 let _ = ui.set_rows_drag_out(grid, b(2) & 1 == 0);
             }
@@ -438,7 +438,7 @@ fuzz_target!(|data: &[u8]| {
                     };
                 }
                 6 if b(1) & 0x40 != 0 => {
-                    // A find bar opened or closed from code (0.36 3a3), or keys of its own.
+                    // A find bar opened or closed from code (0.36), or keys of its own.
                     let bar = ws[ws.len() - [10, 5][b(1) as usize & 1]];
                     match b(1) >> 1 & 3 {
                         0 | 1 => {
@@ -462,7 +462,7 @@ fuzz_target!(|data: &[u8]| {
                     }
                 }
                 6 if b(1) & 0x80 != 0 => 'find: {
-                    // Finding and replacing (0.36 3a2) in the text input and the text area: a query, matches stepped
+                    // Finding and replacing (0.36) in the text input and the text area: a query, matches stepped
                     // through, one or all replaced; what is selected and counted is what a search of the text finds.
                     let w = ws[[2, 4][b(1) as usize & 1]];
                     let Some(text) = ui.text(w).map(str::to_string) else { break 'find };
@@ -517,7 +517,7 @@ fuzz_target!(|data: &[u8]| {
                     }
                 }
                 11 | 12 => 'area: {
-                    // The text area's styling (0.36 2b2a1): styles, clearing and links on fuzzed ranges, the
+                    // The text area's styling (0.36): styles, clearing and links on fuzzed ranges, the
                     // selection styled (or the next typed text), rich text given, the style of a range, undo and redo.
                     let w = ws[4];
                     if ui.kind(w) != Some(WidgetKind::TextArea) {

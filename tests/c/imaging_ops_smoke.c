@@ -1,4 +1,4 @@
-/* Imaging operations C API smoke test (5c): steps as text applied with bk_img_apply to a 37 x 23 picture, with a
+/* Imaging operations C API smoke test: steps as text applied with bk_img_apply to a 37 x 23 picture, with a
  * logo and a grey image given through a sources handle; the FNV-1a of each result's bytes is the value
  * tests/ffi_imaging_ops.rs checks against the Rust steps. Then orient and auto_orient, an option text error with
  * its place, a cancelled control; blending, compositing, edges, a histogram, auto levels settings and a palette
@@ -154,7 +154,7 @@ int main(void) {
     EXPECT(bk_img_apply(r, NULL, inv, strlen(inv), NULL, c, &out) == BK_ERR_CANCELLED);
     CHECK(bk_control_free(c));
 
-    /* two images and data out (5c2) */
+    /* two images and data out */
     BkImgRaster *o2 = NULL;
     const char *mul = "{\"mode\": \"multiply\"}";
     CHECK(bk_img_blend(r, r, mul, strlen(mul), NULL, &o2));

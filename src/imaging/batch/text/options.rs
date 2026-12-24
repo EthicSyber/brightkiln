@@ -192,7 +192,7 @@ impl ComposeOptions {
     }
 }
 
-// ---- option sets of the C and Python operations (5c2) ----
+// ---- option sets of the C and Python operations ----
 
 /// Reads option text whose visitor may name pictures: they are taken from `sources` (a name not there is an
 /// error naming it); files are never read.
@@ -322,7 +322,7 @@ pub(crate) fn quantize_to_text(v: &QuantizeOptions) -> Result<String, DataError>
     write_obj(v, super::steps::quantize_step)
 }
 
-// ---- run and apply options, inputs and outputs (5d) ----
+// ---- run and apply options, inputs and outputs ----
 
 text_names!(DryRun, "dry run", { DryRun::Off => "off", DryRun::Plan => "plan", DryRun::Process => "process" });
 

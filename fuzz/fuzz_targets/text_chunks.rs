@@ -1,10 +1,10 @@
 #![no_main]
-//! Long lines in chunks against whole ones (0.36 2b3), differential: two text areas get the same fuzzed text and
+//! Long lines in chunks against whole ones (0.36), differential: two text areas get the same fuzzed text and
 //! the same fuzzed steps, one laying lines of more than a fuzzed few dozen bytes out in chunks of a fuzzed size
 //! (`ui::set_text_chunks`), the other laying every line out whole. Steps: typing (words, tabs, long words, line
 //! breaks, long pastes), deleting, keys moving through rows, clicks at the same place in the text, selections,
 //! styling a range (rich areas), wrapping on and off, widths and alignments, IME compositions committed or not,
-//! undo and redo, and searches (0.36 3a2: their matches underlaid, one selected). After every step both are laid out and drawn, and they must agree: the text, the selection and
+//! undo and redo, and searches (0.36: their matches underlaid, one selected). After every step both are laid out and drawn, and they must agree: the text, the selection and
 //! the caret's affinity, the scrolling (lines that do not wrap: within a pixel, their widths being summed in another
 //! order), the glyphs drawn well inside the view found in the other's (within a 32nd of a pixel along x, a pixel
 //! without wrapping, and half a pixel down), and the rectangles drawn there (selection, caret, composition; those touching along a row joined, within a

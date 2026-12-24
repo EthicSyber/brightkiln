@@ -1,4 +1,4 @@
-"""0.36 1c1: every C object behind the Python classes is a checked handle; closing or dropping one frees it, and
+"""0.36: every C object behind the Python classes is a checked handle; closing or dropping one frees it, and
 the library's live counts come back to where they were."""
 import gc
 

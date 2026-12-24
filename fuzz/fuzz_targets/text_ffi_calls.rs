@@ -3,9 +3,9 @@
 //! freed; layouts made with options text, laid out again, hit tested and drawn; glyph bitmaps with altered glyphs;
 //! CSS normalized; Unicode calls; fonts added under fuzzed family names) on a small pool of handles, with arguments
 //! from the next bytes. Nothing may panic; rich text must stay what the same edits give in Rust, CSS and Unicode
-//! answers must be Rust's, layouts must cover their text, and calls on freed handles must say so. 0.36 2b1: spans
+//! answers must be Rust's, layouts must cover their text, and calls on freed handles must say so. 0.36: spans
 //! pushed with tags (kept as Rust keeps them), and hit testing by `bk_layout_span_at`, which must find one of the
-//! rich text's tagged spans holding the byte it hit. 0.36 2b2a1: a UI's rich text area driven by its C calls (rich
+//! rich text's tagged spans holding the byte it hit. 0.36: a UI's rich text area driven by its C calls (rich
 //! text from the pool, styles and cleared properties as fuzzed CSS and names on fuzzed ranges, links, undo), a Rust
 //! `Ui` taking the same calls beside it: the same answers, the same style of a range as CSS, and the same rich text
 //! read back.

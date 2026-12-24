@@ -1,4 +1,4 @@
-//! The find bar (0.36 3a3): opened by key and by call, the query from the selection or typed, stepping, replacing one
+//! The find bar (0.36): opened by key and by call, the query from the selection or typed, stepping, replacing one
 //! and all (in the text selected only), what it queues, its keys against shortcuts and dialogs, and what happens to
 //! it when its field changes or goes.
 

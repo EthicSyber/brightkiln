@@ -1,4 +1,4 @@
-"""brightkiln.imaging pipelines and batch runs (5d): Pipeline built from steps and text, applied; custom steps of
+"""brightkiln.imaging pipelines and batch runs: Pipeline built from steps and text, applied; custom steps of
 Python code (also on the run's worker threads, and their exceptions); Batch with inputs in memory and in folders,
 run with on_item in item order, cancelling from it and from a Control, the progress counts, exceptions in
 on_item; reports and their text; and no handles left behind."""

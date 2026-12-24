@@ -14,7 +14,7 @@ from collections import abc as _abc
 from collections import namedtuple as _namedtuple
 from ctypes import POINTER, c_char_p, c_float, c_int32, c_size_t, c_uint8, c_uint32, c_void_p
 
-__version__ = "0.35.0"
+__version__ = "0.36.0"
 
 
 def _load():

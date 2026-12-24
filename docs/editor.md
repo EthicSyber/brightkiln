@@ -4000,7 +4000,7 @@ if "--window" in sys.argv:
 
 **Limits.** The window is drawn by the software renderer (no GPU path for the app yet), every frame at 60 a second,
 and its position is not kept. Documents are not watched for changes on disk. The toolbox
-is text buttons (icons with 0.36). The layers panel's thumbnails show a layer's own pixels (not its opacity, mask
+is text buttons (icons come later). The layers panel's thumbnails show a layer's own pixels (not its opacity, mask
 or blend mode) and there is no mask thumbnail; the Text dialog shows the text's own colours
 without the display profile; Curves
 edits points only, Levels the master channel only, and the filter dialogs offer no convolution kernel. Merging

@@ -1,4 +1,4 @@
-//! Flat styles against nested spans (0.36 2b2a1).
+//! Flat styles against nested spans (0.36).
 
 use super::*;
 use crate::text::{DecorationStyle, Family, FontStyle, Rgba};

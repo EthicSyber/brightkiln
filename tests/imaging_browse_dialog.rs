@@ -925,7 +925,7 @@ fn golden_dialogs() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// 0.36 4c: files dragged from the table and the grid, several at once; the dialog stays open and as it was.
+/// 0.36: files dragged from the table and the grid, several at once; the dialog stays open and as it was.
 #[test]
 fn files_are_dragged_out() {
     let dir = temp("drag_out");

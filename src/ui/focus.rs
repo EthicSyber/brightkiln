@@ -304,7 +304,7 @@ impl Ui {
         if let Some(f) = self.focus.filter(|_| kind == Some(WidgetKind::TextArea)) {
             match code {
                 BK_K_RETURN | BK_K_KP_ENTER if ctrl || mods.contains(Mods::SUPER) => match self.area_link_at_caret(f) {
-                    // With the caret in a link (0.36 2b2b): open it.
+                    // With the caret in a link (0.36): open it.
                     Some(tag) => self.push_event(UiEvent { widget: f, kind: UiEventKind::LinkActivated { tag } }),
                     None => self.activate(f),
                 },

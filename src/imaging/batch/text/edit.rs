@@ -82,7 +82,7 @@ pub(crate) fn range_from_text(text: &str) -> Result<ColorRange, DataError> {
     read_obj(text, ColorRange::default(), range_fields)
 }
 
-// ------------------------------------------------------------------ painting (2c1)
+// ------------------------------------------------------------------ painting
 
 /// A stroke's tool, by name.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -177,7 +177,7 @@ pub(crate) fn pick_from_text(text: &str) -> Result<(u32, Sample), DataError> {
     read_obj(text, (0, Sample::Merged), fields)
 }
 
-// ------------------------------------------------------------------ fills, gradients and shapes (2c2)
+// ------------------------------------------------------------------ fills, gradients and shapes
 
 /// Where a fill matches colours, by name.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -389,7 +389,7 @@ pub(crate) fn shape_from_text(text: &str, id: LayerId, points: Option<Vec<[f32; 
     Ok(v.shape)
 }
 
-// ------------------------------------------------------------------ geometry (2d1)
+// ------------------------------------------------------------------ geometry
 
 /// A canvas size's settings: where the old canvas goes, and whether pixels outside are dropped.
 #[derive(Clone, Copy, Debug, Default)]

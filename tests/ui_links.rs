@@ -1,4 +1,4 @@
-//! Links in rich labels (0.36 2b1): tagged spans drawn in the theme's link colours, hovered with the hand cursor,
+//! Links in rich labels (0.36): tagged spans drawn in the theme's link colours, hovered with the hand cursor,
 //! opened by a click or by Enter with the keyboard focus, which Tab walks link by link.
 
 use brightkiln::actions::Mods;

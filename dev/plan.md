@@ -6,6 +6,9 @@ it did.
 0.35.0 (Type I) is released and tagged v0.35.0; its pieces are in the CHANGELOG's 0.35.0 section, grouped by area,
 and its open points are below.
 
+0.36.0 is written (5c2, below). Once `scripts/test_all.sh` passes on it: tag v0.36.0, push, read CI's first runs, then
+"Between 0.36 and 0.37" below, before 0.37 starts.
+
 ## Pieces
 
 Agreed from 082456a (v0.35.0). 0.36 is a pass over the whole library (ROADMAP) plus what 0.35 left open, in five
@@ -752,6 +755,15 @@ The `docs` job in `.github/workflows/ci.yml`, on the three systems as planned (p
 it from the `rust` and `gpu` jobs, `test_docs.py` from the `gpu` and `python` ones (Python 3.9 on Linux still runs it, for the
 examples' syntax). `rust` and `python` may take 60 minutes instead of 30, and pytest prints its slowest tests: what the first
 run after the push says decides the limits and what else to split. Next: 5c2.
+
+## 5c2: done
+
+The release: 0.36.0 in `Cargo.toml`, `Cargo.lock`, `bk_version()` and the Python package; the CHANGELOG's section grouped by
+area under a summary and "Moving from 0.35"; the README, ROADMAP and the last plan labels in the docs, demos and sources
+(kept only in test data that is compared as text). With this piece 5 and 0.36 are complete: `scripts/test_all.sh`, then the
+tag and the push. When 0.37 starts, this file's 0.36 pieces go (the CHANGELOG has them) and the open points stay.
+
+The aliases that go in 0.37 are the `#define`s under `BK_NO_DEPRECATED` in the header (`cbindgen.toml`).
 
 ## Between 0.36 and 0.37
 

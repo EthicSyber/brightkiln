@@ -56,7 +56,7 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
     assert!(lines.contains(&"3 pixels \"stripes\" multiply 0.500 clipped".to_string()), "{lines:?}");
     assert!(lines.contains(&"  5 pixels \"far hill\" normal 1.000 masked".to_string()), "{lines:?}");
     assert!(lines.contains(&"hiding warm changed 2 tiles".to_string()));
-    // the history (2a1)
+    // the history
     let k = lines.iter().position(|l| l.starts_with("history: 5 steps")).unwrap();
     assert_eq!(
         lines[k..k + 11],
@@ -74,7 +74,7 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
             "history: 4 to undo, 1 to redo",
         ]
     );
-    // the session as a script (2a2)
+    // the session as a script
     assert!(lines[k + 11].starts_with("session.json: ") && lines[k + 11].ends_with(" bytes, 10 entries"), "{lines:?}");
     assert_eq!(lines[k + 12..k + 14], ["played back: the same document", "hiding warm changed 2 tiles"]);
     let played = fs::read(a.0.join("history/played.png")).unwrap();
@@ -172,7 +172,7 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
             "view/zoom_800.png",
         ]
     );
-    // the lines up to the archive's, then OpenRaster's (1b2b)
+    // the lines up to the archive's, then OpenRaster's
     let n = lines.iter().position(|l| l.starts_with("copy.zip: ")).unwrap() + 1;
     assert!(lines[n - 8].starts_with("scene.bkimage: ") && lines[n - 8].ends_with(" bytes, read back equal"));
     assert_eq!(
@@ -213,7 +213,7 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
     );
     assert!(lines[n + 11].starts_with("scene.psd: ") && lines[n + 11].ends_with(" bytes, 3 warnings"));
     assert!(lines[n].starts_with("scene.ora: ") && lines[n].ends_with(" bytes, 3 warnings"), "{lines:?}");
-    // the selections (2b)
+    // the selections
     assert_eq!(
         lines[n + 24..n + 34],
         [
@@ -253,7 +253,7 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
     );
     assert!(lines[n + 48].starts_with("session.json: ") && lines[n + 48].ends_with(" bytes, 13 entries, with hashes"));
     assert_eq!(lines[n + 49], "played back: the same document");
-    // geometry (2d1)
+    // geometry
     assert_eq!(
         lines[n + 50..n + 60],
         [
@@ -272,7 +272,7 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
     );
     assert!(lines[n + 60].starts_with("session.json: ") && lines[n + 60].ends_with(" bytes, 12 entries"));
     assert_eq!(lines[n + 61], "played back: the same document");
-    // layer transforms (2d2)
+    // layer transforms
     assert_eq!(
         lines[n + 62..n + 77],
         [
@@ -296,7 +296,7 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
     );
     assert!(lines[n + 76].starts_with("session.json: ") && lines[n + 76].ends_with(" bytes, 16 entries"));
     assert_eq!(lines[n + 77], "played back: the same document");
-    // text layers (2d3)
+    // text layers
     assert_eq!(
         lines[n + 78..n + 88],
         [
@@ -331,7 +331,7 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
         ]
     );
     assert_eq!(lines[n + 100], "played back: the same document");
-    // the canvas view (3a)
+    // the canvas view
     assert_eq!(
         lines[n + 101..n + 111],
         [
@@ -347,7 +347,7 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
             "pyramid: 10 levels, level 2 is 80x50",
         ]
     );
-    // the editor's UI (3b)
+    // the editor's UI
     assert_eq!(
         lines[n + 111..n + 129],
         [
@@ -371,7 +371,7 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
             "ui: refused at line 2: f2 collides with f2 of file.save in that scope",
         ]
     );
-    // the editor's dialogs (3b2)
+    // the editor's dialogs
     assert_eq!(
         lines[n + 129..n + 148],
         [
@@ -396,7 +396,7 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
             "dialogs: Opacity: 85.0",
         ]
     );
-    // the editor's colours (3b2b)
+    // the editor's colours
     assert_eq!(
         lines[n + 148..n + 158],
         [
@@ -412,7 +412,7 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
             "colours: 2 changes, 9 images owned",
         ]
     );
-    // the editor's browser grid (3b3)
+    // the editor's browser grid
     assert_eq!(
         lines[n + 158..n + 169],
         [
@@ -450,7 +450,7 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
             "tools: played back: the same document",
         ]
     );
-    // colour management (4a4)
+    // colour management
     assert_eq!(
         lines[n + 183..],
         [
@@ -461,7 +461,7 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
             "color: P3 234 51 35 shows as [255, 0, 0, 255] on an sRGB display",
             "color: export_srgb.png embeds \"sRGB\"",
             "color: gamma18.icc, version 4.4, mntr RGB, 552 bytes",
-            // the image browser (4b3b): its disk cache's names are the MD5 of paths relative to its folder, the same
+            // the image browser: its disk cache's names are the MD5 of paths relative to its folder, the same
             // on every machine
             "browser: by name: old/, a.png, b.png, c.png, d.png",
             "browser: by size: old/, c.png, b.png, a.png, d.png (858, 969, 1624, 4023 bytes)",
@@ -476,7 +476,7 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
             "browser: save dialog offers \"Untitled.png\"",
             "browser: \"b.png\" exists: asked to replace it",
             "browser: saved pictures/b.png as {\"image\": {\"format\": {\"png\": {}}}}",
-            // guides, rulers, snapping and numbers (5a1)
+            // guides, rulers, snapping and numbers
             "guides: v 160.00, h 100.50, v 40.25",
             "guides: read back from .bkimage: v 160.00, h 100.50, v 40.25",
             "guides: read back from PSD: v 160.00, h 100.50, v 40.25 (1 warnings)",
@@ -502,7 +502,7 @@ fn the_demo_runs_and_the_thread_count_changes_nothing() {
     let flat = brightkiln::imaging::open(a.0.join("document/flat.png"), &Default::default()).unwrap().raster;
     let want = doc.flatten(&Default::default()).unwrap();
     assert_eq!(flat.convert(want.format(), &Default::default()).unwrap().to_bytes(), want.to_bytes());
-    // the archive holds the files, and its copy the same data with one name changed (1b2a)
+    // the archive holds the files, and its copy the same data with one name changed
     use brightkiln::compress::zip::{ZipLimits, ZipReader};
     let lab = &ta["archive/lab.zip"];
     let mut r = ZipReader::from_bytes(lab, &ZipLimits::default()).unwrap();

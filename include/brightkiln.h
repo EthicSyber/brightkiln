@@ -22052,10 +22052,9 @@ int32_t bk_img_view_set_settings(BkImgView *view,
                                  size_t len);
 
 /**
- * The view's rotation in degrees, clockwise, from 0 up to 360 (3c1: the view turns about its centre).
+ * The view's rotation in degrees, clockwise, from 0 up to 360 (the view turns about its centre).
  */
-int32_t bk_img_view_rotation(const BkImgView *view,
-                             double *degrees);
+int32_t bk_img_view_rotation(const BkImgView *view, double *degrees);
 
 /**
  * Turns the view to `degrees` clockwise (taken modulo 360) about its centre, keeping the canvas point there; quarter

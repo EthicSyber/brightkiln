@@ -475,7 +475,7 @@ impl Ui {
     }
 
     /// The link (its tag) under window pixel (x, y) of an enabled label, as last drawn, or of an enabled rich text
-    /// area (0.36 2b2b), as last laid out.
+    /// area (0.36), as last laid out.
     pub(super) fn link_at(&self, id: WidgetId, x: i32, y: i32) -> Option<u64> {
         let n = self.node(id).ok()?;
         if matches!(n.content, Content::Text(_)) {
@@ -551,7 +551,7 @@ impl Ui {
         Some(crate::Rect { x, y, w: (ox + x1.ceil() as i32 + 1) - x, h: (oy + y1.ceil() as i32 + 1) - y })
     }
 
-    /// The link under the pointer (0.36): the label (or rich text area, 2b2b) and the link's tag
+    /// The link under the pointer (0.36): the label (or rich text area) and the link's tag
     /// ([`RichText::push_tagged_span`]), as of the last pointer move. A status bar can show where it goes. A text
     /// area's link is reported whether or not Ctrl (Command) is held, though it opens only with it.
     ///

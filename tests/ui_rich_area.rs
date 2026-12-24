@@ -1,4 +1,4 @@
-//! Rich text areas (0.36 2b2a1): text areas holding rich text as flat runs, styling a range or the selection, what
+//! Rich text areas (0.36): text areas holding rich text as flat runs, styling a range or the selection, what
 //! typed text inherits, undo and redo of styling, and reading the style of a range back.
 
 use brightkiln::actions::Mods;

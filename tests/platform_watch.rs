@@ -1,4 +1,4 @@
-//! Folders watched through the system (0.36 4a2): each kind of change is told, a folder's end too, and the browser's
+//! Folders watched through the system (0.36): each kind of change is told, a folder's end too, and the browser's
 //! `Watcher` built on it finds what changed long before it would have read the folder again.
 
 use brightkiln::imaging::browse::{Change, Filter, ListOptions, Listing, Watcher};

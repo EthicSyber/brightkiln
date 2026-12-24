@@ -63,7 +63,7 @@ impl ShapedRun {
 
 impl Shaped {
     /// Bytes `range` of the shaped text (both ends grapheme cluster boundaries) as a text of their own, offsets from
-    /// `range.start`: each glyph as it was shaped, its kerning with the glyph after it included (0.36 2b3: a piece of
+    /// `range.start`: each glyph as it was shaped, its kerning with the glyph after it included (0.36: a piece of
     /// a long line cut again without shaping it again).
     pub(crate) fn slice(&self, range: Range<usize>) -> Shaped {
         let (a, b) = (range.start, range.end);
@@ -96,7 +96,7 @@ impl Shaped {
     }
 
     /// Put `other` (shaped text of its own) after this text's `at` bytes: a run (or style) going on into `other`'s
-    /// first is joined with it, as shaping the two texts as one would have made it (0.36 2b3).
+    /// first is joined with it, as shaping the two texts as one would have made it (0.36).
     pub(crate) fn append(&mut self, at: usize, other: Shaped) {
         for mut r in other.runs {
             r.range = r.range.start + at..r.range.end + at;

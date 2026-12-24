@@ -127,7 +127,7 @@ unsafe fn drain(ui: *mut BkUi, d: *mut BkImgFileDialog, b: *mut BkImgBrowser) {
         assert!(bk_img_file_dialog_handle(d, ui, &e) >= 0);
         let did = bk_img_browser_handle(b, ui, &e);
         assert!(did >= 0);
-        // files dragged out (0.36 4c2) are the root's own, whichever way they come
+        // files dragged out (0.36) are the root's own, whichever way they come
         let mut n = 0;
         if did == BK_IMG_BROWSER_DRAG_OUT as i32 {
             assert_eq!(bk_img_browser_event_path(b, 0, &mut n, null_mut(), 0, null_mut()), BK_OK);
@@ -212,7 +212,7 @@ fn names(l: &Listing) -> Vec<std::ffi::OsString> {
 unsafe fn script(data: &[u8]) {
     fresh();
     let root = dir().to_str().unwrap();
-    // some inputs watch the folder through the system: its changes are told and found (0.36 4a2)
+    // some inputs watch the folder through the system: its changes are told and found (0.36)
     let watched = data.first().is_some_and(|b| b & 0x0e == 0x0e).then(|| {
         let mut w = null_mut();
         let rc = bk_folder_watch_new(root.as_ptr() as *const c_char, root.len(), &mut w);

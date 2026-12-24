@@ -1,4 +1,4 @@
-"""The reference cases of the adjustment, resampling and compositing checks, through Python (5c): each case that
+"""The reference cases of the adjustment, resampling and compositing checks, through Python: each case that
 examples/adjust_reference.rs, examples/resample_reference.rs and examples/composite_reference.rs run in Rust (and
 test_adjust_reference.py, test_resample_reference.py and test_composite_reference.py check against numpy and
 scipy) is run again with brightkiln.imaging's step methods and `composite` on the same input, and must give the

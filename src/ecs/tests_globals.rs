@@ -1,4 +1,4 @@
-//! Piece 0.32 5a3b2: the world-transform cache agrees bit for bit with `global_opt` through edits and forgets.
+//! The world-transform cache agrees bit for bit with `global_opt` through edits and forgets.
 
 use super::transform::{global_opt, Globals};
 use super::*;

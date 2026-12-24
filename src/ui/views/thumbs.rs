@@ -283,7 +283,7 @@ impl Ui {
 
     /// Drop every grid's copies made for another physical side, after a new scale: done here and not only at a
     /// grid's layout, since a grid that is not laid out (hidden, or in a tab that does not show) would keep copies
-    /// larger than its boxes (0.36 2x, found by `ui_events`).
+    /// larger than its boxes (0.36, found by `ui_events`).
     pub(in crate::ui) fn grids_restale(&mut self) {
         for i in 0..self.nodes.len() {
             let id = WidgetId(i as u32 + 1);

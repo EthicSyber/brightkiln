@@ -2,7 +2,7 @@
 //! `find_prefix`, Space inside a search, printable keys kept from shortcuts), rubber-band selection (from empty
 //! space and from rows past their text, Shift and Ctrl, Escape, a plain click clearing, scrolling while past the
 //! edge), rows dragged among their siblings (lists, trees, grids, Escape), a thumbnail grid's display map, dialogs
-//! of a fixed size, Tab completing in a text input (4b2c), and the golden images of a band and of a moved row's line. Regenerate the images with
+//! of a fixed size, Tab completing in a text input, and the golden images of a band and of a moved row's line. Regenerate the images with
 //! BRIGHTKILN_UPDATE_GOLDEN=1 cargo test --test ui_view_gestures
 
 #[path = "support/ui_thumb_scene.rs"]
@@ -750,7 +750,7 @@ fn tree_rows_move_anywhere_when_asked() {
     assert!(ui.set_rows_move_anywhere(list, true).is_err());
 }
 
-// ---- rows dragged out (0.36 4c) ----
+// ---- rows dragged out (0.36) ----
 
 #[test]
 fn rows_are_dragged_out_of_a_view() {

@@ -21,7 +21,7 @@ What is in today:
   Unicode 17.0's grapheme clusters, words, line breaks and terminal cell widths; bk_sans, a built-in font for Latin,
   Greek and Cyrillic.
 - **UI**: brightkiln's own GUI toolkit, for game menus and HUDs as well as docked tool panels with lists, trees,
-  tables, text editing, inspectors, menus and shortcuts.
+  tables, plain and rich text editing with links and find and replace, inspectors, menus and shortcuts.
 - **Entities**: an ECS with systems, events, a transform hierarchy, prefabs, and syncs to physics, particles and
   the camera.
 - **Data**: JSON, XML, CSV and a binary form in one value tree, streamed or mapped to your own types.
@@ -34,6 +34,8 @@ What is in today:
   scripted with no window for demos and tests.
 - **Sound**: decoding WAV, AIFF, CAF, FLAC, Ogg Vorbis and MP3, synthesis, a mixer with buses and effects,
   streaming, a soundboard, and output on macOS, Linux and Windows.
+- **Platform services**: the system's time zones, folders watched for changes, monitors' colour profiles, and files
+  dragged out of a window to other programs.
 
 Web documents, numerics, a terminal, 3D, animation, modeling, video and more come next: see the [roadmap](ROADMAP.md).
 
@@ -372,7 +374,7 @@ actions); themes and per-widget styles (also as text files); any font; a scale f
 per widget; and an immediate-style helper (`if im.button("Play"):`) for panels rebuilt from game state each frame.
 For tools and editors it has splits, tabs and scroll boxes, docking with floating windows and saved layouts,
 virtualized lists, trees and tables fed from your own data, text areas with selection, undo, the clipboard and IME
-input (wrapping, alignment, placeholders and styled rich text), labels that wrap, cut with an ellipsis and show rich
+input (wrapping, alignment, placeholders, styled rich text with links, find and replace with a ready-made bar), labels that wrap, cut with an ellipsis and show rich
 text and links, property inspectors, widget animation, and menu bars, context menus and keyboard shortcuts running
 shared commands (saved as text for user settings). It draws on a `Surface`, a GPU `Canvas`, or through your own
 renderer from its draw list.
@@ -445,6 +447,27 @@ The same from Rust (`brightkiln::ecs`) and C (`bk_ecs_*`). Try `python3 demos/ec
 `python3 demos/ui/editor_demo.py` (a level editor over a world). See the
 [tutorial](docs/tutorial.md#17-entities-and-systems), the [Python reference](docs/reference.md#ecs) and the
 [C API](docs/c-api.md#entities-and-systems).
+
+## Platform services
+
+What brightkiln asks the operating system itself, with no library in between: the local time zone or any other by name,
+with its changes past and to come; whether something in a folder has changed; each monitor's ICC profile; and drags of
+files from a window to other programs.
+
+```python
+import os, tempfile
+from brightkiln import platform
+
+here = platform.TimeZone.local()                       # or .named("Europe/Paris"), .from_posix("CET-1CEST,M3.5.0,M10.5.0/3")
+print(here.name, here.at(0))                           # the date and time there when 1970 began in UTC
+with tempfile.TemporaryDirectory() as folder, platform.FolderWatch(folder) as watch:
+    open(os.path.join(folder, "new.txt"), "w").close()
+    assert watch.wait(10)                              # in a frame loop: if watch.changed(): ...
+```
+
+The same from Rust (`brightkiln::platform`) and C (`bk_time_zone_*`, `bk_folder_watch_*`); the profiles and the drags are
+calls of the windows (`get_monitor_profile`, `drag_files`). See the [Python reference](docs/reference.md#platform) and the
+[C API](docs/c-api.md#time-zones).
 
 ## Data formats
 
@@ -726,9 +749,10 @@ why Cargo.toml's license is `(MIT OR Apache-2.0) AND Unicode-3.0`.
 - Imaging: hierarchical JPEG is not read. TIFF pages are written with JPEG compression at 8 bits and baseline only;
   JPEG files get no DAC segment (default arithmetic conditioning) and scan scripts of at most 32 scans. Decoders and
   encoders check a cancel flag only before they start. Smaller animation frames are chosen one frame at a time from a
-  quick estimate, keeping every pixel exact. From C and Python a batch's output format, existing-file rule and open
-  options are set through a batch document; paths are UTF-8; the C demo is POSIX only. Colour management applies
+  quick estimate, keeping every pixel exact. The C demo is POSIX only. Colour management applies
   ICC matrix/TRC (RGB) and grey TRC profiles; other kinds (lookup tables, CMYK, Lab) are kept, not applied.
+- Platform services: a folder watch does not say what changed, and does not look into subfolders. Files are not dragged
+  out, nor monitors' profiles read, on Wayland.
 - Image editor: the app's window is drawn by the software renderer (no GPU path yet), and its toolbox is text
   buttons. Files are not watched for changes while open. See the guide's limits in each chapter.
 - The callback loop never uses timer-based waiting: macOS may not fire timers while a window is held, so it always polls and
@@ -746,8 +770,8 @@ why Cargo.toml's license is `(MIT OR Apache-2.0) AND Unicode-3.0`.
   is skipped.
 - On macOS a *polling* loop (`events()` + `flip()`) freezes while you drag a window edge, because the OS blocks it. The
   callback loop, `run()`, is built to avoid that: it keeps drawing during the drag. It is tested on Linux for frames,
-  events, resizing and screen pixels; the macOS drag itself still needs checking by hand (`bounce_gpu -- --run`, or
-  `demos/windows/bounce_gpu.py`).
+  events, resizing and screen pixels; the macOS drag itself still needs checking by hand (`cargo run --release --features gpu --example
+  bounce_gpu`, or `demos/windows/bounce_gpu.py`).
 - Gamepads have been checked on real hardware only on macOS (an Xbox Wireless Controller over Bluetooth). The Linux
   (evdev) and Windows (XInput) backends, and their rumble, are tested against fakes only; on Linux no pad is marked
   known until one is checked. The PlayStation and Switch Pro tables are written from those pads' declared HID usages

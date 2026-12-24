@@ -2,7 +2,7 @@
 //!
 //! **Decoding** a code `k` of `max` (255 or 65535): each colour channel's `curve.eval(k / max)` rounded to `f32`;
 //! alpha `k / max` as `f32` (the converter's rule). **Encoding** a linear value `L` (`f32`): the number of
-//! thresholds `t <= L` of 4a1's rule ([`Transform`](super::Transform), step 3: the curve inverted through its
+//! thresholds `t <= L` of the rule ([`Transform`](super::Transform), step 3: the curve inverted through its
 //! rising envelope; values outside 0..1 clip, NaN gives 0); alpha `round(clamp(a, 0, 1) · max)` (NaN 0). The
 //! linear values are those of the profile's own primaries (no matrix): a linear-tagged raster of them.
 

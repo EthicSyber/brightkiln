@@ -1,4 +1,4 @@
-//! 0.36 1c3: setters that cannot lose a change (C's masked updates of layers, metadata, animations and physics
+//! 0.36: setters that cannot lose a change (C's masked updates of layers, metadata, animations and physics
 //! settings; whole-list replaces of metadata entries), batch settings, `export_layers_to` giving paths, and the
 //! public quantizing forms against `bk_img_quantize`.
 use brightkiln::imaging::batch::{Existing, OutputFormat};
