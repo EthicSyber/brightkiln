@@ -1,0 +1,41 @@
+# Builds the website (scripts/build_site.py, with the Rust reference), follows its links and publishes it to GitHub Pages on
+# every push to main. Once, before the first run: Settings > Pages > Build and deployment > Source: GitHub Actions.
+name: pages
+on:
+  push: { branches: [main] }
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One publication at a time; a run that has started finishes.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { cache-directories: target/site-doc }
+      - run: sudo apt-get update && sudo apt-get install -y libx11-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+      - run: python3 scripts/build_site.py --rust --check
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: target/site }
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

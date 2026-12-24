@@ -25,8 +25,10 @@ try { const t = localStorage.getItem("theme"); if (t) document.documentElement.d
   <button type="button" class="open-menu" aria-expanded="false" aria-controls="menu">Menu</button>
   <a class="name" href="{{root}}"><img src="{{root}}images/icon-64.png" alt="" width="36" height="36">brightkiln</a>
   <nav aria-label="Main">
-    <a href="{{tutorial}}">Tutorial</a>
-    <a href="{{repo}}/blob/main/ROADMAP.md" rel="external">Roadmap</a>
+    <a href="{{root}}tutorial/python/" data-tutorial>Tutorial</a>
+    <a href="{{root}}guides/">Guides</a>
+    <a href="{{root}}reference/">Reference</a>
+    <a href="{{root}}roadmap/">Roadmap</a>
     <a href="{{repo}}" rel="external">GitHub</a>
   </nav>
   <div class="search" role="search">
@@ -40,6 +42,9 @@ try { const t = localStorage.getItem("theme"); if (t) document.documentElement.d
 </header>
 {{body}}
 <footer>
+  <nav aria-label="Site"><a href="{{root}}tutorial/">Tutorial</a> <a href="{{root}}guides/">Guides</a>
+  <a href="{{root}}guides/demos/">Demos</a> <a href="{{root}}reference/">Reference</a> <a href="{{root}}roadmap/">Roadmap</a>
+  <a href="{{root}}changelog/">Changelog</a> <a href="{{repo}}" rel="external">GitHub</a></nav>
   <p>brightkiln {{version}}. Free to use under the <a href="{{repo}}/blob/main/LICENSE-MIT" rel="external">MIT</a> or
   <a href="{{repo}}/blob/main/LICENSE-APACHE" rel="external">Apache 2.0</a> licence, whichever suits you.
   Copyright © 2026 EthicSyber.</p>

@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import shutil
 import sys
 
 import pytest
@@ -19,16 +20,66 @@ def markdown(text):
     return md.blocks(lines, 0)
 
 
-def test_the_site_builds(tmp_path):
-    site = build_site.Site(str(tmp_path / "site"))
+@pytest.fixture(scope="module")
+def built(tmp_path_factory):
+    """The whole site but cargo doc's pages, and where it is."""
+    out = tmp_path_factory.mktemp("site") / "site"
+    site = build_site.Site(str(out))
     site.build()
-    assert (tmp_path / "site" / "index.html").exists() and site.pages
-    for page in site.pages:
-        text = (tmp_path / "site" / page.url / "index.html").read_text(encoding="utf-8")
-        assert text.count("<h1") == 1 and "\0" not in text and "{{" not in re.sub(r"<pre.*?</pre>", "", text, flags=re.S), page.url
-        assert len(re.findall(r'<a [^>]*data-language="(\w+)"', text)) == 3, page.url
-    index = json.loads((tmp_path / "site" / "search.json").read_text(encoding="utf-8"))
-    assert {address.split("#")[0] for _, _, address, _ in index} == {p.url for p in site.pages}
+    return site, out
+
+
+def page(out, url):
+    return (out / url / "index.html").read_text(encoding="utf-8")
+
+
+def test_the_site_builds(built):
+    site, out = built
+    for url in site.urls:
+        text = page(out, url)
+        assert text.count("<h1") == 1 and "\0" not in text and not re.search(r"\{\{\w+\}\}", text), url
+        assert len(re.findall(r'aria-current="page"', text)) == (url != ""), url
+    index = json.loads((out / "search.json").read_text(encoding="utf-8"))
+    assert {address.split("#")[0] for _, _, address, _ in index} >= {p.url for p in site.pages}
+
+
+def test_every_link_resolves(built):
+    broken, links = build_site.check(str(built[1]))
+    assert not broken, "\n".join(broken)
+    assert links > 10000
+
+
+def test_the_check_finds_broken_links(built, tmp_path):
+    out = tmp_path / "site"
+    shutil.copytree(built[1], out)
+    wrong = {"../nowhere/": "no such page", "#nowhere": "no such anchor", "../../roadmap/#nowhere": "no such anchor",
+             "../../../other/": "outside the site", build_site.REPO + "/blob/main/nothing.md": "not in the repository",
+             build_site.REPO + "/blob/main/README.md#nowhere": "no such heading"}
+    file = out / "guides" / "audio" / "index.html"
+    text = file.read_text(encoding="utf-8")
+    file.write_text(text + "".join(f'<a href="{x}">x</a>' for x in wrong) + '<p id="top">twice</p>', encoding="utf-8")
+    broken, _ = build_site.check(str(out))
+    for link, why in wrong.items():
+        assert f"guides/audio/index.html: {link} ({why})" in broken, broken
+    assert "guides/audio/index.html: two anchors #top" in broken and len(broken) == len(wrong) + 1
+
+
+def test_the_addresses_stay():
+    """Other sites link to these: a page that moves breaks their links, and 0.38's site keeps them too."""
+    site = build_site.Site("")
+    urls = {p.url for p in site.pages}
+    for language in build_site.LANGUAGES:
+        chapters = [p for p in site.tutorials[language].pages if p.number]
+        assert [p.number for p in chapters] == list(range(1, len(chapters) + 1))
+        assert f"tutorial/{language}/sprites-and-transforms/" in urls and f"tutorial/{language}/" in urls
+    assert {"guides/audio/the-mixer/", "guides/image-editor/", "reference/python/windows-and-input/", "reference/c/collision/",
+            "roadmap/", "changelog/0.36.0/"} <= urls
+    assert all(re.fullmatch(r"([a-z0-9._-]+/)+", u) for u in urls), sorted(urls)
+
+
+def test_the_documents_are_all_there():
+    paths = {f"docs/{name}" for name in os.listdir(os.path.join(ROOT, "docs")) if name.endswith(".md")}
+    assert paths <= set(build_site.Site("").docs), "a guide in docs/ is not in scripts/build_site.py's lists"
 
 
 @pytest.mark.parametrize("text, expected", [
@@ -41,6 +92,12 @@ def test_the_site_builds(tmp_path):
 ])
 def test_markdown(text, expected):
     assert markdown(text) == expected
+
+
+def test_plain_text_keeps_the_stars_that_are_its_own():
+    assert build_site.plain("**a** *b* `f(x, *, y)` 2 * 3 [c](d)") == "a b f(x, *, y) 2 * 3 c"
+    assert build_site.plain("f(a, *, b=1, **options)") == "f(a, *, b=1, **options)"
+    assert build_site.short("Surface.blit(src, dest=(0, 0), *, scale=None)") == "Surface.blit()"
 
 
 def test_a_table_keeps_a_bar_in_code():
@@ -64,18 +121,26 @@ def test_colouring_keeps_the_code():
                 assert html.unescape(shown) == html.unescape(html.escape(code, quote=False)), name
 
 
-def test_links_that_lead_nowhere_stop_the_build(tmp_path):
-    site = build_site.Site(str(tmp_path))
-    page = site.pages[0]
+def test_links_that_lead_nowhere_stop_the_build():
+    site = build_site.Site("")
+    first = site.tutorials["python"].pages[0]
     for target in ("missing.md", "tutorial.md#no-such-heading", "#no-such-heading"):
         with pytest.raises(build_site.SiteError):
-            site.link(page, target)
+            site.link(first, target)
 
 
-def test_the_home_page_is_filled_in(tmp_path):
-    site = build_site.Site(str(tmp_path))
-    site.home()
-    text = (tmp_path / "index.html").read_text(encoding="utf-8")
-    assert "<h1>Raw material, Forged from the Kiln</h1>" in text and "{{" not in text
+def test_a_file_named_in_code_is_a_link_but_not_inside_one():
+    site = build_site.Site("")
+    first = site.tutorials["python"].pages[0]
+    md = build_site.Markdown(None, lambda t: site.link(first, t), None, file=lambda path: site.file(first, path))
+    assert md.inline("`docs/keys.md`") == '<a href="../../guides/key-codes/"><code>docs/keys.md</code></a>'
+    assert md.inline("[`docs/keys.md`](audio.md)") == '<a href="../../guides/audio/"><code>docs/keys.md</code></a>'
+    assert md.inline("`docs/nothing.md`") == "<code>docs/nothing.md</code>"
+
+
+def test_the_home_page(built):
+    site, out = built
+    text = page(out, "")
+    assert "<h1>Raw material, Forged from the Kiln</h1>" in text
     assert all(site.counts().values()), site.counts()
     assert re.findall(r'data-program="(\w+)"', text) == ["python", "rust", "c"]

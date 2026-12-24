@@ -103,7 +103,7 @@ A grid of RGBA pixels in memory. Created fully transparent.
 
 ### Surface(size)
 
-`size` is `(width, height)` in pixels, whole numbers from 0 to 2**32 - 1. A surface may hold at most 2**28
+`size` is `(width, height)` in pixels, whole numbers from 0 to `2**32 - 1`. A surface may hold at most `2**28`
 pixels; asking for more raises `MemoryError`. Negative or non-integer sizes raise `ValueError`.
 
 ### Surface.fill(color)
@@ -441,7 +441,7 @@ A tagged span found by hit testing (`text.Layout.span_at`, 0.36): `tag`, and its
 Text with a root style (a `Style`, CSS text or None: the default family at 16 pixels, black) and spans that nest.
 `text.RichText.text`, `text.RichText.root` and `text.RichText.spans` read it; `text.RichText.set_root(style)`
 replaces the root style; `text.RichText.push_span(start, end, style, tag=0)` adds a span (apart from, inside or
-around each one there; the same range as another overrides it; `tag`, 0.36, 0 to 2**64 - 1, see `text.Span`); `text.RichText.replace_range(start, end, text)` edits the text,
+around each one there; the same range as another overrides it; `tag`, 0.36, 0 to `2**64 - 1`, see `text.Span`); `text.RichText.replace_range(start, end, text)` edits the text,
 spans carried along as an editor carries them; `text.RichText.copy()` (also `copy.copy`); `text.RichText.close()`.
 
 ### text.FontSet()
@@ -2559,7 +2559,7 @@ the motion went deeper; `t` is then 0). Read-only; compares with `==`.
 ### collide.SpatialGrid(cell_size)
 
 Shapes in a sparse grid of square cells (about the size of a typical shape works well). Each shape gets an id, an
-int counting up from 1 and never reused, even after `clear`, and holds a number of yours (`data`, 0 to 2**64 - 1).
+int counting up from 1 and never reused, even after `clear`, and holds a number of yours (`data`, 0 to `2**64 - 1`).
 Calls about an id the grid does not hold answer None or False. Queries, casts and slides take `ignore`, one id to pass
 through (0 ignores nothing). Every list comes back sorted by id. It holds a native object, freed when collected or at
 once by `close()` or a `with` block; usable from any thread. `len(grid)`, `id in grid` and `for id in grid` work.
@@ -2740,7 +2740,7 @@ Adds a body of `shape` and returns its `Body`. `kind` is `"static"`, `"kinematic
 `mass` of 0 means `density` times the shape's area (a dynamic `Segment` has no area, so it needs a mass); static and
 kinematic bodies have no mass. `restitution` is bounciness from 0 to 1, `friction` 0 for ice; `layer` and `mask`
 work as in `SpatialGrid.set_layers`; a `sensor` reports overlaps and pushes nothing; `data` is a number of yours (0
-to 2**64 - 1). A negative or non-finite number raises `ValueError`.
+to `2**64 - 1`). A negative or non-finite number raises `ValueError`.
 
 ### World.body(id)
 
@@ -2895,7 +2895,7 @@ triggers, damage zones. Settable.
 
 ### Body.data
 
-A number of yours, 0 to 2**64 - 1: what kind of thing the body is, or an index into your own list. Settable.
+A number of yours, 0 to `2**64 - 1`: what kind of thing the body is, or an index into your own list. Settable.
 
 ### Body.set_layers(layer, mask)
 
@@ -3103,7 +3103,7 @@ True while a shake runs.
 
 ### Camera.shake_seed
 
-The shake's seed (an int 0 to 2**32 - 1, default 0). The shake is noise from the seed, not the clock: the same seed
+The shake's seed (an int 0 to `2**32 - 1`, default 0). The shake is noise from the seed, not the clock: the same seed
 and the same calls give the same shake.
 
 ### Camera.shake_offset
@@ -3165,7 +3165,7 @@ Id 0 is an empty cell and id n shows frame n - 1 of a `TileSet`'s sheet. The top
 
 A quarter turn clockwise is `DIAG | FLIP_X`, a half turn `FLIP_X | FLIP_Y` and a quarter turn anticlockwise
 `DIAG | FLIP_Y`. `tiles.FRAME_MASK` keeps an id's frame bits (`id & FRAME_MASK` is the frame plus 1), and
-`tiles.MAX_CELLS` (2**24) is the most cells a layer can have.
+`tiles.MAX_CELLS` (`2**24`) is the most cells a layer can have.
 
 ```python
 import brightkiln as bk
@@ -3245,7 +3245,7 @@ The bits of an id that number the frame: `id & FRAME_MASK` is 0 for an empty cel
 
 ### tiles.MAX_CELLS
 
-The most cells a layer can have, 2**24.
+The most cells a layer can have, `2**24`.
 
 ### tiles.tile_id(frame, flip_x=False, flip_y=False, diag=False)
 
@@ -3495,7 +3495,7 @@ level.
 
 Rebuilds what is out of date and brings `target` (a `collide.SpatialGrid` or `collide.World`) in line: changed
 chunks' old shapes are removed and their new rectangles added, on layers `layer_bits` colliding with `mask`, with user
-data `data` (0 to 2**64 - 1). In a `World` they are static bodies with this `friction` and `restitution`. Changed
+data `data` (0 to `2**64 - 1`). In a `World` they are static bodies with this `friction` and `restitution`. Changed
 options re-add every shape. Call it after each batch of edits (once a frame is fine: with nothing invalidated it does
 nothing).
 
@@ -3598,7 +3598,7 @@ The next number, any 32-bit unsigned int.
 
 ### Rng.next_f32()
 
-The next number from 0 up to but not including 1, in steps of 2**-24.
+The next number from 0 up to but not including 1, in steps of `2**-24`.
 
 ### Rng.range(a, b)
 
@@ -6249,7 +6249,7 @@ The row a dialog's buttons are in (right-aligned under the body).
 
 ### Ui.add_dialog_button(dialog, text, result)
 
-Add a button to a dialog's row answering `result` (an int from 0 to 2**32 - 1): clicking it, or Enter while it is the
+Add a button to a dialog's row answering `result` (an int from 0 to `2**32 - 1`): clicking it, or Enter while it is the
 default, queues ``"clicked"`` and then closes the dialog with ``"dialog_closed"`` carrying `result` (or, while the
 dialog holds, queues ``"dialog_response"``).
 
@@ -8993,7 +8993,7 @@ and `AudioStream.duration` (seconds) are the file's; the last two are `None` if 
 
 ### AudioStream.read(frames=4096)
 
-Before it is played, a stream is a decoder: the next `frames` frames (1 to 2**20) as a new `AudioBuffer`, or `None` at the
+Before it is played, a stream is a decoder: the next `frames` frames (1 to `2**20`) as a new `AudioBuffer`, or `None` at the
 end. The samples are exactly those `audio.load` gives. `AudioStream.position` is the next frame `read` gives.
 
 ### AudioStream.seek(frame, control=None)
@@ -9050,7 +9050,7 @@ Stop the sound (the same as `AudioOutput.close()`). Its mixer stays usable for r
 
 ## Limits
 
-- A surface has at most 2**28 pixels; a decoded image at most 16384 pixels per side.
+- A surface has at most `2**28` pixels; a decoded image at most 16384 pixels per side.
 - Font sizes are 1 to 512 pixels.
 - Coordinates must fit a signed 32-bit integer.
 - Transformed blits sample the nearest pixel (no smoothing), and scales outside 1/1024 to 1024 draw nothing.

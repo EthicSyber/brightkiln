@@ -3712,9 +3712,9 @@ stored codes, 0 to 255 or 0 to 65535) and the selection's size (the canvas's whe
 
 ### Filter and adjustment dialogs
 
-Image > Adjustments and the Filter menu open a **dialog** for the step on the target layer (or on its mask, with Edit
-> Paint on Mask on), inside the selection when there is one. Each option is a slider with a number field (or a check
-box, or a choice button); a number typed takes effect as it is typed, and Enter is OK. The canvas shows a
+Image > Adjustments and the Filter menu open a **dialog** for the step on the target layer (or on its mask, with
+Edit > Paint on Mask on), inside the selection when there is one. Each option is a slider with a number field (or a
+check box, or a choice button); a number typed takes effect as it is typed, and Enter is OK. The canvas shows a
 **preview**, computed on a thread of its own while the values change, with its progress on the dialog's status line
 (see [Previews](#previews)); the **Preview** check box shows the layer as it is instead. **OK** applies the step as one
 history step (waiting for the filter to finish), and **Cancel** (or Escape) puts everything back.

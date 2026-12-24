@@ -4318,8 +4318,8 @@ The reference list (every `bk_img_` function, grouped):
   `bk_img_doc_orient` (EXIF orientation 1 to 8, exact) and `bk_img_doc_rotate` (any angle, the canvas growing
   to fit).
 - Layer transforms (0.34; a step of the history each; settings as JSON text: `sampler`, and `parts` (`both`,
-  `content`, `mask`)). Projective maps are nine doubles, row by row (`x' = (a·x + b·y + c) / w`, `y' = (d·x + e·y
-  + f) / w`, `w = g·x + h·y + i`): `bk_img_projective_from_affine` (six doubles), `bk_img_projective_quad` (a
+  `content`, `mask`)). Projective maps are nine doubles, row by row (`x' = (a·x + b·y + c) / w`,
+  `y' = (d·x + e·y + f) / w`, `w = g·x + h·y + i`): `bk_img_projective_from_affine` (six doubles), `bk_img_projective_quad` (a
   rectangle onto four corners), `bk_img_projective_then`, `bk_img_projective_inverse`, `bk_img_projective_apply`;
   images go through one with the `project` step of `bk_img_apply`. `bk_img_doc_content_bounds` (the box of what a
   layer shows, which flips and turns pivot on), `bk_img_doc_translate` (whole pixels), `bk_img_doc_transform`
@@ -4329,8 +4329,8 @@ The reference list (every `bk_img_` function, grouped):
 - Text layers (0.34, rich text since 0.35; a step of the history each; text and settings as JSON text: `text`,
   `style` (the root style as CSS declarations), `spans` (`[{"start", "end", "style"}]`, byte ranges that nest),
   `frame` (`"point"` or `{"area": {"width", "height"}}`), 0.34's `size`, `color` and `line_spacing` (for the root
-  style), `align` (`left`, `centre`, `right`, `justify`), `placement` (six doubles `a, b, c, d, e, f`: `x' = a·x + b·y
-  + c`, `y' = d·x + e·y + f`, text space to canvas) and `antialias`; a font as `BkImgTextFont`, a TrueType or
+  style), `align` (`left`, `centre`, `right`, `justify`), `placement` (six doubles `a, b, c, d, e, f`:
+  `x' = a·x + b·y + c`, `y' = d·x + e·y + f`, text space to canvas) and `antialias`; a font as `BkImgTextFont`, a TrueType or
   OpenType file's bytes and face, null for the built-in bk_sans; bytes out freed with `bk_buffer_free`):
   `bk_img_doc_add_text`, `bk_img_doc_set_text` (the keys given change), `bk_img_doc_set_text_font`,
   `bk_img_doc_text` (text and settings), `bk_img_doc_text_font` (the file's bytes, face and whether it is built in),

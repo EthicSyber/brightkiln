@@ -1,3 +1,3 @@
-# pre-site s1: the site's script, look, home page and one chapter; notes and commit IDs (no library code changes)
+# pre-site s2: every page of the site, the link check, the Pages workflow; three repairs in the docs (no library code changes)
 pytest test_site.py
 pytest test_docs.py

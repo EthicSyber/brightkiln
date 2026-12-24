@@ -1,0 +1,42 @@
+/* The Rust reference (cargo doc) in the website's colours. scripts/build_site.py --rust puts this in each of its pages. */
+@font-face { font-family: bk_sans; src: url(/brightkiln/bk_sans.ttf) format("truetype"); font-display: swap; }
+
+:root[data-theme="dark"], :root[data-theme="ayu"] {
+  --main-background-color: #1b1f29; --main-color: #ece8dd; --sidebar-background-color: #14171f;
+  --sidebar-background-color-hover: #262e3e; --sidebar-border-color: #323a4b; --border-color: #323a4b;
+  --headings-border-bottom-color: #323a4b; --code-block-background-color: #14171f; --button-background-color: #14171f;
+  --table-alt-row-background-color: #171b24; --link-color: #5cc8f5; --sidebar-link-color: #c5c9d1;
+  --sidebar-current-link-background-color: #262e3e; --mod-link-color: #ffb27d; --type-link-color: #5cc8f5;
+  --trait-link-color: #a9d8c4; --assoc-item-link-color: #5cc8f5; --function-link-color: #ffb27d; --macro-link-color: #ff934d;
+  --keyword-link-color: #5cc8f5; --search-color: #ece8dd; --search-input-focused-border-color: #5cc8f5;
+  --search-result-link-focus-background-color: #262e3e; --search-result-border-color: #323a4b;
+  --search-tab-button-selected-background: #262e3e; --search-tab-button-not-selected-background: #14171f;
+  --search-tab-button-not-selected-border-top-color: #14171f; --search-tab-button-selected-border-top-color: #ff934d;
+  --settings-input-color: #5cc8f5; --target-background-color: #2b2a2e; --target-border-color: #ff934d;
+  --src-line-number-highlighted-background-color: #2b2a2e; --toggles-color: #98a1b3; --right-side-color: #98a1b3;
+  --scrollbar-track-background-color: #1b1f29; --scrollbar-thumb-background-color: #323a4b;
+  --scrollbar-color: #323a4b #1b1f29; --code-highlight-kw-color: #5cc8f5; --code-highlight-self-color: #5cc8f5;
+  --code-highlight-macro-color: #ff934d; --code-highlight-number-color: #ffb27d; --code-highlight-literal-color: #ffb27d;
+  --code-highlight-string-color: #ffb27d; --code-highlight-prelude-color: #a9d8c4;
+  --code-highlight-prelude-val-color: #a9d8c4; --code-highlight-comment-color: #8f98ac;
+  --code-highlight-doc-comment-color: #98a1b3;
+}
+:root[data-theme="light"] {
+  --main-color: #20242f; --link-color: #0a64ad; --sidebar-background-color: #f4f6f9; --code-block-background-color: #f4f6f9;
+  --type-link-color: #0a64ad; --trait-link-color: #1d6b50; --assoc-item-link-color: #0a64ad; --function-link-color: #a8430a;
+  --mod-link-color: #a8430a; --macro-link-color: #c4500c; --keyword-link-color: #0a64ad;
+  --sidebar-current-link-background-color: #e6edf6; --search-input-focused-border-color: #0a64ad;
+  --search-tab-button-selected-border-top-color: #c4500c; --target-background-color: #fdf3ec; --target-border-color: #c4500c;
+}
+.main-heading h1, .docblock :is(h1, h2, h3, h4), h2.section-header, .sidebar h2 { font-family: bk_sans, "Fira Sans", sans-serif; font-weight: 400; }
+/* The bar at the top leads back to the site. rustdoc's own parts, made for the top of the window, start under it. */
+body { padding-top: 2.6rem; }
+html { scroll-padding-top: 2.6rem; }
+.bk-bar {
+  position: fixed; inset: 0 0 auto 0; z-index: 300; box-sizing: border-box; height: 2.6rem; margin: 0; padding: .55rem 1rem;
+  font: 1.05rem/1.4 bk_sans, sans-serif; white-space: nowrap; background: var(--main-background-color);
+  border-bottom: 1px solid var(--border-color);
+}
+.sidebar { top: 2.6rem !important; height: calc(100vh - 2.6rem) !important; }
+rustdoc-topbar { top: 2.6rem !important; }
+.bk-bar a { margin-right: 1.2rem; color: var(--main-color); }

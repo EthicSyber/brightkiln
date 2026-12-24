@@ -4679,7 +4679,7 @@ In a window, the loop gives the UI the window's events, calls `app.frame()` and 
 | `BrightkilnError: ... different GPU contexts` | An image was made on one context and drawn on a canvas from another. Make images with `window.image(...)` (or `context.image(...)`) for the canvas you draw on. |
 | `ValueError: color components must be ints in 0..255` | Colours are whole numbers from 0 to 255, as 3 or 4 values. |
 | `OverflowError: ... does not fit in a 32-bit integer` | Coordinates must fit in a signed 32-bit integer. |
-| `MemoryError: cannot allocate ...` | A surface can have at most 2**28 pixels. |
+| `MemoryError: cannot allocate ...` | A surface can have at most `2**28` pixels. |
 | `ValueError: surface is closed` | You kept using the surface of a window after closing it (or after calling `set_mode` again, which replaces the display window; extra windows are `bk.Window`s, section 5). |
 | The window freezes on macOS while held | Use the callback loop, `run()` (section 7). |
 | Nothing is drawn | You forgot `bk.display.flip()` in a polling loop, or you are drawing on a different surface than the window's. |

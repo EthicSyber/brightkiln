@@ -1,11 +1,14 @@
 # Changelog
 ## 0.36.1 (unreleased)
 
-- A website for the documentation, its first part: `scripts/build_site.py` builds it from `docs/*.md` with Python's standard
-  library alone, into `target/site` (`--serve` shows it on this computer). So far the home page and the tutorial's chapter on
-  sprites and transforms, in Rust, C and Python with a switch that keeps your place; dark and light, on phones, with search. A
-  link that leads nowhere stops the build. It stands in until Web Kiln builds the site in 0.38. The commit IDs quoted here
-  and in `dev/` are those of the repository's rewritten history.
+- A website for the documentation, built by `scripts/build_site.py` from `docs/*.md`, the roadmap and this file with Python's
+  standard library alone, into `target/site` (`--serve` shows it on this computer). A home page; the tutorials by chapter, in
+  Rust, C and Python with a switch that keeps your place; the guides; the Python and C references by area; the Rust reference
+  from `cargo doc` in the site's colours (`--rust`); search, dark and light, phones. `--check` follows every link, as the tests
+  do, and the `pages` workflow publishes it to GitHub Pages. It stands in until Web Kiln builds the site in 0.38. The commit
+  IDs quoted here and in `dev/` are those of the repository's rewritten history.
+- Fixed in the docs, found by building them: a line in the image editor's guide that Markdown read as a quotation, formulas in
+  the C guide that it broke into lists, and powers (`2**32`) in the Python reference that it read as bold.
 
 ## 0.36.0 (2026-12-24)
 
@@ -1035,8 +1038,8 @@ guide for the three languages (`docs/editor.md`), a tutorial chapter, and the ed
 - Fixed: a document took an adjustment layer whose step's values the step refuses (a white balance of 0.3 K, say), and
   could then be neither drawn nor saved; `insert` and `edit` now check the values as the step does (on one pixel) and
   refuse it, changing nothing.
-- Zip archives, from Rust, C and Python (`compress::zip`). `ZipReader` opens an archive from memory, a file or any `Read
-  + Seek` (data before it allowed), reading the end records (ZIP64 too), the central directory and every local header;
+- Zip archives, from Rust, C and Python (`compress::zip`). `ZipReader` opens an archive from memory, a file or any
+  `Read + Seek` (data before it allowed), reading the end records (ZIP64 too), the central directory and every local header;
   each `Entry` keeps its method number, flags, version fields, DOS time and extended timestamp, attributes, raw local
   and central extra fields and comment, and its name decoded as UTF-8 under the flag, from an Info-ZIP Unicode path
   field whose CRC matches, or as code page 437. `read`, `reader` (a piece at a time) and `raw_data` give an entry's

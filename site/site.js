@@ -36,6 +36,14 @@
   tabs.forEach(t => t.addEventListener("click", () => { pick(t.dataset.language); store.set("language", t.dataset.language); }));
   if (tabs.length) pick(store.get("language"));
 
+  // Links to "the tutorial" open the one in the language read last.
+  const tutorial = $(".languages [aria-current]");
+  if (tutorial) store.set("language", tutorial.dataset.language);
+  $$("a[data-tutorial]").forEach(a => a.addEventListener("click", () => {
+    const language = store.get("language");
+    if (["python", "rust", "c"].includes(language)) a.href = `${root}tutorial/${language}/`;
+  }));
+
   // The section being read: marked in the list beside the text, and kept when the language changes.
   const sections = $$("article :is(h2, h3, h4)[id]"), entries = $$(".contents a");
   let now = "";
@@ -91,7 +99,7 @@
       if (e.key === "Escape" && menu.classList.contains("open")) { showMenu(false); open.focus(); }
     });
     const here = $("[aria-current]", menu);
-    if (here) menu.scrollTop = here.offsetTop - menu.clientHeight / 2;
+    if (here && here.offsetParent) menu.scrollTop = here.offsetTop - menu.clientHeight / 2;
   }
 
   // Search: search.json holds [page, heading, address, text] for every section, read when the box is first used.
@@ -100,6 +108,9 @@
   const load = () => index = index || fetch(root + "search.json").then(r => {
     if (!r.ok) throw new Error(r.status);
     return r.json();
+  }).then(all => {
+    for (const entry of all) entry.push(entry[1].toLowerCase(), entry[0].toLowerCase(), entry[3].toLowerCase());
+    return all;
   });
   const mark = i => {
     const all = $$("a", found);
@@ -122,15 +133,14 @@
     }
     if (asked !== input.value) return;
     const hits = [], reading = $(".languages [aria-current]"), chosenLanguage = reading ? reading.dataset.language : store.get("language") || "python";
-    for (const [page, heading, address, text] of all) {
-      const h = heading.toLowerCase(), p = page.toLowerCase(), t = text.toLowerCase();
+    for (const [page, heading, address, text, h, p, t] of all) {
       let score = 0;
       for (const w of words) {
-        const s = (h === w ? 40 : 0) + (h.startsWith(w) ? 12 : 0) + (h.includes(w) ? 20 : 0) + (p.includes(w) ? 6 : 0) + (t.includes(w) ? 3 : 0);
+        const s = (h === w ? 40 : h.split(/[^\w]+/).includes(w) ? 15 : 0) + (h.startsWith(w) ? 12 : 0) + (h.includes(w) ? 20 : 0) + (p.includes(w) ? 6 : 0) + (t.includes(w) ? 3 : 0);
         if (!s) { score = 0; break; }
         score += s;
       }
-      if (score && address.startsWith(`tutorial/${chosenLanguage}/`)) score += 5;  // the language being read comes first
+      if (score && new RegExp(`^(tutorial|reference)/${chosenLanguage}/`).test(address)) score += 9;  // the language being read comes first
       if (score) hits.push({ score, page, heading, address, text, where: t.indexOf(words[0]) });
     }
     hits.sort((a, b) => b.score - a.score);
@@ -145,7 +155,7 @@
       b.textContent = hit.heading;
       page.textContent = hit.page;
       const from = Math.max(0, hit.where - 40);
-      text.textContent = (from ? "…" : "") + hit.text.slice(from, from + 130) + (hit.text.length > from + 130 ? "…" : "");
+      text.textContent = !hit.text ? "" : (from ? "…" : "") + hit.text.slice(from, from + 130) + (hit.text.length > from + 130 ? "…" : "");
       a.append(b, page, text);
       return a;
     }));

@@ -777,7 +777,8 @@ and see whether the next `test_all.sh` is faster.
 1. The pre-site, before the repo is public (below).
 2. Before going public: check that GitHub shows the rewritten history. (The icon, `assets/icon/original-leonardo.png`, is the
    maintainer's own, made on a paid Leonardo AI plan.)
-3. Make the repo public; turn on Pages and Actions (standard runners are free for public repos).
+3. Make the repo public; then Settings > Pages > Source: GitHub Actions; then turn on Actions (standard runners are free for
+   public repos) and start the `pages` workflow by hand once (Actions > pages > Run workflow).
 4. 0.36.1 (below), then 0.37.
 
 ### The pre-site
@@ -792,13 +793,15 @@ It stands in until Web Kiln builds the real site in 0.38, which keeps the same p
   headings; a light version too.
 - Pages: home, tutorials by chapter with a language switch, guides, Python and C references by area, the Rust reference from
   `cargo doc`, roadmap, changelog. A side menu, a contents list, previous and next, search, phones.
-- **s1** (done): the script, the look, the home page and one chapter (11, sprites and transforms) in the three languages, for
-  the maintainer to judge. `DRAFT_CHAPTER` in the script holds the rest back: the menu lists it without links, and links in
-  the text go to the files on GitHub. Addresses are `tutorial/<language>/<chapter's title>/`, without the chapter's number,
-  so a chapter put in between moves none; a heading's anchor is GitHub's.
+- **s1** (done, cef693f): the script, the look, the home page and one chapter.
+- **s2** (done): everything else. Addresses, which 0.38 keeps (`test_the_addresses_stay` holds some):
+  `tutorial/<language>/<chapter's title>/` without the chapter's number, so a chapter put in between moves none;
+  `guides/<guide>/<section>/`; `reference/python/<area>/` (`PYTHON_AREAS` in the script), `reference/c/<section>/`,
+  `reference/rust/`; `roadmap/`; `changelog/<version>/`. A heading's anchor is GitHub's. Changing a `##` heading of a tutorial,
+  a guide or the C reference moves its page. A new file in `docs/` goes in the script's lists (a test says so).
+- `--check` (and `python/tests/test_site.py`) follows every link; `.github/workflows/pages.yml` builds with `--rust --check` and
+  publishes on every push to main.
 - Left out for now, for later: pictures of the demos on the home page (`dev/sandbox.md` says how to make them).
-- **s2**: everything else, a test that every link resolves, and a GitHub Pages workflow. Known before it starts: a line in
-  `docs/editor.md` starts with `>` (GitHub shows it as a quotation, and the script stops on it).
 
 ### 0.36.1 (no breaking changes)
 
