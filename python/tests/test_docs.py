@@ -12,7 +12,7 @@ that holds the font the examples load. Tags after the language say what an examp
                         budget from tests/c/doc_budget.h, and the header's BK_WINDOW and BK_GPU are defined)
 
 BRIGHTKILN_REQUIRE_GPU and BRIGHTKILN_REQUIRE_DISPLAY turn a missing GPU or display into a failure instead of
-a skip."""
+a skip, BRIGHTKILN_REQUIRE_CC a missing C compiler or library (CI's docs job sets all three)."""
 import inspect
 import os
 import re
@@ -95,7 +95,7 @@ def run_c_example(code, tmp_path, tags=()):
     libdir = os.path.join(ROOT, "target", "release")
     has_lib = any(os.path.exists(os.path.join(libdir, n)) for n in ("libbrightkiln.so", "libbrightkiln.dylib"))
     if not cc or not has_lib or sys.platform == "win32":
-        pytest.skip("needs a C compiler and a built libbrightkiln (cargo build --release)")
+        _skip_or_fail("needs a C compiler and a built libbrightkiln (cargo build --release)", "BRIGHTKILN_REQUIRE_CC")
     (tmp_path / "prog.c").write_text(code, encoding="utf-8")
     extra = ["-DBK_GPU"] if "gpu" in tags else []
     extra += ["-DBK_WINDOW"] if "window" in tags else []
@@ -203,8 +203,12 @@ def anchors(text):
     return found
 
 
+# The pages outside docs/ whose links are checked too.
+OTHER_PAGES = ("README.md", "ROADMAP.md", os.path.join("demos", "README.md"), "CLAUDE.md", os.path.join("dev", "plan.md"))
+
+
 def test_links_to_headings_resolve():
-    files = [os.path.join(DOCS, f) for f in doc_files()] + [os.path.join(ROOT, f) for f in ("README.md", "ROADMAP.md")]
+    files = [os.path.join(DOCS, f) for f in doc_files()] + [os.path.join(ROOT, f) for f in OTHER_PAGES]
     broken = []
     for path in files:
         text = FENCE.sub("", open(path, encoding="utf-8").read())
@@ -274,7 +278,7 @@ def test_the_docs_calls_match_the_header():
 
 
 def test_relative_links_resolve():
-    files = [os.path.join(DOCS, f) for f in doc_files()] + [os.path.join(ROOT, "README.md")]
+    files = [os.path.join(DOCS, f) for f in doc_files()] + [os.path.join(ROOT, f) for f in OTHER_PAGES]
     broken = []
     for path in files:
         for target in re.findall(r"\[[^\]]*\]\(([^)\s]+)\)", open(path, encoding="utf-8").read()):

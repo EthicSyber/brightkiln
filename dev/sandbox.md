@@ -2311,3 +2311,13 @@ GitHub). None of this applies on the maintainer's Mac.
   m.load(..))` holds the mixer all the while (5b5).
 - `mixer.render` by hand replaces a sound card: 800 frames per 1/60 s tick at 48 kHz (5b5).
 - `target/release/libbrightkiln.so` can be a link into another worktree's `target` while no library code changes.
+
+## The CI docs job (0.36, 5c1)
+
+- `pip install actionlint-py` (with apt's `shellcheck`) checks the workflow here; its SC2086 notes about `$LINUX_DEPS` are
+  meant (the list has to split).
+- Windows cannot start `scripts/rustdoc_merged.sh` as `RUSTDOC`: CI gives its flags in `RUSTDOCFLAGS`, with
+  `RUSTC_BOOTSTRAP=1` for the whole step (tried here, headless and with `--features gpu`).
+- A `run:` of several lines needs `shell: bash` on Windows: PowerShell goes on after a program that fails and reports only
+  the last one's result.
+- Rust doc tests run in the repository's root, so the README's example that saves `hello.png` is `no_run`.

@@ -140,6 +140,11 @@ struct CompressGuide;
 #[doc = include_str!("../docs/tutorial-rust.md")]
 #[allow(dead_code)]
 struct RustTutorial;
+// And the README's (its Python examples carry a `no-run` tag of their own).
+#[cfg(all(doctest, feature = "audio"))]
+#[doc = include_str!("../README.md")]
+#[allow(dead_code, rustdoc::invalid_codeblock_attributes)]
+struct Readme;
 #[cfg(feature = "audio")]
 mod ffi_audio;
 #[cfg(feature = "audio")]

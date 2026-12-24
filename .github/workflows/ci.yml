@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix: { os: [ubuntu-latest, macos-latest, windows-latest] }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -32,8 +32,8 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo clippy --all-targets --no-default-features -- -D warnings
-      - run: cargo test --no-default-features
-      - run: cargo test
+      - run: cargo test --no-default-features --tests   # the doc tests are the docs job's
+      - run: cargo test --tests
       - name: golden-image diffs on failure
         if: failure()
         uses: actions/upload-artifact@v4
@@ -78,7 +78,7 @@ jobs:
           - { os: macos-latest, py: "3.12" }
           - { os: windows-latest, py: "3.12" }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -90,9 +90,59 @@ jobs:
       - run: cargo build --release
       - run: pip install pytest hypothesis python-xlib scipy   # scipy is a test-only reference (audio filter check)
       - if: runner.os == 'Linux'
-        run: xvfb-run -a python -m pytest python/tests -q
+        env:   # the docs job runs test_docs.py on every system; here only the oldest Python does too
+          DOCS: ${{ matrix.py != '3.9' && '--ignore=python/tests/test_docs.py' || '' }}
+        run: xvfb-run -a python -m pytest python/tests -q --durations=15 $DOCS
       - if: runner.os != 'Linux'
-        run: python -m pytest python/tests -q     # window tests skip without DISPLAY/xdotool
+        run: python -m pytest python/tests -q --durations=15 --ignore=python/tests/test_docs.py   # window tests skip there
+
+  # Reviews the documentation, with every feature on: the Rust reference builds without a warning and leaves no public item
+  # undescribed; the examples of the references, guides, tutorials and README compile and run in the three languages; links
+  # and headings resolve; the C guides give every call as the header has it; the Python reference describes every public
+  # name. On Linux nothing is skipped for want of a GPU, a display or a C compiler; Windows runs no C examples.
+  docs:
+    name: docs (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix: { os: [ubuntu-latest, macos-latest, windows-latest] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y $LINUX_DEPS mesa-vulkan-drivers libvulkan1
+      - name: Rust reference
+        shell: bash   # (PowerShell, Windows' default, goes on after a command that fails)
+        run: |
+          cargo doc --no-default-features --no-deps
+          cargo doc --features gpu --no-deps
+        env: { RUSTDOCFLAGS: "-D warnings" }
+      # Every example of a run built into one program, not one each (hours). Locally scripts/rustdoc_merged.sh does it, but
+      # Windows cannot start a shell script as rustdoc, so its flags are given here instead.
+      - name: Rust examples
+        shell: bash
+        run: |
+          cargo test --no-default-features --doc
+          cargo test --features gpu --doc
+        env:
+          RUSTC_BOOTSTRAP: "1"
+          RUSTDOCFLAGS: "-Zunstable-options --merge-doctests=yes"
+      - run: cargo build --release --features gpu
+      - run: pip install pytest
+      - name: Python and C examples, links and names
+        if: runner.os == 'Linux'
+        run: xvfb-run -a python -m pytest python/tests/test_docs.py python/tests/test_demo_files.py -q -rs --durations=10
+        env:
+          BRIGHTKILN_REQUIRE_GPU: "1"
+          BRIGHTKILN_REQUIRE_DISPLAY: "1"
+          BRIGHTKILN_REQUIRE_CC: "1"
+      - name: Python and C examples, links and names
+        if: runner.os != 'Linux'
+        run: python -m pytest python/tests/test_docs.py python/tests/test_demo_files.py -q -rs --durations=10
 
   gpu:
     name: gpu (software Vulkan)
@@ -111,9 +161,6 @@ jobs:
       - run: cargo test --no-default-features --features gpu --test gpu_golden
         env:
           BRIGHTKILN_REQUIRE_GPU: "1"      # fail, rather than skip, if the driver is missing
-      - run: cargo test --features gpu --doc   # the gpu module's examples and the Rust tutorial's
-        env:
-          RUSTDOC: "${{ github.workspace }}/scripts/rustdoc_merged.sh"
       - run: xvfb-run -a cargo test --features gpu --test gpu_window
         env:
           BRIGHTKILN_REQUIRE_DISPLAY: "1"  # a window that cannot open is a failure here
@@ -134,7 +181,7 @@ jobs:
           cc -Wall -Wextra -Werror -DBK_GPU -DBK_WINDOW -Iinclude tests/c/gpu_display_smoke.c -Ltarget/release -lbrightkiln -o gpu_display_smoke
           LD_LIBRARY_PATH=target/release xvfb-run -a ./gpu_display_smoke | tee gpu_display_smoke.txt
           grep -q "gpu display smoke ok" gpu_display_smoke.txt
-          BRIGHTKILN_REQUIRE_GPU=1 BRIGHTKILN_REQUIRE_DISPLAY=1 xvfb-run -a python -m pytest python/tests/test_gpu.py python/tests/test_gpu_window.py python/tests/test_gpu_screen.py python/tests/test_run.py python/tests/test_demos.py python/tests/test_demo_versions.py python/tests/test_docs.py python/tests/test_keys.py python/tests/test_input.py -q
+          BRIGHTKILN_REQUIRE_GPU=1 BRIGHTKILN_REQUIRE_DISPLAY=1 xvfb-run -a python -m pytest python/tests/test_gpu.py python/tests/test_gpu_window.py python/tests/test_gpu_screen.py python/tests/test_run.py python/tests/test_demos.py python/tests/test_demo_versions.py python/tests/test_keys.py python/tests/test_input.py -q
       - name: GPU/software diffs on failure
         if: failure()
         uses: actions/upload-artifact@v4
@@ -170,7 +217,7 @@ jobs:
       - run: cargo test --no-default-features -Zbuild-std --target x86_64-unknown-linux-gnu
         env:
           RUSTFLAGS: "-Zsanitizer=address"
-          RUSTDOCFLAGS: "-Zsanitizer=address"
+          RUSTDOCFLAGS: "-Zsanitizer=address -Zunstable-options --merge-doctests=yes"
           CARGO_PROFILE_DEV_DEBUG: line-tables-only
           CARGO_INCREMENTAL: "0"
 

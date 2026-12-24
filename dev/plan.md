@@ -746,6 +746,13 @@ like the pictures. C has no mapping layer (noted at 5a7), so `data_demo.c` write
 The Rust and C tutorials name their own demos. With this 5b is complete. Next: 5c (a fresh chat): 5c1 the CI docs job,
 5c2 the release.
 
+## 5c1: done
+
+The `docs` job in `.github/workflows/ci.yml`, on the three systems as planned (piece 5's "5c" above). The doc tests moved into
+it from the `rust` and `gpu` jobs, `test_docs.py` from the `gpu` and `python` ones (Python 3.9 on Linux still runs it, for the
+examples' syntax). `rust` and `python` may take 60 minutes instead of 30, and pytest prints its slowest tests: what the first
+run after the push says decides the limits and what else to split. Next: 5c2.
+
 ## Between 0.36 and 0.37
 
 Once 0.36 is released and pushed, we stop and revisit some items before starting 0.37. So far:
@@ -761,7 +768,9 @@ Once 0.36 is released and pushed, we stop and revisit some items before starting
   typed in the save dialog, over the selected stem, getting a second extension (0.36 5b1).
 - Constants for the cursor's grab modes in C, and names of gamepad buttons and axes in Rust and C (0.36 5b2).
 - Drawing an emitter or a particle set in one call from C, which has to copy the particles out first (0.36 5b3).
-- GitHub CI's first runs of 0.36 (Windows code, the docs job), which start with the push.
+- GitHub CI's first runs of 0.36 (Windows code, the docs job), which start with the push. Seen while writing the docs job and
+  left as they are: `header-and-c-abi` builds 7 of the C smoke tests `test_all.sh` runs (none of imaging, text, UI or
+  platform), and the weekly `fuzz` list stops at 0.32's targets.
 - Wide colour in the Mac's software window: it is an sRGB window (macOS converts), so a P3 screen's extra colours
   show only in GPU windows. Showing them means replacing softbuffer's drawing there and converting the whole UI, not
   only the pictures.

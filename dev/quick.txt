@@ -1,6 +1,5 @@
-# piece 0.36 5b5: the audio and data demos in Rust, C and Python; the tutorials name their own language's demos
+# piece 0.36 5c1: the CI docs job; the README's Rust examples as doc tests
 features gpu
+doc Readme
 pytest test_demo_files.py
-pytest test_demo_versions.py
-pytest test_demos.py
 pytest test_docs.py

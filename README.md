@@ -59,7 +59,7 @@ Linux build deps: `libx11-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkb
 There is a tutorial for each language, with the same chapters: [Python](docs/tutorial.md), [Rust](docs/tutorial-rust.md)
 and [C](docs/tutorial-c.md). From Rust, a first program (draw with the built-in font and save a PNG):
 
-```rust
+```rust,no_run
 use brightkiln::{imageio, Color, Font, Rect, Surface};
 
 let mut screen = Surface::new(160, 40);

@@ -523,6 +523,14 @@
 - 0.36 5b5, fixed on the way: in `data_demo` a node opened in one document's tree opened the node with the same number in
   the others (each document now keeps its own), an edited node claimed to be read from "line 0, column 0", and the
   inspector cut off "attributes"; `audio_demo` drew its last line partly below the window.
+- 0.36 5c1: GitHub's CI reviews the documentation: a `docs` job on Linux, macOS and Windows builds the Rust reference with
+  no warning allowed, compiles and runs every Rust example (headless, then with every feature), and runs `test_docs.py` and
+  `test_demo_files.py` against a library with every feature (the Python and C examples, links, headings, names and calls).
+  On Linux a missing GPU, display or C compiler fails it instead of skipping (`BRIGHTKILN_REQUIRE_CC` is new). The other jobs
+  leave the documentation to it, and its doc tests are built into one program, as `scripts/test_all.sh` builds them, the
+  weekly sanitizer run's too. No library code changed.
+- 0.36 5c1, fixed on the way: the README's Rust examples were never compiled by the tests; they are doc tests now. Links are
+  checked in `demos/README.md`, `ROADMAP.md`, `CLAUDE.md` and `dev/plan.md` too.
 
 ## 0.35.0 (2026-12-11)
 
