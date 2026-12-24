@@ -2347,3 +2347,5 @@ GitHub). None of this applies on the maintainer's Mac.
   nearly all of it cargo doc's.
 - Markdown traps the site showed, all wrong on GitHub too: a wrapped line that starts with `>`, `+` or `-` (a quotation or a list,
   even inside code), and `2**32` outside code (bold).
+- `Swatinem/rust-cache` saves all of `target/`, with most files that are not cargo's taken out: the second `pages` run got back a
+  `target/site` without its `search.json`, which `build_site.py` refused to empty. That workflow uses no cache.

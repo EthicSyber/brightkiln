@@ -812,7 +812,10 @@ It stands in until Web Kiln builds the real site in 0.38, which keeps the same p
    macOS arm64 and x86_64, Windows x86_64, Linux x86_64 and aarch64. `_load()` in `python/brightkiln/__init__.py` already looks
    beside the package first. Needed: `pyproject.toml`, a wheel build script, a CI job that builds, installs on a clean
    machine, tests and uploads (trusted publishing), and Linux wheels for older distributions with the X11/xcb libraries they
-   need. TestPyPI first. No `brightkiln` was found on PyPI on 2026-12-24.
+   need. TestPyPI first. PyPI has a pending trusted publisher since
+   2026-12-24: project `brightkiln`, repository `EthicSyber/brightkiln`, workflow `release.yml`, environment `pypi` (the
+   upload job has to match all four, with `id-token: write`). TestPyPI needs one of its own. The first upload is what
+   takes the name.
 3. Sound dropouts: a call that holds the mixer when the sound thread wants it makes that block silent (about 5 ms, which can
    be heard); `sound_demo` loses one now and then. Handing changes over without a shared lock would end it (0.36 5b5).
 4. Small gaps between languages: `audio::analysis` from C and Python (the audio guide's "Measuring sound" is Rust only);
