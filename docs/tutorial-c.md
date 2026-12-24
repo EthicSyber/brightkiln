@@ -2,10 +2,10 @@
 
 This walks you from your first picture to a small game, then shows how to open windows (several of them,
 fullscreen, sharp on high-DPI screens), how to draw on the GPU, how to animate, turn and scale sprites, how to read
-input through actions, how to make things collide, how to scroll a camera over a tile map, and how to make particle
-effects. The same tutorial exists for [Python](tutorial.md) and for [Rust](tutorial-rust.md), with the same chapters.
-Chapters 16 to 22 are written for Python only so far; until they are here, the [C guide](c-api.md) shows each area
-with examples.
+input through actions, how to make things collide, how to scroll a camera over a tile map, how to make particle
+effects, and how to build a user interface. The same tutorial exists for [Python](tutorial.md) and for
+[Rust](tutorial-rust.md), with the same chapters. Chapters 17 to 22 are written for Python only so far; until they are
+here, the [C guide](c-api.md) shows each area with examples.
 
 Every example is a complete program: copy it into a file, build it and run it. They are all built and run by the test
 suite (`python/tests/test_docs.py`), so they work as written.
@@ -3819,8 +3819,1810 @@ particle counts. Every effect is a preset file in `python/presets/`; edit one an
 everything since the last reset from the same seed and see the same frame come out. The tilemap demo uses particles
 too: dust when you land, debris from crumbling blocks that bounces on the tiles, and sparkles from coins.
 
-That is as far as the C tutorial goes for now. The rest is written for Python: [the user
-interface](tutorial.md#16-user-interface) is next. From C, the [C guide](c-api.md) has every area with examples ([the
-UI](c-api.md#ui), the entity world and data files), and the other guides show C beside Rust and Python:
-[audio](audio.md), [imaging](imaging.md), [the image editor](editor.md), [text](text.md) and
-[compression](compress.md).
+## 16. User interface
+
+Games need menus, settings screens and a HUD; tools need panels full of controls. The `bk_ui_*` calls are brightkiln's
+own GUI toolkit: you build a tree of **widgets** once (a retained UI), change it when your game's state changes, and it
+lays itself out and draws itself, on a surface, on a GPU canvas, or through your own renderer. Text comes from the
+built-in font, bk_sans, so nothing has to be loaded first.
+
+A `BkUi` owns every widget. Widgets are named by `uint32_t` ids that are never reused; the root (`BK_UI_ROOT`) fills the
+window. Every `bk_ui_add_*` call takes the parent and gives the new widget's id through its last argument. Input goes in
+with `bk_ui_handle_event`, which says whether the UI used the event (so the game should skip it), and what happened
+comes back from `bk_ui_poll` as `BkUiEvent`s: which widget, and a `kind` such as `BK_UI_EVENT_CLICKED`, `_CHANGED`,
+`_SUBMITTED` or `_BACK`.
+
+Calls that answer a question (`bk_ui_clicked`, `bk_ui_checked`, `bk_ui_rect`, `bk_ui_poll`) return 1 for yes, 0 for no
+and a negative `BK_ERR_*` when they fail, so compare them with 1. This chapter shows each part once; the
+[C guide](c-api.md#ui) has every call.
+
+### A menu over a game
+
+The game keeps running underneath; Escape pauses it and shows the menu on top. While the menu is up, every event goes
+to it first, and only what it does not use reaches the game.
+
+```c window
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+static void wait_ms(long ms) {
+  struct timespec t = {ms / 1000, ms % 1000 * 1000000};
+  nanosleep(&t, NULL);
+}
+
+int main(void) {
+  BkDisplay *window = NULL;
+  BkSurface *screen = NULL;
+  BkUi *ui = NULL;
+  uint32_t menu = 0, title = 0, resume = 0, quit = 0;
+  if (bk_display_open(640, 400, "A menu over a game", &window)) {
+    fprintf(stderr, "could not open a window\n");
+    return 1;
+  }
+  bk_display_surface(window, &screen);
+  if (bk_ui_new(640, 400, &ui) || bk_ui_add_column(ui, BK_UI_ROOT, &menu)) return 1;
+  bk_ui_set_anchor(ui, menu, BK_UI_ANCHOR_CENTER, 0, 0);    /* pinned to the middle of the root */
+  bk_ui_set_gap(ui, menu, 8);
+  bk_ui_add_label(ui, menu, S("Paused"), &title);
+  bk_ui_add_button(ui, menu, S("Resume"), &resume);
+  bk_ui_add_button(ui, menu, S("Quit"), &quit);
+
+  int x = 0, running = 1, paused = 1;
+  while (running) {
+    BkInputEvent e;
+    BkUiEvent what;
+    while (bk_display_poll(window, &e) == 1) {
+      if (e.kind == BK_EV_QUIT) {
+        running = 0;
+      } else if (paused && bk_ui_handle_event(ui, &e) == 1) {
+        continue;                                           /* the menu used it: the game does not see it */
+      } else if (e.kind == BK_EV_KEYDOWN && e.a == BK_K_ESCAPE) {
+        paused = !paused;
+      }
+    }
+    while (bk_ui_poll(ui, &what) == 1) {
+      if (what.kind == BK_UI_EVENT_CLICKED && what.widget == resume) paused = 0;
+      if (what.kind == BK_UI_EVENT_CLICKED && what.widget == quit) running = 0;
+      if (what.kind == BK_UI_EVENT_BACK) paused = 0;        /* Escape while a button has the focus */
+    }
+    if (!paused) x = (x + 3) % 640;
+    bk_surface_fill(screen, 0x141828ff);
+    bk_draw_circle(screen, x, 300, 20, 0xf0aa3cff);
+    if (paused) bk_ui_draw(ui, screen);                     /* on top of the game */
+    bk_display_flip(window);
+    wait_ms(16);
+  }
+  bk_ui_free(ui);
+  bk_display_close(window);
+  return 0;
+}
+```
+
+`bk_ui_draw` also ends the UI's frame: `bk_ui_clicked(ui, widget)` answers "was it clicked since the last draw?", for
+code that would rather ask than poll. With nothing focused, the UI takes only Tab from the keyboard, so Escape and the
+arrows still reach the game; once Tab (or a click) gives a button the focus, the arrows move between the buttons and
+Enter or Space presses one.
+
+### Layout
+
+Containers place their children:
+
+- a **row** puts them side by side, a **column** one under another, with a gap between them and an alignment across
+  (`BK_UI_ALIGN_START`, `_CENTER`, `_END` or `_STRETCH`, the default);
+- a **grid** has column tracks and fills them row by row, which is what a form needs: labels in one column, controls
+  in the next;
+- an **anchor box** pins each child to one of nine points (`BK_UI_ANCHOR_TOP_LEFT`, `_TOP`, ... `_BOTTOM_RIGHT`) plus
+  an offset, overlapping, later children on top. The root is one, which is how HUD pieces stay in the corners.
+
+Each axis of each widget has a `BkUiSize`, a kind and a value: `BK_UI_SIZE_FIT` (just big enough for its content, the
+default), `BK_UI_SIZE_FIXED` with pixels, or `BK_UI_SIZE_FILL` with a weight (a share of what is left in the container).
+Padding is space inside a widget, margin space outside it (both are `BkUiEdges`: left, top, right, bottom), and
+`bk_ui_set_min_max` limits a size. Lengths are logical pixels; `bk_ui_rect` gives a widget's place in physical pixels
+after `bk_ui_layout` (drawing and input lay out by themselves).
+
+```c
+#include <assert.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+  const BkUiSize fit = {BK_UI_SIZE_FIT, 0}, fill = {BK_UI_SIZE_FILL, 1};
+  BkUi *ui = NULL;
+  uint32_t panel = 0, form = 0, name = 0, volume = 0, buttons = 0, ok = 0, cancel = 0, label = 0;
+  if (bk_ui_new(400, 300, &ui) || bk_ui_add_column(ui, BK_UI_ROOT, &panel)) return 1;
+  bk_ui_set_size(ui, panel, (BkUiSize){BK_UI_SIZE_FIXED, 280}, fill);      /* 280 wide, the full height */
+  bk_ui_set_anchor(ui, panel, BK_UI_ANCHOR_TOP_RIGHT, 0, 0);
+  bk_ui_set_padding(ui, panel, &(BkUiEdges){10, 10, 10, 10});
+  bk_ui_set_gap(ui, panel, 6);
+
+  const BkUiSize columns[2] = {fit, fill};                  /* labels as wide as the widest, controls take the rest */
+  bk_ui_add_grid(ui, panel, columns, 2, &form);
+  bk_ui_set_gap(ui, form, 6);
+  bk_ui_add_label(ui, form, S("Name"), &label);
+  bk_ui_add_text_input(ui, form, S("Ada"), &name);
+  bk_ui_set_size(ui, name, fill, fit);
+  bk_ui_add_label(ui, form, S("Volume"), &label);
+  bk_ui_add_slider(ui, form, 0, 100, 50, &volume);
+  bk_ui_set_size(ui, volume, fill, fit);
+
+  bk_ui_add_row(ui, panel, &buttons);
+  bk_ui_set_gap(ui, buttons, 6);
+  bk_ui_add_button(ui, buttons, S("OK"), &ok);
+  bk_ui_add_button(ui, buttons, S("Cancel"), &cancel);
+  bk_ui_set_margin(ui, cancel, (BkUiEdges){4, 0, 4, 0});    /* 4 on the left and right */
+
+  BkUiRect p = {0}, n = {0}, v = {0}, o = {0}, c = {0};
+  bk_ui_layout(ui);
+  bk_ui_rect(ui, panel, &p);
+  bk_ui_rect(ui, name, &n);
+  bk_ui_rect(ui, volume, &v);
+  bk_ui_rect(ui, ok, &o);
+  bk_ui_rect(ui, cancel, &c);
+  assert(p.x == 120 && p.y == 0 && p.w == 280 && p.h == 300);
+  assert(n.x == v.x && n.x + n.w == 390 && v.x + v.w == 390);              /* the FILL column ends at the padding */
+  assert(c.x == o.x + o.w + 6 + 4);                         /* the gap, then the margin */
+
+  uint32_t children[2] = {0}, parent = 0;
+  size_t count = 0;
+  bk_ui_children(ui, buttons, children, 2, &count);
+  bk_ui_parent(ui, ok, &parent);
+  assert(count == 2 && children[0] == ok && children[1] == cancel && parent == buttons);
+  bk_ui_free(ui);
+  return 0;
+}
+```
+
+`bk_ui_set_visible(ui, widget, 0)` hides a widget and everything under it (it takes no space and no input);
+`bk_ui_set_enabled(ui, widget, 0)` greys it out and makes it ignore input. `bk_ui_remove` deletes a whole subtree, and
+its ids are never used again: calls with an old id return `BK_ERR_INVALID`.
+
+### Controls and their events
+
+Besides labels, buttons and images there are **checkboxes**, **sliders** (with an optional step) and one-line **text
+inputs** (with an optional character limit). What the *user* changes comes back as events; what *your code* sets with
+`bk_ui_set_checked`, `bk_ui_set_value` or `bk_ui_set_text` queues nothing, so you never react to your own changes.
+
+This example plays the user's part with the plain input calls, `bk_ui_pointer_button`, `bk_ui_key` and
+`bk_ui_type_text`, which is also how you would feed the UI from your own event source:
+
+```c
+#include <assert.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+static void click(BkUi *ui, uint32_t widget) {
+  BkUiRect r = {0};
+  bk_ui_rect(ui, widget, &r);
+  bk_ui_pointer_button(ui, 1, 1, r.x + 3, r.y + r.h / 2);   /* a click is a press and a release inside the widget */
+  bk_ui_pointer_button(ui, 1, 0, r.x + 3, r.y + r.h / 2);
+}
+
+int main(void) {
+  BkUi *ui = NULL;
+  uint32_t column = 0, music = 0, speed = 0, name = 0;
+  float value = 0;
+  if (bk_ui_new(320, 200, &ui) || bk_ui_add_column(ui, BK_UI_ROOT, &column)) return 1;
+  bk_ui_add_checkbox(ui, column, S("Music"), 1, &music);
+  bk_ui_add_slider(ui, column, 0, 10, 5, &speed);
+  bk_ui_set_slider_step(ui, speed, &(float){1});            /* whole numbers only */
+  bk_ui_add_text_input(ui, column, S(""), &name);
+  bk_ui_set_max_chars(ui, name, &(size_t){12});
+
+  bk_ui_layout(ui);
+  click(ui, music);
+  assert(bk_ui_checked(ui, music) == 0);
+  click(ui, speed);                                         /* a press on a slider jumps there (dragging follows) */
+  bk_ui_value(ui, speed, &value);
+  assert(value == 0);
+  bk_ui_key(ui, BK_K_RIGHT, 1, 0);                          /* the click gave it the focus: the arrows step it */
+  bk_ui_key(ui, BK_K_RIGHT, 0, 0);
+  bk_ui_value(ui, speed, &value);
+  assert(value == 1);
+  click(ui, name);
+  int used = bk_ui_type_text(ui, S("Ada Lovelace!"));
+  assert(used == 1);                                        /* a text input took the text: the game should not */
+  uint8_t text[64];
+  size_t len = 0;
+  bk_ui_text(ui, name, text, sizeof text, &len);
+  assert(len == 12 && memcmp(text, "Ada Lovelace", 12) == 0);              /* cut at 12 characters */
+  bk_ui_key(ui, BK_K_RETURN, 1, 0);
+
+  const uint32_t widgets[5] = {music, speed, speed, name, name};
+  const uint32_t kinds[5] = {BK_UI_EVENT_CHANGED, BK_UI_EVENT_CHANGED, BK_UI_EVENT_CHANGED, BK_UI_EVENT_CHANGED,
+                             BK_UI_EVENT_SUBMITTED};
+  BkUiEvent e;
+  int n = 0;
+  while (bk_ui_poll(ui, &e) == 1) {
+    assert(n < 5 && e.widget == widgets[n] && e.kind == kinds[n]);
+    n++;
+  }
+  assert(n == 5);
+
+  bk_ui_set_value(ui, speed, 7.6f);                         /* your own change: snapped to the step, no event */
+  bk_ui_value(ui, speed, &value);
+  int event = bk_ui_poll(ui, &e);
+  assert(value == 8 && event == 0);
+  bk_ui_free(ui);
+  return 0;
+}
+```
+
+`bk_ui_text` copies at most `cap` bytes, not zero-terminated, and gives the full length; a null buffer asks for the
+length alone. A text input edits with the usual keys (Left, Right, Home, End, Backspace, Delete); `bk_ui_caret` is where
+the caret is, in bytes of the text. `bk_ui_handle_event` does all of this from window events, including the typed text.
+
+### Focus, keyboard and gamepad navigation
+
+Buttons, checkboxes, sliders, text inputs and viewports take the **focus**, which is outlined in the theme's focus
+colour. From the keyboard: Tab and Shift+Tab go through them in tree order, the arrows move to the nearest one in that
+direction (or step a slider, or move a text input's caret), Enter or Space presses the focused one and Escape queues a
+`BK_UI_EVENT_BACK`. `bk_ui_focus` and `bk_ui_clear_focus` move it from code. `bk_ui_set_key_nav(ui, 0)` keeps Tab, the
+arrows, Enter and Space for the game.
+
+Gamepads (and any other input) go through **actions** (chapter 12): `bk_ui_handle_actions` reads the actions you name in
+a `BkUiNav` (up, down, left, right, accept and back), so the player's own bindings and pads work in menus too. Call it
+once a frame, after `bk_actions_update`.
+
+```c
+#include <assert.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+typedef struct {
+  BkUi *ui;
+  BkActions *controls;
+  BkUiNav nav;
+  BkGamepads *pads;
+  uint64_t pad;
+} Menu;
+
+static void frame(Menu *m) {
+  BkGamepadEvent e;
+  bk_gamepads_update(m->pads);
+  while (bk_gamepads_poll_event(m->pads, &e) == 1) bk_actions_handle_pad(m->controls, &e);
+  bk_actions_update(m->controls);
+  bk_ui_handle_actions(m->ui, m->controls, &m->nav);
+}
+
+static void tap(Menu *m, int32_t button) {
+  for (int down = 1; down >= 0; down--) {
+    bk_gamepads_virtual_button(m->pads, m->pad, button, down);
+    frame(m);
+  }
+}
+
+int main(void) {
+  const char *bindings = "button ui_up = key up, pad dpad_up, pad left_y-\n"
+                         "button ui_down = key down, pad dpad_down, pad left_y+\n"
+                         "button ui_left = key left, pad dpad_left, pad left_x-\n"
+                         "button ui_right = key right, pad dpad_right, pad left_x+\n"
+                         "button ui_accept = key return, pad south\n"
+                         "button ui_back = key escape, pad east\n";
+  Menu m = {0};
+  if (bk_actions_new(&m.controls) || bk_actions_load(m.controls, S(bindings))) return 1;
+  bk_actions_id(m.controls, S("ui_up"), &m.nav.up);
+  bk_actions_id(m.controls, S("ui_down"), &m.nav.down);
+  bk_actions_id(m.controls, S("ui_left"), &m.nav.left);
+  bk_actions_id(m.controls, S("ui_right"), &m.nav.right);
+  bk_actions_id(m.controls, S("ui_accept"), &m.nav.accept);
+  bk_actions_id(m.controls, S("ui_back"), &m.nav.back);
+  if (bk_gamepads_new_virtual_only(&m.pads)) return 1;      /* a real game: bk_gamepads_new */
+  bk_gamepads_add_virtual(m.pads, S("the player's pad"), BK_PAD_KIND_XBOX, &m.pad);
+
+  uint32_t column = 0, play = 0, volume = 0, quit = 0, focused = 0;
+  if (bk_ui_new(320, 240, &m.ui) || bk_ui_add_column(m.ui, BK_UI_ROOT, &column)) return 1;
+  bk_ui_add_button(m.ui, column, S("Play"), &play);
+  bk_ui_add_slider(m.ui, column, 0, 10, 5, &volume);
+  bk_ui_add_button(m.ui, column, S("Quit"), &quit);
+  bk_ui_set_key_nav(m.ui, 0);                               /* the keyboard goes through the actions too */
+
+  tap(&m, BK_PAD_BUTTON_DPAD_DOWN);
+  bk_ui_focused(m.ui, &focused);
+  assert(focused == play);                                  /* from nothing to the first widget */
+  tap(&m, BK_PAD_BUTTON_DPAD_DOWN);
+  tap(&m, BK_PAD_BUTTON_DPAD_RIGHT);                        /* left and right step a focused slider */
+  float value = 0;
+  bk_ui_focused(m.ui, &focused);
+  bk_ui_value(m.ui, volume, &value);
+  assert(focused == volume && value > 5);
+  tap(&m, BK_PAD_BUTTON_DPAD_DOWN);
+  tap(&m, BK_PAD_BUTTON_SOUTH);
+  assert(bk_ui_clicked(m.ui, quit) == 1);
+  BkUiEvent e = {0};
+  bk_ui_poll(m.ui, &e);
+  assert(e.widget == volume && e.kind == BK_UI_EVENT_CHANGED);
+  bk_ui_free(m.ui);
+  bk_gamepads_free(m.pads);
+  bk_actions_free(m.controls);
+  return 0;
+}
+```
+
+### Themes and per-widget styles
+
+How widgets look comes from the **theme**, a `BkUiTheme`: one `BkUiStyle` per kind (`panel` for the containers, then
+`label`, `button`, `image`, `checkbox`, `slider`, `text_input`, `viewport` and more for the tool panels), the focus
+colour, and the fitted widths of sliders and text inputs. A style has colours for each state (`normal`, `hovered`,
+`pressed`, `disabled`: background, border and text), a default padding, a text size and a border width.
+`bk_ui_theme_default` fills in the default dark theme. Themes and styles are plain structs: take a copy, change it, set
+it back. Set a theme's `struct_size` before the first call that fills it, so that a later version of the library knows
+how much room you have.
+
+```c
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+static int save(const BkSurface *s, const char *path) {
+  BkImgRaster *image = NULL;
+  int failed = bk_img_raster_from_surface(s, &image) ||
+               bk_img_save(path, strlen(path), image, NULL, NULL, 0, NULL);   /* no metadata, default options */
+  bk_img_raster_free(image);
+  if (failed) {
+    uint8_t why[256];
+    size_t n = bk_last_error_message(why, sizeof why);
+    fprintf(stderr, "%s: %.*s\n", path, (int)(n < sizeof why ? n : sizeof why), (const char *)why);
+  }
+  return failed;
+}
+
+int main(void) {
+  BkUi *ui = NULL;
+  uint32_t row = 0, keep = 0, delete_button = 0, panel = 0;
+  if (bk_ui_new(300, 160, &ui) || bk_ui_add_row(ui, BK_UI_ROOT, &row)) return 1;
+  bk_ui_set_anchor(ui, row, BK_UI_ANCHOR_CENTER, 0, 0);
+  bk_ui_set_gap(ui, row, 10);
+  bk_ui_add_button(ui, row, S("Save"), &keep);
+  bk_ui_add_button(ui, row, S("Delete"), &delete_button);
+
+  BkUiTheme dark = {.struct_size = sizeof(BkUiTheme)};
+  bk_ui_theme_default(&dark);
+  BkUiTheme light = dark;
+  light.button.normal = (BkUiStateColors){.background = 0xe6e8f0ff, .border = 0x969cb4ff, .text = 0x1e2230ff};
+  light.button.text_px = 20;
+  light.focus = 0xe67814ff;
+  bk_ui_set_theme(ui, &light);                              /* every button follows */
+  BkUiStyle style = {0};
+  bk_ui_style(ui, keep, &style);
+  assert(style.normal.background == 0xe6e8f0ff);
+
+  BkUiStyle danger = {0};
+  bk_ui_style(ui, delete_button, &danger);                  /* a copy of what it uses now */
+  danger.normal = (BkUiStateColors){.background = 0xaa2828ff, .border = 0xdc6464ff, .text = 0xffffffff};
+  danger.border_width = 2;
+  bk_ui_set_style(ui, delete_button, &danger);              /* its own style, kept when the theme changes */
+  bk_ui_set_theme(ui, &dark);
+  bk_ui_style(ui, delete_button, &danger);
+  bk_ui_style(ui, keep, &style);
+  assert(danger.border_width == 2 && style.text_px == 16);
+  bk_ui_set_style(ui, delete_button, NULL);                 /* back to the theme's */
+
+  bk_ui_add_column(ui, BK_UI_ROOT, &panel);                 /* containers draw nothing until their style has colours */
+  BkUiStyle look = {0};
+  bk_ui_style(ui, panel, &look);
+  look.normal.background = 0x141824dc;
+  bk_ui_set_style(ui, panel, &look);
+
+  BkSurface *screen = NULL;
+  if (bk_surface_new(300, 160, &screen)) return 1;
+  bk_surface_fill(screen, 0x28283cff);
+  bk_ui_draw(ui, screen);
+  int failed = save(screen, "themed.png");
+  bk_surface_free(screen);
+  bk_ui_free(ui);
+  return failed;
+}
+```
+
+#### Themes in files
+
+A theme can live in a text file, so a game's look can be changed without touching its code (and reloaded while it
+runs). The format is brightkiln's own: a header line, then one `name = value` per line. Anything left out keeps the
+default theme's value, so a file only lists what it changes; `#` starts a comment.
+
+```text
+brightkiln theme 1
+# A warm look for the menu buttons.
+button.normal.background = 120 60 40
+button.hovered.background = 150 80 50 255   # R G B is opaque; R G B A
+button.padding = 14 8                       # all sides, X Y, or left top right bottom
+button.text_px = 18
+focus = 255 196 64
+slider_length = 140
+```
+
+The names are `STYLE.STATE.PART` for colours (styles as the fields of `BkUiTheme`, with `float` for `float_`; states
+`normal`, `hovered`, `pressed`, `disabled`; parts `background`, `border`, `text`), `STYLE.padding`, `STYLE.text_px` and
+`STYLE.border_width`, and the theme-wide fields such as `focus`, `slider_length` and `text_input_length`, among them
+`caret_blink` (seconds per phase of a text field's blinking caret, 0.5; 0 keeps it steady) and `caret_width` (logical
+pixels, 1). Each may appear once. Colours are whole numbers from 0 to 255; the other values are decimal numbers within a
+style's limits (`text_px` 1 to 512, `border_width` 0 to 64, lengths and padding 0 to 1e6).
+
+`bk_ui_theme_load(path, len, &line, &theme)` and `bk_ui_theme_from_text` read one; `bk_ui_theme_save` and
+`bk_ui_theme_to_text` write every setting in a fixed order, with numbers that read back exactly. Reading is all or
+nothing: wrong text is `BK_ERR_INVALID`, `line` says where, `bk_last_error_message` what, and your theme is left as it
+was.
+
+```c
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+  const char *text = "brightkiln theme 1\n"
+                     "button.normal.background = 120 60 40   # the rest stays dark\n"
+                     "button.text_px = 18\n";
+  uint32_t line = 0;
+  BkUiTheme warm = {.struct_size = sizeof(BkUiTheme)}, dark = warm, theme = warm;
+  if (bk_ui_theme_default(&dark) || bk_ui_theme_from_text(S(text), &line, &warm)) return 1;
+  assert(warm.button.normal.background == 0x783c28ff);
+  assert(warm.slider.normal.background == dark.slider.normal.background);
+  if (bk_ui_theme_save(&warm, S("warm.txt"))) return 1;
+
+  BkUi *ui = NULL;
+  if (bk_ui_new(300, 160, &ui)) return 1;
+  if (bk_ui_theme_load(S("warm.txt"), &line, &theme) == BK_OK) {
+    bk_ui_set_theme(ui, &theme);
+  } else {
+    uint8_t why[256];                                       /* keep the old look, say what is wrong */
+    size_t n = bk_last_error_message(why, sizeof why);
+    printf("theme not loaded, line %u: %.*s\n", line, (int)(n < sizeof why ? n : sizeof why), (const char *)why);
+  }
+  bk_ui_theme(ui, &theme);
+  assert(theme.button.text_px == 18);
+  bk_ui_free(ui);
+  return 0;
+}
+```
+
+`python/ui_demo.py` keeps its light theme in `python/themes/light.txt` and reloads it with F5.
+
+### Fonts and images
+
+The built-in font is there from the start (`BK_UI_BUILTIN_FONT`). `bk_ui_register_font` copies another in and
+`bk_ui_set_font` uses it for one widget. Images work the same way: `bk_ui_register_image` copies a surface, an image
+widget shows it, `bk_ui_set_tint` colours it, and `bk_ui_update_image` replaces its pixels later (any size). The font
+and the surface stay yours, to free when you like.
+
+```c
+#include <assert.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+  BkUi *ui = NULL;
+  BkSurface *heart = NULL, *screen = NULL;
+  BkFont *font = NULL;
+  uint32_t hud = 0, picture = 0, image = 0, score = 0, faded = 0, extra = 0;
+  if (bk_ui_new(320, 120, &ui) || bk_ui_add_row(ui, BK_UI_ROOT, &hud)) return 1;
+  bk_ui_set_anchor(ui, hud, BK_UI_ANCHOR_TOP_LEFT, 8, 8);
+  bk_ui_set_gap(ui, hud, 8);
+  bk_ui_set_align(ui, hud, BK_UI_ALIGN_CENTER);
+
+  if (bk_surface_new(16, 16, &heart)) return 1;
+  bk_draw_circle(heart, 8, 8, 7, 0xe63c50ff);
+  bk_ui_register_image(ui, heart, &picture);
+  bk_surface_free(heart);                                   /* the UI has its own copy */
+  for (int i = 0; i < 3; i++) bk_ui_add_image(ui, hud, picture, &image);
+  bk_ui_add_label(ui, hud, S("score 120"), &score);
+  if (bk_font_builtin(&font)) return 1;                     /* or bk_font_load, with a TrueType file's bytes */
+  bk_ui_register_font(ui, font, &extra);
+  bk_font_free(font);
+  bk_ui_set_font(ui, score, extra);
+  bk_ui_add_image(ui, hud, picture, &faded);
+  bk_ui_set_tint(ui, faded, 0xffffff50);                    /* an empty heart */
+  BkUiRect r = {0};
+  bk_ui_layout(ui);
+  bk_ui_rect(ui, faded, &r);
+  assert(r.w == 16 && r.h == 16);                           /* an image widget fits its image */
+
+  if (bk_surface_new(320, 120, &screen)) return 1;
+  bk_ui_draw(ui, screen);
+  BkUiDrawCmd commands[32];
+  size_t count = 0;
+  int images = 0;
+  bk_ui_last_draw_list(ui, commands, 32, &count);
+  for (size_t i = 0; i < count && i < 32; i++) images += commands[i].kind == BK_UI_DRAW_IMAGE;
+  assert(images == 4);
+  bk_surface_free(screen);
+  bk_ui_free(ui);
+  return 0;
+}
+```
+
+### A viewport: the game inside the UI
+
+Editors and tools show the scene in a panel. A **viewport** widget shows a registered image as a render target: draw the
+scene into a surface, hand it over with `bk_ui_update_image`, and the viewport shows it stretched over its rectangle.
+Make the target the size of the viewport's rectangle to draw it pixel for pixel. Pointer input over a viewport passes
+through: the UI does not consume a click there (it only gives the viewport the focus), and `bk_ui_viewport_point` turns
+a window position into a position in the image (1 inside, 0 outside).
+
+```c
+#include <assert.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+  const BkUiSize fill = {BK_UI_SIZE_FILL, 1};
+  BkUi *ui = NULL;
+  BkSurface *dot = NULL, *scene = NULL, *screen = NULL;
+  uint32_t main_row = 0, target = 0, view = 0, side = 0, add = 0, focused = 0, pixel = 0;
+  if (bk_ui_new(480, 300, &ui) || bk_surface_new(1, 1, &dot)) return 1;
+  bk_ui_add_row(ui, BK_UI_ROOT, &main_row);
+  bk_ui_set_size(ui, main_row, fill, fill);
+  bk_ui_register_image(ui, dot, &target);
+  bk_ui_add_viewport(ui, main_row, target, &view);
+  bk_ui_set_size(ui, view, fill, fill);
+  bk_ui_add_column(ui, main_row, &side);
+  bk_ui_set_size(ui, side, (BkUiSize){BK_UI_SIZE_FIXED, 160}, fill);
+  bk_ui_add_button(ui, side, S("Add box"), &add);
+
+  BkUiRect v = {0};
+  bk_ui_layout(ui);
+  bk_ui_rect(ui, view, &v);
+  if (bk_surface_new((uint32_t)v.w, (uint32_t)v.h, &scene)) return 1;      /* as big as the viewport */
+  bk_surface_fill(scene, 0x1e3c28ff);
+  bk_draw_rect(scene, 20, 20, 40, 40, 0xf0c850ff);
+  bk_ui_update_image(ui, target, scene);
+
+  float x = 0, y = 0;
+  int used = bk_ui_pointer_button(ui, 1, 1, v.x + 30, v.y + 25);
+  assert(used == 0);                                        /* not consumed: the game handles the click */
+  int inside = bk_ui_viewport_point(ui, view, v.x + 30, v.y + 25, &x, &y);
+  assert(inside == 1 && x == 30 && y == 25);
+  bk_ui_focused(ui, &focused);
+  assert(focused == view);
+  inside = bk_ui_viewport_point(ui, view, v.x + v.w + 10, v.y, &x, &y);
+  assert(inside == 0);                                      /* outside the viewport */
+
+  if (bk_surface_new(480, 300, &screen)) return 1;
+  bk_ui_draw(ui, screen);
+  bk_surface_get_pixel(screen, v.x + 30, v.y + 30, &pixel);
+  assert(pixel == 0xf0c850ff);
+  bk_surface_free(screen);
+  bk_surface_free(scene);
+  bk_surface_free(dot);
+  bk_ui_free(ui);
+  return 0;
+}
+```
+
+With a viewport focused, as with nothing focused, the UI takes only Tab from the keyboard: the arrows and Escape go to
+the game.
+
+### A document in a viewport
+
+An image editor shows its canvas in a viewport too. A `BkImgView` ([editor guide](editor.md#the-canvas-view)) as big as
+the viewport's rectangle draws a document zoomed and panned into it, one view pixel per screen pixel: `bk_img_view_show`
+puts its pixels into the viewport's image, and `bk_img_view_pixel_at` turns the position `bk_ui_viewport_point` gives
+into the canvas pixel under the pointer. Each frame, call `bk_img_view_update` after the document changed and show it
+again: the view draws in the background and shows what it has (`bk_img_view_state` says when it is all there). When the
+viewport is resized, give the view the new rectangle with `bk_img_view_set_size`, with the UI's scale as the view's.
+
+```c
+#include <assert.h>
+#include <stdlib.h>
+#include "brightkiln.h"
+
+static int about(uint32_t a, uint32_t b) { return a > b ? a - b <= 1 : b - a <= 1; }
+
+int main(void) {
+  const BkUiSize fill = {BK_UI_SIZE_FILL, 1};
+  const BkImgPixelFormat rgba = {BK_IMG_MODE_RGBA, BK_IMG_DEPTH_U8, BK_IMG_SPACE_SRGB};
+  BkImgDoc *doc = NULL;
+  BkImgRaster *sky = NULL;
+  uint64_t layer = 0;
+  if (bk_img_doc_new(640, 400, BK_IMG_DEPTH_U8, &doc) || bk_img_raster_new(640, 400, &rgba, &sky)) return 1;
+  bk_img_raster_fill(sky, (float[4]){0.3f, 0.5f, 0.9f, 1.0f});
+  if (bk_img_doc_add_pixels(doc, &(BkImgNewLayer){0, 0, "sky", 3}, sky, 0, 0, &layer)) return 1;
+  bk_img_raster_free(sky);
+
+  BkUi *ui = NULL;
+  BkSurface *dot = NULL, *screen = NULL;
+  uint32_t image = 0, port = 0, state = 0, pixel = 0;
+  if (bk_ui_new(480, 300, &ui) || bk_surface_new(1, 1, &dot) || bk_surface_new(480, 300, &screen)) return 1;
+  bk_ui_register_image(ui, dot, &image);
+  bk_ui_add_viewport(ui, BK_UI_ROOT, image, &port);
+  bk_ui_set_size(ui, port, fill, fill);
+  BkUiRect r = {0};
+  bk_ui_layout(ui);
+  bk_ui_rect(ui, port, &r);
+
+  BkImgView *view = NULL;
+  if (bk_img_view_new((uint32_t)r.w, (uint32_t)r.h, 1.0, &view)) return 1;             /* as big as the viewport */
+  bk_img_view_fit(view, doc);
+  bk_img_view_update(view, doc);                            /* draws in the background */
+  bk_img_view_wait(view, -1, &state);                       /* however long it takes */
+  if (state != BK_IMG_VIEW_CURRENT || bk_img_view_show(view, ui, image)) return 1;     /* the document is in it */
+
+  int32_t x = r.x + r.w / 2, y = r.y + r.h / 2;
+  int used = bk_ui_pointer_button(ui, 1, 1, x, y);
+  assert(used == 0);                                        /* the click goes to the editor's tools */
+  float px = 0, py = 0;
+  int64_t cx = 0, cy = 0;
+  bk_ui_viewport_point(ui, port, x, y, &px, &py);
+  bk_img_view_pixel_at(view, (int64_t)px, (int64_t)py, &cx, &cy);          /* the canvas pixel under the pointer */
+  assert(llabs(cx - 320) <= 1 && llabs(cy - 200) <= 1);
+
+  bk_ui_draw(ui, screen);
+  bk_surface_get_pixel(screen, x, y, &pixel);
+  assert(about(pixel >> 24, 77) && about(pixel >> 16 & 255, 128) && about(pixel >> 8 & 255, 230));
+  bk_img_view_free(view);
+  bk_surface_free(screen);
+  bk_surface_free(dot);
+  bk_ui_free(ui);
+  bk_img_doc_free(doc);
+  return 0;
+}
+```
+
+### The cursor
+
+A UI knows which cursor its widgets want: an I-beam over text fields, resize arrows over split bars, table column
+edges and floating windows' edges, a moving cursor while a panel is dragged. `bk_ui_cursor` reports it as a
+`BK_CURSOR_*` shape; show it with `bk_display_set_cursor` once a frame, after input. A widget can have its own with
+`bk_ui_set_widget_cursor` (it covers its descendants too, apart from those with a cursor of their own or of their kind),
+such as `BK_CURSOR_CROSSHAIR` on the game's viewport or `BK_CURSOR_HAND` on a link-like button; `BK_CURSOR_AUTO` takes
+it away.
+
+```c
+#include <assert.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+  BkUi *ui = NULL;
+  uint32_t name = 0, shape = 0;
+  if (bk_ui_new(320, 200, &ui) || bk_ui_add_text_input(ui, BK_UI_ROOT, S("Ada"), &name)) return 1;
+  bk_ui_set_size(ui, name, (BkUiSize){BK_UI_SIZE_FIXED, 150}, (BkUiSize){BK_UI_SIZE_FIXED, 30});
+  bk_ui_layout(ui);
+  bk_ui_pointer_moved(ui, 10, 10);
+  bk_ui_cursor(ui, &shape);
+  assert(shape == BK_CURSOR_TEXT);                          /* in a frame: bk_display_set_cursor(window, shape) */
+  bk_ui_free(ui);
+  return 0;
+}
+```
+
+### High-DPI screens: scale
+
+Layout is in logical pixels; the viewport, the draw list and pointer positions are physical. The scale is physical
+pixels per logical pixel (0.25 to 16): on a Retina screen with a window twice as many pixels across, set it to 2 and
+the UI keeps its size on screen while text and edges get sharper. Edges are rounded to whole pixels, so neighbours
+always meet exactly.
+
+```c
+#include <assert.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+  BkUi *ui = NULL;
+  BkUiRect r = {0};
+  uint32_t start = 0, w = 0, h = 0;
+  if (bk_ui_new(800, 600, &ui) || bk_ui_add_button(ui, BK_UI_ROOT, S("Start"), &start)) return 1;
+  bk_ui_set_size(ui, start, (BkUiSize){BK_UI_SIZE_FIXED, 100}, (BkUiSize){BK_UI_SIZE_FIXED, 30});
+  bk_ui_layout(ui);
+  bk_ui_rect(ui, start, &r);
+  assert(r.w == 100 && r.h == 30);
+  bk_ui_set_scale(ui, 2);                                   /* the root is now 400 x 300 logical pixels */
+  bk_ui_layout(ui);
+  bk_ui_rect(ui, start, &r);
+  assert(r.w == 200 && r.h == 60);
+  bk_ui_set_viewport(ui, 1600, 1200);                       /* the window grew: tell the UI */
+  bk_ui_viewport(ui, &w, &h);
+  assert(w == 1600 && h == 1200);
+  bk_ui_free(ui);
+  return 0;
+}
+```
+
+In a window whose surface follows its size (`BK_SURFACE_FOLLOW`, see "Windows that follow their size"), give the UI the
+surface's size as its viewport and the window's scale factor as its scale, once after opening and again on every
+`BK_EV_RESIZED`: the event's `a` and `b` are the new surface size in screen pixels and its `fx` the window's factor. The
+UI then reflows when the window is resized and is sharp on a high-DPI screen, instead of being stretched:
+
+```c window
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+static void wait_ms(long ms) {
+  struct timespec t = {ms / 1000, ms % 1000 * 1000000};
+  nanosleep(&t, NULL);
+}
+
+int main(void) {
+  BkWindowOptions options = bk_window_options(960, 600);
+  options.surface = BK_SURFACE_FOLLOW;
+  BkDisplay *window = NULL;
+  BkSurface *screen = NULL;
+  BkUi *ui = NULL;
+  uint32_t notes = 0, shape = 0;
+  double scale = 1;
+  if (bk_display_open_ex(&options, S("Tool"), &window)) {
+    fprintf(stderr, "could not open a window\n");
+    return 1;
+  }
+  bk_display_surface(window, &screen);
+  bk_display_scale_factor(window, &scale);
+  if (bk_ui_new(bk_surface_width(screen), bk_surface_height(screen), &ui)) return 1;
+  bk_ui_set_scale(ui, (float)scale);
+  bk_ui_add_text_area(ui, BK_UI_ROOT, S("Resize me"), &notes);
+  bk_ui_set_size(ui, notes, (BkUiSize){BK_UI_SIZE_FILL, 1}, (BkUiSize){BK_UI_SIZE_FILL, 1});
+
+  int running = 1;
+  while (running) {
+    BkInputEvent e;
+    while (bk_display_poll(window, &e) == 1) {
+      if (e.kind == BK_EV_QUIT) running = 0;
+      if (e.kind == BK_EV_RESIZED) {
+        bk_ui_set_viewport(ui, (uint32_t)e.a, (uint32_t)e.b);
+        bk_ui_set_scale(ui, e.fx);
+      }
+      bk_ui_handle_event(ui, &e);
+    }
+    bk_ui_cursor(ui, &shape);
+    bk_display_set_cursor(window, shape);
+    bk_surface_fill(screen, 0x141824ff);
+    bk_ui_draw(ui, screen);
+    bk_display_flip(window);
+    wait_ms(16);
+  }
+  bk_ui_free(ui);
+  bk_display_close(window);
+  return 0;
+}
+```
+
+A setting of your own (a "bigger text" option, say) goes on top: `bk_ui_set_scale(ui, e.fx * factor)`.
+
+### Drawing on the GPU
+
+`bk_ui_draw_canvas` draws the same UI on a GPU canvas, within 2 per channel of `bk_ui_draw`. A viewport's render target
+can stay on the GPU too: draw the scene on an offscreen canvas of the same context, make an image of it with
+`bk_gpu_canvas_to_image`, and give it to the viewport with `bk_ui_set_gpu_image` (the registered image must be the same
+size). Nothing is read back.
+
+```c gpu
+#include <assert.h>
+#include <stdio.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkGpuContext *gpu = NULL;
+  if (bk_gpu_context_new(&gpu)) {
+    printf("no GPU here\n");
+    return 0;
+  }
+  BkGpuCanvas *screen = NULL, *scene = NULL;
+  BkSurface *blank = NULL, *seen = NULL;
+  BkUi *ui = NULL;
+  uint32_t target = 0, view = 0, pixel = 0;
+  if (bk_gpu_canvas_new(gpu, 320, 200, &screen) || bk_ui_new(320, 200, &ui)) return 1;
+  if (bk_surface_new(200, 120, &blank)) return 1;           /* the size the GPU image will have */
+  bk_ui_register_image(ui, blank, &target);
+  bk_ui_add_viewport(ui, BK_UI_ROOT, target, &view);
+  bk_ui_set_size(ui, view, (BkUiSize){BK_UI_SIZE_FIXED, 200}, (BkUiSize){BK_UI_SIZE_FIXED, 120});
+  bk_ui_set_anchor(ui, view, BK_UI_ANCHOR_CENTER, 0, 0);
+
+  if (bk_gpu_canvas_new(gpu, 200, 120, &scene)) return 1;   /* offscreen, on the same context as the screen */
+  for (int frame = 0; frame < 3; frame++) {
+    BkGpuImage *image = NULL;
+    bk_gpu_canvas_clear(scene, 0x142846ff);
+    bk_gpu_fill_circle(scene, 40 + frame * 40, 60, 18, 0xf0aa3cff);
+    if (bk_gpu_canvas_to_image(scene, &image) || bk_ui_set_gpu_image(ui, target, image)) return 1;
+    bk_gpu_image_free(image);                               /* the UI keeps its own hold on it */
+    bk_gpu_canvas_clear(screen, 0x0a0a14ff);
+    bk_ui_draw_canvas(ui, screen);
+  }
+  BkUiRect r = {0};
+  bk_ui_rect(ui, view, &r);
+  if (bk_gpu_canvas_read(screen, &seen)) return 1;
+  bk_surface_get_pixel(seen, r.x + 120, r.y + 60, &pixel);
+  assert(pixel == 0xf0aa3cff);
+  bk_surface_free(seen);
+  bk_surface_free(blank);
+  bk_ui_free(ui);
+  bk_gpu_canvas_free(scene);
+  bk_gpu_canvas_free(screen);
+  bk_gpu_context_free(gpu);
+  return 0;
+}
+```
+
+In a GPU window, draw on the window's canvas and make the offscreen canvas on its context (`bk_gpu_window_canvas` and
+`bk_gpu_window_context`).
+
+### Your own renderer: the draw list
+
+`bk_ui_draw_list` copies out the commands that draw the UI (and ends the frame, like `bk_ui_draw`), in physical pixels
+and back to front: filled rectangles, outlines drawn inward, text (top-left corner, size, colour, font id), laid-out
+text (labels that wrap or are styled), images (with a source rectangle and a tint) and clip rectangles to push and pop.
+Anything that can draw those can draw the UI, so the toolkit is not tied to brightkiln's renderers. It copies at most
+`cap` commands and gives the full count; if your array was too small, `bk_ui_last_draw_list` copies the same list again.
+A text command's string comes from `bk_ui_draw_text`, by the command's index.
+
+```c
+#include <assert.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+  BkUi *ui = NULL;
+  BkSurface *screen = NULL;
+  uint32_t hi = 0;
+  if (bk_ui_new(200, 80, &ui) || bk_ui_add_button(ui, BK_UI_ROOT, S("Hi"), &hi)) return 1;
+  if (bk_surface_new(200, 80, &screen)) return 1;
+
+  /* A tiny renderer: rectangles and outlines only, with brightkiln's drawing calls (a full one also honours the
+     clips). */
+  BkUiDrawCmd list[64];
+  size_t count = 0;
+  bk_ui_draw_list(ui, list, 64, &count);
+  assert(count == 5 && list[0].kind == BK_UI_DRAW_PUSH_CLIP && list[4].kind == BK_UI_DRAW_POP_CLIP);
+  for (size_t i = 0; i < count && i < 64; i++) {
+    const BkUiRect r = list[i].rect;
+    uint8_t text[64];
+    size_t len = 0;
+    switch (list[i].kind) {
+    case BK_UI_DRAW_RECT:
+      bk_draw_rect(screen, r.x, r.y, r.w, r.h, list[i].color);
+      break;
+    case BK_UI_DRAW_RECT_OUTLINE:
+      bk_draw_rect_outline(screen, r.x, r.y, r.w, r.h, list[i].thickness, list[i].color);
+      break;
+    case BK_UI_DRAW_TEXT:
+      bk_ui_draw_text(ui, i, text, sizeof text, &len);
+      assert(len == 2 && memcmp(text, "Hi", 2) == 0);
+      break;
+    default:                                                /* the root clips */
+      break;
+    }
+  }
+  bk_surface_free(screen);
+  bk_ui_free(ui);
+  return 0;
+}
+```
+
+`python/ui_demo.py` puts all of this together: a settings panel with every kind of widget next to a small game in a
+viewport with a HUD over it, theme and scale switching, keyboard, mouse and gamepad navigation, in a window that
+follows its size at the screen's pixel density, with the UI's cursor. `python/actions_demo.py`
+builds its controls screen from these widgets.
+
+### Immediate style: a panel as code
+
+Some panels mirror your game's state so closely that keeping widgets in step with it is most of the work: a debug
+overlay listing live enemies, a quick tuning panel, an editor's list of objects. For those, the `bk_ui_imm_*` calls let
+you describe the panel as code that runs every frame, in the order things appear, and keep no widget ids at all:
+
+```c
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+typedef struct {
+  float gravity;
+  int32_t god_mode;
+  int spawned, count;
+  char enemies[8][16];
+} Game;
+
+static void debug_panel(BkUi *ui, uint32_t panel, Game *game) {
+  char text[32];
+  bk_ui_imm_begin(ui, panel);
+  snprintf(text, sizeof text, "%d enemies", game->count);
+  bk_ui_imm_label(ui, S(text), NULL);
+  bk_ui_imm_checkbox(ui, S("God mode"), &game->god_mode);
+  bk_ui_imm_begin_row(ui, NULL);
+  bk_ui_imm_label(ui, S("Gravity"), NULL);
+  bk_ui_imm_slider(ui, 0, 20, &game->gravity);
+  bk_ui_imm_end_scope(ui);
+  int killed = -1;
+  for (int i = 0; i < game->count; i++) {
+    const char *name = game->enemies[i];
+    bk_ui_imm_id(ui, S(name));                              /* one row per enemy, followed by its name */
+    bk_ui_imm_begin_row(ui, NULL);
+    bk_ui_imm_label(ui, S(name), NULL);
+    if (bk_ui_imm_button(ui, S("Kill")) == 1) killed = i;
+    bk_ui_imm_end_scope(ui);
+  }
+  if (killed >= 0) {
+    game->count--;
+    memmove(game->enemies[killed], game->enemies[killed + 1], (size_t)(game->count - killed) * sizeof game->enemies[0]);
+  }
+  if (bk_ui_imm_button(ui, S("Spawn")) == 1 && game->count < 8) {
+    snprintf(game->enemies[game->count++], sizeof game->enemies[0], "enemy%d", ++game->spawned % 1000);
+  }
+  bk_ui_imm_end(ui);
+}
+
+int main(void) {
+  Game game = {.gravity = 9.8f, .count = 2, .enemies = {"bat", "slime"}};
+  BkUi *ui = NULL;
+  BkSurface *screen = NULL;
+  uint32_t panel = 0, first[8] = {0}, again[8] = {0}, bat[2] = {0};
+  size_t n = 0;
+  if (bk_ui_new(320, 240, &ui) || bk_ui_add_column(ui, BK_UI_ROOT, &panel)) return 1;
+  if (bk_surface_new(320, 240, &screen)) return 1;
+  bk_ui_set_gap(ui, panel, 4);
+
+  debug_panel(ui, panel, &game);
+  bk_ui_children(ui, panel, first, 8, &n);
+  debug_panel(ui, panel, &game);
+  bk_ui_children(ui, panel, again, 8, &n);
+  assert(n == 6 && memcmp(first, again, sizeof first) == 0);               /* the same widgets, frame after frame */
+
+  /* Click the first enemy's Kill button; the next frame's call answers it. */
+  BkUiRect r = {0};
+  bk_ui_children(ui, first[3], bat, 2, &n);
+  bk_ui_layout(ui);
+  bk_ui_rect(ui, bat[1], &r);
+  bk_ui_pointer_button(ui, 1, 1, r.x + 2, r.y + 2);
+  bk_ui_pointer_button(ui, 1, 0, r.x + 2, r.y + 2);
+  debug_panel(ui, panel, &game);
+  bk_ui_draw(ui, screen);                                   /* ends the frame: the click has been answered */
+  debug_panel(ui, panel, &game);                            /* no call makes the "bat" row now: it is removed */
+  assert(game.count == 1 && strcmp(game.enemies[0], "slime") == 0 && bk_ui_contains(ui, first[3]) == 0);
+  bk_surface_free(screen);
+  bk_ui_free(ui);
+  return 0;
+}
+```
+
+How it works: the first frame's calls make ordinary widgets; later frames reuse them, matching each call to last
+frame's call of the same kind at the same place among same-kind calls in its scope (a row, column or grid opened with
+`bk_ui_imm_begin_row` and the like, closed with `bk_ui_imm_end_scope`), or with the same `bk_ui_imm_id` just before it.
+Widgets whose call did not come in a frame are removed when the frame ends, and the panel's children follow the order of
+the calls. Give list items an id (above, each enemy's row), so that removing one item keeps the widgets of the others
+with them: their focus and hover stay where they were.
+
+Values go both ways. `bk_ui_imm_checkbox` and `bk_ui_imm_slider` take a pointer to your value: if the user changed the
+widget since the last frame they write the new value there and return 1, otherwise the widget shows yours.
+`bk_ui_imm_text_input` returns 1 the same way but leaves the text with the widget: read it with `bk_ui_text`. A button
+returns 1 in the frame after its click, until `bk_ui_draw` ends that frame, so call the panel between handling input and
+drawing, once per frame.
+
+The widgets are ordinary ones, so everything else in this chapter applies to them: `bk_ui_imm_last` gives the widget of
+the last call, and `bk_ui_imm_created` says whether that call just made it, which is the moment to style it once.
+Themes, focus, keyboard and gamepad navigation work as before, and a retained menu and an immediate panel can share one
+`BkUi`.
+
+### Tool panels: splits, tabs, docking, views and text editing
+
+The same toolkit builds editor-style tools. **Splits** (`bk_ui_add_split`) share their room between panes with bars the
+user drags; **tabs** (`bk_ui_add_tabs`) show one page at a time (`bk_ui_set_tab_title`, `bk_ui_select_tab`; drag a
+header to reorder); **scroll boxes** (`bk_ui_add_scroll`) scroll whatever is in them with the wheel
+(`bk_ui_pointer_wheel`, or `bk_ui_handle_event`), scrollbars, Page Up/Down and dragging.
+
+A **dock** (`bk_ui_add_dock`) arranges named panels the user can rearrange by dragging their tabs: onto another stack,
+to a side of one (the drop targets show while dragging), or out into a floating window. `bk_ui_dock_move` does the same
+from code, with a `BkUiDockTarget` (`BK_UI_DOCK_TAB`, `_SPLIT` or `_FLOAT`). Each change queues `BK_UI_EVENT_DOCKED`;
+save the arrangement with `bk_ui_dock_layout_text` or `bk_ui_save_dock_layout` and put it back next run with
+`bk_ui_set_dock_layout_text` or `bk_ui_load_dock_layout`.
+
+**Views** show your data without copying it: `bk_ui_add_list`, `bk_ui_add_tree` and `bk_ui_add_table` ask a
+`BkUiRowSource`, a struct of callbacks, for the rows they show, so a list of a million items costs only the visible
+rows. Rows are named by keys you choose, which the selection (`bk_ui_selection`), the cursor (`bk_ui_view_cursor`) and
+expanded rows keep across changes; call `bk_ui_view_invalidate` when your data changes. Typing while a view has focus
+finds a row by its first cell (`bk_ui_type_text` does it; `BK_UI_SELECT_MULTI` views also select by a rubber band
+dragged from empty space), and rows marked with `bk_ui_row_set_movable` can be dragged among their siblings: the view
+queues `BK_UI_EVENT_ROW_MOVED` with the row's key in `data` and its new index in `ascending`, and your data moves it. A
+**text area** (`bk_ui_add_text_area`) edits many lines with selection, undo (`bk_ui_undo`, Ctrl+Z), the clipboard
+(`bk_ui_set_clipboard` connects the system's), wrapping (`bk_ui_set_wrap`) and IME composition (`bk_ui_ime_preedit`,
+`bk_ui_ime_commit`). Call `bk_ui_step(ui, dt)` on your fixed step: it times double clicks and undo groups.
+
+The callbacks run inside `bk_ui_*` calls, so they must not call back into the same `BkUi`; the `bk_ui_row_*` calls that
+fill a row are what they are for. The UI copies the struct but not what its `user` points to: keep that alive until the
+UI is freed, or free it in the source's `release` callback.
+
+```c
+#include <assert.h>
+#include <inttypes.h>
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+/* An outline of the game's objects: kinds at the top (keys 1, 2), objects under them (key kind * 100 + i). */
+typedef struct {
+  const char *name;
+  const char *objects[4];
+  size_t count;
+} Kind;
+
+static const Kind scene[2] = {{"Enemies", {"bat", "slime"}, 2}, {"Pickups", {"coin"}, 1}};
+
+static size_t count(void *user, int32_t has_parent, uint64_t parent) {
+  const Kind *kinds = user;
+  if (!has_parent) return 2;
+  return parent <= 2 ? kinds[parent - 1].count : 0;
+}
+
+static void row(void *user, int32_t has_parent, uint64_t parent, size_t index, BkUiRow *r) {
+  const Kind *kinds = user;
+  if (has_parent) {
+    bk_ui_row_set_key(r, parent * 100 + index);
+    bk_ui_row_add_cell(r, S(kinds[parent - 1].objects[index]));
+  } else {
+    bk_ui_row_set_key(r, index + 1);
+    bk_ui_row_set_has_children(r, 1);
+    bk_ui_row_add_cell(r, S(kinds[index].name));
+  }
+}
+
+static int32_t parent_of(void *user, uint64_t key, uint64_t *parent) {
+  (void)user;
+  if (key < 100) return 0;                                  /* a kind: at the top level */
+  *parent = key / 100;
+  return 1;
+}
+
+int main(void) {
+  const BkUiSize fill = {BK_UI_SIZE_FILL, 1};
+  BkUi *editor = NULL;
+  uint32_t dock = 0, outline = 0, script = 0, tree = 0, code = 0;
+  if (bk_ui_new(960, 600, &editor) || bk_ui_add_dock(editor, BK_UI_ROOT, &dock)) return 1;
+  bk_ui_set_size(editor, dock, fill, fill);
+  bk_ui_add_dock_panel(editor, dock, S("outline"), S("Outline"), &outline);
+  bk_ui_add_dock_panel(editor, dock, S("script"), S("Script"), &script);
+  BkUiDockTarget left = {.kind = BK_UI_DOCK_SPLIT, .node = dock, .side = BK_UI_SIDE_LEFT};
+  if (bk_ui_dock_move(editor, outline, &left)) return 1;    /* along the dock's left edge */
+
+  BkUiRowSource source = {.user = (void *)scene, .count = count, .row = row, .parent = parent_of};
+  bk_ui_add_tree(editor, outline, &tree);
+  bk_ui_set_size(editor, tree, fill, fill);
+  bk_ui_set_view_source(editor, tree, &source);
+  bk_ui_set_expanded(editor, tree, 1, 1);
+  bk_ui_add_text_area(editor, script, S("on_hit():\n    lives -= 1\n"), &code);
+  bk_ui_set_size(editor, code, fill, fill);
+
+  uint64_t picked[4] = {0};
+  size_t n = 0, len = 0;
+  BkUiEvent e;
+  bk_ui_focus(editor, tree);
+  bk_ui_set_view_cursor(editor, tree, 100);
+  bk_ui_key(editor, BK_K_DOWN, 1, 0);                       /* the user picks "slime" */
+  while (bk_ui_poll(editor, &e) == 1) {
+    if (e.widget == tree && e.kind == BK_UI_EVENT_CHANGED) {
+      bk_ui_selection(editor, tree, picked, 4, &n);
+      printf("selected %" PRIu64 "\n", picked[0]);          /* 101 */
+    }
+  }
+  assert(n == 1 && picked[0] == 101);
+  char layout[256];
+  const char *starts = "brightkiln dock 1\nsplit horizontal\n";
+  bk_ui_dock_layout_text(editor, dock, (uint8_t *)layout, sizeof layout, &len);        /* keep it with the project */
+  assert(len <= sizeof layout && strncmp(layout, starts, strlen(starts)) == 0);
+  bk_ui_free(editor);
+  return 0;
+}
+```
+
+#### Dock layouts in files
+
+Layout text starts with the line `brightkiln dock 1`. Then comes the main tree, one line per node: `split horizontal`
+or `split vertical` for a split, and `tabs` followed by its panels' names in order for a stack, the selected one marked
+with `*`. A split's children are indented two spaces under it, each starting with its weight. Each floating window
+follows, bottom to top, as `float x y w h` (logical pixels) with its tree indented under it:
+
+```text
+brightkiln dock 1
+split horizontal
+  1 tabs *outline
+  3 tabs *scene script
+float 480 40 260 300
+  tabs *props
+```
+
+Panels are stored by name, so the text restores an arrangement in a later run that adds the same panels; wrong text is
+`BK_ERR_INVALID` with its line in `line`, and nothing changes.
+
+#### Tool panels as code
+
+The immediate calls build panels too: `bk_ui_imm_begin_split` makes each call inside a pane, `bk_ui_imm_begin_scroll`
+opens a scroll box, and `bk_ui_imm_begin_tabs` holds pages opened with `bk_ui_imm_begin_tab`; `bk_ui_imm_end_scope`
+closes each of them. What the user changes stays in the widgets: bar drags (give a pane its first share with
+`bk_ui_imm_pane_weight`, which only applies in the frame that makes the pane), scrolling, the shown page and the order
+of dragged tabs, since a tabs scope keeps its pages where the user put them (a new page goes at the end). Call a hidden
+page's content anyway, or its widgets go; `bk_ui_imm_begin_tab` returns 1 when the page shows, to skip expensive work.
+For a docked editor, keep the dock retained and give each dock panel its own immediate frame, one after another:
+
+```c
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+static void frame(BkUi *ui, uint32_t outliner, uint32_t props, const char **picked) {
+  const char *names[3] = {"camera", "light", "cube"};
+  char text[64];
+  bk_ui_imm_begin(ui, outliner);
+  bk_ui_imm_begin_scroll(ui, NULL);
+  for (int i = 0; i < 3; i++) {
+    bk_ui_imm_id(ui, S(names[i]));
+    if (bk_ui_imm_button(ui, S(names[i])) == 1) *picked = names[i];
+  }
+  bk_ui_imm_end(ui);                                        /* closes the scopes left open too */
+
+  bk_ui_imm_begin(ui, props);
+  bk_ui_imm_begin_tabs(ui, NULL);
+  bk_ui_imm_begin_tab(ui, S("Object"));
+  snprintf(text, sizeof text, "Selected: %s", *picked);
+  bk_ui_imm_label(ui, S(text), NULL);
+  bk_ui_imm_end_scope(ui);
+  bk_ui_imm_begin_tab(ui, S("World"));
+  bk_ui_imm_label(ui, S("Gravity 9.8"), NULL);
+  bk_ui_imm_end(ui);
+}
+
+int main(void) {
+  const BkUiSize fill = {BK_UI_SIZE_FILL, 1};
+  BkUi *ui = NULL;
+  uint32_t dock = 0, outliner = 0, props = 0, stack = 0, child = 0;
+  if (bk_ui_new(640, 360, &ui) || bk_ui_add_dock(ui, BK_UI_ROOT, &dock)) return 1;
+  bk_ui_set_size(ui, dock, fill, fill);
+  bk_ui_add_dock_panel(ui, dock, S("outliner"), S("Outliner"), &outliner);
+  bk_ui_add_dock_panel(ui, dock, S("props"), S("Properties"), &props);
+  bk_ui_parent(ui, outliner, &stack);                       /* a panel is in a stack */
+  BkUiDockTarget right = {.kind = BK_UI_DOCK_SPLIT, .node = stack, .side = BK_UI_SIDE_RIGHT};
+  if (bk_ui_dock_move(ui, props, &right)) return 1;         /* beside its stack */
+
+  const char *picked = "cube";
+  frame(ui, outliner, props, &picked);
+  frame(ui, outliner, props, &picked);
+  uint8_t title[32];
+  size_t n = 0, len = 0;
+  bk_ui_children(ui, outliner, &child, 1, &n);
+  bk_ui_tab_title(ui, props, title, sizeof title, &len);
+  assert(n == 1);                                           /* the scroll box */
+  assert(len == 10 && memcmp(title, "Properties", 10) == 0);
+  bk_ui_free(ui);
+  return 0;
+}
+```
+
+### Menus, context menus and shortcuts
+
+An editor's commands live in **menus** and **shortcuts**. A menu bar (`bk_ui_add_menu_bar`) holds menus
+(`bk_ui_add_menu`), which hold items (`bk_ui_add_menu_item`), separators (`bk_ui_add_menu_separator`) and submenus (a
+menu added to a menu). A menu added to any other container is a **context menu**: `bk_ui_set_context_menu` gives it to a
+widget, and a right click, the Menu key or Shift+F10 opens it there (`bk_ui_open_menu` opens one from code). Open menus
+float over everything and stay inside the window: they flip, move, and scroll when they are taller than it.
+
+Every item runs a **command** (`bk_ui_command_add`), and the same command can run from shortcuts
+(`bk_ui_shortcut_bind`), so a menu and its keys never disagree: disable the command (`bk_ui_command_set_enabled`) and
+its items grey out and its keys do nothing; make it checkable (`bk_ui_command_set_check`, with `BK_UI_CHECK_CHECK`, or
+`BK_UI_CHECK_RADIO` and a group) and its items show the mark. Running a command, from a menu or a key, flips a checkable
+one and queues `BK_UI_EVENT_COMMAND` with its id in `data`: handle commands, not items.
+
+Shortcuts are written as text: `"primary+s"`, `"ctrl+shift+z"`, `"f5"`. `primary` is Cmd on a Mac and Ctrl elsewhere, so
+one table serves both (`bk_ui_set_platform` says which conventions the UI follows). A shortcut works everywhere (scope
+0) or inside the widget you give as its scope, where it wins over the global one (a viewport's `b` for the brush, say).
+A focused text input keeps the keys typing needs, so a plain `b` types a b there while `primary+s` still saves. Binding
+keys already bound in the same scope is `BK_ERR_INVALID`, and the message names the other command.
+
+The keyboard reaches the menus as on the desktop: F10 (or a tap of Alt) highlights the bar, Alt+F opens the menu whose
+title has `&F`, the arrow keys move, Enter chooses, letters pick items by their mnemonics, and Escape closes one
+level, then gives the focus back.
+
+```c
+#include <assert.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+  BkUi *app = NULL;
+  BkSurface *picture = NULL;
+  uint32_t bar = 0, image = 0, canvas = 0, save = 0, grid = 0, brush = 0;
+  uint32_t file = 0, view = 0, context = 0, item = 0;
+  if (bk_ui_new(640, 400, &app) || bk_surface_new(64, 64, &picture)) return 1;
+  bk_ui_set_platform(app, BK_UI_PLATFORM_OTHER);            /* Ctrl is primary; Alt+letter opens menus */
+  bk_ui_add_menu_bar(app, BK_UI_ROOT, &bar);
+  bk_ui_set_size(app, bar, (BkUiSize){BK_UI_SIZE_FILL, 1}, (BkUiSize){BK_UI_SIZE_FIT, 0});
+  bk_ui_register_image(app, picture, &image);
+  bk_ui_add_viewport(app, BK_UI_ROOT, image, &canvas);
+  bk_ui_set_anchor(app, canvas, BK_UI_ANCHOR_BOTTOM, 0, 0);
+
+  bk_ui_command_add(app, S("file.save"), &save);
+  bk_ui_command_add(app, S("view.grid"), &grid);
+  bk_ui_command_add(app, S("tool.brush"), &brush);
+  bk_ui_command_set_check(app, grid, BK_UI_CHECK_CHECK, 0);
+  if (bk_ui_shortcut_bind(app, save, S("primary+s"), 0)) return 1;
+  if (bk_ui_shortcut_bind(app, grid, S("primary+quote"), 0)) return 1;
+  if (bk_ui_shortcut_bind(app, brush, S("b"), canvas)) return 1;           /* only while the canvas has focus */
+
+  bk_ui_add_menu(app, bar, S("&File"), &file);
+  bk_ui_add_menu_item(app, file, S("&Save"), save, &item);  /* shows "Ctrl+S" */
+  bk_ui_add_menu(app, bar, S("&View"), &view);
+  bk_ui_add_menu_item(app, view, S("Show &grid"), grid, &item);
+  bk_ui_add_menu(app, BK_UI_ROOT, S("Canvas"), &context);
+  bk_ui_add_menu_item(app, context, S("&Brush"), brush, &item);
+  bk_ui_set_context_menu(app, canvas, context);
+
+  uint32_t open[4] = {0};
+  size_t n = 0;
+  bk_ui_key(app, BK_K_V, 1, BK_UI_MOD_ALT);                 /* Alt+V opens View */
+  bk_ui_key(app, BK_K_RETURN, 1, 0);                        /* Enter chooses Show grid */
+  bk_ui_focus(app, canvas);
+  bk_ui_key(app, BK_K_B, 1, 0);                             /* the canvas's shortcut */
+  bk_ui_key(app, BK_K_MENU, 1, 0);                          /* the canvas's context menu */
+  bk_ui_open_menus(app, open, 4, &n);
+  assert(n == 1 && open[0] == context);
+  bk_ui_key(app, BK_K_ESCAPE, 1, 0);
+
+  uint64_t ran[4] = {0};
+  int count = 0;
+  BkUiEvent e;
+  while (bk_ui_poll(app, &e) == 1)
+    if (e.kind == BK_UI_EVENT_COMMAND && count < 4) ran[count++] = e.data;
+  assert(count == 2 && ran[0] == grid && ran[1] == brush);
+  assert(bk_ui_command_checked(app, grid) == 1);
+  bk_surface_free(picture);
+  bk_ui_free(app);
+  return 0;
+}
+```
+
+The modifier bits of `bk_ui_key` are `BK_UI_MOD_*`, the actions layer's, not the window events' `BK_MOD_*`;
+`bk_ui_handle_event` converts them for you.
+
+#### Shortcuts in files
+
+`bk_ui_shortcuts_text` writes the shortcuts of every named command, for a settings file the user can edit, and
+`bk_ui_set_shortcuts_text` reads them back: each command it lists gets exactly the shortcuts given, the others keep
+theirs. Scopes are named with `bk_ui_set_scope_name` and written in brackets. A wrong line is `BK_ERR_INVALID` with its
+number in `line`, and nothing changes.
+
+```text
+brightkiln shortcuts 1
+# One line per command and scope: chords separated by commas, or none.
+file.save = primary+s
+edit.redo = primary+shift+z, primary+y
+[canvas] tool.brush = b
+view.grid = none
+```
+
+### Dialogs
+
+A **dialog** is a window over everything that keeps the keyboard and the pointer until it closes: for a question, a
+message, or settings the user fills in before going on. `bk_ui_add_dialog` makes one, closed; put your widgets in its
+body (`bk_ui_dialog_body`, a scroll box) and give it buttons with `bk_ui_add_dialog_button`, each answering a number of
+your choosing. `bk_ui_set_dialog_default` picks the button Enter presses and `bk_ui_set_dialog_cancel` the result Escape
+answers. `bk_ui_open_dialog` shows it centred over a dim (the theme's `dim`), on top of any dialog already open.
+
+While it is open, presses outside it reach nothing, Tab and the arrow keys stay inside, only shortcuts scoped to it
+(or to something in it) run, and the menu bar is out of reach; its context menus still work. The focus moves to its
+first focusable widget and comes back where it was when it closes. A button (or Enter, or Escape) closes it and queues
+`BK_UI_EVENT_DIALOG_CLOSED` with the button's result in `data`: handle that event, as you handle commands. Enter in a
+text input submits the input first and then presses the default, so typing a name and pressing Enter does what it
+should.
+
+`bk_ui_message_dialog` and `bk_ui_question_dialog` are ready-made: a few lines of text and buttons
+(`BK_UI_BUTTONS_OK_CANCEL`, `_YES_NO`, `_YES_NO_CANCEL`), answering `BK_UI_ANSWER_*`; they go away once closed. To check
+what the user typed before letting a dialog close, make it hold (`bk_ui_set_dialog_hold`): its buttons then queue
+`BK_UI_EVENT_DIALOG_RESPONSE` and you call `bk_ui_close_dialog` yourself.
+
+```c
+#include <assert.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+/* Handles what is queued; returns the rename dialog's result if it closed, else -1. */
+static int handle_events(BkUi *app, uint32_t rename_dialog, uint32_t name) {
+  BkUiEvent e;
+  int closed = -1;
+  while (bk_ui_poll(app, &e) == 1) {
+    if (e.widget != rename_dialog) continue;
+    if (e.kind == BK_UI_EVENT_DIALOG_RESPONSE) {
+      size_t len = 0;
+      uint32_t message = 0;
+      bk_ui_text(app, name, NULL, 0, &len);
+      if (e.data == 1 && len == 0) {
+        bk_ui_message_dialog(app, S("Rename layer"), S("A layer needs a name."), &message);
+      } else {
+        bk_ui_close_dialog(app, rename_dialog, (uint32_t)e.data);
+      }
+    } else if (e.kind == BK_UI_EVENT_DIALOG_CLOSED) {
+      closed = (int)e.data;
+    }
+  }
+  return closed;
+}
+
+int main(void) {
+  BkUi *app = NULL;
+  uint32_t button = 0, dialog = 0, body = 0, label = 0, name = 0, ok = 0, cancel = 0, focused = 0, open[4] = {0};
+  size_t n = 0;
+  if (bk_ui_new(640, 400, &app) || bk_ui_add_button(app, BK_UI_ROOT, S("Rename..."), &button)) return 1;
+
+  bk_ui_add_dialog(app, S("Rename layer"), &dialog);
+  bk_ui_dialog_body(app, dialog, &body);
+  bk_ui_add_label(app, body, S("New name:"), &label);
+  bk_ui_add_text_input(app, body, S("Layer 1"), &name);
+  bk_ui_add_dialog_button(app, dialog, S("OK"), 1, &ok);
+  bk_ui_add_dialog_button(app, dialog, S("Cancel"), 0, &cancel);
+  bk_ui_set_dialog_default(app, dialog, ok);
+  bk_ui_set_dialog_cancel(app, dialog, 1, 0);               /* Escape answers 0 */
+  bk_ui_set_dialog_hold(app, dialog, 1);                    /* we check the name before closing */
+
+  bk_ui_focus(app, button);
+  bk_ui_open_dialog(app, dialog);
+  bk_ui_focused(app, &focused);
+  assert(focused == name);                                  /* the first focusable widget */
+  bk_ui_set_text(app, name, S(""));
+  bk_ui_key(app, BK_K_RETURN, 1, 0);                        /* an empty name... */
+  int closed = handle_events(app, dialog, name);
+  bk_ui_dialogs(app, open, 4, &n);
+  assert(closed == -1 && n == 2);                           /* ...opens a message over the dialog */
+  bk_ui_key(app, BK_K_RETURN, 1, 0);                        /* OK closes it; the focus is back in the input */
+  bk_ui_type_text(app, S("Sky"));
+  bk_ui_key(app, BK_K_RETURN, 1, 0);
+  closed = handle_events(app, dialog, name);
+  uint8_t text[16];
+  bk_ui_text(app, name, text, sizeof text, &n);
+  assert(closed == 1 && n == 3 && memcmp(text, "Sky", 3) == 0);
+  bk_ui_dialogs(app, open, 4, &n);
+  bk_ui_focused(app, &focused);
+  assert(n == 0 && focused == button);
+
+  uint32_t question = 0;
+  uint64_t answer = 0;
+  BkUiEvent e;
+  bk_ui_question_dialog(app, S("Delete"), S("Delete the layer?\nThis cannot be undone."), BK_UI_BUTTONS_YES_NO,
+                        &question);
+  bk_ui_key(app, BK_K_ESCAPE, 1, 0);                        /* Escape answers the last button: No */
+  while (bk_ui_poll(app, &e) == 1)
+    if (e.widget == question && e.kind == BK_UI_EVENT_DIALOG_CLOSED) answer = e.data;
+  assert(answer == BK_UI_ANSWER_NO);
+  bk_ui_free(app);
+  return 0;
+}
+```
+
+### Colour pickers
+
+A **colour picker** (`bk_ui_add_color_picker`) is what a paint program's colour dialog holds: an HSV square (saturation
+left to right, value bottom to top) beside a hue strip and an alpha strip, the old and new colours, preset swatches
+(`bk_ui_set_color_picker_swatches`) and the recent colours, and fields for R, G, B and A, for H, S and V, and for hex.
+It keeps the colour as **codes** at a depth of 8 or 16 bits, the depths documents have, so a colour set and read back is
+exactly the same, and typing back what a field shows changes nothing; `bk_ui_color_picker_float` gives it as floats from
+0 to 1 for a document's tools. Drag on the square and strips, step them with the arrow keys once focused, or type into a
+field and press Enter (or move the focus away): each change queues `BK_UI_EVENT_CHANGED` on the picker.
+
+`bk_ui_color_dialog` opens one in a dialog with OK and Cancel; read the colour when its `BK_UI_EVENT_DIALOG_CLOSED`
+comes with result 1. OK also puts the colour first in the recent colours, which every picker of the `BkUi` shows; save
+them with `bk_ui_recent_colors_text` and load them with `bk_ui_set_recent_colors_text`.
+
+```c
+#include <assert.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+  BkUi *app = NULL;
+  uint32_t picker = 0, hex = 0, depth = 0;
+  const uint16_t orange[4] = {65535, 32768, 0, 65535};
+  const uint32_t swatches[3] = {0xe63c32ff, 0x3caa5aff, 0x3278dcff};
+  if (bk_ui_new(640, 480, &app)) return 1;
+  if (bk_ui_add_color_picker(app, BK_UI_ROOT, orange, 16, &picker)) return 1;          /* 16 bits a channel */
+  bk_ui_set_color_picker_swatches(app, picker, swatches, 3);
+
+  bk_ui_color_picker_part(app, picker, BK_UI_PICKER_HEX, &hex);
+  bk_ui_focus(app, hex);
+  bk_ui_set_text(app, hex, S("#2060a0"));                   /* 8-bit digits scale up exactly */
+  bk_ui_key(app, BK_K_RETURN, 1, 0);
+  uint16_t c[4] = {0};
+  float f[4] = {0};
+  BkUiEvent e = {0};
+  bk_ui_color_picker_value(app, picker, c, &depth);
+  assert(depth == 16 && c[0] == 0x2020 && c[1] == 0x6060 && c[2] == 0xa0a0 && c[3] == 65535);
+  bk_ui_poll(app, &e);
+  assert(e.widget == picker && e.kind == BK_UI_EVENT_CHANGED);
+  bk_ui_color_picker_float(app, picker, f);                 /* for a document's tools */
+  assert(f[0] < 0.13f && f[3] == 1);
+
+  uint32_t dialog = 0, chosen = 0;
+  const uint16_t blue[4] = {40, 120, 200, 255};
+  if (bk_ui_color_dialog(app, S("Fill colour"), blue, 8, &dialog)) return 1;
+  bk_ui_key(app, BK_K_RETURN, 1, 0);                        /* OK */
+  int closed = 0;
+  while (bk_ui_poll(app, &e) == 1)
+    if (e.widget == dialog && e.kind == BK_UI_EVENT_DIALOG_CLOSED && e.data == 1) closed = 1;
+  bk_ui_dialog_color_picker(app, dialog, &chosen);
+  bk_ui_color_picker_value(app, chosen, c, NULL);
+  assert(closed && memcmp(c, blue, sizeof c) == 0);
+  size_t n = 0;
+  bk_ui_recent_colors(app, c, 1, &n);
+  assert(n == 1 && c[0] == 40 * 257 && c[1] == 120 * 257 && c[2] == 200 * 257);        /* kept as 16-bit codes */
+  bk_ui_remove(app, dialog);                                /* a colour dialog stays until removed */
+  bk_ui_free(app);
+  return 0;
+}
+```
+
+The picker draws its square, strips and swatches into images the UI makes and owns, numbered from `0x80000000`
+and freed with the picker. If you draw the draw list yourself, `bk_ui_image_size` and `bk_ui_image_read` read them like
+your own images.
+
+### Thumbnail grids
+
+A **thumbnail grid** (`bk_ui_add_thumbnail_grid`) shows pictures as an image browser does: square thumbnails with a
+label under each, in rows that wrap to the grid's width and scroll down. It is a view, so it asks the same
+`BkUiRowSource` as a list for its items (the top level only: each row's first cell is the label, and its icon shows
+until the thumbnail comes), only for those that show, and it has a list's selection (`BK_UI_SELECT_MULTI` at first),
+cursor and events. A click selects an item, Ctrl+click toggles one and Shift+click selects a range; the arrows move the
+cursor by an item or a row, Page Up and Page Down by the rows that show, Home and End to the ends, and Enter or a double
+click queues `BK_UI_EVENT_SUBMITTED`. A right press on an item moves the cursor there (and selects it, unless it is
+selected already) before the grid's context menu opens, so the menu acts on what was clicked.
+
+The grid never loads pictures itself. When an item comes into view without a thumbnail it queues
+`BK_UI_EVENT_THUMBNAIL_WANTED` with the item's key in `data`; answer with `bk_ui_set_thumbnail`, at once or later when a
+thread has made it. The grid keeps a copy that fits its box (`bk_ui_set_thumbnail_size`, 96 logical pixels at first) at
+the screen's pixel size, shrunk by an area average and never enlarged, and drops copies to stay under a byte budget
+(`bk_ui_set_thumbnail_budget`, 64 MiB): the least recently shown first, and never one that shows. Dropped items, and all
+of them after a change of scale or size, are asked for again when they show; `bk_ui_forget_thumbnail` drops a copy whose
+picture changed. The copies are images the UI owns, freed with the grid. Pictures in a colour profile other than the
+screen's go through a map of their own, set with `bk_ui_set_thumbnail_display`.
+
+```c
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+/* A folder of 5 000 photos: keys are the photos' numbers (a row's index, unless you set another), labels names. */
+static size_t count(void *user, int32_t has_parent, uint64_t parent) {
+  (void)user, (void)parent;
+  return has_parent ? 0 : 5000;
+}
+
+static void row(void *user, int32_t has_parent, uint64_t parent, size_t index, BkUiRow *r) {
+  char name[32];
+  (void)user, (void)has_parent, (void)parent;
+  snprintf(name, sizeof name, "IMG_%04zu.png", index);
+  bk_ui_row_add_cell(r, S(name));
+}
+
+/* The photo with this key, at its full size (here, a flat colour). */
+static BkSurface *load(uint64_t key) {
+  BkSurface *s = NULL;
+  if (bk_surface_new(640, 480, &s) == BK_OK) bk_surface_fill(s, (uint32_t)(key * 40 % 256) << 24 | 0x78c8ff);
+  return s;
+}
+
+int main(void) {
+  const BkUiSize fill = {BK_UI_SIZE_FILL, 1};
+  const BkUiRowSource photos = {.count = count, .row = row};
+  BkUi *app = NULL;
+  uint32_t grid = 0;
+  if (bk_ui_new(480, 320, &app) || bk_ui_add_thumbnail_grid(app, BK_UI_ROOT, &grid)) return 1;
+  bk_ui_set_size(app, grid, fill, fill);
+  bk_ui_set_view_source(app, grid, &photos);
+
+  BkUiEvent e;
+  uint64_t wanted = 0;
+  bk_ui_layout(app);
+  while (bk_ui_poll(app, &e) == 1) {
+    if (e.kind != BK_UI_EVENT_THUMBNAIL_WANTED) continue;
+    assert(e.data == wanted);
+    wanted++;
+    BkSurface *photo = load(e.data);
+    bk_ui_set_thumbnail(app, grid, e.data, photo);          /* a copy, shrunk to the box */
+    bk_surface_free(photo);
+  }
+  assert(wanted == 12);                                     /* 4 across, 3 rows: only what shows */
+  uint32_t image = 0, w = 0, h = 0;
+  size_t kept = 0, bytes = 0;
+  bk_ui_thumbnail_image(app, grid, 0, &image);
+  bk_ui_image_size(app, image, &w, &h);
+  bk_ui_thumbnail_usage(app, grid, &kept, &bytes);
+  assert(w == 96 && h == 72 && kept == 12 && bytes == 12 * 96 * 72 * 4);
+
+  bk_ui_focus(app, grid);
+  bk_ui_key(app, BK_K_END, 1, 0);                           /* the last photo: its row is asked for now */
+  bk_ui_layout(app);
+  int last = 0;
+  while (bk_ui_poll(app, &e) == 1)
+    if (e.kind == BK_UI_EVENT_THUMBNAIL_WANTED && e.data == 4999) last = 1;
+  uint64_t cursor = 0, selected = 0;
+  size_t n = 0;
+  bk_ui_view_cursor(app, grid, &cursor);
+  bk_ui_selection(app, grid, &selected, 1, &n);
+  assert(last && cursor == 4999 && n == 1 && selected == 4999);
+  bk_ui_free(app);
+  return 0;
+}
+```
+
+### Property inspectors
+
+An editor shows the thing you picked as rows of names and editors: a **property inspector**. You do not build its
+widgets; you describe your data with a `BkUiPropertySource`, a struct of callbacks, and the inspector builds and updates
+them. `count` says how many properties there are and `property` fills one in: a key (a number naming it, unique and
+stable), a name, a value, whose call picks the editor (`bk_ui_property_bool` a checkbox, `_number` a slider when both
+bounds are finite and a number input otherwise, `_text` a text input, `_choice` with an `_add_option` for each option a
+button cycling them, `_color` a swatch and a `#rrggbbaa` input, `_vector` 2 to 4 number inputs, `_group` a header that
+folds), a depth (rows deeper than a group just before them belong to it) and whether it is read-only. When the user
+edits one, `set` gets the key and the new value as a `BkUiPropValue`: change your data and return 1 (a
+`BK_UI_EVENT_EDITED` with the key in `data` follows), or return 0 to refuse it and the editor goes back. Text commits on
+Enter or when it loses the focus.
+
+```c
+#include <assert.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+typedef struct {
+  char name[32];
+  float speed;
+  size_t team;
+  int32_t visible;
+} Player;
+
+static size_t count(void *user) {
+  (void)user;
+  return 6;
+}
+
+static void property(void *user, size_t index, BkUiProperty *p) {
+  const Player *player = user;
+  const char *names[6] = {"Player", "Name", "Speed", "Team", "Visible", "Kind"};
+  bk_ui_property_set_key(p, index + 1);
+  bk_ui_property_set_name(p, S(names[index]));
+  bk_ui_property_set_depth(p, index > 0);                   /* all of them in the group */
+  switch (index) {
+  case 0:
+    bk_ui_property_group(p);
+    break;
+  case 1:
+    bk_ui_property_text(p, S(player->name));
+    break;
+  case 2:
+    bk_ui_property_number(p, player->speed, 0, 10, 0.5f);
+    break;
+  case 3:
+    bk_ui_property_choice(p, player->team);
+    bk_ui_property_add_option(p, S("Red"));
+    bk_ui_property_add_option(p, S("Blue"));
+    break;
+  case 4:
+    bk_ui_property_bool(p, player->visible);
+    break;
+  default:
+    bk_ui_property_text(p, S("hero"));
+    bk_ui_property_set_read_only(p, 1);
+  }
+}
+
+static int32_t set(void *user, uint64_t key, const BkUiPropValue *v) {
+  Player *player = user;
+  switch (key) {
+  case 2:
+    if (v->text_len == 0 || v->text_len >= sizeof player->name) return 0;  /* refused: the input goes back */
+    memcpy(player->name, v->text, v->text_len);
+    player->name[v->text_len] = 0;
+    return 1;
+  case 3:
+    player->speed = v->number;
+    return 1;
+  case 4:
+    player->team = v->index;
+    return 1;
+  case 5:
+    player->visible = v->index == 1;                        /* a bool's value is 1 or 0 in index */
+    return 1;
+  default:
+    return 0;
+  }
+}
+
+int main(void) {
+  Player player = {"Ada", 4, 0, 1};
+  const BkUiPropertySource source = {.user = &player, .count = count, .property = property, .set = set};
+  BkUi *ui = NULL;
+  uint32_t inspector = 0, name = 0, team = 0, speed = 0;
+  if (bk_ui_new(400, 300, &ui) || bk_ui_add_inspector(ui, BK_UI_ROOT, &inspector)) return 1;
+  bk_ui_set_size(ui, inspector, (BkUiSize){BK_UI_SIZE_FILL, 1}, (BkUiSize){BK_UI_SIZE_FILL, 1});
+  bk_ui_set_inspector_source(ui, inspector, &source);
+
+  /* The user renames the player: select the text, type, press Enter. */
+  bk_ui_inspector_widget(ui, inspector, 2, &name);
+  bk_ui_focus(ui, name);
+  bk_ui_set_text_selection(ui, name, 0, 3);
+  bk_ui_type_text(ui, S("Grace"));
+  bk_ui_key(ui, BK_K_RETURN, 1, 0);
+  bk_ui_key(ui, BK_K_RETURN, 0, 0);
+  /* ...and clicks the team button, which picks the next team. */
+  BkUiRect r = {0};
+  bk_ui_layout(ui);
+  bk_ui_inspector_widget(ui, inspector, 4, &team);
+  bk_ui_rect(ui, team, &r);
+  bk_ui_pointer_button(ui, 1, 1, r.x + 3, r.y + 3);
+  bk_ui_pointer_button(ui, 1, 0, r.x + 3, r.y + 3);
+  uint64_t edits[4] = {0};
+  int n = 0;
+  BkUiEvent e;
+  while (bk_ui_poll(ui, &e) == 1)
+    if (e.kind == BK_UI_EVENT_EDITED && n < 4) edits[n++] = e.data;
+  assert(n == 2 && edits[0] == 2 && edits[1] == 4);
+
+  /* The game changed the data: the inspector reads it again, keeping the focus and folding. */
+  player.speed = 7.5f;
+  bk_ui_inspector_refresh(ui, inspector);
+  float shown = 0;
+  bk_ui_inspector_widget(ui, inspector, 3, &speed);
+  bk_ui_value(ui, speed, &shown);
+  assert(strcmp(player.name, "Grace") == 0 && player.team == 1 && shown == 7.5f);
+  bk_ui_free(ui);
+  return 0;
+}
+```
+
+The inspector reads its source only when it gets it and on `bk_ui_inspector_refresh`, so call that when your data
+changes from elsewhere (the game moved the object, an undo); between those calls, `property` must give the same answers.
+The rows are matched by key, so a refresh keeps what the user is doing. `bk_ui_inspector_widget` gives a row's editor to
+focus or style (0 when it is folded away), `bk_ui_set_inspector_name_width` sets the name column (120 by default), and
+`bk_ui_set_inspector_expanded` folds groups from code (the user's folding queues `BK_UI_EVENT_EXPANDED` and
+`_COLLAPSED`). As with a view's rows, the callbacks must not call back into the same `BkUi`.
+
+### Animation
+
+Menus feel alive when things slide and fade. `bk_ui_animate(ui, widget, prop, to, duration, delay, ease, &anim)` moves
+one property of a widget from where it is to a target over some seconds. `prop` is `BK_UI_ANIM_OFFSET` (where the widget
+and its children are drawn: `to` holds dx and dy), `_OPACITY` (one number, 0 to 1), `_TINT` (a background colour: four
+numbers from 0 to 255), `_SIZE` (width and height, which become fixed), `_SCROLL` (a scroll box's x and y) or `_VALUE`
+(a slider's); `ease` is `BK_UI_EASE_LINEAR`, `_IN_QUAD`, `_OUT_QUAD`, `_IN_OUT_QUAD`, `_OUT_BACK` with a little
+overshoot or `_STEP`. Animations move only with `bk_ui_step`, the clock you already advance on your fixed step, so they
+are deterministic and a test can drive them. Each one that ends queues `BK_UI_EVENT_ANIM_DONE` with its id in `data`,
+which is how you chain them; a new animation of the same property replaces the running one from where it is, and a zero
+duration lands on the next step.
+
+```c
+#include <assert.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+  BkUi *ui = NULL;
+  uint32_t menu = 0, play = 0, fade = 0;
+  float v[4] = {0};
+  if (bk_ui_new(320, 200, &ui) || bk_ui_add_column(ui, BK_UI_ROOT, &menu)) return 1;
+  bk_ui_add_button(ui, menu, S("Play"), &play);
+
+  /* Fade the button out over half a second, and slide the menu off to the right after a short wait. */
+  const float clear[1] = {0}, right[2] = {40, 0}, left[2] = {-200, 0}, home[2] = {0, 0};
+  bk_ui_animate(ui, play, BK_UI_ANIM_OPACITY, clear, 0.5f, 0, BK_UI_EASE_LINEAR, &fade);
+  bk_ui_animate(ui, menu, BK_UI_ANIM_OFFSET, right, 0.4f, 0.1f, BK_UI_EASE_OUT_QUAD, NULL);
+  bk_ui_step(ui, 0.25f);
+  bk_ui_anim_value(ui, play, BK_UI_ANIM_OPACITY, v);
+  assert(v[0] == 0.5f && bk_ui_animating(ui, menu) == 1);
+  bk_ui_step(ui, 0.3f);                                     /* both are over */
+  int done = 0, faded = 0;
+  BkUiEvent e;
+  while (bk_ui_poll(ui, &e) == 1) {
+    done += e.kind == BK_UI_EVENT_ANIM_DONE;
+    faded += e.kind == BK_UI_EVENT_ANIM_DONE && e.data == fade;
+  }
+  assert(done == 2 && faded == 1);
+
+  /* A slide in from the left: jump there (zero duration lands on the next step), then slide back. */
+  bk_ui_animate(ui, menu, BK_UI_ANIM_OFFSET, left, 0, 0, BK_UI_EASE_LINEAR, NULL);
+  bk_ui_step(ui, 1.0f / 60);
+  bk_ui_anim_value(ui, menu, BK_UI_ANIM_OFFSET, v);
+  assert(v[0] == -200 && v[1] == 0);
+  bk_ui_animate(ui, menu, BK_UI_ANIM_OFFSET, home, 0.3f, 0, BK_UI_EASE_OUT_BACK, NULL);
+  bk_ui_finish_anims(ui, menu);                             /* skip to the end (a "Skip" button, a test) */
+  bk_ui_anim_value(ui, menu, BK_UI_ANIM_OFFSET, v);
+  assert(v[0] == 0 && v[1] == 0);
+  bk_ui_free(ui);
+  return 0;
+}
+```
+
+Offset and opacity change only how a widget is drawn; it is still clicked where the layout put it. `bk_ui_cancel_anim`
+stops one where it is (no event) and `bk_ui_animating` says whether any is running or waiting. In immediate style,
+`bk_ui_imm_animate` right after a call animates that call's widget and starts only when the target changes, so it can
+run every frame. For whole themes, three transition times (seconds, 0 for off) make the toolkit animate itself:
+`hover_fade` blends a widget's colours when it is hovered or pressed, `tab_slide` slides a newly shown tab page in,
+`float_fade` fades a new floating window in:
+
+```c
+#include <assert.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkUi *ui = NULL;
+  BkUiTheme theme = {.struct_size = sizeof(BkUiTheme)};
+  if (bk_ui_new(320, 200, &ui) || bk_ui_theme(ui, &theme)) return 1;
+  theme.hover_fade = 0.12f;
+  theme.tab_slide = 0.2f;
+  bk_ui_set_theme(ui, &theme);
+  bk_ui_theme(ui, &theme);
+  assert(theme.tab_slide == 0.2f);
+  bk_ui_free(ui);
+  return 0;
+}
+```
+
+### Pitfalls
+
+- **The game reacts to clicks on the menu.** Skip every event `bk_ui_handle_event` returns 1 for.
+- **Nothing happens on click.** A click is a press *and* a release inside the widget; events come from `bk_ui_poll` (or
+  `bk_ui_clicked`, until the next `bk_ui_draw`).
+- **The arrows stop moving the player.** A widget other than a viewport has the focus and takes them:
+  `bk_ui_clear_focus` or focus the viewport when the player goes back to the game (`BK_UI_EVENT_BACK` is the moment).
+- **My own `bk_ui_set_value` did not fire an event.** On purpose: only the user's changes queue events.
+- **An error counts as "yes".** `if (bk_ui_clicked(ui, id))` is true for a negative error too: compare with 1.
+- **"No such widget".** The id was removed (with its parent, perhaps); ids are never reused.
+- **An immediate panel's widgets swap their focus or values when a list changes.** Give the list items a
+  `bk_ui_imm_id`.
+- **`bk_ui_imm_button` never returns 1.** Run the panel once per frame between input and `bk_ui_draw`: drawing ends the
+  frame.
+- **`bk_ui_set_gpu_image` fails.** The registered image and the GPU image must be the same size; the GPU image must also
+  come from the context of the canvas you draw on.
+- **A theme call returns `BK_ERR_INVALID`.** Set the theme's `struct_size` first.
+- **A view shows stale rows.** Call `bk_ui_view_invalidate` after your data changes; until then the view keeps what it
+  was told. Keys must stay the same for the same item, or the selection jumps.
+- **"inside a row callback".** A source's callback called into the same `BkUi`: only fill in the row there.
+- **Double clicks never happen.** They are timed on the UI's clock: call `bk_ui_step` on your fixed step. Animations
+  and theme transitions move only with it too.
+- **An inspector shows old values.** Call `bk_ui_inspector_refresh` after your data changes outside the inspector.
+- **An inspector's text edit did nothing.** Text commits on Enter or when the input loses the focus, and `set` may
+  have refused it (return 1 to accept).
+- **An animated widget is clicked where it was.** Offsets and opacity change drawing only; animate the size or change
+  the layout to move what is hit.
+
+That is as far as the C tutorial goes for now. The rest is written for Python: [entities and
+systems](tutorial.md#17-entities-and-systems) is next. From C, the [C guide](c-api.md) has every area with examples (the
+entity world and data files too), and the other guides show C beside Rust and Python: [audio](audio.md),
+[imaging](imaging.md), [the image editor](editor.md), [text](text.md) and [compression](compress.md).

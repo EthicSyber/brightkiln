@@ -2,10 +2,10 @@
 
 This walks you from your first picture to a small game, then shows how to open windows (several of them,
 fullscreen, sharp on high-DPI screens), how to draw on the GPU, how to animate, turn and scale sprites, how to read
-input through actions, how to make things collide, how to scroll a camera over a tile map, and how to make particle
-effects. The same tutorial exists for [Python](tutorial.md) and for [C](tutorial-c.md), with the same chapters.
-Chapters 16 to 22 are written for Python only so far; until they are here, the guides and `cargo doc` show each area
-from Rust (listed at the end of chapter 15).
+input through actions, how to make things collide, how to scroll a camera over a tile map, how to make particle
+effects, and how to build a user interface. The same tutorial exists for [Python](tutorial.md) and for
+[C](tutorial-c.md), with the same chapters. Chapters 17 to 22 are written for Python only so far; until they are here,
+the guides and `cargo doc` show each area from Rust (listed at the end of chapter 16).
 
 Every example is a complete program: copy it into `src/main.rs` and run it. They are all built by the test suite, and
 the ones that open no window are run as well, so they work as written.
@@ -2964,7 +2964,1450 @@ particle counts. Every effect is a preset file in `python/presets/`; edit one an
 everything since the last reset from the same seed and see the same frame come out. The tilemap demo uses particles
 too: dust when you land, debris from crumbling blocks that bounces on the tiles, and sparkles from coins.
 
-That is as far as the Rust tutorial goes for now. The rest is written for Python: [the user
-interface](tutorial.md#16-user-interface) is next. From Rust, `cargo doc --open` in the repository documents every
-module with examples (`ui`, `ecs`, `data`), and the guides show Rust beside C and Python: [audio](audio.md),
+## 16. User interface
+
+Games need menus, settings screens and a HUD; tools need panels full of controls. `brightkiln::ui` is brightkiln's own
+GUI toolkit: you build a tree of **widgets** once (a retained UI), change it when your game's state changes, and it lays
+itself out and draws itself, on a `Surface`, on a GPU `Canvas`, or through your own renderer. Text comes from the
+built-in font, `bk_sans`, so nothing has to be loaded first.
+
+A `Ui` owns every widget. Widgets are named by `WidgetId`s that are never reused; the root (`ui.root()`) fills the
+window. Every `add_*` call takes the parent and returns the new widget's id, or a `UiError` if the parent is gone or
+cannot hold it. Input goes in with `handle_event`, which says whether the UI used the event (so the game should skip
+it), and what happened comes back from `poll` as `UiEvent`s: which widget, and a `UiEventKind` such as `Clicked`,
+`Changed`, `Submitted` or `Back`.
+
+This chapter shows each part once; the [module's documentation](../src/ui/mod.rs) (`cargo doc --open`, `ui`) has every
+call.
+
+### A menu over a game
+
+The game keeps running underneath; Escape pauses it and shows the menu on top. While the menu is up, every event goes
+to it first, and only what it does not use reaches the game.
+
+```rust,no_run
+use brightkiln::keys::BK_K_ESCAPE;
+use brightkiln::ui::{Anchor, Ui, UiEventKind};
+use brightkiln::{Color, Display, BK_EV_KEYDOWN, BK_EV_QUIT};
+use std::time::Duration;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut window = Display::open(640, 400, "A menu over a game")?;
+    let mut ui = Ui::new(640, 400);
+    let menu = ui.add_column(ui.root())?;
+    ui.set_anchor(menu, Anchor::Center, (0.0, 0.0))?; // pinned to the middle of the root
+    ui.set_gap(menu, 8.0)?;
+    ui.add_label(menu, "Paused")?;
+    let resume = ui.add_button(menu, "Resume")?;
+    let quit = ui.add_button(menu, "Quit")?;
+
+    let (mut x, mut running, mut paused) = (0, true, true);
+    while running {
+        while let Some(e) = window.poll() {
+            if e.kind == BK_EV_QUIT {
+                running = false;
+            } else if paused && ui.handle_event(&e) {
+                continue; // the menu used it: the game does not see it
+            } else if e.kind == BK_EV_KEYDOWN && e.a == BK_K_ESCAPE {
+                paused = !paused;
+            }
+        }
+        while let Some(e) = ui.poll() {
+            match e.kind {
+                UiEventKind::Clicked if e.widget == resume => paused = false,
+                UiEventKind::Clicked if e.widget == quit => running = false,
+                UiEventKind::Back => paused = false, // Escape while a button has the focus
+                _ => {}
+            }
+        }
+        if !paused {
+            x = (x + 3) % 640;
+        }
+        let screen = window.surface();
+        screen.fill(Color::new(20, 24, 40, 255));
+        screen.circle(x, 300, 20, Color::new(240, 170, 60, 255));
+        if paused {
+            ui.draw(screen); // on top of the game
+        }
+        window.flip()?;
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    Ok(())
+}
+```
+
+`draw` also ends the UI's frame: `clicked(widget)` answers "was it clicked since the last draw?", for code that would
+rather ask than poll. With nothing focused, the UI takes only Tab from the keyboard, so Escape and the arrows still
+reach the game; once Tab (or a click) gives a button the focus, the arrows move between the buttons and Enter or Space
+presses one.
+
+### Layout
+
+Containers place their children:
+
+- a **row** puts them side by side, a **column** one under another, with a gap between them and an `Align` across
+  (`Start`, `Center`, `End` or `Stretch`, the default);
+- a **grid** has column tracks and fills them row by row, which is what a form needs: labels in one column, controls
+  in the next;
+- an **anchor box** pins each child to one of nine `Anchor` points (`TopLeft`, `Top`, ... `BottomRight`) plus an
+  offset, overlapping, later children on top. The root is one, which is how HUD pieces stay in the corners.
+
+Each axis of each widget has a `Size`: `Fit` (just big enough for its content, the default), `Fixed(px)` or
+`Fill(weight)` (a share of what is left in the container). Padding is space inside a widget, margin space outside it
+(both are `Edges`), and `set_min_max` limits a size. Lengths are logical pixels; `rect` gives a widget's place in
+physical pixels after `layout()` (drawing and input lay out by themselves).
+
+```rust
+use brightkiln::ui::{Anchor, Edges, Size, Ui, WidgetKind};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut ui = Ui::new(400, 300);
+    let fill = Size::Fill(1.0);
+    let panel = ui.add_column(ui.root())?;
+    ui.set_size(panel, Size::Fixed(280.0), fill)?; // 280 wide, the full height
+    ui.set_anchor(panel, Anchor::TopRight, (0.0, 0.0))?;
+    ui.set_padding(panel, Some(Edges::all(10.0)))?;
+    ui.set_gap(panel, 6.0)?;
+
+    let form = ui.add_grid(panel, &[Size::Fit, fill])?; // labels as wide as the widest, controls take the rest
+    ui.set_gap(form, 6.0)?;
+    ui.add_label(form, "Name")?;
+    let name = ui.add_text_input(form, "Ada")?;
+    ui.set_size(name, fill, Size::Fit)?;
+    ui.add_label(form, "Volume")?;
+    let volume = ui.add_slider(form, 0.0, 100.0, 50.0)?;
+    ui.set_size(volume, fill, Size::Fit)?;
+
+    let buttons = ui.add_row(panel)?;
+    ui.set_gap(buttons, 6.0)?;
+    let ok = ui.add_button(buttons, "OK")?;
+    let cancel = ui.add_button(buttons, "Cancel")?;
+    ui.set_margin(cancel, Edges::xy(4.0, 0.0))?; // 4 on the left and right
+
+    ui.layout();
+    let rect = |id| ui.rect(id).expect("it is shown");
+    let p = rect(panel);
+    assert_eq!((p.x, p.y, p.w, p.h), (120, 0, 280, 300));
+    let (n, v) = (rect(name), rect(volume));
+    assert!(n.x == v.x && n.x + n.w == 400 - 10 && v.x + v.w == 400 - 10); // the Fill column ends at the padding
+    assert_eq!(rect(cancel).x, rect(ok).x + rect(ok).w + 6 + 4); // the gap, then the margin
+    assert_eq!(ui.children(buttons), Some(&[ok, cancel][..]));
+    assert_eq!((ui.parent(ok), ui.kind(form)), (Some(buttons), Some(WidgetKind::Grid)));
+    Ok(())
+}
+```
+
+`set_visible(widget, false)` hides a widget and everything under it (it takes no space and no input);
+`set_enabled(widget, false)` greys it out and makes it ignore input. `remove(widget)` deletes a whole subtree, and its
+ids are never used again: calls with an old id give `UiError::NoSuchWidget`, or `None`.
+
+### Controls and their events
+
+Besides labels, buttons and images there are **checkboxes**, **sliders** (with an optional step) and one-line **text
+inputs** (with an optional character limit). What the *user* changes comes back as events; what *your code* sets with
+`set_checked`, `set_value` or `set_text` queues nothing, so you never react to your own changes.
+
+This example plays the user's part with the plain input calls, `pointer_button`, `key` and `type_text`, which is also
+how you would feed the UI from your own event source:
+
+```rust
+use brightkiln::actions::Mods;
+use brightkiln::keys::{BK_K_RETURN, BK_K_RIGHT};
+use brightkiln::ui::{Ui, UiEventKind, WidgetId};
+
+fn click(ui: &mut Ui, widget: WidgetId) {
+    let r = ui.rect(widget).expect("it is shown");
+    let (x, y) = (r.x + 3, r.y + r.h / 2);
+    ui.pointer_button(1, true, x, y); // a click is a press and a release inside the widget
+    ui.pointer_button(1, false, x, y);
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut ui = Ui::new(320, 200);
+    let column = ui.add_column(ui.root())?;
+    let music = ui.add_checkbox(column, "Music", true)?;
+    let speed = ui.add_slider(column, 0.0, 10.0, 5.0)?;
+    ui.set_slider_step(speed, Some(1.0))?; // whole numbers only
+    let name = ui.add_text_input(column, "")?;
+    ui.set_max_chars(name, Some(12))?;
+
+    ui.layout();
+    click(&mut ui, music);
+    assert_eq!(ui.checked(music), Some(false));
+    click(&mut ui, speed); // a press on a slider jumps there (and dragging would follow)
+    assert_eq!(ui.value(speed), Some(0.0));
+    ui.key(BK_K_RIGHT, true, Mods::NONE); // the click gave it the focus: the arrows step it
+    ui.key(BK_K_RIGHT, false, Mods::NONE);
+    assert_eq!(ui.value(speed), Some(1.0));
+    click(&mut ui, name);
+    assert!(ui.type_text("Ada Lovelace!")); // true: a text input took the text, so the game should not
+    assert_eq!(ui.text(name), Some("Ada Lovelace")); // cut at 12 characters
+    ui.key(BK_K_RETURN, true, Mods::NONE);
+
+    let events: Vec<_> = std::iter::from_fn(|| ui.poll()).map(|e| (e.widget, e.kind)).collect();
+    let changed = |widget| (widget, UiEventKind::Changed);
+    let submitted = (name, UiEventKind::Submitted);
+    assert_eq!(events, [changed(music), changed(speed), changed(speed), changed(name), submitted]);
+
+    ui.set_value(speed, 7.6)?; // your own change: snapped to the step, no event
+    assert!(ui.value(speed) == Some(8.0) && ui.poll().is_none());
+    Ok(())
+}
+```
+
+A text input edits with the usual keys (Left, Right, Home, End, Backspace, Delete); `caret` is where the caret is, in
+bytes of the text. `handle_event` does all of this from window events, including the typed text.
+
+### Focus, keyboard and gamepad navigation
+
+Buttons, checkboxes, sliders, text inputs and viewports take the **focus**, which is outlined in the theme's focus
+colour. From the keyboard: Tab and Shift+Tab go through them in tree order, the arrows move to the nearest one in that
+direction (or step a slider, or move a text input's caret), Enter or Space presses the focused one and Escape queues a
+`Back` event. `focus(widget)` and `clear_focus()` move it from code. `set_key_nav(false)` keeps Tab, the arrows, Enter
+and Space for the game.
+
+Gamepads (and any other input) go through **actions** (chapter 12): `handle_actions` reads the actions you name in a
+`UiNav` (up, down, left, right, accept and back), so the player's own bindings and pads work in menus too. Call it
+once a frame, after `Actions::update`.
+
+```rust
+use brightkiln::actions::Actions;
+use brightkiln::gamepad::{Gamepads, BK_PAD_BUTTON_SOUTH, BK_PAD_KIND_XBOX};
+use brightkiln::gamepad::{BK_PAD_BUTTON_DPAD_DOWN, BK_PAD_BUTTON_DPAD_RIGHT};
+use brightkiln::ui::{Ui, UiEvent, UiEventKind, UiNav};
+
+struct Menu {
+    ui: Ui,
+    controls: Actions,
+    nav: UiNav,
+    pads: Gamepads,
+}
+
+impl Menu {
+    fn frame(&mut self) {
+        self.pads.update();
+        while let Some(e) = self.pads.poll_event() {
+            self.controls.handle_pad(&e);
+        }
+        self.controls.update();
+        self.ui.handle_actions(&self.controls, &self.nav);
+    }
+
+    fn tap(&mut self, pad: u64, button: i32) -> Result<(), Box<dyn std::error::Error>> {
+        for down in [true, false] {
+            self.pads.virtual_button(pad, button, down)?;
+            self.frame();
+        }
+        Ok(())
+    }
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut controls = Actions::new();
+    controls.load(
+        "button ui_up = key up, pad dpad_up, pad left_y-
+         button ui_down = key down, pad dpad_down, pad left_y+
+         button ui_left = key left, pad dpad_left, pad left_x-
+         button ui_right = key right, pad dpad_right, pad left_x+
+         button ui_accept = key return, pad south
+         button ui_back = key escape, pad east",
+    )?;
+    let id = |name: &str| controls.id(name).expect("it was just loaded");
+    let nav = UiNav {
+        up: id("ui_up"),
+        down: id("ui_down"),
+        left: id("ui_left"),
+        right: id("ui_right"),
+        accept: id("ui_accept"),
+        back: id("ui_back"),
+    };
+    let mut pads = Gamepads::virtual_only();
+    let pad = pads.add_virtual("the player's pad", BK_PAD_KIND_XBOX);
+
+    let mut ui = Ui::new(320, 240);
+    let column = ui.add_column(ui.root())?;
+    let play = ui.add_button(column, "Play")?;
+    let volume = ui.add_slider(column, 0.0, 10.0, 5.0)?;
+    let quit = ui.add_button(column, "Quit")?;
+    ui.set_key_nav(false); // the keyboard goes through the actions too
+    let mut menu = Menu { ui, controls, nav, pads };
+
+    menu.tap(pad, BK_PAD_BUTTON_DPAD_DOWN)?;
+    assert_eq!(menu.ui.focused(), Some(play)); // from nothing to the first widget
+    menu.tap(pad, BK_PAD_BUTTON_DPAD_DOWN)?;
+    menu.tap(pad, BK_PAD_BUTTON_DPAD_RIGHT)?; // left and right step a focused slider
+    assert!(menu.ui.focused() == Some(volume) && menu.ui.value(volume) > Some(5.0));
+    menu.tap(pad, BK_PAD_BUTTON_DPAD_DOWN)?;
+    menu.tap(pad, BK_PAD_BUTTON_SOUTH)?;
+    assert!(menu.ui.clicked(quit));
+    assert_eq!(menu.ui.poll(), Some(UiEvent { widget: volume, kind: UiEventKind::Changed }));
+    Ok(())
+}
+```
+
+### Themes and per-widget styles
+
+How widgets look comes from the **theme**: one `WidgetStyle` per kind (`panel` for the containers, then `label`,
+`button`, `image`, `checkbox`, `slider`, `text_input`, `viewport` and more for the tool panels), the focus colour, and
+the `Fit` widths of sliders and text inputs. A style has colours for each state (`normal`, `hovered`, `pressed`,
+`disabled`: background, border and text), a default padding, a text size and a border width. `Theme::default()` is the
+default dark theme. Themes and styles are plain values: take a copy, change it, set it back.
+
+```rust
+use brightkiln::ui::{Anchor, StateColors, Theme, Ui};
+use brightkiln::{imageio, Color, Surface};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let rgb = |r, g, b| Color::new(r, g, b, 255);
+    let mut ui = Ui::new(300, 160);
+    let row = ui.add_row(ui.root())?;
+    ui.set_anchor(row, Anchor::Center, (0.0, 0.0))?;
+    ui.set_gap(row, 10.0)?;
+    let save = ui.add_button(row, "Save")?;
+    let delete = ui.add_button(row, "Delete")?;
+
+    let mut light = Theme::default();
+    light.button.normal =
+        StateColors { background: rgb(230, 232, 240), border: rgb(150, 156, 180), text: rgb(30, 34, 48) };
+    light.button.text_px = 20.0;
+    light.focus = rgb(230, 120, 20);
+    ui.set_theme(light)?; // every button follows
+    assert_eq!(ui.style(save).unwrap().normal.background, rgb(230, 232, 240));
+
+    let mut danger = ui.style(delete).unwrap(); // a copy of what it uses now
+    danger.normal = StateColors { background: rgb(170, 40, 40), border: rgb(220, 100, 100), text: rgb(255, 255, 255) };
+    danger.border_width = 2.0;
+    ui.set_style(delete, Some(danger))?; // its own style, kept when the theme changes
+    ui.set_theme(Theme::default())?;
+    assert!(ui.style(delete).unwrap().border_width == 2.0 && ui.style(save).unwrap().text_px == 16.0);
+    ui.set_style(delete, None)?; // back to the theme's
+
+    let panel = ui.add_column(ui.root())?; // containers draw nothing until their style has colours
+    let mut look = ui.style(panel).unwrap();
+    look.normal.background = Color::new(20, 24, 36, 220);
+    ui.set_style(panel, Some(look))?;
+
+    let mut screen = Surface::new(300, 160);
+    screen.fill(rgb(40, 40, 60));
+    ui.draw(&mut screen);
+    let file = std::env::temp_dir().join("brightkiln_themed.png");
+    std::fs::write(&file, imageio::encode_png(&screen)?)?;
+    println!("saved {}", file.display());
+    Ok(())
+}
+```
+
+#### Themes in files
+
+A theme can live in a text file, so a game's look can be changed without touching its code (and reloaded while it
+runs). The format is brightkiln's own: a header line, then one `name = value` per line. Anything left out keeps the
+default theme's value, so a file only lists what it changes; `#` starts a comment.
+
+```text
+brightkiln theme 1
+# A warm look for the menu buttons.
+button.normal.background = 120 60 40
+button.hovered.background = 150 80 50 255   # R G B is opaque; R G B A
+button.padding = 14 8                       # all sides, X Y, or left top right bottom
+button.text_px = 18
+focus = 255 196 64
+slider_length = 140
+```
+
+The names are `STYLE.STATE.PART` for colours (styles as the fields of `Theme`; states `normal`, `hovered`, `pressed`,
+`disabled`; parts `background`, `border`, `text`), `STYLE.padding`, `STYLE.text_px` and `STYLE.border_width`, and the
+theme-wide fields such as `focus`, `slider_length` and `text_input_length`, among them `caret_blink` (seconds per phase
+of a text field's blinking caret, 0.5; 0 keeps it steady) and `caret_width` (logical pixels, 1); the `ui` module's
+documentation has the full list. Each may appear once. Colours are whole numbers from 0 to 255; the other values are
+decimal numbers within a style's limits (`text_px` 1 to 512, `border_width` 0 to 64, lengths and padding 0 to 1e6).
+
+`Theme::load(path)` and `Theme::from_text(text)` read one; `theme.save(path)` and `theme.to_text()` write every setting
+in a fixed order, with numbers that read back exactly. Reading is all or nothing: a wrong line is a
+`ThemeError::Parse`, whose `line` says where.
+
+```rust
+use brightkiln::ui::{Theme, Ui};
+use brightkiln::Color;
+
+const WARM: &str = "brightkiln theme 1
+button.normal.background = 120 60 40   # the rest stays dark
+button.text_px = 18
+";
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let warm = Theme::from_text(WARM)?;
+    assert_eq!(warm.button.normal.background, Color::new(120, 60, 40, 255));
+    assert_eq!(warm.slider, Theme::default().slider);
+    let file = std::env::temp_dir().join("brightkiln_warm.txt");
+    warm.save(&file)?;
+
+    let mut ui = Ui::new(300, 160);
+    match Theme::load(&file) {
+        Ok(theme) => ui.set_theme(theme)?,
+        Err(e) => println!("theme not loaded: {e}"), // keep the old look, say what is wrong
+    }
+    assert_eq!(ui.theme(), &warm);
+    Ok(())
+}
+```
+
+`python/ui_demo.py` keeps its light theme in `python/themes/light.txt` and reloads it with F5.
+
+### Fonts and images
+
+The built-in font is there from the start. `register_font` adds another (the UI takes it over) and `set_font` uses it
+for one widget. Images work the same way: `register_image` copies a `Surface`, an image widget shows it, `set_tint`
+colours it, and `update_image` replaces its pixels later (any size).
+
+```rust
+use brightkiln::ui::{Align, Anchor, DrawCmd, Ui};
+use brightkiln::{Color, Font, Surface};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut ui = Ui::new(320, 120);
+    let hud = ui.add_row(ui.root())?;
+    ui.set_anchor(hud, Anchor::TopLeft, (8.0, 8.0))?;
+    ui.set_gap(hud, 8.0)?;
+    ui.set_align(hud, Align::Center)?;
+
+    let mut heart = Surface::new(16, 16);
+    heart.circle(8, 8, 7, Color::new(230, 60, 80, 255));
+    let heart = ui.register_image(&heart)?;
+    for _ in 0..3 {
+        ui.add_image(hud, heart)?;
+    }
+    let score = ui.add_label(hud, "score 120")?;
+    // Any font does: Font::from_bytes(&std::fs::read("DejaVuSans.ttf")?)? for one in a file.
+    let font = ui.register_font(Font::builtin())?;
+    ui.set_font(score, font)?;
+    let faded = ui.add_image(hud, heart)?;
+    ui.set_tint(faded, Color::new(255, 255, 255, 80))?; // an empty heart
+    ui.layout();
+    assert_eq!(ui.rect(faded).map(|r| (r.w, r.h)), Some((16, 16))); // an image widget fits its image
+
+    let mut screen = Surface::new(320, 120);
+    ui.draw(&mut screen);
+    let images = ui.draw_list().iter().filter(|c| matches!(c, DrawCmd::Image { .. })).count();
+    assert_eq!(images, 4);
+    Ok(())
+}
+```
+
+### A viewport: the game inside the UI
+
+Editors and tools show the scene in a panel. A **viewport** widget shows a registered image as a render target: draw the
+scene into a `Surface`, hand it over with `update_image`, and the viewport shows it stretched over its rectangle. Make
+the target the size of the viewport's rectangle to draw it pixel for pixel. Pointer input over a viewport passes
+through: the UI does not consume a click there (it only gives the viewport the focus), and `viewport_point` turns a
+window position into a position in the image.
+
+```rust
+use brightkiln::ui::{Size, Ui};
+use brightkiln::{Color, Rect, Surface};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let fill = Size::Fill(1.0);
+    let yellow = Color::new(240, 200, 80, 255);
+    let mut ui = Ui::new(480, 300);
+    let main_row = ui.add_row(ui.root())?;
+    ui.set_size(main_row, fill, fill)?;
+    let target = ui.register_image(&Surface::new(1, 1))?;
+    let view = ui.add_viewport(main_row, target)?;
+    ui.set_size(view, fill, fill)?;
+    let side = ui.add_column(main_row)?;
+    ui.set_size(side, Size::Fixed(160.0), fill)?;
+    ui.add_button(side, "Add box")?;
+
+    ui.layout();
+    let v = ui.rect(view).expect("it is shown");
+    let mut scene = Surface::new(v.w as u32, v.h as u32); // the render target, as big as the viewport
+    scene.fill(Color::new(30, 60, 40, 255));
+    scene.rect(Rect { x: 20, y: 20, w: 40, h: 40 }, yellow);
+    ui.update_image(target, &scene)?;
+
+    let (x, y) = (v.x + 30, v.y + 25);
+    assert!(!ui.pointer_button(1, true, x, y)); // not consumed: the game handles the click
+    assert_eq!(ui.viewport_point(view, x, y), Some((30.0, 25.0)));
+    assert_eq!(ui.focused(), Some(view));
+    assert_eq!(ui.viewport_point(view, v.x + v.w + 10, v.y), None); // outside the viewport
+
+    let mut screen = Surface::new(480, 300);
+    ui.draw(&mut screen);
+    assert_eq!(screen.get(v.x + 30, v.y + 30), Some(yellow));
+    Ok(())
+}
+```
+
+With a viewport focused, as with nothing focused, the UI takes only Tab from the keyboard: the arrows and Escape go to
+the game.
+
+### A document in a viewport
+
+An image editor shows its canvas in a viewport too. A `View` of `imaging::doc` ([editor
+guide](editor.md#the-canvas-view)) as big as the viewport's rectangle draws a document zoomed and panned into it, one
+view pixel per screen pixel: `show` puts its pixels into the viewport's image, and `pixel_at` turns the position
+`viewport_point` gives into the canvas pixel under the pointer. Each frame, call `update` after the document changed and
+`show` again: the view draws in the background and shows what it has (`state` says when it is all there). When the
+viewport is resized, `set_size` the view to its new rectangle, with the UI's scale as the view's.
+
+```rust
+use brightkiln::imaging::doc::{Document, Layer, View};
+use brightkiln::imaging::{Depth, PixelFormat, Raster};
+use brightkiln::ui::{Size, Ui};
+use brightkiln::{Color, Surface};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut doc = Document::new(640, 400, Depth::U8)?;
+    let mut sky = Raster::new(640, 400, PixelFormat::RGBA8)?;
+    sky.fill([0.3, 0.5, 0.9, 1.0]);
+    doc.push(Layer::pixels("sky", sky))?;
+
+    let mut ui = Ui::new(480, 300);
+    let image = ui.register_image(&Surface::new(1, 1))?;
+    let port = ui.add_viewport(ui.root(), image)?;
+    ui.set_size(port, Size::Fill(1.0), Size::Fill(1.0))?;
+    ui.layout();
+    let r = ui.rect(port).expect("it is shown");
+
+    let mut view = View::new(r.w as u32, r.h as u32, 1.0)?; // as big as the viewport
+    view.fit(&doc);
+    view.update(&doc); // draws in the background
+    view.wait();
+    view.show(&mut ui, image)?; // the viewport shows the document
+
+    let (x, y) = (r.x + r.w / 2, r.y + r.h / 2);
+    assert!(!ui.pointer_button(1, true, x, y)); // the click goes to the editor's tools
+    let (px, py) = ui.viewport_point(port, x, y).expect("inside the viewport");
+    let (cx, cy) = view.pixel_at(px as i64, py as i64); // the canvas pixel under the pointer
+    assert!((cx - 320).abs() <= 1 && (cy - 200).abs() <= 1);
+
+    let mut screen = Surface::new(480, 300);
+    ui.draw(&mut screen);
+    let shown = screen.get(x, y).expect("on the screen");
+    let blue = Color::new(77, 128, 230, 255); // 0.3, 0.5 and 0.9 of 255
+    assert!(shown.r.abs_diff(blue.r) <= 1 && shown.g.abs_diff(blue.g) <= 1 && shown.b.abs_diff(blue.b) <= 1);
+    Ok(())
+}
+```
+
+### The cursor
+
+A UI knows which cursor its widgets want: an I-beam over text fields, resize arrows over split bars, table column
+edges and floating windows' edges, a moving cursor while a panel is dragged. `ui.cursor()` reports it; show it with
+the window's `set_cursor` once a frame, after input. A widget can have its own with `set_widget_cursor` (it covers
+its descendants too, apart from those with a cursor of their own or of their kind), such as `CursorShape::Crosshair` on
+the game's viewport or `Hand` on a link-like button; `None` takes it away.
+
+```rust
+use brightkiln::ui::{Size, Ui};
+use brightkiln::CursorShape;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut ui = Ui::new(320, 200);
+    let name = ui.add_text_input(ui.root(), "Ada")?;
+    ui.set_size(name, Size::Fixed(150.0), Size::Fixed(30.0))?;
+    ui.layout();
+    ui.pointer_moved(10, 10);
+    assert_eq!(ui.cursor(), CursorShape::Text); // in a frame: window.set_cursor(ui.cursor())
+    Ok(())
+}
+```
+
+### High-DPI screens: scale
+
+Layout is in logical pixels; the viewport, the draw list and pointer positions are physical. The scale is physical
+pixels per logical pixel (0.25 to 16): on a Retina screen with a window twice as many pixels across, set it to 2 and
+the UI keeps its size on screen while text and edges get sharper. Edges are rounded to whole pixels, so neighbours
+always meet exactly.
+
+```rust
+use brightkiln::ui::{Size, Ui};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut ui = Ui::new(800, 600);
+    let start = ui.add_button(ui.root(), "Start")?;
+    ui.set_size(start, Size::Fixed(100.0), Size::Fixed(30.0))?;
+    ui.layout();
+    assert_eq!(ui.rect(start).map(|r| (r.w, r.h)), Some((100, 30)));
+    ui.set_scale(2.0)?; // the root is now 400 x 300 logical pixels
+    ui.layout();
+    assert_eq!(ui.rect(start).map(|r| (r.w, r.h)), Some((200, 60)));
+    ui.set_viewport(1600, 1200); // the window grew: tell the UI
+    assert_eq!(ui.viewport(), (1600, 1200));
+    Ok(())
+}
+```
+
+In a window whose surface follows its size (`BK_SURFACE_FOLLOW`, see "Windows that follow their size"), give the UI the
+surface's size as its viewport and the window's scale factor as its scale, once after opening and again on every
+`BK_EV_RESIZED`: the event's `a` and `b` are the new surface size in screen pixels and its `fx` the window's factor. The
+UI then reflows when the window is resized and is sharp on a high-DPI screen, instead of being stretched:
+
+```rust,no_run
+use brightkiln::ui::{Size, Ui};
+use brightkiln::{Color, Display, RunEvent, WindowOptions, BK_EV_QUIT, BK_EV_RESIZED, BK_SURFACE_FOLLOW};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let options = WindowOptions { surface: BK_SURFACE_FOLLOW, ..WindowOptions::new(960, 600) };
+    let mut window = Display::open_with(&options, "Tool")?;
+    let mut ui = Ui::new(window.surface().width(), window.surface().height());
+    ui.set_scale(window.scale_factor() as f32)?;
+    let notes = ui.add_text_area(ui.root(), "Resize me")?;
+    ui.set_size(notes, Size::Fill(1.0), Size::Fill(1.0))?;
+
+    window.run(60, |window, event| match event {
+        RunEvent::Input(e) => {
+            if e.kind == BK_EV_RESIZED {
+                ui.set_viewport(e.a as u32, e.b as u32);
+                ui.set_scale(e.fx).expect("a window's scale factor is in range");
+            }
+            ui.handle_event(&e);
+            e.kind != BK_EV_QUIT
+        }
+        RunEvent::Frame => {
+            window.set_cursor(ui.cursor());
+            let screen = window.surface();
+            screen.fill(Color::new(20, 24, 36, 255));
+            ui.draw(screen);
+            true
+        }
+    })?;
+    Ok(())
+}
+```
+
+A setting of your own (a "bigger text" option, say) goes on top: `ui.set_scale(e.fx * factor)`.
+
+### Drawing on the GPU
+
+`draw_canvas` draws the same UI on a GPU `Canvas`, within 2 per channel of `draw`. A viewport's render target can stay
+on the GPU too: draw the scene on an offscreen canvas of the same context, make an image of it with `to_image`, and give
+it to the viewport with `set_gpu_image` (the registered image must be the same size). Nothing is read back.
+
+```rust
+use brightkiln::gpu::{Canvas, GpuContext};
+use brightkiln::ui::{Anchor, Size, Ui};
+use brightkiln::{Color, Surface};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let Ok(gpu) = GpuContext::new_headless() else {
+        println!("no GPU here");
+        return Ok(());
+    };
+    let orange = Color::new(240, 170, 60, 255);
+    let mut screen = Canvas::new(&gpu, 320, 200)?;
+    let mut ui = Ui::new(320, 200);
+    let target = ui.register_image(&Surface::new(200, 120))?; // the size the GPU image will have
+    let view = ui.add_viewport(ui.root(), target)?;
+    ui.set_size(view, Size::Fixed(200.0), Size::Fixed(120.0))?;
+    ui.set_anchor(view, Anchor::Center, (0.0, 0.0))?;
+
+    let mut scene = Canvas::new(&gpu, 200, 120)?; // offscreen, on the same context as the screen
+    for frame in 0..3 {
+        scene.clear(Color::new(20, 40, 70, 255));
+        scene.fill_circle(40 + frame * 40, 60, 18, orange);
+        ui.set_gpu_image(target, scene.to_image()?)?;
+        screen.clear(Color::new(10, 10, 20, 255));
+        ui.draw_canvas(&mut screen);
+    }
+    let r = ui.rect(view).expect("it is shown");
+    assert_eq!(screen.read_pixels()?.get(r.x + 120, r.y + 60), Some(orange));
+    Ok(())
+}
+```
+
+In a GPU window, draw on `window.canvas()` and make the offscreen canvas with `Canvas::new(window.context(), w, h)`.
+
+### Your own renderer: the draw list
+
+`draw_list()` gives the commands that draw the UI (and ends the frame, like `draw`), in physical pixels and back to
+front: filled rectangles, outlines drawn inward, text (top-left corner, size, colour, font id), laid-out text (labels
+that wrap or are styled), images (with a source rectangle and a tint) and clip rectangles to push and pop. Anything
+that can draw those can draw the UI, so the toolkit is not tied to brightkiln's renderers.
+
+```rust
+use brightkiln::ui::{DrawCmd, Ui};
+use brightkiln::Surface;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut ui = Ui::new(200, 80);
+    ui.add_button(ui.root(), "Hi")?;
+
+    // A tiny renderer: rectangles and outlines only, with brightkiln's drawing calls (a full one also honours the
+    // clips).
+    let mut screen = Surface::new(200, 80);
+    let mut seen = Vec::new();
+    for command in ui.draw_list() {
+        seen.push(match command {
+            DrawCmd::Rect { rect, color } => {
+                screen.rect(*rect, *color);
+                "rect"
+            }
+            DrawCmd::RectOutline { rect, thickness, color } => {
+                screen.rect_outline(*rect, *thickness, *color);
+                "outline"
+            }
+            DrawCmd::Text { text, .. } => {
+                assert_eq!(text, "Hi");
+                "text"
+            }
+            DrawCmd::PushClip(_) => "push clip", // the root clips
+            DrawCmd::PopClip => "pop clip",
+            _ => "something else",
+        });
+    }
+    assert_eq!(seen, ["push clip", "rect", "outline", "text", "pop clip"]);
+    Ok(())
+}
+```
+
+`python/ui_demo.py` puts all of this together: a settings panel with every kind of widget next to a small game in a
+viewport with a HUD over it, theme and scale switching, keyboard, mouse and gamepad navigation, in a window that
+follows its size at the screen's pixel density, with the UI's cursor. `python/actions_demo.py`
+builds its controls screen from these widgets.
+
+### Immediate style: a panel as code
+
+Some panels mirror your game's state so closely that keeping widgets in step with it is most of the work: a debug
+overlay listing live enemies, a quick tuning panel, an editor's list of objects. For those, the `imm_*` calls let you
+describe the panel as code that runs every frame, in the order things appear, and keep no widget ids at all:
+
+```rust
+use brightkiln::ui::{Ui, UiError, WidgetId};
+use brightkiln::Surface;
+
+struct Game {
+    gravity: f32,
+    god_mode: bool,
+    spawned: u32,
+    enemies: Vec<String>,
+}
+
+fn debug_panel(ui: &mut Ui, panel: WidgetId, game: &mut Game) -> Result<(), UiError> {
+    ui.imm_begin(panel)?;
+    ui.imm_label(&format!("{} enemies", game.enemies.len()))?;
+    ui.imm_checkbox("God mode", &mut game.god_mode)?;
+    ui.imm_begin_row()?;
+    ui.imm_label("Gravity")?;
+    ui.imm_slider(0.0, 20.0, &mut game.gravity)?;
+    ui.imm_end_scope()?;
+    let mut killed = None;
+    for (i, name) in game.enemies.iter().enumerate() {
+        ui.imm_id(name)?; // one row per enemy, followed by its name
+        ui.imm_begin_row()?;
+        ui.imm_label(name)?;
+        if ui.imm_button("Kill")? {
+            killed = Some(i);
+        }
+        ui.imm_end_scope()?;
+    }
+    if let Some(i) = killed {
+        game.enemies.remove(i);
+    }
+    if ui.imm_button("Spawn")? {
+        game.spawned += 1;
+        game.enemies.push(format!("enemy{}", game.spawned));
+    }
+    ui.imm_end()
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut ui = Ui::new(320, 240);
+    let panel = ui.add_column(ui.root())?;
+    ui.set_gap(panel, 4.0)?;
+    let mut game =
+        Game { gravity: 9.8, god_mode: false, spawned: 0, enemies: vec!["bat".to_string(), "slime".to_string()] };
+
+    debug_panel(&mut ui, panel, &mut game)?;
+    let first = ui.children(panel).unwrap().to_vec();
+    debug_panel(&mut ui, panel, &mut game)?;
+    assert_eq!(ui.children(panel).unwrap(), first); // the same widgets, frame after frame
+
+    // Click the first enemy's Kill button; the next frame's call answers it.
+    let kill = ui.children(first[3]).unwrap()[1];
+    ui.layout();
+    let r = ui.rect(kill).expect("it is shown");
+    ui.pointer_button(1, true, r.x + 2, r.y + 2);
+    ui.pointer_button(1, false, r.x + 2, r.y + 2);
+    debug_panel(&mut ui, panel, &mut game)?;
+    ui.draw(&mut Surface::new(320, 240)); // ends the frame: the click has been answered
+    debug_panel(&mut ui, panel, &mut game)?; // this frame's calls no longer make the "bat" row: it is removed
+    assert!(game.enemies == ["slime"] && !ui.contains(first[3]));
+    Ok(())
+}
+```
+
+How it works: the first frame's calls make ordinary widgets; later frames reuse them, matching each call to last
+frame's call of the same kind at the same place among same-kind calls in its scope (a row, column or grid opened with
+`imm_begin_row` and the like, closed with `imm_end_scope`), or with the same `imm_id` just before it. Widgets whose call
+did not come in a frame are removed when the frame ends, and the panel's children follow the order of the calls. Give
+list items an id (above, each enemy's row), so that removing one item keeps the widgets of the others with them: their
+focus and hover stay where they were.
+
+Values go both ways. `imm_checkbox`, `imm_slider` and `imm_text_input` borrow your value: if the user changed the widget
+since the last frame they write the new one into it and return `true`, otherwise the widget shows yours. A button
+returns `true` in the frame after its click, until `draw` ends that frame, so call the panel between handling input and
+drawing, once per frame.
+
+The widgets are ordinary ones, so everything else in this chapter applies to them: `imm_last()` is the widget of the
+last call, and `imm_created()` says whether that call just made it, which is the moment to style it once. Themes, focus,
+keyboard and gamepad navigation work as before, and a retained menu and an immediate panel can share one `Ui`.
+
+### Tool panels: splits, tabs, docking, views and text editing
+
+The same toolkit builds editor-style tools. **Splits** (`add_split`) share their room between panes with bars the
+user drags; **tabs** (`add_tabs`) show one page at a time (`set_tab_title`, `select_tab`; drag a header to reorder);
+**scroll boxes** (`add_scroll`) scroll whatever is in them with the wheel (`pointer_wheel`, or `handle_event`),
+scrollbars, Page Up/Down and dragging.
+
+A **dock** (`add_dock`) arranges named panels the user can rearrange by dragging their tabs: onto another stack, to a
+side of one (the drop targets show while dragging), or out into a floating window. `dock_move` does the same from
+code, with a `DockTarget` (`Tab`, `Split`, `Float`). Each change queues `Docked`; save the arrangement with
+`dock_layout_text` or `save_dock_layout` and put it back next run with `set_dock_layout_text` or `load_dock_layout`.
+
+**Views** show your data without copying it: `add_list`, `add_tree` and `add_table` ask a `RowSource` for the rows
+they show, so a list of a million items costs only the visible rows. Rows are named by keys you choose, which the
+selection (`selection`, in a `SelectionMode`), the cursor (`view_cursor`) and expanded rows keep across changes; call
+`view_invalidate` when your data changes. Typing while a view has focus finds a row by its first cell (`type_text` does
+it; `Multi` views also select by a rubber band dragged from empty space), and rows marked `movable` can be dragged
+among their siblings: the view queues `RowMoved` with the row's `key` and new `index`, and your data moves it. A **text
+area** (`add_text_area`) edits many lines with selection, undo (`undo`, Ctrl+Z), the clipboard (`set_clipboard`
+connects the system's), wrapping (`set_wrap`) and IME composition (`ime_preedit`, `ime_commit`). Call `step(dt)` on
+your fixed step: it times double clicks and undo groups.
+
+The view owns its source, a `Box<dyn RowSource>`. A source of data that never changes can own it, as here; share data
+that the rest of the program changes through an `Arc<Mutex<...>>`, as the property inspector does below.
+
+```rust
+use brightkiln::actions::Mods;
+use brightkiln::keys::BK_K_DOWN;
+use brightkiln::ui::{DockSide, DockTarget, RowSource, Size, Ui, UiEventKind, ViewRow};
+
+/// An outline of the game's objects: kinds at the top (keys 1, 2), objects under them (key kind * 100 + i).
+struct Scene(Vec<(&'static str, Vec<&'static str>)>);
+
+impl RowSource for Scene {
+    fn count(&mut self, parent: Option<u64>) -> usize {
+        match parent {
+            None => self.0.len(),
+            Some(kind) => self.0.get(kind as usize - 1).map_or(0, |(_, objects)| objects.len()),
+        }
+    }
+
+    fn row(&mut self, parent: Option<u64>, index: usize, row: &mut ViewRow) {
+        match parent {
+            None => {
+                row.key = index as u64 + 1;
+                row.has_children = true;
+                row.cell(self.0[index].0);
+            }
+            Some(kind) => {
+                row.key = kind * 100 + index as u64;
+                row.cell(self.0[kind as usize - 1].1[index]);
+            }
+        }
+    }
+
+    fn parent(&mut self, key: u64) -> Option<u64> {
+        (key >= 100).then_some(key / 100)
+    }
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let fill = Size::Fill(1.0);
+    let mut editor = Ui::new(960, 600);
+    let dock = editor.add_dock(editor.root())?;
+    editor.set_size(dock, fill, fill)?;
+    let outline = editor.add_dock_panel(dock, "outline", "Outline")?;
+    let script = editor.add_dock_panel(dock, "script", "Script")?;
+    editor.dock_move(outline, DockTarget::Split { node: dock, side: DockSide::Left })?; // along the dock's left edge
+
+    let tree = editor.add_tree(outline)?;
+    editor.set_size(tree, fill, fill)?;
+    let scene = Scene(vec![("Enemies", vec!["bat", "slime"]), ("Pickups", vec!["coin"])]);
+    editor.set_view_source(tree, Box::new(scene))?;
+    editor.set_expanded(tree, 1, true)?;
+    let code = editor.add_text_area(script, "on_hit():\n    lives -= 1\n")?;
+    editor.set_size(code, fill, fill)?;
+
+    editor.focus(tree)?;
+    editor.set_view_cursor(tree, 100)?;
+    editor.key(BK_K_DOWN, true, Mods::NONE); // the user picks "slime"
+    while let Some(e) = editor.poll() {
+        if e.widget == tree && e.kind == UiEventKind::Changed {
+            println!("selected {:?}", editor.selection(tree)); // Some([101])
+        }
+    }
+    assert_eq!(editor.selection(tree), Some(vec![101]));
+    let layout = editor.dock_layout_text(dock)?; // keep it with the project
+    assert!(layout.starts_with("brightkiln dock 1\nsplit horizontal\n"));
+    Ok(())
+}
+```
+
+#### Dock layouts in files
+
+Layout text starts with the line `brightkiln dock 1`. Then comes the main tree, one line per node: `split horizontal`
+or `split vertical` for a split, and `tabs` followed by its panels' names in order for a stack, the selected one marked
+with `*`. A split's children are indented two spaces under it, each starting with its weight. Each floating window
+follows, bottom to top, as `float x y w h` (logical pixels) with its tree indented under it:
+
+```text
+brightkiln dock 1
+split horizontal
+  1 tabs *outline
+  3 tabs *scene script
+float 480 40 260 300
+  tabs *props
+```
+
+Panels are stored by name, so the text restores an arrangement in a later run that adds the same panels; wrong text is
+a `DockLayoutError::Parse` with its line, and nothing changes.
+
+#### Tool panels as code
+
+The immediate calls build panels too: `imm_begin_split` makes each call inside a pane, `imm_begin_scroll` opens a scroll
+box, and `imm_begin_tabs` holds pages opened with `imm_begin_tab(title)`; `imm_end_scope` closes each of them. What the
+user changes stays in the widgets: bar drags (give a pane its first share with `imm_pane_weight`, which only applies in
+the frame that makes the pane), scrolling, the shown page and the order of dragged tabs, since a tabs scope keeps its
+pages where the user put them (a new page goes at the end). Call a hidden page's content anyway, or its widgets go;
+`imm_begin_tab` returns whether the page shows, to skip expensive work. For a docked editor, keep the dock retained and
+give each dock panel its own immediate frame, one after another:
+
+```rust
+use brightkiln::ui::{DockSide, DockTarget, Size, Ui, UiError, WidgetId};
+
+fn frame(ui: &mut Ui, outliner: WidgetId, props: WidgetId, picked: &mut &'static str) -> Result<(), UiError> {
+    ui.imm_begin(outliner)?;
+    ui.imm_begin_scroll()?;
+    for name in ["camera", "light", "cube"] {
+        ui.imm_id(name)?;
+        if ui.imm_button(name)? {
+            *picked = name;
+        }
+    }
+    ui.imm_end()?; // closes the scopes left open too
+
+    ui.imm_begin(props)?;
+    ui.imm_begin_tabs()?;
+    ui.imm_begin_tab("Object")?;
+    ui.imm_label(&format!("Selected: {picked}"))?;
+    ui.imm_end_scope()?;
+    ui.imm_begin_tab("World")?;
+    ui.imm_label("Gravity 9.8")?;
+    ui.imm_end()
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut ui = Ui::new(640, 360);
+    let dock = ui.add_dock(ui.root())?;
+    ui.set_size(dock, Size::Fill(1.0), Size::Fill(1.0))?;
+    let outliner = ui.add_dock_panel(dock, "outliner", "Outliner")?;
+    let props = ui.add_dock_panel(dock, "props", "Properties")?;
+    let stack = ui.parent(outliner).expect("a panel is in a stack");
+    ui.dock_move(props, DockTarget::Split { node: stack, side: DockSide::Right })?; // beside its stack
+
+    let mut picked = "cube";
+    frame(&mut ui, outliner, props, &mut picked)?;
+    frame(&mut ui, outliner, props, &mut picked)?;
+    assert_eq!(ui.children(outliner).map(|c| c.len()), Some(1)); // the scroll box
+    assert_eq!(ui.tab_title(props), Some("Properties"));
+    Ok(())
+}
+```
+
+### Menus, context menus and shortcuts
+
+An editor's commands live in **menus** and **shortcuts**. A menu bar (`add_menu_bar`) holds menus (`add_menu`),
+which hold items (`add_menu_item`), separators (`add_menu_separator`) and submenus (a menu added to a menu). A menu
+added to any other container is a **context menu**: `set_context_menu` gives it to a widget, and a right click, the
+Menu key or Shift+F10 opens it there (`open_menu` opens one from code). Open menus float over everything and stay
+inside the window: they flip, move, and scroll when they are taller than it.
+
+Every item runs a **command** (`add_command`), and the same command can run from shortcuts (`bind_shortcut`), so a
+menu and its keys never disagree: disable the command (`set_command_enabled`) and its items grey out and its keys do
+nothing; make it checkable (`set_command_check`, with `CommandCheck::Check` or one of a `Radio` group) and its items
+show the mark. Running a command, from a menu or a key, flips a checkable one and queues a `Command` event with its id:
+handle commands, not items.
+
+A shortcut is a `Chord`, a key with modifiers, written as text: `"primary+s"`, `"ctrl+shift+z"`, `"f5"`. `primary` is
+Cmd on a Mac and Ctrl elsewhere, so one table serves both (`set_platform` says which conventions the UI follows). A
+shortcut works everywhere (`Scope::Global`) or inside a widget (`Scope::Widget`), where it wins over the global one (a
+viewport's `b` for the brush, say). A focused text input keeps the keys typing needs, so a plain `b` types a b there
+while `primary+s` still saves. Binding keys already bound in the same scope is a `UiError::Shortcut` naming the other
+command.
+
+The keyboard reaches the menus as on the desktop: F10 (or a tap of Alt) highlights the bar, Alt+F opens the menu whose
+title has `&F`, the arrow keys move, Enter chooses, letters pick items by their mnemonics, and Escape closes one
+level, then gives the focus back.
+
+```rust
+use brightkiln::actions::Mods;
+use brightkiln::keys::{BK_K_B, BK_K_ESCAPE, BK_K_MENU, BK_K_RETURN, BK_K_V};
+use brightkiln::ui::{Anchor, Chord, CommandCheck, Platform, Scope, Size, Ui, UiEventKind};
+use brightkiln::Surface;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut app = Ui::new(640, 400);
+    app.set_platform(Platform::Other); // Ctrl is primary; Alt+letter opens menus
+    let bar = app.add_menu_bar(app.root())?;
+    app.set_size(bar, Size::Fill(1.0), Size::Fit)?;
+    let image = app.register_image(&Surface::new(64, 64))?;
+    let canvas = app.add_viewport(app.root(), image)?;
+    app.set_anchor(canvas, Anchor::Bottom, (0.0, 0.0))?;
+
+    let save = app.add_command(Some("file.save"))?;
+    let grid = app.add_command(Some("view.grid"))?;
+    let brush = app.add_command(Some("tool.brush"))?;
+    app.set_command_check(grid, CommandCheck::Check)?;
+    app.bind_shortcut(save, Chord::parse("primary+s")?, Scope::Global)?;
+    app.bind_shortcut(grid, Chord::parse("primary+quote")?, Scope::Global)?;
+    app.bind_shortcut(brush, Chord::parse("b")?, Scope::Widget(canvas))?; // only while the canvas has focus
+
+    let file = app.add_menu(bar, "&File")?;
+    app.add_menu_item(file, "&Save", Some(save))?; // shows "Ctrl+S"
+    let view = app.add_menu(bar, "&View")?;
+    app.add_menu_item(view, "Show &grid", Some(grid))?;
+    let context = app.add_menu(app.root(), "Canvas")?;
+    app.add_menu_item(context, "&Brush", Some(brush))?;
+    app.set_context_menu(canvas, Some(context))?;
+
+    app.key(BK_K_V, true, Mods::ALT); // Alt+V opens View
+    app.key(BK_K_RETURN, true, Mods::NONE); // Enter chooses Show grid
+    app.focus(canvas)?;
+    app.key(BK_K_B, true, Mods::NONE); // the canvas's shortcut
+    app.key(BK_K_MENU, true, Mods::NONE); // the canvas's context menu
+    assert_eq!(app.open_menus(), [context]);
+    app.key(BK_K_ESCAPE, true, Mods::NONE);
+
+    let mut ran = Vec::new();
+    while let Some(e) = app.poll() {
+        if let UiEventKind::Command { command } = e.kind {
+            ran.push(command);
+        }
+    }
+    assert_eq!(ran, [grid, brush]);
+    assert!(app.command_checked(grid)?);
+    Ok(())
+}
+```
+
+#### Shortcuts in files
+
+`shortcuts_text` writes the shortcuts of every named command, for a settings file the user can edit, and
+`set_shortcuts_text` reads them back: each command it lists gets exactly the shortcuts given, the others keep theirs.
+Scopes are named with `set_scope_name` and written in brackets. A wrong line is a `ShortcutError` with its line number,
+and nothing changes.
+
+```text
+brightkiln shortcuts 1
+# One line per command and scope: chords separated by commas, or none.
+file.save = primary+s
+edit.redo = primary+shift+z, primary+y
+[canvas] tool.brush = b
+view.grid = none
+```
+
+### Dialogs
+
+A **dialog** is a window over everything that keeps the keyboard and the pointer until it closes: for a question, a
+message, or settings the user fills in before going on. `add_dialog(title)` makes one, closed; put your widgets in its
+body (`dialog_body`, a scroll box) and give it buttons with `add_dialog_button(dialog, text, result)`, each answering
+a `u32` of your choosing. `set_dialog_default` picks the button Enter presses and `set_dialog_cancel` the result Escape
+answers. `open_dialog` shows it centred over a dim (the theme's `dim`), on top of any dialog already open.
+
+While it is open, presses outside it reach nothing, Tab and the arrow keys stay inside, only shortcuts scoped to it
+(or to something in it) run, and the menu bar is out of reach; its context menus still work. The focus moves to its
+first focusable widget and comes back where it was when it closes. A button (or Enter, or Escape) closes it and queues
+`DialogClosed` with the button's `result`: handle that event, as you handle commands. Enter in a text input submits the
+input first and then presses the default, so typing a name and pressing Enter does what it should.
+
+`message_dialog` and `question_dialog` are ready-made: a few lines of text and the buttons of a `Buttons` (`Ok`,
+`OkCancel`, `YesNo`, `YesNoCancel`), whose results are the codes of `Answer`; they go away once closed. To check what
+the user typed before letting a dialog close, make it hold (`set_dialog_hold`): its buttons then queue `DialogResponse`
+and you call `close_dialog` yourself.
+
+```rust
+use brightkiln::actions::Mods;
+use brightkiln::keys::{BK_K_ESCAPE, BK_K_RETURN};
+use brightkiln::ui::{Answer, Buttons, Ui, UiError, UiEventKind, WidgetId};
+
+fn handle_events(app: &mut Ui, rename: WidgetId, name: WidgetId) -> Result<Vec<u32>, UiError> {
+    let mut closed = Vec::new();
+    while let Some(e) = app.poll() {
+        match e.kind {
+            UiEventKind::DialogResponse { result } if e.widget == rename => {
+                if result == 1 && app.text(name) == Some("") {
+                    app.message_dialog("Rename layer", "A layer needs a name.")?;
+                } else {
+                    app.close_dialog(rename, result)?;
+                }
+            }
+            UiEventKind::DialogClosed { result } if e.widget == rename => closed.push(result),
+            _ => {}
+        }
+    }
+    Ok(closed)
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut app = Ui::new(640, 400);
+    let rename_button = app.add_button(app.root(), "Rename...")?;
+
+    let rename = app.add_dialog("Rename layer")?;
+    let body = app.dialog_body(rename).expect("a dialog has a body");
+    app.add_label(body, "New name:")?;
+    let name = app.add_text_input(body, "Layer 1")?;
+    let ok = app.add_dialog_button(rename, "OK", 1)?;
+    app.add_dialog_button(rename, "Cancel", 0)?;
+    app.set_dialog_default(rename, Some(ok))?;
+    app.set_dialog_cancel(rename, Some(0))?;
+    app.set_dialog_hold(rename, true)?; // we check the name before closing
+
+    app.focus(rename_button)?;
+    app.open_dialog(rename)?;
+    assert_eq!(app.focused(), Some(name)); // the first focusable widget
+    app.set_text(name, "")?;
+    app.key(BK_K_RETURN, true, Mods::NONE); // an empty name...
+    assert!(handle_events(&mut app, rename, name)?.is_empty());
+    assert_eq!(app.dialogs().len(), 2); // ...opens a message over the dialog
+    app.key(BK_K_RETURN, true, Mods::NONE); // OK closes the message; the focus is back in the input
+    app.type_text("Sky");
+    app.key(BK_K_RETURN, true, Mods::NONE);
+    assert_eq!(handle_events(&mut app, rename, name)?, [1]);
+    assert_eq!(app.text(name), Some("Sky"));
+    assert!(app.dialogs().is_empty() && app.focused() == Some(rename_button));
+
+    let question = app.question_dialog("Delete", "Delete the layer?\nThis cannot be undone.", Buttons::YesNo)?;
+    app.key(BK_K_ESCAPE, true, Mods::NONE); // Escape answers the last button: No
+    let answer = std::iter::from_fn(|| app.poll()).find_map(|e| match e.kind {
+        UiEventKind::DialogClosed { result } if e.widget == question => Answer::from_code(result),
+        _ => None,
+    });
+    assert_eq!(answer, Some(Answer::No));
+    Ok(())
+}
+```
+
+### Colour pickers
+
+A **colour picker** (`add_color_picker`) is what a paint program's colour dialog holds: an HSV square (saturation
+left to right, value bottom to top) beside a hue strip and an alpha strip, the old and new colours, preset swatches
+(`set_color_picker_swatches`) and the recent colours, and fields for R, G, B and A, for H, S and V, and for hex. It
+keeps the colour as **codes** at a depth of 8 or 16 bits, the depths documents have, so a colour set and read back is
+exactly the same, and typing back what a field shows changes nothing; `color_picker_f32` gives it as floats from 0 to 1
+for a document's tools. Drag on the square and strips, step them with the arrow keys once focused, or type into a field
+and press Enter (or move the focus away): each change queues `Changed` on the picker.
+
+`color_dialog` opens one in a dialog with OK and Cancel; read the colour when its `DialogClosed` comes with result 1.
+OK also puts the colour first in the recent colours, which every picker of the `Ui` shows; save them with
+`recent_colors_text` and load them with `set_recent_colors_text`.
+
+```rust
+use brightkiln::actions::Mods;
+use brightkiln::keys::BK_K_RETURN;
+use brightkiln::ui::{PickerPart, Ui, UiEventKind};
+use brightkiln::Color;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut app = Ui::new(640, 480);
+    let picker = app.add_color_picker(app.root(), [65535, 32768, 0, 65535], 16)?; // an orange, 16 bits a channel
+    let swatches = [Color::new(230, 60, 50, 255), Color::new(60, 170, 90, 255), Color::new(50, 120, 220, 255)];
+    app.set_color_picker_swatches(picker, &swatches)?;
+
+    let hex = app.color_picker_part(picker, PickerPart::Hex).expect("a picker has a hex field");
+    app.focus(hex)?;
+    app.set_text(hex, "#2060a0")?; // 8-bit digits scale up exactly
+    app.key(BK_K_RETURN, true, Mods::NONE);
+    assert_eq!(app.color_picker_value(picker), Some([0x2020, 0x6060, 0xa0a0, 65535]));
+    assert_eq!(app.poll().map(|e| (e.widget, e.kind)), Some((picker, UiEventKind::Changed)));
+    let [red, _, _, alpha] = app.color_picker_f32(picker).unwrap(); // for a document's tools
+    assert!(red < 0.13 && alpha == 1.0);
+
+    let fill = app.color_dialog("Fill colour", [40, 120, 200, 255], 8)?;
+    app.key(BK_K_RETURN, true, Mods::NONE); // OK
+    let closed = std::iter::from_fn(|| app.poll()).any(|e| e.kind == UiEventKind::DialogClosed { result: 1 });
+    assert!(closed);
+    let chosen = app.dialog_color_picker(fill).expect("a colour dialog has a picker");
+    assert_eq!(app.color_picker_value(chosen), Some([40, 120, 200, 255]));
+    assert_eq!(app.recent_colors(), [[40 * 257, 120 * 257, 200 * 257, 65535]]); // kept as 16-bit codes
+    app.remove(fill)?; // a colour dialog stays until removed
+    Ok(())
+}
+```
+
+The picker draws its square, strips and swatches into images the UI makes and owns, numbered from `0x80000000`
+and freed with the picker. If you draw `draw_list` yourself, `image_pixels` reads them like your own images.
+
+### Thumbnail grids
+
+A **thumbnail grid** (`add_thumbnail_grid`) shows pictures as an image browser does: square thumbnails with a label
+under each, in rows that wrap to the grid's width and scroll down. It is a view, so it asks the same `RowSource` as a
+list for its items (the top level only: each row's first cell is the label, and its icon shows until the thumbnail
+comes), only for those that show, and it has a list's selection (`Multi` at first), cursor and events. A click
+selects an item, Ctrl+click toggles one and Shift+click selects a range; the arrows move the cursor by an item or a
+row, Page Up and Page Down by the rows that show, Home and End to the ends, and Enter or a double click queues
+`Submitted`. A right press on an item moves the cursor there (and selects it, unless it is selected already)
+before the grid's context menu opens, so the menu acts on what was clicked.
+
+The grid never loads pictures itself. When an item comes into view without a thumbnail it queues `ThumbnailWanted` with
+the item's `key`; answer with `set_thumbnail(grid, key, &surface)`, at once or later when a thread has made it. The grid
+keeps a copy that fits its box (`set_thumbnail_size`, 96 logical pixels at first) at the screen's pixel size, shrunk by
+an area average and never enlarged, and drops copies to stay under a byte budget (`set_thumbnail_budget`, 64 MiB): the
+least recently shown first, and never one that shows. Dropped items, and all of them after a change of scale or size,
+are asked for again when they show; `forget_thumbnail` drops copies whose pictures changed. The copies are images the
+UI owns, freed with the grid. Pictures in a colour profile other than the screen's go through a map of their own, set
+with `set_thumbnail_display`.
+
+```rust
+use brightkiln::actions::Mods;
+use brightkiln::keys::BK_K_END;
+use brightkiln::ui::{RowSource, Size, Ui, UiEventKind, ViewRow};
+use brightkiln::{Color, Surface};
+
+/// A folder of 5 000 photos: keys are the photos' numbers (a row's index, unless you set another), labels their names.
+struct Photos;
+
+impl RowSource for Photos {
+    fn count(&mut self, _parent: Option<u64>) -> usize {
+        5000
+    }
+
+    fn row(&mut self, _parent: Option<u64>, index: usize, row: &mut ViewRow) {
+        row.cell(&format!("IMG_{index:04}.png"));
+    }
+}
+
+/// The photo with this key, at its full size (here, a flat colour).
+fn load(key: u64) -> Surface {
+    let mut s = Surface::new(640, 480);
+    s.fill(Color::new((key * 40 % 256) as u8, 120, 200, 255));
+    s
+}
+
+fn wanted(app: &mut Ui) -> Vec<u64> {
+    std::iter::from_fn(|| app.poll())
+        .filter_map(|e| match e.kind {
+            UiEventKind::ThumbnailWanted { key } => Some(key),
+            _ => None,
+        })
+        .collect()
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut app = Ui::new(480, 320);
+    let grid = app.add_thumbnail_grid(app.root())?;
+    app.set_size(grid, Size::Fill(1.0), Size::Fill(1.0))?;
+    app.set_view_source(grid, Box::new(Photos))?;
+
+    app.layout();
+    let keys = wanted(&mut app);
+    assert!(keys.iter().copied().eq(0..12)); // 4 across, 3 rows: only what shows
+    for key in keys {
+        app.set_thumbnail(grid, key, &load(key))?;
+    }
+    let first = app.thumbnail_image(grid, 0).and_then(|image| app.image_pixels(image)).expect("it was just set");
+    assert_eq!((first.width(), first.height()), (96, 72));
+    assert_eq!((app.thumbnail_count(grid), app.thumbnail_bytes(grid)), (Some(12), Some(12 * 96 * 72 * 4)));
+
+    app.focus(grid)?;
+    app.key(BK_K_END, true, Mods::NONE); // the last photo: its row is asked for now
+    app.layout();
+    assert!(wanted(&mut app).contains(&4999));
+    assert_eq!((app.view_cursor(grid), app.selection(grid)), (Some(4999), Some(vec![4999])));
+    Ok(())
+}
+```
+
+### Property inspectors
+
+An editor shows the thing you picked as rows of names and editors: a **property inspector**. You do not build its
+widgets; you describe your data with a `PropertySource` and the inspector builds and updates them. `count` says how
+many properties there are and `property(index, out)` fills one in: a `key` (a number naming it, unique and stable), a
+name, a `PropValue` (which picks the editor: `Bool` a checkbox, `Number` a slider when both bounds are finite and a
+number input otherwise, `Text` a text input, `Choice` a button cycling its options, `Color` a swatch and a `#rrggbbaa`
+input, `Vector` 2 to 4 number inputs, `Group` a header that folds), a `depth` (rows deeper than a group just before
+them belong to it) and `read_only`. When the user edits one, `set(key, value)` gets the new `PropValue`: change your
+data and return `true` (an `Edited` event with the key follows), or return `false` to refuse it and the editor goes
+back. Text commits on Enter or when it loses the focus.
+
+The inspector owns its source, and the game needs the same data, so they share it: here through an `Arc<Mutex<...>>`.
+
+```rust
+use brightkiln::actions::Mods;
+use brightkiln::keys::BK_K_RETURN;
+use brightkiln::ui::{PropValue, Property, PropertySource, Size, Ui, UiEventKind};
+use std::sync::{Arc, Mutex};
+
+struct Player {
+    name: String,
+    speed: f32,
+    team: usize,
+    visible: bool,
+}
+
+struct PlayerProps(Arc<Mutex<Player>>);
+
+impl PropertySource for PlayerProps {
+    fn count(&self) -> usize {
+        6
+    }
+
+    fn property(&self, index: usize, out: &mut Property) {
+        let p = self.0.lock().unwrap();
+        *out = match index {
+            0 => Property::new(1, "Player", PropValue::Group),
+            1 => Property::new(2, "Name", PropValue::Text(p.name.clone())),
+            2 => Property::new(3, "Speed", PropValue::number(p.speed, 0.0, 10.0, 0.5)),
+            3 => Property::new(4, "Team", PropValue::choice(p.team, &["Red", "Blue"])),
+            4 => Property::new(5, "Visible", PropValue::Bool(p.visible)),
+            _ => Property { read_only: true, ..Property::new(6, "Kind", PropValue::Text("hero".to_string())) },
+        };
+        out.depth = u8::from(index > 0); // all of them in the group
+    }
+
+    fn set(&mut self, key: u64, value: &PropValue) -> bool {
+        let mut p = self.0.lock().unwrap();
+        match (key, value) {
+            (2, PropValue::Text(name)) if !name.trim().is_empty() => p.name = name.trim().to_string(),
+            (3, PropValue::Number { value, .. }) => p.speed = *value,
+            (4, PropValue::Choice { index, .. }) => p.team = *index,
+            (5, PropValue::Bool(on)) => p.visible = *on,
+            _ => return false, // an empty name: refused, the input goes back to the name
+        }
+        true
+    }
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let player = Arc::new(Mutex::new(Player { name: "Ada".to_string(), speed: 4.0, team: 0, visible: true }));
+    let mut ui = Ui::new(400, 300);
+    let inspector = ui.add_inspector(ui.root())?;
+    ui.set_size(inspector, Size::Fill(1.0), Size::Fill(1.0))?;
+    ui.set_inspector_source(inspector, Some(Box::new(PlayerProps(player.clone()))))?;
+
+    // The user renames the player: select the text, type, press Enter.
+    let name = ui.inspector_widget(inspector, 2).expect("the name's row shows");
+    ui.focus(name)?;
+    ui.set_text_selection(name, 0, 3)?;
+    ui.type_text("Grace");
+    ui.key(BK_K_RETURN, true, Mods::NONE);
+    ui.key(BK_K_RETURN, false, Mods::NONE);
+    // ...and clicks the team button, which picks the next team.
+    ui.layout();
+    let team = ui.inspector_widget(inspector, 4).and_then(|w| ui.rect(w)).expect("the team's row shows");
+    ui.pointer_button(1, true, team.x + 3, team.y + 3);
+    ui.pointer_button(1, false, team.x + 3, team.y + 3);
+    let mut edits = Vec::new();
+    while let Some(e) = ui.poll() {
+        if let UiEventKind::Edited { key } = e.kind {
+            edits.push(key);
+        }
+    }
+    assert_eq!(edits, [2, 4]);
+
+    // The game changed the data: the inspector reads it again, keeping the focus and folding.
+    player.lock().unwrap().speed = 7.5;
+    ui.inspector_refresh(inspector)?;
+    let speed = ui.inspector_widget(inspector, 3).and_then(|w| ui.value(w));
+    let p = player.lock().unwrap();
+    assert_eq!((p.name.as_str(), p.team, speed), ("Grace", 1, Some(7.5)));
+    Ok(())
+}
+```
+
+The inspector reads its source only when it gets it and on `inspector_refresh`, so call that when your data changes
+from elsewhere (the game moved the object, an undo); between those calls, `property` must give the same answers. The
+rows are matched by key, so a refresh keeps what the user is doing. `inspector_widget(inspector, key)` gives a row's
+editor to focus or style (`None` when it is folded away), `set_inspector_name_width` sets the name column (120 by
+default), and `set_inspector_expanded` folds groups from code (the user's folding queues `Expanded` and `Collapsed`).
+The source's methods run inside `Ui` calls, so do not hold the lock while calling the `Ui`: a `Mutex` that is locked
+already would wait for itself.
+
+### Animation
+
+Menus feel alive when things slide and fade. `ui.animate(widget, anim)` moves one property of a widget from where it
+is to a target over some seconds; make the `Anim` with `Anim::offset(dx, dy, seconds)` (where the widget and its
+children are drawn), `opacity` (0 to 1), `tint` (a background colour), `size` (the sizes become fixed), `scroll` (a
+scroll box) or `value` (a slider), and add `.ease(...)` (an `Ease`: `Linear`, `InQuad`, `OutQuad`, the default,
+`InOutQuad`, `OutBack` with a little overshoot, `Step`) or `.delay(seconds)`. Animations move only with `ui.step`, the
+clock you already advance on your fixed step, so they are deterministic and a test can drive them. Each one that ends
+queues an `AnimDone` event with its id, which is how you chain them; a new animation of the same property replaces the
+running one from where it is, and a zero duration lands on the next step.
+
+```rust
+use brightkiln::ui::{Anim, AnimProp, Ease, Ui, UiEventKind};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut ui = Ui::new(320, 200);
+    let menu = ui.add_column(ui.root())?;
+    let play = ui.add_button(menu, "Play")?;
+
+    // Fade the button out over half a second, and slide the menu off to the right after a short wait.
+    let fade = ui.animate(play, Anim::opacity(0.0, 0.5).ease(Ease::Linear))?;
+    ui.animate(menu, Anim::offset(40.0, 0.0, 0.4).delay(0.1))?;
+    ui.step(0.25)?;
+    assert_eq!(ui.anim_value(play, AnimProp::Opacity).map(|v| v[0]), Some(0.5));
+    assert!(ui.animating(menu));
+    ui.step(0.3)?; // both are over
+    let done: Vec<_> = std::iter::from_fn(|| ui.poll()).map(|e| e.kind).collect();
+    assert!(done.len() == 2 && done.contains(&UiEventKind::AnimDone { anim: fade }));
+
+    // A slide in from the left: jump there (zero duration lands on the next step), then slide back.
+    ui.animate(menu, Anim::offset(-200.0, 0.0, 0.0))?;
+    ui.step(1.0 / 60.0)?;
+    assert_eq!(ui.anim_value(menu, AnimProp::Offset).map(|v| (v[0], v[1])), Some((-200.0, 0.0)));
+    ui.animate(menu, Anim::offset(0.0, 0.0, 0.3).ease(Ease::OutBack))?;
+    ui.finish_anims(menu)?; // skip to the end (a "Skip" button, a test)
+    assert_eq!(ui.anim_value(menu, AnimProp::Offset).map(|v| (v[0], v[1])), Some((0.0, 0.0)));
+    Ok(())
+}
+```
+
+Offset and opacity change only how a widget is drawn; it is still clicked where the layout put it. `cancel_anim`
+stops one where it is (no event) and `animating` says whether any is running or waiting. In immediate style,
+`imm_animate(anim)` right after a call animates that call's widget and starts only when the target changes, so it can
+run every frame. For whole themes, three transition times (seconds, 0 for off) make the toolkit animate itself:
+`hover_fade` blends a widget's colours when it is hovered or pressed, `tab_slide` slides a newly shown tab page in,
+`float_fade` fades a new floating window in:
+
+```rust
+use brightkiln::ui::{Theme, Ui};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut ui = Ui::new(320, 200);
+    ui.set_theme(Theme { hover_fade: 0.12, tab_slide: 0.2, ..Theme::default() })?;
+    assert_eq!(ui.theme().tab_slide, 0.2);
+    Ok(())
+}
+```
+
+### Pitfalls
+
+- **The game reacts to clicks on the menu.** Skip every event `handle_event` returns `true` for.
+- **Nothing happens on click.** A click is a press *and* a release inside the widget; events come from `poll` (or
+  `clicked`, until the next `draw`).
+- **The arrows stop moving the player.** A widget other than a viewport has the focus and takes them: `clear_focus()`
+  or focus the viewport when the player goes back to the game (the `Back` event is the moment).
+- **My own `set_value` did not fire `Changed`.** On purpose: only the user's changes queue events.
+- **`NoSuchWidget`.** The id was removed (with its parent, perhaps); ids are never reused.
+- **An immediate panel's widgets swap their focus or values when a list changes.** Give the list items an `imm_id`.
+- **`imm_button` never returns `true`.** Run the panel once per frame between input and `draw`: `draw` ends the frame.
+- **`imm_begin` fails after an error.** A `?` that leaves a panel half way leaves its frame open: call `imm_end` before
+  the next one.
+- **`set_gpu_image` fails.** The registered image and the GPU image must be the same size; the GPU image must also come
+  from the context of the canvas you draw on.
+- **A view shows stale rows.** Call `view_invalidate` after your data changes; until then the view keeps what it was
+  told. Keys must stay the same for the same item, or the selection jumps.
+- **Double clicks never happen.** They are timed on the UI's clock: call `step(dt)` on your fixed step. Animations
+  and theme transitions move only with it too.
+- **An inspector shows old values.** Call `inspector_refresh` after your data changes outside the inspector.
+- **An inspector's text edit did nothing.** Text commits on Enter or when the input loses the focus, and `set` may
+  have refused it (return `true` to accept).
+- **An animated widget is clicked where it was.** Offsets and opacity change drawing only; animate the size or change
+  the layout to move what is hit.
+
+That is as far as the Rust tutorial goes for now. The rest is written for Python: [entities and
+systems](tutorial.md#17-entities-and-systems) is next. From Rust, `cargo doc --open` in the repository documents every
+module with examples (`ecs`, `data`), and the guides show Rust beside C and Python: [audio](audio.md),
 [imaging](imaging.md), [the image editor](editor.md), [text](text.md) and [compression](compress.md).

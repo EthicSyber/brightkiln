@@ -667,9 +667,18 @@ a polling loop in C). The README does not name the two tutorials yet (5a7).
 ## 5a5: done
 
 Chapters 13 to 15 in both. Again no library code changed. Written round, not added: Rust's `World` has no slide of its
-own (`world.grid().move_and_slide_with` with a filter ignoring the body does the same, its own mask included), and Rust's `EmitterConfig::colors` is a fixed array with `color_count` beside it, so every example
-fills four; a constructor taking a slice would read better (for the revisit after 0.36). Next: 5a6, chapter 16 (the UI),
-about 1200 lines in Python, a little more than 13 to 15 together.
+own (`world.grid().move_and_slide_with` with a filter ignoring the body does the same, its own mask included), and
+Rust's `EmitterConfig::colors` is a fixed array with `color_count` beside it, so every example fills four; a constructor
+taking a slice would read better (for the revisit after 0.36).
+
+## 5a6: done
+
+Chapter 16 (the UI) in both, 24 examples each; no library code changed. Where the languages differ from Python: a
+Rust `RowSource` or `PropertySource` is owned by the `Ui`, so data the program also changes sits in an
+`Arc<Mutex<...>>` (and the lock must not be held across a `Ui` call); C's sources are structs of callbacks that must not
+call back into the same `BkUi`, and its yes-or-no calls are compared with 1. Rust's fonts example registers the
+built-in font again, since a doc test has no font file beside it. Next: 5a7, chapters 17 to 22, then the closing
+paragraphs and the "so far" sentences go, and the README last.
 
 ## Between 0.36 and 0.37
 

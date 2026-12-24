@@ -1,4 +1,4 @@
-# piece 0.36 5a5: the Rust and C tutorials, chapters 13 to 15
+# piece 0.36 5a6: the Rust and C tutorials, chapter 16
 features gpu
 doc RustTutorial
 pytest test_docs.py

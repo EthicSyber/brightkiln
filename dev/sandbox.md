@@ -2266,3 +2266,5 @@ GitHub). None of this applies on the maintainer's Mac.
 - 5a5: write a chapter to a file of its own, splice it in before the closing paragraph, then clippy on the scratch crate
   and `test_docs.py`. When only `docs/`, `test_docs.py` and `dev/` change, the checks are the `gpu` doc tests in debug and
   release, all of `test_docs.py`, and gcc and clang over the C examples; the rest was checked with 5a4.
+- 5a6: extract the Rust examples into a new folder each time and point `CARGO_TARGET_DIR` at the old scratch target, so
+  nothing has to be deleted. `rustfmt --check` on the extracted files keeps them in the repository's style.

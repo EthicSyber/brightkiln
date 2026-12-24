@@ -188,7 +188,7 @@ def test_the_tutorials_have_the_same_chapters():
         assert len(written) <= len(whole), f"{doc} has sections that tutorial.md does not: {written[len(whole):]}"
         assert len(written) == len(whole) or whole[len(written)][0] == 2, f"{doc} stops inside a chapter"
         chapters = sum(level == 2 for level, _, _ in written) - 1  # ("Before you start" is not one)
-        assert chapters >= 15, f"{doc} has only {chapters} chapters"
+        assert chapters >= 16, f"{doc} has only {chapters} chapters"
 
 
 def anchors(text):

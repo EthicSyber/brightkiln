@@ -462,6 +462,11 @@
   the language: Rust slides through a world's grid with a `QueryFilter` and borrows a set's emitters by id, C takes
   lists into arrays of its own and compares a yes or no with 1. All are built and run, but for Rust's one windowed
   example (compiled only).
+- 0.36 5a6: chapter 16 of the Rust and C tutorials, the user interface: menus, layout, controls, focus and pads,
+  themes and their files, viewports, scale, the GPU, the draw list, immediate panels, docks, views, menus and
+  shortcuts, dialogs, colour pickers, thumbnail grids, property inspectors and animation, with 24 more examples in
+  each. Rust implements the row and property sources as traits and shares its data through an `Arc<Mutex>`; C gives
+  them as structs of callbacks. All are built and run, but for Rust's two windowed examples (compiled only).
 
 ## 0.35.0 (2026-12-11)
 
