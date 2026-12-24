@@ -1,10 +1,11 @@
 # brightkiln tutorial (C)
 
 This walks you from your first picture to a small game, then shows how to open windows (several of them,
-fullscreen, sharp on high-DPI screens), how to draw on the GPU, how to animate, turn and scale sprites, and how to
-read input through actions. The same tutorial exists for [Python](tutorial.md) and for [Rust](tutorial-rust.md), with
-the same chapters. Chapters 13 to 22 are written for Python only so far; until they are here, the
-[C guide](c-api.md) shows each area with examples.
+fullscreen, sharp on high-DPI screens), how to draw on the GPU, how to animate, turn and scale sprites, how to read
+input through actions, how to make things collide, how to scroll a camera over a tile map, and how to make particle
+effects. The same tutorial exists for [Python](tutorial.md) and for [Rust](tutorial-rust.md), with the same chapters.
+Chapters 16 to 22 are written for Python only so far; until they are here, the [C guide](c-api.md) shows each area
+with examples.
 
 Every example is a complete program: copy it into a file, build it and run it. They are all built and run by the test
 suite (`python/tests/test_docs.py`), so they work as written.
@@ -2118,8 +2119,1708 @@ int main(void) {
 }
 ```
 
-That is as far as the C tutorial goes for now. The rest is written for Python: [collision](tutorial.md#13-collision) is
-next. From C, the [C guide](c-api.md) has every area with examples ([collision](c-api.md#collision),
-[cameras](c-api.md#camera), [tiles](c-api.md#tile-layers), [particles](c-api.md#particles), [the UI](c-api.md#ui), the
-entity world and data files), and the other guides show C beside Rust and Python: [audio](audio.md),
-[imaging](imaging.md), [the image editor](editor.md), [text](text.md) and [compression](compress.md).
+## 13. Collision
+
+The games so far have kept things apart with a few comparisons: "is the star below the paddle and within its width?".
+That stops working once there are slopes, round things and walls everywhere. The `bk_collide_` calls answer the
+questions a game asks of its shapes: do these two overlap, and how; what does this ray meet first; where does this
+moving shape first touch something; and, for a character, how far can it move, and does it end up on the floor?
+
+### Shapes and contacts
+
+A `BkCollideShape` is a plain struct, filled by one of the calls that check it: `bk_collide_rect` (x, y, width and
+height), `bk_collide_circle` (centre and radius), `bk_collide_polygon` (convex, 3 to 8 points) and
+`bk_collide_segment` (a line with no thickness). Coordinates are the screen's, with y down, and points are `BkVec2`s,
+two `float`s. `bk_collide_translate` gives a moved copy (or moves the shape itself, given the same pointer twice).
+
+`bk_collide_contact(&a, &b, &contact)` answers 0 when the shapes are apart, or 1 with a `BkCollideContact`: the
+`normal`, a unit vector pointing from `a` toward `b`; the `depth`, how far to move `b` along the normal (or `a` against
+it) to separate them; and the `points` where they meet. Every shape includes its edge, so shapes that only touch
+overlap with depth 0. Like all the yes or no questions here, it returns a negative `BK_ERR_*` if a shape is wrong, so
+compare with 1 rather than only testing for "not 0".
+
+```c
+#include <assert.h>
+#include <math.h>
+#include <stdio.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkCollideShape wall, ball, away, roof, gem, bounds;
+  BkCollideContact hit;
+  bk_collide_rect(100, 100, 50, 50, &wall);
+  bk_collide_circle((BkVec2){160, 125}, 15, &ball);         /* its left edge at x = 145, inside the wall's at 150 */
+  if (bk_collide_contact(&wall, &ball, &hit) != 1) return 1;
+  printf("(%g, %g) %g\n", hit.normal.x, hit.normal.y, hit.depth);     /* (1, 0) 5: push the ball 5 pixels right */
+  assert(hit.normal.x == 1 && hit.normal.y == 0 && fabsf(hit.depth - 5) < 1e-4f);
+
+  bk_collide_translate(&ball, (BkVec2){5, 0}, &ball);       /* now they only touch */
+  assert(bk_collide_contact(&wall, &ball, &hit) == 1 && hit.depth == 0);
+  bk_collide_translate(&ball, (BkVec2){0.5f, 0}, &away);
+  assert(bk_collide_overlaps(&wall, &away) == 0);
+
+  /* turned 30 degrees clockwise, and a hexagon */
+  bk_collide_rotated_rect((BkVec2){300, 100}, (BkVec2){120, 20}, 30, &roof);
+  bk_collide_regular((BkVec2){300, 300}, 20, 6, 0, &gem);
+  bk_collide_aabb(&gem, &bounds);                           /* the upright rectangle round it, as a shape */
+  printf("the roof's first corner: (%g, %g)\n", roof.points[0].x, roof.points[0].y);
+  return bk_collide_overlaps(&bounds, &gem) == 1 ? 0 : 1;
+}
+```
+
+### Rays
+
+`bk_collide_raycast(&shape, from, to, &hit)` follows the segment from `from` to `to` and gives the first
+`BkCollideRayHit`: `t` (0 at `from`, 1 at `to`), the `point` and the surface's `normal`, facing back toward the start.
+Line of sight, a laser, or "what is under the mouse" are rays.
+
+```c
+#include <assert.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkCollideShape wall;
+  BkCollideRayHit hit;
+  BkVec2 start = {0, 100};
+  bk_collide_rect(200, 0, 20, 400, &wall);
+  if (bk_collide_raycast(&wall, start, (BkVec2){400, 100}, &hit) != 1) return 1;
+  assert(hit.point.x == 200 && hit.point.y == 100 && hit.normal.x == -1 && hit.t == 0.5f);
+  assert(bk_collide_raycast(&wall, start, (BkVec2){150, 100}, &hit) == 0);    /* stops short */
+  return 0;
+}
+```
+
+### A world of shapes: the grid
+
+A game has many shapes, and testing every one against every other gets slow. A `BkCollideGrid` files each shape
+under the square cells it covers, so a question only looks at the shapes nearby. `bk_collide_grid_insert` gives an id
+(a number from 1 up, never reused) and keeps a `uint64_t` of yours with the shape, here what kind of thing it is.
+
+Lists come into an array of yours: the call writes at most as many ids as you say fit, and tells you how many there
+are, which may be more. They are sorted by id, so the same world always gives the same answers. The queries take the
+id of a shape to ignore (0 for none) and a mask of layers to look at (`BK_COLLIDE_ALL_LAYERS`, until the section on
+layers below).
+
+```c
+#include <assert.h>
+#include "brightkiln.h"
+
+enum { WALL = 1, COIN = 2 };
+#define ALL BK_COLLIDE_ALL_LAYERS
+
+int main(void) {
+  BkCollideGrid *world = NULL;
+  BkCollideShape s;
+  uint32_t ground = 0, coins[3], ids[8];
+  size_t n = 0;
+  if (bk_collide_grid_new(64, &world)) return 1;            /* cells about the size of a typical shape work well */
+  bk_collide_rect(0, 400, 640, 40, &s);
+  bk_collide_grid_insert(world, &s, WALL, &ground);
+  for (int i = 0; i < 3; i++) {
+    bk_collide_circle((BkVec2){100.0f + 100 * i, 380}, 8, &s);
+    bk_collide_grid_insert(world, &s, COIN, &coins[i]);
+  }
+
+  bk_collide_grid_query_point(world, (BkVec2){200, 380}, 0, ALL, ids, 8, &n);
+  assert(n == 1 && ids[0] == coins[1]);                     /* the shapes holding a point */
+  bk_collide_grid_query_aabb(world, 90, 370, 120, 20, ids, 8, &n);
+  assert(n == 2 && ids[0] == coins[0]);                     /* those whose boxes overlap a rectangle */
+  bk_collide_grid_pairs(world, NULL, 0, &n);
+  assert(n == 0);                                           /* no two shapes overlap */
+
+  BkCollideShape hand;
+  bk_collide_circle((BkVec2){205, 385}, 10, &hand);
+  bk_collide_grid_query_shape(world, &hand, 0, ALL, ids, 8, &n);
+  for (size_t i = 0; i < n && i < 8; i++) {
+    uint64_t kind = 0;
+    bk_collide_grid_user_data(world, ids[i], &kind);
+    if (kind == COIN) bk_collide_grid_remove(world, ids[i], NULL);     /* picked up */
+  }
+  bk_collide_grid_ids(world, ids, 8, &n);
+  assert(n == 3 && ids[0] == ground && ids[1] == coins[0] && ids[2] == coins[2]);
+
+  uint32_t first = 0;                                       /* the first shape along a ray; NULL: not how it was hit */
+  bk_collide_grid_raycast(world, (BkVec2){0, 380}, (BkVec2){640, 380}, 0, ALL, &first, NULL);
+  assert(first == coins[0]);
+  bk_collide_grid_free(world);
+  return 0;
+}
+```
+
+### Moving a character: move-and-slide
+
+To move a player, don't just add the velocity to its position and then fix overlaps: a fast player would go through
+a thin wall. `bk_collide_grid_move_and_slide` sweeps a shape along a motion, stops it a hair (the `skin`, 0.01 pixel)
+short of whatever it meets, and slides it along that surface for the rest of the way, the way a player slides along a
+wall or walks up a gentle slope. It fills a `BkSlideResult`: `delta`, how far the shape went (move your shape by it),
+and whether it hit floor, wall or ceiling; the hits themselves come as a list. A hit is floor when its normal is within
+45 degrees of up, ceiling when it is within that of down, and wall otherwise (`BkSlideOptions` changes that; `NULL`
+means the defaults).
+
+The grid is not changed: the player's own shape is in the grid too (so bullets and rays can hit it), so move it
+yourself, and pass its id as the one to ignore so the player does not collide with itself. Last, `bk_collide_clip` takes
+out the part of the velocity pushing into what was hit: standing builds up no falling speed, and a ceiling stops a
+jump.
+
+```c window
+#include <math.h>
+#include <stdio.h>
+#include "brightkiln.h"
+
+#define W 640
+#define H 400
+#define DT (1 / 60.0f)
+
+typedef struct {
+  BkCollideGrid *world;
+  uint32_t player;
+  BkVec2 v;                                                 /* the player's velocity */
+  int on_floor;
+} Game;
+
+static int held(const BkDisplay *window, int32_t a, int32_t b) {
+  return bk_display_key_down(window, a) == 1 || bk_display_key_down(window, b) == 1;
+}
+
+static int32_t on_frame(void *user, BkDisplay *window) {
+  Game *g = user;
+  g->v.x = 220.0f * (held(window, BK_K_RIGHT, BK_K_D) - held(window, BK_K_LEFT, BK_K_A));
+  if (g->on_floor && bk_display_key_down(window, BK_K_SPACE) == 1) g->v.y = -520;   /* jump */
+  g->v.y = fminf(g->v.y + 1400 * DT, 800);                  /* gravity, with a top speed */
+
+  BkCollideShape shape;
+  BkSlideResult r;
+  BkSlideHit hits[8];
+  size_t hit_count = 0;
+  bk_collide_grid_get(g->world, g->player, &shape);
+  if (bk_collide_grid_move_and_slide(g->world, &shape, (BkVec2){g->v.x * DT, g->v.y * DT}, NULL, g->player,
+                                     BK_COLLIDE_ALL_LAYERS, &r, hits, 8, &hit_count))
+    return 0;
+  if (hit_count > 8) hit_count = 8;
+  bk_collide_grid_translate(g->world, g->player, r.delta);
+  bk_collide_clip(hits, hit_count, g->v, &g->v);
+  g->on_floor = r.on_floor == 1;
+
+  BkSurface *screen = NULL;
+  uint32_t ids[16];
+  size_t n = 0;
+  bk_display_surface(window, &screen);
+  bk_surface_fill(screen, 0x10121cff);
+  bk_collide_grid_ids(g->world, ids, 16, &n);
+  for (size_t i = 0; i < n && i < 16; i++) {
+    bk_collide_grid_get(g->world, ids[i], &shape);
+    BkVec2 *p = shape.points;                               /* a rectangle's are its top-left and bottom-right */
+    if (shape.kind == BK_COLLIDE_POLYGON) {
+      int32_t xy[2 * BK_COLLIDE_MAX_POLYGON_POINTS];
+      for (uint32_t k = 0; k < shape.count; k++) xy[2 * k] = (int32_t)p[k].x, xy[2 * k + 1] = (int32_t)p[k].y;
+      bk_draw_polygon(screen, xy, shape.count, 0x3c4664ff);
+    } else {
+      bk_draw_rect(screen, (int)p[0].x, (int)p[0].y, (int)(p[1].x - p[0].x), (int)(p[1].y - p[0].y),
+                   ids[i] == g->player ? 0xf0aa3cff : 0x3c4664ff);
+    }
+  }
+  for (size_t i = 0; i < hit_count; i++) {                  /* where the player touched, and the normal there */
+    BkVec2 at = hits[i].point, out = hits[i].normal;
+    bk_draw_line(screen, (int)at.x, (int)at.y, (int)(at.x + out.x * 20), (int)(at.y + out.y * 20), 0x78e68cff);
+  }
+  return 1;
+}
+
+int main(void) {
+  Game g = {0};
+  BkDisplay *window = NULL;
+  if (bk_display_open(W, H, "Move and slide", &window)) {
+    fprintf(stderr, "could not open a window\n");
+    return 1;
+  }
+  const BkVec2 slope[] = {{150, 360}, {290, 280}, {330, 280}, {330, 360}};        /* 30 degrees */
+  BkCollideShape level[5], player;
+  uint32_t id = 0;
+  bk_collide_rect(0, 360, W, 40, &level[0]);
+  bk_collide_rect(0, 0, 20, 360, &level[1]);
+  bk_collide_rect(W - 20, 0, 20, 360, &level[2]);
+  bk_collide_rect(380, 300, 120, 20, &level[3]);            /* a ledge */
+  bk_collide_polygon(slope, 4, &level[4]);
+  if (bk_collide_grid_new(64, &g.world)) return 1;
+  for (int i = 0; i < 5; i++) bk_collide_grid_insert(g.world, &level[i], 0, &id);
+  bk_collide_rect(60, 200, 24, 36, &player);
+  bk_collide_grid_insert(g.world, &player, 0, &g.player);
+
+  bk_display_run(window, NULL, on_frame, &g, 60);
+  bk_collide_grid_free(g.world);
+  bk_display_close(window);
+  return 0;
+}
+```
+
+Two things this small version leaves out, which `python/collide_demo.py` shows. Standing on a slope, gravity pulls
+the player a little into it each frame and the slide turns that into creeping down the slope; the demo keeps a
+standing player on the ground with a short cast straight down instead of gravity. And a slide turns walking into a
+too-steep slope into climbing it slowly; the demo walks with a plain cast there, which just stops.
+
+Seen from above, there is no gravity, no floor and no ceiling: move in any direction and slide along whatever is in
+the way, and treat every hit as a wall (the floor flags then mean nothing). This is all a top-down game needs:
+
+```c
+#include <assert.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkCollideGrid *room = NULL;
+  BkCollideShape s, player;
+  uint32_t id = 0;
+  if (bk_collide_grid_new(64, &room)) return 1;
+  bk_collide_rect(100, 0, 20, 300, &s);                     /* a wall */
+  bk_collide_grid_insert(room, &s, 0, &id);
+  bk_collide_circle((BkVec2){60, 200}, 20, &s);             /* a pillar */
+  bk_collide_grid_insert(room, &s, 0, &id);
+
+  bk_collide_circle((BkVec2){80, 50}, 10, &player);
+  BkVec2 step = {200 / 60.0f, 200 / 60.0f};                 /* right and down at 200 pixels a second */
+  for (int i = 0; i < 60; i++) {                            /* for one second */
+    BkSlideResult r;
+    size_t hits = 0;                                        /* no array for the hits: just how many */
+    if (bk_collide_grid_move_and_slide(room, &player, step, NULL, 0, BK_COLLIDE_ALL_LAYERS, &r, NULL, 0, &hits))
+      return 1;
+    bk_collide_translate(&player, r.delta, &player);
+  }
+  BkVec2 at;
+  size_t inside = 0;
+  bk_collide_center(&player, &at);
+  assert(at.x > 89.9f && at.x < 90 && at.y > 100);          /* stopped by the wall, slid down along it */
+  bk_collide_grid_query_shape(room, &player, 0, BK_COLLIDE_ALL_LAYERS, NULL, 0, &inside);
+  assert(inside == 0);                                      /* and never ends up inside anything */
+  bk_collide_grid_free(room);
+  return 0;
+}
+```
+
+### Fast things: swept casts
+
+A bullet that moves 15 pixels a frame jumps over a 10 pixel wall if you only test where it is each frame. Ask where
+it first touches something along the way instead: `bk_collide_grid_cast` answers 1 with the id and `BkCollideCastHit`
+of the first shape met, with `t` the fraction of the motion it got through, or 0.
+
+```c
+#include <assert.h>
+#include <stdio.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkCollideGrid *world = NULL;
+  BkCollideShape wall, bullet;
+  uint32_t thin = 0, id = 0;
+  if (bk_collide_grid_new(64, &world)) return 1;
+  bk_collide_rect(100, 0, 4, 200, &wall);
+  bk_collide_grid_insert(world, &wall, 0, &thin);
+
+  bk_collide_circle((BkVec2){50, 100}, 3, &bullet);
+  BkVec2 step = {900 / 60.0f, 0};                           /* 15 pixels a frame */
+  BkCollideCastHit hit;
+  int found = 0;
+  for (int frame = 0; frame < 10; frame++) {
+    found = bk_collide_grid_cast(world, &bullet, step, 0, BK_COLLIDE_ALL_LAYERS, &id, &hit) == 1;
+    if (found) {
+      printf("frame %d: hit %u at (%g, %g)\n", frame, id, hit.point.x, hit.point.y);   /* frame 3: 1, (100, 100) */
+      break;
+    }
+    bk_collide_translate(&bullet, step, &bullet);
+  }
+  assert(found && id == thin && hit.normal.x == -1);
+  bk_collide_grid_free(world);
+  return 0;
+}
+```
+
+### Layers and masks: who meets whom
+
+Bullets should fly through coins, and ghosts through walls. Every shape is on one or more layers (a bit set, at first
+`BK_COLLIDE_DEFAULT_LAYER`, which is 1) and has a mask of the layers it meets (at first `BK_COLLIDE_ALL_LAYERS`). Two
+shapes meet only if each one's mask holds a layer of the other: `a.mask & b.layer` and `b.mask & a.layer` are both
+nonzero. That decides `bk_collide_grid_pairs` and `bk_collide_grid_contacts`. The mask that queries, casts and slides
+take works alike: only shapes on a layer in it are looked at, and the ignored shape's own mask applies as well, so a
+moving shape that ignores itself sees only what it meets.
+
+```c
+#include <assert.h>
+#include "brightkiln.h"
+
+enum { WALLS = 1, PLAYER = 2, COINS = 4 };                  /* one bit each */
+
+int main(void) {
+  BkCollideGrid *world = NULL;
+  BkCollideShape s, bullet;
+  uint32_t wall = 0, coin = 0, id = 0;
+  if (bk_collide_grid_new(64, &world)) return 1;
+  bk_collide_rect(300, 0, 20, 400, &s);
+  bk_collide_grid_insert(world, &s, 0, &wall);
+  bk_collide_circle((BkVec2){200, 100}, 8, &s);
+  bk_collide_grid_insert(world, &s, 0, &coin);
+  bk_collide_grid_set_layers(world, wall, WALLS, BK_COLLIDE_ALL_LAYERS);
+  bk_collide_grid_set_layers(world, coin, COINS, PLAYER);   /* coins only notice the player */
+
+  bk_collide_circle((BkVec2){50, 100}, 3, &bullet);
+  BkVec2 motion = {400, 0};
+  bk_collide_grid_cast(world, &bullet, motion, 0, WALLS, &id, NULL);     /* bullets see walls, not coins */
+  assert(id == wall);
+  bk_collide_grid_cast(world, &bullet, motion, 0, BK_COLLIDE_ALL_LAYERS, &id, NULL);
+  assert(id == coin);                                       /* with every layer, the coin is first */
+  bk_collide_grid_free(world);
+  return 0;
+}
+```
+
+### Rigid bodies: the World
+
+So far, nothing moved unless you moved it. A `BkPhysicsWorld` adds bodies that move themselves: crates that fall and
+stack, balls that bounce, things that get knocked about. It is a grid with physics on top (it has the grid's queries,
+casts and slide, as `bk_physics_world_...`), stepped at a fixed rate, and each body is one of three kinds:
+
+- `BK_BODY_STATIC`: level geometry. It never moves.
+- `BK_BODY_KINEMATIC`: moves only by the velocity you give it, pushes dynamic bodies and is never pushed back. Moving
+  platforms and characters are kinematic.
+- `BK_BODY_DYNAMIC`: falls with gravity, bounces, rubs, and is pushed by everything else.
+
+Describe a body in a `BkBodyDef`: `bk_body_def_defaults` fills it for a kind and a shape, then you change its
+`restitution` (bounciness, 0 to 1), `friction` (0 for ice), `gravity_scale`, `sensor`, layers or `user_data` (a number
+of yours). `bk_physics_world_add` gives the body's id, which every other call takes: `bk_physics_world_position` (the
+shape's centre), `_velocity`, `_shape`, `_mass`, `_material` and their setters. They answer 1, or 0 for a body that is
+gone. Bodies do not rotate: a crate stays upright.
+
+```c
+#include <assert.h>
+#include <math.h>
+#include <stdio.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkPhysicsWorld *world = NULL;
+  BkCollideShape s;
+  BkBodyDef def;
+  uint32_t ground = 0, box = 0, ball = 0;
+  if (bk_physics_world_new(64, &world)) return 1;           /* gravity (0, 980) by default: down the screen */
+  bk_collide_rect(0, 400, 640, 40, &s);                     /* the floor, its top at y = 400 */
+  bk_body_def_defaults(&def, BK_BODY_STATIC, &s);
+  bk_physics_world_add(world, &def, &ground);
+  bk_collide_rect(100, 300, 40, 40, &s);                    /* a crate */
+  bk_body_def_defaults(&def, BK_BODY_DYNAMIC, &s);
+  def.friction = 0.6f;
+  bk_physics_world_add(world, &def, &box);
+  bk_collide_circle((BkVec2){300, 100}, 15, &s);
+  bk_body_def_defaults(&def, BK_BODY_DYNAMIC, &s);
+  def.restitution = 0.7f;
+  bk_physics_world_add(world, &def, &ball);
+  float mass = 0, ball_mass = 0;
+  bk_physics_world_mass(world, box, &mass);
+  bk_physics_world_mass(world, ball, &ball_mass);
+  printf("%g %g\n", mass, ball_mass);                       /* 1600 706.858: area times density (1) */
+
+  int bounced = 0;
+  BkVec2 at, v;
+  for (int frame = 0; frame < 300; frame++) {               /* five seconds at 60 frames a second */
+    bk_physics_world_step(world, 1 / 60.0f, NULL);
+    bk_physics_world_velocity(world, ball, &v);
+    if (v.y < 0) bounced = 1;
+  }
+  assert(bounced);
+  bk_physics_world_position(world, box, &at);
+  assert(fabsf(at.y - 380) < 0.5f);                         /* resting on the floor */
+  bk_physics_world_position(world, ball, &at);
+  assert(fabsf(at.y - 385) < 0.5f);                         /* bounced, then settled */
+  bk_physics_world_apply_impulse(world, box, (BkVec2){mass * 300, 0});    /* a kick: 300 pixels a second, right */
+  bk_physics_world_step(world, 1 / 60.0f, NULL);
+  bk_physics_world_velocity(world, box, &v);
+  assert(v.x > 250);                                        /* friction already slowing it */
+  bk_physics_world_free(world);
+  return 0;
+}
+```
+
+#### Stepping
+
+`bk_physics_world_step` takes the frame's time and runs as many fixed steps (1/60 s by default) as that adds up to,
+saving the rest for the next frame, so the physics behaves the same at any frame rate. It runs at most `max_substeps`
+(8) in one call and drops the time beyond that, so a long stall does not freeze the game while it catches up.
+`bk_physics_world_alpha` says how far the saved-up time is into the next step; to draw smoothly when the frame rate and
+step rate differ, draw each body at `previous + (current - previous) * alpha`. A game that already runs its own fixed
+step, as the collision demo does, calls `bk_physics_world_step_once` once per tick instead.
+
+`bk_physics_world_apply_impulse` changes a dynamic body's velocity at once (a hit, a jump);
+`bk_physics_world_apply_force` pushes through the fixed steps of the next `bk_physics_world_step` (wind, a thruster:
+call it every frame). The same calls in the same order give the same world, bit for bit, on the same machine.
+
+#### Contacts, sensors and events
+
+`bk_physics_world_contacts` lists what touched in the last fixed step: `BkBodyContact`s with the two bodies, the
+`contact` (its normal points from `a` to `b`, so a floor `a` under a crate `b` gives `(0, -1)`), and the impulses the
+solver used, large for a landing. `bk_physics_world_events` lists what started and stopped touching: a
+`BkContactEvent` has `a`, `b` and `begin`. A sensor body is reported like any other and pushes nothing, which makes
+pickups, triggers and damage zones.
+
+```c
+#include <assert.h>
+#include "brightkiln.h"
+
+enum { PLAYER = 2, COINS = 4 };
+
+int main(void) {
+  BkPhysicsWorld *world = NULL;
+  BkCollideShape s;
+  BkBodyDef def;
+  uint32_t coin = 0, hero = 0;
+  if (bk_physics_world_new(64, &world)) return 1;
+  bk_physics_world_set_gravity(world, (BkVec2){0, 0});      /* seen from above: nothing falls */
+  bk_collide_circle((BkVec2){200, 100}, 8, &s);
+  bk_body_def_defaults(&def, BK_BODY_STATIC, &s);
+  def.sensor = 1;
+  def.layer = COINS;
+  def.mask = PLAYER;
+  bk_physics_world_add(world, &def, &coin);
+  bk_collide_circle((BkVec2){100, 100}, 12, &s);
+  bk_body_def_defaults(&def, BK_BODY_KINEMATIC, &s);
+  def.velocity.x = 240;
+  def.layer = PLAYER;
+  bk_physics_world_add(world, &def, &hero);
+
+  int coins = 0;
+  for (int frame = 0; frame < 60; frame++) {
+    BkContactEvent events[8];
+    size_t n = 0;
+    bk_physics_world_step(world, 1 / 60.0f, NULL);
+    bk_physics_world_events(world, events, 8, &n);
+    for (size_t i = 0; i < n && i < 8; i++) {
+      if (events[i].begin && (events[i].a == coin || events[i].b == coin)) {
+        coins++;
+        bk_physics_world_remove(world, coin, NULL);         /* collected */
+      }
+    }
+  }
+  BkVec2 at;
+  bk_physics_world_position(world, hero, &at);
+  assert(coins == 1 && bk_physics_world_contains(world, coin) == 0);
+  assert(at.x > 330);                                       /* the sensor never slowed the hero down */
+  bk_physics_world_free(world);
+  return 0;
+}
+```
+
+`bk_physics_world_remove` reports no end event for the contacts the body had: you removed it, so you already know.
+
+#### A character in a world
+
+A character should not be a dynamic body: it would be shoved by every crate and bounce off slopes. Make it kinematic
+and move it with `bk_physics_world_move_and_slide`, exactly like the grid's slide in the section above: the body passes
+through itself and only bodies on a layer in the mask stop it. The slide does not move the body. Set its position
+yourself and, for the step, give it the velocity of that move so the solver sees it coming and pushes the crates it
+walks into. Leave the crates out of the slide's mask and the character walks through them, shoving them along.
+
+```c
+#include <assert.h>
+#include "brightkiln.h"
+
+enum { LEVEL = 1, HERO = 2, CRATES = 4 };
+
+static uint32_t add(BkPhysicsWorld *world, uint32_t kind, float x, float y, float w, float h, uint32_t layer) {
+  BkCollideShape s;
+  BkBodyDef def;
+  uint32_t id = 0;
+  bk_collide_rect(x, y, w, h, &s);
+  bk_body_def_defaults(&def, kind, &s);
+  def.layer = layer;
+  bk_physics_world_add(world, &def, &id);
+  return id;
+}
+
+int main(void) {
+  const float step = 1 / 60.0f;                             /* the world's own fixed step */
+  BkPhysicsWorld *world = NULL;
+  if (bk_physics_world_new(64, &world)) return 1;
+  add(world, BK_BODY_STATIC, 0, 400, 640, 40, LEVEL);
+  uint32_t hero = add(world, BK_BODY_KINEMATIC, 100, 364, 24, 36, HERO);
+  uint32_t box = add(world, BK_BODY_DYNAMIC, 160, 370, 30, 30, CRATES);
+
+  BkVec2 at, box_at;
+  for (int frame = 0; frame < 60; frame++) {                /* walk right for a second */
+    BkSlideResult r;
+    size_t hits = 0;                                        /* the floor and walls stop it; crates do not */
+    if (bk_physics_world_move_and_slide(world, hero, (BkVec2){200 * step, 0}, NULL, LEVEL, &r, NULL, 0, &hits) != 1)
+      return 1;
+    bk_physics_world_position(world, hero, &at);
+    BkVec2 v = {r.delta.x / step, r.delta.y / step};        /* the step moves it by exactly that much */
+    bk_physics_world_set_velocity(world, hero, v);
+    bk_physics_world_step_once(world);
+    at.x += r.delta.x;                                      /* and put it exactly where the slide said */
+    at.y += r.delta.y;
+    bk_physics_world_set_position(world, hero, at);
+  }
+  bk_physics_world_position(world, box, &box_at);
+  assert(at.x > 300);                                       /* walked on through */
+  assert(box_at.x > at.x + 20);                             /* with the crate shoved along in front */
+  bk_physics_world_free(world);
+  return 0;
+}
+```
+
+The collision demo does this for its platformer and its top-down room, and adds a moving platform (kinematic too),
+coins (sensors) and bullets whose cast mask leaves out the coins and the player.
+
+### Pitfalls
+
+- y grows downwards, so up is `(0, -1)` and a floor's normal points up the screen: `(0, -1)`.
+- A contact's normal points from the first shape to the second: it is the way to push the second one out.
+- Pass the moving shape's own id as the one to ignore, or it hits itself and goes nowhere.
+- `bk_collide_grid_move_and_slide` does not move anything in the grid: translate the shape by `delta` yourself.
+- A list's count is how many there are, not how many were written: stop a loop at the size of your array too.
+- Ids are never reused, even after `bk_collide_grid_clear`: an old id never names a new shape, so calls with a stale
+  id just answer 0.
+- Shapes that only touch overlap with depth 0; the slide keeps a 0.01 pixel skin, so a player standing on the floor
+  does not overlap it.
+- Layers are bits: give each kind of thing its own (1, 2, 4, 8, ...) and combine them with `|`. Both masks must agree
+  for two shapes to meet.
+- A physics world's bodies do not rotate, and a dynamic body needs an area (or a mass): a dynamic segment without a
+  mass is refused.
+- `bk_physics_world_step` drops the time beyond `max_substeps` steps, so after a stall things do not jump far ahead.
+- A static body never moves by itself: `bk_physics_world_set_velocity` on one answers 0. Use a kinematic body for
+  anything that moves on a path.
+- Teleporting a body with `bk_physics_world_set_position` keeps its velocity; set that to zero too if it should arrive
+  still.
+- Pairs of static bodies are never reported by `bk_physics_world_contacts`: level pieces that overlap are fine.
+
+`python3 python/collide_demo.py` puts all of this together: a platformer and a top-down room (Tab switches; F1 shows
+the grid cells, outlines, contacts and normals). B drops crates and balls into the world, coins are sensors, and the
+player is a kinematic body moved with move-and-slide that pushes the crates it walks into.
+
+## 14. Camera and tilemaps
+
+So far the screen has been the world: a point at (100, 50) was drawn at pixel (100, 50). A level bigger than the
+window needs a camera to decide which part of the world shows, and a grid of tiles to build the level from.
+
+### The camera
+
+A `BkCamera` draws into a screen rectangle, its viewport. It shows the world point that is its centre at the
+viewport's middle, its zoom being screen pixels per world unit. `bk_camera_world_to_screen` and
+`bk_camera_screen_to_world` convert, and `bk_camera_visible_world` is the part of the world on screen now. A new camera
+shows world point (width / 2, height / 2) at the middle, so the world and the viewport agree until it moves.
+
+```c
+#include <assert.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkCamera *cam = NULL;
+  BkVec2 p;
+  BkAabb seen;
+  if (bk_camera_new((BkRect){0, 40, 320, 180}, &cam)) return 1;   /* a 320 x 180 view, 40 pixels down the screen */
+  bk_camera_set_center(cam, (BkVec2){1000, 300});           /* look at this world point */
+  bk_camera_world_to_screen(cam, (BkVec2){1000, 300}, &p);
+  assert(p.x == 160 && p.y == 130);                         /* the viewport's middle */
+  bk_camera_set_zoom(cam, 2);                               /* twice as big: the view shows half as much */
+  bk_camera_visible_world(cam, &seen);
+  assert(seen.max.x - seen.min.x == 160 && seen.max.y - seen.min.y == 90);
+  bk_camera_scroll(cam, (BkVec2){10, 0});                   /* ten world units to the right */
+  bk_camera_screen_to_world(cam, (BkVec2){160, 130}, &p);
+  assert(p.x == 1010 && p.y == 300);
+  bk_camera_free(cam);
+  return 0;
+}
+```
+
+Set the target's clip to the viewport before drawing through the camera, so nothing spills outside it.
+
+### Bounds and pixel snapping
+
+`bk_camera_set_bounds` keeps the view inside a world rectangle, usually the level's. On an axis where the level is
+smaller than the view, the view is centred on it instead. Pixel snapping (on by default) rounds the drawing origin, the
+screen point that world (0, 0) lands on, to whole pixels, so scrolling pixel art moves by whole pixels and does not
+shimmer. Snapping never shows anything outside the bounds.
+
+```c
+#include <assert.h>
+#include <math.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkCamera *cam = NULL;
+  BkVec2 p;
+  BkAabb level = {{0, 0}, {2000, 120}};                     /* a long, low level: its corners */
+  if (bk_camera_new((BkRect){0, 0, 320, 180}, &cam)) return 1;
+  bk_camera_set_bounds(cam, &level);
+  bk_camera_set_center(cam, (BkVec2){-500, 0});             /* asks for too far left and up */
+  bk_camera_center(cam, &p);
+  assert(p.x == 160 && p.y == 60);                          /* left edge on the level; centred up and down */
+  bk_camera_set_center(cam, (BkVec2){400.3f, 60});
+  bk_camera_origin(cam, &p);
+  assert(p.x == -240 && p.y == 30);                         /* snapped: 160 - 400.3 is -240.3, rounded */
+  bk_camera_set_pixel_snap(cam, 0);
+  bk_camera_origin(cam, &p);
+  assert(fabsf(p.x + 240.3f) < 1e-3f);
+  bk_camera_free(cam);
+  return 0;
+}
+```
+
+### Following
+
+`bk_camera_follow` tells the camera where the player is, and `bk_camera_update` moves it. Call both every step. With a
+dead zone, the player can move around the middle of the view without the camera moving at all; the camera moves only
+when the player pushes past the zone's edge. With a follow speed, it catches up smoothly instead of at once: each
+update moves it speed times `dt` of the way, never past the target. A dead zone a little narrower than the jump height
+keeps the view still while the player hops on the spot.
+
+```c
+#include <assert.h>
+#include <math.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkCamera *cam = NULL;
+  BkVec2 player = {0, 0}, centre;
+  if (bk_camera_new((BkRect){0, 0, 320, 180}, &cam)) return 1;
+  bk_camera_set_center(cam, player);
+  bk_camera_set_dead_zone(cam, (BkVec2){64, 32});           /* 32 either side, 16 above and below */
+  bk_camera_set_follow_speed(cam, 10);
+  for (int i = 0; i < 60; i++) {                            /* run right at 2 units a step for a second */
+    player.x += 2;
+    bk_camera_follow(cam, player);
+    bk_camera_update(cam, 1 / 60.0f);
+  }
+  bk_camera_center(cam, &centre);
+  assert(player.x - centre.x > 32 && player.x - centre.x < 45);   /* past the dead zone's edge, catching up */
+  for (int i = 0; i < 120; i++) {                           /* stand still: it settles on the edge */
+    bk_camera_follow(cam, player);
+    bk_camera_update(cam, 1 / 60.0f);
+  }
+  bk_camera_center(cam, &centre);
+  assert(fabsf(player.x - centre.x - 32) < 0.01f);
+  bk_camera_free(cam);
+  return 0;
+}
+```
+
+### Zoom
+
+`bk_camera_zoom_about` changes the zoom while keeping the world point under a screen point where it is: pass the mouse
+position for wheel zoom, the way maps do. Plain `bk_camera_set_zoom` keeps the centre instead. Zooms are held between
+1/1024 and 1024. With bounds, the view can't zoom out past the level, so the bounds win over the point when they
+disagree.
+
+```c
+#include <assert.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkCamera *cam = NULL;
+  BkVec2 mouse = {50, 40}, before, after;
+  float zoom = 0;
+  if (bk_camera_new((BkRect){0, 0, 400, 300}, &cam)) return 1;
+  bk_camera_screen_to_world(cam, mouse, &before);
+  bk_camera_zoom_about(cam, mouse, 3);
+  bk_camera_screen_to_world(cam, mouse, &after);
+  bk_camera_zoom(cam, &zoom);
+  assert(after.x == before.x && after.y == before.y && zoom == 3);
+  bk_camera_free(cam);
+  return 0;
+}
+```
+
+### Shake
+
+`bk_camera_shake(cam, amplitude, duration, frequency)` wobbles the view by up to `amplitude` pixels for `duration`
+seconds, `frequency` times a second (20 suits a thump). It fades with the square of the time left, so it starts with a
+jolt and dies away. It comes from seeded noise, not the clock: call `bk_camera_set_shake_seed`, and the same calls give
+the same shake every run, which keeps replays and tests honest. A weaker shake than the one running is ignored, so a
+small bump can't cut short a big one. `bk_camera_shake_offset` is the wobble now; the origin and everything drawn
+through the camera include it.
+
+```c
+#include <assert.h>
+#include <math.h>
+#include "brightkiln.h"
+
+static BkVec2 shaken(uint32_t seed) {
+  BkCamera *cam = NULL;
+  BkVec2 offset = {0, 0};
+  if (bk_camera_new((BkRect){0, 0, 320, 180}, &cam)) return offset;
+  bk_camera_set_shake_seed(cam, seed);
+  bk_camera_shake(cam, 8, 0.4f, 20);                        /* a hard landing */
+  bk_camera_update(cam, 0.1f);
+  assert(bk_camera_is_shaking(cam) == 1);
+  bk_camera_shake_offset(cam, &offset);
+  bk_camera_free(cam);
+  return offset;
+}
+
+int main(void) {
+  BkVec2 a = shaken(42), b = shaken(42);
+  assert(fabsf(a.x) <= 8 && fabsf(a.y) <= 8);
+  assert(a.x == b.x && a.y == b.y);                         /* the same seed, the same shake */
+  return 0;
+}
+```
+
+### Sprites through the camera
+
+`bk_camera_place` works out how to draw an image at a world point: it gives the position and options for
+`bk_surface_blit_ex`, with the pivot on the point and the zoom multiplied into the scale. It answers 0 when no part of
+the image can show, so off-screen sprites cost nothing.
+
+```c
+#include <assert.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkSurface *coin = NULL, *screen = NULL;
+  BkCamera *cam = NULL;
+  BkRect view = {0, 0, 320, 180};
+  if (bk_surface_new(12, 12, &coin) || bk_surface_new(320, 180, &screen) || bk_camera_new(view, &cam)) return 1;
+  bk_draw_circle(coin, 6, 6, 6, 0xffd23cff);
+  bk_camera_set_zoom(cam, 2);
+  bk_surface_set_clip(screen, view.x, view.y, view.w, view.h);
+
+  BkBlitOptions centred, placed;
+  bk_blit_options_init(&centred);
+  centred.pivot_x = centred.pivot_y = 6;
+  const BkVec2 coins[] = {{150, 80}, {170, 95}, {5000, 80}};
+  int drawn = 0;
+  for (int i = 0; i < 3; i++) {
+    float x = 0, y = 0;
+    if (bk_camera_place(cam, 12, 12, coins[i], &centred, &x, &y, &placed) == 1) {
+      bk_surface_blit_ex(screen, coin, x, y, &placed);
+      drawn++;
+    }
+  }
+  assert(drawn == 2);                                       /* the far coin was skipped */
+  bk_camera_free(cam);
+  bk_surface_free(screen);
+  bk_surface_free(coin);
+  return 0;
+}
+```
+
+### Tiles and tile ids
+
+A `BkTileLayer` is a grid of tile ids: `bk_tile_layer_new` makes an empty one, and `bk_tile_layer_get`, `_set`,
+`_fill_rect` and `_clear` work on the cells. Id 0 is an empty cell, and id n shows frame n - 1 of the tile set. Three
+high bits turn the tile without needing more frames: `BK_TILE_FLIP_X` mirrors it left to right, `BK_TILE_FLIP_Y` top to
+bottom, and `BK_TILE_DIAG` mirrors it across its main diagonal (before the flips). `bk_tile_id` builds an id from a
+frame number and flags, and `bk_tile_frame` reads the frame back. The quarter turns combine `BK_TILE_DIAG` with a flip:
+
+| Tile | Flags |
+|---|---|
+| a quarter turn clockwise | `BK_TILE_DIAG \| BK_TILE_FLIP_X` |
+| a half turn | `BK_TILE_FLIP_X \| BK_TILE_FLIP_Y` |
+| a quarter turn anticlockwise | `BK_TILE_DIAG \| BK_TILE_FLIP_Y` |
+
+So one grass tile with grass on top makes floors (as it is), ceilings (`BK_TILE_FLIP_Y`) and walls facing either way
+(the quarter turns).
+
+```c
+#include <assert.h>
+#include "brightkiln.h"
+
+int main(void) {
+  uint32_t grass = 0, wall_facing_right = 0, frame = 9, id = 0;
+  bk_tile_id(0, 0, 0, 0, &grass);                           /* frame 0, no flags: id 1 */
+  uint32_t ceiling = grass | BK_TILE_FLIP_Y;
+  bk_tile_id(0, 1, 0, 1, &wall_facing_right);               /* frame 0, flipped in x, diagonal */
+  assert(grass == 1 && wall_facing_right == (grass | BK_TILE_FLIP_X | BK_TILE_DIAG));
+  assert(bk_tile_frame(wall_facing_right, &frame) == 1 && frame == 0);
+
+  BkTileLayer *layer = NULL;
+  if (bk_tile_layer_new(10, 4, 16, 16, &layer)) return 1;   /* 10 x 4 cells of 16 x 16 world units */
+  bk_tile_layer_fill_rect(layer, 0, 3, 10, 1, grass);       /* a floor */
+  bk_tile_layer_set(layer, 4, 0, ceiling);
+  assert(bk_tile_layer_get(layer, 4, 0, &id) == 1 && id == ceiling);
+  assert(bk_tile_layer_get(layer, 10, 0, &id) == 0);        /* outside the layer */
+
+  BkAabb bounds;
+  uint32_t x = 0, y = 0;
+  bk_tile_layer_world_bounds(layer, &bounds);               /* good bounds for a camera */
+  assert(bounds.max.x - bounds.min.x == 160);
+  assert(bk_tile_layer_cell_at(layer, (BkVec2){70, 50}, &x, &y) == 1 && x == 4 && y == 3);   /* the cell there */
+  bk_tile_layer_free(layer);
+  return 0;
+}
+```
+
+### Tile text
+
+A layer saves to a small text format and loads back from it, so levels can be written by hand or by an editor of
+your own. The first line is `brightkiln tiles 1`, then `size W H` and `tile TW TH`, then optional `offset X Y`,
+`opacity A` and `visible 0|1` lines, then `rows` and one line per row. A cell is `.` (empty) or an id followed by the
+flag letters `x`, `y` and `d`, in that order, and `#` starts a comment. `bk_tile_layer_from_text` and `_to_text`, and
+`bk_tile_layer_load` and `_save` with files, use it. A mistake is `BK_ERR_INVALID`, with the line in the `line` you
+pass and what is wrong in `bk_last_error_message`.
+
+```c
+#include <assert.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+  const char *level = "brightkiln tiles 1\n"
+                      "size 5 3\n"
+                      "tile 32 32\n"
+                      "rows\n"
+                      ".  .   .  .   .\n"
+                      "1  1   .  .   1xd    # grass; grass on a wall facing right (a quarter turn)\n"
+                      "2  2   1  1   2      # 2 is dirt\n";
+  BkTileLayer *layer = NULL, *again = NULL, *none = NULL;
+  uint32_t line = 0, id = 0;
+  if (bk_tile_layer_from_text(S(level), &line, &layer)) return 1;
+  bk_tile_layer_get(layer, 4, 1, &id);
+  assert(id == (1 | BK_TILE_FLIP_X | BK_TILE_DIAG));
+
+  uint8_t text[512];
+  size_t len = 0;
+  bk_tile_layer_to_text(layer, text, sizeof text, &len);    /* len is the whole length, even if it did not fit */
+  if (len > sizeof text || bk_tile_layer_from_text((const char *)text, len, &line, &again)) return 1;
+  bk_tile_layer_get(again, 4, 1, &id);
+  assert(id == (1 | BK_TILE_FLIP_X | BK_TILE_DIAG));
+
+  int32_t code = bk_tile_layer_from_text(S("brightkiln tiles 1\nsize 2 1\ntile 8 8\nrows\n1 2q\n"), &line, &none);
+  assert(code == BK_ERR_INVALID && line == 5);
+  bk_tile_layer_free(again);
+  bk_tile_layer_free(layer);
+  return 0;
+}
+```
+
+### Drawing tiles
+
+A tile set is an image and the `BkSpriteSheet` that cuts it into frames. `bk_surface_draw_tiles` draws the cells the
+camera can see, and nothing else, inside the viewport and the target's clip. Each frame is stretched to fill its cell,
+and neighbouring cells share their edges exactly, so there are no seams at any zoom. `bk_tile_layer_set_opacity` fades
+every tile, and `bk_tile_layer_set_visible(layer, 0)` skips the layer. Draw several layers in order for a background,
+the level and things in front.
+
+On the GPU, `bk_gpu_canvas_draw_tiles` takes a `BkGpuImage` of the canvas's context; it draws the same pixels, each
+layer in one batch.
+
+```c
+#include <assert.h>
+#include "brightkiln.h"
+
+enum { GRASS = 1, DIRT = 2 };                               /* the ids of frames 0 and 1 */
+
+int main(void) {
+  BkSurface *picture = NULL, *screen = NULL;
+  if (bk_surface_new(32, 16, &picture) || bk_surface_new(320, 180, &screen)) return 1;
+  bk_surface_fill(picture, 0x825432ff);                     /* two 16 x 16 frames: grass and dirt */
+  bk_draw_rect(picture, 0, 0, 16, 5, 0x46aa46ff);
+  BkSpriteSheet sheet;
+  bk_sprite_sheet_init(&sheet, 32, 16, 16, 16, 0, 0);
+
+  BkTileLayer *level = NULL, *fog = NULL;
+  if (bk_tile_layer_new(40, 12, 16, 16, &level) || bk_tile_layer_new(40, 12, 16, 16, &fog)) return 1;
+  bk_tile_layer_fill_rect(level, 0, 10, 40, 1, GRASS);
+  bk_tile_layer_fill_rect(level, 0, 11, 40, 1, DIRT);
+  bk_tile_layer_fill_rect(fog, 10, 8, 5, 2, DIRT);
+  bk_tile_layer_set_opacity(fog, 100);                      /* a faded layer in front */
+
+  BkCamera *cam = NULL;
+  BkAabb bounds;
+  if (bk_camera_new((BkRect){0, 0, 320, 180}, &cam)) return 1;
+  bk_tile_layer_world_bounds(level, &bounds);
+  bk_camera_set_bounds(cam, &bounds);
+  bk_camera_follow(cam, (BkVec2){300, 160});
+  bk_camera_update(cam, 1 / 60.0f);
+  bk_surface_fill(screen, 0x6eaae6ff);
+  bk_surface_draw_tiles(screen, level, picture, &sheet, cam);
+  bk_surface_draw_tiles(screen, fog, picture, &sheet, cam);
+
+  BkVec2 at;
+  uint32_t pixel = 0;
+  bk_camera_world_to_screen(cam, (BkVec2){300, 162}, &at);  /* in the grass at the top of a floor cell */
+  bk_surface_get_pixel(screen, (int)at.x, (int)at.y, &pixel);
+  assert(pixel == 0x46aa46ff);
+  bk_camera_free(cam);
+  bk_tile_layer_free(fog);
+  bk_tile_layer_free(level);
+  bk_surface_free(screen);
+  bk_surface_free(picture);
+  return 0;
+}
+```
+
+```c gpu
+#include <assert.h>
+#include <stdio.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkGpuContext *gpu = NULL;
+  if (bk_gpu_context_new(&gpu)) {
+    printf("no GPU here\n");
+    return 0;
+  }
+  BkSurface *picture = NULL, *seen = NULL;
+  BkTileLayer *layer = NULL;
+  BkCamera *cam = NULL;
+  BkGpuCanvas *canvas = NULL;
+  BkGpuImage *image = NULL;
+  BkSpriteSheet sheet;
+  if (bk_surface_new(16, 16, &picture) || bk_tile_layer_new(8, 8, 16, 16, &layer)) return 1;
+  if (bk_camera_new((BkRect){0, 0, 64, 64}, &cam) || bk_gpu_canvas_new(gpu, 64, 64, &canvas)) return 1;
+  bk_surface_fill(picture, 0x46aa46ff);
+  bk_sprite_sheet_init(&sheet, 16, 16, 16, 16, 0, 0);
+  bk_tile_layer_fill_rect(layer, 0, 0, 8, 8, 1);
+  if (bk_gpu_image_new(gpu, picture, &image)) return 1;     /* the image lives on the canvas's GPU context */
+
+  bk_gpu_canvas_draw_tiles(canvas, layer, image, &sheet, cam);
+  if (bk_gpu_canvas_read(canvas, &seen)) return 1;
+  uint32_t pixel = 0;
+  bk_surface_get_pixel(seen, 10, 10, &pixel);
+  assert(pixel == 0x46aa46ff);
+  bk_surface_free(seen);
+  bk_gpu_image_free(image);
+  bk_gpu_canvas_free(canvas);
+  bk_camera_free(cam);
+  bk_tile_layer_free(layer);
+  bk_surface_free(picture);
+  bk_gpu_context_free(gpu);
+  return 0;
+}
+```
+
+### Tile collision
+
+A `BkTileCollider` turns a layer's solid cells into rectangles for the collision calls and keeps them in a
+`BkCollideGrid` (as shapes) or a `BkPhysicsWorld` (as static bodies), so a character can move and slide over the level.
+`bk_tile_collider_new` says which cells are solid: `BK_TILE_SOLID_FRAMES` with a list of frame numbers (each in any flip
+or turn), `BK_TILE_SOLID_IDS` with exact ids, or `BK_TILE_SOLID_ANY` for every non-empty cell;
+`bk_tile_collider_new_fn` asks a function of yours. `bk_tile_collider_sync_grid` and `bk_tile_collider_sync_world` add
+the rectangles, with the same `BkTileBodyOptions` (layers, friction, restitution, user data) for all of them, or `NULL`
+for the defaults.
+
+The rectangles are merged, so a long floor is one shape rather than a hundred. The layer is cut into **chunks** of
+so many cells a side (16 suits most levels) and each chunk is merged on its own: no rectangle crosses a chunk's edge,
+and a character slides over those seams without catching. Within a chunk each free solid cell, row by row, takes the
+longest run of free solid cells to its right and then grows down while the whole span below is free and solid. The
+same cells always give the same rectangles, whatever order they were edited in.
+
+When cells change, say which with `bk_tile_collider_invalidate` and sync again: only the chunks the change touched are
+merged again, and only their shapes are replaced. A chunk that comes out the same keeps its shapes and their ids.
+This is how a block crumbles away or a door opens.
+
+The level's shapes are mixed in with everything else in the grid or world, so `bk_tile_collider_owns` tells them
+apart: whether a slide hit, a contact or a query found the level or something else.
+
+```c
+#include <assert.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+enum { GRASS, CRUMBLE };                                    /* frame numbers; a cell's id is one more */
+
+/* Presses a body down a little: is it standing on something, and is that the level? */
+static int stands_on_level(const BkPhysicsWorld *world, uint32_t body, const BkTileCollider *walls) {
+  BkSlideResult r;
+  BkSlideHit hits[4];
+  size_t n = 0;
+  if (bk_physics_world_move_and_slide(world, body, (BkVec2){0, 2}, NULL, BK_COLLIDE_ALL_LAYERS, &r, hits, 4, &n) != 1)
+    return 0;
+  return r.on_floor == 1 && n > 0 && bk_tile_collider_owns(walls, hits[0].id) == 1;
+}
+
+int main(void) {
+  const char *text = "brightkiln tiles 1\n"
+                     "size 10 4\n"
+                     "tile 16 16\n"
+                     "rows\n"
+                     "1 . . . . . . . . 1\n"
+                     "1 . . . . . . . . 1\n"
+                     "1 . . . . . . . . 1\n"
+                     "1 1 1 1 2 2 1 1 1 1     # 2 is a crumbling block\n";
+  const uint32_t solid[] = {GRASS, CRUMBLE};
+  BkTileLayer *level = NULL;
+  BkTileCollider *walls = NULL;
+  BkPhysicsWorld *world = NULL;
+  if (bk_tile_layer_from_text(S(text), NULL, &level) || bk_physics_world_new(32, &world)) return 1;
+  if (bk_tile_collider_new(level, BK_TILE_SOLID_FRAMES, solid, 2, 16, &walls)) return 1;     /* chunks of 16 */
+  size_t n = 0, bodies = 0;
+  bk_tile_collider_sync_world(walls, level, world, NULL);
+  bk_tile_collider_rects(walls, NULL, 0, &n);
+  assert(n == 3);                                           /* two walls, and one floor across the crumbling blocks */
+
+  BkCollideShape feet;
+  BkBodyDef def;
+  uint32_t player = 0;
+  bk_collide_rect(70, 34, 10, 12, &feet);                   /* standing on the crumbling blocks */
+  bk_body_def_defaults(&def, BK_BODY_KINEMATIC, &feet);
+  bk_physics_world_add(world, &def, &player);
+  assert(stands_on_level(world, player, walls));
+
+  bk_tile_layer_fill_rect(level, 4, 3, 2, 1, 0);            /* they crumble... */
+  bk_tile_collider_invalidate(walls, 4, 3, 2, 1);
+  bk_tile_collider_sync_world(walls, level, world, NULL);   /* ...and only that chunk is redone */
+  bk_tile_collider_rects(walls, NULL, 0, &n);
+  bk_physics_world_len(world, &bodies);
+  assert(n == 4 && bodies == 5);
+  assert(!stands_on_level(world, player, walls));           /* nothing under the player now */
+
+  bk_tile_layer_fill_rect(level, 4, 3, 2, 1, CRUMBLE + 1);  /* they grow back */
+  bk_tile_collider_invalidate(walls, 4, 3, 2, 1);
+  bk_tile_collider_sync_world(walls, level, world, NULL);
+  bk_tile_collider_rects(walls, NULL, 0, &n);
+  assert(n == 3);
+  bk_tile_collider_free(walls);
+  bk_physics_world_free(world);
+  bk_tile_layer_free(level);
+  return 0;
+}
+```
+
+A function is asked at most once per distinct id each time the collider rebuilds, so it can be as clever as you
+like, but it must not call brightkiln (`bk_tile_frame` and `bk_tile_id` are fine: they only work on numbers). With a
+grid the shapes are plain shapes: give the options a `layer` of your own, so other things can ignore the level by their
+mask. A collider feeds one grid or world, so always sync it with the same one; `bk_tile_collider_detach_grid` or
+`_detach_world` takes its shapes out again before you move it to another.
+
+### Parallax
+
+Distant things move less than near ones as the view scrolls. `bk_camera_parallax(far, cam, fx, fy)` makes `far` the
+camera for a layer that scrolls `fx` times as fast as `cam` across and `fy` times as fast down: 0 stays put (a sky), 0.5
+is far behind (hills), 1 is `cam` itself, and above 1 is in front of the level (foliage close to the screen). It looks
+at `cam`'s centre times the factors, so every layer lines up at world (0, 0); move a layer with its offset to line it up
+elsewhere. It keeps `cam`'s viewport, zoom, pixel snapping and shake, and leaves out its bounds and target.
+
+Draw a parallax layer, and place its sprites, through that camera, and make it again each frame after
+`bk_camera_update`, since it is a snapshot. The camera it fills in is one you already have, so one spare camera serves
+every backdrop. A parallax view covers less of its layer than the main view covers of the level, so a far layer can be
+smaller, but make it wide enough to fill the view at the smallest zoom you allow.
+
+```c
+#include <assert.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkSurface *slate = NULL, *cloud = NULL, *screen = NULL;
+  if (bk_surface_new(16, 16, &slate) || bk_surface_new(24, 8, &cloud) || bk_surface_new(320, 180, &screen)) return 1;
+  bk_surface_fill(slate, 0x5a82aaff);
+  bk_surface_fill(cloud, 0xf0f5ffff);
+  BkSpriteSheet sheet;
+  bk_sprite_sheet_init(&sheet, 16, 16, 16, 16, 0, 0);
+  BkTileLayer *hills = NULL;
+  if (bk_tile_layer_new(40, 3, 16, 16, &hills)) return 1;
+  bk_tile_layer_set_offset(hills, (BkVec2){-160, 120});     /* starts left of world x 0, as the view can look there */
+  bk_tile_layer_fill_rect(hills, 0, 1, 40, 2, 1);
+
+  BkRect view = {0, 0, 320, 180};
+  BkCamera *cam = NULL, *back = NULL;                       /* back is the spare one */
+  if (bk_camera_new(view, &cam) || bk_camera_new(view, &back)) return 1;
+  bk_camera_set_center(cam, (BkVec2){600, 90});
+  bk_camera_update(cam, 1 / 60.0f);
+  bk_surface_set_clip(screen, view.x, view.y, view.w, view.h);
+  bk_surface_fill(screen, 0x6eaae6ff);
+
+  bk_camera_parallax(back, cam, 0.25f, 0.25f);              /* the clouds: barely moving */
+  BkBlitOptions o;
+  float x = 0, y = 0;
+  bk_blit_options_init(&o);
+  o.pivot_x = 12;
+  o.pivot_y = 4;
+  if (bk_camera_place(back, 24, 8, (BkVec2){160, 20}, &o, &x, &y, &o) == 1)
+    bk_surface_blit_ex(screen, cloud, x, y, &o);
+  bk_camera_parallax(back, cam, 0.5f, 0.5f);                /* the same camera, again */
+  bk_surface_draw_tiles(screen, hills, slate, &sheet, back);
+  /* ...then the level, through cam */
+
+  BkVec2 before, after;
+  bk_camera_origin(back, &before);
+  bk_camera_scroll(cam, (BkVec2){40, 0});
+  bk_camera_parallax(back, cam, 0.5f, 0.5f);
+  bk_camera_origin(back, &after);
+  assert(after.x == before.x - 20);                         /* half as far */
+  bk_camera_free(back);
+  bk_camera_free(cam);
+  bk_tile_layer_free(hills);
+  bk_surface_free(screen);
+  bk_surface_free(cloud);
+  bk_surface_free(slate);
+  return 0;
+}
+```
+
+### Pitfalls
+
+- World and screen both have y down. The camera has no rotation in this version.
+- Set the clip to the viewport before drawing sprites or shapes through the camera. `bk_surface_draw_tiles` keeps inside
+  the viewport by itself, but `bk_surface_blit_ex` does not.
+- Call `bk_camera_follow` and `bk_camera_update` once per fixed step, not once per frame, so a fast or slow machine
+  follows the same way.
+- The bounds win: with bounds set, `bk_camera_set_center` and `bk_camera_zoom_about` may not land exactly where you
+  asked.
+- A `BkAabb` is two corners, `min` and `max`; a `BkRect` is a corner and a size.
+- A canvas draws images of its own GPU context only; one of another context is `BK_ERR_INVALID`.
+- Id 0 is empty, so frame 0 is id 1: use `bk_tile_id`, or name your ids, rather than writing frame numbers into cells.
+- `bk_tile_layer_cells_in` may give one more cell on each side than you expect; treat it as "these might touch", not
+  "these do".
+- After changing cells, invalidate them before the next sync, or the collision keeps the old shapes. Changing a tile to
+  another solid tile (a flip, say) changes nothing the collider sees, so it needs no invalidating.
+- `bk_physics_world_clear` removes the collider's bodies too; make a new collider afterwards rather than syncing the old
+  one.
+- A parallax camera is a copy: make it again after every update, or the backdrop lags a frame behind.
+
+`python3 python/tilemap_demo.py` puts it all together: a scrolling platformer whose level is tile text with flipped
+and turned tiles, a faded background layer and covers over a secret room and a hidden attic that fade and hide. The
+camera follows with a dead zone and a follow speed inside the level's bounds, zooms about the mouse and shakes on hard
+landings. A tile collider keeps the level in a physics world; crumbling blocks (a bridge over a chasm, stepping stones
+over spikes, and a roof that drops you into the attic) fall when stood on and grow back. Hills and distant clouds
+scroll behind it through parallax cameras.
+
+## 15. Particles
+
+Sparks, smoke, dust, rain, snow: effects made of many small things that live for a moment. An **emitter**
+(`BkEmitter`) makes particles from a `BkEmitterConfig` (where they appear, how many a second, which way and how fast
+they go, how long they live, and how their size and colour change); you update it once per step and draw it. A
+**particle set** (`BkParticleSet`) holds many emitters, updates and draws them together, and plays fire-and-forget
+effects that remove themselves when they are done.
+
+Positions are world coordinates with y down, and angles are degrees clockwise on screen, as everywhere else: 0 points
+right, 90 down and 270 up.
+
+### One-shot effects
+
+Most effects happen once: a puff of dust, a burst of sparks. Fill a config with `bk_emitter_config_init`, then give it a
+`burst` (made at once), a `rate` of 0 (no stream after it) and a short `duration` (so the emitter knows it has
+stopped), and `bk_particle_set_spawn` it into a set. The set starts it and takes it out by itself once its last
+particle has died.
+
+```c
+#include <assert.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkEmitterConfig sparks;
+  bk_emitter_config_init(&sparks);
+  sparks.rate = 0;
+  sparks.burst = 40;                                        /* 40 at once, then nothing more */
+  sparks.duration = 0.05f;
+  sparks.spread = 360;
+  sparks.speed = (BkParticleRange){40, 120};                /* every direction, each its own speed */
+  sparks.gravity.y = 200;
+  sparks.drag = 1;                                          /* falling, and slowing down */
+  sparks.life = (BkParticleRange){0.3f, 0.7f};
+  sparks.size_start = (BkParticleRange){4, 5};
+  sparks.size_end = (BkParticleRange){1, 1};
+  sparks.colors[0] = 0xfff0a0ff;                            /* hot, then orange, then gone */
+  sparks.colors[1] = 0xff7814ff;
+  sparks.colors[2] = 0xc81e0000;
+  sparks.color_count = 3;
+
+  BkParticleSet *effects = NULL;
+  BkSurface *screen = NULL;
+  BkParticleStyle discs;
+  uint32_t id = 0;
+  size_t n = 0;
+  if (bk_particle_set_new(1, &effects) || bk_surface_new(160, 120, &screen)) return 1;     /* 1 is the seed */
+  bk_particle_style_init(&discs);
+  discs.shape = BK_PARTICLE_DISC;
+  bk_particle_set_spawn(effects, &sparks, (BkVec2){80, 60}, &id);
+  bk_particle_set_particle_count(effects, &n);
+  assert(n == 40);
+  for (int step = 0; step < 60; step++) {                   /* one second at 60 steps a second */
+    bk_particle_set_update(effects, 1 / 60.0f);
+    bk_surface_fill(screen, 0x0a0a1eff);
+    bk_surface_draw_particle_set(screen, effects, &discs, NULL, NULL);   /* no image, no camera */
+  }
+  bk_particle_set_len(effects, &n);
+  assert(n == 0);                                           /* it removed itself */
+  bk_surface_free(screen);
+  bk_particle_set_free(effects);
+  return 0;
+}
+```
+
+A `BkParticleRange` is a `min` and a `max`: each particle picks its own value in it, which is what makes an effect look
+natural. The same number twice means the same for every particle. The first `color_count` of the four `colors` are
+spread over a life, first at birth and last at death, and blended in between, alpha included, so fading out is just a
+last colour with alpha 0.
+
+### A looping emitter that moves
+
+A torch, an engine, a fountain: an emitter that keeps going. Leave `duration` at 0 so it emits until you
+`bk_emitter_stop` it, `bk_particle_set_add` it to a set (the set keeps its own copy), and ask the set for a handle on
+that copy with `bk_particle_set_emitter`: moving it moves the emitter inside the set. Move it every step, before the
+update.
+
+```c
+#include <assert.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkEmitterConfig config;
+  bk_emitter_config_init(&config);
+  config.rate = 60;
+  config.direction = 270;
+  config.spread = 30;
+  config.speed = (BkParticleRange){20, 50};
+  config.life = (BkParticleRange){0.3f, 0.6f};
+  config.colors[0] = 0xffdc78ff;
+  config.colors[1] = 0xff500000;
+  config.color_count = 2;
+
+  BkEmitter *flame = NULL, *torch = NULL;
+  BkParticleSet *effects = NULL;
+  uint32_t id = 0;
+  if (bk_emitter_new(&config, 7, &flame) || bk_particle_set_new(1, &effects)) return 1;
+  bk_emitter_start(flame);
+  bk_particle_set_add(effects, flame, &id);                 /* the set keeps a copy and gives it an id */
+  bk_emitter_free(flame);                                   /* so ours can go */
+  if (bk_particle_set_emitter(effects, id, &torch) != 1) return 1;     /* a handle on the emitter inside the set */
+
+  BkVec2 player = {40, 100}, at;
+  size_t n = 0;
+  for (int step = 0; step < 60; step++) {
+    player.x += 2;                                          /* the player walks right... */
+    bk_emitter_set_position(torch, (BkVec2){player.x, player.y - 16});   /* ...carrying the torch */
+    bk_particle_set_update(effects, 1 / 60.0f);
+  }
+  bk_emitter_position(torch, &at);
+  bk_emitter_count(torch, &n);
+  assert(at.x == 160 && at.y == 84);
+  assert(n >= 15 && n <= 40);                               /* about half a second's worth of flame is alive */
+  bk_emitter_stop(torch);                                   /* the flame dies down */
+  for (int step = 0; step < 60; step++) bk_particle_set_update(effects, 1 / 60.0f);
+  assert(bk_emitter_is_done(torch) == 1);
+  assert(bk_particle_set_contains(effects, id) == 1);       /* an added emitter stays until you remove it */
+  bk_particle_set_remove(effects, id, NULL);
+  assert(bk_particle_set_contains(effects, id) == 0);
+  bk_emitter_free(torch);                                   /* the handle is still ours to free */
+  bk_particle_set_free(effects);
+  return 0;
+}
+```
+
+An emitter can also be used on its own, without a set: `bk_emitter_update` it and draw it with
+`bk_surface_draw_emitter`.
+
+### Local and world space
+
+When an emitter moves, what happens to the particles it has already made? With `BK_SPACE_WORLD` (the default) they stay
+where they are in the world, so a moving emitter leaves a trail: smoke behind a rocket. With `BK_SPACE_LOCAL` they move
+along with the emitter: a flame on a torch that a player is carrying.
+
+```c
+#include <assert.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkEmitterConfig config;
+  bk_emitter_config_init(&config);
+  config.rate = 0;
+  config.burst = 1;
+  config.speed = (BkParticleRange){0, 0};
+  BkEmitter *e[2] = {NULL, NULL};                           /* one that leaves a trail, one that carries */
+  if (bk_emitter_new(&config, 0, &e[0])) return 1;
+  config.space = BK_SPACE_LOCAL;
+  if (bk_emitter_new(&config, 0, &e[1])) return 1;
+
+  float x[2];
+  for (int i = 0; i < 2; i++) {
+    BkParticle p;
+    size_t n = 0;
+    bk_emitter_start(e[i]);                                 /* one particle, at (0, 0) */
+    bk_emitter_set_position(e[i], (BkVec2){50, 0});         /* then the emitter moves */
+    bk_emitter_particles(e[i], &p, 1, &n);
+    x[i] = p.pos.x;
+    bk_emitter_free(e[i]);
+  }
+  assert(x[0] == 0);                                        /* left behind */
+  assert(x[1] == 50);                                       /* came along */
+  return 0;
+}
+```
+
+Changing an emitter's config with `bk_emitter_set_config` (to switch space, say) keeps its live particles; new ones
+follow the new settings.
+
+### Sprites and sheet frames
+
+Solid squares and discs are cheap and look fine small. For anything else, pass the drawing call an image: each particle
+is drawn as the image scaled to the particle's `size` (its width in pixels), turned by its `angle` and tinted by its
+colour. Draw the image in white and let the colours tint it. With a `BkSpriteSheet` in the style, frames `first` up to
+`first + frames` play once over each particle's life: a raindrop that splashes, a spark that fades through four
+pictures.
+
+```c
+#include <assert.h>
+#include "brightkiln.h"
+
+int main(void) {
+  static const int sizes[4][2] = {{4, 6}, {6, 5}, {7, 3}, {8, 2}};
+  BkSurface *drops = NULL, *screen = NULL;                  /* four 8 x 8 frames, from a drop to a splash */
+  if (bk_surface_new(32, 8, &drops) || bk_surface_new(160, 120, &screen)) return 1;
+  for (int i = 0; i < 4; i++) {
+    int w = sizes[i][0], h = sizes[i][1];
+    bk_draw_rect(drops, i * 8 + (8 - w) / 2, (8 - h) / 2, w, h, 0xffffffff);
+  }
+  BkSpriteSheet sheet;
+  bk_sprite_sheet_init(&sheet, 32, 8, 8, 8, 0, 0);
+
+  BkEmitterConfig config;
+  bk_emitter_config_init(&config);
+  config.rate = 80;
+  config.spread = 20;
+  config.speed = (BkParticleRange){150, 190};
+  config.gravity.y = 400;
+  config.life = (BkParticleRange){1, 1};
+  config.size_start = (BkParticleRange){8, 8};              /* the frame's own size... */
+  config.size_end = (BkParticleRange){12, 12};              /* ...growing to half as big again */
+  config.rotation = (BkParticleRange){-20, 20};             /* each turned a little */
+  config.colors[1] = 0x78b4ff00;                            /* the first is white already */
+  config.color_count = 2;
+  BkEmitter *fountain = NULL;
+  if (bk_emitter_new(&config, 3, &fountain)) return 1;
+  bk_emitter_set_position(fountain, (BkVec2){80, 110});
+  bk_emitter_start(fountain);
+
+  BkParticleStyle style;
+  bk_particle_style_init(&style);
+  style.sheet = &sheet;                                     /* frames 0 to 3 */
+  style.first = 0;
+  style.frames = 4;
+  for (int step = 0; step < 45; step++) {
+    bk_emitter_update(fountain, 1 / 60.0f);
+    bk_surface_fill(screen, 0x141428ff);
+    bk_surface_draw_emitter(screen, fountain, &style, drops, NULL);
+  }
+  size_t n = 0;
+  bk_emitter_count(fountain, &n);
+  assert(n > 40);
+  bk_emitter_free(fountain);
+  bk_surface_free(screen);
+  bk_surface_free(drops);
+  return 0;
+}
+```
+
+On a GPU canvas (`bk_gpu_canvas_draw_emitter`, `bk_gpu_canvas_draw_particle_set`) the image must be a `BkGpuImage` of
+that canvas's context; the sheet can be the same one.
+
+### Glow: additive blending
+
+A style's `blend` of `BK_BLEND_ADD` adds each particle's colour (times its alpha) to what is already there instead of
+covering it. Where particles overlap they get brighter, up to white, so fire, sparks, magic and light look like they
+glow. It looks best on a dark background; on white it shows nothing. Smoke and dust, which should darken and hide what
+is behind them, keep the usual `BK_BLEND_ALPHA`.
+
+```c
+#include <assert.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkSurface *screen = NULL;
+  if (bk_surface_new(40, 40, &screen)) return 1;
+  bk_surface_fill(screen, 0x00003cff);
+  BkParticleStyle glow;
+  bk_particle_style_init(&glow);                            /* solid squares */
+  glow.blend = BK_BLEND_ADD;
+  BkParticle dot = {.pos = {20, 20}, .life = 1, .size = 10, .color = 0xc85000ff};     /* a particle of our own */
+
+  uint32_t pixel = 0;
+  bk_surface_draw_particles(screen, &dot, 1, &glow, NULL, NULL);
+  bk_surface_get_pixel(screen, 20, 20, &pixel);
+  assert(pixel == 0xc8503cff);                              /* added to the blue */
+  bk_surface_draw_particles(screen, &dot, 1, &glow, NULL, NULL);
+  bk_surface_get_pixel(screen, 20, 20, &pixel);
+  assert(pixel == 0xffa03cff);                              /* twice as bright, and red stops at 255 */
+  bk_surface_free(screen);
+  return 0;
+}
+```
+
+`bk_surface_draw_particles` takes a plain array of `BkParticle`s, as here, if you make particles yourself.
+
+The same tint and blend work on any sprite: they are fields of `BkBlitOptions` (chapter 11).
+
+### Through the camera
+
+Pass a camera, and particles are drawn as the camera sees them: world positions go to the screen, sizes grow with the
+zoom, nothing is drawn outside the camera's viewport, and particles outside it are skipped quickly. Keep the
+particles in world coordinates, like everything else in the level.
+
+```c
+#include <assert.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkEmitterConfig dust;
+  bk_emitter_config_init(&dust);
+  dust.rate = 0;
+  dust.burst = 10;
+  dust.duration = 0.02f;
+  dust.spread = 180;
+  dust.speed = (BkParticleRange){20, 40};
+  dust.life = (BkParticleRange){0.5f, 0.5f};
+  dust.colors[0] = 0xc8beaac8;
+  dust.colors[1] = 0xa0968200;
+  dust.color_count = 2;
+
+  BkVec2 puff = {1000, 300}, at;                            /* world coordinates: far right of the level's start */
+  BkParticleSet *effects = NULL;
+  BkSurface *screen = NULL;
+  BkCamera *cam = NULL;
+  uint32_t id = 0;
+  if (bk_particle_set_new(2, &effects) || bk_surface_new(320, 180, &screen)) return 1;
+  if (bk_camera_new((BkRect){0, 0, 320, 180}, &cam)) return 1;
+  bk_particle_set_spawn(effects, &dust, puff, &id);
+  bk_camera_set_center(cam, (BkVec2){1000, 280});
+  bk_camera_set_zoom(cam, 2);                               /* each particle is drawn twice as big */
+  bk_camera_update(cam, 1 / 60.0f);
+  bk_particle_set_update(effects, 1 / 60.0f);
+  bk_surface_fill(screen, 0x000000ff);
+  bk_surface_draw_particle_set(screen, effects, NULL, NULL, cam);      /* a NULL style: solid squares */
+  bk_camera_world_to_screen(cam, puff, &at);
+  assert(at.x == 160 && at.y == 130);                       /* where the puff is on screen */
+  bk_camera_free(cam);
+  bk_surface_free(screen);
+  bk_particle_set_free(effects);
+  return 0;
+}
+```
+
+### Replays: the same seed, the same particles
+
+Every random choice an emitter makes comes from its own seeded generator: give the same seed and the same steps, and
+you get the same particles, bit for bit, every run on the same machine. That makes replays, recorded demos, tests
+and networked games that only send inputs possible. A set seeds the emitters it spawns from its own seed, in order,
+so a set too replays exactly. Keep to whole fixed steps (1/60 s) rather than the frame time, which varies.
+
+For your own random choices (which colour this explosion is, where the next spark flies) use a `BkRng`, which gives the
+same numbers as the emitters do in Rust, C and Python. An emitter's `bk_emitter_rng_state` can be saved and put back
+with `bk_emitter_set_rng_state` to replay its randomness from a point.
+
+```c
+#include <assert.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define MOST 80
+
+static size_t play(uint32_t seed, BkParticle *out) {        /* fills out with what is alive at the end */
+  BkEmitterConfig burst;
+  bk_emitter_config_init(&burst);
+  burst.rate = 0;
+  burst.burst = 20;
+  burst.duration = 0.02f;
+  burst.spread = 360;
+  burst.speed = (BkParticleRange){10, 60};
+  burst.life = (BkParticleRange){0.2f, 0.8f};
+  BkParticleSet *effects = NULL;
+  BkRng rng;
+  size_t n = 0;
+  if (bk_particle_set_new(seed, &effects)) return 0;
+  bk_rng_init(&rng, seed);
+  for (int step = 0; step < 120; step++) {
+    if (step % 30 == 0) {                                   /* every half a second, a burst somewhere */
+      BkVec2 at;
+      uint32_t id = 0;
+      bk_rng_range(&rng, 0, 320, &at.x);
+      bk_rng_range(&rng, 0, 180, &at.y);
+      bk_particle_set_spawn(effects, &burst, at, &id);
+    }
+    bk_particle_set_update(effects, 1 / 60.0f);
+  }
+  bk_particle_set_particles(effects, out, MOST, &n);
+  bk_particle_set_free(effects);
+  return n < MOST ? n : MOST;
+}
+
+int main(void) {
+  static BkParticle a[MOST], b[MOST];
+  size_t n = play(5, a);
+  assert(n > 0 && play(5, b) == n && !memcmp(a, b, n * sizeof *a));    /* the same seed: the very same particles */
+  play(6, b);
+  assert(memcmp(a, b, n * sizeof *a));
+
+  BkEmitterConfig config;
+  BkEmitter *fountain = NULL;
+  uint32_t saved = 0;
+  bk_emitter_config_init(&config);
+  config.spread = 90;
+  if (bk_emitter_new(&config, 1, &fountain)) return 1;
+  bk_emitter_rng_state(fountain, &saved);
+  bk_emitter_burst(fountain, 5);
+  bk_emitter_particles(fountain, a, MOST, &n);
+  bk_emitter_clear(fountain);
+  bk_emitter_set_rng_state(fountain, saved);                /* back to where it was... */
+  bk_emitter_burst(fountain, 5);
+  bk_emitter_particles(fountain, b, MOST, &n);
+  assert(n == 5 && !memcmp(a, b, n * sizeof *a));           /* ...the same five again */
+  bk_emitter_free(fountain);
+  return 0;
+}
+```
+
+### Presets: effects in files
+
+Tuning an effect is easier in a text file than in code. A config saves to a **particle preset**, one setting per line,
+named as the `BkEmitterConfig` fields are, and loads back exactly:
+
+```text
+brightkiln particles 1
+# Dust kicked up on landing.
+shape rect 24 2          # point, rect W H, circle R, ring R, line LEN
+rate 0
+burst 12
+duration 0.02
+life 0.3 0.6             # MIN MAX, or one number for both
+speed 20 60
+direction 270
+spread 120
+gravity 0 120            # X Y
+colors c8b496c8 a0826400 # 1 to 4 colour stops, RRGGBBAA
+```
+
+The first line says what the file is. Settings come in any order, and any you leave out keep their defaults; `#`
+starts a comment. `bk_emitter_config_load` and `bk_emitter_config_from_text` read one; `bk_emitter_config_save` and
+`bk_emitter_config_to_text` write every setting, with numbers that read back to the very same value. A mistake is
+`BK_ERR_INVALID`, with the line in the `line` you pass and what is wrong in `bk_last_error_message`, and the config is
+left as it was.
+
+```c
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+  const char *preset = "brightkiln particles 1\n"
+                       "shape rect 24 2\n"
+                       "rate 0\n"
+                       "burst 12\n"
+                       "duration 0.02\n"
+                       "life 0.3 0.6\n"
+                       "speed 20 60\n"
+                       "spread 120\n"
+                       "gravity 0 120\n"
+                       "colors c8b496c8 a0826400\n";
+  BkEmitterConfig dust, heavy, again;
+  uint32_t line = 0;
+  if (bk_emitter_config_from_text(S(preset), &line, &dust)) return 1;
+  assert(dust.burst == 12 && dust.color_count == 2 && dust.colors[1] == 0xa0826400);
+
+  heavy = dust;                                             /* a variant: tweak a preset in code */
+  heavy.burst = 30;
+  uint8_t text[1024];
+  size_t len = 0;
+  bk_emitter_config_to_text(&heavy, text, sizeof text, &len);
+  if (len > sizeof text || bk_emitter_config_from_text((const char *)text, len, &line, &again)) return 1;
+  assert(again.burst == 30 && again.life.max == dust.life.max);
+
+  int32_t code = bk_emitter_config_from_text(S("brightkiln particles 1\nburst 12\nspread 400\n"), &line, &again);
+  assert(code == BK_ERR_INVALID && line == 3 && again.burst == 30);        /* again was left alone */
+  uint8_t why[256];
+  size_t n = bk_last_error_message(why, sizeof why);
+  printf("line %u: %.*s\n", line, (int)(n < sizeof why ? n : sizeof why), (const char *)why);
+  return 0;
+}
+```
+
+The particles demo keeps all its effects this way, in `python/presets/`, and P reads the files again, so you can tune
+an effect while it runs. The files are the same in Rust, C and Python.
+
+### Collision: sparks that bounce
+
+Particles can hit things. Set `collision` to `BK_COLLISION_DIE` (removed where they hit) or `BK_COLLISION_BOUNCE`, and
+update with the level's collision shapes: `bk_particle_set_update_grid` for a `BkCollideGrid` (a tile collider keeps
+one in step with a tile layer) or `bk_particle_set_update_world` for a physics world (`bk_emitter_update_grid` and
+`_update_world` for one emitter). Bouncing keeps `restitution` of the speed into the surface (0 to 1) and takes
+`friction` of the speed along it (0 to 1) each bounce.
+
+```c
+#include <assert.h>
+#include <stdio.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkTileLayer *level = NULL;
+  BkTileCollider *solid = NULL;
+  BkCollideGrid *ground = NULL;
+  if (bk_tile_layer_new(20, 6, 16, 16, &level) || bk_collide_grid_new(32, &ground)) return 1;
+  bk_tile_layer_fill_rect(level, 0, 5, 20, 1, 1);           /* the ground: y 80 to 96 */
+  bk_tile_layer_fill_rect(level, 12, 3, 3, 2, 1);           /* a block on it */
+  bk_tile_layer_fill_rect(level, 0, 0, 1, 5, 1);            /* walls at both ends */
+  bk_tile_layer_fill_rect(level, 19, 0, 1, 5, 1);
+  if (bk_tile_collider_new(level, BK_TILE_SOLID_ANY, NULL, 0, 16, &solid)) return 1;
+  bk_tile_collider_sync_grid(solid, level, ground, NULL);
+
+  BkEmitterConfig sparks;
+  bk_emitter_config_init(&sparks);
+  sparks.rate = 0;
+  sparks.burst = 40;
+  sparks.duration = 0.01f;
+  sparks.spread = 140;
+  sparks.speed = (BkParticleRange){80, 260};
+  sparks.gravity.y = 600;
+  sparks.life = (BkParticleRange){1.5f, 2.5f};
+  sparks.collision = BK_COLLISION_BOUNCE;
+  sparks.restitution = 0.45f;
+  sparks.friction = 0.25f;
+
+  BkParticleSet *effects = NULL;
+  uint32_t id = 0;
+  if (bk_particle_set_new(3, &effects)) return 1;
+  bk_particle_set_spawn(effects, &sparks, (BkVec2){120, 60}, &id);
+  for (int step = 0; step < 60; step++) bk_particle_set_update_grid(effects, 1 / 60.0f, ground);   /* a second */
+
+  BkParticle p[40];
+  size_t n = 0;
+  bk_particle_set_particles(effects, p, 40, &n);
+  for (size_t i = 0; i < n; i++) assert(p[i].pos.y < 80);   /* none fell through the ground */
+  printf("%zu sparks still bouncing\n", n);
+  bk_particle_set_free(effects);
+  bk_tile_collider_free(solid);
+  bk_collide_grid_free(ground);
+  bk_tile_layer_free(level);
+  return 0;
+}
+```
+
+Each particle is a point, and every step its move is cast as a line through the grid, so even a spark crossing several
+tiles in one step stops at the first wall, and a zero-thickness segment stops it too. That costs one grid ray per
+particle per step (plus one per bounce, at most four a step), so collision is cheap for hundreds of particles, less so
+for tens of thousands. `collision_mask` picks which layers count, so particles can ignore, say, one-way platforms or
+the player's body. A particle born inside a wall dies with `BK_COLLISION_DIE` and moves freely with
+`BK_COLLISION_BOUNCE`, so it can fly out; a `BK_SPACE_LOCAL` emitter carrying its particles into a wall is not swept, so
+its particles may end up inside. `bk_emitter_hits` counts every bounce and death, handy for a sound on impact.
+Everything stays deterministic: the same seed, steps and shapes give the same particles, bit for bit.
+
+The settings live in presets too (`collision bounce`, `restitution 0.45`, `friction 0.25`, `collision_mask ffffffff`).
+
+### Pitfalls
+
+- A spawned effect is removed only when it has stopped and its particles have died. With `duration` 0 it never stops
+  by itself: give one-shots a short `duration`, or `bk_emitter_stop` them.
+- Start a config with `bk_emitter_config_init`: a zeroed struct is refused (its particles would live no time at all).
+- `color_count` says how many of the `colors` are used. Forget it and only the first one shows.
+- `size` is the size in pixels at zoom 1: a square's side, a disc's diameter, or a sprite's width.
+- `max_particles` caps each emitter (256 by default); beyond it new particles are dropped, and `bk_emitter_dropped`
+  counts them. Raise it for long-lived or fast streams: rate times the longest life is how many are alive at once.
+- Particles are drawn oldest first, so new ones land on top. To draw smoke under a flame, use two sets (or emitters)
+  and draw the smoke first, as each set is drawn with one style.
+- `bk_particle_set_emitter` gives a handle on an emitter in the set; `bk_particle_set_add` copies the emitter you pass,
+  so changing your original afterwards changes nothing in the set.
+- Update particles in your fixed step, not once per frame, or a fast machine plays effects at a different pace and
+  replays drift.
+- `BK_BLEND_ADD` brightens, so it vanishes on a white background. Use `BK_BLEND_ALPHA` for dark things like smoke.
+
+`python3 python/particles_demo.py` puts it together: a fountain of sprite-sheet droplets, a torch you carry whose
+flame you can switch between local and world space, explosions on demand (sparks that glow and bounce off the hills,
+smoke that drifts up), and snow drifting over a parallax backdrop, all through a following, zooming camera, with live
+particle counts. Every effect is a preset file in `python/presets/`; edit one and press P to see it. Press T to replay
+everything since the last reset from the same seed and see the same frame come out. The tilemap demo uses particles
+too: dust when you land, debris from crumbling blocks that bounces on the tiles, and sparkles from coins.
+
+That is as far as the C tutorial goes for now. The rest is written for Python: [the user
+interface](tutorial.md#16-user-interface) is next. From C, the [C guide](c-api.md) has every area with examples ([the
+UI](c-api.md#ui), the entity world and data files), and the other guides show C beside Rust and Python:
+[audio](audio.md), [imaging](imaging.md), [the image editor](editor.md), [text](text.md) and
+[compression](compress.md).

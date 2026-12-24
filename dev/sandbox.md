@@ -2263,3 +2263,6 @@ GitHub). None of this applies on the maintainer's Mac.
 - C examples build here with gcc and clang (`-Wextra`, `-Wpedantic`), since the Mac's `cc` is clang.
 - `doc_budget.h` gives `BK_EV_QUIT` at every sixth empty poll, not once: an example polling two windows needs one for
   each.
+- 5a5: write a chapter to a file of its own, splice it in before the closing paragraph, then clippy on the scratch crate
+  and `test_docs.py`. When only `docs/`, `test_docs.py` and `dev/` change, the checks are the `gpu` doc tests in debug and
+  release, all of `test_docs.py`, and gcc and clang over the C examples; the rest was checked with 5a4.

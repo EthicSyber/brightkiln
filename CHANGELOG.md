@@ -457,6 +457,11 @@
   sections. `test_all.sh` and CI now run the doc tests with the `gpu` feature: the `gpu` module's examples were in no
   full run before. Fixed on the way: the Python tutorial's text example drew its label and its two lines over the
   heading, and the C examples' frame budget ended only one of an example's two polled windows.
+- 0.36 5a5: chapters 13 to 15 of the Rust and C tutorials: collision (shapes, rays, the grid, move-and-slide, casts,
+  layers, the physics world), the camera and tile maps, and particles, with 31 more examples in each, written for
+  the language: Rust slides through a world's grid with a `QueryFilter` and borrows a set's emitters by id, C takes
+  lists into arrays of its own and compares a yes or no with 1. All are built and run, but for Rust's one windowed
+  example (compiled only).
 
 ## 0.35.0 (2026-12-11)
 

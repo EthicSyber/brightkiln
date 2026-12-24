@@ -1,10 +1,11 @@
 # brightkiln tutorial (Rust)
 
 This walks you from your first picture to a small game, then shows how to open windows (several of them,
-fullscreen, sharp on high-DPI screens), how to draw on the GPU, how to animate, turn and scale sprites, and how to
-read input through actions. The same tutorial exists for [Python](tutorial.md) and for [C](tutorial-c.md), with the
-same chapters. Chapters 13 to 22 are written for Python only so far; until they are here, the guides and `cargo doc`
-show each area from Rust (listed at the end of chapter 12).
+fullscreen, sharp on high-DPI screens), how to draw on the GPU, how to animate, turn and scale sprites, how to read
+input through actions, how to make things collide, how to scroll a camera over a tile map, and how to make particle
+effects. The same tutorial exists for [Python](tutorial.md) and for [C](tutorial-c.md), with the same chapters.
+Chapters 16 to 22 are written for Python only so far; until they are here, the guides and `cargo doc` show each area
+from Rust (listed at the end of chapter 15).
 
 Every example is a complete program: copy it into `src/main.rs` and run it. They are all built by the test suite, and
 the ones that open no window are run as well, so they work as written.
@@ -1602,7 +1603,1368 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-That is as far as the Rust tutorial goes for now. The rest is written for Python: [collision](tutorial.md#13-collision)
-is next. From Rust, `cargo doc --open` in the repository documents every module with examples (`collide`, `camera`,
-`tiles`, `particles`, `ui`, `ecs`, `data`), and the guides show Rust beside C and Python: [audio](audio.md),
+## 13. Collision
+
+The games so far have kept things apart with a few comparisons: "is the star below the paddle and within its width?".
+That stops working once there are slopes, round things and walls everywhere. `brightkiln::collide` answers the
+questions a game asks of its shapes: do these two overlap, and how; what does this ray meet first; where does this
+moving shape first touch something; and, for a character, how far can it move, and does it end up on the floor?
+
+### Shapes and contacts
+
+A `Shape` is one of four kinds: `Shape::rect(x, y, w, h)`, `Shape::circle(centre, radius)`, `Shape::polygon(&points)?`
+(convex, 3 to 8 points) and `Shape::segment(a, b)` (a line with no thickness). Coordinates are the screen's, with y
+down, and points are `Vec2`s: two `f32`s that add, subtract and multiply as you would expect. A shape is a small `Copy`
+value, and `translated` gives a moved copy.
+
+`collide(&a, &b)` returns `None` when the shapes are apart, or a `Contact`: the `normal`, a unit vector pointing from
+`a` toward `b`; the `depth`, how far to move `b` along the normal (or `a` against it) to separate them; and the
+`points()` where they meet. Every shape includes its edge, so shapes that only touch overlap with depth 0.
+
+```rust
+use brightkiln::collide::{collide, overlaps, Polygon, Shape, Vec2};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let wall = Shape::rect(100.0, 100.0, 50.0, 50.0);
+    let ball = Shape::circle(Vec2::new(160.0, 125.0), 15.0); // its left edge at x = 145, inside the wall's at 150
+    let hit = collide(&wall, &ball).expect("they overlap");
+    println!("{:?} {}", hit.normal, hit.depth); // (1, 0) and 5: push the ball 5 pixels right to separate them
+    assert!(hit.normal == Vec2::new(1.0, 0.0) && (hit.depth - 5.0).abs() < 1e-4);
+
+    let ball = ball.translated(hit.normal * hit.depth); // now they only touch
+    assert!(overlaps(&wall, &ball) && collide(&wall, &ball).unwrap().depth == 0.0);
+    assert!(!overlaps(&wall, &ball.translated(Vec2::new(0.5, 0.0))));
+
+    // turned 30 degrees clockwise, and a hexagon
+    let roof = Polygon::rotated_rect(Vec2::new(300.0, 100.0), Vec2::new(120.0, 20.0), 30.0)?;
+    let gem = Polygon::regular(Vec2::new(300.0, 300.0), 20.0, 6, 0.0)?;
+    println!("{:?} {:?}", roof.points(), Shape::Polygon(gem).aabb());
+    Ok(())
+}
+```
+
+### Rays
+
+`shape.raycast(from, to)` follows the segment from `from` to `to` and returns the first `RayHit`: `t` (0 at `from`, 1
+at `to`), the `point` and the surface's `normal`, facing back toward the start. Line of sight, a laser, or "what is
+under the mouse" are rays.
+
+```rust
+use brightkiln::collide::{Shape, Vec2};
+
+fn main() {
+    let wall = Shape::rect(200.0, 0.0, 20.0, 400.0);
+    let start = Vec2::new(0.0, 100.0);
+    let hit = wall.raycast(start, Vec2::new(400.0, 100.0)).expect("the wall is in the way");
+    assert_eq!((hit.point, hit.normal, hit.t), (Vec2::new(200.0, 100.0), Vec2::new(-1.0, 0.0), 0.5));
+    assert!(wall.raycast(start, Vec2::new(150.0, 100.0)).is_none()); // stops short
+}
+```
+
+### A world of shapes: the grid
+
+A game has many shapes, and testing every one against every other gets slow. A `SpatialGrid` files each shape
+under the square cells it covers, so a question only looks at the shapes nearby. `insert` returns a `ShapeId` (a number
+from 1 up, never reused) and keeps a `u64` of yours with the shape, here what kind of thing it is. Every list comes
+back sorted by id, so the same world always gives the same answers.
+
+```rust
+use brightkiln::collide::{Aabb, Shape, SpatialGrid, Vec2};
+
+const WALL: u64 = 1;
+const COIN: u64 = 2;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut world = SpatialGrid::new(64.0)?; // cells about the size of a typical shape work well
+    let floor = world.insert(Shape::rect(0.0, 400.0, 640.0, 40.0), WALL)?;
+    let mut coins = Vec::new();
+    for x in [100.0, 200.0, 300.0] {
+        coins.push(world.insert(Shape::circle(Vec2::new(x, 380.0), 8.0), COIN)?);
+    }
+
+    assert_eq!(world.query_point(Vec2::new(200.0, 380.0)), [coins[1]]); // the shapes holding a point
+    assert_eq!(world.query_aabb(&Aabb::new(90.0, 370.0, 120.0, 20.0)), coins[..2]); // whose boxes overlap a rectangle
+    assert!(world.pairs().is_empty()); // no two shapes overlap
+
+    let hand = Shape::circle(Vec2::new(205.0, 385.0), 10.0);
+    for id in world.query_shape(&hand) {
+        if world.user_data(id) == Some(COIN) {
+            world.remove(id); // picked up
+        }
+    }
+    let left: Vec<_> = world.iter().map(|(id, _)| id).collect();
+    assert_eq!(left, [floor, coins[0], coins[2]]);
+    let (first, _) = world.raycast(Vec2::new(0.0, 380.0), Vec2::new(640.0, 380.0)).expect("coins are in the way");
+    assert_eq!(first, coins[0]); // the first shape along the ray, with its RayHit
+    Ok(())
+}
+```
+
+### Moving a character: move-and-slide
+
+To move a player, don't just add the velocity to its position and then fix overlaps: a fast player would go through
+a thin wall. `world.move_and_slide_with(&shape, motion, &options, &filter)` sweeps the shape along `motion`, stops it a
+hair (the `skin`, 0.01 pixel) short of whatever it meets, and slides it along that surface for the rest of the way, the
+way a player slides along a wall or walks up a gentle slope. It returns a `SlideResult`: `delta`, how far the shape
+went (move your shape by it), the `hits`, and whether one of them was floor, wall or ceiling. A hit is floor when its
+normal is within 45 degrees (`floor_max_angle` in the `SlideOptions`) of up, ceiling when it is within that of down, and
+wall otherwise.
+
+The grid is not changed: the player's own shape is in the grid too (so bullets and rays can hit it), so move it
+yourself, and slide with `QueryFilter::new().ignoring(player)` so the player does not collide with itself. Last,
+`result.clip(velocity)` takes out the part of the velocity pushing into what was hit: standing builds up no falling
+speed, and a ceiling stops a jump.
+
+```rust,no_run
+use brightkiln::collide::{QueryFilter, Shape, SlideOptions, SpatialGrid, Vec2};
+use brightkiln::keys::{BK_K_A, BK_K_D, BK_K_LEFT, BK_K_RIGHT, BK_K_SPACE};
+use brightkiln::{Color, Display, Rect, RunEvent, BK_EV_QUIT};
+
+const W: f32 = 640.0;
+const H: f32 = 400.0;
+const DT: f32 = 1.0 / 60.0;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut window = Display::open(W as u32, H as u32, "Move and slide")?;
+    let mut world = SpatialGrid::new(64.0)?;
+    let slope = [(150.0, 360.0), (290.0, 280.0), (330.0, 280.0), (330.0, 360.0)].map(Vec2::from); // 30 degrees
+    for shape in [
+        Shape::rect(0.0, 360.0, W, 40.0),
+        Shape::rect(0.0, 0.0, 20.0, 360.0),
+        Shape::rect(W - 20.0, 0.0, 20.0, 360.0),
+        Shape::rect(380.0, 300.0, 120.0, 20.0), // a ledge
+        Shape::polygon(&slope)?,
+    ] {
+        world.insert(shape, 0)?;
+    }
+    let player = world.insert(Shape::rect(60.0, 200.0, 24.0, 36.0), 0)?;
+    let (mut velocity, mut on_floor) = (Vec2::ZERO, false);
+
+    window.run(60, |window, event| {
+        let RunEvent::Frame = event else {
+            return !matches!(event, RunEvent::Input(e) if e.kind == BK_EV_QUIT);
+        };
+        let held = |a, b| f32::from(u8::from(window.key_down(a) || window.key_down(b)));
+        velocity.x = 220.0 * (held(BK_K_RIGHT, BK_K_D) - held(BK_K_LEFT, BK_K_A));
+        if on_floor && window.key_down(BK_K_SPACE) {
+            velocity.y = -520.0; // jump
+        }
+        velocity.y = (velocity.y + 1400.0 * DT).min(800.0); // gravity, with a top speed
+        let shape = *world.get(player).expect("the player is never removed");
+        let filter = QueryFilter::new().ignoring(player);
+        let slide = world.move_and_slide_with(&shape, velocity * DT, &SlideOptions::default(), &filter);
+        world.translate(player, slide.delta);
+        velocity = slide.clip(velocity);
+        on_floor = slide.on_floor;
+
+        let screen = window.surface();
+        screen.fill(Color::new(16, 18, 28, 255));
+        let level = Color::new(60, 70, 100, 255);
+        for (id, shape) in world.iter() {
+            match shape {
+                Shape::Polygon(p) => {
+                    let points: Vec<_> = p.points().iter().map(|p| (p.x as i32, p.y as i32)).collect();
+                    screen.polygon(&points, level);
+                }
+                other => {
+                    let b = other.aabb();
+                    let r = Rect { x: b.min.x as i32, y: b.min.y as i32, w: b.width() as i32, h: b.height() as i32 };
+                    screen.rect(r, if id == player { Color::new(240, 170, 60, 255) } else { level });
+                }
+            }
+        }
+        for hit in &slide.hits { // where the player touched, and the surface normal there
+            let (from, to) = (hit.point, hit.point + hit.normal * 20.0);
+            screen.line(from.x as i32, from.y as i32, to.x as i32, to.y as i32, Color::new(120, 230, 140, 255));
+        }
+        true
+    })?;
+    Ok(())
+}
+```
+
+Two things this small version leaves out, which `python/collide_demo.py` shows. Standing on a slope, gravity pulls
+the player a little into it each frame and the slide turns that into creeping down the slope; the demo keeps a
+standing player on the ground with a short cast straight down instead of gravity. And a slide turns walking into a
+too-steep slope into climbing it slowly; the demo walks with a plain cast there, which just stops.
+
+Seen from above, there is no gravity, no floor and no ceiling: move in any direction and slide along whatever is in
+the way, and treat every hit as a wall (the floor flags then mean nothing). This is all a top-down game needs:
+
+```rust
+use brightkiln::collide::{QueryFilter, Shape, SlideOptions, SpatialGrid, Vec2};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut room = SpatialGrid::new(64.0)?;
+    room.insert(Shape::rect(100.0, 0.0, 20.0, 300.0), 0)?; // a wall
+    room.insert(Shape::circle(Vec2::new(60.0, 200.0), 20.0), 0)?; // a pillar
+    let mut player = Shape::circle(Vec2::new(80.0, 50.0), 10.0);
+    let step = Vec2::new(200.0, 200.0) / 60.0; // right and down at 200 pixels a second
+    for _ in 0..60 { // for one second
+        let slide = room.move_and_slide_with(&player, step, &SlideOptions::default(), &QueryFilter::new());
+        player = player.translated(slide.delta);
+    }
+    let at = player.center();
+    assert!(at.x > 89.9 && at.x < 90.0 && at.y > 100.0); // stopped by the wall, slid down along it
+    assert!(room.query_shape(&player).is_empty()); // and never ends up inside anything
+    Ok(())
+}
+```
+
+### Fast things: swept casts
+
+A bullet that moves 15 pixels a frame jumps over a 10 pixel wall if you only test where it is each frame. Ask where
+it first touches something along the way instead: `world.cast(&shape, motion)` returns the id and `CastHit` of the first
+shape it meets, with `t` the fraction of the motion it got through (or `None`).
+
+```rust
+use brightkiln::collide::{Shape, SpatialGrid, Vec2};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut world = SpatialGrid::new(64.0)?;
+    let thin = world.insert(Shape::rect(100.0, 0.0, 4.0, 200.0), 0)?;
+    let mut bullet = Shape::circle(Vec2::new(50.0, 100.0), 3.0);
+    let step = Vec2::new(900.0 / 60.0, 0.0); // 15 pixels a frame
+    let mut found = None;
+    for frame in 0..10 {
+        found = world.cast(&bullet, step);
+        if let Some((id, hit)) = found {
+            println!("frame {frame}: hit {} at {:?}", id.get(), hit.point); // frame 3: hit 1 at (100, 100)
+            break;
+        }
+        bullet = bullet.translated(step);
+    }
+    let (id, hit) = found.expect("it does not slip through");
+    assert!(id == thin && hit.normal == Vec2::new(-1.0, 0.0));
+    Ok(())
+}
+```
+
+### Layers and masks: who meets whom
+
+Bullets should fly through coins, and ghosts through walls. Every shape is on one or more layers (a bit set, at first
+`DEFAULT_LAYER`, which is 1) and has a mask of the layers it meets (at first `ALL_LAYERS`). Two shapes meet only if
+each one's mask holds a layer of the other: `a.mask & b.layer` and `b.mask & a.layer` are both nonzero. That decides
+`pairs()` and `contacts()`. Queries, casts and slides with a `QueryFilter` (their names end in `_with`) take a mask too:
+only shapes on a layer in it are looked at, and the ignored shape's own mask applies as well, so a moving shape that
+ignores itself sees only what it meets.
+
+```rust
+use brightkiln::collide::{QueryFilter, Shape, SpatialGrid, Vec2, ALL_LAYERS};
+
+const WALLS: u32 = 1; // one bit each
+const PLAYER: u32 = 2;
+const COINS: u32 = 4;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut world = SpatialGrid::new(64.0)?;
+    let wall = world.insert(Shape::rect(300.0, 0.0, 20.0, 400.0), 0)?;
+    let coin = world.insert(Shape::circle(Vec2::new(200.0, 100.0), 8.0), 0)?;
+    world.set_layers(wall, WALLS, ALL_LAYERS);
+    world.set_layers(coin, COINS, PLAYER); // coins only notice the player
+
+    let bullet = Shape::circle(Vec2::new(50.0, 100.0), 3.0);
+    let motion = Vec2::new(400.0, 0.0);
+    let sees_walls = QueryFilter::new().with_mask(WALLS); // not coins
+    assert_eq!(world.cast_with(&bullet, motion, &sees_walls).map(|(id, _)| id), Some(wall));
+    assert_eq!(world.cast(&bullet, motion).map(|(id, _)| id), Some(coin)); // without the mask, the coin is first
+    Ok(())
+}
+```
+
+### Rigid bodies: the World
+
+So far, nothing moved unless you moved it. A `World` adds bodies that move themselves: crates that fall and stack,
+balls that bounce, things that get knocked about. It is a grid with physics on top (`world.grid()` is that grid, for
+queries, casts and slides), stepped at a fixed rate, and each body is one of three kinds:
+
+- `BodyKind::Static`: level geometry. It never moves.
+- `BodyKind::Kinematic`: moves only by the velocity you give it, pushes dynamic bodies and is never pushed back. Moving
+  platforms and characters are kinematic.
+- `BodyKind::Dynamic`: falls with gravity, bounces, rubs, and is pushed by everything else.
+
+`world.add(&def)` takes a `BodyDef` and returns the body's id, which every other call takes: `position` (the shape's
+centre), `velocity`, `shape`, `mass`, `material` and their setters. `BodyDef::new(kind, shape)` has the defaults; its
+fields set the `restitution` (bounciness, 0 to 1), `friction` (0 for ice), `gravity_scale`, `sensor`, layers and
+`user_data` (a number of yours). Getters return an `Option`, `None` for a body that is gone. Bodies do not rotate: a
+crate stays upright.
+
+```rust
+use brightkiln::collide::{BodyDef, BodyKind, Shape, Vec2, World};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut world = World::new(64.0)?; // gravity (0, 980) by default: down the screen
+    world.add(&BodyDef::new(BodyKind::Static, Shape::rect(0.0, 400.0, 640.0, 40.0)))?; // the floor, its top at y = 400
+    let square = Shape::rect(100.0, 300.0, 40.0, 40.0);
+    let crate_ = world.add(&BodyDef { friction: 0.6, ..BodyDef::new(BodyKind::Dynamic, square) })?;
+    let round = Shape::circle(Vec2::new(300.0, 100.0), 15.0);
+    let ball = world.add(&BodyDef { restitution: 0.7, ..BodyDef::new(BodyKind::Dynamic, round) })?;
+    let mass = world.mass(crate_).unwrap();
+    println!("{mass} {:?}", world.mass(ball)); // 1600 and 706.85...: area times density (1)
+
+    let mut bounced = false;
+    for _ in 0..300 { // five seconds at 60 frames a second
+        world.step(1.0 / 60.0);
+        bounced |= world.velocity(ball).unwrap().y < 0.0;
+    }
+    assert!(bounced);
+    assert!((world.position(crate_).unwrap().y - 380.0).abs() < 0.5); // resting on the floor
+    assert!((world.position(ball).unwrap().y - 385.0).abs() < 0.5); // bounced, then settled
+    world.apply_impulse(crate_, Vec2::new(mass * 300.0, 0.0)); // a kick: 300 pixels a second to the right
+    world.step(1.0 / 60.0);
+    assert!(world.velocity(crate_).unwrap().x > 250.0); // friction already slowing it
+    Ok(())
+}
+```
+
+#### Stepping
+
+`world.step(dt)` takes the frame's time and runs as many fixed steps (1/60 s by default) as that adds up to, saving
+the rest for the next frame, so the physics behaves the same at any frame rate. It runs at most `max_substeps` (8) in
+one call and drops the time beyond that, so a long stall does not freeze the game while it catches up. `world.alpha()`
+says how far the saved-up time is into the next step; to draw smoothly when the frame rate and step rate differ, draw
+each body at `previous + (current - previous) * alpha`. A game that already runs its own fixed step, as the collision
+demo does, calls `world.step_once()` once per tick instead.
+
+`apply_impulse` changes a dynamic body's velocity at once (a hit, a jump); `apply_force` pushes through the steps of the
+next `step` (wind, a thruster: call it every frame). The same calls in the same order give the same world, bit for
+bit, on the same machine.
+
+#### Contacts, sensors and events
+
+`world.contacts()` lists what touched in the last fixed step: `BodyContact`s with the two bodies, the `Contact` (its
+normal points from `a` to `b`, so a floor `a` under a crate `b` gives `(0, -1)`), and the impulses the solver used,
+large for a landing. `world.events()` lists what started and stopped touching: a `ContactEvent` has `a`, `b` and
+`begin`. A sensor body is reported like any other and pushes nothing, which makes pickups, triggers and damage zones.
+
+```rust
+use brightkiln::collide::{BodyDef, BodyKind, Shape, Vec2, World};
+
+const PLAYER: u32 = 2;
+const COINS: u32 = 4;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut world = World::new(64.0)?;
+    world.set_gravity(Vec2::ZERO); // seen from above: nothing falls
+    let disc = Shape::circle(Vec2::new(200.0, 100.0), 8.0);
+    let coin = BodyDef { sensor: true, layer: COINS, mask: PLAYER, ..BodyDef::new(BodyKind::Static, disc) };
+    let coin = world.add(&coin)?;
+    let body = Shape::circle(Vec2::new(100.0, 100.0), 12.0);
+    let hero = BodyDef { velocity: Vec2::new(240.0, 0.0), layer: PLAYER, ..BodyDef::new(BodyKind::Kinematic, body) };
+    let hero = world.add(&hero)?;
+
+    let mut coins = 0;
+    for _ in 0..60 {
+        world.step(1.0 / 60.0);
+        if world.events().iter().any(|e| e.begin && (e.a == coin || e.b == coin)) {
+            coins += 1;
+            world.remove(coin); // collected
+        }
+    }
+    assert!(coins == 1 && !world.contains(coin));
+    assert!(world.position(hero).unwrap().x > 330.0); // the sensor never slowed the hero down
+    Ok(())
+}
+```
+
+`world.remove(id)` reports no end event for the contacts the body had: you removed it, so you already know.
+
+#### A character in a world
+
+A character should not be a dynamic body: it would be shoved by every crate and bounce off slopes. Make it kinematic
+and slide its shape through `world.grid()`, exactly like the slide in the section above, with a filter that ignores
+the body itself and a mask of the layers that stop it. The slide does not move the body. Set its position yourself
+and, for the step, give it the velocity of that move so the solver sees it coming and pushes the crates it walks into.
+Leave the crates out of the slide's mask and the character walks through them, shoving them along.
+
+```rust
+use brightkiln::collide::{BodyDef, BodyKind, QueryFilter, Shape, SlideOptions, Vec2, World};
+
+const LEVEL: u32 = 1;
+const HERO: u32 = 2;
+const CRATES: u32 = 4;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut world = World::new(64.0)?;
+    let mut add = |kind, shape, layer| world.add(&BodyDef { layer, ..BodyDef::new(kind, shape) });
+    add(BodyKind::Static, Shape::rect(0.0, 400.0, 640.0, 40.0), LEVEL)?;
+    let hero = add(BodyKind::Kinematic, Shape::rect(100.0, 364.0, 24.0, 36.0), HERO)?;
+    let pushed = add(BodyKind::Dynamic, Shape::rect(160.0, 370.0, 30.0, 30.0), CRATES)?;
+
+    let step = world.fixed_step();
+    let filter = QueryFilter::new().ignoring(hero).with_mask(LEVEL); // the floor and walls stop it; crates do not
+    for _ in 0..60 { // walk right for a second
+        let shape = *world.shape(hero).unwrap();
+        let motion = Vec2::new(200.0 * step, 0.0);
+        let slide = world.grid().move_and_slide_with(&shape, motion, &SlideOptions::default(), &filter);
+        let start = shape.center();
+        world.set_velocity(hero, slide.delta / step); // the step moves it by exactly that much
+        world.step_once();
+        world.set_position(hero, start + slide.delta); // and put it exactly where the slide said
+    }
+    let at = world.position(hero).unwrap().x;
+    assert!(at > 300.0); // walked on through
+    assert!(world.position(pushed).unwrap().x > at + 20.0); // with the crate shoved along in front
+    Ok(())
+}
+```
+
+The collision demo does this for its platformer and its top-down room, and adds a moving platform (kinematic too),
+coins (sensors) and bullets whose cast mask leaves out the coins and the player.
+
+### Pitfalls
+
+- y grows downwards, so up is `(0, -1)` and a floor's normal points up the screen: `(0, -1)`.
+- A contact's normal points from the first shape to the second: `collide(&a, &b)` gives the way to push `b` out.
+- Slide and cast with a filter that ignores the moving shape's own id, or it hits itself and goes nowhere.
+- `move_and_slide_with` does not move anything in the grid: translate the shape by `delta` yourself.
+- Ids are never reused, even after `clear()`: an old id never names a new shape, so a stale id just answers `None` (or
+  `false`, from the setters: they say whether they did anything).
+- Shapes that only touch overlap with depth 0; the slide keeps a 0.01 pixel skin, so a player standing on the floor
+  does not overlap it.
+- Layers are bits: give each kind of thing its own (1, 2, 4, 8, ...) and combine them with `|`. Both masks must agree
+  for two shapes to meet.
+- A `World`'s bodies do not rotate, and a dynamic body needs an area (or a mass): a dynamic segment without a mass is
+  refused.
+- `World::step` drops the time beyond `max_substeps` steps, so after a stall things do not jump far ahead.
+- A static body never moves by itself: `set_velocity` on one returns `false`. Use a kinematic body for anything that
+  moves on a path.
+- Teleporting a body with `set_position` keeps its velocity; set that to zero too if it should arrive still.
+- Pairs of static bodies are never reported in `World::contacts()`: level pieces that overlap are fine.
+
+`python3 python/collide_demo.py` puts all of this together: a platformer and a top-down room (Tab switches; F1 shows
+the grid cells, outlines, contacts and normals). B drops crates and balls into the world, coins are sensors, and the
+player is a kinematic body moved with move-and-slide that pushes the crates it walks into.
+
+## 14. Camera and tilemaps
+
+So far the screen has been the world: a point at (100, 50) was drawn at pixel (100, 50). A level bigger than the
+window needs a camera to decide which part of the world shows, and a grid of tiles to build the level from.
+
+### The camera
+
+A `Camera2D` draws into a screen rectangle, its `viewport`. It shows world point `center` at the viewport's middle,
+`zoom` screen pixels per world unit. `world_to_screen` and `screen_to_world` convert, and `visible_world` is the part of
+the world on screen now. A new camera shows world point (width / 2, height / 2) at the middle, so the world and the
+viewport agree until it moves. Its setters return a `Result`, since a NaN or a zoom of 0 is refused.
+
+```rust
+use brightkiln::collide::Vec2;
+use brightkiln::{Camera2D, Rect};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // a 320 x 180 view, 40 pixels down the screen
+    let mut cam = Camera2D::new(Rect { x: 0, y: 40, w: 320, h: 180 })?;
+    cam.set_center(Vec2::new(1000.0, 300.0))?; // look at this world point
+    assert_eq!(cam.world_to_screen(Vec2::new(1000.0, 300.0)), Vec2::new(160.0, 130.0)); // the viewport's middle
+    cam.set_zoom(2.0)?; // twice as big: the view shows half as much
+    let seen = cam.visible_world();
+    assert_eq!((seen.width(), seen.height()), (160.0, 90.0));
+    cam.scroll(Vec2::new(10.0, 0.0))?; // ten world units to the right
+    assert_eq!(cam.screen_to_world(Vec2::new(160.0, 130.0)), Vec2::new(1010.0, 300.0));
+    Ok(())
+}
+```
+
+Set the target's clip to `cam.viewport()` before drawing through the camera, so nothing spills outside it.
+
+### Bounds and pixel snapping
+
+`set_bounds` keeps the view inside a world rectangle, usually the level's. On an axis where the level is smaller than
+the view, the view is centred on it instead. Pixel snapping (on by default) rounds the drawing `origin`, the screen
+point that world (0, 0) lands on, to whole pixels, so scrolling pixel art moves by whole pixels and does not shimmer.
+Snapping never shows anything outside the bounds.
+
+```rust
+use brightkiln::collide::{Aabb, Vec2};
+use brightkiln::{Camera2D, Rect};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut cam = Camera2D::new(Rect { x: 0, y: 0, w: 320, h: 180 })?;
+    cam.set_bounds(Some(Aabb::new(0.0, 0.0, 2000.0, 120.0)))?; // a long, low level
+    cam.set_center(Vec2::new(-500.0, 0.0))?; // asks for too far left and up
+    assert_eq!(cam.center(), Vec2::new(160.0, 60.0)); // left edge on the level; centred up and down (it is shorter)
+    cam.set_center(Vec2::new(400.3, 60.0))?;
+    assert_eq!(cam.origin(), Vec2::new(-240.0, 30.0)); // snapped: 160 - 400.3 is -240.3, rounded
+    cam.set_pixel_snap(false);
+    assert!((cam.origin().x + 240.3).abs() < 1e-3);
+    Ok(())
+}
+```
+
+### Following
+
+`follow(point)` tells the camera where the player is, and `update(dt)` moves it. Call both every step. With a dead
+zone, the player can move around the middle of the view without the camera moving at all; the camera moves only when
+the player pushes past the zone's edge. With a follow speed, it catches up smoothly instead of at once: each update
+moves it `follow_speed * dt` of the way, never past the target. A dead zone a little narrower than the jump height
+keeps the view still while the player hops on the spot.
+
+```rust
+use brightkiln::collide::Vec2;
+use brightkiln::{Camera2D, Rect};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut cam = Camera2D::new(Rect { x: 0, y: 0, w: 320, h: 180 })?;
+    cam.set_center(Vec2::ZERO)?;
+    cam.set_dead_zone(Vec2::new(64.0, 32.0))?; // 32 either side, 16 above and below
+    cam.set_follow_speed(10.0)?;
+    let mut player = Vec2::ZERO;
+    for _ in 0..60 { // run right at 2 units a step for a second
+        player.x += 2.0;
+        cam.follow(player)?;
+        cam.update(1.0 / 60.0);
+    }
+    let lag = player.x - cam.center().x;
+    assert!(lag > 32.0 && lag < 45.0); // past the dead zone's edge, catching up
+    for _ in 0..120 { // stand still: it settles on the edge
+        cam.follow(player)?;
+        cam.update(1.0 / 60.0);
+    }
+    assert!((player.x - cam.center().x - 32.0).abs() < 0.01);
+    Ok(())
+}
+```
+
+### Zoom
+
+`zoom_about(screen_point, zoom)` changes the zoom while keeping the world point under `screen_point` where it is:
+pass the mouse position for wheel zoom, the way maps do. Plain `set_zoom` keeps the centre instead. Zooms are held
+between 1/1024 and 1024. With bounds, the view can't zoom out past the level, so the bounds win over the point when
+they disagree.
+
+```rust
+use brightkiln::collide::Vec2;
+use brightkiln::{Camera2D, Rect};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut cam = Camera2D::new(Rect { x: 0, y: 0, w: 400, h: 300 })?;
+    let mouse = Vec2::new(50.0, 40.0);
+    let under = cam.screen_to_world(mouse);
+    cam.zoom_about(mouse, 3.0)?;
+    assert!(cam.screen_to_world(mouse) == under && cam.zoom() == 3.0);
+    Ok(())
+}
+```
+
+### Shake
+
+`shake(amplitude, duration, frequency)` wobbles the view by up to `amplitude` pixels for `duration` seconds, `frequency`
+times a second (20 suits a thump). It fades with the square of the time left, so it starts with a jolt and dies away.
+It comes from seeded noise, not the clock: call `set_shake_seed`, and the same calls give the same shake every run,
+which keeps replays and tests honest. A weaker shake than the one running is ignored, so a small bump can't cut short a
+big one. `shake_offset` is the wobble now; `origin` and everything drawn through the camera include it.
+
+```rust
+use brightkiln::collide::Vec2;
+use brightkiln::{Camera2D, CameraError, Rect};
+
+fn shaken(seed: u32) -> Result<(Vec2, bool), CameraError> {
+    let mut cam = Camera2D::new(Rect { x: 0, y: 0, w: 320, h: 180 })?;
+    cam.set_shake_seed(seed);
+    cam.shake(8.0, 0.4, 20.0)?; // a hard landing
+    cam.update(0.1);
+    Ok((cam.shake_offset(), cam.is_shaking()))
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let (offset, shaking) = shaken(42)?;
+    assert!(shaking && offset.x.abs().max(offset.y.abs()) <= 8.0);
+    assert_eq!(shaken(42)?, (offset, shaking)); // the same seed, the same shake
+    Ok(())
+}
+```
+
+### Sprites through the camera
+
+`place(image_size, pos, &options)` works out how to draw an image at a world point: it returns the `x`, `y` and options
+for `blit_ex`, with the pivot on `pos` and the zoom multiplied into the scale. It returns `None` when no part of the
+image can show, so off-screen sprites cost nothing.
+
+```rust
+use brightkiln::collide::Vec2;
+use brightkiln::{BlitOptions, Camera2D, Color, Rect, Surface};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut coin = Surface::new(12, 12);
+    coin.circle(6, 6, 6, Color::new(255, 210, 60, 255));
+    let mut screen = Surface::new(320, 180);
+    let mut cam = Camera2D::new(Rect { x: 0, y: 0, w: 320, h: 180 })?;
+    cam.set_zoom(2.0)?;
+    screen.set_clip(Some(cam.viewport()));
+
+    let centred = BlitOptions { pivot: (6.0, 6.0), ..BlitOptions::default() };
+    let mut drawn = 0;
+    for pos in [(150.0, 80.0), (170.0, 95.0), (5000.0, 80.0)] {
+        if let Some((x, y, options)) = cam.place((coin.width(), coin.height()), Vec2::from(pos), &centred) {
+            screen.blit_ex(&coin, x, y, &options);
+            drawn += 1;
+        }
+    }
+    assert_eq!(drawn, 2); // the far coin was skipped
+    Ok(())
+}
+```
+
+### Tiles and tile ids
+
+A `TileLayer` is a grid of tile ids: `TileLayer::new(width, height, tile_w, tile_h)` makes an empty one, and `get`,
+`set`, `fill_rect` and `clear` change the cells. Id 0 is an empty cell, and id n shows frame n - 1 of the tile set.
+Three high bits turn the tile without needing more frames: `BK_TILE_FLIP_X` mirrors it left to right, `BK_TILE_FLIP_Y`
+top to bottom, and `BK_TILE_DIAG` mirrors it across its main diagonal (before the flips).
+`tile_id(frame, flip_x, flip_y, diag)` builds an id (`None` if the frame number is too big for one) and
+`tile_frame(id)` reads the frame back. The quarter turns combine `BK_TILE_DIAG` with a flip:
+
+| Tile | Flags |
+|---|---|
+| a quarter turn clockwise | `BK_TILE_DIAG \| BK_TILE_FLIP_X` |
+| a half turn | `BK_TILE_FLIP_X \| BK_TILE_FLIP_Y` |
+| a quarter turn anticlockwise | `BK_TILE_DIAG \| BK_TILE_FLIP_Y` |
+
+So one grass tile with grass on top makes floors (as it is), ceilings (`BK_TILE_FLIP_Y`) and walls facing either way
+(the quarter turns).
+
+```rust
+use brightkiln::collide::Vec2;
+use brightkiln::tiles::{tile_frame, tile_id, TileLayer, BK_TILE_DIAG, BK_TILE_FLIP_X, BK_TILE_FLIP_Y};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let grass = tile_id(0, false, false, false).unwrap(); // frame 0 is id 1
+    let ceiling = grass | BK_TILE_FLIP_Y;
+    let wall_facing_right = grass | BK_TILE_DIAG | BK_TILE_FLIP_X;
+    assert_eq!(tile_id(0, true, false, true), Some(wall_facing_right)); // the same, from the flags
+    assert_eq!(tile_frame(wall_facing_right), Some(0));
+
+    let mut layer = TileLayer::new(10, 4, 16.0, 16.0)?; // 10 x 4 cells of 16 x 16 world units
+    layer.fill_rect(0, 3, 10, 1, grass); // a floor
+    layer.set(4, 0, ceiling)?;
+    assert_eq!((layer.get(4, 0), layer.get(0, 0), layer.get(10, 0)), (Some(ceiling), Some(0), None));
+    assert_eq!(layer.world_bounds().width(), 160.0); // good bounds for a camera
+    assert_eq!(layer.cell_at(Vec2::new(70.0, 50.0)), Some((4, 3))); // which cell is under this world point
+    Ok(())
+}
+```
+
+### Tile text
+
+A layer saves to a small text format and loads back from it, so levels can be written by hand or by an editor of
+your own. The first line is `brightkiln tiles 1`, then `size W H` and `tile TW TH`, then optional `offset X Y`,
+`opacity A` and `visible 0|1` lines, then `rows` and one line per row. A cell is `.` (empty) or an id followed by the
+flag letters `x`, `y` and `d`, in that order, and `#` starts a comment. `to_text`/`from_text` and `save`/`load` use it.
+A mistake is a `TileError::Parse` whose `line` says where.
+
+```rust
+use brightkiln::tiles::{TileError, TileLayer, BK_TILE_DIAG, BK_TILE_FLIP_X};
+
+const LEVEL: &str = "brightkiln tiles 1
+size 5 3
+tile 32 32
+rows
+.  .   .  .   .
+1  1   .  .   1xd    # grass; grass on a wall facing right (a quarter turn)
+2  2   1  1   2      # 2 is dirt
+";
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let layer = TileLayer::from_text(LEVEL)?;
+    assert_eq!(layer.get(4, 1), Some(1 | BK_TILE_FLIP_X | BK_TILE_DIAG));
+    assert_eq!(TileLayer::from_text(&layer.to_text())?.tiles(), layer.tiles());
+
+    let wrong = TileLayer::from_text("brightkiln tiles 1\nsize 2 1\ntile 8 8\nrows\n1 2q\n");
+    assert!(matches!(wrong, Err(TileError::Parse { line: 5, .. })));
+    Ok(())
+}
+```
+
+For a level that ships inside the program, `TileLayer::from_text(include_str!("level1.txt"))` does it.
+
+### Drawing tiles
+
+A `TileSet` pairs an image with the `SpriteSheet` that cuts it into frames. `target.draw_tiles(&layer, &tileset, &cam)`
+draws the cells the camera can see, and nothing else, inside the viewport and the target's clip. Each frame is
+stretched to fill its cell, and neighbouring cells share their edges exactly, so there are no seams at any zoom. A
+layer's opacity fades every tile, and `set_visible(false)` skips it. Draw several layers in order for a background,
+the level and things in front.
+
+On the GPU, make the tile set from a `GpuImage` of the canvas's context; it draws the same pixels, each layer in
+one batch.
+
+```rust
+use brightkiln::collide::Vec2;
+use brightkiln::{Camera2D, Color, Rect, SpriteSheet, Surface, TileLayer, TileSet};
+
+const GRASS: u32 = 1; // the ids of frames 0 and 1
+const DIRT: u32 = 2;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let green = Color::new(70, 170, 70, 255);
+    let mut picture = Surface::new(32, 16); // two 16 x 16 frames: grass and dirt
+    picture.fill(Color::new(130, 84, 50, 255));
+    picture.rect(Rect { x: 0, y: 0, w: 16, h: 5 }, green);
+    let tileset = TileSet::new(picture, SpriteSheet::grid(32, 16, 16, 16).expect("the frames fit"));
+
+    let mut level = TileLayer::new(40, 12, 16.0, 16.0)?;
+    level.fill_rect(0, 10, 40, 1, GRASS);
+    level.fill_rect(0, 11, 40, 1, DIRT);
+    let mut fog = TileLayer::new(40, 12, 16.0, 16.0)?;
+    fog.fill_rect(10, 8, 5, 2, DIRT);
+    fog.set_opacity(100); // a faded layer in front
+
+    let mut screen = Surface::new(320, 180);
+    let mut cam = Camera2D::new(Rect { x: 0, y: 0, w: 320, h: 180 })?;
+    cam.set_bounds(Some(level.world_bounds()))?;
+    cam.follow(Vec2::new(300.0, 160.0))?;
+    cam.update(1.0 / 60.0);
+    screen.fill(Color::new(110, 170, 230, 255));
+    screen.draw_tiles(&level, &tileset, &cam);
+    screen.draw_tiles(&fog, &tileset, &cam);
+    let at = cam.world_to_screen(Vec2::new(300.0, 162.0)); // in the grass at the top of a floor cell
+    assert_eq!(screen.get(at.x as i32, at.y as i32), Some(green));
+    Ok(())
+}
+```
+
+```rust
+use brightkiln::gpu::{Canvas, GpuContext, GpuImage};
+use brightkiln::{Camera2D, Color, Rect, SpriteSheet, Surface, TileLayer, TileSet};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let Ok(gpu) = GpuContext::new_headless() else {
+        println!("no GPU here");
+        return Ok(());
+    };
+    let green = Color::new(70, 170, 70, 255);
+    let mut picture = Surface::new(16, 16);
+    picture.fill(green);
+    let mut layer = TileLayer::new(8, 8, 16.0, 16.0)?;
+    layer.fill_rect(0, 0, 8, 8, 1);
+
+    let mut canvas = Canvas::new(&gpu, 64, 64)?;
+    let image = GpuImage::from_surface(&gpu, &picture)?; // on the canvas's GPU context
+    let tileset = TileSet::new(image, SpriteSheet::grid(16, 16, 16, 16).expect("the frame fits"));
+    let cam = Camera2D::new(Rect { x: 0, y: 0, w: 64, h: 64 })?;
+    canvas.draw_tiles(&layer, &tileset, &cam);
+    assert_eq!(canvas.read_pixels()?.get(10, 10), Some(green));
+    Ok(())
+}
+```
+
+### Tile collision
+
+A `TileCollider` turns a layer's solid cells into rectangles for the `collide` module and keeps them in a `SpatialGrid`
+(as shapes) or a `World` (as static bodies), so a character can move and slide over the level.
+`TileCollider::new(&layer, solid, chunk)` says which cells are solid with a `SolidTiles`: `frames(&[...])` (each in any
+flip or turn), `ids(&[...])` for exact ids, `from_fn` for a function of the id, or `any()` for every non-empty cell.
+`sync_grid` and `sync_world` add the rectangles, with the same `TileBodyOptions` (layers, friction, restitution, user
+data) for all of them.
+
+The rectangles are merged, so a long floor is one shape rather than a hundred. The layer is cut into **chunks** of
+`chunk` x `chunk` cells (16 suits most levels) and each chunk is merged on its own: no rectangle crosses a chunk's edge,
+and a character slides over those seams without catching. Within a chunk each free solid cell, row by row, takes the
+longest run of free solid cells to its right and then grows down while the whole span below is free and solid. The
+same cells always give the same rectangles, whatever order they were edited in.
+
+When cells change, say which with `invalidate(x, y, w, h)` and sync again: only the chunks the change touched are
+merged again, and only their shapes are replaced. A chunk that comes out the same keeps its shapes and their ids.
+This is how a block crumbles away or a door opens.
+
+The level's shapes are mixed in with everything else in the grid or world, so `owns(id)` tells them apart: whether a
+slide hit, a contact or a query found the level or something else.
+
+```rust
+use brightkiln::collide::{BodyDef, BodyId, BodyKind, QueryFilter, Shape, SlideOptions, SlideResult, Vec2, World};
+use brightkiln::{SolidTiles, TileBodyOptions, TileCollider, TileLayer};
+
+const LEVEL: &str = "brightkiln tiles 1
+size 10 4
+tile 16 16
+rows
+1 . . . . . . . . 1
+1 . . . . . . . . 1
+1 . . . . . . . . 1
+1 1 1 1 2 2 1 1 1 1     # 2 is a crumbling block
+";
+const CRUMBLE: u32 = 1; // its frame
+
+fn press_down(world: &World, player: BodyId) -> SlideResult {
+    let filter = QueryFilter::new().ignoring(player);
+    let shape = world.shape(player).expect("the player is in the world");
+    world.grid().move_and_slide_with(shape, Vec2::new(0.0, 2.0), &SlideOptions::default(), &filter)
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut level = TileLayer::from_text(LEVEL)?;
+    let mut walls = TileCollider::new(&level, SolidTiles::frames(&[0, CRUMBLE]), 16)?;
+    let mut world = World::new(32.0)?;
+    let options = TileBodyOptions::default();
+    walls.sync_world(&level, &mut world, &options)?;
+    assert_eq!(walls.rects().len(), 3); // two walls, and one floor across the crumbling blocks
+
+    let feet = Shape::rect(70.0, 34.0, 10.0, 12.0); // standing on the crumbling blocks
+    let player = world.add(&BodyDef::new(BodyKind::Kinematic, feet))?;
+    let slide = press_down(&world, player);
+    assert!(slide.on_floor && slide.hits.iter().all(|h| walls.owns(h.id))); // the floor it stands on is the level
+
+    level.fill_rect(4, 3, 2, 1, 0); // they crumble...
+    walls.invalidate(4, 3, 2, 1);
+    walls.sync_world(&level, &mut world, &options)?; // ...and only that chunk is redone
+    assert_eq!((walls.rects().len(), world.len()), (4, 5));
+    assert!(!press_down(&world, player).on_floor); // nothing under the player now
+
+    level.fill_rect(4, 3, 2, 1, CRUMBLE + 1); // they grow back
+    walls.invalidate(4, 3, 2, 1);
+    walls.sync_world(&level, &mut world, &options)?;
+    assert_eq!(walls.rects().len(), 3);
+    Ok(())
+}
+```
+
+A function is asked at most once per distinct id each time the collider rebuilds, so it can be as clever as you
+like. With a `SpatialGrid` the shapes are plain shapes: give the options a `layer` of your own, so other things can
+ignore the level by their mask. A collider feeds one grid or world, so always sync it with the same one; `detach_grid`
+or `detach_world` takes its shapes out again before you move it to another.
+
+### Parallax
+
+Distant things move less than near ones as the view scrolls. `cam.parallax(fx, fy)` makes a camera for a layer that
+scrolls `fx` times as fast as `cam` across and `fy` times as fast down: 0 stays put (a sky), 0.5 is far behind (hills),
+1 is `cam` itself, and above 1 is in front of the level (foliage close to the screen). It looks at `cam`'s centre
+times the factors, so every layer lines up at world (0, 0); move a layer with its offset to line it up elsewhere.
+It keeps `cam`'s viewport, zoom, pixel snapping and shake, and leaves out its bounds and target.
+
+Draw a parallax layer, and place its sprites, through that camera, and make it again each frame after `cam.update`,
+since it is a snapshot: a small value that costs nothing to make. A parallax view covers less of its layer than the
+main view covers of the level, so a far layer can be smaller, but make it wide enough to fill the view at the smallest
+zoom you allow.
+
+```rust
+use brightkiln::collide::Vec2;
+use brightkiln::{BlitOptions, Camera2D, Color, Rect, SpriteSheet, Surface, TileLayer, TileSet};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut slate = Surface::new(16, 16);
+    slate.fill(Color::new(90, 130, 170, 255));
+    let tileset = TileSet::new(slate, SpriteSheet::grid(16, 16, 16, 16).expect("the frame fits"));
+    let mut hills = TileLayer::new(40, 3, 16.0, 16.0)?;
+    hills.set_offset(Vec2::new(-160.0, 120.0))?; // starts left of world x 0, as the view can look there
+    hills.fill_rect(0, 1, 40, 2, 1);
+    let mut cloud = Surface::new(24, 8);
+    cloud.fill(Color::new(240, 245, 255, 255));
+
+    let mut screen = Surface::new(320, 180);
+    let mut cam = Camera2D::new(Rect { x: 0, y: 0, w: 320, h: 180 })?;
+    cam.set_center(Vec2::new(600.0, 90.0))?;
+    cam.update(1.0 / 60.0);
+    screen.set_clip(Some(cam.viewport()));
+    screen.fill(Color::new(110, 170, 230, 255));
+
+    let sky = cam.parallax(0.25, 0.25)?; // the clouds: barely moving
+    let centred = BlitOptions { pivot: (12.0, 4.0), ..BlitOptions::default() };
+    if let Some((x, y, options)) = sky.place((24, 8), Vec2::new(160.0, 20.0), &centred) {
+        screen.blit_ex(&cloud, x, y, &options);
+    }
+    let far = cam.parallax(0.5, 0.5)?;
+    screen.draw_tiles(&hills, &tileset, &far);
+    // ...then the level, through cam
+
+    let before = far.world_to_screen(Vec2::ZERO).x;
+    cam.scroll(Vec2::new(40.0, 0.0))?;
+    let far = cam.parallax(0.5, 0.5)?;
+    assert_eq!(far.world_to_screen(Vec2::ZERO).x, before - 20.0); // half as far
+    Ok(())
+}
+```
+
+### Pitfalls
+
+- World and screen both have y down. The camera has no rotation in this version.
+- Set the clip to `cam.viewport()` before drawing sprites or shapes through the camera. `draw_tiles` keeps inside the
+  viewport by itself, but a `blit_ex` does not.
+- Call `follow` and `update` once per fixed step, not once per frame, so a fast or slow machine follows the same way.
+- The bounds win: with bounds set, `set_center` and `zoom_about` may not land exactly where you asked.
+- A tile set made from a `Surface` draws on surfaces, and one made from a `GpuImage` draws on canvases of that image's
+  context. The compiler catches mixing the two; an image of another context panics.
+- Id 0 is empty, so frame 0 is id 1: use `tile_id`, or name your ids, rather than writing frame numbers into cells.
+- `cells_in` may return one more cell on each side than you expect; treat it as "these might touch", not "these do".
+- After changing cells, `invalidate` them before the next sync, or the collision keeps the old shapes. Changing a
+  tile to another solid tile (a flip, say) changes nothing the collider sees, so it needs no `invalidate`.
+- `World::clear()` removes the collider's bodies too; make a new collider afterwards rather than syncing the old one.
+- A parallax camera is a copy: make it again after every `update`, or the backdrop lags a frame behind.
+
+`python3 python/tilemap_demo.py` puts it all together: a scrolling platformer whose level is tile text with flipped
+and turned tiles, a faded background layer and covers over a secret room and a hidden attic that fade and hide. The
+camera follows with a dead zone and a follow speed inside the level's bounds, zooms about the mouse and shakes on hard
+landings. A tile collider keeps the level in a physics world; crumbling blocks (a bridge over a chasm, stepping stones
+over spikes, and a roof that drops you into the attic) fall when stood on and grow back. Hills and distant clouds
+scroll behind it through `parallax`.
+
+## 15. Particles
+
+Sparks, smoke, dust, rain, snow: effects made of many small things that live for a moment. `brightkiln::particles`
+makes them. An **emitter** makes particles from an `EmitterConfig` (where they appear, how many a second, which way and
+how fast they go, how long they live, and how their size and colour change); you `update` it once per step and draw
+it with `draw_particles`. A **particle set** holds many emitters, updates and draws them together, and plays
+fire-and-forget effects that remove themselves when they are done.
+
+Positions are world coordinates with y down, and angles are degrees clockwise on screen, as everywhere else: 0 points
+right, 90 down and 270 up.
+
+### One-shot effects
+
+Most effects happen once: a puff of dust, a burst of sparks. Give the config a `burst` (made at once), a `rate` of 0
+(no stream after it) and a short `duration` (so the emitter knows it has stopped), and `spawn` it into a set. The set
+starts it and takes it out by itself once its last particle has died.
+
+```rust
+use brightkiln::collide::Vec2;
+use brightkiln::{Color, EmitterConfig, ParticleSet, ParticleShape, ParticleStyle, Surface};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let gone = Color::new(200, 30, 0, 0);
+    let sparks = EmitterConfig {
+        rate: 0.0,
+        burst: 40, // 40 at once, then nothing more
+        duration: 0.05,
+        spread: 360.0,
+        speed: (40.0, 120.0), // every direction, each its own speed
+        gravity: Vec2::new(0.0, 200.0),
+        drag: 1.0, // falling, and slowing down
+        life: (0.3, 0.7),
+        size_start: (4.0, 5.0),
+        size_end: (1.0, 1.0),
+        colors: [Color::new(255, 240, 160, 255), Color::new(255, 120, 20, 255), gone, gone],
+        color_count: 3, // hot, then orange, then gone
+        ..EmitterConfig::default()
+    };
+
+    let mut effects = ParticleSet::new(1); // its seed
+    let mut screen = Surface::new(160, 120);
+    effects.spawn(sparks, Vec2::new(80.0, 60.0))?;
+    assert_eq!(effects.particle_count(), 40);
+    let discs = ParticleStyle::solid(ParticleShape::Disc);
+    for _ in 0..60 { // one second at 60 steps a second
+        effects.update(1.0 / 60.0);
+        screen.fill(Color::new(10, 10, 30, 255));
+        screen.draw_particles(effects.particles(), &discs, None);
+    }
+    assert!(effects.is_empty()); // it removed itself
+    Ok(())
+}
+```
+
+Pairs like `speed: (40.0, 120.0)` are a range: each particle picks its own value in it, which is what makes an effect
+look natural. The same number twice means the same for every particle. The first `color_count` of the four `colors` are
+spread over a life, first at birth and last at death, and blended in between, alpha included, so fading out is just a
+last colour with alpha 0.
+
+### A looping emitter that moves
+
+A torch, an engine, a fountain: an emitter that keeps going. Leave `duration` at 0 so it emits until you `stop` it, and
+`add` it to a set, which takes it over and gives you its id. `get_mut(id)` lends it back to be moved: do that every
+step, before `update`.
+
+```rust
+use brightkiln::collide::Vec2;
+use brightkiln::{Color, Emitter, EmitterConfig, ParticleSet};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let (yellow, red) = (Color::new(255, 220, 120, 255), Color::new(255, 80, 0, 0));
+    let mut flame = Emitter::new(
+        EmitterConfig {
+            rate: 60.0,
+            direction: 270.0,
+            spread: 30.0,
+            speed: (20.0, 50.0),
+            life: (0.3, 0.6),
+            colors: [yellow, red, red, red],
+            color_count: 2,
+            ..EmitterConfig::default()
+        },
+        7,
+    )?;
+    flame.start();
+
+    let mut effects = ParticleSet::new(1);
+    let torch = effects.add(flame)?; // the set owns it now; this is its id
+    let mut player = Vec2::new(40.0, 100.0);
+    for _ in 0..60 {
+        player.x += 2.0; // the player walks right...
+        if let Some(e) = effects.get_mut(torch) {
+            e.set_position(player + Vec2::new(0.0, -16.0))?; // ...carrying the torch
+        }
+        effects.update(1.0 / 60.0);
+    }
+    let e = effects.get_mut(torch).expect("an added emitter stays");
+    assert_eq!(e.position(), Vec2::new(160.0, 84.0));
+    assert!((15..=40).contains(&e.count())); // about half a second's worth of flame is alive
+    e.stop(); // the flame dies down
+    for _ in 0..60 {
+        effects.update(1.0 / 60.0);
+    }
+    assert!(effects.get(torch).is_some_and(|e| e.count() == 0 && e.is_done()));
+    assert_eq!(effects.len(), 1); // it stays until you remove it
+    effects.remove(torch); // which gives the emitter back
+    assert!(effects.get(torch).is_none());
+    Ok(())
+}
+```
+
+An `Emitter` can also be used on its own, without a set: `update` it and draw its `particles()` the same way.
+
+### Local and world space
+
+When an emitter moves, what happens to the particles it has already made? With `Space::World` (the default) they stay
+where they are in the world, so a moving emitter leaves a trail: smoke behind a rocket. With `Space::Local` they move
+along with the emitter: a flame on a torch that a player is carrying.
+
+```rust
+use brightkiln::collide::Vec2;
+use brightkiln::particles::{Emitter, EmitterConfig, Space};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let config = EmitterConfig { rate: 0.0, burst: 1, speed: (0.0, 0.0), ..EmitterConfig::default() };
+    let mut trail = Emitter::new(config, 0)?;
+    let mut carried = Emitter::new(EmitterConfig { space: Space::Local, ..config }, 0)?;
+    for e in [&mut trail, &mut carried] {
+        e.start(); // one particle, at (0, 0)
+        e.set_position(Vec2::new(50.0, 0.0))?; // then the emitter moves
+    }
+    assert_eq!(trail.particles()[0].pos, Vec2::ZERO); // left behind
+    assert_eq!(carried.particles()[0].pos, Vec2::new(50.0, 0.0)); // came along
+    Ok(())
+}
+```
+
+Changing an emitter's config with `set_config` (to switch space, say) keeps its live particles; new ones follow the new
+settings.
+
+### Sprites and sheet frames
+
+Solid squares and discs are cheap and look fine small. For anything else, make the style of a `ParticleSprite`: each
+particle is drawn as the image scaled to the particle's `size` (its width in pixels), turned by its `angle` and tinted
+by its colour. Draw the image in white and let the colours tint it. With a `SpriteSheet`, frames `first` up to
+`first + frames` play once over each particle's life: a raindrop that splashes, a spark that fades through four
+pictures.
+
+```rust
+use brightkiln::collide::Vec2;
+use brightkiln::{Color, Emitter, EmitterConfig, ParticleSprite, ParticleStyle, Rect, SpriteSheet, Surface};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let white = Color::new(255, 255, 255, 255);
+    let mut drops = Surface::new(32, 8); // four 8 x 8 frames, from a drop to a splash
+    for (i, (w, h)) in (0..).zip([(4, 6), (6, 5), (7, 3), (8, 2)]) {
+        drops.rect(Rect { x: i * 8 + (8 - w) / 2, y: (8 - h) / 2, w, h }, white);
+    }
+    let sheet = SpriteSheet::grid(32, 8, 8, 8).expect("the frames fit");
+
+    let faded = Color::new(120, 180, 255, 0);
+    let mut fountain = Emitter::new(
+        EmitterConfig {
+            rate: 80.0,
+            spread: 20.0,
+            speed: (150.0, 190.0),
+            gravity: Vec2::new(0.0, 400.0),
+            life: (1.0, 1.0),
+            size_start: (8.0, 8.0), // the frame's own size...
+            size_end: (12.0, 12.0), // ...growing to half as big again
+            rotation: (-20.0, 20.0), // each turned a little
+            colors: [white, faded, faded, faded],
+            color_count: 2,
+            ..EmitterConfig::default()
+        },
+        3,
+    )?;
+    fountain.set_position(Vec2::new(80.0, 110.0))?;
+    fountain.start();
+    let style = ParticleStyle::sprite(ParticleSprite::frames(&drops, &sheet, 0, 4)); // first 0, 4 frames
+
+    let mut screen = Surface::new(160, 120);
+    for _ in 0..45 {
+        fountain.update(1.0 / 60.0);
+        screen.fill(Color::new(20, 20, 40, 255));
+        screen.draw_particles(fountain.particles(), &style, None);
+    }
+    assert!(fountain.count() > 40);
+    Ok(())
+}
+```
+
+On a GPU canvas the image must be a `GpuImage` of that canvas's context; the sheet can be the same one.
+
+### Glow: additive blending
+
+`with_blend(BlendMode::Add)` adds each particle's colour (times its alpha) to what is already there instead of covering
+it. Where particles overlap they get brighter, up to white, so fire, sparks, magic and light look like they glow. It
+looks best on a dark background; on white it shows nothing. Smoke and dust, which should darken and hide what is
+behind them, keep the usual `BlendMode::Alpha`.
+
+```rust
+use brightkiln::collide::Vec2;
+use brightkiln::{BlendMode, Color, Emitter, EmitterConfig, ParticleShape, ParticleStyle, Surface};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut dot = Emitter::new(
+        EmitterConfig {
+            size_start: (10.0, 10.0),
+            size_end: (10.0, 10.0),
+            colors: [Color::new(200, 80, 0, 255); 4],
+            ..EmitterConfig::default()
+        },
+        0,
+    )?;
+    dot.set_position(Vec2::new(20.0, 20.0))?;
+    dot.burst(1); // one particle, now
+
+    let mut screen = Surface::new(40, 40);
+    screen.fill(Color::new(0, 0, 60, 255));
+    let glow = ParticleStyle::solid(ParticleShape::Square).with_blend(BlendMode::Add);
+    screen.draw_particles(dot.particles(), &glow, None);
+    assert_eq!(screen.get(20, 20), Some(Color::new(200, 80, 60, 255))); // added to the blue
+    screen.draw_particles(dot.particles(), &glow, None);
+    assert_eq!(screen.get(20, 20), Some(Color::new(255, 160, 60, 255))); // twice as bright, and red stops at 255
+    Ok(())
+}
+```
+
+`draw_particles` takes anything that gives `&Particle`s, so particles you make yourself can be drawn too, from a `Vec`
+or a filtered iterator.
+
+The same `tint` and `blend` work on any sprite: they are fields of `BlitOptions` (chapter 11).
+
+### Through the camera
+
+Pass a camera, and particles are drawn as the camera sees them: world positions go to the screen, sizes grow with the
+zoom, nothing is drawn outside the camera's viewport, and particles outside it are skipped quickly. Keep the
+particles in world coordinates, like everything else in the level.
+
+```rust
+use brightkiln::collide::Vec2;
+use brightkiln::{Camera2D, Color, EmitterConfig, ParticleSet, ParticleShape, ParticleStyle, Rect, Surface};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let faded = Color::new(160, 150, 130, 0);
+    let dust = EmitterConfig {
+        rate: 0.0,
+        burst: 10,
+        duration: 0.02,
+        spread: 180.0,
+        speed: (20.0, 40.0),
+        life: (0.5, 0.5),
+        colors: [Color::new(200, 190, 170, 200), faded, faded, faded],
+        color_count: 2,
+        ..EmitterConfig::default()
+    };
+    let puff = Vec2::new(1000.0, 300.0); // world coordinates: far right of the start of the level
+    let mut effects = ParticleSet::new(2);
+    effects.spawn(dust, puff)?;
+
+    let mut screen = Surface::new(320, 180);
+    let mut cam = Camera2D::new(Rect { x: 0, y: 0, w: 320, h: 180 })?;
+    cam.set_center(Vec2::new(1000.0, 280.0))?;
+    cam.set_zoom(2.0)?; // each particle is drawn twice as big
+    cam.update(1.0 / 60.0);
+    effects.update(1.0 / 60.0);
+    screen.fill(Color::new(0, 0, 0, 255));
+    screen.draw_particles(effects.particles(), &ParticleStyle::solid(ParticleShape::Square), Some(&cam));
+    assert_eq!(cam.world_to_screen(puff), Vec2::new(160.0, 130.0)); // where the puff is on screen
+    Ok(())
+}
+```
+
+### Replays: the same seed, the same particles
+
+Every random choice an emitter makes comes from its own seeded generator: give the same seed and the same steps, and
+you get the same particles, bit for bit, every run on the same machine. That makes replays, recorded demos, tests
+and networked games that only send inputs possible. A set seeds the emitters it `spawn`s from its own seed, in order,
+so a set too replays exactly. Keep to whole fixed steps (`update(1.0 / 60.0)`) rather than the frame time, which varies.
+
+For your own random choices (which colour this explosion is, where the next spark flies) use `brightkiln::rng::Rng`,
+which gives the same numbers as the emitters do in Rust, C and Python. An emitter's `rng_state()` can be saved and put
+back with `set_rng_state` to replay its randomness from a point.
+
+```rust
+use brightkiln::collide::Vec2;
+use brightkiln::rng::Rng;
+use brightkiln::{Emitter, EmitterConfig, Particle, ParticleError, ParticleSet};
+
+fn play(seed: u32) -> Result<Vec<Particle>, ParticleError> {
+    let burst = EmitterConfig {
+        rate: 0.0,
+        burst: 20,
+        duration: 0.02,
+        spread: 360.0,
+        speed: (10.0, 60.0),
+        life: (0.2, 0.8),
+        ..EmitterConfig::default()
+    };
+    let mut effects = ParticleSet::new(seed);
+    let mut rng = Rng::new(seed);
+    for step in 0..120 {
+        if step % 30 == 0 { // every half a second, a burst somewhere
+            effects.spawn(burst, Vec2::new(rng.range(0.0, 320.0), rng.range(0.0, 180.0)))?;
+        }
+        effects.update(1.0 / 60.0);
+    }
+    Ok(effects.particles().copied().collect())
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    assert_eq!(play(5)?, play(5)?); // the same seed: the very same particles
+    assert_ne!(play(5)?, play(6)?);
+
+    let mut fountain = Emitter::new(EmitterConfig { spread: 90.0, ..EmitterConfig::default() }, 1)?;
+    let saved = fountain.rng_state();
+    fountain.burst(5);
+    let first = fountain.particles().to_vec();
+    fountain.clear();
+    fountain.set_rng_state(saved); // back to where it was...
+    fountain.burst(5);
+    assert_eq!(fountain.particles(), first); // ...the same five again
+    Ok(())
+}
+```
+
+### Presets: effects in files
+
+Tuning an effect is easier in a text file than in code. A config saves to a **particle preset**, one setting per line,
+named as the `EmitterConfig` fields are, and loads back exactly:
+
+```text
+brightkiln particles 1
+# Dust kicked up on landing.
+shape rect 24 2          # point, rect W H, circle R, ring R, line LEN
+rate 0
+burst 12
+duration 0.02
+life 0.3 0.6             # MIN MAX, or one number for both
+speed 20 60
+direction 270
+spread 120
+gravity 0 120            # X Y
+colors c8b496c8 a0826400 # 1 to 4 colour stops, RRGGBBAA
+```
+
+The first line says what the file is. Settings come in any order, and any you leave out keep their defaults; `#`
+starts a comment. `EmitterConfig::load(path)` and `EmitterConfig::from_text(text)` read one; `save(path)` and
+`to_text()` write every setting, with numbers that read back to the very same value. A mistake is a
+`PresetError::Parse`, whose `line` says where.
+
+```rust
+use brightkiln::{Color, EmitterConfig, PresetError};
+
+const DUST: &str = "brightkiln particles 1
+shape rect 24 2
+rate 0
+burst 12
+duration 0.02
+life 0.3 0.6
+speed 20 60
+spread 120
+gravity 0 120
+colors c8b496c8 a0826400
+";
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let dust = EmitterConfig::from_text(DUST)?;
+    assert!(dust.burst == 12 && dust.color_count == 2 && dust.colors[1] == Color::new(160, 130, 100, 0));
+
+    let heavy = EmitterConfig { burst: 30, ..dust }; // a variant: tweak a preset in code
+    assert_eq!(EmitterConfig::from_text(&heavy.to_text())?, heavy);
+
+    match EmitterConfig::from_text("brightkiln particles 1\nburst 12\nspread 400\n") {
+        Err(PresetError::Parse { line, message }) => {
+            println!("line {line}: {message}"); // line 3: ... must be 0 to 360, not 400
+            assert_eq!(line, 3);
+        }
+        other => panic!("a spread of 400 was taken: {other:?}"),
+    }
+    Ok(())
+}
+```
+
+The particles demo keeps all its effects this way, in `python/presets/`, and P reads the files again, so you can tune
+an effect while it runs. The files are the same in Rust, C and Python.
+
+### Collision: sparks that bounce
+
+Particles can hit things. Set `collision` to `Collision::Die` (removed where they hit) or `Collision::Bounce`, and
+update with `update_colliding(dt, &grid)`, given the level's collision shapes: a `SpatialGrid` (a `TileCollider` keeps
+one in step with a tile layer) or a physics world's `world.grid()`. Bouncing keeps `restitution` of the speed into the
+surface (0 to 1) and takes `friction` of the speed along it (0 to 1) each bounce.
+
+```rust
+use brightkiln::collide::{SpatialGrid, Vec2};
+use brightkiln::particles::{Collision, EmitterConfig, ParticleSet};
+use brightkiln::{SolidTiles, TileBodyOptions, TileCollider, TileLayer};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut level = TileLayer::new(20, 6, 16.0, 16.0)?;
+    level.fill_rect(0, 5, 20, 1, 1); // the ground: y 80 to 96
+    level.fill_rect(12, 3, 3, 2, 1); // a block on it
+    level.fill_rect(0, 0, 1, 5, 1); // walls at both ends
+    level.fill_rect(19, 0, 1, 5, 1);
+    let mut ground = SpatialGrid::new(32.0)?;
+    let mut solid = TileCollider::new(&level, SolidTiles::any(), 16)?;
+    solid.sync_grid(&level, &mut ground, &TileBodyOptions::default())?;
+
+    let sparks = EmitterConfig {
+        rate: 0.0,
+        burst: 40,
+        duration: 0.01,
+        spread: 140.0,
+        speed: (80.0, 260.0),
+        gravity: Vec2::new(0.0, 600.0),
+        life: (1.5, 2.5),
+        collision: Collision::Bounce,
+        restitution: 0.45,
+        friction: 0.25,
+        ..EmitterConfig::default()
+    };
+    let mut effects = ParticleSet::new(3);
+    effects.spawn(sparks, Vec2::new(120.0, 60.0))?;
+    for _ in 0..60 { // a second of the fixed step
+        effects.update_colliding(1.0 / 60.0, &ground);
+    }
+    assert!(effects.particles().all(|p| p.pos.y < 80.0)); // none fell through the ground
+    println!("{} sparks still bouncing", effects.particle_count());
+    Ok(())
+}
+```
+
+Each particle is a point, and every step its move is cast as a line through the grid, so even a spark crossing several
+tiles in one step stops at the first wall, and a zero-thickness segment stops it too. That costs one grid ray per
+particle per step (plus one per bounce, at most four a step), so collision is cheap for hundreds of particles, less so
+for tens of thousands. `collision_mask` picks which layers count, so particles can ignore, say, one-way platforms or
+the player's body. A particle born inside a wall dies with `Die` and moves freely with `Bounce`, so it can fly out; a
+`Space::Local` emitter carrying its particles into a wall is not swept, so its particles may end up inside.
+`Emitter::hits()` counts every bounce and death, handy for a sound on impact. Everything stays deterministic: the same
+seed, steps and shapes give the same particles, bit for bit.
+
+The settings live in presets too (`collision bounce`, `restitution 0.45`, `friction 0.25`, `collision_mask ffffffff`).
+
+### Pitfalls
+
+- A `spawn`ed effect is removed only when it has stopped and its particles have died. With `duration` 0 it never stops
+  by itself: give one-shots a short `duration`, or `stop` them.
+- `colors` always has four entries: `color_count` says how many are used. Forget it and only the first one shows.
+- `size` is the size in pixels at zoom 1: a square's side, a disc's diameter, or a sprite's width.
+- `max_particles` caps each emitter (256 by default); beyond it new particles are dropped, and `dropped()` counts
+  them. Raise it for long-lived or fast streams: rate times the longest life is how many are alive at once.
+- Particles are drawn oldest first, so new ones land on top. To draw smoke under a flame, use two sets (or emitters)
+  and draw the smoke first, as each set is drawn with one style.
+- Update particles in your fixed step, not once per frame, or a fast machine plays effects at a different pace and
+  replays drift.
+- `BlendMode::Add` brightens, so it vanishes on a white background. Use `Alpha` for dark things like smoke.
+
+`python3 python/particles_demo.py` puts it together: a fountain of sprite-sheet droplets, a torch you carry whose
+flame you can switch between local and world space, explosions on demand (sparks that glow and bounce off the hills,
+smoke that drifts up), and snow drifting over a parallax backdrop, all through a following, zooming camera, with live
+particle counts. Every effect is a preset file in `python/presets/`; edit one and press P to see it. Press T to replay
+everything since the last reset from the same seed and see the same frame come out. The tilemap demo uses particles
+too: dust when you land, debris from crumbling blocks that bounces on the tiles, and sparkles from coins.
+
+That is as far as the Rust tutorial goes for now. The rest is written for Python: [the user
+interface](tutorial.md#16-user-interface) is next. From Rust, `cargo doc --open` in the repository documents every
+module with examples (`ui`, `ecs`, `data`), and the guides show Rust beside C and Python: [audio](audio.md),
 [imaging](imaging.md), [the image editor](editor.md), [text](text.md) and [compression](compress.md).

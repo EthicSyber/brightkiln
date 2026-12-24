@@ -9,7 +9,7 @@ example is a complete program: copy it into a file and run it. They are all run 
 (`python/tests/test_docs.py`), so they work as written.
 
 The same tutorial is being written for [Rust](tutorial-rust.md) and for [C](tutorial-c.md), with the same chapters
-(1 to 12 so far).
+(1 to 15 so far).
 
 ## Before you start
 
