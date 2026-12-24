@@ -6,7 +6,8 @@
 Each pad gets a panel (up to four; more are listed) with its name, ids and kind, both sticks, the triggers and every
 standard button, drawn in the standard layout: the bottom face button is "south" whatever its label. R rumbles every
 pad for half a second (where the platform can yet), D toggles the stick deadzones between the defaults and none, Esc
-or closing the window quits. `--frames N` quits after N frames; `--log-stalls` prints any long pause between frames.
+or closing the window quits. `--frames N` quits after N frames; `--log-stalls` prints any long pause between frames;
+`--out FOLDER` opens no window and writes pictures and a log of virtual pads.
 """
 import math
 import os
@@ -99,64 +100,114 @@ class Bot:
             self.pad.set_button(b, b == tap)
 
 
-def main():
-    argv = sys.argv[1:]
-    opts = demo.Options(argv)
-    font = bk.Font.builtin()
-    stats = demo.Stats(opts.log_stalls)
-    pads = gp.Gamepads()
-    bot = Bot(pads) if "--virtual" in argv else None
-    log = []
-    bk.display.set_mode((W, H), "brightkiln gamepad tester")
-    screen = bk.display.get_surface()
-    clock = bk.Clock()
-    print("loop: game-style polling (events, update, draw, flip)", flush=True)
-    running, deadzones = True, True
-    while running:
-        for e in bk.event.get():
-            if e.type == bk.QUIT:
-                print("close requested (the window's close button)", flush=True)
-                running = False
-            elif e.type == bk.KEYDOWN and e.key == bk.K_ESCAPE:
-                print("Esc pressed", flush=True)
-                running = False
-            elif e.type == bk.KEYDOWN and e.key == bk.K_r:
-                for pad in pads.pads():
-                    ok = pads.rumble(pad, 0.6, 0.6, 500)
-                    log.append(f"rumble pad {pad}: {'ok' if ok else 'this pad cannot rumble here yet'}")
-            elif e.type == bk.KEYDOWN and e.key == bk.K_d:
-                deadzones = not deadzones
-                for pad in pads.pads():
-                    pads.set_deadzone(pad, *((gp.DEFAULT_STICK_DEADZONE, gp.DEFAULT_TRIGGER_DEADZONE) if deadzones else (0, 0)))
-                log.append(f"deadzones {'on (the defaults)' if deadzones else 'off'}")
-        dt = stats.tick()
-        if bot:
-            bot.step(dt)
-        for e in pads.update():
-            if e.type in (gp.ADDED, gp.REMOVED):
-                line = f"{repr(e)}  {pads.info(e.pad) or ''}"
-                print(line, flush=True)
-                log.append(line)
-                if e.type == gp.ADDED and not deadzones:
-                    pads.set_deadzone(e.pad, 0, 0)
-            elif e.type != gp.AXIS:
-                log.append(repr(e))
-        del log[:-5]
+class Tester:
+    """The pads, the lines of what happened and the page that shows both."""
 
+    def __init__(self, pads):
+        self.pads, self.font, self.log, self.deadzones = pads, bk.Font.builtin(), [], True
+
+    def say(self, line):
+        print(line, flush=True)
+        self.log.append(line)
+
+    def handle(self, e):
+        """A window event. Returns False to stop."""
+        if e.type == bk.QUIT:
+            print("close requested (the window's close button)", flush=True)
+            return False
+        if e.type == bk.KEYDOWN and e.key == bk.K_ESCAPE:
+            print("Esc pressed", flush=True)
+            return False
+        if e.type == bk.KEYDOWN and e.key == bk.K_r:
+            for pad in self.pads.pads():
+                ok = self.pads.rumble(pad, 0.6, 0.6, 500)
+                self.log.append(f"rumble pad {pad}: {'ok' if ok else 'this pad cannot rumble here yet'}")
+        elif e.type == bk.KEYDOWN and e.key == bk.K_d:
+            self.deadzones = not self.deadzones
+            for pad in self.pads.pads():
+                self.set_deadzones(pad)
+            self.log.append(f"deadzones {'on (the defaults)' if self.deadzones else 'off'}")
+        return True
+
+    def set_deadzones(self, pad):
+        self.pads.set_deadzone(pad, *((gp.DEFAULT_STICK_DEADZONE, gp.DEFAULT_TRIGGER_DEADZONE) if self.deadzones else (0, 0)))
+
+    def step(self):
+        """Reads the pads: what they did since the last frame."""
+        for e in self.pads.update():
+            if e.type in (gp.ADDED, gp.REMOVED):
+                self.say(f"{e!r}  {self.pads.info(e.pad) or ''}")
+                if e.type == gp.ADDED and not self.deadzones:
+                    self.set_deadzones(e.pad)
+            elif e.type != gp.AXIS:
+                self.log.append(repr(e))
+        del self.log[:-5]
+
+    def draw(self, screen):
+        font, connected = self.font, self.pads.pads()
         screen.fill(BG)
-        connected = pads.pads()
-        font.draw(screen, f"gamepad tester   {len(connected)} pad(s)   R rumble   D deadzones {'on' if deadzones else 'off'}   Esc quit",
+        font.draw(screen, f"gamepad tester   {len(connected)} pad(s)   R rumble   D deadzones {'on' if self.deadzones else 'off'}   Esc quit",
                   (14, 10), 16, (255, 220, 120))
         if not connected:
             font.draw(screen, "no gamepad connected: plug one in or connect it over Bluetooth (or run with --virtual)",
                       (14, 60), 15, DIM)
         pw, ph = (W - 36) // 2, 300
         for i, pad in enumerate(connected[:4]):
-            draw_pad(screen, font, pads, pad, 12 + (i % 2) * (pw + 12), 38 + (i // 2) * (ph + 10), pw, ph)
+            draw_pad(screen, font, self.pads, pad, 12 + (i % 2) * (pw + 12), 38 + (i // 2) * (ph + 10), pw, ph)
         if len(connected) > 4:
-            font.draw(screen, f"and {len(connected) - 4} more: ids {connected[4:]}", (14, H - 118), 13, DIM)
-        for i, line in enumerate(log):
+            font.draw(screen, f"and {len(connected) - 4} more: ids {connected[4:]}", (14, H - 111), 13, DIM)
+        for i, line in enumerate(self.log):
             font.draw(screen, line[:110], (14, H - 98 + i * 18), 13, (190, 200, 230))
+
+
+def play(golden):
+    """The run without a window: the pad that plays by itself, and four more that come and one that goes."""
+    pads = gp.Gamepads(virtual_only=True)  # (not the system's: those would change what is drawn)
+    tester, bot, screen, others = Tester(pads), Bot(pads), bk.Surface((W, H)), []
+    keys = {90: bk.K_d, 100: bk.K_r, 200: bk.K_d}
+    tester.draw(screen)
+    golden.shot("no-pads", screen)
+    for i in range(1, 241):
+        if i in keys:
+            tester.handle(bk.Event(bk.KEYDOWN, key=keys[i]))
+        if i == 60:
+            others = [pads.add_virtual("second pad", "playstation"), pads.add_virtual("third pad", "nintendo"),
+                      pads.add_virtual("", "unknown"), pads.add_virtual("fifth pad", "xbox")]
+            others[0].set_stick("left", 0.1, -0.1)  # inside the deadzone, until D takes it away
+            others[1].set_button(gp.BUTTON_NORTH, True)
+        if i == 180:
+            others[0].remove()
+        bot.step(1 / 60)
+        tester.step()
+        golden.log(f"frame {i}: {' | '.join(tester.log[-2:])}")
+        if i % 40 == 0:
+            tester.draw(screen)
+            golden.shot(f"frame-{i:03}", screen)
+    pads.close()
+
+
+def main():
+    argv = sys.argv[1:]
+    opts = demo.Options(argv)
+    if opts.out:
+        golden = demo.Golden(opts.out)
+        play(golden)
+        golden.close()
+        return
+    stats, pads = demo.Stats(opts.log_stalls), gp.Gamepads()
+    tester, bot = Tester(pads), Bot(pads) if "--virtual" in argv else None
+    bk.display.set_mode((W, H), "brightkiln gamepad tester")
+    screen, clock = bk.display.get_surface(), bk.Clock()
+    print("loop: game-style polling (events, update, draw, flip)", flush=True)
+    running = True
+    while running:
+        for e in bk.event.get():
+            running = tester.handle(e) and running
+        dt = stats.tick()
+        if bot:
+            bot.step(dt)
+        tester.step()
+        tester.draw(screen)
         bk.display.flip()
         clock.tick(60)
         if opts.frames is not None and stats.frames >= opts.frames:

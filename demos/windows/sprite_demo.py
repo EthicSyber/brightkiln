@@ -11,7 +11,7 @@ inside its panel. A radar badge is drawn offscreen each frame and then used as a
 `gpu.Canvas.to_image()` on the GPU, a plain Surface in software). The same `Scene.draw` draws on a software Surface or a GPU Canvas, with the same pixels.
 
 Left/Right turn the walker, Up/Down make it bigger or smaller, Space turns it upside down, a click moves it there,
-Esc quits. See demo_common.py for `--frames`, `--log-stalls` and `--fps`.
+Esc quits. See demo_common.py for `--frames`, `--log-stalls`, `--fps` and `--out FOLDER` (no window: pictures and a log).
 """
 import math
 import os
@@ -85,7 +85,7 @@ class Scene:
         bk.draw.circle(off, (20, 50, 30), (24, 24), 23)
         bk.draw.circle(off, (60, 200, 90), (24, 24), 23, 2)
         a = t * 2
-        bk.draw.line(off, (120, 255, 150), (24, 24), (round(24 + 19 * math.cos(a)), round(24 + 19 * math.sin(a))), 3)
+        bk.draw.line(off, (120, 255, 150), (24, 24), (demo.half_up(24 + 19 * math.cos(a)), demo.half_up(24 + 19 * math.sin(a))), 3)
         bk.draw.circle(off, (240, 220, 80), (34, 16), 3)
         return off.to_image() if gpu_target else off
 
@@ -148,9 +148,35 @@ def handle(e, scene, stats):
     return True
 
 
+def play(golden):
+    """The run without a window: five seconds at 60 frames a second, with the keys and a click on the way."""
+    scene, stats, sheet = Scene(), demo.Stats(False), make_sheet()
+    golden.shot("sheet", sheet)
+    surface = bk.Surface((W, H))
+    events = {40: bk.Event(bk.KEYDOWN, key=bk.K_UP), 70: bk.Event(bk.KEYDOWN, key=bk.K_LEFT),
+              110: bk.Event(bk.KEYDOWN, key=bk.K_SPACE), 170: bk.Event(bk.MOUSEBUTTONDOWN, button=1, pos=(700, 300)),
+              200: bk.Event(bk.KEYDOWN, key=bk.K_DOWN), 210: bk.Event(bk.KEYDOWN, key=bk.K_RIGHT),
+              220: bk.Event(bk.KEYDOWN, key=bk.K_SPACE), 299: bk.Event(bk.KEYDOWN, key=bk.K_ESCAPE)}
+    for i in range(1, 301):
+        if i in events:
+            go_on = handle(events[i], scene, stats)
+            golden.log(f"frame {i}: event {events[i].type}, goes on {'yes' if go_on else 'no'}")
+        scene.step(1 / 60)
+        if i % 60 == 0:
+            scene.draw(surface, sheet, i / 60)
+            golden.shot(f"frame-{i:03}", surface)
+            golden.log(f"frame {i}: at {scene.x:.3f} going {'left' if scene.dir < 0 else 'right'}, size {scene.size:.1f}, "
+                       f"{'upside down' if scene.upside_down else 'upright'}, cell {scene.walk.frame}")
+
+
 def main():
     argv = sys.argv[1:]
     opts, use_gpu = demo.Options(argv), "--gpu" in argv
+    if opts.out:
+        golden = demo.Golden(opts.out)
+        play(golden)
+        golden.close()
+        return
     font = bk.Font.builtin()
     scene, stats, clock = Scene(), demo.Stats(opts.log_stalls), [0.0]
     sheet_surface = make_sheet()

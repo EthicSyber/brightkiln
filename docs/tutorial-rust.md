@@ -357,6 +357,15 @@ time with `set_vsync(mode)`, which returns the mode it got: a system without the
 `python3 demos/windows/window_demo.py` shows all of this live: a panel that reflows as the window changes, with the
 mode, sizes, scale, vsync and monitors, and the monitor's video modes to pick from.
 
+On macOS 26, a debug build of your own program panics when it asks about a monitor ("invalid message send ... expected
+return to have type code 'q'"): a check in the window library's bindings that release builds do not have. Turn it off for
+that one crate in your `Cargo.toml`:
+
+```toml
+[profile.dev.package."objc2@0.4.1"]
+debug-assertions = false
+```
+
 ### More than one window
 
 A tool window or a second view is another `Display` (or `GpuDisplay`). Each window has its own events, so poll each

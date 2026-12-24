@@ -7,12 +7,12 @@ byte for byte, on the same machine (the tests compare them), so any of them can 
 From the repository's root, after `cargo build --release` (`--features gpu` for the GPU windows):
 
 ```sh
-python3 demos/ecs/ecs_demo.py                      # Python (it loads the library from target/release)
-cargo run --release --example image_lab -- out     # Rust: the demo's name (with --features gpu for a GPU window)
+python3 demos/windows/sprite_demo.py               # Python (it loads the library from target/release)
+cargo run --release --example sprite_demo          # Rust: the demo's name (add --features gpu for a GPU window)
 
-# C, on Linux and the Mac
-cc -O2 -ffp-contract=off -Iinclude demos/imaging/image_lab.c -Ltarget/release -lbrightkiln -lm -o image_lab
-LD_LIBRARY_PATH=target/release DYLD_LIBRARY_PATH=target/release ./image_lab out
+# C, on Linux and the Mac (add -DBK_GPU for a GPU window, with the library built with --features gpu)
+cc -O2 -ffp-contract=off -Iinclude demos/windows/sprite_demo.c -Ltarget/release -lbrightkiln -lm -o sprite_demo
+LD_LIBRARY_PATH=target/release DYLD_LIBRARY_PATH=target/release ./sprite_demo
 ```
 
 `-ffp-contract=off` keeps the C compiler from joining a multiplication and an addition into one rounding (ARM compilers
@@ -22,13 +22,13 @@ do), which Rust and Python never do: without it a demo works, but its files can 
 
 | Demo | Shows | In |
 |---|---|---|
-| `windows/bounce` | a bouncing ball: the callback loop beside the polling loop (arrows, click, Esc) | Python |
-| `windows/bounce_gpu` | the same in a GPU window | Rust, Python |
-| `windows/window_demo` | window modes, exclusive fullscreen, following surfaces, vsync, a second window, cursors, dropped files | Python |
-| `windows/sprite_demo` | an animated sprite sheet: walking, flipping, spinning, fading, clipping, drawing into an image | Python |
-| `input/input_demo` | everything the library reports from the keyboard, the mouse and the window | Python |
-| `input/gamepad_demo` | connected pads and their live state (`--virtual`: no pad needed) | Python |
-| `input/actions_demo` | a game read through input actions, with a controls screen | Python |
+| `windows/bounce` | a bouncing ball: the callback loop beside the polling loop (arrows, click, Esc) | Rust, C, Python |
+| `windows/bounce_gpu` | the same in a GPU window | Rust, C, Python |
+| `windows/window_demo` | window modes, exclusive fullscreen, following surfaces, vsync, a second window, cursors, dropped files | Rust, C, Python |
+| `windows/sprite_demo` | an animated sprite sheet: walking, flipping, spinning, fading, clipping, drawing into an image | Rust, C, Python |
+| `input/input_demo` | everything the library reports from the keyboard, the mouse and the window | Rust, C, Python |
+| `input/gamepad_demo` | connected pads and their live state (`--virtual`: no pad needed) | Rust, C, Python |
+| `input/actions_demo` | a game read through input actions, with a controls screen | Rust, C, Python |
 | `collision/collide_demo` | collision and physics: a platformer and a top-down room, with a debug view | Python |
 | `tiles/tilemap_demo` | a scrolling tile-map platformer through a following, zooming camera (its level: `tilemap_level.txt`) | Python |
 | `particles/particles_demo` | a fountain, a carried torch, explosions and snow, with replays (its effects: `presets/`) | Python |
@@ -43,10 +43,16 @@ do), which Rust and Python never do: without it a demo works, but its files can 
 | `editor/editor_lab` | the image editor's library end to end, with no window | Rust, C, Python |
 | `editor/image_editor` | the image editor app: its window, or its demo script (`image_editor.txt`) run with `--script OUT` | Rust, C, Python |
 
-`common/` holds what the windowed demos share: their options, the frame counter and the main loops. Those options:
+`common/` holds what the demos with a window share, once in each language: `demo_common` has their options, the frame
+counter, drawing on either renderer, the two main loops and the runs without a window; `ball` is the two bounce demos'
+ball and `pads` names a gamepad's buttons. Their options:
 
 - `--poll`: the polling loop instead of the callback loop. On a Mac a polling loop freezes while you hold the window.
 - `--gpu`: a GPU window.
 - `--frames N`: quits after N frames; `--fps N`: the callback loop's rate; `--log-stalls`: prints every pause over 100 ms.
+- `--out FOLDER`: no window. The demo plays on a fixed step and writes what it drew (PNG files) and what it did
+  (`log.txt`) into the folder: the files the tests compare. Several play a script, the text file beside them
+  (`actions_demo.txt`): keys, clicks, pad buttons and when to take a picture, the same file for the three languages.
+  `demo_common.py`'s `play` lists its words. (The labs take the folder as their only argument.)
 
 `examples/` keeps what is not a demo: the bench and the programs that write reference files for the tests.

@@ -483,6 +483,22 @@
   `bounce_gpu`, as in Python). `python/tests/test_demo_files.py` holds the folders, the list and Cargo.toml together, and
   names the demos still to be written in a language. Removed: `python/demo.py`, a check of the first drawing calls from
   before the test suite. No library code changed.
+- 0.36 5b2: the window and input demos in Rust, C and Python: `bounce`, `bounce_gpu`, `sprite_demo`, `window_demo`,
+  `input_demo`, `gamepad_demo` and `actions_demo`, each whole in each language (both loops, both window kinds, every
+  option). `--out FOLDER` runs a demo without a window, on a fixed step, and writes its pictures and a log; the three
+  versions write the same files, byte for byte. Where a demo is played, all three play one script beside it
+  (`actions_demo.txt`, `window_demo.txt`). `demos/common/` holds what they share in each language: options, the frame
+  counter, one set of drawing calls for a surface and a GPU canvas, the two loops and the script player.
+  `python/tests/test_demo_versions.py` compares the files and runs the Rust and C versions in windows. In Python,
+  `actions_demo` places its gems with brightkiln's own `Rng`, and `input_demo`, `gamepad_demo` and the ball are classes
+  that run without a window. No library code changed.
+- 0.36 5b2, fixed on the way: Esc did nothing in `window_demo` while its list of video modes had the focus (the UI takes
+  the key and gives a `back` event, which the demo ignored); in `gamepad_demo` the line listing a fifth pad was drawn over
+  the panels' edge.
+- 0.36 5b2, fixed on the way: on macOS 26 a debug build panicked as soon as it asked about a monitor (`monitor_info`, the
+  current monitor, a mode change): winit's bindings check each message against the system's declaration in debug builds
+  only, and one of them now differs in sign. `Cargo.toml` turns that check off for the one crate (objc2 0.4.1); a program
+  that depends on brightkiln needs the same two lines for its own debug builds on a Mac (in the Rust tutorial).
 
 ## 0.35.0 (2026-12-11)
 

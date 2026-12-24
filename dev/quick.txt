@@ -1,16 +1,7 @@
-# piece 0.36 5b1: "File dialogs" and the demo folders
+# piece 0.36 5b2: the window and input demos in Rust, C and Python
 features gpu
-test editor_guide
-test editor_lab
-test image_editor
-test image_lab
-test text_lab
-doc RustTutorial
 pytest test_demo_files.py
-pytest test_docs.py
+pytest test_demo_versions.py
 pytest test_demos.py
 pytest test_window_demo.py
-pytest test_image_editor.py
-pytest test_image_lab.py
-pytest test_text_lab.py
-pytest test_editor_lab.py
+pytest test_gpu_screen.py

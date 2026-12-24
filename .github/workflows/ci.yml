@@ -134,7 +134,7 @@ jobs:
           cc -Wall -Wextra -Werror -DBK_GPU -DBK_WINDOW -Iinclude tests/c/gpu_display_smoke.c -Ltarget/release -lbrightkiln -o gpu_display_smoke
           LD_LIBRARY_PATH=target/release xvfb-run -a ./gpu_display_smoke | tee gpu_display_smoke.txt
           grep -q "gpu display smoke ok" gpu_display_smoke.txt
-          BRIGHTKILN_REQUIRE_GPU=1 BRIGHTKILN_REQUIRE_DISPLAY=1 xvfb-run -a python -m pytest python/tests/test_gpu.py python/tests/test_gpu_window.py python/tests/test_gpu_screen.py python/tests/test_run.py python/tests/test_demos.py python/tests/test_docs.py python/tests/test_keys.py python/tests/test_input.py -q
+          BRIGHTKILN_REQUIRE_GPU=1 BRIGHTKILN_REQUIRE_DISPLAY=1 xvfb-run -a python -m pytest python/tests/test_gpu.py python/tests/test_gpu_window.py python/tests/test_gpu_screen.py python/tests/test_run.py python/tests/test_demos.py python/tests/test_demo_versions.py python/tests/test_docs.py python/tests/test_keys.py python/tests/test_input.py -q
       - name: GPU/software diffs on failure
         if: failure()
         uses: actions/upload-artifact@v4

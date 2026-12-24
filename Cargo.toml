@@ -56,6 +56,36 @@ path = "demos/audio/sound_demo.rs"
 required-features = ["audio"]
 
 [[example]]
+name = "bounce"
+path = "demos/windows/bounce.rs"
+required-features = ["window"]
+
+[[example]]
+name = "sprite_demo"
+path = "demos/windows/sprite_demo.rs"
+required-features = ["window"]
+
+[[example]]
+name = "input_demo"
+path = "demos/input/input_demo.rs"
+required-features = ["window"]
+
+[[example]]
+name = "gamepad_demo"
+path = "demos/input/gamepad_demo.rs"
+required-features = ["window"]
+
+[[example]]
+name = "actions_demo"
+path = "demos/input/actions_demo.rs"
+required-features = ["window"]
+
+[[example]]
+name = "window_demo"
+path = "demos/windows/window_demo.rs"
+required-features = ["window"]
+
+[[example]]
 name = "bounce_gpu"
 path = "demos/windows/bounce_gpu.rs"
 required-features = ["gpu", "window"]
@@ -77,6 +107,12 @@ proptest = { version = "=1.5.0", default-features = false, features = ["std"] }
 
 [profile.dev]
 overflow-checks = true
+
+# winit's bindings to the Mac compare every message with the system's own declaration in debug builds, and macOS 26 declares
+# one of them (walking the list of screens) as signed where they say unsigned: a debug build that asked about a monitor
+# panicked. The two are the same bits; a release build never had the check.
+[profile.dev.package."objc2@0.4.1"]
+debug-assertions = false
 
 # Runs on the main thread (winit requires it), so it provides its own `main`.
 [[test]]

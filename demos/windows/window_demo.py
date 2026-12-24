@@ -17,7 +17,9 @@ the right face button goes back, the top one opens the second window and the lef
 `--frames N` quits after N frames, `--log-stalls` prints any long pause between frames, and `--tour-frames N` sets
 how many frames each step of `--tour` lasts (60 by default; a step that changes the window mode or following also
 waits until the window reports the change and has stopped resizing for 1 s, asking again after 2 s and going on
-after 5 s); `--no-exclusive` leaves exclusive fullscreen out of the tour.
+after 5 s); `--no-exclusive` leaves exclusive fullscreen out of the tour. `--out FOLDER` opens no window: a made-up one
+does what the demo asks while window_demo.txt plays, a script of keys, clicks, drops and resizes, and pictures and a log
+are written.
 
 How it is built (see the tutorial's "Windows and the display" chapter):
 
@@ -44,6 +46,7 @@ How it is built (see the tutorial's "Windows and the display" chapter):
   waiting for the window to report the change it asked for (mode changes can take a moment, such as a fullscreen
   animation).
 """
+import copy
 import os
 import sys
 
@@ -124,7 +127,7 @@ def read_info(win, target_size, monitors=None, monitor=None, modes=None):
     if monitors is None:
         monitors, monitor = win.get_monitors(), win.get_current_monitor()
         modes = win.list_modes()
-    return WindowInfo(win.get_window_mode(), (round(ww / scale), round(wh / scale)), target_size, scale,
+    return WindowInfo(win.get_window_mode(), (demo.half_up(ww / scale), demo.half_up(wh / scale)), target_size, scale,
                       win.get_follow(), win.get_vsync() if is_gpu else None, win.get_vsync_modes() if is_gpu else [],
                       monitors, monitor, modes, win.is_mode_changing())
 
@@ -174,7 +177,7 @@ class Game:
     def __init__(self, tour=False, tour_frames=TOUR_FRAMES, exclusive=True):
         self.ctl = actions.Actions(DEFAULTS)
         self.ui = u = ui.Ui(W, H)
-        self.running, self.log, self.requests = True, [], []
+        self.running, self.log, self.said_lines, self.requests = True, [], [], []
         self.acc, self.ticks, self.frames = 0.0, 0, 0
         self.info, self.base_scale = WindowInfo(), 1.0
         self.picked = None  # index into info.modes
@@ -282,6 +285,7 @@ class Game:
         print(line, flush=True)
         self.log.append(line)
         del self.log[:-4]
+        self.said_lines.append(line)
         self.ui.set_text(self.said, line[:70])
 
     # ---- the look
@@ -421,7 +425,7 @@ class Game:
         if e.type == bk.VIDEORESIZE:
             return f"{name} {e.size[0]} x {e.size[1]} px, scale {e.scale:g}"
         if e.type == bk.TEXTINPUT:
-            return f"{name} {e.text!r}"
+            return f"{name} {demo.quoted(e.text)}"
         if e.type in (bk.DROPFILE, bk.DROPHOVER):
             return f"{name} #{e.index} {os.path.basename(e.path or '')}"
         if e.pos is not None:
@@ -519,7 +523,9 @@ class Game:
         if c.pressed("cursor"):
             self.next_cursor()
         while (ev := u.poll()) is not None:
-            if ev.widget == self.list and ev.kind == "changed":
+            if ev.kind == "back":  # Esc while the list has the focus: the UI took it
+                self.back()
+            elif ev.widget == self.list and ev.kind == "changed":
                 keys = u.selection(self.list)
                 if keys:
                     self.pick(keys[0])
@@ -623,7 +629,7 @@ class Game:
         f, x, y, px = self.font, int(14 * k), int(12 * k), int(16 * k)
         f.draw(target, f"second window, id {self.second_id}", (x, y), int(22 * k), TITLE)
         y += int(32 * k)
-        f.draw(target, f"window {round(w / scale)} x {round(h / scale)} (logical)", (x, y), px, (220, 230, 240))
+        f.draw(target, f"window {demo.half_up(w / scale)} x {demo.half_up(h / scale)} (logical)", (x, y), px, (220, 230, 240))
         y += int(22 * k)
         f.draw(target, f"surface {w} x {h} px, scale {scale:g}", (x, y), px, (220, 230, 240))
         y += int(26 * k)
@@ -633,9 +639,107 @@ class Game:
             f.draw(target, line[:48], (x, y), int(14 * k), (220, 230, 240))
 
 
+class Scripted:
+    """The Game with a made-up window that does what it asks at once: what window_demo.txt plays."""
+
+    def __init__(self, golden):
+        self.golden, self.game, self.next_id = golden, Game(), 2
+        self.monitor = bk.Monitor("made-up screen", (0, 0), (1920, 1080), 120000, 1.0)
+        modes = [bk.VideoMode((2560, 1440), 32, 60000), bk.VideoMode((1920, 1080), 32, 120000),
+                 bk.VideoMode((1920, 1080), 32, 59940), bk.VideoMode((1280, 720), 24, 0)]
+        self.info = WindowInfo(monitors=[self.monitor], monitor=0, modes=modes)
+        self.game.set_info(copy.copy(self.info))
+
+    @property
+    def said(self):
+        return self.game.said_lines
+
+    def handle(self, e):
+        if e.type == bk.VIDEORESIZE:
+            self.info.window_size, self.info.scale = e.window_size, e.scale
+            if self.info.follow:
+                self.info.surface_size = e.size
+        return self.game.handle(e)
+
+    def step(self, dt):
+        self.game.step(dt)
+        self.obey()
+
+    def obey(self):
+        """Does what the game asked of the window, and logs it."""
+        info, game = self.info, self.game
+        for name, value in game.take_requests():
+            if name == "mode":
+                info.mode, shown = value, MODE_NAMES[value]
+            elif name == "exclusive":
+                info.mode, shown = bk.EXCLUSIVE, mode_text(value)
+            elif name == "follow":
+                info.follow, shown = value, "on" if value else "off"
+            elif name == "vsync":
+                info.vsync, shown = value, VSYNC_NAMES[value]
+            else:
+                shown = "open" if value else "closed"
+                game.second_id = self.next_id if value else 0
+                self.next_id += value
+            game.said_lines.append(f"asked: {name} {shown}")
+        game.set_info(copy.copy(info))  # (the game compares it with the one before)
+
+    def state(self):
+        rows = "; ".join(f"{name}: {text}" for name, text in self.game.status_lines())
+        return f"{rows}; picked {self.game.ui.text(self.game.picked_label)}; running: {'yes' if self.game.running else 'no'}"
+
+    def draw(self, target):
+        self.game.draw(target)
+
+    def word(self, word, rest):
+        """The script's own words: `drop KIND WINDOW INDEX PATH` (KIND: hover, drop or cancel), `vsync MODE...` (a GPU
+        window's: the first is on, all are offered), `modes none`, `second EVENT ...` (key NAME, motion X Y, resize W H
+        SCALE, text TEXT or close) and `second-shot NAME W H SCALE`."""
+        game, args = self.game, rest.split(" ")
+        if word == "drop":
+            kind = {"hover": bk.DROPHOVER, "drop": bk.DROPFILE, "cancel": bk.DROPCANCEL}[args[0]]
+            path = None if args[0] == "cancel" else " ".join(args[3:])
+            e = bk.Event(kind, window=int(args[1]), index=int(args[2]), path=path)
+            game.handle(e) if e.window == 1 else game.handle_second(e)
+        elif word == "vsync":
+            by_name = {n: v for v, n in VSYNC_NAMES.items()}
+            self.info.vsync, self.info.vsync_modes = by_name[args[0]], [by_name[a] for a in args]
+        elif word == "modes":
+            self.info.modes = []
+        elif word == "second":
+            what = args[0]
+            if what == "key":
+                code = next(c for c, n in bk.KEY_NAMES.items() if n == " ".join(args[1:]))
+                e = bk.Event(bk.KEYDOWN, key=code, window=2, mods=0)
+            elif what == "motion":
+                e = bk.Event(bk.MOUSEMOTION, pos=(int(args[1]), int(args[2])), window=2)
+            elif what == "resize":
+                e = bk.Event(bk.VIDEORESIZE, size=(int(args[1]), int(args[2])), scale=float(args[3]), window=2)
+            elif what == "text":
+                e = bk.Event(bk.TEXTINPUT, text=" ".join(args[1:]), window=2)
+            else:
+                e = bk.Event(bk.QUIT, window=2)
+            go_on = game.handle_second(e)
+            game.said_lines.append(f"second: {game.second_events[-1]}, stays open: {'yes' if go_on else 'no'}")
+        elif word == "second-shot":
+            surface = bk.Surface((int(args[1]), int(args[2])))
+            game.draw_second(surface, float(args[3]))
+            self.golden.shot(args[0], surface)
+        else:
+            raise ValueError(f"the script has a word this demo does not know: {word}")
+        self.obey()
+
+
 def main():
     argv = sys.argv[1:]
     opts, use_gpu = demo.Options(argv), "--gpu" in argv
+    if opts.out:
+        golden = demo.Golden(opts.out)
+        scripted = Scripted(golden)
+        demo.play(golden, demo.read_text(demo.beside(__file__, "window_demo.txt")), scripted, (W, H))
+        scripted.game.close()
+        golden.close()
+        return
     tour_frames = int(argv[argv.index("--tour-frames") + 1]) if "--tour-frames" in argv else TOUR_FRAMES
     stats = demo.Stats(opts.log_stalls)
     pads = gp.Gamepads()
@@ -714,6 +818,7 @@ def main():
 
     def frame(target):
         game.step(stats.tick(), pads)
+        game.said_lines.clear()
         apply(game.take_requests())
         refresh()
         win.set_cursor(game.cursor())  # after input, so it is the cursor for where the pointer is now

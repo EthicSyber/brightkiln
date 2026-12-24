@@ -2281,3 +2281,19 @@ GitHub). None of this applies on the maintainer's Mac.
 - A save dialog driven by keys: the name's stem is selected when it opens; `primary+a` before typing a name with its
   extension.
 - While checks run on one tree, write the next piece in a `git worktree` with its own `CARGO_TARGET_DIR`.
+
+## The demos in three languages (0.36, 5b2)
+
+- Write the Python version's run without a window first, then Rust (clippy finds the rest), then C (built with
+  `-fsanitize=address,undefined` while writing); `diff` the three `log.txt` before looking at pictures. A small script that
+  builds, runs and compares one demo takes about a minute a round.
+- What makes three languages differ: `math.hypot` (Python's rounds its own way: `length` is a square root everywhere),
+  `round` (halves to even: `half_up`), `repr` of text (`quoted`), `random` (use brightkiln's `Rng`), `%g` (Rust has none:
+  `short`), and positions kept in `f32` (the demos work in `f64` and round when they call the library).
+- In C, `BkBlitOptions`' area counts only with `BK_BLIT_AREA` in `flags`.
+- A script is a text file played by all three, so the input cannot differ; a word of a demo's own (`pad`, `drop`) goes to
+  the demo. Printed paths and the system's error texts stay out of logs.
+- The sandbox cannot see a Mac's debug-only panics (objc2 checks messages when its own `debug_assertions` are on). What a
+  profile gives each crate on a Mac shows without its toolchain: `RUSTC_BOOTSTRAP=1 cargo build --unit-graph -Z
+  unstable-options --target aarch64-apple-darwin` (5b2).
+- `target/release/libbrightkiln.so` can be a link into another worktree's `target` while no library code changes.

@@ -13,7 +13,8 @@ for each way); Backspace or the left face button clears a row. A clash with anot
 input, keep both or cancel. The screen also saves the bindings to a file, loads them back and resets the defaults;
 Ctrl+S and Ctrl+O (Cmd on a Mac) save and load too, chords that do not also move the ship down with S.
 Keyboard, mouse (click a row) and pads all work. Esc quits from the game. `--frames N` quits after N frames;
-`--log-stalls` prints any long pause between frames.
+`--log-stalls` prints any long pause between frames; `--out FOLDER` opens no window: it plays actions_demo.txt, a script of
+keys, clicks and pad buttons, and writes pictures and a log.
 
 The game never looks at a key code or a pad button: everything goes through `brightkiln.actions`, so a rebinding is
 seen everywhere at once. The controls screen is built from `brightkiln.ui` widgets: its focus is the selection,
@@ -24,7 +25,6 @@ as tutorial section 12 shows.
 """
 import math
 import os
-import random
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -33,7 +33,7 @@ import brightkiln as bk
 import demo_common as demo
 from brightkiln import actions
 from brightkiln import gamepad as gp
-from brightkiln import ui
+from brightkiln import particles, ui
 
 W, H = 900, 600
 BG, PANEL, EDGE, TEXT, DIM, HOT, GOLD = (14, 16, 26), (28, 32, 48), (70, 80, 110), (235, 235, 245), (140, 150, 180), (250, 190, 70), (255, 220, 90)
@@ -237,14 +237,14 @@ class Controls:
             try:
                 with open(g.path, "w", encoding="utf-8") as f:
                     f.write(self.ctl.save())
-                g.say(f"saved to {g.path}")
+                g.say(f"saved to {g.shown_path}")
             except OSError as e:
                 g.say(f"could not save: {e}")
         elif item == "load":
             try:
                 with open(g.path, encoding="utf-8") as f:
                     self.ctl.load(f.read())  # all or nothing: a bad file changes nothing
-                g.say(f"loaded {g.path}")
+                g.say(f"loaded {g.shown_path}")
             except (OSError, ValueError) as e:
                 g.say(f"could not load: {e}")
         elif item == "reset":
@@ -334,20 +334,22 @@ class Game:
 
     def __init__(self, pads, path=None, seed=1):
         self.pads, self.path = pads, path or default_path()
+        self.shown_path = self.path
         self.ctl = actions.Actions(DEFAULTS)
-        self.menu, self.running, self.log = None, True, []
-        self.pad_kind = "unknown"
-        self.rng = random.Random(seed)
+        self.menu, self.running, self.log, self.said = None, True, [], []
+        self.pad_kind, self.vpad, self.font = "unknown", None, bk.Font.builtin()
+        self.rng = particles.Rng(seed)
         self.x, self.y, self.face, self.dash, self.cool, self.score = W / 2, H / 2, (1.0, 0.0), 0.0, 0.0, 0
         self.gems = [self.new_gem() for _ in range(5)]
 
     def new_gem(self):
-        return (self.rng.randrange(40, W - 40), self.rng.randrange(80, H - 40))
+        return (40 + self.rng.below(W - 80), 80 + self.rng.below(H - 120))
 
     def say(self, line):
         print(line, flush=True)
         self.log.append(line)
         del self.log[:-4]
+        self.said.append(line)
 
     def handle(self, e):
         """A window event: to the actions (they ignore what they do not use). Returns False to stop."""
@@ -387,21 +389,42 @@ class Game:
         self.dash = max(0.0, self.dash - dt)
         speed = 280 * (0.35 if c.down("slow") else 1.0)
         if self.dash:
-            n = math.hypot(*self.face) or 1.0
+            n = demo.length(*self.face) or 1.0
             vx, vy, speed = self.face[0] / n, self.face[1] / n, 1100
         self.x = min(max(self.x + vx * speed * dt, 16), W - 16)
         self.y = min(max(self.y + vy * speed * dt, 60), H - 16)
         for i, (gx, gy) in enumerate(self.gems):
-            if math.hypot(gx - self.x, gy - self.y) < 26:
+            if demo.length(gx - self.x, gy - self.y) < 26:
                 self.gems[i] = self.new_gem()
                 self.score += 1
 
-    def draw(self, target, font):
+    def state(self):
+        rows = "; ".join(f"{n}: {', '.join(self.ctl.bindings(n)) or 'none'}" for n in REBINDABLE)
+        return f"at {self.x:.3f}, {self.y:.3f}, gems {self.score}, pad {self.pad_kind}; {rows}"
+
+    def word(self, word, rest):
+        """The script's own word, `pad`: `pad add KIND NAME`, `pad stick X Y` (the left one) and `pad tap BUTTON`."""
+        what, _, rest = rest.partition(" ")
+        if (word, what) == ("pad", "add"):
+            kind, _, name = rest.partition(" ")
+            self.vpad = self.pads.add_virtual(name, kind)
+        elif (word, what) == ("pad", "stick"):
+            x, y = rest.split()
+            self.vpad.set_stick("left", float(x), float(y))
+        elif (word, what) == ("pad", "tap"):
+            for down in (True, False):
+                self.vpad.set_button(gp.BUTTON_NAMES.index(rest), down)
+                self.step(1 / 60)
+        else:
+            raise ValueError(f"the script has a word this demo does not know: {word} {what}")
+
+    def draw(self, target, font=None):
+        font = font or self.font
         target.fill(BG)
         for gx, gy in self.gems:
             bk.draw.polygon(target, (90, 220, 200), [(gx, gy - 10), (gx + 8, gy), (gx, gy + 10), (gx - 8, gy)])
         fx, fy = self.face
-        n = math.hypot(fx, fy) or 1.0
+        n = demo.length(fx, fy) or 1.0
         fx, fy = fx / n, fy / n
         x, y = int(self.x), int(self.y)
         colour = (255, 255, 255) if self.dash else (240, 170, 60)
@@ -434,6 +457,15 @@ def main():
     argv = sys.argv[1:]
     opts, use_gpu = demo.Options(argv), "--gpu" in argv
     path = argv[argv.index("--bindings") + 1] if "--bindings" in argv else None
+    if opts.out:
+        golden = demo.Golden(opts.out)
+        with gp.Gamepads(virtual_only=True) as pads:
+            game = Game(pads, golden.path("controls.txt"))
+            game.shown_path = "controls.txt"
+            demo.play(golden, demo.read_text(demo.beside(__file__, "actions_demo.txt")), game, (W, H))
+            game.ctl.close()
+        golden.close()
+        return
     font = bk.Font.builtin()
     stats = demo.Stats(opts.log_stalls)
     pads = gp.Gamepads()
@@ -447,6 +479,7 @@ def main():
         if bot:
             bot.step(dt)
         game.step(dt)
+        game.said.clear()
         game.draw(target, font)
         return game.running and (opts.frames is None or stats.frames < opts.frames)
 

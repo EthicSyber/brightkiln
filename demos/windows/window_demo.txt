@@ -1,0 +1,87 @@
+# What window_demo plays without a window (--out FOLDER): a made-up window does what the demo asks of it.
+# demo_common.py (and .rs, .h) says what the words do; drop, vsync, modes, second and second-shot are this demo's own.
+frames 1
+state
+shot start
+# window modes: each key again goes back
+tap f11
+state
+tap f11
+tap m
+tap escape
+tap shift+f11
+tap w
+# another video mode, with a click and with the keys
+click 1 760 130
+tap shift+f11
+tap w
+tap tab
+tap up
+tap return
+state
+# following off and on, and the vsync modes a GPU window offers
+tap v
+vsync FIFO MAILBOX IMMEDIATE
+tap v
+tap v
+tap f
+state
+shot modes
+tap f
+# the cursor over the cells, forced, and back
+move 900 550
+frames 1
+state
+tap c
+tap c
+tap c
+state
+shot cursor
+tap c
+tap c
+tap c
+tap c
+tap c
+tap c
+tap c
+tap c
+tap c
+tap c
+tap c
+state
+# files dragged over both windows, one drop given up
+drop hover 1 0 /home/someone/pictures/holiday.png
+drop hover 1 1 /home/someone/pictures/a folder with a rather long name/and a file.png
+drop cancel 1 0
+drop drop 1 0 /home/someone/pictures/holiday.png
+drop drop 2 0 /tmp/a "quoted" name.txt
+frames 1
+shot drops
+# the second window and its events
+tap n
+state
+second motion 3 4
+second motion 40 60
+second key a
+second text a
+second resize 840 600 2
+second-shot second-2x 840 600 2
+second-shot second-1x 420 300 1
+second key escape
+state
+tap n
+second close
+# a screen twice as dense, then a small window
+resize 1960 1400 2
+frames 1
+state
+shot dense
+resize 820 660 1
+frames 1
+shot small
+modes none
+frames 1
+tap shift+f11
+state
+tap escape
+state

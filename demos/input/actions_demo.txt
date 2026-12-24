@@ -1,0 +1,91 @@
+# What actions_demo plays without a window (--out FOLDER): the game first, then its controls screen, with keys, a pad and
+# the mouse. demo_common.py (and .rs, .h) says what the words do; `pad` is this demo's own.
+state
+shot start
+down d
+frames 30
+down s
+frames 20
+up d
+state
+tap space
+frames 8
+shot dash
+up s
+down left shift
+down left
+frames 30
+up left
+up left shift
+state
+pad add playstation test pad
+frames 1
+pad stick 0.6 -0.8
+frames 40
+pad tap south
+frames 15
+state
+shot pad
+pad stick 0 0
+# the controls screen: dash also with K, heard by listening
+pad tap start
+shot controls
+tap down
+tap down
+tap return
+frames 30
+shot listening
+tap k
+# A clashes with move_x's pair: move it, then keep both, then cancel
+tap return
+tap a
+shot clash
+tap return
+tap return
+tap w
+tap backspace
+tap return
+tap s
+tap escape
+state
+# an axis from a stick, from two pad buttons and from two keys; a key and a button do not make a pair
+tap up
+tap up
+tap return
+pad stick 0.9 0
+frames 1
+pad stick 0 0
+tap return
+pad tap west
+pad tap north
+tap return
+tap j
+tap l
+tap return
+tap i
+pad tap south
+tap return
+frames 400
+state
+shot axis
+# save, reset and load; then with the mouse
+tap ctrl+s
+pad tap west
+state
+click 1 70 330
+state
+shot reset
+tap ctrl+o
+state
+click 1 70 195
+click 3 70 125
+state
+click 1 70 330
+click 1 70 363
+frames 5
+down d
+frames 30
+up d
+state
+shot end
+tap escape
