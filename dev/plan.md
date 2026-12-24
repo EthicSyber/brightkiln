@@ -655,6 +655,15 @@ drifted (16 of them, from 1c1 to 1c3's changes of results and out-parameters): `
 now holds them to the header. Seen, not changed: the UI's modifier bits (`BK_UI_MOD_CTRL` 1) and the window's
 (`BK_MOD_CTRL` 2) differ, which an example of its own got wrong at first; listed below.
 
+## 5a4: done
+
+`docs/tutorial-rust.md` and `docs/tutorial-c.md`, chapters 1 to 12, each ending with where chapters 13 to 22 are
+meanwhile (in 5a5 to 5a7: move that closing paragraph and the "so far" sentence at the top of all three down as
+chapters come, and take them out in 5a7). `test_the_tutorials_have_the_same_chapters` holds the outlines together; its
+`chapters >= 12` goes up with each piece. No library code changed, and nothing in it had to: what C and Rust lack next to
+Python is written round, not added (no `render` making a sized surface, no outline width for circles, no clock pacing
+a polling loop in C). The README does not name the two tutorials yet (5a7).
+
 ## Between 0.36 and 0.37
 
 Once 0.36 is released and pushed, we stop and revisit some items before starting 0.37. So far:

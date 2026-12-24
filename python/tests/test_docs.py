@@ -166,6 +166,31 @@ def test_the_guides_show_every_language():
     assert not done, f"these have every language now; take them out of NOT_IN_EVERY_LANGUAGE: {done}"
 
 
+# The tutorial in each language: tutorial.md (Python) is whole, the others are being written, a chapter at a time.
+TUTORIALS = {"tutorial.md": "python", "tutorial-rust.md": "rust", "tutorial-c.md": "c"}
+
+
+def test_the_tutorials_have_the_same_chapters():
+    """The same headings at the same levels in the same order, as far as each is written (which is to the end of a
+    chapter), and an example in the same sections."""
+    def outline(doc):
+        text = open(os.path.join(DOCS, doc), encoding="utf-8").read()
+        levels = [len(m.group(1)) for m in re.finditer(r"^(#{2,6}) ", FENCE.sub("", text), re.M)]
+        parts = sections(text)[1:]  # (after the page's title and what comes before the first heading)
+        assert len(levels) == len(parts) and len(parts) > 10, f"{doc}: the headings were not found"
+        return [(level, heading, TUTORIALS[doc] in languages) for level, (heading, languages) in zip(levels, parts)]
+
+    whole = outline("tutorial.md")
+    for doc in ("tutorial-rust.md", "tutorial-c.md"):
+        written = outline(doc)
+        for there, here in zip(whole, written):
+            assert here == there, f"{doc} has {here} where tutorial.md has {there} (level, heading, has an example)"
+        assert len(written) <= len(whole), f"{doc} has sections that tutorial.md does not: {written[len(whole):]}"
+        assert len(written) == len(whole) or whole[len(written)][0] == 2, f"{doc} stops inside a chapter"
+        chapters = sum(level == 2 for level, _, _ in written) - 1  # ("Before you start" is not one)
+        assert chapters >= 12, f"{doc} has only {chapters} chapters"
+
+
 def anchors(text):
     """The anchors GitHub gives a page's headings."""
     found, counts, fence = set(), {}, False

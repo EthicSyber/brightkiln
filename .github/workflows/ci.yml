@@ -111,6 +111,9 @@ jobs:
       - run: cargo test --no-default-features --features gpu --test gpu_golden
         env:
           BRIGHTKILN_REQUIRE_GPU: "1"      # fail, rather than skip, if the driver is missing
+      - run: cargo test --features gpu --doc   # the gpu module's examples and the Rust tutorial's
+        env:
+          RUSTDOC: "${{ github.workspace }}/scripts/rustdoc_merged.sh"
       - run: xvfb-run -a cargo test --features gpu --test gpu_window
         env:
           BRIGHTKILN_REQUIRE_DISPLAY: "1"  # a window that cannot open is a failure here

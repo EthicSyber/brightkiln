@@ -448,6 +448,15 @@
   return null, lists and names their count), and the text guide named a `bk_error_message` that does not exist; the doc
   tests now compare every C call written in the docs with the header. Fixed on the way: `mac_scan_check.sh` says so
   when its program did not run, rather than taking that for a fast one.
+- 0.36 5a4: the tutorial in Rust (`docs/tutorial-rust.md`) and in C (`docs/tutorial-c.md`), chapters 1 to 12: from a
+  first picture through windows, input, a small game, timers, the GPU and sprites to input actions, with the Python
+  tutorial's chapters and sections, written for each language (a Rust game as a struct with a step and a frame, timers
+  as ids to look up, C state behind the callbacks' pointer). Every example is a complete program: Rust's are doc tests
+  (those that open windows compiled only), C's are built and run, windows, GPU and all. The doc tests check that the
+  three tutorials have the same headings in the same order as far as they are written, with examples in the same
+  sections. `test_all.sh` and CI now run the doc tests with the `gpu` feature: the `gpu` module's examples were in no
+  full run before. Fixed on the way: the Python tutorial's text example drew its label and its two lines over the
+  heading, and the C examples' frame budget ended only one of an example's two polled windows.
 
 ## 0.35.0 (2026-12-11)
 

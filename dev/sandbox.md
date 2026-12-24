@@ -2226,7 +2226,7 @@ GitHub). None of this applies on the maintainer's Mac.
   first time); its assembly builds with `clang -target arm64-apple-macos14 -c`. Its limit is a guess until it has run
   on the Mac with the setting off and on.
 - C examples in the docs that open windows are tagged like Python's (```` ```c window ````, `gpu`) and built with
-  `tests/c/doc_budget.h` in front, which ends their loops: polling sees `BK_EV_QUIT` at the sixth empty poll, a run
+  `tests/c/doc_budget.h` in front, which ends their loops: polling sees `BK_EV_QUIT` at every sixth empty poll, a run
   loop stops after six frames.
 - `test_docs.py` checks that a guide's section with an example has all three languages (`NOT_IN_EVERY_LANGUAGE` lists
   the rest and must shrink with them), that `#anchors` exist as GitHub makes them, and that renamed C names are gone.
@@ -2248,3 +2248,18 @@ GitHub). None of this applies on the maintainer's Mac.
   the header by argument count, strings and comments taken out first. It does not see a changed type or meaning.
 - cbindgen copies the docs of a type C sees into the header, Rust examples included (`Surface`, `Display`): put an
   example on a method (`Surface::new`) or the module instead. `check_header.sh` catches it.
+
+## The Rust and C tutorials (0.36, 5a4)
+
+- The Rust tutorial is included for doc tests only with both `window` and `gpu` (one file, so one `cfg`): run
+  `cargo test --features gpu --doc -- RustTutorial`. Headless and default runs do not see it; `test_all.sh`'s and CI's
+  `gpu` doc step does.
+- While writing, extract the examples into a scratch crate's `src/bin/` (a path dependency on the repo, its own
+  `[workspace]`, the repo's `Cargo.lock` copied) and run clippy there: every error at once, with its line, and lints that
+  doc tests do not show. The same binaries run the windowed examples under Xvfb for a few seconds each, which the
+  tests never do.
+- Rust doc tests run in the repository's root: examples save into `std::env::temp_dir()`. C's and Python's run in a
+  temporary folder, so they save beside themselves.
+- C examples build here with gcc and clang (`-Wextra`, `-Wpedantic`), since the Mac's `cc` is clang.
+- `doc_budget.h` gives `BK_EV_QUIT` at every sixth empty poll, not once: an example polling two windows needs one for
+  each.

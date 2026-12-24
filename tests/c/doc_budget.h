@@ -1,6 +1,7 @@
 /* Included before the C examples of the docs that open windows (python/tests/test_docs.py, "```c window"), as
  * docs_runner.py is for the Python ones: loops that would run until the window is closed end by themselves. A polling
- * loop sees BK_EV_QUIT once a window has had no more events a few times; a run loop stops after a few frames.
+ * loop sees BK_EV_QUIT each time a few polls found no events (so with several windows, each is asked to close in its
+ * turn); a run loop stops after a few frames.
  * The default sound output is a silent one ("```c sound"), so no sound card is needed. Everything else is the real
  * library. */
 #ifndef BK_DOC_BUDGET_H
@@ -15,7 +16,7 @@
 static int bk_doc_idle_polls;
 
 static inline int32_t bk_doc_quit(BkInputEvent *out) {
-  if (++bk_doc_idle_polls != BK_DOC_FRAMES || !out) return 0;
+  if (++bk_doc_idle_polls % BK_DOC_FRAMES || !out) return 0;
   memset(out, 0, sizeof *out);
   out->kind = BK_EV_QUIT;
   return 1;

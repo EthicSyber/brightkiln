@@ -4,8 +4,12 @@ This walks you from your first picture to a small game, then shows how to open w
 fullscreen, sharp on high-DPI screens), how to draw on the GPU, how to animate, turn and scale sprites, how to read
 input through actions, how to make things collide, how to scroll a camera over a tile map, how to make particle
 effects, how to build a user interface, how to keep a game in an entity world, how to read and write data files
-(JSON, XML, CSV and a binary form), how to play sound and music, and how to work with photos and image files. Every example is a complete program: copy it into a file and run it.
-They are all run by the test suite (`python/tests/test_docs.py`), so they work as written.
+(JSON, XML, CSV and a binary form), how to play sound and music, and how to work with photos and image files. Every
+example is a complete program: copy it into a file and run it. They are all run by the test suite
+(`python/tests/test_docs.py`), so they work as written.
+
+The same tutorial is being written for [Rust](tutorial-rust.md) and for [C](tutorial-c.md), with the same chapters
+(1 to 12 so far).
 
 ## Before you start
 
@@ -113,13 +117,13 @@ import brightkiln as bk
 font = bk.Font.builtin()
 
 width, height = font.size("Hello, brightkiln!", 32)        # measure before drawing
-card = bk.Surface((width + 40, height + 40))
+card = bk.Surface((width + 40, height + 80))
 card.fill((16, 18, 28))
 font.draw(card, "Hello, brightkiln!", (20, 20), 32, (255, 255, 255))   # top-left of the text at (20, 20)
 
 label = font.render("score: 42", 20, (240, 170, 60))       # a Surface sized to fit
-card.blit(label, (20, height + 10))
-font.draw(card, "two\nlines", (width - 60, 20), 16)         # "\n" starts a new line
+card.blit(label, (20, height + 30))
+font.draw(card, "two\nlines", (width - 20, height + 26), 16)  # "\n" starts a new line
 bk.image.save(card, "text.png")
 ```
 

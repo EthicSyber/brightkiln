@@ -4,7 +4,8 @@
 //! every scale, the tools to make them (scene editors, modeling and animation, image and video editors) and media
 //! processing (images, audio, video, data). Everything it does is reachable from three languages: Rust (this
 //! crate), C (the header `include/brightkiln.h`, described in `docs/c-api.md`) and Python (the `brightkiln`
-//! package, a thin layer over the C ABI, described in `docs/reference.md` and `docs/tutorial.md`).
+//! package, a thin layer over the C ABI, described in `docs/reference.md`). `docs/` has a tutorial for each:
+//! `tutorial-rust.md`, `tutorial-c.md` and `tutorial.md` (Python).
 //!
 //! # A first program
 //!
@@ -134,6 +135,11 @@ struct TextGuide;
 #[doc = include_str!("../docs/compress.md")]
 #[allow(dead_code)]
 struct CompressGuide;
+// And the Rust tutorial's. Its examples open windows and draw on the GPU, so it takes both features.
+#[cfg(all(doctest, feature = "window", feature = "gpu"))]
+#[doc = include_str!("../docs/tutorial-rust.md")]
+#[allow(dead_code)]
+struct RustTutorial;
 #[cfg(feature = "audio")]
 mod ffi_audio;
 #[cfg(feature = "audio")]

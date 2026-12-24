@@ -167,6 +167,8 @@ step "clippy (gpu + window)"; cargo clippy --features gpu --all-targets -- -D wa
 step "GPU renderer vs software renderer (skips if no GPU adapter)"; cargo test --no-default-features --features gpu --test gpu_golden
 step "canvas view on the GPU vs software (skips if no GPU adapter)"; cargo test --no-default-features --features gpu --test imaging_doc_view the_gpu
 step "canvas view from C on the GPU vs software (skips if no GPU adapter)"; cargo test --no-default-features --features gpu --test ffi_imaging_doc_view the_gpu
+step "doc tests with the gpu feature (the gpu module, the Rust tutorial; windows are only compiled)"
+RUSTDOC="$RUSTDOC_TESTS" cargo test --features gpu --doc
 step "GPU window smoke test (opens a window briefly; skips if there is no display)"
 if [ -n "$DISPLAY" ] || [ "$(uname)" = "Darwin" ] || ! command -v xvfb-run >/dev/null; then
   cargo test --features gpu --test gpu_window
