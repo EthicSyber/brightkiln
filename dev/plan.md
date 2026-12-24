@@ -680,6 +680,21 @@ call back into the same `BkUi`, and its yes-or-no calls are compared with 1. Rus
 built-in font again, since a doc test has no font file beside it. Next: 5a7, chapters 17 to 22, then the closing
 paragraphs and the "so far" sentences go, and the README last.
 
+## 5a7: done
+
+Chapters 17 to 22 in both, 29 examples each; the tutorials are whole, the "so far" sentences and closing paragraphs are
+gone, and the README names all three. No library code changed. Three of chapter 18's headings were renamed in all of
+them so that they fit every language: "Plain values" (was "Plain Python objects"), "Mapping to your own types" ("your
+own classes") and "The other languages" ("From Rust and C"). `test_the_tutorials_have_the_same_chapters` now asks for
+equal outlines; `tests/editor_guide.rs` checks the editor chapter of all three; `tests/c/doc_budget.h` turns
+`bk_editor_run` into a short script, so C's window example runs without a window.
+
+Fixed on the way: `contrast` 0.1 in tutorial.md and 0.2 in imaging.md flattened the picture (1 is unchanged).
+
+Noticed, for the revisit after 0.36: C has no way to map data to a struct (the tutorial writes a function per type over
+`bk_data_object_find` and `bk_data_node_pos`); a table of fields, as components have, would do both directions. 5a is
+done: `scripts/test_all.sh` runs after piece 5. Next: 5b1, in a fresh chat.
+
 ## Between 0.36 and 0.37
 
 Once 0.36 is released and pushed, we stop and revisit some items before starting 0.37. So far:

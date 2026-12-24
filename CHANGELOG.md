@@ -467,6 +467,13 @@
   shortcuts, dialogs, colour pickers, thumbnail grids, property inspectors and animation, with 24 more examples in
   each. Rust implements the row and property sources as traits and shares its data through an `Arc<Mutex>`; C gives
   them as structs of callbacks. All are built and run, but for Rust's two windowed examples (compiled only).
+- 0.36 5a7: chapters 17 to 22 of the Rust and C tutorials, which completes them: entities and systems, data formats,
+  sound and music, images and photos, the image editor and what to do when something goes wrong, with 29 more
+  examples in each. Rust's components and mapped types come from macros, C's from field lists and small functions of
+  the program's own. The tests now hold all three tutorials to the same sections, and the editor chapter's scripts
+  and pictures in each to the demo's. The README names the three tutorials.
+- 0.36 5a7, fixed on the way: the Python tutorial and the imaging guide gave `brightness_contrast` a contrast of 0.1
+  and 0.2, which makes a picture almost flat grey (1 is unchanged); they now raise it (1.1 and 1.2).
 
 ## 0.35.0 (2026-12-11)
 

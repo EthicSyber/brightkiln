@@ -1,11 +1,11 @@
 # brightkiln tutorial (Rust)
 
-This walks you from your first picture to a small game, then shows how to open windows (several of them,
-fullscreen, sharp on high-DPI screens), how to draw on the GPU, how to animate, turn and scale sprites, how to read
-input through actions, how to make things collide, how to scroll a camera over a tile map, how to make particle
-effects, and how to build a user interface. The same tutorial exists for [Python](tutorial.md) and for
-[C](tutorial-c.md), with the same chapters. Chapters 17 to 22 are written for Python only so far; until they are here,
-the guides and `cargo doc` show each area from Rust (listed at the end of chapter 16).
+This walks you from your first picture to a small game, then shows how to open windows (several of them, fullscreen,
+sharp on high-DPI screens), how to draw on the GPU, how to animate, turn and scale sprites, how to read input through
+actions, how to make things collide, how to scroll a camera over a tile map, how to make particle effects, how to
+build a user interface, how to keep a game's things as entities, how to read and write data files, how to play sound
+and music, how to work with images and photos, and how to use the image editor. The same tutorial exists for
+[Python](tutorial.md) and for [C](tutorial-c.md), with the same chapters.
 
 Every example is a complete program: copy it into `src/main.rs` and run it. They are all built by the test suite, and
 the ones that open no window are run as well, so they work as written.
@@ -4407,7 +4407,1412 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 - **An animated widget is clicked where it was.** Offsets and opacity change drawing only; animate the size or change
   the layout to move what is hit.
 
-That is as far as the Rust tutorial goes for now. The rest is written for Python: [entities and
-systems](tutorial.md#17-entities-and-systems) is next. From Rust, `cargo doc --open` in the repository documents every
-module with examples (`ecs`, `data`), and the guides show Rust beside C and Python: [audio](audio.md),
-[imaging](imaging.md), [the image editor](editor.md), [text](text.md) and [compression](compress.md).
+## 17. Entities and systems
+
+For a game with many things in it, `brightkiln::ecs` keeps them as **entities** (small ids) with **components** (your
+structs) and runs your game logic as **systems** over them, once per fixed step. Everything comes out in a fixed order,
+so the same inputs give the same game.
+
+### Components and queries
+
+A component is a struct wrapped in `bk_component!`, which lets the world list its fields (that is what saving and the
+inspector use); the struct must have a `Default`. The built-ins (`Name`, `Transform2D`, ...) are always there. A query
+names what it wants as a tuple of references and gives each matching entity with them.
+
+```rust
+use brightkiln::bk_component;
+use brightkiln::ecs::{Name, World};
+
+bk_component! {
+    #[derive(Clone, Debug, Default, PartialEq)]
+    pub struct Health { pub hp: i32, pub max: i32 }
+}
+bk_component! {
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    pub struct Team { pub blue: bool }
+}
+
+fn main() {
+    let mut world = World::new();
+    let hero = world.spawn();
+    world.insert(hero, Name::new("hero"));
+    world.insert(hero, Health { hp: 7, max: 10 });
+    world.insert(hero, Team { blue: true });
+    let goblin = world.spawn();
+    world.insert(goblin, Health { hp: 3, max: 3 });
+
+    assert_eq!(world.get::<Health>(hero), Some(&Health { hp: 7, max: 10 }));
+    if let Some(mut health) = world.get_mut::<Health>(hero) {
+        health.hp = 8;
+    }
+    let with_health: Vec<_> = world.query::<&Health>().into_iter().map(|(e, _)| e).collect();
+    assert_eq!(with_health, [hero, goblin]);
+    let no_team: Vec<_> = world.query::<&Health>().without::<Team>().into_iter().map(|(e, _)| e).collect();
+    assert_eq!(no_team, [goblin]);
+
+    let before = world.tick();
+    world.advance_tick();
+    for (_, (mut health, team)) in world.query_mut::<(&mut Health, &Team)>() {
+        health.hp += if team.blue { 1 } else { 0 };
+    }
+    let changed: Vec<_> = world.query::<&Health>().changed::<Health>(before).into_iter().map(|(e, _)| e).collect();
+    assert_eq!(changed, [hero]);
+}
+```
+
+`changed` and `added` find components changed or added after a tick: writing through a `Mut` marks the component. The
+world's tick advances before each system, so a system asks for changes since `ctx.last_run`.
+
+### Systems, commands and events
+
+A `Schedule` runs named systems in order. A system is a function or closure over the world and a `SystemCtx`. A query
+borrows the world, so spawning, destroying and adding or removing components while you go through one is done with the
+system's **commands**, which are applied when it returns. Events are components too; they are sent to everyone and kept
+for two steps, and each system reads each one once.
+
+```rust
+use brightkiln::bk_component;
+use brightkiln::ecs::{Destroyed, Entity, EventCursor, Schedule, SystemCtx, World};
+
+bk_component! {
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    pub struct Health { pub hp: i32 }
+}
+bk_component! {
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    pub struct Hurt { pub who: Entity, pub amount: i32 }
+}
+
+fn poison(world: &mut World, _ctx: &mut SystemCtx) {
+    let sick: Vec<Entity> = world.query::<&Health>().into_iter().map(|(e, _)| e).collect();
+    for who in sick {
+        world.send_event(Hurt { who, amount: 2 });
+    }
+}
+
+fn apply_damage(world: &mut World, ctx: &mut SystemCtx) {
+    let hits: Vec<Hurt> = ctx.read::<Hurt>(world).into_iter().copied().collect();
+    for hurt in hits {
+        if let Some(mut health) = world.get_mut::<Health>(hurt.who) {
+            health.hp -= hurt.amount;
+            if health.hp <= 0 {
+                ctx.commands.destroy(hurt.who);
+            }
+        }
+    }
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut world = World::new();
+    let (a, b) = (world.spawn(), world.spawn());
+    world.insert(a, Health { hp: 3 });
+    world.insert(b, Health { hp: 10 });
+
+    let mut schedule = Schedule::new();
+    schedule.add("damage", apply_damage)?;
+    schedule.add_before("damage", "poison", poison)?;
+    assert_eq!(schedule.names(), ["poison", "damage"]);
+    for _ in 0..2 {
+        schedule.run(&mut world, 1.0 / 60.0)?;
+    }
+    assert!(!world.alive(a));
+    assert_eq!(world.get::<Health>(b), Some(&Health { hp: 6 }));
+
+    let mut gone = EventCursor::new();
+    let destroyed: Vec<Entity> = world.read_events::<Destroyed>(&mut gone).iter().map(|d| d.entity).collect();
+    assert_eq!(destroyed, [a]);
+    Ok(())
+}
+```
+
+### The hierarchy and transforms
+
+Entities form a tree. A `Transform2D` is relative to the parent; `propagate_transforms` works out every entity's
+`GlobalTransform2D` in the world (angles in degrees, clockwise on screen). `destroy` takes the children with it;
+`destroy_keep_children` hands them to the grandparent where they were. `set_parent`'s last argument is the place among
+the siblings: `usize::MAX` puts the child last.
+
+```rust
+use brightkiln::collide::Vec2;
+use brightkiln::ecs::{propagate_transforms, GlobalTransform2D, Transform2D, World};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut world = World::new();
+    let (ship, turret) = (world.spawn(), world.spawn());
+    world.insert(ship, Transform2D { angle: 90.0, ..Transform2D::at(Vec2::new(100.0, 50.0)) });
+    world.insert(turret, Transform2D::at(Vec2::new(10.0, 0.0)));
+    world.set_parent(turret, Some(ship), usize::MAX)?;
+    propagate_transforms(&mut world);
+    let at = world.get::<GlobalTransform2D>(turret).unwrap().pos;
+    assert!((at.x - 100.0).abs() < 1e-3 && (at.y - 60.0).abs() < 1e-3); // 10 to its right, turned 90 degrees
+    assert_eq!((world.children(ship), world.roots()), (vec![turret], vec![ship]));
+
+    world.set_parent_keep_global(turret, None, usize::MAX)?; // detach, staying put
+    propagate_transforms(&mut world);
+    assert_eq!(world.parent(turret), None);
+    assert!((world.get::<GlobalTransform2D>(turret).unwrap().pos.y - 60.0).abs() < 1e-3);
+    Ok(())
+}
+```
+
+### Saving worlds
+
+A world turns into readable text and back; loading adds the entities after the ones already there, and returns the new
+roots. The text names components, so register yours in the world that loads (inserting one registers it too).
+
+```rust
+use brightkiln::bk_component;
+use brightkiln::ecs::{Name, World};
+
+bk_component! {
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    pub struct Coins { pub count: u32 }
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let file = std::env::temp_dir().join("brightkiln_level.world");
+    let mut world = World::new();
+    let hero = world.spawn();
+    world.insert(hero, Name::new("hero"));
+    world.insert(hero, Coins { count: 12 });
+    world.save(&file)?;
+
+    let mut again = World::new();
+    again.register::<Coins>()?; // loading needs the same components
+    let roots = again.load(&file)?;
+    assert_eq!(again.get::<Coins>(roots[0]), Some(&Coins { count: 12 }));
+    assert_eq!(again.get::<Name>(roots[0]), Some(&Name::new("hero")));
+
+    let e = again.load_text("brightkiln-world 1\nentity #1\n  Nope x=1\n").unwrap_err();
+    assert_eq!(e.line, 3);
+    println!("{e}");
+    Ok(())
+}
+```
+
+A **prefab** is a template entity (with its children) that the world keeps by name: `define_prefab(name, root)`
+makes one from an entity (which becomes its first instance), and `instantiate(name, parent)` makes another. Prefabs are
+saved with the world, and each instance is written as its differences from its prefab. The same world, prefabs included,
+can also be written as JSON, XML or the binary form (`to_json`, `save_data`, `load_json`, `load_data_file`), on its own
+or inside a bigger file such as a save game (chapter 18):
+
+```rust
+use brightkiln::data::WriteOptions;
+use brightkiln::ecs::{Name, World};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut world = World::new();
+    let coin = world.spawn();
+    world.insert(coin, Name::new("coin"));
+    world.define_prefab("Coin", coin)?;
+    let first = world.instantiate("Coin", None)?;
+    world.insert(first, Name::new("lucky coin")); // an instance that differs from its prefab
+    let text = world.to_text();
+    let json = world.to_json(&WriteOptions::compact())?;
+
+    let mut again = World::new();
+    let roots = again.load_json(&json)?;
+    assert_eq!(again.prefab_names(), ["Coin"]);
+    assert_eq!(again.get::<Name>(roots[1]), Some(&Name::new("lucky coin")));
+    assert!(text.contains("prefab \"Coin\"") && text.contains("entity \"lucky coin\" from \"Coin\""));
+    Ok(())
+}
+```
+
+### Built-in components, syncs and drawing
+
+The built-in components cover the usual game objects: `Velocity`, `Sprite`, `SpriteAnim`, `Collider`, `Emitter`
+and `CameraFollow`. **Syncs** connect them to the physics world, animations, particles and the camera; each is a
+system, so a whole game step is one `Schedule`, in this order. A sync shares what it drives with the rest of your
+program through an `Arc<Mutex<...>>`:
+
+```rust
+use brightkiln::collide::{self, BodyKind, Vec2};
+use brightkiln::ecs::{self, AnimSync, CameraFollow, CameraSync, Collider, PhysicsSync, Schedule};
+use brightkiln::ecs::{Sprite, SpriteAnim, SystemCtx, Transform2D, World};
+use brightkiln::{Animation, Camera2D, Color, Playback, Rect, SpriteSheet, Surface};
+use std::sync::{Arc, Mutex};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut world = World::new();
+    let hero = world.spawn();
+    world.insert(hero, Transform2D::at(Vec2::new(80.0, 20.0)));
+    world.insert(hero, Collider::rect(BodyKind::Dynamic, 8.0, 8.0));
+    world.insert(hero, Sprite { pivot: Vec2::new(4.0, 4.0), ..Sprite::new(1) }); // image 1: the number is yours
+    world.insert(hero, SpriteAnim::new("walk"));
+    world.insert(hero, CameraFollow::default());
+
+    let mut physics = collide::World::new(64.0)?;
+    physics.set_gravity(Vec2::new(0.0, 300.0));
+    let camera = Arc::new(Mutex::new(Camera2D::new(Rect { x: 0, y: 0, w: 160, h: 120 })?));
+    let mut anims = AnimSync::new();
+    anims.add_clip("walk", Animation::new(&[0, 1], 0.1, Playback::Loop).expect("two frames"));
+
+    let mut step = Schedule::new();
+    step.add("velocity", |w: &mut World, ctx: &mut SystemCtx| ecs::integrate_velocity(w, ctx.dt))?;
+    step.add("physics", PhysicsSync::new(Arc::new(Mutex::new(physics))))?;
+    step.add("transforms", |w: &mut World, _: &mut SystemCtx| ecs::propagate_transforms(w))?;
+    step.add("animation", anims)?;
+    step.add("camera", CameraSync::new(camera.clone()))?;
+    for _ in 0..30 {
+        step.run(&mut world, 1.0 / 60.0)?;
+    }
+
+    let mut picture = Surface::new(16, 8);
+    picture.fill(Color::new(250, 200, 60, 255));
+    let sheet = SpriteSheet::grid(16, 8, 8, 8).expect("two frames of 8 x 8");
+    let mut screen = Surface::new(160, 120);
+    let camera = camera.lock().unwrap();
+    let image = |key: u32| (key == 1).then_some((&picture, Some(&sheet)));
+    ecs::draw_sprites(&mut screen, &ecs::sprite_draws(&world), Some(&camera), &image);
+    assert!(world.get::<Transform2D>(hero).unwrap().pos.y > 20.0); // it fell
+    assert_eq!(world.get::<Sprite>(hero).unwrap().frame, 1); // and walked
+    Ok(())
+}
+```
+
+`ecs::draw_sprites_gpu` draws the same list onto a GPU `Canvas` (with `GpuImage` pictures). An `EmitterSync` makes
+particle emitters from named presets the same way.
+
+### Inspecting a world
+
+An editor shows a world with `ecs::Outliner` (the hierarchy, in a tree) and `ecs::EntityInspector` (one entity's
+components, editable). Both are sources for the UI of chapter 16, so they share the world through an
+`Arc<Mutex<World>>`:
+
+```rust
+use brightkiln::collide::Vec2;
+use brightkiln::ecs::{Entity, EntityInspector, Name, Outliner, Transform2D, World};
+use brightkiln::ui::Ui;
+use std::sync::{Arc, Mutex};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut world = World::new();
+    let hero = world.spawn();
+    world.insert(hero, Name::new("hero"));
+    world.insert(hero, Transform2D::at(Vec2::new(10.0, 20.0)));
+    let world = Arc::new(Mutex::new(world));
+
+    let mut ui = Ui::new(480, 320);
+    let tree = ui.add_tree(ui.root())?;
+    ui.set_view_source(tree, Box::new(Outliner::new(world.clone())))?;
+    let panel = ui.add_inspector(ui.root())?;
+    ui.set_inspector_source(panel, Some(Box::new(EntityInspector::new(world.clone(), hero))))?;
+    ui.layout();
+    assert_eq!(ui.view_row_count(tree), Some(1));
+
+    // Another entity was picked: give the panel an inspector for it (here, for none: it shows nothing).
+    ui.set_inspector_source(panel, Some(Box::new(EntityInspector::new(world, Entity::default()))))?;
+    Ok(())
+}
+```
+
+## 18. Data formats
+
+Games and tools keep a lot outside their code: levels, settings, saves, tables of enemies, data from the web.
+`brightkiln::data` reads and writes four formats with one set of calls: **JSON**, **XML**, **CSV**, and brightkiln's
+own compact **binary** form. All four are written here, in brightkiln, and all four read into the same tree, so
+what you learn for one works for the others. When a file is wrong, the error says where: line, column, and for
+mapped data the field (`players[2].hp`).
+
+### Plain values
+
+A `Document` holds a file's tree. The quickest way in and out: `Document::parse_json` reads text, a `Value` is a plain
+copy of any part of it (an enum of nulls, bools, numbers, strings, arrays and objects), and `to_json` writes text.
+
+```rust
+use brightkiln::data::{Document, Kind, Value, WriteOptions};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let level = Document::parse_json(r#"{"name": "cave", "size": [64, 32], "gravity": 9.8, "secret": null}"#)?;
+    let mut value = level.to_value(level.root()).unwrap();
+    let Value::Object(entries) = &mut value else { panic!("not an object") };
+    assert_eq!(entries[0], ("name".to_string(), Value::from("cave")));
+    entries[1].1 = Value::from(vec![Value::from(80), Value::from(32)]);
+
+    let out = Document::from_value(&value)?;
+    let text = out.to_json(out.root(), &WriteOptions::compact())?;
+    assert_eq!(text, r#"{"name":"cave","size":[80,32],"gravity":9.8,"secret":null}"#);
+    println!("{}", out.to_json(out.root(), &WriteOptions::pretty())?); // indent and tabs are fields too
+
+    let big = Document::parse_json("18446744073709551616")?; // whole numbers of any size stay exact
+    assert_eq!(big.kind(big.root()), Some(Kind::BigNum));
+    let tenth = Document::parse_json("0.1")?;
+    assert_eq!(tenth.node(tenth.root()).unwrap().as_f64(), Some(0.1)); // floats come back to the bit
+    Ok(())
+}
+```
+
+Keys keep the order they were written in. A key given twice is an error unless you ask otherwise (`Duplicates::Last`
+keeps the last one, `Duplicates::Keep` them all) in the `ReadOptions` that `Document::read_json` takes. More fields of
+`WriteOptions`: `sort_keys`, `ascii_only` (escape everything beyond ASCII) and `non_finite` (JSON has no NaN or
+infinity: by default writing one is an error).
+
+`load_json`, `load_xml`, `load_csv` and `load_binary` read a file, and `save_json` and its siblings write one.
+
+### XML
+
+XML has more than objects and lists: elements with attributes, text, comments. They come in as nodes of their own kinds
+(`Kind::Element`, `Comment`, `CData`, `Instruction`, `Doctype`; text is a string). The root is the list of the
+document's top-level nodes, and `xml_element` finds the one element among them:
+
+```rust
+use brightkiln::data::{Document, ReadOptions, WriteOptions, XmlOptions};
+
+const TEXT: &str = r#"<settings version="1">
+  <title>Cave</title>
+  <spawn x="3" y="12"/>
+</settings>"#;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let options = ReadOptions { xml: XmlOptions { whitespace: false, ..Default::default() }, ..Default::default() };
+    let mut doc = Document::read_xml(TEXT.as_bytes(), &options)?; // drops the indentation between elements
+    let top = doc.xml_element().expect("a document has an element");
+    let settings = doc.node(top).unwrap();
+    assert_eq!((settings.name(), settings.attr("version")), (Some("settings"), Some("1")));
+    let (title, spawn) = (settings.at(0).unwrap(), settings.at(1).unwrap());
+    assert_eq!(title.at(0).and_then(|text| text.as_str()), Some("Cave"));
+    assert_eq!(spawn.attr("x"), Some("3")); // attributes are always text
+
+    let spawn = spawn.id();
+    doc.set_attr(spawn, "x", "4")?;
+    let out = doc.to_xml(top, &WriteOptions::compact())?;
+    assert_eq!(out, r#"<settings version="1"><title>Cave</title><spawn x="4" y="12"/></settings>"#);
+    Ok(())
+}
+```
+
+By default everything is kept as written: comments, processing instructions, CDATA sections and whitespace-only
+text. Turn them off with the fields of `XmlOptions`: `comments`, `instructions`, `cdata` (CDATA becomes plain text) and
+`whitespace`. Only the five predefined entities (`&lt;` and friends) and character references are read; a DOCTYPE is
+kept as text and never expanded, so a hostile file cannot make the reader fetch or multiply anything.
+
+### CSV
+
+CSV is a table: an array of rows. Without a header each row is an array of strings; `header` makes each row an object,
+and `infer` turns numbers, `true`/`false` and empty fields into numbers, bools and nulls:
+
+```rust
+use brightkiln::data::{CsvOptions, Document, ReadOptions, WriteOptions};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let table = "name,hp,boss\nbat,3,false\nogre,40,true\n";
+    let plain = Document::parse_csv(table)?;
+    let first = plain.node(plain.root()).unwrap().at(0).unwrap();
+    assert_eq!(first.items().map(|f| f.as_str().unwrap()).collect::<Vec<_>>(), ["name", "hp", "boss"]);
+
+    let csv = CsvOptions { header: true, infer: true, ..Default::default() };
+    let doc = Document::read_csv(table.as_bytes(), &ReadOptions { csv, ..Default::default() })?;
+    let ogre = doc.node(doc.root()).unwrap().at(1).unwrap();
+    assert_eq!(ogre.get("name").and_then(|n| n.as_str()), Some("ogre"));
+    assert_eq!(ogre.get("hp").and_then(|n| n.as_i64()), Some(40));
+    assert_eq!(ogre.get("boss").and_then(|n| n.as_bool()), Some(true));
+
+    assert_eq!(doc.to_csv(doc.root(), &WriteOptions::default())?, table); // objects: the header is their keys
+    let row = Document::parse_json(r#"[["a;b", 1]]"#)?;
+    let semicolons = CsvOptions { separator: ';', ..Default::default() };
+    let out = row.to_csv(row.root(), &WriteOptions { csv: semicolons, ..Default::default() })?;
+    assert_eq!(out, "\"a;b\";1\n");
+    Ok(())
+}
+```
+
+Other fields of `CsvOptions`: `quote`, `line_ending`, `ragged` (rows of different lengths), `quote_all`, `skip_blank`
+and `comment` (a character that starts a comment line).
+
+### The binary form
+
+`to_binary` writes brightkiln's own format: no text to parse, repeated strings stored once, and exact for everything,
+including `Value::Bytes`, NaN and the XML node kinds that JSON cannot hold. A checksum at the end catches damaged files.
+
+```rust
+use brightkiln::data::{Document, ReadOptions, Value, WriteOptions};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let save = Value::Object(vec![
+        ("player".to_string(), Value::from("Ann")),
+        ("pos".to_string(), Value::from(vec![Value::from(1.5), Value::from(-2.0)])),
+        ("thumbnail".to_string(), Value::Bytes(b"\x89PNG...".to_vec())),
+        ("best".to_string(), Value::from(f64::INFINITY)),
+    ]);
+    let doc = Document::from_value(&save)?;
+    let mut blob = doc.to_binary(doc.root(), &WriteOptions::default())?;
+    assert!(blob.starts_with(b"BKDT"));
+    let back = Document::read_binary(&blob, &ReadOptions::default())?;
+    assert_eq!(back.to_value(back.root()), Some(save));
+
+    *blob.last_mut().unwrap() ^= 1; // one bit flipped
+    let e = Document::read_binary(&blob, &ReadOptions::default()).unwrap_err();
+    assert_eq!(e.message, "the checksum does not match");
+    Ok(())
+}
+```
+
+In the text formats bytes are written as base64 strings, and come back as strings: only the binary form, or mapping to
+a `data::Bytes` field (below), turns them back into bytes.
+
+### Documents: positions and editing in place
+
+A `Document` keeps every node's place in the file, so you can point at a problem, and its nodes can be changed without
+rebuilding it all. `node(id)` borrows the document for reading; changes go through the document by `NodeId`, so collect
+the ids first:
+
+```rust
+use brightkiln::data::{Document, Value, WriteOptions};
+
+const TEXT: &str = r#"{
+  "name": "cave",
+  "enemies": [
+    {"kind": "bat", "hp": 3},
+    {"kind": "ogre", "hp": -40}
+  ]
+}"#;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut doc = Document::parse_json(TEXT)?;
+    let enemies = doc.node(doc.root()).unwrap().get("enemies").expect("a level has enemies");
+    let wrong: Vec<_> = enemies
+        .items()
+        .filter_map(|enemy| enemy.get("hp"))
+        .filter(|hp| hp.as_i64() < Some(0))
+        .map(|hp| (hp.id(), hp.pos()))
+        .collect();
+    let enemies = enemies.id();
+    for (hp, pos) in wrong {
+        println!("line {}, column {}: hp cannot be negative", pos.line, pos.column); // line 5, column 28
+        assert_eq!((pos.line, pos.column), (5, 28));
+        doc.set(hp, 40)?;
+    }
+    let slime = Value::Object(vec![("kind".into(), Value::from("slime")), ("hp".into(), Value::from(1))]);
+    doc.push(enemies, slime)?;
+    doc.insert(doc.root(), "mood", "dark")?; // a new key at the end
+
+    let root = doc.node(doc.root()).unwrap();
+    let kinds: Vec<_> =
+        root.get("enemies").unwrap().items().map(|e| e.get("kind").unwrap().as_str().unwrap()).collect();
+    assert_eq!(kinds, ["bat", "ogre", "slime"]);
+    assert_eq!(root.entries().map(|(key, _)| key).collect::<Vec<_>>(), ["name", "enemies", "mood"]);
+    println!("{}", doc.to_json(doc.root(), &WriteOptions::pretty())?);
+    Ok(())
+}
+```
+
+A node is found by key (`get`), by index (`at`), or by walking `items()` or `entries()`; `kind()` says what it is, the
+`as_*` calls give a scalar and `to_value()` a whole subtree. A `NodeId` is never reused, so a node you removed cannot be
+confused with a new one.
+
+### Errors and limits
+
+Every reading and mapping error is a `DataError` with `line`, `column`, `path` and `message`; for the binary form the
+place is a byte `offset`. Printed, it says all of that.
+
+```rust
+use brightkiln::data::{Document, Limits, ReadOptions};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let e = Document::parse_json("{\"hp\": 10,\n \"mp\": }").unwrap_err();
+    assert_eq!((e.line, e.column), (2, 8));
+    println!("{e}"); // line 2, column 8: expected a value, found '}'
+
+    let deep = "[".repeat(1000) + &"]".repeat(1000);
+    let e = Document::parse_json(&deep).unwrap_err();
+    assert!(e.message.contains("deeper than the limit of 256"));
+    let trusting = ReadOptions { limits: Limits::none(), ..Default::default() }; // when you trust the file
+    Document::read_json(deep.as_bytes(), &trusting)?;
+    Ok(())
+}
+```
+
+Limits guard against hostile or broken input: `max_depth` (256 levels), `max_string` (64 MiB), `max_nodes` and
+`max_input` (no limit unless given). Data from the network should keep them; your own files can lift them.
+
+### Large files: streaming
+
+A file too large to hold, or one that keeps arriving, is read a piece at a time: `Events` pulls events from any
+`std::io::Read`, and a `DocBuilder` turns them back into one small document at a time. `JsonWriter` and its siblings
+write to any `std::io::Write`. JSON Lines (one value per line) suits logs and datasets:
+
+```rust
+use brightkiln::data::{DocBuilder, Event, Events, JsonReader, JsonWriter, ReadOptions, Value, WriteOptions};
+use std::fs::File;
+use std::io::BufWriter;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let path = std::env::temp_dir().join("brightkiln_scores.jsonl");
+    let mut lines = JsonWriter::lines(BufWriter::new(File::create(&path)?), &WriteOptions::default())?;
+    for i in 0..1000 {
+        lines.write_value(&Value::Object(vec![
+            ("player".to_string(), Value::from(format!("p{i}"))),
+            ("score".to_string(), Value::from(i * 7 % 100)),
+        ]))?;
+    }
+    lines.finish()?; // checks that nothing is left open
+
+    let options = ReadOptions { multiple: true, ..Default::default() }; // several values in one file
+    let mut builder = DocBuilder::new(&options);
+    let mut best = 0;
+    for item in Events::new(File::open(&path)?, JsonReader::new(&options)) {
+        let (event, pos) = item?;
+        if let Some(doc) = builder.push(event, pos)? {
+            // one small document per line
+            let score = doc.node(doc.root()).unwrap().get("score").and_then(|s| s.as_i64());
+            best = best.max(score.unwrap_or(0));
+        }
+    }
+    assert_eq!(best, 99);
+
+    let text = br#"{"a": [1, "x"]}"#;
+    let events = Events::new(&text[..], JsonReader::new(&ReadOptions::default()));
+    let events = events.map(|item| item.map(|(event, _)| event)).collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(events[..3], [Event::StartObject, Event::Key("a".to_string()), Event::StartArray]);
+    assert_eq!(events[3..5], [Event::Int(1), Event::String("x".to_string())]);
+    Ok(())
+}
+```
+
+The events are the same for every format (XML adds elements, comments and the like), so one loop can read any of them:
+put an `XmlReader`, a `CsvReader` or a `BinaryReader` in the `JsonReader`'s place. A writer checks what it is given as
+it goes (a key outside an object, a missing value, an element left open) and writes the same text as `to_json` would.
+
+### Mapping to your own types
+
+Most code wants its own types, not trees. `bk_data_struct!` lists a struct's fields and `bk_data_enum!` an enum's names;
+after that `data::from_json` and its siblings build them from any format, checking every field, and `data::to_json` goes
+back:
+
+```rust
+use brightkiln::collide::Vec2;
+use brightkiln::data::{self, MapOptions, WriteOptions};
+use brightkiln::{bk_data_enum, bk_data_struct, Color};
+
+#[derive(Debug, PartialEq)]
+enum Kind {
+    Bat,
+    Ogre,
+}
+bk_data_enum!(Kind { Bat as "bat", Ogre as "ogre" });
+
+#[derive(Debug, PartialEq)]
+struct Enemy {
+    kind: Kind,
+    pos: Vec2, // [x, y] or {"x": .., "y": ..}
+    hp: i32,
+    tint: Color,
+    note: Option<String>,
+}
+bk_data_struct!(Enemy { kind, pos, hp = 10, tint = Color::new(255, 255, 255, 255), note });
+
+struct Level {
+    name: String,
+    enemies: Vec<Enemy>,
+}
+bk_data_struct!(Level { name, enemies });
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let options = MapOptions::default();
+    let text = r##"{"name": "cave", "enemies": [{"kind": "ogre", "pos": [3, 4], "tint": "#40ff40"}]}"##;
+    let level: Level = data::from_json(text, &options)?;
+    let green = Color::new(64, 255, 64, 255);
+    let ogre = Enemy { kind: Kind::Ogre, pos: Vec2::new(3.0, 4.0), hp: 10, tint: green, note: None };
+    assert_eq!((level.name.as_str(), &level.enemies[0]), ("cave", &ogre));
+    assert!(data::to_json(&level, &WriteOptions::compact())?.contains(r##""tint":"#40ff40ff""##));
+
+    // The same type from XML (attributes or child elements), and from CSV with from_csv (text read as numbers).
+    let ogre: Enemy = data::from_xml(r#"<enemy kind="ogre" hp="40"><pos x="1" y="2"/></enemy>"#, &options)?;
+    assert_eq!((ogre.hp, ogre.pos), (40, Vec2::new(1.0, 2.0)));
+    println!("{}", data::to_xml(&ogre, "enemy", &WriteOptions::compact())?);
+
+    let wrong = "{\"name\": \"cave\",\n \"enemies\": [{\"kind\": \"dragon\", \"pos\": [0, 0]}]}";
+    let e = data::from_json::<Level>(wrong, &options).err().expect("no such kind");
+    assert_eq!(e.path, "enemies[0].kind");
+    println!("{e}"); // line 2, column 23: enemies[0].kind: "dragon" is not one of: bat, ogre
+    Ok(())
+}
+```
+
+In the macro, `hp = 10` gives a missing field its value (an `Option` is `None` by itself), `pos as "position"` another
+name in the data, and `skip seen = 0` leaves a field out of it. Unknown fields are ignored unless you pass
+`MapOptions::strict()` (then they are errors, which catches typos); `MapOptions::lenient()` also reads numbers and bools
+written as text. Most of the standard types map too: numbers, strings, `Vec`, arrays, tuples and maps with string keys.
+
+### Components and whole worlds
+
+ECS components and whole worlds (chapter 17) are data too. A component becomes an object of its fields; references
+to other entities are written as numbers from an `EntityMap`, so a file never depends on one run's entity ids.
+A world, prefabs included, is written to any format but CSV, and can sit inside a bigger document such as a save
+file:
+
+```rust
+use brightkiln::bk_component;
+use brightkiln::data::{Document, MapOptions, ReadOptions, Value, WriteOptions};
+use brightkiln::ecs::{Entity, EntityMap, Name, World};
+
+bk_component! {
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    pub struct Stats { pub hp: i32, pub target: Entity }
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let file = std::env::temp_dir().join("brightkiln_slot1.bin");
+    let mut world = World::new();
+    let bat = world.spawn();
+    world.insert(bat, Name::new("Bat"));
+    world.insert(bat, Stats { hp: 3, ..Default::default() });
+    world.define_prefab("Bat", bat)?; // a reusable template, kept in the saved world
+    world.instantiate("Bat", None)?;
+    world.instantiate("Bat", None)?;
+
+    let mut map = EntityMap::new();
+    map.insert(bat);
+    let stats = world.component_id::<Stats>().expect("it was inserted");
+    let value = world.component_to_data(bat, stats, &map)?;
+    assert_eq!(value, Value::Object(vec![("hp".into(), Value::Int(3)), ("target".into(), Value::Null)]));
+
+    let slot = Value::Object(vec![("slot".into(), Value::from(1)), ("time".into(), Value::from(754))]);
+    let mut save = Document::from_value(&slot)?;
+    let place = save.insert(save.root(), "world", Value::Null)?;
+    let data = world.to_data();
+    save.graft(place, &data, data.root())?; // the world's tree in the save's
+    save.save_binary(&file, &WriteOptions::default())?;
+
+    let save = Document::load_binary(&file, &ReadOptions::default())?;
+    let root = save.node(save.root()).unwrap();
+    assert_eq!(root.get("time").and_then(|t| t.as_i64()), Some(754));
+    let mut again = World::new();
+    again.register::<Stats>()?;
+    let roots = again.load_data(&save, root.get("world").unwrap().id(), &MapOptions::strict())?;
+    assert_eq!((again.prefab_names(), roots.len()), (vec!["Bat".to_string()], 3));
+    Ok(())
+}
+```
+
+`World::save_data` / `load_data_file` and `to_json` / `load_json` do the same for a world on its own. For
+`load_data_file`, `World::read_options()` has no depth limit, since a deep hierarchy is a normal world, not an attack.
+
+### The other languages
+
+Python has the same formats in `brightkiln.data` (`loads_json` straight into dicts and lists, `Document`, and mapping to
+dataclasses): see the [Python tutorial](tutorial.md#18-data-formats). C has `bk_data_parse`, `bk_data_write`, node
+calls, readers and writers over handles: see [the C tutorial](tutorial-c.md#18-data-formats). The files are the same, so
+a level saved from one loads in the others.
+
+### Pitfalls
+
+- XML text includes the indentation between elements unless you read with `whitespace: false`.
+- Attributes are text: `from_xml` and `from_csv` read numbers from text for you, `read_xml` does not.
+- Bytes written to JSON, XML or CSV come back as base64 strings, not bytes.
+- JSON refuses NaN and infinity unless you write with `NonFinite::Null` (they then come back as nulls).
+- The text of a file is not kept: writing it back may change spacing, number spelling and escapes (the values are
+  the same).
+- A long decimal like `0.10000000000000000001` reads as the nearest `f64`.
+- `as_i64` gives `None` for a float: read a number that may be either with `as_f64`.
+
+`python3 python/data_demo.py` puts it all together: a level read from JSON entities, a CSV tile grid and XML
+settings, shown in a tree with an inspector to edit values; F1 writes every document in every format with sizes and
+a round-trip check, F2 streams a large file with a progress bar, F3 cycles through broken files showing each
+error's line and column, and F4 saves the ECS world inside a save document and loads it back.
+
+## 19. Sound and music
+
+Sound goes through a **mixer**: you load each sound into it once, and every time you play one the mixer starts a
+*voice* for it. Many voices play at once, each with its own volume, pan and pitch, and the mixer adds them up. An
+**output** runs a mixer against the sound card, on an audio thread of its own, so your program only says what to play
+and when. Three steps, then: open the output, load your sounds, play them when things happen.
+
+### Your first sound
+
+```rust,no_run
+use brightkiln::audio::mixer::PlayOptions;
+use brightkiln::audio::output::AudioOutput;
+use brightkiln::audio::synth::{tone, Waveform};
+use std::time::Duration;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let speakers = AudioOutput::start_default()?; // the system's sound output
+    let beep = speakers.load(&tone(Waveform::Sine, 880.0, 0.2, 48000, 0.5)?)?; // 0.2 seconds, 880 Hz, from nothing
+    speakers.with_mixer(|mixer| mixer.play(beep, &PlayOptions::default()))?; // returns at once
+    std::thread::sleep(Duration::from_millis(500)); // it plays in the background: keep the program alive
+    Ok(())
+}
+```
+
+`start_default` opens the sound output the system is set to (speakers, headphones), and gives an `AudioError` if there
+is none. `AudioOutput::start_silent(rate, channels)` is an output with no sound card: the mixer runs in real time and
+the sound is thrown away. It is what the examples below use, so they run anywhere; put `start_default()` in its place
+to hear them. A game that should still run without sound can try one, then the other:
+
+```rust,no_run
+use brightkiln::audio::output::AudioOutput;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let speakers = AudioOutput::start_default().or_else(|e| {
+        println!("no sound: {e}"); // the game runs, silently
+        AudioOutput::start_silent(48000, 2)
+    })?;
+    println!("{} Hz", speakers.sample_rate());
+    Ok(())
+}
+```
+
+Keep the output for as long as you want sound: when it is dropped the sound stops. `let _ = ...` drops it at once, so
+give it a name.
+
+### Playing a sound
+
+Load each sound **once**, at the start, and play it as often as you like. `decode_file` reads WAV, AIFF, CAF, FLAC,
+Ogg Vorbis and MP3 files (the contents decide the format, not the name). `load` gives back an id that stands for the
+sound, and `play` the id of the voice it started. The mixer is shared with the audio thread, so you reach it through
+`with_mixer`, which runs a closure with it:
+
+```rust
+use brightkiln::audio::decode::decode_file;
+use brightkiln::audio::mixer::PlayOptions;
+use brightkiln::audio::output::AudioOutput;
+use brightkiln::audio::synth::{tone, Waveform};
+use brightkiln::audio::wav::{encode_wav, WavFormat};
+use brightkiln::audio::AudioError;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let file = std::env::temp_dir().join("brightkiln_ping.wav"); // stands in for a sound file of your own
+    std::fs::write(&file, encode_wav(&tone(Waveform::Sine, 660.0, 0.3, 48000, 0.5)?, WavFormat::Pcm16)?)?;
+
+    let speakers = AudioOutput::start_silent(48000, 2)?; // start_default() to hear it
+    let ping = speakers.load(&decode_file(&file)?)?; // once, at the start
+    let quarter = speakers.sample_rate() as usize / 4;
+    let usual = PlayOptions::default();
+    speakers.with_mixer(|mixer| -> Result<(), AudioError> {
+        let voice = mixer.play(ping, &usual)?; // as it is
+        mixer.play(ping, &PlayOptions { volume: 0.5, pan: -1.0, ..usual })?; // half as loud, on the left
+        mixer.play(ping, &PlayOptions { pitch: 2.0, ..usual })?; // an octave higher (and twice as fast)
+        mixer.play(ping, &PlayOptions { delay_frames: quarter, ..usual })?; // a quarter of a second from now
+        assert!(mixer.is_playing(voice));
+        mixer.set_pan(voice, 1.0)?; // a voice can be changed while it plays: now on the right
+        Ok(())
+    })?;
+    Ok(())
+}
+```
+
+`volume` is linear (1 is as recorded, 0.5 half as loud), `pan` goes from -1 (left) to 1 (right), and `pitch` is a
+speed (2 is an octave up, 0.5 an octave down). A sound plays once; `looping: Loop::Times(3)` plays it three times and
+`Loop::Forever` until it is stopped. `stop(voice, fade)`, `pause(voice)` and `resume(voice)` do what they say. Times
+(`delay_frames`, `start_frame`, `fade_in_frames`, and the fade when stopping) are counted in **frames**: seconds times
+the output's `sample_rate`.
+
+You can also make sounds in code, with `audio::synth`: `tone` (sine, square, triangle, saw and pulse waves), `sweep` (a
+tone that slides from one pitch to another), `noise` (white, pink or brown) and an `Adsr` envelope to shape them. The
+[audio guide](audio.md) has everything an `AudioBuffer` can do.
+
+### Music: streaming a long file
+
+A song decoded whole would take tens of megabytes. A `StreamDecoder` reads a file a piece at a time instead, while it
+plays; `play_stream` plays it as a voice like any other:
+
+```rust
+use brightkiln::audio::mixer::{Loop, MixerEvent, PlayOptions};
+use brightkiln::audio::output::AudioOutput;
+use brightkiln::audio::stream::{StreamDecoder, StreamOptions};
+use brightkiln::audio::synth::{tone, Waveform};
+use brightkiln::audio::wav::{encode_wav, WavFormat};
+use std::time::Duration;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let file = std::env::temp_dir().join("brightkiln_music.wav"); // stands in for your song (any format above)
+    std::fs::write(&file, encode_wav(&tone(Waveform::Sine, 220.0, 2.0, 48000, 0.3)?, WavFormat::Pcm16)?)?;
+
+    let speakers = AudioOutput::start_silent(48000, 2)?;
+    let options = PlayOptions { volume: 0.6, looping: Loop::Forever, ..Default::default() };
+    let (music, reading) = speakers.play_stream(StreamDecoder::open(&file)?, &options, &StreamOptions::default())?;
+    speakers.with_mixer(|mixer| mixer.pause(music)); // the menu opens...
+    speakers.with_mixer(|mixer| mixer.resume(music)); // ...and closes
+    let half_a_second = speakers.sample_rate() as usize / 2;
+    speakers.with_mixer(|mixer| mixer.stop(music, half_a_second)); // fade out
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(!speakers.with_mixer(|mixer| mixer.is_playing(music)));
+    let events = speakers.with_mixer(|mixer| mixer.take_events()); // what happened to voices since you last asked
+    assert!(events.contains(&MixerEvent::Finished(music)));
+    println!("the reading fell behind {} times", reading.status().underruns);
+    Ok(())
+}
+```
+
+A stream plays **once**: to start the music again, open the file again (`fade_in_frames` makes it come in gently). A
+small thread of the library's keeps the stream read ahead, so there is nothing to call while it plays; the handle that
+came with the voice says how the reading goes. Short sounds (shots, steps, coins) are better loaded whole: they start at
+once and cost nothing to read.
+
+### Buses: music, effects and voices
+
+A **bus** is a group of voices with its own volume, like the sliders of a settings menu. Every voice plays into a bus,
+and every bus into the master (`BusId::MASTER`, the default). The master has a limiter, which keeps many loud voices
+from clipping:
+
+```rust
+use brightkiln::audio::mixer::{BusId, PlayOptions};
+use brightkiln::audio::output::AudioOutput;
+use brightkiln::audio::synth::{tone, Waveform};
+use brightkiln::audio::AudioError;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let speakers = AudioOutput::start_silent(48000, 2)?;
+    let ping = speakers.load(&tone(Waveform::Sine, 660.0, 0.3, 48000, 0.5)?)?;
+    speakers.with_mixer(|mixer| -> Result<(), AudioError> {
+        let music = mixer.add_bus("music", BusId::MASTER)?;
+        let sfx = mixer.add_bus("sfx", BusId::MASTER)?;
+        mixer.play(ping, &PlayOptions { bus: sfx, ..Default::default() })?; // a sound effect
+        mixer.set_bus_volume(music, 0.5)?; // the player turned the music down
+        mixer.set_bus_muted(sfx, true)?; // ...and the effects off
+        mixer.set_master_volume(0.8)?;
+        mixer.set_limiter(true, 0.95, 0.1)?; // the ceiling, and the seconds it takes to come back up
+        assert_eq!((mixer.bus_muted(sfx), mixer.bus_by_name("music")), (Some(true), Some(music)));
+        Ok(())
+    })?;
+    Ok(())
+}
+```
+
+### Effects
+
+Effects change the sound of one voice or of a whole bus: `Filter` (low-pass, high-pass and more), `Delay` (an echo),
+`Reverb` (a room), `Compressor`, `Distortion` and `Chorus` (`Chorus::flanger()` too), all in `audio::effects`. A
+low-pass filter on the music bus is the classic "under water" or "behind a door" sound; reverb on the effects bus makes
+a cave:
+
+```rust
+use brightkiln::audio::effects::{Filter, Reverb};
+use brightkiln::audio::mixer::{BusId, EffectTarget, PlayOptions};
+use brightkiln::audio::output::AudioOutput;
+use brightkiln::audio::synth::{tone, Waveform};
+use brightkiln::audio::AudioError;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let speakers = AudioOutput::start_silent(48000, 2)?;
+    let ping = speakers.load(&tone(Waveform::Sine, 660.0, 0.3, 48000, 0.5)?)?;
+    speakers.with_mixer(|mixer| -> Result<(), AudioError> {
+        let music = mixer.add_bus("music", BusId::MASTER)?;
+        let muffle = mixer.add_effect(EffectTarget::Bus(music), Filter::low_pass(600.0))?;
+        mixer.set_effect_bypassed(muffle, true); // added once, switched off until it is needed
+        mixer.set_effect_bypassed(muffle, false); // the player dives in
+
+        let voice = mixer.play(ping, &PlayOptions::default())?;
+        let cave = Reverb { decay_secs: 2.0, mix: 0.3, ..Default::default() };
+        mixer.add_effect(EffectTarget::Voice(voice), cave)?; // on this one voice only
+        mixer.set_effect(muffle, Filter::low_pass(300.0))?; // settings can be changed as it plays
+        assert_eq!(mixer.effect_bypassed(muffle), Some(false));
+        Ok(())
+    })?;
+    Ok(())
+}
+```
+
+Switching an effect, or changing a volume, glides over a few milliseconds, so it never clicks.
+
+### Hearing it without a sound card: rendering
+
+A plain `Mixer` is not connected to anything: `render(frames)` gives you what it would have played, as an `AudioBuffer`
+you can measure or save. That is how sound is tested, and a quick way to make sound files:
+
+```rust
+use brightkiln::audio::mixer::{Mixer, PlayOptions};
+use brightkiln::audio::synth::{sweep, Adsr, SweepCurve, Waveform};
+use brightkiln::audio::wav::{encode_wav, WavFormat};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut mixer = Mixer::new(48000, 2)?; // sample rate and channels
+    let mut thump = sweep(Waveform::Sine, 140.0, 45.0, 0.3, 48000, 0.9, SweepCurve::Exponential)?;
+    Adsr { attack: 0.001, decay: 0.25, sustain: 0.0, release: 0.05 }.apply(&mut thump)?;
+    let kick = mixer.load(&thump)?;
+    for beat in 0..4 {
+        // one every half second
+        mixer.play(kick, &PlayOptions { delay_frames: beat * 24000, ..Default::default() })?;
+    }
+    let out = mixer.render(48000 * 2)?; // two seconds of sound
+    std::fs::write(std::env::temp_dir().join("brightkiln_beat.wav"), encode_wav(&out, WavFormat::Pcm16)?)?;
+    assert!(out.frames() == 96000 && out.peak() > 0.5 && out.peak() <= 1.0);
+    Ok(())
+}
+```
+
+### The soundboard
+
+A `Soundboard` is a set of **pads**, each with a sound and settings, for drum kits, jingles and voice lines that should
+be played by name or by key. A pad is `PadMode::OneShot` (plays through), `Loop` (until pressed again) or `Hold` (while
+its key is down); pads in the same `choke_group` cut each other off (an open hi-hat silenced by a closed one). The
+board does not own the mixer: each call that plays something takes it.
+
+```rust
+use brightkiln::audio::mixer::{BusId, Mixer};
+use brightkiln::audio::soundboard::{PadMode, PadSpec, Soundboard};
+use brightkiln::audio::synth::{tone, Waveform};
+use brightkiln::keys::{BK_K_1, BK_K_2};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut mixer = Mixer::new(48000, 2)?;
+    mixer.add_bus("pads", BusId::MASTER)?;
+    let mut board = Soundboard::new("drums");
+    let kick = PadSpec { key: Some(BK_K_1 as u32), bus: "pads".to_string(), ..PadSpec::new("kick") };
+    let kick = board.add_pad(&mut mixer, kick, Some(&tone(Waveform::Sine, 60.0, 0.2, 48000, 0.8)?))?;
+    let drone = PadSpec { mode: PadMode::Hold, fade_out_ms: 200.0, ..PadSpec::new("drone") };
+    let drone = PadSpec { key: Some(BK_K_2 as u32), ..drone };
+    let drone = board.add_pad(&mut mixer, drone, Some(&tone(Waveform::Sine, 147.0, 2.0, 48000, 0.5)?))?;
+
+    let (pressed, problem) = board.press_key(&mut mixer, BK_K_1 as u32); // from a key event: every pad on that key
+    assert!(pressed == [kick] && problem.is_none());
+    board.press(&mut mixer, drone)?; // or by number
+    assert!(board.is_active(&mixer, drone));
+    board.release(&mut mixer, drone)?; // a hold pad fades out when let go
+    mixer.render(48000)?;
+    assert!(!board.is_active(&mixer, drone));
+
+    board.update_pad(&mixer, kick, |pad| pad.volume = 0.7)?; // changes some of a pad's settings
+    assert_eq!(board.pad(kick).map(|pad| pad.volume), Some(0.7));
+    board.save(&mixer, std::env::temp_dir().join("brightkiln_drums.json"))?; // the layout, with the pads' files
+    Ok(())
+}
+```
+
+A pad given a sound in code (as here) is saved without one; give pads a `file` to make a layout that `Soundboard::load`
+brings back whole, sounds and all. The [audio guide](audio.md#the-soundboard) has the details.
+
+### In a game
+
+Put it together like this: open the output and load everything before the loop, play sounds from the step that
+decides they happen, and change voices (a pan that follows the player, a music volume from the settings) as the game
+goes on. The audio thread never waits for your program: if it needs the next block of sound while `with_mixer` holds
+the mixer, that block is silent. So keep the closure short (play, stop, set a volume) and do slow things outside it:
+`speakers.load` converts the sound before it takes the mixer.
+
+```rust,no_run
+use brightkiln::audio::decode::decode_file;
+use brightkiln::audio::mixer::{BusId, Loop, PlayOptions};
+use brightkiln::audio::output::AudioOutput;
+use brightkiln::audio::stream::{StreamDecoder, StreamOptions};
+use brightkiln::keys::{BK_K_LEFT, BK_K_RIGHT, BK_K_SPACE};
+use brightkiln::{Color, Display, RunEvent, BK_EV_KEYDOWN, BK_EV_QUIT};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut window = Display::open(640, 360, "sound")?;
+    let speakers = AudioOutput::start_default().or_else(|_| AudioOutput::start_silent(48000, 2))?;
+    let sfx = speakers.with_mixer(|mixer| mixer.add_bus("sfx", BusId::MASTER))?;
+    let songs = speakers.with_mixer(|mixer| mixer.add_bus("music", BusId::MASTER))?;
+    let jump = speakers.load(&decode_file("jump.wav")?)?;
+    let options = PlayOptions { volume: 0.6, looping: Loop::Forever, bus: songs, ..Default::default() };
+    speakers.play_stream(StreamDecoder::open("music.ogg")?, &options, &StreamOptions::default())?;
+
+    let mut x = 320;
+    window.run(60, |window, event| {
+        match event {
+            RunEvent::Input(e) if e.kind == BK_EV_QUIT => return false,
+            RunEvent::Input(e) if e.kind == BK_EV_KEYDOWN => match e.a {
+                BK_K_LEFT => x = (x - 40).max(0),
+                BK_K_RIGHT => x = (x + 40).min(640),
+                BK_K_SPACE => {
+                    // from where the player is
+                    let from = PlayOptions { pan: x as f32 / 320.0 - 1.0, bus: sfx, ..Default::default() };
+                    let _ = speakers.with_mixer(|mixer| mixer.play(jump, &from));
+                }
+                _ => {}
+            },
+            RunEvent::Input(_) => {}
+            RunEvent::Frame => {
+                let screen = window.surface();
+                screen.fill(Color::new(16, 18, 28, 255));
+                screen.circle(x, 180, 20, Color::new(240, 170, 60, 255));
+            }
+        }
+        true
+    })?;
+    Ok(())
+}
+```
+
+`python/audio_demo.py` is a complete example: a ball whose jumps, coins and bumps come from the side of the room they
+happen on, a hum that follows it, music that fades out, pauses and goes under water, an echo, volume keys and drum pads.
+In Rust, `cargo run --release --example sound_demo` plays an arpeggio and a short beat from a soundboard.
+
+### Pitfalls
+
+- `Loop::Off` (the default) plays a sound **once**; `Loop::Forever` plays it until it is stopped.
+- Times are in **frames**, not seconds: multiply by the output's `sample_rate()`, which is the sound card's own rate
+  (often 48000, sometimes 44100), not by a number you assume.
+- Load sounds once, not every time they play: `load` converts the whole sound to the mixer's rate.
+- A stream plays once: open the file again to play it again.
+- No sound at all? The output was dropped (`let _ = ...` drops it at once), the program ended before the sound did, the
+  bus is muted, or it is a `start_silent` output.
+- `with_mixer` inside `with_mixer` waits for itself: give the closure everything it needs.
+- A pad's `pitch_semitones` is in semitones; a voice's `pitch` is a speed (2 is an octave up).
+- AAC, ALAC, Opus and WMA files are not read; convert them to Ogg Vorbis, FLAC, MP3 or WAV. Sound is written as WAV.
+
+## 20. Images and photos
+
+`Surface` is for drawing a game. For photos and image files of every kind there is `brightkiln::imaging`: rasters
+in any pixel format (8 or 16 bits or floats, grey, RGB, RGBA, a palette or CMYK), their metadata, every format
+brightkiln reads and writes (PNG and APNG, JPEG, WebP, TIFF, GIF, BMP, QOI, PNM), filters, resizing, colour
+adjustments and batch runs over whole folders. The [imaging guide](imaging.md) is the full guide.
+
+### Open, change, save
+
+`imaging::open` reads any image file, turned upright as its camera said. Every operation is a function that takes a
+raster and an options struct and gives a new raster; every options struct has a `Default`, so name only what you change:
+
+```rust
+use brightkiln::imaging::adjust::{brightness_contrast, BrightnessContrast};
+use brightkiln::imaging::filter::{sharpen, Sharpen};
+use brightkiln::imaging::webp::{self, LossyOptions};
+use brightkiln::imaging::{self, jpeg, resample, EncodeOptions, Format, ImageMeta, PixelFormat, Raster};
+use brightkiln::Rect;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = std::env::temp_dir().join("brightkiln_photos");
+    std::fs::create_dir_all(&dir)?;
+
+    // Make a "photo" to work on: sky blue with a bright square.
+    let mut photo = Raster::new(400, 300, PixelFormat::RGB8)?;
+    photo.fill([0.25, 0.45, 0.7, 1.0]);
+    let square = [250, 240, 200].repeat(100 * 100);
+    photo.write_rect(Rect { x: 150, y: 100, w: 100, h: 100 }, PixelFormat::RGB8, &square, 300)?; // 300 bytes a row
+    let best = EncodeOptions::Jpeg(jpeg::EncodeOptions { quality: 92, ..Default::default() });
+    imaging::save(dir.join("photo.jpg"), &photo, &ImageMeta::default(), &best)?;
+
+    let pic = imaging::open(dir.join("photo.jpg"), &Default::default())?;
+    assert_eq!((pic.format, pic.raster.width(), pic.raster.height()), (Format::Jpeg, 400, 300));
+    let small = resample::resize(&pic.raster, 160, 120, &Default::default())?;
+    let crisp = sharpen(&small, &Sharpen::default())?;
+    let thumb = brightness_contrast(&crisp, &BrightnessContrast { contrast: 1.1, ..Default::default() })?;
+
+    let png = dir.join("thumb.png");
+    imaging::save(&png, &thumb, &pic.meta, &EncodeOptions::for_path(&png)?)?; // the format from the name
+    let lossy = LossyOptions { quality: 80.0, ..Default::default() };
+    let webp = EncodeOptions::WebP(webp::EncodeOptions { lossy: Some(lossy), ..Default::default() });
+    imaging::save(dir.join("thumb.webp"), &thumb, &pic.meta, &webp)?;
+    let header = imaging::probe(&std::fs::read(dir.join("thumb.webp"))?)?; // reads only the header
+    assert_eq!((header.format, header.width, header.height), (Format::WebP, 160, 120));
+    Ok(())
+}
+```
+
+Every operation is also a **step**, which can be written as text: `{"resize": {"long_edge": 160}}`. That is how pipeline
+files, Python and C give it; `Step::from_text` reads one, and a wrong setting says where it is: `line 1, column 26:
+resize.long_edge: expected a whole number ...`.
+
+### The same steps for many files
+
+A `Pipeline` keeps steps in order, and a `Batch` runs one over many files, on all cores, writing the results under
+names you choose. Nothing half-written is ever left behind, and the report says what happened to each file:
+
+```rust
+use brightkiln::imaging::batch::{Batch, Existing, FolderInput, Input, Output, OutputFolder, Pipeline};
+use brightkiln::imaging::batch::{RunOptions, Size, Step, Template};
+use brightkiln::imaging::{self, EncodeOptions, ImageMeta, PixelFormat, Raster};
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = std::env::temp_dir().join("brightkiln_batch");
+    let (holiday, small) = (dir.join("holiday"), dir.join("small"));
+    std::fs::create_dir_all(&holiday)?;
+    for i in 0..5 {
+        let mut r = Raster::new(300 + 40 * i, 200, PixelFormat::RGB8)?;
+        r.fill([0.2 * i as f32, 0.6, 0.9, 1.0]);
+        let file = holiday.join(format!("day{i}.png"));
+        imaging::save(&file, &r, &ImageMeta::default(), &EncodeOptions::for_path(&file)?)?;
+    }
+
+    let steps = Pipeline::new()
+        .then(Step::Resize { size: Size::LongEdge(120), only_shrink: false, options: Default::default() })
+        .then(Step::AutoLevels(Default::default()));
+    steps.save(dir.join("thumbs.json"))?; // the steps as a file, to use again (from C or Python too)
+
+    let output = OutputFolder { template: Template::parse("{stem}_{width}.{ext}")?, ..OutputFolder::new(&small) };
+    let mut batch = Batch::new(steps, Output::Folder(output)).input(Input::Folder(FolderInput::new(&holiday)));
+    batch.existing = Existing::Replace; // without this, a second run would refuse to write over the first one's files
+    let cancel = Arc::new(AtomicBool::new(false)); // a Cancel button's thread stores true here
+    let options = RunOptions {
+        cancel: Some(cancel.clone()),
+        on_item: Some(Arc::new(|item| println!("{} {:?}", item.name, item.status))),
+        ..Default::default()
+    };
+    let report = batch.run(&options);
+    assert_eq!(report.summary(), "5 items: 5 done");
+    assert!(small.join("day0_120.png").is_file());
+    Ok(())
+}
+```
+
+A batch never writes over a file unless you say so: `existing` is an error by default, or skips the file, replaces it,
+or replaces it only when the input is newer. Storing `true` in the cancel flag stops a run: files already written stay,
+the rest are not written. `on_item` may store it too.
+
+### Pitfalls
+
+- Operations give **new** rasters; the one you passed is unchanged. Copies (`clone`) are cheap: they share their pixels
+  until one is changed.
+- Pixels are copied in and out (`to_bytes`, `write_rect`, `get_pixel`): there is no slice to keep.
+- `write_rect` and `read_rect` take the bytes in one row (the stride), not in one pixel.
+- `quality` and other options belong to the format: PNG's options have no `quality`.
+- A `Surface` and a `Raster` are different things: `Raster::from_surface(&s)` and `raster.to_surface(&options)` move
+  pictures between the game side and imaging.
+
+## 21. An image editor
+
+brightkiln's image editor is an app in its own window: documents in tabs, a toolbox, menus, panels for the layers
+and the history, filter dialogs with previews. Opening it takes a few lines:
+
+```rust,no_run
+use brightkiln::editor::{self, AppOptions};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let options = AppOptions { settings: Some("editor-settings".into()), ..Default::default() };
+    editor::run(options, &[])?; // the window, and the files to open; returns when the app quits
+    Ok(())
+}
+```
+
+`settings` is a folder where the app keeps its layout, recent files and choices between runs (`None` keeps nothing).
+`cargo run --release --example image_editor -- photo.png` opens the demo's window with a file. The [editor
+guide](editor.md) covers the app in full, and every library call under it.
+
+This chapter paints a small landscape in the app: a sky, a sun, hills and warmer colours. Each step says what to do
+with the mouse and keyboard, then gives the same actions as lines of an **app script**, which drives the app with no
+window and draws screenshots. The pictures below are those screenshots. Put the steps' lines one after another in a
+string and run it:
+
+```rust
+use brightkiln::editor::{run_script, ScriptOptions};
+use brightkiln::ui::Platform;
+
+const SCRIPT: &str = r#"brightkiln editor script 1
+size 960 600
+command file.new
+answer 1
+screenshot "first.png"
+quit
+"#;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let out = std::env::temp_dir().join("brightkiln_editor");
+    let mut options = ScriptOptions { out: out.clone(), ..Default::default() }; // screenshots and saved files go here
+    options.app.platform = Platform::Other; // Ctrl shortcuts, on a Mac too
+    let report = run_script(SCRIPT, &options)?;
+    println!("{} lines, {} screenshots", report.lines, report.screenshots.len());
+    assert!(report.lines == 5 && report.quit && out.join("first.png").is_file());
+    Ok(())
+}
+```
+
+A script's lines name what a user does: `command` runs a menu item by name, `click` and `press`, `move` and
+`release` use the mouse on a named widget or a point of the canvas, `set` fills in a field, `answer` closes a
+dialog, `wait` lets the canvas and previews finish, and `screenshot` saves the window as a picture.
+
+### A new picture
+
+**File > New** (Ctrl+N; Cmd+N on the Mac) asks for the size: type 480 and 320 and press **Create**. The picture
+opens in a tab, fitted to the window, on a white background layer.
+
+```app-script
+brightkiln editor script 1
+size 1280 800 1
+command file.new
+set dialog.width "480"
+set dialog.height "320"
+answer 1
+wait
+screenshot "01-new.png"
+```
+
+![The editor with a new white picture](images/editor/01-new.png)
+
+### The sky
+
+Every part of the picture goes on a **layer** of its own, so each can be changed later without touching the others.
+**Layer > New Layer** adds one above the background; **Layer > Rename** names it "Sky". In the **Colours** panel, a
+click on the front swatch opens the colour picker for the foreground colour (deep blue, `#1d4e89`) and the back
+swatch the background colour (warm orange, `#f6c177`). The **gradient** tool (in the Tools menu) then fills the
+layer: drag from the top of the picture to the bottom.
+
+```app-script
+command layer.new
+command layer.rename
+type "Sky"
+answer 1
+show colors
+click colors.foreground
+set dialog.picker "#1d4e89"
+answer 1
+click colors.background
+set dialog.picker "#f6c177"
+answer 1
+command tool.gradient
+press left canvas 240 0
+move canvas 240 160
+release left canvas 240 320
+wait
+screenshot "02-sky.png"
+```
+
+![A gradient from blue to orange on the Sky layer](images/editor/02-sky.png)
+
+`canvas 240 0` is a point of the picture in its own pixels (x across, y down), wherever it shows in the window.
+
+### The sun
+
+A new layer, "Sun", and a pale yellow. The **marquee** tool (M) selects a rectangle; Shift+M switches it to an
+ellipse. Drag a circle, fill it with the **paint bucket** (a click inside the selection) and drop the selection
+(**Select > None**, Ctrl+D). Then **Filter > Gaussian Blur** softens its edge: the dialog shows a preview on the
+canvas while you change the radius, and **OK** keeps it.
+
+```app-script
+command layer.new
+command layer.rename
+type "Sun"
+answer 1
+click colors.foreground
+set dialog.picker "#ffd35c"
+answer 1
+command tool.marquee
+command tool.marquee_shape
+press left canvas 300 50
+move canvas 340 90
+release left canvas 380 130
+command tool.fill
+click canvas 340 90
+command select.none
+command filter.gaussian_blur
+set dialog.sigma_x.text "3"
+set dialog.sigma_y.text "3"
+wait
+screenshot "03-blur-preview.png"
+answer 1
+wait
+```
+
+![The blur dialog over its preview](images/editor/03-blur-preview.png)
+
+### The hills
+
+The **brush** (B) paints: `]` makes it larger, `[` smaller. On a new layer, "Hills", in a dark green, paint one
+wavy stroke along the bottom. **Layer > Group Layers** (Ctrl+G) then puts the hills in a group, which the layers
+panel shows as a folder to open and close.
+
+```app-script
+command layer.new
+command layer.rename
+type "Hills"
+answer 1
+click colors.foreground
+set dialog.picker "#2e6b3a"
+answer 1
+command tool.brush
+command brush.larger
+command brush.larger
+command brush.larger
+command brush.larger
+press left canvas 0 280
+move canvas 120 230
+move canvas 240 260
+move canvas 360 220
+move canvas 480 270
+release left canvas 480 270
+command layer.group
+wait
+screenshot "04-hills.png"
+```
+
+![The hills painted with the brush](images/editor/04-hills.png)
+
+### Warmer colours
+
+An **adjustment layer** changes the colours of everything below it without changing their pixels: hide it, or open
+it again to change its settings, at any time. **Layer > New Adjustment Layer > Hue/Saturation** adds one at the top;
+raise the saturation to 1.4 and turn the hue a little (-6), then **OK**. The **History** panel lists every step so
+far: a click on a row goes back to it.
+
+```app-script
+command layer.adjustment.hsl
+set dialog.saturation.text "1.4"
+set dialog.hue.text "-6"
+answer 1
+show history
+wait
+screenshot "05-adjusted.png"
+```
+
+![The finished picture, with the history panel](images/editor/05-adjusted.png)
+
+### Undo, and a look at a colour
+
+**Image > Rotate Canvas > Flip Horizontal** mirrors the whole picture, and **Edit > Undo** (Ctrl+Z) puts it back.
+The **Info** panel shows the point under the pointer and the colour there.
+
+```app-script
+command image.flip_horizontal
+key primary+z
+show info
+move canvas 340 90
+wait
+screenshot "06-info.png"
+```
+
+![The info panel reading the sun's colour](images/editor/06-info.png)
+
+`primary` is Ctrl (Cmd on the Mac); scripts follow Ctrl, so they run alike everywhere.
+
+### Saving
+
+**File > Save** asks where, the first time: a `.bkimage` file keeps every layer, the group and the adjustment layer,
+to edit again later. **File > Export** writes a flattened copy for sharing (a PNG here), and **File > Quit** ends the
+app (it would ask about any unsaved picture first).
+
+```app-script
+command file.save
+answer file "landscape.bkimage"
+command file.export
+answer file "landscape.png"
+quit
+```
+
+Put together, these steps are the demo's own script, `examples/image_editor.txt`; `cargo run --release --example
+image_editor -- --script out` runs it (and so do the C and Python demos, with the same results).
+
+## 22. When something goes wrong
+
+| You see | Why, and what to do |
+|---|---|
+| `could not find gpu` or `no method named draw_canvas` when compiling | The GPU parts are behind a feature: `features = ["gpu"]` in your `Cargo.toml` ("Before you start"). |
+| `could not connect to the display server` from `Display::open` | No display is available (a remote shell?). |
+| A window call panics or fails away from `main` | Windows must be opened and run on the main thread (section 5). |
+| `image and canvas belong to different GPU contexts` | An image was made on one context and drawn on a canvas from another. Make images from the context of the canvas you draw on (section 10). |
+| `Surface::new` panics | A surface can have at most 2^28 pixels. |
+| The window freezes on macOS while held | Use the callback loop, `run` (section 7). |
+| Nothing is drawn | You forgot `window.flip()?` in a polling loop, or you are drawing on a different surface than the window's. |
+| `cannot borrow window as mutable more than once` | `window.surface()` borrows the window: finish drawing before you call `flip` or `poll`. |
+| A `TileError` with a line | The tile text is wrong at that line: check the `size`, the number of cells in each row, and that flag letters come in the order `x`, `y`, `d` (section 14). |
+| Sprites drawn through the camera spill outside it | Set the clip to the camera's viewport first (section 14). |
+| `UiError::NoSuchWidget` | A UI widget id that was removed (with its parent, perhaps); ids are never reused (section 16). |
+| The program hangs in a UI or ECS call | A `Mutex` locked twice by the same thread: do not hold the lock on data that a source or a sync of yours also locks (sections 16 and 17). |
+| `the trait Component is not implemented` | Wrap the struct in `bk_component!` and derive `Default` for it (section 17). |
+| `line 3, column 14: ...` from `data` | The file is not valid at that place; for mapped data the error's `path` names the field (`players[2].hp`) (section 18). |
+| `deeper than the limit of 256` | A guard against hostile input: read files you trust with a larger `max_depth`, or `Limits::none()` (section 18). |
+| An XML element's first child is `"\n  "` | That is the indentation; read with `whitespace: false` (section 18). |
+| An `AudioError` from `AudioOutput::start_default` | There is no sound output here; use `start_silent` instead, and the game runs without sound (section 19). |
+| A sound is not heard, or stops early | The output was dropped, the program ended, or the bus is muted (section 19). |
+| A sound plays forever, or only once | `Loop::Forever` means until stopped; the default, `Loop::Off`, plays it once (section 19). |
+| `line 1, column 26: resize.long_edge: ...` | A step's or format's text is wrong at that place (section 20). |
+| An `ImagingError` of kind `Format` | The image file is damaged or of a kind brightkiln does not read; `offset` is the byte (section 20). |
+| `line N: ...` from `run_script` | That line of the app script is wrong: a word, a widget name or a command the app does not have, or a dialog that is not open (section 21). |
+
+## Where next
+
+- `cargo doc --open` in the repository documents every module, type and function, many with examples that run; the crate
+  root gives an overview.
+- The guides go through one area each, with Rust, C and Python side by side: [imaging](imaging.md) (rasters, every
+  format, operations, pipelines and batch runs), [the image editor](editor.md) (layered documents, their history,
+  selections, painting, filters, the canvas view, the tools and the app itself), [text](text.md) (fonts, styles, rich
+  text, layouts), [audio](audio.md) (the formats, buffers, the mixer, effects, the soundboard, output and streaming)
+  and [compression](compress.md) (DEFLATE and zip archives).
+- The Rust programs in `examples/` are larger: `gpu_bounce` (a GPU window), `sound_demo`, `image_lab`, `editor_lab`,
+  `text_lab` (each runs its area end to end with no window) and `image_editor` (the app).
+- The demos in `python/` are whole small programs over the same calls: `ui_demo.py`, `editor_demo.py` (a docked level
+  editor over an ECS world), `ecs_demo.py` (an arena game), `tilemap_demo.py`, `particles_demo.py`, `audio_demo.py` and
+  more; the [README](../README.md) lists them all.
+- The same tutorial is written for [C](tutorial-c.md) and for [Python](tutorial.md).

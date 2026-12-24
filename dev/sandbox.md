@@ -2268,3 +2268,6 @@ GitHub). None of this applies on the maintainer's Mac.
   release, all of `test_docs.py`, and gcc and clang over the C examples; the rest was checked with 5a4.
 - 5a6: extract the Rust examples into a new folder each time and point `CARGO_TARGET_DIR` at the old scratch target, so
   nothing has to be deleted. `rustfmt --check` on the extracted files keeps them in the repository's style.
+- 5a7: Rust examples that open the default sound output exit with an error here (no sound card): they are `no_run`, and
+  only the compile counts. C's get a silent output from `tests/c/doc_budget.h`. A change to `tests/editor_guide.rs`
+  adds clippy (tests included) and that test, debug and release, to the documentation checks.

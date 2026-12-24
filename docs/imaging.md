@@ -744,7 +744,7 @@ use brightkiln::imaging::{PixelFormat, Raster};
 
 let text = r#"{"format": "brightkiln_pipeline", "version": 1, "steps": [
     {"resize": {"long_edge": 32}},
-    {"brightness_contrast": {"contrast": 0.2}}
+    {"brightness_contrast": {"contrast": 1.2}}
 ]}"#;
 let p = Pipeline::from_text(text, &Default::default()).unwrap();
 assert!(matches!(p.steps[0], Step::Resize { size: Size::LongEdge(32), .. }));
@@ -767,7 +767,7 @@ assert!(e.to_string().contains("steps[0].resize.long_edge: expected a whole numb
 ```python
 from brightkiln import imaging, data
 
-p = imaging.Pipeline().then("resize", long_edge=32).then("brightness_contrast", contrast=0.2)
+p = imaging.Pipeline().then("resize", long_edge=32).then("brightness_contrast", contrast=1.2)
 out = p.apply(imaging.Raster.new(64, 40, imaging.RGB8))
 assert out.size == (32, 20)
 
@@ -788,7 +788,7 @@ except data.DataError as e:
 
 int main(void) {
     const char *doc = "{\"format\": \"brightkiln_pipeline\", \"version\": 1, \"steps\": ["
-                      "{\"resize\": {\"long_edge\": 32}}, {\"brightness_contrast\": {\"contrast\": 0.2}}]}";
+                      "{\"resize\": {\"long_edge\": 32}}, {\"brightness_contrast\": {\"contrast\": 1.2}}]}";
     BkImgPipeline *p = NULL;
     if (bk_img_pipeline_from_text(doc, strlen(doc), NULL, 0, NULL, &p) != BK_OK) return 1;
 

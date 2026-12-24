@@ -4,12 +4,11 @@ This walks you from your first picture to a small game, then shows how to open w
 fullscreen, sharp on high-DPI screens), how to draw on the GPU, how to animate, turn and scale sprites, how to read
 input through actions, how to make things collide, how to scroll a camera over a tile map, how to make particle
 effects, how to build a user interface, how to keep a game in an entity world, how to read and write data files
-(JSON, XML, CSV and a binary form), how to play sound and music, and how to work with photos and image files. Every
-example is a complete program: copy it into a file and run it. They are all run by the test suite
-(`python/tests/test_docs.py`), so they work as written.
+(JSON, XML, CSV and a binary form), how to play sound and music, and how to work with photos and image files. The
+same tutorial exists for [Rust](tutorial-rust.md) and for [C](tutorial-c.md), with the same chapters.
 
-The same tutorial is being written for [Rust](tutorial-rust.md) and for [C](tutorial-c.md), with the same chapters
-(1 to 16 so far).
+Every example is a complete program: copy it into a file and run it. They are all run by the test suite
+(`python/tests/test_docs.py`), so they work as written.
 
 ## Before you start
 
@@ -3721,7 +3720,7 @@ own compact **binary** form. All four are written here, in brightkiln, and all f
 what you learn for one works for the others. When a file is wrong, the error says where: line, column, and for
 mapped data the field (`players[2].hp`).
 
-### Plain Python objects
+### Plain values
 
 The quickest way in and out: `loads_*` turns text into dicts, lists, strings and numbers, `dumps_*` turns them
 back into text.
@@ -3909,7 +3908,7 @@ The events are the same for every format (XML adds `start_element`, `end_element
 `field` and `end_row`), so one loop can read any of them. A `Writer` checks what it is given as it goes (a key
 outside an object, a missing value, an element left open) and writes the same text as `dumps_*` would.
 
-### Mapping to your own classes
+### Mapping to your own types
 
 Most code wants its own types, not dicts. `data.from_data` and its shortcuts build dataclasses (and NamedTuples,
 enums and annotated classes) from any format, checking every field, and `data.to_data` goes back:
@@ -3999,7 +3998,7 @@ with ecs.World() as v:
 `World.save_data(path)` / `load_data_file(path)` and `to_json()` / `load_json(text)` do the same for a world on
 its own. World loads have no depth limit, since a deep hierarchy is a normal world, not an attack.
 
-### From Rust and C
+### The other languages
 
 Rust has the same calls in `brightkiln::data` (`Document::parse_json`, `to_json`, `JsonReader` and the other pull
 readers, `JsonWriter` and the other writers, `Events` over any `io::Read`), plus `ToData`/`FromData` with
@@ -4299,7 +4298,7 @@ imaging.save("photo.jpg", photo, quality=92)
 
 pic = imaging.open("photo.jpg")
 print(pic.format, pic.raster.size)             # jpeg (400, 300)
-thumb = pic.raster.resize(long_edge=160).sharpen().brightness_contrast(contrast=0.1)
+thumb = pic.raster.resize(long_edge=160).sharpen().brightness_contrast(contrast=1.1)
 imaging.save("thumb.png", thumb)
 imaging.save("thumb.webp", thumb, lossy={"quality": 80})
 print(imaging.probe(open("thumb.webp", "rb").read()))

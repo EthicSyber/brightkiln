@@ -1,7 +1,7 @@
-//! The editor guide's app chapter and the tutorial's editor chapter are tested here, so they cannot go stale: the
+//! The editor guide's app chapter and the tutorials' editor chapters are tested here, so they cannot go stale: the
 //! guide names every app script word, every widget name and every command, its menus' tables match the app's
-//! menus and shortcuts, and its scripts (`app-script` blocks) run; the tutorial's scripts put together are the demo
-//! script, and its screenshots (`docs/images/editor`) are what the demo draws, byte for byte. `BK_BLESS=1` writes
+//! menus and shortcuts, and its scripts (`app-script` blocks) run; each tutorial's scripts put together are the demo
+//! script, and their screenshots (`docs/images/editor`) are what the demo draws, byte for byte. `BK_BLESS=1` writes
 //! the screenshots again instead of comparing them.
 
 #[allow(dead_code)] // the example's `main` and usage text are not called from here
@@ -36,9 +36,12 @@ fn app_chapter() -> String {
     rest[..end].to_string()
 }
 
-/// The tutorial's editor chapter.
-fn tutorial_chapter() -> String {
-    let t = read("docs/tutorial.md");
+/// The tutorial in Python, Rust and C.
+const TUTORIALS: [&str; 3] = ["docs/tutorial.md", "docs/tutorial-rust.md", "docs/tutorial-c.md"];
+
+/// A tutorial's editor chapter.
+fn tutorial_chapter(doc: &str) -> String {
+    let t = read(doc);
     let start = t.find("\n## 21. An image editor\n").expect("the tutorial has a chapter \"21. An image editor\"");
     let rest = &t[start + 1..];
     let end = rest[3..].find("\n## ").map_or(rest.len(), |e| e + 4);
@@ -318,11 +321,13 @@ fn the_guides_app_scripts_run() {
 
 #[test]
 fn the_tutorials_scripts_are_the_demo_script() {
-    let blocks = script_blocks(&tutorial_chapter());
-    assert!(blocks.len() >= 6, "the tutorial's chapter builds the picture in steps");
-    let joined: Vec<String> = blocks.iter().flat_map(|b| script_lines(b)).collect();
     let demo = script_lines(&read("examples/image_editor.txt"));
-    assert_eq!(joined, demo, "the tutorial's script steps, put together, are examples/image_editor.txt");
+    for doc in TUTORIALS {
+        let blocks = script_blocks(&tutorial_chapter(doc));
+        assert!(blocks.len() >= 6, "{doc}: the chapter builds the picture in steps");
+        let joined: Vec<String> = blocks.iter().flat_map(|b| script_lines(b)).collect();
+        assert_eq!(joined, demo, "{doc}: the script steps, put together, are examples/image_editor.txt");
+    }
 }
 
 /// The screenshots the tutorial shows, by name.
@@ -367,10 +372,12 @@ fn the_tutorials_screenshots_are_what_the_demo_draws() {
     for ((n, a), (_, b)) in sorted.iter().zip(&kept) {
         assert!(a == b, "{n} differs from docs/images/editor/{n} (BK_BLESS=1 writes it again)");
     }
-    // and the tutorial shows each one
-    let chapter = tutorial_chapter();
-    for (n, _) in &kept {
-        assert!(chapter.contains(&format!("](images/editor/{n})")), "the tutorial does not show {n}");
+    // and the tutorials show each one
+    for doc in TUTORIALS {
+        let chapter = tutorial_chapter(doc);
+        for (n, _) in &kept {
+            assert!(chapter.contains(&format!("](images/editor/{n})")), "{doc} does not show {n}");
+        }
     }
     let _ = fs::remove_dir_all(&out);
 }

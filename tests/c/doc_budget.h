@@ -2,6 +2,7 @@
  * docs_runner.py is for the Python ones: loops that would run until the window is closed end by themselves. A polling
  * loop sees BK_EV_QUIT each time a few polls found no events (so with several windows, each is asked to close in its
  * turn); a run loop stops after a few frames.
+ * The editor app runs a short script with no window instead of opening one (it has no loop of the program's to end).
  * The default sound output is a silent one ("```c sound"), so no sound card is needed. Everything else is the real
  * library. */
 #ifndef BK_DOC_BUDGET_H
@@ -50,6 +51,19 @@ static inline int32_t bk_doc_display_poll(BkDisplay *d, BkInputEvent *out) {
 }
 #define bk_display_run bk_doc_display_run
 #define bk_display_poll bk_doc_display_poll
+#endif
+
+#if defined(BK_WINDOW)
+static inline int32_t bk_doc_editor_run(const BkEditorOptions *opts, const char *const *paths, const size_t *lens,
+                                        size_t n) {
+  const char *script = "brightkiln editor script 1\ncommand file.new\nanswer 1\nwait\n";
+  BkEditorOptions o = *opts;
+  BkEditorReport report;
+  (void)paths, (void)lens, (void)n;
+  o.out = "editor", o.out_len = 6;
+  return bk_editor_run_script(script, strlen(script), &o, &report);
+}
+#define bk_editor_run bk_doc_editor_run
 #endif
 
 #if defined(BK_WINDOW) && defined(BK_GPU)

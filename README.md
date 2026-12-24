@@ -65,7 +65,8 @@ loop) and `--gpu` (a GPU window; build with `--features gpu`).
 
 Linux build deps: `libx11-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev`
 
-From Rust, a first program (draw with the built-in font and save a PNG):
+There is a tutorial for each language, with the same chapters: [Python](docs/tutorial.md), [Rust](docs/tutorial-rust.md)
+and [C](docs/tutorial-c.md). From Rust, a first program (draw with the built-in font and save a PNG):
 
 ```rust
 use brightkiln::{imageio, Color, Font, Rect, Surface};
@@ -555,13 +556,14 @@ See the [editor guide](docs/editor.md), the [tutorial](docs/tutorial.md#21-an-im
 ## Documentation
 
 - [Roadmap](ROADMAP.md): what comes next, version by version.
-- [Tutorial](docs/tutorial.md): from a first picture to whole games, in Python, with every example run by the test
-  suite: 1 a first picture, 2 colours, alpha and shapes, 3 images, 4 text, 5 opening a window (and several), 6
-  keyboard, mouse and focus, 7 the callback loop, 8 a small game, 9 timers, 10 the GPU, 11 sprites and transforms,
-  12 input actions (and gamepads), 13 collision (and physics), 14 camera and tile maps, 15 particles, 16 user
-  interface, 17 entities and systems, 18 data formats, 19 sound and music, 20 images and photos, 21 an image
-  editor, 22 when something goes wrong.
-- [Reference](docs/reference.md): every function, class and constant of the Python package, in the tutorial's order.
+- Tutorials, one per language with the same chapters: [Python](docs/tutorial.md), [Rust](docs/tutorial-rust.md) and
+  [C](docs/tutorial-c.md). From a first picture to whole games, with every example built and run by the test suite
+  (Rust's that open a window or the sound card are only built): 1 a first picture, 2 colours, alpha and shapes, 3
+  images, 4 text, 5 opening a window (and several), 6 keyboard, mouse and focus, 7 the callback loop, 8 a small
+  game, 9 timers, 10 the GPU, 11 sprites and transforms, 12 input actions (and gamepads), 13 collision (and
+  physics), 14 camera and tile maps, 15 particles, 16 user interface, 17 entities and systems, 18 data formats, 19
+  sound and music, 20 images and photos, 21 an image editor, 22 when something goes wrong.
+- [Reference](docs/reference.md): every function, class and constant of the Python package, in the tutorials' order.
 - [Keys](docs/keys.md): all 194 keys with their constants, codes and names.
 - [C API](docs/c-api.md): using the library from C and other languages, with every function described.
 - [Imaging](docs/imaging.md): rasters, metadata, every image format, operations, pipelines and batch runs, from
@@ -648,11 +650,11 @@ under an hour to several. Turn that off for your terminal in System Settings > P
 | Imaging guide | every Rust example in `docs/imaging.md` runs as a doctest, and its C and Python ones run in `test_docs.py` | `cargo test`, `python/tests/test_docs.py` |
 | Layered documents | layers, groups, masks, clipping and adjustment layers drawn against a slow model (whole, in part, only what changed); `.bkimage`, OpenRaster and PSD read and written (against psd-tools and pyora), damaged and hostile files; history and session scripts replayed; selections, painting, geometry, text layers and filters inside the selection at both depths; previews on threads with cancel; colour transforms against Little CMS; the same from C and Python, byte for byte | `tests/imaging_doc*.rs`, `tests/ffi_imaging_doc*.rs`, `python/tests/test_imaging_doc*.py` |
 | Editor app | the canvas view and its render caches, the tool controller's gestures, the image browser and its dialogs, the app's menus, panels, dialogs, files and settings driven as a user would; app scripts; the editor_lab and image_editor demos writing the same files in Rust, C and Python | `tests/editor_*.rs`, `tests/image_editor.rs`, `python/tests/test_editor*.py`, `test_image_editor.py` |
-| Editor guide | the guide's Rust, C and Python examples run; its app chapter names every command, widget and script word, its menu tables match the menus, its app scripts run; the tutorial's scripts are the demo's and its pictures what the demo draws | `cargo test`, `tests/editor_guide.rs`, `python/tests/test_docs.py` |
+| Editor guide | the guide's Rust, C and Python examples run; its app chapter names every command, widget and script word, its menu tables match the menus, its app scripts run; the tutorials' scripts are the demo's and their pictures what the demo draws | `cargo test`, `tests/editor_guide.rs`, `python/tests/test_docs.py` |
 | Rust API docs | every public item documented (`missing_docs`), the docs built with warnings as errors in every feature set, and their examples run as doctests | `cargo doc`, `cargo test --doc` |
 | Timers | the scheduler against a plain model for any sequence of adds, cancels, clock advances and polls; one-shot and repeating timers, late timers skipping missed ticks, ordering, cancelling, limits, huge delays; the Python side with a manual clock (callbacks, events, exceptions, timers made inside callbacks) and the default timer inside `event.get()` and `run()` loops with real windows; C checks | `src/timers.rs`, `tests/properties.rs`, `python/tests/test_timers.py`, `python/tests/test_timer_loops.py`, `tests/c/abi_smoke.c` |
 | Keyboard, mouse and focus input | the key table (every window-system key mapped once, unique codes and names, classic codes unchanged, Python and docs generated from it); typed text, repeats, modifiers, state, relative motion, wheel, enter/leave, drops and focus loss in unit tests; real synthetic key, mouse, wheel, text and focus input on both the software and GPU windows (every key group, held and released); state is current inside `run()` callbacks; C key table and state queries | `src/keys.rs`, `src/display.rs`, `python/tests/test_keys.py`, `python/tests/test_input.py`, `tests/c/abi_smoke.c`, `tests/c/run_smoke.c` |
-| Documentation | every Python and C example in `docs/` and this README is run (windows and GPU ones with a frame budget, sound on a silent output); every link resolves; every public function, method and constant is described in the reference; every public member has a docstring; every C function is described in the C docs, and every C call written there has the header's arguments; the guides show Rust, C and Python side by side | `python/tests/test_docs.py`, `python/tests/docs_runner.py`, `scripts/check_c_docs.py` |
+| Documentation | every Python and C example in `docs/` and this README is run (windows and GPU ones with a frame budget, sound on a silent output); every link resolves; every public function, method and constant is described in the reference; every public member has a docstring; every C function is described in the C docs, and every C call written there has the header's arguments; the guides show Rust, C and Python side by side; the three tutorials have the same chapters and sections, with an example in the same ones | `python/tests/test_docs.py`, `python/tests/docs_runner.py`, `scripts/check_c_docs.py` |
 | Callback main loop | frames keep coming and a resize requested mid-run is reported; pacing; pixels on the real screen are correct after resizing a running window; callback exceptions propagate; polling still works afterwards; C function-pointer API for both windows | `tests/gpu_window.rs`, `python/tests/test_run.py`, `python/tests/test_demos.py`, `tests/c/run_smoke.c` |
 | GPU text | `Font.draw` / `Canvas::draw_text` place every glyph exactly where the software renderer does, across sizes, scripts, clipping, extreme positions, bad sizes and a glyph atlas that overflows and resets | `tests/gpu_golden.rs`, `python/tests/test_gpu.py` |
 | Python GPU API | the same `bk.draw` calls give identical pixels on a `Surface` and a `gpu.Canvas`; images, errors, lifetimes; a window driven from Python shows correct screen pixels; a C smoke test of the `bk_gpu_*` ABI | `python/tests/test_gpu.py`, `test_gpu_window.py`, `tests/c/gpu_smoke.c` |

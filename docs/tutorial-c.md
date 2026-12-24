@@ -1,11 +1,11 @@
 # brightkiln tutorial (C)
 
-This walks you from your first picture to a small game, then shows how to open windows (several of them,
-fullscreen, sharp on high-DPI screens), how to draw on the GPU, how to animate, turn and scale sprites, how to read
-input through actions, how to make things collide, how to scroll a camera over a tile map, how to make particle
-effects, and how to build a user interface. The same tutorial exists for [Python](tutorial.md) and for
-[Rust](tutorial-rust.md), with the same chapters. Chapters 17 to 22 are written for Python only so far; until they are
-here, the [C guide](c-api.md) shows each area with examples.
+This walks you from your first picture to a small game, then shows how to open windows (several of them, fullscreen,
+sharp on high-DPI screens), how to draw on the GPU, how to animate, turn and scale sprites, how to read input through
+actions, how to make things collide, how to scroll a camera over a tile map, how to make particle effects, how to
+build a user interface, how to keep a game's things as entities, how to read and write data files, how to play sound
+and music, how to work with images and photos, and how to use the image editor. The same tutorial exists for
+[Python](tutorial.md) and for [Rust](tutorial-rust.md), with the same chapters.
 
 Every example is a complete program: copy it into a file, build it and run it. They are all built and run by the test
 suite (`python/tests/test_docs.py`), so they work as written.
@@ -5622,7 +5622,1973 @@ int main(void) {
 - **An animated widget is clicked where it was.** Offsets and opacity change drawing only; animate the size or change
   the layout to move what is hit.
 
-That is as far as the C tutorial goes for now. The rest is written for Python: [entities and
-systems](tutorial.md#17-entities-and-systems) is next. From C, the [C guide](c-api.md) has every area with examples (the
-entity world and data files too), and the other guides show C beside Rust and Python: [audio](audio.md),
-[imaging](imaging.md), [the image editor](editor.md), [text](text.md) and [compression](compress.md).
+## 17. Entities and systems
+
+For a game with many things in it, the `bk_ecs_*` calls keep them as **entities** (`uint64_t` ids; 0 is none) with
+**components** (named records of fields) and run your game logic as **systems** over them, once per fixed step.
+Everything comes out in a fixed order, so the same inputs give the same game.
+
+### Components and queries
+
+Register your own components with their fields (`BkEcsFieldDef`: a name and a `BK_ECS_FIELD_*` kind); the built-ins
+(`BK_ECS_C_NAME`, `BK_ECS_C_TRANSFORM2D`, ...) are always there. Fields are read and written by their index as a
+`BkEcsValue`, whose `kind` says which member holds the value: `i` for a bool or an `i32`, `u` for a `u32` or an enum's
+option, `f`, `v`, `color`, `entity`, or `text` with `text_len`. Two small helpers keep the rest short:
+
+```c
+#include <assert.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+enum { HP, MAX };                                           /* the fields of Health, by index */
+
+static void set_int(BkEcsWorld *w, uint64_t entity, uint32_t component, uint32_t field, int32_t value) {
+  BkEcsValue v = {.kind = BK_ECS_FIELD_I32, .i = value};
+  bk_ecs_set_field(w, entity, component, field, &v);
+}
+
+static int32_t get_int(const BkEcsWorld *w, uint64_t entity, uint32_t component, uint32_t field) {
+  BkEcsValue v = {0};
+  bk_ecs_get_field(w, entity, component, field, &v);
+  return v.i;
+}
+
+int main(void) {
+  const BkEcsFieldDef health_fields[2] = {{S("hp"), BK_ECS_FIELD_I32, NULL, 0}, {S("max"), BK_ECS_FIELD_I32, NULL, 0}};
+  const BkEcsFieldDef side = {S("side"), BK_ECS_FIELD_ENUM, S("red\nblue")};           /* an enum's options, by line */
+  BkEcsWorld *world = NULL;
+  uint32_t health = 0, team = 0;
+  if (bk_ecs_world_new(&world) || bk_ecs_register(world, S("Health"), health_fields, 2, &health)) return 1;
+  if (bk_ecs_register(world, S("Team"), &side, 1, &team)) return 1;
+
+  uint64_t hero = 0, goblin = 0;
+  bk_ecs_spawn(world, &hero);
+  bk_ecs_set_name(world, hero, S("hero"));                  /* the common built-ins have calls of their own */
+  bk_ecs_add_id(world, hero, health);
+  set_int(world, hero, health, HP, 7);
+  set_int(world, hero, health, MAX, 10);
+  bk_ecs_add_id(world, hero, team);
+  BkEcsValue blue = {.kind = BK_ECS_FIELD_ENUM, .u = 1};
+  bk_ecs_set_field(world, hero, team, 0, &blue);
+  bk_ecs_spawn(world, &goblin);
+  bk_ecs_add_id(world, goblin, health);
+  set_int(world, goblin, health, HP, 3);
+
+  assert(get_int(world, hero, health, HP) == 7 && get_int(world, hero, health, MAX) == 10);
+  uint64_t found[8] = {0}, tick = 0;
+  size_t n = 0;
+  BkEcsQuery healthy = {.with = &health, .with_count = 1};
+  bk_ecs_query(world, &healthy, found, 8, &n);
+  assert(n == 2 && found[0] == hero && found[1] == goblin);
+  BkEcsQuery no_team = {.with = &health, .with_count = 1, .without = &team, .without_count = 1};
+  bk_ecs_query(world, &no_team, found, 8, &n);
+  assert(n == 1 && found[0] == goblin);
+
+  bk_ecs_advance_tick(world, &tick);
+  set_int(world, goblin, health, HP, 2);
+  BkEcsSince since = {.component = health, .tick = tick - 1};
+  BkEcsQuery changed = {.with = &health, .with_count = 1, .changed = &since, .changed_count = 1};
+  bk_ecs_query(world, &changed, found, 8, &n);
+  assert(n == 1 && found[0] == goblin);
+  bk_ecs_world_free(world);
+  return 0;
+}
+```
+
+`changed` and `added` find components changed or added after a tick: the world's tick advances before each system, so a
+system asks for changes since its last run (`bk_ecs_ctx_ticks`). A query copies at most `cap` entities and always gives
+the full count: check it when a world can grow past your array.
+
+### Systems, commands and events
+
+A `BkEcsSchedule` runs named systems in order. A system is a callback that gets the world and a `BkEcsSystemCtx`.
+Spawning, destroying and adding or removing components while you go through a query is best done with the system's
+**commands**, which are applied when it returns. Events are records like components; they are sent to everyone and kept
+for two steps, and each system reads each one once.
+
+```c
+#include <assert.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+typedef struct {
+  uint32_t health, hurt;
+} Game;
+
+static void poison(void *user, BkEcsWorld *world, BkEcsSystemCtx *ctx) {
+  const Game *game = user;
+  BkEcsQuery sick = {.with = &game->health, .with_count = 1};
+  uint64_t found[32] = {0}, seq = 0;
+  size_t n = 0;
+  (void)ctx;
+  bk_ecs_query(world, &sick, found, 32, &n);
+  for (size_t i = 0; i < n && i < 32; i++) {
+    BkEcsValue event[2] = {{.kind = BK_ECS_FIELD_ENTITY, .entity = found[i]}, {.kind = BK_ECS_FIELD_I32, .i = 2}};
+    bk_ecs_send_event(world, game->hurt, event, 2, &seq);
+  }
+}
+
+static void apply_damage(void *user, BkEcsWorld *world, BkEcsSystemCtx *ctx) {
+  const Game *game = user;
+  BkEcsCommands *commands = NULL;
+  uint64_t events[32] = {0};
+  size_t n = 0;
+  bk_ecs_ctx_commands(ctx, &commands);
+  bk_ecs_ctx_read_events(ctx, game->hurt, events, 32, &n);
+  for (size_t i = 0; i < n && i < 32; i++) {
+    BkEcsValue who = {0}, amount = {0}, hp = {0};
+    bk_ecs_event_value(world, game->hurt, events[i], 0, &who);
+    bk_ecs_event_value(world, game->hurt, events[i], 1, &amount);
+    bk_ecs_get_field(world, who.entity, game->health, 0, &hp);
+    hp.i -= amount.i;
+    bk_ecs_set_field(world, who.entity, game->health, 0, &hp);
+    if (hp.i <= 0) bk_ecs_cmd_destroy(commands, who.entity);
+  }
+}
+
+int main(void) {
+  const BkEcsFieldDef hp_field = {S("hp"), BK_ECS_FIELD_I32, NULL, 0};
+  const BkEcsFieldDef hurt_fields[2] = {{S("who"), BK_ECS_FIELD_ENTITY, NULL, 0},
+                                        {S("amount"), BK_ECS_FIELD_I32, NULL, 0}};
+  Game game = {0};
+  BkEcsWorld *world = NULL;
+  BkEcsSchedule *schedule = NULL;
+  if (bk_ecs_world_new(&world) || bk_ecs_schedule_new(&schedule)) return 1;
+  if (bk_ecs_register(world, S("Health"), &hp_field, 1, &game.health)) return 1;
+  if (bk_ecs_register_event(world, S("Hurt"), hurt_fields, 2, &game.hurt)) return 1;
+
+  uint64_t a = 0, b = 0;
+  bk_ecs_spawn(world, &a);
+  bk_ecs_spawn(world, &b);
+  bk_ecs_add_id(world, a, game.health);
+  bk_ecs_add_id(world, b, game.health);
+  bk_ecs_set_field(world, a, game.health, 0, &(BkEcsValue){.kind = BK_ECS_FIELD_I32, .i = 3});
+  bk_ecs_set_field(world, b, game.health, 0, &(BkEcsValue){.kind = BK_ECS_FIELD_I32, .i = 10});
+
+  const BkEcsSystem damage = {.user = &game, .run = apply_damage}, sickness = {.user = &game, .run = poison};
+  if (bk_ecs_schedule_add(schedule, S("damage"), &damage)) return 1;
+  if (bk_ecs_schedule_add_before(schedule, S("damage"), S("poison"), &sickness)) return 1;
+  for (int i = 0; i < 2; i++) bk_ecs_schedule_run(schedule, world, 1.0f / 60);
+  BkEcsValue left = {0};
+  bk_ecs_get_field(world, b, game.health, 0, &left);
+  assert(bk_ecs_alive(world, a) == 0 && left.i == 6);
+
+  BkEcsEventCursor gone = {0};                              /* a cursor of your own reads events outside a system */
+  BkEcsValue who = {0};
+  uint64_t events[4] = {0};
+  size_t n = 0;
+  bk_ecs_read_events(world, BK_ECS_EV_DESTROYED, &gone, events, 4, &n);
+  bk_ecs_event_value(world, BK_ECS_EV_DESTROYED, events[0], 0, &who);
+  assert(n == 1 && who.entity == a);
+  bk_ecs_schedule_free(schedule);
+  bk_ecs_world_free(world);
+  return 0;
+}
+```
+
+A system may call any `bk_ecs_*` function on its world, but not run or free the schedule. A cursor moves only when all
+the events fit in your array, so a full count above `cap` means: read again with a larger one.
+
+### The hierarchy and transforms
+
+Entities form a tree. A `Transform2D` is relative to the parent; `bk_ecs_propagate_transforms` works out every entity's
+place in the world (angles in degrees, clockwise on screen), which `bk_ecs_get_global_transform` reads.
+`bk_ecs_destroy` takes the children with it; `bk_ecs_destroy_keep_children` hands them to the grandparent where they
+were. The last argument of `bk_ecs_set_parent` is the place among the siblings: `SIZE_MAX` puts the child last.
+
+```c
+#include <assert.h>
+#include <math.h>
+#include <stdint.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkEcsWorld *world = NULL;
+  uint64_t ship = 0, turret = 0, child = 0, root = 0, parent = 1;
+  size_t children = 0, roots = 0;
+  if (bk_ecs_world_new(&world)) return 1;
+  bk_ecs_spawn(world, &ship);
+  bk_ecs_spawn(world, &turret);
+  bk_ecs_set_transform(world, ship, &(BkEcsTransform){.pos = {100, 50}, .angle = 90, .scale = {1, 1}});
+  bk_ecs_set_transform(world, turret, &(BkEcsTransform){.pos = {10, 0}, .scale = {1, 1}});
+  bk_ecs_set_parent(world, turret, ship, SIZE_MAX);
+  bk_ecs_propagate_transforms(world);
+  BkEcsTransform at = {0};
+  bk_ecs_get_global_transform(world, turret, &at);
+  assert(fabsf(at.pos.x - 100) < 1e-3f && fabsf(at.pos.y - 60) < 1e-3f);   /* 10 to its right, turned 90 degrees */
+  bk_ecs_children(world, ship, &child, 1, &children);
+  bk_ecs_roots(world, &root, 1, &roots);
+  assert(children == 1 && child == turret && roots == 1 && root == ship);
+
+  bk_ecs_set_parent_keep_global(world, turret, 0, SIZE_MAX);               /* detach, staying put */
+  bk_ecs_propagate_transforms(world);
+  bk_ecs_parent(world, turret, &parent);
+  bk_ecs_get_global_transform(world, turret, &at);
+  assert(parent == 0 && fabsf(at.pos.y - 60) < 1e-3f);
+  bk_ecs_world_free(world);
+  return 0;
+}
+```
+
+Set a transform's `scale`: a struct of zeros would shrink the entity to nothing.
+
+### Saving worlds
+
+A world turns into readable text and back; loading adds the entities after the ones already there, and lists the new
+roots. The text names components, so register yours in the world that loads.
+
+```c
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+static uint32_t add_coins(BkEcsWorld *world) {
+  const BkEcsFieldDef count = {S("count"), BK_ECS_FIELD_U32, NULL, 0};
+  uint32_t id = 0;
+  bk_ecs_register(world, S("Coins"), &count, 1, &id);
+  return id;
+}
+
+int main(void) {
+  BkEcsWorld *world = NULL, *again = NULL;
+  uint64_t hero = 0, roots[4] = {0};
+  if (bk_ecs_world_new(&world) || bk_ecs_world_new(&again)) return 1;
+  uint32_t coins = add_coins(world);
+  bk_ecs_spawn(world, &hero);
+  bk_ecs_set_name(world, hero, S("hero"));
+  bk_ecs_add_id(world, hero, coins);
+  bk_ecs_set_field(world, hero, coins, 0, &(BkEcsValue){.kind = BK_ECS_FIELD_U32, .u = 12});
+  if (bk_ecs_world_save(world, S("level.world"))) return 1;
+
+  uint32_t coins_again = add_coins(again), line = 0;        /* loading needs the same components */
+  size_t count = 0, len = 0;
+  if (bk_ecs_world_load(again, S("level.world"), roots, 4, &count, &line)) return 1;
+  BkEcsValue v = {0};
+  uint8_t name[16];
+  bk_ecs_get_field(again, roots[0], coins_again, 0, &v);
+  bk_ecs_get_name(again, roots[0], name, sizeof name, &len);
+  assert(count == 1 && v.u == 12 && len == 4 && memcmp(name, "hero", 4) == 0);
+
+  const char *wrong = "brightkiln-world 1\nentity #1\n  Nope x=1\n";
+  int refused = bk_ecs_world_load_text(again, S(wrong), roots, 4, &count, &line);
+  assert(refused == BK_ERR_INVALID && line == 3);           /* and nothing was added */
+  uint8_t why[128];
+  size_t n = bk_last_error_message(why, sizeof why);
+  printf("%.*s\n", (int)(n < sizeof why ? n : sizeof why), (const char *)why);
+  bk_ecs_world_free(again);
+  bk_ecs_world_free(world);
+  return 0;
+}
+```
+
+A **prefab** is a template entity (with its children) that the world keeps by name: `bk_ecs_prefab_define` makes one
+from an entity (which becomes its first instance), and `bk_ecs_prefab_instantiate` makes another. Prefabs are saved
+with the world, and each instance is written as its differences from its prefab. The same world, prefabs included, can
+also be written as JSON, XML or the binary form (`bk_ecs_world_write_data`, `_read_data`, `_save_data`,
+`_load_data_file`), on its own or inside a bigger file such as a save game (chapter 18):
+
+```c
+#include <assert.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+  BkEcsWorld *world = NULL, *again = NULL;
+  uint64_t coin = 0, first = 0, roots[4] = {0};
+  if (bk_ecs_world_new(&world) || bk_ecs_world_new(&again)) return 1;
+  bk_ecs_spawn(world, &coin);
+  bk_ecs_set_name(world, coin, S("coin"));
+  if (bk_ecs_prefab_define(world, S("Coin"), coin)) return 1;
+  bk_ecs_prefab_instantiate(world, S("Coin"), 0, &first);   /* 0: no parent */
+  bk_ecs_set_name(world, first, S("lucky coin"));           /* an instance that differs from its prefab */
+
+  char text[1024] = {0};
+  uint8_t json[1024];
+  size_t text_len = 0, json_len = 0, count = 0, len = 0;
+  bk_ecs_world_to_text(world, (uint8_t *)text, sizeof text - 1, &text_len);
+  bk_ecs_world_write_data(world, BK_DATA_JSON, 0, NULL, json, sizeof json, &json_len);
+  assert(text_len < sizeof text && json_len <= sizeof json);               /* the full lengths: it all fitted */
+  assert(strstr(text, "prefab \"Coin\"") && strstr(text, "entity \"lucky coin\" from \"Coin\""));
+
+  if (bk_ecs_world_read_data(again, BK_DATA_JSON, json, json_len, NULL, NULL, roots, 4, &count)) return 1;
+  uint8_t name[16], prefab[16];
+  bk_ecs_get_name(again, roots[1], name, sizeof name, &len);
+  assert(count == 2 && len == 10 && memcmp(name, "lucky coin", 10) == 0);
+  int instance = bk_ecs_prefab_of(again, roots[1], prefab, sizeof prefab, &len);
+  assert(instance == 1 && len == 4 && memcmp(prefab, "Coin", 4) == 0);
+  bk_ecs_world_free(again);
+  bk_ecs_world_free(world);
+  return 0;
+}
+```
+
+### Built-in components, syncs and drawing
+
+The built-in components cover the usual game objects: `Velocity`, `Sprite`, `SpriteAnim`, `Collider`, `Emitter`
+and `CameraFollow`. The common ones have structs and calls of their own, with an `_init` or a maker for the defaults.
+**Syncs** connect them to the physics world, animations, particles and the camera; each fills in a `BkEcsSystem`, so a
+whole game step is one schedule, in this order:
+
+```c
+#include <assert.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+  BkEcsWorld *world = NULL;
+  BkEcsSchedule *step = NULL;
+  uint64_t hero = 0;
+  if (bk_ecs_world_new(&world) || bk_ecs_schedule_new(&step)) return 1;
+  bk_ecs_spawn(world, &hero);
+  bk_ecs_set_transform(world, hero, &(BkEcsTransform){.pos = {80, 20}, .scale = {1, 1}});
+  BkEcsCollider body;
+  bk_ecs_collider_rect(&body, BK_BODY_DYNAMIC, 8, 8);
+  bk_ecs_set_collider(world, hero, &body);
+  BkEcsSprite sprite;
+  bk_ecs_sprite_init(&sprite, 1);                           /* image 1: the number is yours */
+  sprite.pivot = (BkVec2){4, 4};
+  bk_ecs_set_sprite(world, hero, &sprite);
+  uint32_t clip = 0;                                        /* SpriteAnim holds text: set it as a field */
+  bk_ecs_add_id(world, hero, BK_ECS_C_SPRITE_ANIM);
+  bk_ecs_field_index(world, BK_ECS_C_SPRITE_ANIM, S("clip"), &clip);
+  BkEcsValue walk_name = {.kind = BK_ECS_FIELD_TEXT, .text = "walk", .text_len = 4};
+  bk_ecs_set_field(world, hero, BK_ECS_C_SPRITE_ANIM, clip, &walk_name);
+  BkEcsCameraFollow follow;
+  bk_ecs_camera_follow_init(&follow);
+  bk_ecs_set_camera_follow(world, hero, &follow);
+
+  BkPhysicsWorld *physics = NULL;
+  BkCamera *camera = NULL;
+  BkAnimation *walk = NULL;
+  BkEcsPhysicsSync *physics_sync = NULL;
+  BkEcsAnimSync *anims = NULL;
+  BkEcsCameraSync *camera_sync = NULL;
+  const uint32_t frames[2] = {0, 1};
+  const double seconds[2] = {0.1, 0.1};
+  if (bk_physics_world_new(64, &physics) || bk_camera_new((BkRect){0, 0, 160, 120}, &camera)) return 1;
+  bk_physics_world_set_gravity(physics, (BkVec2){0, 300});
+  if (bk_animation_new(frames, seconds, 2, BK_ANIM_LOOP, &walk)) return 1;
+  if (bk_ecs_physics_sync_new(physics, &physics_sync) || bk_ecs_anim_sync_new(&anims)) return 1;
+  if (bk_ecs_camera_sync_new(camera, &camera_sync)) return 1;
+  bk_ecs_anim_sync_add_clip(anims, S("walk"), walk);
+
+  BkEcsSystem system;
+  bk_ecs_velocity_system(&system);
+  bk_ecs_schedule_add(step, S("velocity"), &system);
+  bk_ecs_physics_sync_system(physics_sync, &system);
+  bk_ecs_schedule_add(step, S("physics"), &system);
+  bk_ecs_propagate_system(&system);
+  bk_ecs_schedule_add(step, S("transforms"), &system);
+  bk_ecs_anim_sync_system(anims, &system);
+  bk_ecs_schedule_add(step, S("animation"), &system);
+  bk_ecs_camera_sync_system(camera_sync, &system);
+  bk_ecs_schedule_add(step, S("camera"), &system);
+  for (int i = 0; i < 30; i++) bk_ecs_schedule_run(step, world, 1.0f / 60);
+
+  BkSurface *picture = NULL, *screen = NULL;
+  BkSpriteSheet sheet;
+  if (bk_surface_new(16, 8, &picture) || bk_surface_new(160, 120, &screen)) return 1;
+  bk_surface_fill(picture, 0xfac83cff);
+  bk_sprite_sheet_init(&sheet, 16, 8, 8, 8, 0, 0);
+  const BkEcsSpriteImage images[1] = {{.key = 1, .surface = picture, .sheet = &sheet}};
+  BkEcsSpriteDraw draws[16];
+  size_t n = 0;
+  bk_ecs_sprite_draws(world, draws, 16, &n);
+  bk_ecs_draw_sprites(screen, draws, n, camera, images, 1);
+  BkEcsTransform at = {0};
+  bk_ecs_get_transform(world, hero, &at);
+  bk_ecs_get_sprite(world, hero, &sprite);
+  assert(n == 1 && at.pos.y > 20);                          /* it fell */
+  assert(sprite.frame == 1);                                /* and walked */
+
+  bk_surface_free(screen);
+  bk_surface_free(picture);
+  bk_ecs_schedule_free(step);
+  bk_ecs_camera_sync_free(camera_sync);
+  bk_ecs_anim_sync_free(anims);
+  bk_ecs_physics_sync_free(physics_sync);
+  bk_animation_free(walk);
+  bk_camera_free(camera);
+  bk_physics_world_free(physics);
+  bk_ecs_world_free(world);
+  return 0;
+}
+```
+
+`bk_ecs_draw_sprites_gpu` draws the same list onto a GPU canvas (with GPU images). A `BkEcsEmitterSync` makes particle
+emitters from named presets the same way. A schedule keeps its own hold on a sync, so the order you free them in does
+not matter.
+
+### Inspecting a world
+
+An editor shows a world with an **outliner** (the hierarchy, in a tree) and an **entity inspector** (one entity's
+components, editable). Both fill in a source for the UI of chapter 16:
+
+```c
+#include <assert.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+  BkEcsWorld *world = NULL;
+  BkUi *ui = NULL;
+  BkEcsInspector *inspector = NULL;
+  uint64_t hero = 0;
+  uint32_t tree = 0, panel = 0;
+  if (bk_ecs_world_new(&world) || bk_ui_new(480, 320, &ui)) return 1;
+  bk_ecs_spawn(world, &hero);
+  bk_ecs_set_name(world, hero, S("hero"));
+  bk_ecs_set_transform(world, hero, &(BkEcsTransform){.pos = {10, 20}, .scale = {1, 1}});
+
+  BkUiRowSource outline;
+  bk_ui_add_tree(ui, BK_UI_ROOT, &tree);
+  bk_ecs_outliner_source(world, &outline);
+  if (bk_ui_set_view_source(ui, tree, &outline)) return 1;
+  BkUiPropertySource components;
+  bk_ui_add_inspector(ui, BK_UI_ROOT, &panel);
+  if (bk_ecs_inspector_new(world, hero, &inspector)) return 1;
+  bk_ecs_inspector_source(inspector, &components);
+  if (bk_ui_set_inspector_source(ui, panel, &components)) return 1;
+  size_t rows = 0;
+  bk_ui_layout(ui);
+  bk_ui_view_row_count(ui, tree, &rows);
+  assert(rows == 1);
+
+  bk_ecs_inspector_set_entity(inspector, 0);                /* another entity was picked; 0 shows nothing */
+  bk_ui_inspector_refresh(ui, panel);
+  bk_ui_free(ui);
+  bk_ecs_inspector_free(inspector);
+  bk_ecs_world_free(world);
+  return 0;
+}
+```
+
+## 18. Data formats
+
+Games and tools keep a lot outside their code: levels, settings, saves, tables of enemies, data from the web.
+The `bk_data_*` calls read and write four formats the same way: **JSON**, **XML**, **CSV**, and brightkiln's own compact
+**binary** form (`BK_DATA_JSON`, `_XML`, `_CSV`, `_BINARY`). All four are written here, in brightkiln, and all four read
+into the same tree, so what you learn for one works for the others. When a file is wrong, the error says where: line
+and column.
+
+### Plain values
+
+A `BkDataDoc` holds a file's tree. Its nodes are `uint32_t` ids; `bk_data_node_get` reads one into a `BkDataValue`,
+whose `kind` says which member holds the value: `b`, `i`, `f`, or text, whose length it gives and `bk_data_node_text`
+reads. `bk_data_set` takes the same struct the other way, and `bk_data_write` turns any part of the tree into text.
+
+```c
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+static BkDataDoc *parse(uint32_t format, const char *text, const BkDataOptions *options) {
+  BkDataDoc *doc = NULL;
+  bk_data_parse(format, (const uint8_t *)text, strlen(text), options, &doc);
+  return doc;
+}
+
+int main(void) {
+  const char *cave = "{\"name\": \"cave\", \"size\": [64, 32], \"gravity\": 9.8, \"secret\": null}";
+  BkDataDoc *level = parse(BK_DATA_JSON, cave, NULL);
+  uint32_t root = 0, name = 0, size = 0, width = 0;
+  if (!level) return 1;
+  bk_data_root(level, &root);
+  bk_data_object_find(level, root, S("name"), &name);
+  uint8_t text[256];
+  size_t len = 0;
+  bk_data_node_text(level, name, text, sizeof text, &len);
+  assert(len == 4 && memcmp(text, "cave", 4) == 0);
+
+  bk_data_object_find(level, root, S("size"), &size);
+  bk_data_node_child(level, size, 0, &width);
+  bk_data_set(level, width, &(BkDataValue){.kind = BK_DATA_K_INT, .i = 80});
+  const char *wanted = "{\"name\":\"cave\",\"size\":[80,32],\"gravity\":9.8,\"secret\":null}";
+  bk_data_write(level, root, BK_DATA_JSON, NULL, text, sizeof text, &len);
+  assert(len == strlen(wanted) && memcmp(text, wanted, len) == 0);
+  BkDataOptions pretty;
+  bk_data_options_default(&pretty);
+  pretty.indent = 2;                                        /* two spaces per level */
+  bk_data_write(level, root, BK_DATA_JSON, &pretty, text, sizeof text, &len);
+  printf("%.*s\n", (int)(len < sizeof text ? len : sizeof text), (const char *)text);
+
+  BkDataDoc *big = parse(BK_DATA_JSON, "18446744073709551616", NULL), *tenth = parse(BK_DATA_JSON, "0.1", NULL);
+  BkDataValue v = {0};
+  bk_data_root(big, &root);
+  bk_data_node_get(big, root, &v);
+  assert(v.kind == BK_DATA_K_BIGNUM);                       /* whole numbers of any size stay exact, as text */
+  bk_data_root(tenth, &root);
+  bk_data_node_get(tenth, root, &v);
+  assert(v.kind == BK_DATA_K_FLOAT && v.f == 0.1);          /* floats come back to the bit */
+  bk_data_doc_free(tenth);
+  bk_data_doc_free(big);
+  bk_data_doc_free(level);
+  return 0;
+}
+```
+
+`bk_data_write` copies at most `cap` bytes and always gives the full length, so a longer `len` means: ask again with a
+larger buffer. Keys keep the order they were written in. A key given twice is an error unless you ask otherwise
+(`duplicates` in the `BkDataOptions`: `BK_DATA_DUP_LAST` keeps the last one, `BK_DATA_DUP_KEEP` them all). More options
+for writing: `sort_keys`, `ascii_only` (escape everything beyond ASCII) and `non_finite` (JSON has no NaN or infinity:
+by default writing one is an error).
+
+`bk_data_load` and `bk_data_save` do the same with files.
+
+### XML
+
+XML has more than objects and lists: elements with attributes, text, comments. They come in as nodes of their own kinds
+(`BK_DATA_K_ELEMENT`, `_COMMENT`, `_CDATA`, `_INSTRUCTION`, `_DOCTYPE`; text is a string), and the root is the list of
+the document's top-level nodes:
+
+```c
+#include <assert.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+  const char *text = "<settings version=\"1\">\n"
+                     "  <title>Cave</title>\n"
+                     "  <spawn x=\"3\" y=\"12\"/>\n"
+                     "</settings>";
+  BkDataOptions options;
+  BkDataDoc *doc = NULL;
+  uint32_t root = 0, settings = 0, title = 0, spawn = 0;
+  bk_data_options_default(&options);
+  options.xml_whitespace = 0;                               /* drop the indentation between elements */
+  if (bk_data_parse(BK_DATA_XML, (const uint8_t *)text, strlen(text), &options, &doc)) return 1;
+  bk_data_root(doc, &root);
+  bk_data_node_child(doc, root, 0, &settings);
+  bk_data_node_child(doc, settings, 0, &title);
+  bk_data_node_child(doc, settings, 1, &spawn);
+  uint8_t buf[256];
+  size_t len = 0;
+  bk_data_node_name(doc, settings, buf, sizeof buf, &len);
+  assert(len == 8 && memcmp(buf, "settings", 8) == 0);
+  bk_data_element_text(doc, title, buf, sizeof buf, &len);
+  assert(len == 4 && memcmp(buf, "Cave", 4) == 0);
+  int has = bk_data_element_attr(doc, spawn, S("x"), buf, sizeof buf, &len);
+  assert(has == 1 && len == 1 && buf[0] == '3');            /* attributes are always text */
+
+  bk_data_element_set_attr(doc, spawn, S("x"), S("4"));
+  const char *wanted = "<settings version=\"1\"><title>Cave</title><spawn x=\"4\" y=\"12\"/></settings>";
+  bk_data_write(doc, settings, BK_DATA_XML, NULL, buf, sizeof buf, &len);
+  assert(len == strlen(wanted) && memcmp(buf, wanted, len) == 0);
+  bk_data_doc_free(doc);
+  return 0;
+}
+```
+
+By default everything is kept as written: comments, processing instructions, CDATA sections and whitespace-only
+text. Turn them off with the options `xml_comments`, `xml_instructions`, `xml_cdata` (CDATA becomes plain text) and
+`xml_whitespace`. Only the five predefined entities (`&lt;` and friends) and character references are read; a DOCTYPE is
+kept as text and never expanded, so a hostile file cannot make the reader fetch or multiply anything.
+
+### CSV
+
+CSV is a table: an array of rows. Without a header each row is an array of strings; `csv.header` makes each row an
+object, and `csv.infer` turns numbers, `true`/`false` and empty fields into numbers, bools and nulls:
+
+```c
+#include <assert.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+  const char *table = "name,hp,boss\nbat,3,false\nogre,40,true\n";
+  BkDataDoc *plain = NULL, *typed = NULL;
+  uint32_t root = 0, ogre = 0, field = 0;
+  size_t rows = 0, len = 0;
+  if (bk_data_parse(BK_DATA_CSV, (const uint8_t *)table, strlen(table), NULL, &plain)) return 1;
+  bk_data_root(plain, &root);
+  bk_data_node_len(plain, root, &rows);
+  assert(rows == 3);                                        /* the first line too: it is a row like the others */
+
+  BkDataOptions options;
+  bk_data_options_default(&options);
+  options.csv.header = 1;
+  options.csv.infer = 1;
+  if (bk_data_parse(BK_DATA_CSV, (const uint8_t *)table, strlen(table), &options, &typed)) return 1;
+  BkDataValue hp = {0}, boss = {0};
+  bk_data_root(typed, &root);
+  bk_data_node_child(typed, root, 1, &ogre);
+  bk_data_object_find(typed, ogre, S("hp"), &field);
+  bk_data_node_get(typed, field, &hp);
+  bk_data_object_find(typed, ogre, S("boss"), &field);
+  bk_data_node_get(typed, field, &boss);
+  assert(hp.kind == BK_DATA_K_INT && hp.i == 40 && boss.kind == BK_DATA_K_BOOL && boss.b == 1);
+
+  uint8_t out[128];
+  bk_data_write(typed, root, BK_DATA_CSV, NULL, out, sizeof out, &len);    /* objects: the header is their keys */
+  assert(len == strlen(table) && memcmp(out, table, len) == 0);
+  options.csv.separator = ';';
+  bk_data_write(typed, root, BK_DATA_CSV, &options, out, sizeof out, &len);
+  assert(memcmp(out, "name;hp;boss\n", 13) == 0);
+  bk_data_doc_free(typed);
+  bk_data_doc_free(plain);
+  return 0;
+}
+```
+
+Other options in `csv`: `quote`, `line_ending` (`BK_DATA_CRLF`), `ragged` (rows of different lengths), `quote_all`,
+`skip_blank` and `comment` (a character that starts a comment line; 0 for none).
+
+### The binary form
+
+`BK_DATA_BINARY` is brightkiln's own format: no text to parse, repeated strings stored once, and exact for everything,
+including bytes, NaN and the XML node kinds that JSON cannot hold. A checksum at the end catches damaged files. This
+example also builds a document from nothing, with `bk_data_doc_new` and `bk_data_add`:
+
+```c
+#include <assert.h>
+#include <math.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+  BkDataDoc *save = NULL, *back = NULL;
+  uint32_t root = 0, pos = 0, node = 0;
+  if (bk_data_doc_new(&save)) return 1;
+  bk_data_root(save, &root);
+  bk_data_set(save, root, &(BkDataValue){.kind = BK_DATA_K_OBJECT});       /* a new document's root is null */
+  bk_data_add(save, root, S("player"), &(BkDataValue){.kind = BK_DATA_K_STRING, .text = "Ann", .text_len = 3}, &node);
+  bk_data_add(save, root, S("pos"), &(BkDataValue){.kind = BK_DATA_K_ARRAY}, &pos);
+  bk_data_add(save, pos, NULL, 0, &(BkDataValue){.kind = BK_DATA_K_FLOAT, .f = 1.5}, &node);
+  bk_data_add(save, pos, NULL, 0, &(BkDataValue){.kind = BK_DATA_K_FLOAT, .f = -2.0}, &node);
+  bk_data_add(save, root, S("thumbnail"),
+              &(BkDataValue){.kind = BK_DATA_K_BYTES, .text = "\x89PNG...", .text_len = 7}, &node);
+  bk_data_add(save, root, S("best"), &(BkDataValue){.kind = BK_DATA_K_FLOAT, .f = INFINITY}, &node);
+
+  uint8_t blob[256];
+  size_t len = 0;
+  if (bk_data_write(save, root, BK_DATA_BINARY, NULL, blob, sizeof blob, &len) || len > sizeof blob) return 1;
+  assert(memcmp(blob, "BKDT", 4) == 0);
+  if (bk_data_parse(BK_DATA_BINARY, blob, len, NULL, &back)) return 1;
+  uint32_t back_root = 0;
+  bk_data_root(back, &back_root);
+  assert(bk_data_same(save, root, back, back_root) == 1);
+
+  BkDataDoc *damaged = NULL;
+  blob[len - 1] ^= 1;                                       /* one bit flipped */
+  int refused = bk_data_parse(BK_DATA_BINARY, blob, len, NULL, &damaged);
+  uint8_t why[64];
+  bk_data_error_text(why, sizeof why, &len);
+  const char *wanted = "the checksum does not match";
+  assert(refused == BK_ERR_DECODE && len == strlen(wanted) && memcmp(why, wanted, len) == 0);
+  bk_data_doc_free(back);
+  bk_data_doc_free(save);
+  return 0;
+}
+```
+
+In the text formats bytes are written as base64 strings, and come back as strings: only the binary form keeps them as
+bytes.
+
+### Documents: positions and editing in place
+
+A document keeps every node's place in the file, so you can point at a problem, or change a file without rebuilding it
+all:
+
+```c
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+  const char *text = "{\n"
+                     "  \"name\": \"cave\",\n"
+                     "  \"enemies\": [\n"
+                     "    {\"kind\": \"bat\", \"hp\": 3},\n"
+                     "    {\"kind\": \"ogre\", \"hp\": -40}\n"
+                     "  ]\n"
+                     "}";
+  BkDataDoc *doc = NULL;
+  uint32_t root = 0, enemies = 0, slime = 0, node = 0;
+  size_t count = 0;
+  if (bk_data_parse(BK_DATA_JSON, (const uint8_t *)text, strlen(text), NULL, &doc)) return 1;
+  bk_data_root(doc, &root);
+  bk_data_object_find(doc, root, S("enemies"), &enemies);
+  bk_data_node_len(doc, enemies, &count);
+  for (size_t i = 0; i < count; i++) {
+    uint32_t enemy = 0, hp = 0;
+    BkDataValue v = {0};
+    BkDataPos pos = {0};
+    bk_data_node_child(doc, enemies, i, &enemy);
+    if (bk_data_object_find(doc, enemy, S("hp"), &hp) != 1) continue;
+    bk_data_node_get(doc, hp, &v);
+    if (v.i >= 0) continue;
+    bk_data_node_pos(doc, hp, &pos);
+    printf("line %u, column %u: hp cannot be negative\n", pos.line, pos.column);       /* line 5, column 28 */
+    assert(pos.line == 5 && pos.column == 28);
+    bk_data_set(doc, hp, &(BkDataValue){.kind = BK_DATA_K_INT, .i = 40});
+  }
+  bk_data_add(doc, enemies, NULL, 0, &(BkDataValue){.kind = BK_DATA_K_OBJECT}, &slime);
+  bk_data_add(doc, slime, S("kind"), &(BkDataValue){.kind = BK_DATA_K_STRING, .text = "slime", .text_len = 5}, &node);
+  bk_data_add(doc, slime, S("hp"), &(BkDataValue){.kind = BK_DATA_K_INT, .i = 1}, &node);
+  bk_data_add(doc, root, S("mood"), &(BkDataValue){.kind = BK_DATA_K_STRING, .text = "dark", .text_len = 4}, &node);
+
+  uint8_t key[16];
+  size_t len = 0;
+  bk_data_node_len(doc, enemies, &count);
+  bk_data_node_key(doc, root, 2, key, sizeof key, &len);
+  assert(count == 3 && len == 4 && memcmp(key, "mood", 4) == 0);           /* a new key goes to the end */
+  bk_data_doc_free(doc);
+  return 0;
+}
+```
+
+A node is found by key (`bk_data_object_find`, 1 or 0) or by index (`bk_data_node_child`, with `bk_data_node_len` and
+`bk_data_node_key`); `bk_data_node_kind` says what it is. A node id is never reused, so a node you removed cannot be
+confused with a new one.
+
+### Errors and limits
+
+Input that cannot be read is `BK_ERR_DECODE`. After it, `bk_data_error_position` gives the line and column (for the
+binary form, a byte offset), `bk_data_error_text` the bare message, and `bk_last_error_message` the whole sentence.
+
+```c
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+int main(void) {
+  const char *wrong = "{\"hp\": 10,\n \"mp\": }";
+  BkDataDoc *doc = NULL;
+  uint32_t line = 0, column = 0;
+  uint8_t why[256];
+  int refused = bk_data_parse(BK_DATA_JSON, (const uint8_t *)wrong, strlen(wrong), NULL, &doc);
+  bk_data_error_position(&line, &column, NULL);
+  assert(refused == BK_ERR_DECODE && line == 2 && column == 8);
+  size_t n = bk_last_error_message(why, sizeof why);
+  printf("%.*s\n", (int)(n < sizeof why ? n : sizeof why), (const char *)why);         /* line 2, column 8: ... */
+
+  static uint8_t deep[2000];
+  memset(deep, '[', 1000);
+  memset(deep + 1000, ']', 1000);
+  refused = bk_data_parse(BK_DATA_JSON, deep, sizeof deep, NULL, &doc);
+  assert(refused == BK_ERR_DECODE);                         /* deeper than the limit of 256 */
+  BkDataOptions trusting;
+  bk_data_options_default(&trusting);
+  trusting.max_depth = 0;                                   /* no limit: when you trust the file */
+  if (bk_data_parse(BK_DATA_JSON, deep, sizeof deep, &trusting, &doc)) return 1;
+  bk_data_doc_free(doc);
+  return 0;
+}
+```
+
+Limits guard against hostile or broken input: `max_depth` (256 levels), `max_string` (64 MiB), `max_nodes` and
+`max_input` (0, no limit, unless given). Data from the network should keep them; your own files can lift them.
+
+### Large files: streaming
+
+A file too large to hold, or one that keeps arriving, is read a piece at a time: feed a `BkDataReader` bytes as they
+come, and take whole small documents or single events out of it. A `BkDataWriter` writes the same way. JSON Lines (one
+value per line) suits logs and datasets:
+
+```c
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+static int write_scores(const char *path) {
+  BkDataWriter *lines = NULL;
+  if (bk_data_writer_new_lines(S(path), NULL, &lines)) return -1;
+  for (int i = 0; i < 1000; i++) {
+    char player[16];
+    int n = snprintf(player, sizeof player, "p%d", i);
+    const BkDataEvent events[6] = {
+        {.kind = BK_DATA_EV_START_OBJECT},
+        {.kind = BK_DATA_EV_KEY, .text = "player", .text_len = 6},
+        {.kind = BK_DATA_EV_STRING, .text = player, .text_len = (size_t)n},
+        {.kind = BK_DATA_EV_KEY, .text = "score", .text_len = 5},
+        {.kind = BK_DATA_EV_INT, .i = i * 7 % 100},
+        {.kind = BK_DATA_EV_END_OBJECT},
+    };
+    for (int k = 0; k < 6; k++) bk_data_writer_write(lines, &events[k]);
+  }
+  int failed = bk_data_writer_finish(lines);                /* the first error of any call above stays until here */
+  bk_data_writer_free(lines);
+  return failed;
+}
+
+int main(void) {
+  if (write_scores("scores.jsonl")) return 1;
+  BkDataOptions options;
+  BkDataReader *reader = NULL;
+  bk_data_options_default(&options);
+  options.multiple = 1;                                     /* several values in one file */
+  FILE *file = fopen("scores.jsonl", "rb");
+  if (!file || bk_data_reader_new(BK_DATA_JSON, &options, &reader)) return 1;
+  int64_t best = 0;
+  for (;;) {
+    BkDataDoc *doc = NULL;
+    int got = bk_data_reader_next_document(reader, &doc);
+    if (got == BK_DATA_END) break;
+    if (got < 0) return 1;
+    if (got == BK_DATA_NEED_MORE) {
+      uint8_t piece[4096];
+      size_t n = fread(piece, 1, sizeof piece, file);
+      if (n > 0) bk_data_reader_feed(reader, piece, n);
+      else bk_data_reader_finish(reader);
+      continue;
+    }
+    uint32_t root = 0, score = 0;                           /* one small document per line */
+    BkDataValue v = {0};
+    bk_data_root(doc, &root);
+    bk_data_object_find(doc, root, S("score"), &score);
+    bk_data_node_get(doc, score, &v);
+    if (v.i > best) best = v.i;
+    bk_data_doc_free(doc);
+  }
+  assert(best == 99);
+  bk_data_reader_free(reader);
+  fclose(file);
+  return 0;
+}
+```
+
+`bk_data_reader_next` gives events instead of documents: `BK_DATA_EV_START_OBJECT`, `_KEY`, `_INT` and so on. They are
+the same for every format (XML adds elements, comments and the like; CSV gives `BK_DATA_EV_FIELD` and
+`BK_DATA_EV_END_ROW`), so one loop can read any of them. A writer checks what it is given as it goes (a key outside an
+object, a missing value, an element left open) and writes the same text as `bk_data_write` would.
+
+### Mapping to your own types
+
+Most code wants its own structs, not trees. C cannot list a struct's fields for you, so write one small function per
+type, over helpers that check each field and say where it is wrong. The positions make that easy:
+
+```c
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+typedef enum { BAT, OGRE } Kind;
+
+typedef struct {
+  Kind kind;
+  float x, y;
+  int hp;
+} Enemy;
+
+typedef struct {
+  const BkDataDoc *doc;
+  uint32_t line, column;                                    /* the first problem's place; line 0: none so far */
+  const char *problem;
+} Reading;
+
+static void wrong(Reading *r, uint32_t node, const char *problem) {
+  BkDataPos pos = {0};
+  if (r->line) return;                                      /* the first problem is the one to show */
+  bk_data_node_pos(r->doc, node, &pos);
+  r->line = pos.line;
+  r->column = pos.column;
+  r->problem = problem;
+}
+
+static double number(Reading *r, uint32_t object, const char *key, double missing) {
+  uint32_t node = 0;
+  BkDataValue v = {0};
+  if (bk_data_object_find(r->doc, object, S(key), &node) != 1) return missing;
+  bk_data_node_get(r->doc, node, &v);
+  if (v.kind != BK_DATA_K_INT && v.kind != BK_DATA_K_FLOAT) wrong(r, node, "expected a number");
+  return v.f;                                               /* set for whole numbers too */
+}
+
+static Kind kind(Reading *r, uint32_t object) {
+  static const char *const names[2] = {"bat", "ogre"};
+  uint32_t node = object;
+  uint8_t text[16];
+  size_t len = 0;
+  if (bk_data_object_find(r->doc, object, S("kind"), &node) == 1 &&
+      bk_data_node_text(r->doc, node, text, sizeof text, &len) == BK_OK)
+    for (int i = 0; i < 2; i++)
+      if (len == strlen(names[i]) && memcmp(text, names[i], len) == 0) return (Kind)i;
+  wrong(r, node, "the kind is not one of: bat, ogre");
+  return BAT;
+}
+
+static Enemy enemy(Reading *r, uint32_t object) {
+  return (Enemy){.kind = kind(r, object),
+                 .x = (float)number(r, object, "x", 0),
+                 .y = (float)number(r, object, "y", 0),
+                 .hp = (int)number(r, object, "hp", 10)};
+}
+
+static Reading read_enemies(const char *json, Enemy *out, size_t cap, size_t *count) {
+  BkDataDoc *doc = NULL;
+  uint32_t root = 0, node = 0;
+  Reading r = {0};
+  *count = 0;
+  if (bk_data_parse(BK_DATA_JSON, (const uint8_t *)json, strlen(json), NULL, &doc)) {
+    bk_data_error_position(&r.line, &r.column, NULL);
+    r.problem = "not valid JSON";
+    return r;
+  }
+  r.doc = doc;
+  bk_data_root(doc, &root);
+  while (*count < cap && bk_data_node_child(doc, root, *count, &node) == BK_OK) out[(*count)++] = enemy(&r, node);
+  bk_data_doc_free(doc);
+  return r;
+}
+
+int main(void) {
+  Enemy enemies[8];
+  size_t n = 0;
+  const char *two = "[{\"kind\": \"ogre\", \"x\": 3, \"y\": 4.5}, {\"kind\": \"bat\", \"hp\": 2}]";
+  Reading r = read_enemies(two, enemies, 8, &n);
+  assert(r.line == 0 && n == 2);
+  assert(enemies[0].kind == OGRE && enemies[0].y == 4.5f && enemies[0].hp == 10 && enemies[1].hp == 2);
+
+  r = read_enemies("[\n  {\"kind\": \"dragon\"}\n]", enemies, 8, &n);
+  printf("line %u, column %u: %s\n", r.line, r.column, r.problem);
+  assert(r.line == 2 && r.column == 12);
+  return 0;
+}
+```
+
+Going back is a `bk_data_add` per field, as in "The binary form" above. For records the game itself works on, ECS
+components (next) do both directions for you: you list the fields once, when you register them.
+
+### Components and whole worlds
+
+ECS components and whole worlds (chapter 17) are data too. A component becomes an object of its fields; references
+to other entities are written as numbers from a `BkEcsEntityMap`, so a file never depends on one run's entity ids.
+A world, prefabs included, is written to any format but CSV, and can sit inside a bigger document such as a save
+file:
+
+```c
+#include <assert.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+static uint32_t add_stats(BkEcsWorld *world) {
+  const BkEcsFieldDef fields[2] = {{S("hp"), BK_ECS_FIELD_I32, NULL, 0}, {S("target"), BK_ECS_FIELD_ENTITY, NULL, 0}};
+  uint32_t id = 0;
+  bk_ecs_register(world, S("Stats"), fields, 2, &id);
+  return id;
+}
+
+int main(void) {
+  BkEcsWorld *world = NULL, *again = NULL;
+  uint64_t bat = 0, copy = 0;
+  if (bk_ecs_world_new(&world) || bk_ecs_world_new(&again)) return 1;
+  uint32_t stats = add_stats(world);
+  bk_ecs_spawn(world, &bat);
+  bk_ecs_set_name(world, bat, S("Bat"));
+  bk_ecs_add_id(world, bat, stats);
+  bk_ecs_set_field(world, bat, stats, 0, &(BkEcsValue){.kind = BK_ECS_FIELD_I32, .i = 3});
+  bk_ecs_prefab_define(world, S("Bat"), bat);               /* a reusable template, kept in the saved world */
+  bk_ecs_prefab_instantiate(world, S("Bat"), 0, &copy);
+  bk_ecs_prefab_instantiate(world, S("Bat"), 0, &copy);
+
+  BkEcsEntityMap *map = NULL;
+  BkDataDoc *one = NULL, *save = NULL;
+  uint32_t number = 0, root = 0, node = 0;
+  uint8_t text[64];
+  size_t len = 0;
+  if (bk_ecs_entity_map_new(&map) || bk_data_doc_new(&one) || bk_data_doc_new(&save)) return 1;
+  bk_ecs_entity_map_insert(map, bat, &number);
+  bk_ecs_component_to_data(world, bat, stats, map, one, 0, NULL, 0, &node);            /* parent 0: as the root */
+  bk_data_write(one, node, BK_DATA_JSON, NULL, text, sizeof text, &len);
+  const char *wanted = "{\"hp\":3,\"target\":null}";
+  assert(len == strlen(wanted) && memcmp(text, wanted, len) == 0);
+
+  bk_data_root(save, &root);
+  bk_data_set(save, root, &(BkDataValue){.kind = BK_DATA_K_OBJECT});
+  bk_data_add(save, root, S("slot"), &(BkDataValue){.kind = BK_DATA_K_INT, .i = 1}, &node);
+  bk_data_add(save, root, S("time"), &(BkDataValue){.kind = BK_DATA_K_INT, .i = 754}, &node);
+  bk_ecs_world_to_data(world, BK_DATA_BINARY, 0, save, root, S("world"), &node);
+  if (bk_data_save(save, root, BK_DATA_BINARY, S("slot1.bin"), NULL)) return 1;
+
+  BkDataDoc *loaded = NULL;
+  uint64_t roots[8] = {0};
+  size_t count = 0, prefabs = 0;
+  if (bk_data_load(BK_DATA_BINARY, S("slot1.bin"), NULL, &loaded)) return 1;
+  BkDataValue time = {0};
+  bk_data_root(loaded, &root);
+  bk_data_object_find(loaded, root, S("time"), &node);
+  bk_data_node_get(loaded, node, &time);
+  add_stats(again);
+  bk_data_object_find(loaded, root, S("world"), &node);
+  const BkDataMapOptions strict = {.unknown_fields = BK_DATA_UNKNOWN_ERROR};           /* catches typos */
+  if (bk_ecs_world_load_data(again, loaded, node, &strict, roots, 8, &count)) return 1;
+  bk_ecs_prefab_count(again, &prefabs);
+  assert(time.i == 754 && count == 3 && prefabs == 1);
+  bk_data_doc_free(loaded);
+  bk_data_doc_free(save);
+  bk_data_doc_free(one);
+  bk_ecs_entity_map_free(map);
+  bk_ecs_world_free(again);
+  bk_ecs_world_free(world);
+  return 0;
+}
+```
+
+`bk_ecs_world_save_data` and `bk_ecs_world_load_data_file` do the same for a world on its own. Loading one that way has
+no depth limit unless you give options, since a deep hierarchy is a normal world, not an attack.
+
+### The other languages
+
+Python has the same formats in `brightkiln.data` (`loads_json` straight into dicts and lists, `Document`, and mapping to
+dataclasses): see the [Python tutorial](tutorial.md#18-data-formats). Rust has them in `brightkiln::data`, with macros
+that map structs and enums: see [the Rust tutorial](tutorial-rust.md#18-data-formats). The files are the same, so a
+level saved from one loads in the others.
+
+### Pitfalls
+
+- XML text includes the indentation between elements unless you read with `xml_whitespace` 0.
+- Attributes are text: turn them into numbers yourself.
+- Bytes written to JSON, XML or CSV come back as base64 strings, not bytes.
+- JSON refuses NaN and infinity unless you write with `BK_DATA_NONFINITE_NULL` (they then come back as nulls).
+- The text of a file is not kept: writing it back may change spacing, number spelling and escapes (the values are
+  the same).
+- A long decimal like `0.10000000000000000001` reads as the nearest double.
+- What a call copies out is not zero-terminated: print it with `%.*s` and its length.
+- Start options from `bk_data_options_default`, not from zeros: zeros turn the limits off.
+
+`python3 python/data_demo.py` puts it all together: a level read from JSON entities, a CSV tile grid and XML
+settings, shown in a tree with an inspector to edit values; F1 writes every document in every format with sizes and
+a round-trip check, F2 streams a large file with a progress bar, F3 cycles through broken files showing each
+error's line and column, and F4 saves the ECS world inside a save document and loads it back.
+
+## 19. Sound and music
+
+Sound goes through a **mixer**: you load each sound into it once, and every time you play one the mixer starts a
+*voice* for it. Many voices play at once, each with its own volume, pan and pitch, and the mixer adds them up. An
+**output** runs a mixer against the sound card, on an audio thread of its own, so your program only says what to play
+and when. Three steps, then: open the output, load your sounds, play them when things happen.
+
+The header shows these calls when `BK_AUDIO` is defined, as the examples do before including it (a library built with
+the default features has them).
+
+### Your first sound
+
+```c sound
+#define BK_AUDIO 1
+#include <stdio.h>
+#include <time.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkAudioOutput *speakers = NULL;
+  BkMixer *mixer = NULL;
+  BkAudioBuffer *tone = NULL;
+  uint64_t beep = 0, voice = 0;
+  if (bk_audio_output_start_default(&speakers) || bk_audio_output_mixer(speakers, &mixer)) {
+    fprintf(stderr, "no sound output here\n");
+    return 1;
+  }
+  if (bk_audio_tone(BK_WAVE_SINE, 0.5f, 880, 0.2, 48000, 0.5f, &tone)) return 1;      /* 0.2 seconds, 880 Hz */
+  bk_mixer_load(mixer, tone, &beep);
+  bk_mixer_play(mixer, beep, NULL, &voice);                 /* returns at once: it plays in the background */
+  struct timespec half = {0, 500000000};
+  nanosleep(&half, NULL);                                   /* so keep the program alive until it has played */
+  bk_audio_buffer_free(tone);
+  bk_mixer_free(mixer);
+  bk_audio_output_free(speakers);
+  return 0;
+}
+```
+
+`bk_audio_output_start_default` opens the sound output the system is set to (speakers, headphones), and fails if there
+is none. `bk_audio_output_start_silent(rate, channels, &output)` is an output with no sound card: the mixer runs in real
+time and the sound is thrown away. It is what the examples below use, so they run anywhere; put the default one in its
+place to hear them. A game that should still run without sound can try one, then the other:
+
+```c sound
+#define BK_AUDIO 1
+#include <stdint.h>
+#include <stdio.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkAudioOutput *speakers = NULL;
+  uint32_t rate = 0;
+  uint16_t channels = 0;
+  if (bk_audio_output_start_default(&speakers) && bk_audio_output_start_silent(48000, 2, &speakers)) return 1;
+  bk_audio_output_info(speakers, &rate, &channels);
+  printf("%u Hz\n", rate);
+  bk_audio_output_free(speakers);
+  return 0;
+}
+```
+
+Keep the output for as long as you want sound: freeing it stops the sound. The mixer handle is another way to reach the
+output's mixer; freeing that one stops nothing.
+
+### Playing a sound
+
+Load each sound **once**, at the start, and play it as often as you like. `bk_audio_decode_file` reads WAV, AIFF, CAF,
+FLAC, Ogg Vorbis and MP3 files (the contents decide the format, not the name). `bk_mixer_load` gives back a number that
+stands for the sound, and `bk_mixer_play` the number of the voice it started; its `BkPlayOptions` come from
+`bk_play_options_default` (null means those):
+
+```c
+#define BK_AUDIO 1
+#include <assert.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+  BkAudioBuffer *tone = NULL, *file = NULL;
+  BkAudioOutput *speakers = NULL;
+  BkMixer *mixer = NULL;
+  uint64_t ping = 0, voice = 0, other = 0;
+  uint32_t rate = 0;
+  if (bk_audio_tone(BK_WAVE_SINE, 0.5f, 660, 0.3, 48000, 0.5f, &tone)) return 1;
+  if (bk_audio_save_wav(tone, S("ping.wav"), BK_WAV_PCM16)) return 1;      /* stands in for a sound of your own */
+
+  if (bk_audio_output_start_silent(48000, 2, &speakers)) return 1;         /* _start_default to hear it */
+  if (bk_audio_output_mixer(speakers, &mixer) || bk_audio_decode_file(S("ping.wav"), &file)) return 1;
+  bk_audio_output_info(speakers, &rate, NULL);
+  bk_mixer_load(mixer, file, &ping);                        /* once, at the start */
+
+  BkPlayOptions options;
+  bk_mixer_play(mixer, ping, NULL, &voice);                 /* as it is */
+  bk_play_options_default(&options);
+  options.volume = 0.5f;
+  options.pan = -1;
+  bk_mixer_play(mixer, ping, &options, &other);             /* half as loud, from the left speaker only */
+  bk_play_options_default(&options);
+  options.pitch = 2;
+  bk_mixer_play(mixer, ping, &options, &other);             /* an octave higher (and twice as fast) */
+  bk_play_options_default(&options);
+  options.delay_frames = rate / 4;
+  bk_mixer_play(mixer, ping, &options, &other);             /* a quarter of a second from now */
+  assert(bk_mixer_is_playing(mixer, voice) == 1);
+  bk_mixer_set_pan(mixer, voice, 1);                        /* changed while it plays: now on the right */
+  bk_audio_buffer_free(file);
+  bk_audio_buffer_free(tone);
+  bk_mixer_free(mixer);
+  bk_audio_output_free(speakers);
+  return 0;
+}
+```
+
+`volume` is linear (1 is as recorded, 0.5 half as loud), `pan` goes from -1 (left) to 1 (right), and `pitch` is a
+speed (2 is an octave up, 0.5 an octave down). A sound plays once; `loops` 3 plays it three times and `loops` 0 until
+it is stopped. `bk_mixer_stop(mixer, voice, fade)`, `bk_mixer_pause` and `bk_mixer_resume` do what they say. Times
+(`delay_frames`, `start_frame`, `fade_in_frames`, and the fade when stopping) are counted in **frames**: seconds times
+the output's rate.
+
+You can also make sounds in code: `bk_audio_tone` (sine, square, triangle, saw and pulse waves), `bk_audio_sweep` (a
+tone that slides from one pitch to another), `bk_audio_noise` (white, pink or brown) and `bk_audio_buffer_envelope` to
+shape them. The [audio guide](audio.md) has everything a `BkAudioBuffer` can do.
+
+### Music: streaming a long file
+
+A song decoded whole would take tens of megabytes. A `BkAudioStream` reads a file a piece at a time instead, while it
+plays; `bk_mixer_play_stream` plays it as a voice like any other:
+
+```c
+#define BK_AUDIO 1
+#include <assert.h>
+#include <string.h>
+#include <time.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+  BkAudioBuffer *tone = NULL;
+  BkAudioOutput *speakers = NULL;
+  BkAudioStream *song = NULL;
+  BkMixer *mixer = NULL;
+  uint64_t music = 0;
+  uint32_t rate = 0;
+  if (bk_audio_tone(BK_WAVE_SINE, 0.5f, 220, 2, 48000, 0.3f, &tone)) return 1;
+  if (bk_audio_save_wav(tone, S("music.wav"), BK_WAV_PCM16)) return 1;     /* stands in for your song */
+  bk_audio_buffer_free(tone);
+  if (bk_audio_output_start_silent(48000, 2, &speakers) || bk_audio_output_mixer(speakers, &mixer)) return 1;
+  bk_audio_output_info(speakers, &rate, NULL);
+
+  BkPlayOptions options;
+  bk_play_options_default(&options);
+  options.volume = 0.6f;
+  options.loops = 0;                                        /* loop until stopped */
+  if (bk_audio_stream_open(S("music.wav"), &song)) return 1;
+  if (bk_mixer_play_stream(mixer, song, &options, NULL, &music)) return 1;
+  bk_mixer_pause(mixer, music);                             /* the menu opens... */
+  bk_mixer_resume(mixer, music);                            /* ...and closes */
+  bk_mixer_stop(mixer, music, rate / 2);                    /* fade out over half a second */
+  struct timespec second = {1, 0};
+  nanosleep(&second, NULL);
+  assert(bk_mixer_is_playing(mixer, music) == 0);
+  BkMixerEvent events[8];
+  size_t n = 0;
+  bk_mixer_take_events(mixer, events, 8, &n);               /* what happened to voices since you last asked */
+  assert(n == 1 && events[0].kind == BK_MIXER_EVENT_FINISHED && events[0].voice == music);
+  bk_audio_stream_free(song);
+  bk_mixer_free(mixer);
+  bk_audio_output_free(speakers);
+  return 0;
+}
+```
+
+A stream plays **once**: to start the music again, open the file again (`fade_in_frames` makes it come in gently). A
+small thread of the library's keeps the stream read ahead, so there is nothing to call while it plays;
+`bk_audio_stream_status` says how the reading goes (`underruns` counts any moment the reading fell behind). Short sounds
+(shots, steps, coins) are better loaded whole: they start at once and cost nothing to read.
+
+### Buses: music, effects and voices
+
+A **bus** is a group of voices with its own volume, like the sliders of a settings menu. Every voice plays into a bus,
+and every bus into the master (`BK_BUS_MASTER`, the default). The master has a limiter, which keeps many loud voices
+from clipping:
+
+```c
+#define BK_AUDIO 1
+#include <assert.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+  BkAudioOutput *speakers = NULL;
+  BkMixer *mixer = NULL;
+  BkAudioBuffer *tone = NULL;
+  uint32_t music = 0, sfx = 0, found = 0;
+  uint64_t ping = 0, voice = 0;
+  if (bk_audio_output_start_silent(48000, 2, &speakers) || bk_audio_output_mixer(speakers, &mixer)) return 1;
+  if (bk_audio_tone(BK_WAVE_SINE, 0.5f, 660, 0.3, 48000, 0.5f, &tone) || bk_mixer_load(mixer, tone, &ping)) return 1;
+  bk_mixer_add_bus(mixer, S("music"), BK_BUS_MASTER, &music);
+  bk_mixer_add_bus(mixer, S("sfx"), BK_BUS_MASTER, &sfx);
+
+  BkPlayOptions options;
+  bk_play_options_default(&options);
+  options.bus = sfx;
+  bk_mixer_play(mixer, ping, &options, &voice);             /* a sound effect */
+  bk_mixer_set_bus_volume(mixer, music, 0.5f);              /* the player turned the music down */
+  bk_mixer_set_bus_muted(mixer, sfx, 1);                    /* ...and the effects off */
+  bk_mixer_set_master_volume(mixer, 0.8f);
+  bk_mixer_set_limiter(mixer, 1, 0.95f, 0.1);               /* the ceiling, and the seconds to come back up */
+  int32_t muted = 0;
+  bk_mixer_bus_info(mixer, sfx, NULL, 0, NULL, NULL, NULL, &muted);
+  bk_mixer_bus_by_name(mixer, S("music"), &found);
+  assert(muted == 1 && found == music);
+  bk_audio_buffer_free(tone);
+  bk_mixer_free(mixer);
+  bk_audio_output_free(speakers);
+  return 0;
+}
+```
+
+### Effects
+
+Effects change the sound of one voice or of a whole bus: `BK_EFFECT_FILTER` (low-pass, high-pass and more), `_DELAY` (an
+echo), `_REVERB` (a room), `_COMPRESSOR`, `_DISTORTION` and `_CHORUS` (`bk_effect_flanger` too). All of them are a
+`BkEffect`, filled with a kind's defaults by `bk_effect_default`. A low-pass filter on the music bus is the classic
+"under water" or "behind a door" sound; reverb on the effects bus makes a cave:
+
+```c
+#define BK_AUDIO 1
+#include <assert.h>
+#include <stdint.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+  BkAudioOutput *speakers = NULL;
+  BkMixer *mixer = NULL;
+  BkAudioBuffer *tone = NULL;
+  uint32_t music = 0;
+  uint64_t ping = 0, voice = 0, muffle = 0, cave = 0;
+  if (bk_audio_output_start_silent(48000, 2, &speakers) || bk_audio_output_mixer(speakers, &mixer)) return 1;
+  if (bk_audio_tone(BK_WAVE_SINE, 0.5f, 660, 0.3, 48000, 0.5f, &tone) || bk_mixer_load(mixer, tone, &ping)) return 1;
+  bk_mixer_add_bus(mixer, S("music"), BK_BUS_MASTER, &music);
+
+  BkEffect filter, reverb;
+  bk_effect_default(BK_EFFECT_FILTER, &filter);
+  filter.filter_kind = BK_FILTER_LOW_PASS;
+  filter.freq_hz = 600;
+  if (bk_mixer_add_effect(mixer, BK_TARGET_BUS, music, SIZE_MAX, &filter, &muffle)) return 1;          /* the last */
+  bk_mixer_set_effect_bypassed(mixer, muffle, 1);           /* added once, switched off until it is needed */
+  bk_mixer_set_effect_bypassed(mixer, muffle, 0);           /* the player dives in */
+
+  bk_mixer_play(mixer, ping, NULL, &voice);
+  bk_effect_default(BK_EFFECT_REVERB, &reverb);
+  reverb.decay_secs = 2;
+  reverb.mix = 0.3f;
+  if (bk_mixer_add_effect(mixer, BK_TARGET_VOICE, voice, SIZE_MAX, &reverb, &cave)) return 1;          /* this voice */
+  filter.freq_hz = 300;
+  bk_mixer_set_effect(mixer, muffle, &filter);              /* settings can be changed as it plays */
+  BkEffect now = {0};
+  bk_mixer_get_effect(mixer, muffle, &now, NULL, 0);
+  assert(now.freq_hz == 300);
+  bk_audio_buffer_free(tone);
+  bk_mixer_free(mixer);
+  bk_audio_output_free(speakers);
+  return 0;
+}
+```
+
+Switching an effect, or changing a volume, glides over a few milliseconds, so it never clicks.
+
+### Hearing it without a sound card: rendering
+
+A plain mixer (`bk_mixer_new`) is not connected to anything: `bk_mixer_render` gives you what it would have played, as a
+`BkAudioBuffer` you can measure or save. That is how sound is tested, and a quick way to make sound files:
+
+```c
+#define BK_AUDIO 1
+#include <assert.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+  BkMixer *mixer = NULL;
+  BkAudioBuffer *thump = NULL, *out = NULL;
+  uint64_t kick = 0, voice = 0;
+  size_t frames = 0;
+  float peak = 0;
+  if (bk_mixer_new(48000, 2, &mixer)) return 1;             /* sample rate and channels */
+  if (bk_audio_sweep(BK_WAVE_SINE, 0.5f, 140, 45, 0.3, 48000, 0.9f, BK_SWEEP_EXPONENTIAL, &thump)) return 1;
+  bk_audio_buffer_envelope(thump, 0.001, 0.25, 0, 0.05);
+  bk_mixer_load(mixer, thump, &kick);
+  for (size_t beat = 0; beat < 4; beat++) {
+    BkPlayOptions options;
+    bk_play_options_default(&options);
+    options.delay_frames = beat * 24000;                    /* one every half second */
+    bk_mixer_play(mixer, kick, &options, &voice);
+  }
+  if (bk_mixer_render(mixer, 48000 * 2, &out)) return 1;    /* two seconds of sound */
+  if (bk_audio_save_wav(out, S("beat.wav"), BK_WAV_PCM16)) return 1;
+  bk_audio_buffer_info(out, NULL, NULL, &frames);
+  bk_audio_buffer_level(out, &peak, NULL);
+  assert(frames == 96000 && peak > 0.5f && peak <= 1);
+  bk_audio_buffer_free(out);
+  bk_audio_buffer_free(thump);
+  bk_mixer_free(mixer);
+  return 0;
+}
+```
+
+### The soundboard
+
+A `BkSoundboard` is a set of **pads** on a mixer, each with a sound and settings, for drum kits, jingles and voice lines
+that should be played by name or by key. A pad's `mode` is `BK_PAD_ONE_SHOT` (plays through), `BK_PAD_LOOP` (until
+pressed again) or `BK_PAD_HOLD` (while its key is down); pads in the same `choke_group` cut each other off (an open
+hi-hat silenced by a closed one):
+
+```c
+#define BK_AUDIO 1
+#include <assert.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+  BkMixer *mixer = NULL;
+  BkSoundboard *board = NULL;
+  BkAudioBuffer *thump = NULL, *hum = NULL, *out = NULL;
+  uint32_t bus = 0;
+  size_t kick = 0, drone = 0, pressed[4] = {0}, count = 0;
+  if (bk_mixer_new(48000, 2, &mixer) || bk_mixer_add_bus(mixer, S("pads"), BK_BUS_MASTER, &bus)) return 1;
+  if (bk_audio_tone(BK_WAVE_SINE, 0.5f, 60, 0.2, 48000, 0.8f, &thump)) return 1;
+  if (bk_audio_tone(BK_WAVE_SINE, 0.5f, 147, 2, 48000, 0.5f, &hum)) return 1;
+  if (bk_sound_board_new(mixer, S("drums"), &board)) return 1;
+  BkPad pad;
+  bk_pad_default(S("kick"), &pad);
+  pad.has_key = 1;
+  pad.key = BK_K_1;
+  memcpy(pad.bus, "pads", 5);                               /* the text fields are zero-terminated */
+  if (bk_sound_board_add_pad(board, &pad, thump, &kick)) return 1;
+  bk_pad_default(S("drone"), &pad);
+  pad.has_key = 1;
+  pad.key = BK_K_2;
+  pad.mode = BK_PAD_HOLD;
+  pad.fade_out_ms = 200;
+  if (bk_sound_board_add_pad(board, &pad, hum, &drone)) return 1;
+
+  uint64_t voice = 0;
+  bk_sound_board_press_key(board, BK_K_1, pressed, 4, &count);             /* from a key event: every pad on it */
+  assert(count == 1 && pressed[0] == kick);
+  bk_sound_board_press(board, drone, &voice);               /* or by number */
+  assert(bk_sound_board_is_active(board, drone) == 1);
+  bk_sound_board_release(board, drone);                     /* a hold pad fades out when let go */
+  if (bk_mixer_render(mixer, 48000, &out)) return 1;
+  assert(bk_sound_board_is_active(board, drone) == 0);
+
+  bk_sound_board_get_pad(board, kick, &pad);                /* a pad's settings... */
+  pad.volume = 0.7f;
+  bk_sound_board_set_pad(board, kick, &pad);                /* ...and changing one of them */
+  if (bk_sound_board_save(board, S("drums.json"))) return 1;               /* the layout, with the pads' files */
+  bk_audio_buffer_free(out);
+  bk_audio_buffer_free(hum);
+  bk_audio_buffer_free(thump);
+  bk_sound_board_free(board);
+  bk_mixer_free(mixer);
+  return 0;
+}
+```
+
+A pad given a sound in code (as here) is saved without one; give pads a `file` to make a layout that
+`bk_sound_board_load` brings back whole, sounds and all. The [audio guide](audio.md#the-soundboard) has the details.
+
+### In a game
+
+Put it together like this: open the output and load everything before the loop, play sounds from the step that
+decides they happen, and change voices (a pan that follows the player, a music volume from the settings) as the game
+goes on. The audio thread never waits for your program: if it needs the next block of sound while a call of yours
+holds the mixer, that block is silent. So keep calls to the output's mixer short (play, stop, set a volume);
+`bk_mixer_load` does its slow part before taking the mixer.
+
+```c window sound
+#define BK_AUDIO 1
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+static void wait_ms(long ms) {
+  struct timespec t = {ms / 1000, ms % 1000 * 1000000};
+  nanosleep(&t, NULL);
+}
+
+int main(void) {
+  BkDisplay *window = NULL;
+  BkSurface *screen = NULL;
+  BkAudioOutput *speakers = NULL;
+  BkMixer *mixer = NULL;
+  BkAudioBuffer *jump_sound = NULL;
+  BkAudioStream *song = NULL;
+  uint32_t sfx = 0, music_bus = 0;
+  uint64_t jump = 0, voice = 0, music = 0;
+  if (bk_display_open(640, 360, "sound", &window)) {
+    fprintf(stderr, "could not open a window\n");
+    return 1;
+  }
+  bk_display_surface(window, &screen);
+  if (bk_audio_output_start_default(&speakers) && bk_audio_output_start_silent(48000, 2, &speakers)) return 1;
+  bk_audio_output_mixer(speakers, &mixer);
+  bk_mixer_add_bus(mixer, S("sfx"), BK_BUS_MASTER, &sfx);
+  bk_mixer_add_bus(mixer, S("music"), BK_BUS_MASTER, &music_bus);
+  if (bk_audio_decode_file(S("jump.wav"), &jump_sound) || bk_mixer_load(mixer, jump_sound, &jump)) return 1;
+  bk_audio_buffer_free(jump_sound);                         /* the mixer has its own copy */
+  BkPlayOptions options;
+  bk_play_options_default(&options);
+  options.volume = 0.6f;
+  options.loops = 0;
+  options.bus = music_bus;
+  if (bk_audio_stream_open(S("song.ogg"), &song) || bk_mixer_play_stream(mixer, song, &options, NULL, &music)) return 1;
+
+  int x = 320, running = 1;
+  while (running) {
+    BkInputEvent e;
+    while (bk_display_poll(window, &e) == 1) {
+      if (e.kind == BK_EV_QUIT) running = 0;
+      if (e.kind != BK_EV_KEYDOWN) continue;
+      if (e.a == BK_K_LEFT && x > 0) x -= 40;
+      if (e.a == BK_K_RIGHT && x < 640) x += 40;
+      if (e.a == BK_K_SPACE) {
+        bk_play_options_default(&options);
+        options.pan = (float)x / 320 - 1;                   /* from where the player is */
+        options.bus = sfx;
+        bk_mixer_play(mixer, jump, &options, &voice);
+      }
+    }
+    bk_surface_fill(screen, 0x10121cff);
+    bk_draw_circle(screen, x, 180, 20, 0xf0aa3cff);
+    bk_display_flip(window);
+    wait_ms(16);
+  }
+  bk_audio_stream_free(song);
+  bk_mixer_free(mixer);
+  bk_audio_output_free(speakers);
+  bk_display_close(window);
+  return 0;
+}
+```
+
+`python/audio_demo.py` is a complete example: a ball whose jumps, coins and bumps come from the side of the room they
+happen on, a hum that follows it, music that fades out, pauses and goes under water, an echo, volume keys and drum pads.
+
+### Pitfalls
+
+- `loops` 1 (the default) plays a sound **once**; `loops` 0 plays it until it is stopped.
+- Start from `bk_play_options_default`: options of zeros are silent (`volume` 0) and loop for ever.
+- Times are in **frames**, not seconds: multiply by the output's rate, which is the sound card's own (often 48000,
+  sometimes 44100), not by a number you assume.
+- Load sounds once, not every time they play: loading converts the whole sound to the mixer's rate.
+- A stream plays once: open the file again to play it again.
+- No sound at all? The output was freed, the program ended before the sound did, the bus is muted, or it is a silent
+  output.
+- `bk_audio_tone` and its like are not declared? Define `BK_AUDIO` before including the header.
+- A pad's `pitch_semitones` is in semitones; a voice's `pitch` is a speed (2 is an octave up).
+- AAC, ALAC, Opus and WMA files are not read; convert them to Ogg Vorbis, FLAC, MP3 or WAV. Sound is written as WAV.
+
+## 20. Images and photos
+
+`BkSurface` is for drawing a game. For photos and image files of every kind there are the `bk_img_*` calls: rasters
+in any pixel format (8 or 16 bits or floats, grey, RGB, RGBA, a palette or CMYK), their metadata, every format
+brightkiln reads and writes (PNG and APNG, JPEG, WebP, TIFF, GIF, BMP, QOI, PNM), filters, resizing, colour
+adjustments and batch runs over whole folders. The [imaging guide](imaging.md) is the full guide.
+
+### Open, change, save
+
+`bk_img_open` reads any image file, turned upright as its camera said. Every operation is a **step** written as JSON
+text, which `bk_img_apply` runs on a raster, giving a new one. The options for saving are text too, under the format's
+name:
+
+```c
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+/* Replaces an image by what a step makes of it. */
+static int step(BkImgImage *image, const char *text) {
+  BkImgImage out = {0};
+  if (bk_img_apply(image->raster, image->meta, S(text), NULL, NULL, &out)) return 1;
+  bk_img_raster_free(image->raster);
+  bk_img_meta_free(image->meta);
+  *image = out;
+  return 0;
+}
+
+int main(void) {
+  /* Make a "photo" to work on: sky blue with a bright square. */
+  const BkImgPixelFormat rgb = {BK_IMG_MODE_RGB, BK_IMG_DEPTH_U8, BK_IMG_SPACE_SRGB};
+  static uint8_t square[100 * 100 * 3];
+  for (size_t i = 0; i < sizeof square; i += 3) memcpy(square + i, (uint8_t[3]){250, 240, 200}, 3);
+  BkImgRaster *photo = NULL;
+  if (bk_img_raster_new(400, 300, &rgb, &photo)) return 1;
+  bk_img_raster_fill(photo, (float[4]){0.25f, 0.45f, 0.7f, 1});
+  bk_img_raster_write(photo, &(BkImgRect){150, 100, 100, 100}, &rgb, square, sizeof square, 300);      /* bytes a row */
+  if (bk_img_save(S("photo.jpg"), photo, NULL, S("{\"jpeg\": {\"quality\": 92}}"), NULL)) return 1;
+  bk_img_raster_free(photo);
+
+  BkImgDecoded pic = {0};
+  uint32_t w = 0, h = 0;
+  if (bk_img_open(S("photo.jpg"), NULL, 0, NULL, &pic)) return 1;
+  bk_img_raster_info(pic.raster, &w, &h, NULL);
+  assert(pic.format == BK_IMG_FORMAT_JPEG && w == 400 && h == 300);
+  BkImgImage thumb = {pic.raster, pic.meta};
+  if (step(&thumb, "{\"resize\": {\"long_edge\": 160}}") || step(&thumb, "{\"sharpen\": {}}")) return 1;
+  if (step(&thumb, "{\"brightness_contrast\": {\"contrast\": 1.1}}")) return 1;
+  if (bk_img_save(S("thumb.png"), thumb.raster, thumb.meta, NULL, 0, NULL)) return 1;  /* the format from the name */
+  const char *webp = "{\"webp\": {\"lossy\": {\"quality\": 80}}}";
+  if (bk_img_save(S("thumb.webp"), thumb.raster, thumb.meta, S(webp), NULL)) return 1;
+  bk_img_raster_info(thumb.raster, &w, &h, NULL);
+  assert(w == 160 && h == 120);
+
+  if (step(&thumb, "{\"resize\": {\"long_edge\": -1}}") == 0) return 1;    /* a wrong setting says where it is */
+  uint8_t why[256];
+  size_t n = bk_last_error_message(why, sizeof why);
+  printf("%.*s\n", (int)(n < sizeof why ? n : sizeof why), (const char *)why);
+  bk_img_raster_free(thumb.raster);
+  bk_img_meta_free(thumb.meta);
+  return 0;
+}
+```
+
+The last call prints `line 1, column 26: resize.long_edge: expected a whole number ...`. A step's text is exactly what a
+pipeline file holds, so what you try here can go into one unchanged.
+
+### The same steps for many files
+
+A `BkImgPipeline` keeps steps in order, and a `BkImgBatch` runs one over many files, on all cores, writing the results
+under names you choose. Nothing half-written is ever left behind, and the report says what happened to each file:
+
+```c
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+static int32_t on_item(void *user, const BkImgItem *item) {
+  (void)user;
+  const char *status = item->status == BK_IMG_ITEM_DONE ? "done" : "not done";
+  printf("%.*s: %s\n", (int)item->name_len, (const char *)item->name, status);
+  return 0;                                                 /* anything else stops the run */
+}
+
+int main(void) {
+  const BkImgPixelFormat rgb = {BK_IMG_MODE_RGB, BK_IMG_DEPTH_U8, BK_IMG_SPACE_SRGB};
+  mkdir("holiday", 0755);
+  for (uint32_t i = 0; i < 5; i++) {
+    BkImgRaster *r = NULL;
+    char path[32];
+    snprintf(path, sizeof path, "holiday/day%u.png", i);
+    if (bk_img_raster_new(300 + 40 * i, 200, &rgb, &r)) return 1;
+    bk_img_raster_fill(r, (float[4]){0.2f * (float)i, 0.6f, 0.9f, 1});
+    if (bk_img_save(S(path), r, NULL, NULL, 0, NULL)) return 1;
+    bk_img_raster_free(r);
+  }
+
+  BkImgPipeline *steps = NULL;
+  BkImgBatch *batch = NULL;
+  if (bk_img_pipeline_new(&steps)) return 1;
+  if (bk_img_pipeline_insert_step(steps, 0, S("{\"resize\": {\"long_edge\": 120}}"), NULL)) return 1;
+  if (bk_img_pipeline_insert_step(steps, 1, S("{\"auto_levels\": {}}"), NULL)) return 1;
+  if (bk_img_pipeline_save(steps, S("thumbs.json"))) return 1;             /* to use again (from Rust or Python too) */
+  if (bk_img_batch_new(steps, &batch)) return 1;
+  const char *output = "{\"folder\": {\"path\": \"small\", \"template\": \"{stem}_{width}.{ext}\"}}";
+  if (bk_img_batch_set_output(batch, S(output), NULL, 0)) return 1;
+  if (bk_img_batch_add_input(batch, S("{\"folder\": {\"path\": \"holiday\"}}"), NULL, 0)) return 1;
+  if (bk_img_batch_set_settings(batch, S("{\"existing\": \"replace\"}"))) return 1;     /* a second run writes over */
+
+  BkControl *control = NULL;                                /* a Cancel button calls bk_control_cancel(control) */
+  BkImgReport *report = NULL;
+  bk_control_new(&control);
+  if (bk_img_batch_run(batch, NULL, 0, control, on_item, NULL, &report)) return 1;
+  uint8_t line[64];
+  size_t len = 0;
+  bk_img_report_summary(report, line, sizeof line, &len);
+  const char *wanted = "5 items: 5 done";
+  assert(len == strlen(wanted) && memcmp(line, wanted, len) == 0);
+  FILE *made = fopen("small/day0_120.png", "rb");
+  assert(made);
+  fclose(made);
+  bk_img_report_free(report);
+  bk_control_free(control);
+  bk_img_batch_free(batch);
+  bk_img_pipeline_free(steps);
+  return 0;
+}
+```
+
+A batch never writes over a file unless you say so: `existing` is an error by default, or `"skip"`, `"replace"` or
+`"skip_up_to_date"`. `bk_control_cancel` from another thread stops a run: files already written stay, the rest are not
+written. (`mkdir` with a mode is the Unix call; on Windows it is `_mkdir`.)
+
+### Pitfalls
+
+- Operations give **new** rasters; the one you passed is unchanged, and both are yours to free. Copies are cheap: they
+  share their pixels until one is changed.
+- An image is two handles, the raster and its metadata: free both (null is fine).
+- `bk_img_raster_write` and `bk_img_raster_read` take the bytes in one row (the stride), not in one pixel.
+- `quality` and other options belong to the format: `{"png": {"quality": 90}}` is an error (PNG has no `quality`).
+- A `BkSurface` and a `BkImgRaster` are different things: `bk_img_raster_from_surface` and `bk_img_raster_to_surface`
+  move pictures between the game side and imaging.
+
+## 21. An image editor
+
+brightkiln's image editor is an app in its own window: documents in tabs, a toolbox, menus, panels for the layers
+and the history, filter dialogs with previews. Opening it takes a few lines:
+
+```c window
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkEditorOptions options;
+  bk_editor_options_defaults(&options);                     /* always start from this call */
+  options.settings = "editor-settings";
+  options.settings_len = strlen(options.settings);
+  if (bk_editor_run(&options, NULL, NULL, 0)) {             /* the window; returns when the app quits */
+    fprintf(stderr, "could not open the editor\n");
+    return 1;
+  }
+  return 0;
+}
+```
+
+The last arguments are the paths of files to open, their lengths and how many there are.
+`settings` is a folder where the app keeps its layout, recent files and choices between runs (leave it null to keep
+nothing). `examples/image_editor.c` is the demo as a C program: given a file, it opens the window with it. The [editor
+guide](editor.md) covers the app in full, and every library call under it.
+
+This chapter paints a small landscape in the app: a sky, a sun, hills and warmer colours. Each step says what to do
+with the mouse and keyboard, then gives the same actions as lines of an **app script**, which drives the app with no
+window and draws screenshots. The pictures below are those screenshots. Put the steps' lines one after another in a
+file and give its text to `bk_editor_run_script`:
+
+```c
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+int main(void) {
+  const char *script = "brightkiln editor script 1\n"
+                       "size 960 600\n"
+                       "command file.new\n"
+                       "answer 1\n"
+                       "screenshot \"first.png\"\n"
+                       "quit\n";
+  BkEditorOptions options;
+  BkEditorReport report = {0};
+  bk_editor_options_defaults(&options);
+  options.platform = BK_EDITOR_PLATFORM_OTHER;              /* Ctrl shortcuts, on a Mac too */
+  options.out = "out";                                      /* screenshots and saved files go into this folder */
+  options.out_len = 3;
+  if (bk_editor_run_script(script, strlen(script), &options, &report)) {
+    uint8_t why[256];
+    size_t n = bk_last_error_message(why, sizeof why);
+    fprintf(stderr, "%.*s\n", (int)(n < sizeof why ? n : sizeof why), (const char *)why);
+    return 1;
+  }
+  printf("%zu lines, %zu screenshot\n", report.lines, report.screenshots);
+  assert(report.lines == 5 && report.screenshots == 1 && report.quit);
+  return 0;
+}
+```
+
+A script's lines name what a user does: `command` runs a menu item by name, `click` and `press`, `move` and
+`release` use the mouse on a named widget or a point of the canvas, `set` fills in a field, `answer` closes a
+dialog, `wait` lets the canvas and previews finish, and `screenshot` saves the window as a picture.
+
+### A new picture
+
+**File > New** (Ctrl+N; Cmd+N on the Mac) asks for the size: type 480 and 320 and press **Create**. The picture
+opens in a tab, fitted to the window, on a white background layer.
+
+```app-script
+brightkiln editor script 1
+size 1280 800 1
+command file.new
+set dialog.width "480"
+set dialog.height "320"
+answer 1
+wait
+screenshot "01-new.png"
+```
+
+![The editor with a new white picture](images/editor/01-new.png)
+
+### The sky
+
+Every part of the picture goes on a **layer** of its own, so each can be changed later without touching the others.
+**Layer > New Layer** adds one above the background; **Layer > Rename** names it "Sky". In the **Colours** panel, a
+click on the front swatch opens the colour picker for the foreground colour (deep blue, `#1d4e89`) and the back
+swatch the background colour (warm orange, `#f6c177`). The **gradient** tool (in the Tools menu) then fills the
+layer: drag from the top of the picture to the bottom.
+
+```app-script
+command layer.new
+command layer.rename
+type "Sky"
+answer 1
+show colors
+click colors.foreground
+set dialog.picker "#1d4e89"
+answer 1
+click colors.background
+set dialog.picker "#f6c177"
+answer 1
+command tool.gradient
+press left canvas 240 0
+move canvas 240 160
+release left canvas 240 320
+wait
+screenshot "02-sky.png"
+```
+
+![A gradient from blue to orange on the Sky layer](images/editor/02-sky.png)
+
+`canvas 240 0` is a point of the picture in its own pixels (x across, y down), wherever it shows in the window.
+
+### The sun
+
+A new layer, "Sun", and a pale yellow. The **marquee** tool (M) selects a rectangle; Shift+M switches it to an
+ellipse. Drag a circle, fill it with the **paint bucket** (a click inside the selection) and drop the selection
+(**Select > None**, Ctrl+D). Then **Filter > Gaussian Blur** softens its edge: the dialog shows a preview on the
+canvas while you change the radius, and **OK** keeps it.
+
+```app-script
+command layer.new
+command layer.rename
+type "Sun"
+answer 1
+click colors.foreground
+set dialog.picker "#ffd35c"
+answer 1
+command tool.marquee
+command tool.marquee_shape
+press left canvas 300 50
+move canvas 340 90
+release left canvas 380 130
+command tool.fill
+click canvas 340 90
+command select.none
+command filter.gaussian_blur
+set dialog.sigma_x.text "3"
+set dialog.sigma_y.text "3"
+wait
+screenshot "03-blur-preview.png"
+answer 1
+wait
+```
+
+![The blur dialog over its preview](images/editor/03-blur-preview.png)
+
+### The hills
+
+The **brush** (B) paints: `]` makes it larger, `[` smaller. On a new layer, "Hills", in a dark green, paint one
+wavy stroke along the bottom. **Layer > Group Layers** (Ctrl+G) then puts the hills in a group, which the layers
+panel shows as a folder to open and close.
+
+```app-script
+command layer.new
+command layer.rename
+type "Hills"
+answer 1
+click colors.foreground
+set dialog.picker "#2e6b3a"
+answer 1
+command tool.brush
+command brush.larger
+command brush.larger
+command brush.larger
+command brush.larger
+press left canvas 0 280
+move canvas 120 230
+move canvas 240 260
+move canvas 360 220
+move canvas 480 270
+release left canvas 480 270
+command layer.group
+wait
+screenshot "04-hills.png"
+```
+
+![The hills painted with the brush](images/editor/04-hills.png)
+
+### Warmer colours
+
+An **adjustment layer** changes the colours of everything below it without changing their pixels: hide it, or open
+it again to change its settings, at any time. **Layer > New Adjustment Layer > Hue/Saturation** adds one at the top;
+raise the saturation to 1.4 and turn the hue a little (-6), then **OK**. The **History** panel lists every step so
+far: a click on a row goes back to it.
+
+```app-script
+command layer.adjustment.hsl
+set dialog.saturation.text "1.4"
+set dialog.hue.text "-6"
+answer 1
+show history
+wait
+screenshot "05-adjusted.png"
+```
+
+![The finished picture, with the history panel](images/editor/05-adjusted.png)
+
+### Undo, and a look at a colour
+
+**Image > Rotate Canvas > Flip Horizontal** mirrors the whole picture, and **Edit > Undo** (Ctrl+Z) puts it back.
+The **Info** panel shows the point under the pointer and the colour there.
+
+```app-script
+command image.flip_horizontal
+key primary+z
+show info
+move canvas 340 90
+wait
+screenshot "06-info.png"
+```
+
+![The info panel reading the sun's colour](images/editor/06-info.png)
+
+`primary` is Ctrl (Cmd on the Mac); scripts follow Ctrl, so they run alike everywhere.
+
+### Saving
+
+**File > Save** asks where, the first time: a `.bkimage` file keeps every layer, the group and the adjustment layer,
+to edit again later. **File > Export** writes a flattened copy for sharing (a PNG here), and **File > Quit** ends the
+app (it would ask about any unsaved picture first).
+
+```app-script
+command file.save
+answer file "landscape.bkimage"
+command file.export
+answer file "landscape.png"
+quit
+```
+
+Put together, these steps are the demo's own script, `examples/image_editor.txt`; `examples/image_editor.c` with
+`--script out` runs it (and so do the Rust and Python demos, with the same results).
+
+## 22. When something goes wrong
+
+| You see | Why, and what to do |
+|---|---|
+| `cannot find -lbrightkiln`, or the program does not start because the library is not found | Build the library (`cargo build --release`), and point `-L` and `LD_LIBRARY_PATH` (`DYLD_LIBRARY_PATH` on macOS) at `target/release` ("Before you start"). |
+| `implicit declaration of function bk_display_open` (or a `bk_gpu_` or `bk_audio_` call) | The header shows those parts when `BK_WINDOW`, `BK_GPU` or `BK_AUDIO` is defined ("Before you start"). |
+| `undefined reference to bk_gpu_...` | The library was built without that feature: `cargo build --release --features gpu`. |
+| Any call returns a negative number | `bk_last_error_message` says why, in words, until the next failure on that thread. |
+| `BK_ERR_HANDLE` | The handle is null, freed or of another kind. Look for an earlier call that failed and was not checked. |
+| `bk_display_open` fails | No display is available (a remote shell?), or it was not called on the main thread. |
+| A message about different GPU contexts | An image was made on one context and drawn on a canvas from another. Make images on the context of the canvas you draw on (section 10). |
+| The window freezes on macOS while held | Use the callback loop, `bk_display_run` (section 7). |
+| Nothing is drawn | You forgot `bk_display_flip` in a polling loop, you are drawing on a different surface than the window's, or a colour's last two digits (alpha) are `00`. |
+| `bk_tile_layer_from_text` fails with a line | The tile text is wrong at that line: check the `size`, the number of cells in each row, and that flag letters come in the order `x`, `y`, `d` (section 14). |
+| Sprites drawn through the camera spill outside it | Set the clip to the camera's viewport first (section 14). |
+| "No such widget" | A UI widget id that was removed (with its parent, perhaps); ids are never reused (section 16). |
+| "inside a row callback" | A UI source's callback called into the same `BkUi` (section 16). |
+| Text ends in garbage | What calls copy out is not zero-terminated: use the length they give. |
+| `BK_ERR_DECODE` from a `bk_data_` call | The file is not valid: `bk_data_error_position` gives the line and column (section 18). |
+| `deeper than the limit of 256` | A guard against hostile input: set `max_depth` to 0 (or a larger number) for files you trust (section 18). |
+| An XML element's first child is `"\n  "` | That is the indentation; read with `xml_whitespace` 0 (section 18). |
+| `bk_audio_output_start_default` fails | There is no sound output here; use `bk_audio_output_start_silent` instead, and the game runs without sound (section 19). |
+| A sound is not heard, or stops early | The output was freed, the program ended, the bus is muted, or the options started from zeros (section 19). |
+| A sound plays forever, or only once | `loops` 0 means until stopped; the default, 1, plays it once (section 19). |
+| `line 1, column 26: resize.long_edge: ...` | An imaging step's or format's text is wrong at that place (section 20). |
+| `bk_img_open` fails with a byte | The image file is damaged or of a kind brightkiln does not read; `bk_img_error` gives the byte (section 20). |
+| `line N: ...` from `bk_editor_run_script` | That line of the app script is wrong: a word, a widget name or a command the app does not have, or a dialog that is not open (section 21). |
+
+## Where next
+
+- The [C guide](c-api.md) describes every function, area by area, with examples; `include/brightkiln.h` says the same at
+  each declaration. [Keys](keys.md) lists every key.
+- The other guides go through one area each, with Rust, C and Python side by side: [imaging](imaging.md) (rasters, every
+  format, operations, pipelines and batch runs), [the image editor](editor.md) (layered documents, their history,
+  selections, painting, filters, the canvas view, the tools and the app itself), [text](text.md) (fonts, styles, rich
+  text, layouts), [audio](audio.md) (the formats, buffers, the mixer, effects, the soundboard, output and streaming)
+  and [compression](compress.md) (DEFLATE and zip archives).
+- The C programs in `examples/` are larger: `image_lab.c`, `editor_lab.c` and `text_lab.c` (each runs its area end to
+  end with no window) and `image_editor.c` (the app). The `tests/c/` folder has a small program per area.
+- The demos in `python/` are whole small programs over the same calls: `ui_demo.py`, `editor_demo.py` (a docked level
+  editor over an ECS world), `ecs_demo.py` (an arena game), `tilemap_demo.py`, `particles_demo.py`, `audio_demo.py` and
+  more; the [README](../README.md) lists them all.
+- The same tutorial is written for [Rust](tutorial-rust.md) and for [Python](tutorial.md).
