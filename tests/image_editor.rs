@@ -1,9 +1,9 @@
-//! The image_editor demo (`examples/image_editor.rs`) runs its script end to end in a temporary folder, with the
+//! The image_editor demo (`demos/editor/image_editor.rs`) runs its script end to end in a temporary folder, with the
 //! same files on one thread and on all of them. `python/tests/test_image_editor.py` checks that the Python and C
 //! demos write these same files.
 
 #[allow(dead_code)] // the example's `main` and usage text are not called from here
-#[path = "../examples/image_editor.rs"]
+#[path = "../demos/editor/image_editor.rs"]
 mod image_editor;
 
 use std::collections::BTreeMap;

@@ -12,8 +12,8 @@ import pytest
 
 import brightkiln as bk
 from brightkiln import gamepad, gpu
+from demo_files import demo_path, load_demo
 
-PYTHON_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 REQUIRE = bool(os.environ.get("BRIGHTKILN_REQUIRE_DISPLAY"))
 
 pytestmark = pytest.mark.skipif(not os.environ.get("DISPLAY") and sys.platform != "darwin", reason="needs a display (try xvfb-run)")
@@ -85,7 +85,7 @@ def test_demo_runs_and_exits_after_a_fixed_number_of_frames(script, extra, tmp_p
     if (script == "bounce_gpu.py" or "--gpu" in extra) and not (gpu.HAS_WINDOW and gpu.is_available()):
         pytest.skip("libbrightkiln has no GPU window support")
     r = subprocess.run(
-        [sys.executable, os.path.join(PYTHON_DIR, script), "--frames", "20", "--log-stalls", *extra,
+        [sys.executable, demo_path(script), "--frames", "20", "--log-stalls", *extra,
          *(["--dir", str(tmp_path / "data")] if script in ("data_demo.py", "audio_demo.py") else [])],
         capture_output=True,
         text=True,
@@ -156,7 +156,7 @@ def test_demo_runs_and_exits_after_a_fixed_number_of_frames(script, extra, tmp_p
 
 def test_gamepad_demo_shows_a_virtual_pad():
     r = subprocess.run(
-        [sys.executable, os.path.join(PYTHON_DIR, "gamepad_demo.py"), "--virtual", "--frames", "20", "--log-stalls"],
+        [sys.executable, demo_path("gamepad_demo.py"), "--virtual", "--frames", "20", "--log-stalls"],
         capture_output=True,
         text=True,
         timeout=120,
@@ -174,11 +174,7 @@ def test_sprite_demo_draws_the_same_scene_on_the_gpu():
     Surface, within the usual 2 per channel for faded pixels."""
     if not (gpu.HAS_GPU and gpu.is_available()):
         pytest.skip("no GPU is available here")
-    sys.path.insert(0, PYTHON_DIR)
-    try:
-        import sprite_demo
-    finally:
-        sys.path.remove(PYTHON_DIR)
+    sprite_demo = load_demo("sprite_demo")
     sheet = sprite_demo.make_sheet()
     for t, upside_down, direction in ((0.0, False, 1), (1.37, True, -1), (5.9, False, -1)):
         scene = sprite_demo.Scene()
@@ -198,11 +194,7 @@ def test_sprite_demo_draws_the_same_scene_on_the_gpu():
 
 
 def _actions_game(tmp_path):
-    sys.path.insert(0, PYTHON_DIR)
-    try:
-        import actions_demo
-    finally:
-        sys.path.remove(PYTHON_DIR)
+    actions_demo = load_demo("actions_demo")
     pads = gamepad.Gamepads(virtual_only=True)
     return actions_demo, actions_demo.Game(pads, str(tmp_path / "controls.txt")), pads
 
@@ -383,11 +375,7 @@ def test_actions_demo_chords_save_and_load(tmp_path):
 
 
 def _collide_game(mode="platformer"):
-    sys.path.insert(0, PYTHON_DIR)
-    try:
-        import collide_demo
-    finally:
-        sys.path.remove(PYTHON_DIR)
+    collide_demo = load_demo("collide_demo")
     return collide_demo, collide_demo.Game(mode)
 
 
@@ -638,11 +626,7 @@ def test_collide_demo_draws_the_same_on_the_gpu():
 
 
 def _tilemap_game():
-    sys.path.insert(0, PYTHON_DIR)
-    try:
-        import tilemap_demo
-    finally:
-        sys.path.remove(PYTHON_DIR)
+    tilemap_demo = load_demo("tilemap_demo")
     return tilemap_demo, tilemap_demo.Game()
 
 
@@ -1030,11 +1014,7 @@ def test_tilemap_demo_crumbling_block_throws_debris_and_coins_sparkle():
 
 
 def _particles_game():
-    sys.path.insert(0, PYTHON_DIR)
-    try:
-        import particles_demo
-    finally:
-        sys.path.remove(PYTHON_DIR)
+    particles_demo = load_demo("particles_demo")
     return particles_demo, particles_demo.Game()
 
 
@@ -1238,11 +1218,7 @@ def test_particles_demo_draws_the_same_on_the_gpu():
 
 
 def _ui_game():
-    sys.path.insert(0, PYTHON_DIR)
-    try:
-        import ui_demo
-    finally:
-        sys.path.remove(PYTHON_DIR)
+    ui_demo = load_demo("ui_demo")
     return ui_demo, ui_demo.Game()
 
 
@@ -1668,11 +1644,7 @@ def test_ui_demo_cursor_is_the_uis():
 
 
 def _editor_game(tmp_path=None):
-    sys.path.insert(0, PYTHON_DIR)
-    try:
-        import editor_demo
-    finally:
-        sys.path.remove(PYTHON_DIR)
+    editor_demo = load_demo("editor_demo")
     return editor_demo, editor_demo.Game(None if tmp_path is None else str(tmp_path / "world.txt"))
 
 
@@ -2012,11 +1984,7 @@ def test_editor_demo_second_view_draws_the_same_on_the_gpu():
 
 
 def _ecs_game(tmp_path=None):
-    sys.path.insert(0, PYTHON_DIR)
-    try:
-        import ecs_demo
-    finally:
-        sys.path.remove(PYTHON_DIR)
+    ecs_demo = load_demo("ecs_demo")
     return ecs_demo, ecs_demo.Game(None if tmp_path is None else str(tmp_path / "world.txt"))
 
 
@@ -2233,11 +2201,7 @@ def test_ecs_demo_draws_the_same_on_the_gpu():
 
 
 def _data_game(tmp_path, records=2000):
-    sys.path.insert(0, PYTHON_DIR)
-    try:
-        import data_demo
-    finally:
-        sys.path.remove(PYTHON_DIR)
+    data_demo = load_demo("data_demo")
     return data_demo, data_demo.Game(str(tmp_path / "level"), records)
 
 
@@ -2568,11 +2532,7 @@ def test_data_demo_draws_the_same_on_the_gpu(tmp_path):
 
 def _audio_game(tmp_path):
     from brightkiln import audio
-    sys.path.insert(0, PYTHON_DIR)
-    try:
-        import audio_demo
-    finally:
-        sys.path.remove(PYTHON_DIR)
+    audio_demo = load_demo("audio_demo")
     os.makedirs(tmp_path, exist_ok=True)
     mixer = audio.Mixer(48000, 2)
     return audio_demo, audio_demo.Game(mixer, str(tmp_path)), mixer

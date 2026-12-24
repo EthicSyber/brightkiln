@@ -121,7 +121,7 @@ jobs:
         run: |
           pip install pytest hypothesis python-xlib
           cargo build --release --features gpu
-          cargo build --features gpu --example gpu_bounce
+          cargo build --features gpu --example bounce_gpu
           cc -Wall -Wextra -Werror -DBK_GPU -Iinclude tests/c/gpu_smoke.c -Ltarget/release -lbrightkiln -o gpu_smoke
           LD_LIBRARY_PATH=target/release ./gpu_smoke | tee gpu_smoke.txt
           grep -q "GPU C ABI ok" gpu_smoke.txt

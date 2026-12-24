@@ -10,8 +10,8 @@ archives written this way.
 Reading is safe to point at archives from anywhere: it never panics, checks every entry's CRC-32, keeps to its
 limits, and refuses archives whose entries share bytes (the trick behind "zip bombs").
 
-The editor_lab demo ([Rust](../examples/editor_lab.rs), [C](../examples/editor_lab.c),
-[Python](../python/editor_lab.py)) packs the files it writes into one archive and reads it back.
+The editor_lab demo ([Rust](../demos/editor/editor_lab.rs), [C](../demos/editor/editor_lab.c),
+[Python](../demos/editor/editor_lab.py)) packs the files it writes into one archive and reads it back.
 
 ## The shape of it
 

@@ -7,14 +7,14 @@ is the same library from every language: Rust (`brightkiln::imaging`), C (`bk_im
 and Python (`brightkiln.imaging`, [reference](reference.md#imaging)). The C and Python calls run the Rust code, so
 an image decoded, changed or encoded from any of them gives the same bytes.
 
-This guide explains how the parts fit together, with each idea shown from Rust, C and Python. Every option and
-step is listed in the Rust documentation of `brightkiln::imaging` (`cargo doc --open`), which this guide links to
-by name; [the C API's reference list](c-api.md#imaging) names every `bk_img_` function, and the
-[Python reference](reference.md#imaging) every Python name. The [tutorial](tutorial.md#20-images-and-photos) has a
-shorter introduction in Python, and the image_lab demo is a complete program in each language
-([Rust](../examples/image_lab.rs), [C](../examples/image_lab.c), [Python](../python/image_lab.py)): it writes a
-picture in every format and reads it back, makes an animation, runs operations, a pipeline document and a batch run
-with progress and a cancel, and the three write the same files byte for byte.
+This guide explains how the parts fit together, with each idea shown from Rust, C and Python. Every option and step is
+listed in the Rust documentation of `brightkiln::imaging` (`cargo doc --open`), which this guide links to by name; [the
+C API's reference list](c-api.md#imaging) names every `bk_img_` function, and the [Python
+reference](reference.md#imaging) every Python name. The [tutorial](tutorial.md#20-images-and-photos) has a shorter
+introduction in Python, and the image_lab demo is a complete program in each language
+([Rust](../demos/imaging/image_lab.rs), [C](../demos/imaging/image_lab.c), [Python](../demos/imaging/image_lab.py)): it
+writes a picture in every format and reads it back, makes an animation, runs operations, a pipeline document and a batch
+run with progress and a cancel, and the three write the same files byte for byte.
 
 Layered documents (layers, groups, masks, adjustment layers), the image editor's model, have a guide of their own:
 [the image editor](editor.md).

@@ -1,9 +1,9 @@
-//! The text_lab demo (`examples/text_lab.rs`) runs end to end in a temporary folder, with bk_sans alone and with a
+//! The text_lab demo (`demos/text/text_lab.rs`) runs end to end in a temporary folder, with bk_sans alone and with a
 //! font file added, and gives the same files twice. `python/tests/test_text_lab.py` checks that the Python and C
 //! demos write these same files.
 
 #[allow(dead_code)] // the example's `main` and usage text are not called from here
-#[path = "../examples/text_lab.rs"]
+#[path = "../demos/text/text_lab.rs"]
 mod text_lab;
 
 use std::collections::BTreeMap;

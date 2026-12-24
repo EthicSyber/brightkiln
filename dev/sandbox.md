@@ -885,7 +885,7 @@ GitHub). None of this applies on the maintainer's Mac.
 
 ## The canvas view's guide and demo (0.34, 3a3b)
 
-- `examples/editor_lab.rs`'s `run` has a local `view` (a `Renderer`): a section function named `view` is shadowed
+- `demos/editor/editor_lab.rs`'s `run` has a local `view` (a `Renderer`): a section function named `view` is shadowed
   there, hence `canvas_view`. The C demo is built by `test_editor_lab.py` with `-Wall -Wextra -Werror` and no `-std`
   (with `-std=c11` `strdup` is undeclared); its summary buffer is now 32 KiB.
 - Running the three demos into scratch folders and `diff -r` found them byte for byte the same on the first run of
@@ -2271,3 +2271,13 @@ GitHub). None of this applies on the maintainer's Mac.
 - 5a7: Rust examples that open the default sound output exit with an error here (no sound card): they are `no_run`, and
   only the compile counts. C's get a silent output from `tests/c/doc_budget.h`. A change to `tests/editor_guide.rs`
   adds clippy (tests included) and that test, debug and release, to the documentation checks.
+
+## File dialogs and the demo folders (0.36, 5b1)
+
+- A script moving files: `git mv` each, then one pass over every tracked text file replacing the old paths (CHANGELOG and
+  the plan's history left as they were), then a rewrap of only the Markdown paragraphs whose changed lines pass 120. The
+  fuzz seeds hold copies of the demo script: leave them alone.
+- Rust demos live outside `examples/`, so Cargo does not find them by itself: each needs its `[[example]]` with a `path`.
+- A save dialog driven by keys: the name's stem is selected when it opens; `primary+a` before typing a name with its
+  extension.
+- While checks run on one tree, write the next piece in a `git worktree` with its own `CARGO_TARGET_DIR`.

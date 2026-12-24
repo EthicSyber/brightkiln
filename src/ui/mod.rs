@@ -321,7 +321,7 @@
 //! numbers that read back exactly.
 //!
 //! The same toolkit is in C (`bk_ui_*`, docs/c-api.md, section "UI") and Python (`brightkiln.ui`, docs/reference.md
-//! and the tutorial's section 16, "User interface"); `python/ui_demo.py` shows every part of it.
+//! and the tutorial's section 16, "User interface"); `demos/ui/ui_demo.py` shows every part of it.
 //!
 //! ```
 //! use brightkiln::ui::{Align, Anchor, Size, Ui};

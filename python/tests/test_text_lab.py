@@ -1,4 +1,4 @@
-"""The text_lab demo: python/text_lab.py, examples/text_lab.c and examples/text_lab.rs do the same work and write the
+"""The text_lab demo: text_lab.py, text_lab.c and text_lab.rs do the same work and write the
 same files, byte for byte, with bk_sans alone and with a font file added (DejaVu Sans). Each runs in its own
 temporary folder (removed after)."""
 import os
@@ -8,6 +8,7 @@ import sys
 
 import pytest
 
+from demo_files import demo_path
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 LIB = os.path.join(ROOT, "target", "release")
 DEJAVU = os.path.join(ROOT, "tests", "assets", "DejaVuSans.ttf")
@@ -35,7 +36,7 @@ def tree(folder):
 @pytest.fixture(scope="module", params=sorted(FONTS))
 def python_files(request, tmp_path_factory):
     out = tmp_path_factory.mktemp("text_lab_py")
-    r = subprocess.run([sys.executable, os.path.join(ROOT, "python", "text_lab.py"), str(out), *FONTS[request.param]],
+    r = subprocess.run([sys.executable, demo_path("text_lab.py"), str(out), *FONTS[request.param]],
                        capture_output=True, text=True, timeout=300)
     assert r.returncode == 0, r.stderr
     yield request.param, tree(out), r.stdout
@@ -60,7 +61,7 @@ def test_the_font_changes_what_it_should(tmp_path):
     """The serif span, the fallback and the text layers' Brand family use the font file; the rest is bk_sans."""
     a, b = tmp_path / "a", tmp_path / "b"
     for out, extra in ((a, []), (b, ["--font", DEJAVU])):
-        r = subprocess.run([sys.executable, os.path.join(ROOT, "python", "text_lab.py"), str(out), *extra],
+        r = subprocess.run([sys.executable, demo_path("text_lab.py"), str(out), *extra],
                            capture_output=True, text=True, timeout=300)
         assert r.returncode == 0, r.stderr
     x, y = tree(a), tree(b)
@@ -76,7 +77,7 @@ def run_c(out, args):
     exe = out.parent / "text_lab_c"
     if not exe.exists():
         build = subprocess.run([cc, "-Wall", "-Wextra", "-Werror", "-I" + os.path.join(ROOT, "include"),
-                                os.path.join(ROOT, "examples", "text_lab.c"), "-L" + LIB, "-lbrightkiln", "-o",
+                                demo_path("text_lab.c"), "-L" + LIB, "-lbrightkiln", "-o",
                                 str(exe)], capture_output=True, text=True)
         assert build.returncode == 0, build.stderr
     env = dict(os.environ, LD_LIBRARY_PATH=LIB, DYLD_LIBRARY_PATH=LIB)

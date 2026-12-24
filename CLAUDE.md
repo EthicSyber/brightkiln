@@ -35,4 +35,5 @@ A piece's prompt says what is new (goal, scope, anything that overrides these fi
   `file.rs` (`Format`, `decode` / `encode`), `filter/`, `resample/`, `adjust/`, `composite/`, `meta.rs`, `orient.rs`.
 - `include/`: the generated C header (`scripts/gen_header.sh`, checked by `scripts/check_header.sh`).
 - `tests/`: integration tests (`tests/support/` holds the test writers); `fuzz/`: cargo-fuzz targets;
-  `python/tests/`: pytest, including the reference tests; `docs/`: the guides.
+  `python/tests/`: pytest, including the reference tests; `docs/`: the guides; `demos/<area>/`: the demos, each in Rust,
+  C and Python (`demos/README.md`); `examples/`: the bench and the reference writers.

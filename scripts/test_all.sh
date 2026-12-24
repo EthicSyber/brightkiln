@@ -159,7 +159,7 @@ if command -v cbindgen >/dev/null; then step "C header up to date"; sh scripts/c
   step "GPU Window C API display "; cc -Wall -Wextra -Werror -DBK_GPU -DBK_WINDOW -Iinclude tests/c/gpu_display_smoke.c -Ltarget/release -lbrightkiln -o /tmp/gpu_display_smoke && LD_LIBRARY_PATH=target/release DYLD_LIBRARY_PATH=target/release /tmp/gpu_display_smoke
   step "GPU C ABI smoke test (skips if no GPU)"; cc -Wall -Wextra -Werror -DBK_GPU -Iinclude tests/c/gpu_smoke.c -Ltarget/release -lbrightkiln -o /tmp/bk_gpu_smoke && LD_LIBRARY_PATH=target/release DYLD_LIBRARY_PATH=target/release /tmp/bk_gpu_smoke
 else echo "(skip) cbindgen not installed: cargo install cbindgen --version 0.26.0 --locked"; fi
-step "GPU demo build (used by the Python screen test)"; cargo build --features gpu --example gpu_bounce
+step "GPU demo build (used by the Python screen test)"; cargo build --features gpu --example bounce_gpu
 step "python tests"
 if [ -n "$DISPLAY" ] || ! command -v xvfb-run >/dev/null; then python3 -m pytest python/tests -q; else xvfb-run -a python3 -m pytest python/tests -q; fi
 step "clippy (gpu, headless)"; cargo clippy --no-default-features --features gpu --all-targets -- -D warnings

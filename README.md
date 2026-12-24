@@ -43,25 +43,16 @@ Web documents, numerics, a terminal, 3D, animation, modeling, video and more com
 cargo build --release                      # X11 window support on Linux by default
 cargo build --release --features gpu       # with the GPU renderer and GPU windows (the demos' --gpu)
 cargo build --release --features wayland   # Wayland too; needs rustc >= 1.79
-python3 python/bounce.py                   # a bouncing ball (arrows, click, Esc); bounce_gpu.py on the GPU
-python3 python/input_demo.py               # what the library reports from the keyboard, mouse and window
-python3 python/window_demo.py              # windows: modes, exclusive fullscreen, follow, vsync, a second window, cursors, drops
-python3 python/sprite_demo.py              # an animated sprite sheet: walking, flipping, spinning, fading
-python3 python/gamepad_demo.py             # connected pads and their live state (--virtual: no pad needed)
-python3 python/actions_demo.py             # a game read through input actions, with a controls screen
-python3 python/collide_demo.py             # collision and physics: a platformer and a top-down room, with a debug view
-python3 python/tilemap_demo.py             # a scrolling tile-map platformer through a following, zooming camera
-python3 python/particles_demo.py           # particles: a fountain, a carried torch, explosions and snow, with replays
-python3 python/ui_demo.py                  # the UI toolkit: a settings panel beside a game in a viewport, with a HUD
-python3 python/ecs_demo.py                 # an arena game built on the ECS: systems, syncs, hierarchy, save and load
-python3 python/editor_demo.py              # tool panels: a docked level editor over an ECS world, with an outliner and inspector
-python3 python/data_demo.py                # a level-data browser: JSON, CSV and XML files, streaming, broken files
-python3 python/audio_demo.py               # sound: effects, streamed music, buses, a hum that follows you, drum pads
-python3 python/image_editor.py             # the image editor app (files to open after it; --script OUT: no window)
+python3 demos/windows/bounce.py             # a bouncing ball (arrows, click, Esc)
+python3 demos/ecs/ecs_demo.py               # an arena game built on the ECS
+python3 demos/ui/ui_demo.py                 # the UI toolkit: a settings panel beside a game in a viewport
+python3 demos/editor/image_editor.py        # the image editor app (files to open after it)
 ```
 
-Python loads the library from `target/release`. Most demos take `--poll` (the polling loop instead of the callback
-loop) and `--gpu` (a GPU window; build with `--features gpu`).
+Python loads the library from `target/release`. The demos are small whole programs, a folder for each area, with their
+Rust, C and Python versions side by side; [demos/README.md](demos/README.md) lists them all and says how to run each
+language's. Most take `--poll` (the polling loop instead of the callback loop) and `--gpu` (a GPU window; build with
+`--features gpu`).
 
 Linux build deps: `libx11-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev`
 
@@ -115,26 +106,27 @@ def on_event(e):                      # optional; return False to stop (default:
 win.run(on_frame, on_event, fps=0)     # gpu.Window: fps=0 follows vsync.  bk.display.run(...): default 60
 ```
 
-The demos show both styles side by side: `python3 python/bounce.py` and `python3 python/bounce_gpu.py` use the callback loop;
-add `--poll` for the polling loop, `--fps N` to set the callback loop's frame rate, and `--log-stalls` to print any pause between frames longer than 100 ms (on macOS, hold
-the window by its edge or title bar and watch: the callback loop keeps going, the polling loop stalls).
+The demos show both styles side by side: `python3 demos/windows/bounce.py` and `python3 demos/windows/bounce_gpu.py` use
+the callback loop; add `--poll` for the polling loop, `--fps N` to set the callback loop's frame rate, and
+`--log-stalls` to print any pause between frames longer than 100 ms (on macOS, hold the window by its edge or title bar
+and watch: the callback loop keeps going, the polling loop stalls).
 
 An exception in a callback stops the loop and is re-raised from `run()`. `win.set_size((w, h))` asks for a resize. From
 C: `bk_gpu_window_run` / `bk_display_run` take function pointers and a user-data pointer (`tests/c/run_smoke.c`).
 
 ## Windows and displays
 
-A window's surface (or GPU canvas) can follow the window's size at the screen's real pixel density, so it stays sharp
-on high-DPI screens and a UI reflows instead of stretching (`follow=True`; resize events carry the surface size and
-the scale). Windows can be windowed, borderless fullscreen, maximized or exclusive fullscreen at a video mode picked
-from a monitor's list, with size limits and, for GPU windows, vsync control; a mode change asked for while another
-is still under way is held, and the window ends in the mode asked for last. Several windows can be open at once
-(tool windows, a second view), polled one by one or all driven by one `run()` loop, each with its own events (told
-apart by `event.window`). Each window also has its own cursor shape, and files dragged onto a window arrive as
-`DROPHOVER`, `DROPFILE` and `DROPCANCEL` events with full paths. The same from Rust (`Display`, `GpuDisplay`,
-`WindowOptions`) and C (`bk_display_*`, `bk_gpu_window_*`, `BkWindowOptions`). Try `python3 python/window_demo.py`
-(`--tour` steps through everything by itself). See the [tutorial](docs/tutorial.md#5-opening-a-window), the
-[Python reference](docs/reference.md#display) and the [C API](docs/c-api.md#more-than-one-window).
+A window's surface (or GPU canvas) can follow the window's size at the screen's real pixel density, so it stays sharp on
+high-DPI screens and a UI reflows instead of stretching (`follow=True`; resize events carry the surface size and the
+scale). Windows can be windowed, borderless fullscreen, maximized or exclusive fullscreen at a video mode picked from a
+monitor's list, with size limits and, for GPU windows, vsync control; a mode change asked for while another is still
+under way is held, and the window ends in the mode asked for last. Several windows can be open at once (tool windows, a
+second view), polled one by one or all driven by one `run()` loop, each with its own events (told apart by
+`event.window`). Each window also has its own cursor shape, and files dragged onto a window arrive as `DROPHOVER`,
+`DROPFILE` and `DROPCANCEL` events with full paths. The same from Rust (`Display`, `GpuDisplay`, `WindowOptions`) and C
+(`bk_display_*`, `bk_gpu_window_*`, `BkWindowOptions`). Try `python3 demos/windows/window_demo.py` (`--tour` steps
+through everything by itself). See the [tutorial](docs/tutorial.md#5-opening-a-window), the [Python
+reference](docs/reference.md#display) and the [C API](docs/c-api.md#more-than-one-window).
 
 ## GPU
 
@@ -171,7 +163,7 @@ bk.image.save(canvas.read(), "out.png")
 `bk.gpu.is_available()` tells you whether a GPU (or software fallback) can be opened. Images and canvases belong to one
 GPU context and cannot be mixed across contexts (that raises `BrightkilnError`); GPU windows share one context unless
 you give them their own. From Rust, `GpuDisplay` shows a GPU `Canvas` in a window, scaled with the same integer mapping
-as the software window (`cargo run --release --features gpu --example gpu_bounce`); Metal, Vulkan and DirectX 12 are
+as the software window (`cargo run --release --features gpu --example bounce_gpu`); Metal, Vulkan and DirectX 12 are
 supported. From C, see `include/brightkiln.h` (`bk_gpu_*`, guarded by `BK_GPU`) and `tests/c/gpu_smoke.c`. See the
 [tutorial](docs/tutorial.md#10-using-the-gpu).
 
@@ -204,7 +196,7 @@ println!("{} Hz, {} channel(s), {:.2} s", sound.sample_rate(), sound.channels(),
 ```
 
 The tutorial's [Sound and music](docs/tutorial.md#19-sound-and-music) chapter walks through playing sounds and
-music, buses, effects and the soundboard, and `python3 python/audio_demo.py` puts them in a small game. See
+music, buses, effects and the soundboard, and `python3 demos/audio/audio_demo.py` puts them in a small game. See
 [the audio guide](docs/audio.md) for the formats, what is and is not supported, and how it is checked.
 
 ## Gamepads
@@ -226,11 +218,11 @@ while playing:
         x, y = pads.stick(pad, "left")
 ```
 
-The same from Rust (`brightkiln::gamepad::Gamepads`) and C (`bk_gamepads_*`). The system's pads are read through IOKit HID
-on macOS (the Xbox Wireless Controller over Bluetooth is known; DualShock 4, DualSense and Switch Pro have tables of
+The same from Rust (`brightkiln::gamepad::Gamepads`) and C (`bk_gamepads_*`). The system's pads are read through IOKit
+HID on macOS (the Xbox Wireless Controller over Bluetooth is known; DualShock 4, DualSense and Switch Pro have tables of
 their own), evdev on Linux and XInput on Windows, with no extra libraries; pads the library does not know get a guessed
 layout, and any pad's mapping can be fixed with a mapping text of your own. Rumble works on all three (on macOS, the
-Xbox Wireless Controller). Try `python3 python/gamepad_demo.py` (add `--virtual` to see it without a pad). See the
+Xbox Wireless Controller). Try `python3 demos/input/gamepad_demo.py` (add `--virtual` to see it without a pad). See the
 [Python reference](docs/reference.md#gamepad) and the [C API](docs/c-api.md#gamepads).
 
 ## Input actions
@@ -254,9 +246,9 @@ x = controls.value("move_x")
 The same from Rust (`brightkiln::actions::Actions`) and C (`bk_actions_*`). Controls screens get `listen` (the next
 input the player presses), `conflicts`, labels as the player's pad prints them ("A", "Cross") and `save` / `load`.
 Shortcuts are chords (`key ctrl+s`, which a plain `key s` does not also fire on), and for local multiplayer each
-player's set can be limited to their own pad (`controls.pad = pad_id`). Try
-`python3 python/actions_demo.py`, a game with a controls screen. See the [tutorial](docs/tutorial.md#12-input-actions),
-the [Python reference](docs/reference.md#actions) and the [C API](docs/c-api.md#input-actions).
+player's set can be limited to their own pad (`controls.pad = pad_id`). Try `python3 demos/input/actions_demo.py`, a
+game with a controls screen. See the [tutorial](docs/tutorial.md#12-input-actions), the [Python
+reference](docs/reference.md#actions) and the [C API](docs/c-api.md#input-actions).
 
 ## Collision and physics
 
@@ -281,9 +273,10 @@ hit = world.raycast((0, 300), (640, 300))              # a ray across the room
 world.close()
 ```
 
-The same from Rust (`brightkiln::collide`) and C (`bk_collide_*`, `bk_physics_*`). Try `python3 python/collide_demo.py`
-(a platformer and a top-down room, with a debug view). See the [tutorial](docs/tutorial.md#13-collision), the
-[Python reference](docs/reference.md#collide) and the [C API](docs/c-api.md#collision).
+The same from Rust (`brightkiln::collide`) and C (`bk_collide_*`, `bk_physics_*`). Try `python3
+demos/collision/collide_demo.py` (a platformer and a top-down room, with a debug view). See the
+[tutorial](docs/tutorial.md#13-collision), the [Python reference](docs/reference.md#collide) and the [C
+API](docs/c-api.md#collision).
 
 ## Camera and tile maps
 
@@ -309,7 +302,7 @@ screen.draw_tiles(level, tileset, cam)
 
 The same from Rust (`Camera2D`, `brightkiln::tiles`, `TileCollider`) and C (`bk_camera_*`, `bk_tile_layer_*`,
 `bk_tile_collider_*`). Try
-`python3 python/tilemap_demo.py`. See the [tutorial](docs/tutorial.md#14-camera-and-tilemaps), the
+`python3 demos/tiles/tilemap_demo.py`. See the [tutorial](docs/tutorial.md#14-camera-and-tilemaps), the
 [Python reference](docs/reference.md#camera) and the [C API](docs/c-api.md#camera).
 
 ## Particles
@@ -333,7 +326,7 @@ screen.draw_particles(effects, particles.Style(shape="disc", blend="add"), cam)
 ```
 
 The same from Rust (`brightkiln::particles`, `brightkiln::rng`) and C (`bk_emitter_*`, `bk_particle_set_*`,
-`bk_rng_*`). Try `python3 python/particles_demo.py`. See the [tutorial](docs/tutorial.md#15-particles), the
+`bk_rng_*`). Try `python3 demos/particles/particles_demo.py`. See the [tutorial](docs/tutorial.md#15-particles), the
 [Python reference](docs/reference.md#particles) and the [C API](docs/c-api.md#particles).
 
 ## Text
@@ -365,7 +358,7 @@ image.save(s, "hello.png")
 ```
 
 The same from Rust (`brightkiln::text`, `brightkiln::unicode`) and C (`bk_font_set_*`, `bk_rich_text_*`,
-`bk_layout_*`, `bk_unicode_*`). Try `python3 python/text_lab.py out` (styles, wrapping, hit testing, a renderer of
+`bk_layout_*`, `bk_unicode_*`). Try `python3 demos/text/text_lab.py out` (styles, wrapping, hit testing, a renderer of
 its own, Unicode's rules, UI labels and text layers; also in Rust and C). See the [text guide](docs/text.md), the
 [Python reference](docs/reference.md#text) and the
 [C API](docs/c-api.md#laid-out-text-font-sets-rich-text-and-layouts-035).
@@ -406,8 +399,8 @@ screen = bk.Surface((320, 200))
 menu_ui.draw(screen)
 ```
 
-The same from Rust (`brightkiln::ui`) and C (`bk_ui_*`). Try `python3 python/ui_demo.py` and
-`python3 python/editor_demo.py`. See the
+The same from Rust (`brightkiln::ui`) and C (`bk_ui_*`). Try `python3 demos/ui/ui_demo.py` and
+`python3 demos/ui/editor_demo.py`. See the
 [tutorial](docs/tutorial.md#16-user-interface), the [Python reference](docs/reference.md#ui) and the
 [C API](docs/c-api.md#ui).
 
@@ -448,8 +441,8 @@ assert world.get(hero, health) == {"hp": 1}
 saved = world.to_json()                      # or world.save("level.world") as text
 ```
 
-The same from Rust (`brightkiln::ecs`) and C (`bk_ecs_*`). Try `python3 python/ecs_demo.py` (an arena game) and
-`python3 python/editor_demo.py` (a level editor over a world). See the
+The same from Rust (`brightkiln::ecs`) and C (`bk_ecs_*`). Try `python3 demos/ecs/ecs_demo.py` (an arena game) and
+`python3 demos/ui/editor_demo.py` (a level editor over a world). See the
 [tutorial](docs/tutorial.md#17-entities-and-systems), the [Python reference](docs/reference.md#ecs) and the
 [C API](docs/c-api.md#entities-and-systems).
 
@@ -483,7 +476,7 @@ class Exit:
 assert data.from_json(Exit, '{"x": 3}') == Exit(3, 0)
 ```
 
-The same from Rust (`brightkiln::data`) and C (`bk_data_*`). Try `python3 python/data_demo.py` (a level-data
+The same from Rust (`brightkiln::data`) and C (`bk_data_*`). Try `python3 demos/data/data_demo.py` (a level-data
 browser). See the [tutorial](docs/tutorial.md#18-data-formats), the [Python reference](docs/reference.md#data) and
 the [C API](docs/c-api.md#data-formats).
 
@@ -515,7 +508,7 @@ print(batch.run().summary)                            # 1 item: 1 done
 ```
 
 The same from Rust (`brightkiln::imaging`) and C (`bk_img_*`), with the same bytes. Try
-`python3 python/image_lab.py out` (every format, operations, a pipeline and a batch run; also in Rust and C). See
+`python3 demos/imaging/image_lab.py out` (every format, operations, a pipeline and a batch run; also in Rust and C). See
 the [imaging guide](docs/imaging.md), the [tutorial](docs/tutorial.md#20-images-and-photos), the
 [Python reference](docs/reference.md#imaging) and the [C API](docs/c-api.md#imaging).
 
@@ -548,10 +541,10 @@ print(report.lines, report.screenshots, report.quit)   # 7 1 True
 ```
 
 The same from Rust (`brightkiln::editor`, `brightkiln::imaging::doc`) and C (`bk_editor_*`, `bk_img_doc_*`). Try
-`python3 python/image_editor.py` (the window) or `python3 python/image_editor.py --script out` (a landscape painted
-by script, with screenshots; also in Rust and C), and `python3 python/editor_lab.py out` (the library, end to end).
-See the [editor guide](docs/editor.md), the [tutorial](docs/tutorial.md#21-an-image-editor), the
-[Python reference](docs/reference.md#imagingdocument) and the [C API](docs/c-api.md#the-image-editor-app).
+`python3 demos/editor/image_editor.py` (the window) or `python3 demos/editor/image_editor.py --script out` (a landscape
+painted by script, with screenshots; also in Rust and C), and `python3 demos/editor/editor_lab.py out` (the library, end
+to end). See the [editor guide](docs/editor.md), the [tutorial](docs/tutorial.md#21-an-image-editor), the [Python
+reference](docs/reference.md#imagingdocument) and the [C API](docs/c-api.md#the-image-editor-app).
 
 ## Documentation
 
@@ -751,9 +744,10 @@ why Cargo.toml's license is `(MIT OR Apache-2.0) AND Unicode-3.0`.
 - On Linux, a notice that a window has been covered or uncovered that arrives while windows are polled, before a
   `run()` loop starts, never reaches that loop: a covered window then keeps being drawn by it, or an uncovered one
   is skipped.
-- On macOS a *polling* loop (`events()` + `flip()`) freezes while you drag a window edge, because the OS blocks it. The callback
-  loop, `run()`, is built to avoid that: it keeps drawing during the drag. It is tested on Linux for frames, events, resizing
-  and screen pixels; the macOS drag itself still needs checking by hand (`gpu_bounce -- --run`, or `python/bounce_gpu.py`).
+- On macOS a *polling* loop (`events()` + `flip()`) freezes while you drag a window edge, because the OS blocks it. The
+  callback loop, `run()`, is built to avoid that: it keeps drawing during the drag. It is tested on Linux for frames,
+  events, resizing and screen pixels; the macOS drag itself still needs checking by hand (`bounce_gpu -- --run`, or
+  `demos/windows/bounce_gpu.py`).
 - Gamepads have been checked on real hardware only on macOS (an Xbox Wireless Controller over Bluetooth). The Linux
   (evdev) and Windows (XInput) backends, and their rumble, are tested against fakes only; on Linux no pad is marked
   known until one is checked. The PlayStation and Switch Pro tables are written from those pads' declared HID usages

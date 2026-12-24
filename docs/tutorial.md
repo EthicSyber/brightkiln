@@ -257,11 +257,11 @@ default) waits for the display's refresh, `VSYNC_MAILBOX` waits too but always s
 `VSYNC_IMMEDIATE` shows frames at once (the least delay, but it can tear). `window.set_vsync(mode)` switches at any
 time and returns the mode it got: a system without the one you asked for gives `VSYNC_FIFO`.
 
-`python3 python/window_demo.py` shows all of this live: a panel that reflows as the window changes, with the mode,
-sizes, scale, vsync and monitors, and the monitor's video modes to pick from. F11 is borderless, Shift+F11 exclusive
-fullscreen at the picked mode, M maximized, W or Esc windowed, F follow on and off, V the next vsync mode. `--tour`
-steps through every mode by itself (`--no-exclusive` leaves exclusive fullscreen out); add `--gpu` for the GPU window
-and `--poll` for the polling loop.
+`python3 demos/windows/window_demo.py` shows all of this live: a panel that reflows as the window changes, with the
+mode, sizes, scale, vsync and monitors, and the monitor's video modes to pick from. F11 is borderless, Shift+F11
+exclusive fullscreen at the picked mode, M maximized, W or Esc windowed, F follow on and off, V the next vsync mode.
+`--tour` steps through every mode by itself (`--no-exclusive` leaves exclusive fullscreen out); add `--gpu` for the GPU
+window and `--poll` for the polling loop.
 
 ### More than one window
 
@@ -334,10 +334,10 @@ bk.display.quit()
 Every window is drawn at the loop's pace (its `fps`), but a hidden, minimised or covered window is skipped, so
 keep the game's logic in the main frame callback and only draw in the others.
 
-`python/editor_demo.py` has a second view (F6): the level alone in its own following window, zoomed in on the
-selection, with both loops. With `run()` the view joins through `set_on_frame` and its events reach the same
-`on_event`, told apart by `event.window`; with polling the loop reads its `events()` and flips it after the main
-window. `python/window_demo.py` opens a second window with N (or `--second`): it shows its own id, sizes and events, in
+`demos/ui/editor_demo.py` has a second view (F6): the level alone in its own following window, zoomed in on the
+selection, with both loops. With `run()` the view joins through `set_on_frame` and its events reach the same `on_event`,
+told apart by `event.window`; with polling the loop reads its `events()` and flips it after the main window.
+`demos/windows/window_demo.py` opens a second window with N (or `--second`): it shows its own id, sizes and events, in
 both loops.
 
 ## 6. Keyboard, mouse and focus
@@ -528,8 +528,8 @@ bk.display.quit()
 A drop carries no pointer position (no system reports it during a drag). Drops work on macOS, Windows and X11, not
 yet on Wayland.
 
-`python/window_demo.py` has a cell for each cursor shape (hover one to see it; C forces each shape in turn) and lists
-the last hover, drop and cancel events from either of its windows.
+`demos/windows/window_demo.py` has a cell for each cursor shape (hover one to see it; C forces each shape in turn) and
+lists the last hover, drop and cancel events from either of its windows.
 
 ### Focus
 
@@ -539,7 +539,7 @@ when focus is lost, and your "held" state can never get stuck. A good game pause
 
 ### Try it
 
-`python3 python/input_demo.py` shows everything above live: every key you press (by name, code and scancode), the
+`python3 demos/input/input_demo.py` shows everything above live: every key you press (by name, code and scancode), the
 modifiers, the pointer, the wheel, the typed text and a log of events. It is the quickest way to see what a particular
 keyboard or mouse reports. Add `--gpu` for the GPU window.
 
@@ -963,7 +963,7 @@ while running:
 window.close()
 ```
 
-`python/sprite_demo.py` is a larger version of all this, in a software or GPU window (`--gpu`).
+`demos/windows/sprite_demo.py` is a larger version of all this, in a software or GPU window (`--gpu`).
 
 ## 12. Input actions
 
@@ -1153,10 +1153,10 @@ assert next_time.bindings("jump") == ["key space", "pad south", "key f"]
 pads.close()
 ```
 
-`unbind` removes one binding exactly as written. When the clash is part of a binding (one key of a pair such as
-`keys a d`, or half of a stick), find the overlapping binding among `bindings(name)` and remove that.
-`python/actions_demo.py` is a complete controls screen: it rebinds with the keyboard, the mouse or a pad, takes an axis
-as a stick or as two keys or buttons, asks what to do about a clash, saves, loads and resets to the defaults. The
+`unbind` removes one binding exactly as written. When the clash is part of a binding (one key of a pair such as `keys a
+d`, or half of a stick), find the overlapping binding among `bindings(name)` and remove that.
+`demos/input/actions_demo.py` is a complete controls screen: it rebinds with the keyboard, the mouse or a pad, takes an
+axis as a stick or as two keys or buttons, asks what to do about a clash, saves, loads and resets to the defaults. The
 [reference](reference.md#bindings-text) has the bindings text in full.
 
 ### Two players, and shortcuts
@@ -1354,8 +1354,8 @@ bk.display.quit()
 world.close()
 ```
 
-Two things this small version leaves out, which `python/collide_demo.py` shows. Standing on a slope, gravity pulls
-the player a little into it each frame and the slide turns that into creeping down the slope; the demo keeps a
+Two things this small version leaves out, which `demos/collision/collide_demo.py` shows. Standing on a slope, gravity
+pulls the player a little into it each frame and the slide turns that into creeping down the slope; the demo keeps a
 standing player on the ground with a short cast straight down instead of gravity. And a slide turns walking into a
 too-steep slope into climbing it slowly; the demo walks with a plain cast there, which just stops.
 
@@ -1560,9 +1560,9 @@ coins (sensors) and bullets whose cast mask leaves out the coins and the player.
   still.
 - Pairs of static bodies are never reported in `World.contacts()`: level pieces that overlap are fine.
 
-`python3 python/collide_demo.py` puts all of this together: a platformer and a top-down room (Tab switches; F1 shows
-the grid cells, outlines, contacts and normals). B drops crates and balls into the world, coins are sensors, and the
-player is a kinematic body moved with move-and-slide that pushes the crates it walks into.
+`python3 demos/collision/collide_demo.py` puts all of this together: a platformer and a top-down room (Tab switches; F1
+shows the grid cells, outlines, contacts and normals). B drops crates and balls into the world, coins are sensors, and
+the player is a kinematic body moved with move-and-slide that pushes the crates it walks into.
 
 ## 14. Camera and tilemaps
 
@@ -1940,7 +1940,7 @@ with camera.Camera((0, 0, 320, 180)) as cam, camera.Camera((0, 0, 1, 1)) as back
 - `World.clear()` removes the collider's bodies too; make a new collider afterwards rather than syncing the old one.
 - A parallax camera is a copy: make it again after every `update`, or the backdrop lags a frame behind.
 
-`python3 python/tilemap_demo.py` puts it all together: a scrolling platformer whose level is tile text with flipped
+`python3 demos/tiles/tilemap_demo.py` puts it all together: a scrolling platformer whose level is tile text with flipped
 and turned tiles, a faded background layer and covers over a secret room and a hidden attic that fade and hide. The
 camera follows with a dead zone and a follow speed inside the level's bounds, zooms about the mouse and shakes on hard
 landings. A `TileCollider` keeps the level in a `collide.World`; crumbling blocks (a bridge over a chasm, stepping
@@ -2224,8 +2224,8 @@ except particles.PresetParseError as e:
     print(f"line {e.line}: {e}")          # line 3: ... spread must be 0 to 360, not 400
 ```
 
-The demo keeps all its effects this way, in `python/presets/`, and P reads the files again, so you can tune an effect
-while it runs. Rust has the same calls (`EmitterConfig::load`, `from_text`, `save`, `to_text`) and C has
+The demo keeps all its effects this way, in `demos/particles/presets/`, and P reads the files again, so you can tune an
+effect while it runs. Rust has the same calls (`EmitterConfig::load`, `from_text`, `save`, `to_text`) and C has
 `bk_emitter_config_load`, `_from_text`, `_save` and `_to_text`; the files are the same in all three.
 
 ### Collision: sparks that bounce
@@ -2285,12 +2285,12 @@ physics world); C has `bk_emitter_update_grid`, `bk_emitter_update_world` and th
   replays drift.
 - `blend="add"` brightens, so it vanishes on a white background. Use `"alpha"` for dark things like smoke.
 
-`python3 python/particles_demo.py` puts it together: a fountain of sprite-sheet droplets, a torch you carry whose
-flame you can switch between local and world space, explosions on demand (sparks that glow and bounce off the hills, smoke that drifts up),
-and snow drifting over a parallax backdrop, all through a following, zooming camera, with live particle counts. Every
-effect is a preset file in `python/presets/`; edit one and press P to see it. Press T to replay everything since the last reset from the same seed and see the same frame come out. The tilemap demo
-uses particles too: dust when you land, debris from crumbling blocks that bounces on the tiles, and sparkles from
-coins.
+`python3 demos/particles/particles_demo.py` puts it together: a fountain of sprite-sheet droplets, a torch you carry
+whose flame you can switch between local and world space, explosions on demand (sparks that glow and bounce off the
+hills, smoke that drifts up), and snow drifting over a parallax backdrop, all through a following, zooming camera, with
+live particle counts. Every effect is a preset file in `demos/particles/presets/`; edit one and press P to see it. Press
+T to replay everything since the last reset from the same seed and see the same frame come out. The tilemap demo uses
+particles too: dust when you land, debris from crumbling blocks that bounces on the tiles, and sparkles from coins.
 
 ## 16. User interface
 
@@ -2614,7 +2614,7 @@ except (ui.ThemeParseError, OSError) as e:   # keep the old look, say what is wr
     print("theme not loaded:", e)
 ```
 
-`python/ui_demo.py` keeps its light theme in `python/themes/light.txt` and reloads it with F5.
+`demos/ui/ui_demo.py` keeps its light theme in `demos/ui/themes/light.txt` and reloads it with F5.
 
 ### Fonts and images
 
@@ -2856,9 +2856,9 @@ for cmd in u.draw_list():
         bk.draw.rect(screen, cmd.color, cmd.rect, cmd.thickness)
 ```
 
-`python/ui_demo.py` puts all of this together: a settings panel with every kind of widget next to a small game in a
+`demos/ui/ui_demo.py` puts all of this together: a settings panel with every kind of widget next to a small game in a
 viewport with a HUD over it, theme and scale switching, keyboard, mouse and gamepad navigation, in a window that
-follows its size at the screen's pixel density, with the UI's cursor. `python/actions_demo.py`
+follows its size at the screen's pixel density, with the UI's cursor. `demos/input/actions_demo.py`
 builds its controls screen from these widgets.
 
 ### Immediate style: a panel as code
@@ -4017,7 +4017,7 @@ readers, `JsonWriter` and the other writers, `Events` over any `io::Read`), plus
 - A long decimal like `0.10000000000000000001` reads as the nearest float; only the binary form keeps a
   `decimal.Decimal` exactly.
 
-`python3 python/data_demo.py` puts it all together: a level read from JSON entities, a CSV tile grid and XML
+`python3 demos/data/data_demo.py` puts it all together: a level read from JSON entities, a CSV tile grid and XML
 settings, shown in a tree with an inspector to edit values; F1 writes every document in every format with sizes and
 a round-trip check, F2 streams a large file with a progress bar, F3 cycles through broken files showing each
 error's line and column, and F4 saves the ECS world inside a save document and loads it back.
@@ -4259,9 +4259,9 @@ speakers.close()
 bk.display.quit()
 ```
 
-`python/audio_demo.py` is a complete example: a ball whose jumps, coins and bumps come from the side of the room they
-happen on, a hum that follows it, music that fades out, pauses and goes under water, an echo, volume keys and drum pads.
-It runs on a fixed step driven by input actions, so its tests render its mixer by hand and check what it played.
+`demos/audio/audio_demo.py` is a complete example: a ball whose jumps, coins and bumps come from the side of the room
+they happen on, a hum that follows it, music that fades out, pauses and goes under water, an echo, volume keys and drum
+pads. It runs on a fixed step driven by input actions, so its tests render its mixer by hand and check what it played.
 
 ### Pitfalls
 
@@ -4358,8 +4358,8 @@ editor.run(settings="editor-settings")   # the window; returns when the app quit
 ```
 
 `settings` is a folder where the app keeps its layout, recent files and choices between runs (leave it out to keep
-nothing). `python python/image_editor.py photo.png` opens the demo's window with a file. `docs/editor.md` covers the
-app in full, and every library call under it.
+nothing). `python demos/editor/image_editor.py photo.png` opens the demo's window with a file. `docs/editor.md` covers
+the app in full, and every library call under it.
 
 This chapter paints a small landscape in the app: a sky, a sun, hills and warmer colours. Each step says what to do
 with the mouse and keyboard, then gives the same actions as lines of an **app script**, which drives the app with no
@@ -4551,8 +4551,122 @@ answer file "landscape.png"
 quit
 ```
 
-Put together, these steps are the demo's own script, `examples/image_editor.txt`; `python python/image_editor.py
---script out` runs it (and so do the Rust and C demos, with the same results).
+Put together, these steps are the demo's own script, `demos/editor/image_editor.txt`; `python
+demos/editor/image_editor.py --script out` runs it (and so do the Rust and C demos, with the same results).
+
+### File dialogs
+
+The app's open and save dialogs are the library's own, and any program with a `ui` can have them: `browse.FileDialog` is
+a dialog that lists folders with places, details and thumbnails, asks before replacing a file, and gives back the path
+and the format chosen. A **Save As...** command needs four things:
+
+- **One dialog, made once** on the `Ui` and opened by the command, so that it stays in the folder where the user left
+  it.
+- **Every frame**: each event the UI gives goes to the dialog first (`dialog.handle(event)`), and `dialog.update()`
+  takes in what its worker threads have read since the last frame. `handle` gives a result once, when the user is done;
+  the dialog is closed by then.
+- **The result**: the path, and the format with the options set in the dialog. `write` below calls the save function of
+  that format. An error (a full disk, a folder that is read only) is the app's to show; here as a message.
+- **The state**, kept between runs: `dialog.state()` is what to put in the app's settings: the folder, the view and the
+  order.
+
+```python
+import json, os, time
+import brightkiln as bk
+from brightkiln import browse, imaging, ui
+
+SETTINGS = "settings.json"
+
+
+def write(doc, path, format):
+    """Saves the document in the format chosen in the dialog, with its options; returns what the format cannot hold."""
+    kind, options = next(iter(format.items()))
+    if kind == "image":                                 # {"format": {"jpeg": {"quality": 90}}}
+        name, encoding = next(iter(options["format"].items()))
+        doc.export_to(path, name, options.get("background"), **encoding)
+        return []
+    save = {"bkimage": doc.save, "ora": doc.save_ora, "psd": doc.save_psd}[kind]
+    return save(path, **options) or []
+
+
+class App:
+    def __init__(self, doc):
+        self.doc, self.saved = doc, None
+        self.ui = ui.Ui(1000, 680)
+        self.ui.platform = "other"                      # Ctrl, on the Mac too (only so that the keys below fit)
+        bar = self.ui.add_menu_bar(ui.ROOT)
+        self.ui.set_size(bar, ui.Size.fill(), ui.FIT)
+        self.save_as = self.ui.add_command("file.save_as")
+        self.ui.bind_shortcut(self.save_as, "primary+shift+s")
+        self.ui.add_menu_item(self.ui.add_menu(bar, "&File"), "Save &As...", self.save_as)
+        self.dialog = browse.FileDialog(self.ui, mode="save", name="Untitled", browser={"folder": "."})
+        if os.path.exists(SETTINGS):                    # the folder, the view, the sort: as they were left
+            with open(SETTINGS, encoding="utf-8") as f:
+                kept = json.load(f)
+            try:
+                self.dialog.set_state(kept["save_dialog"])
+            except imaging.ImagingError as e:           # (the folder may be gone: the dialog starts at its own)
+                print("the save dialog's folder:", e)
+
+    def frame(self):
+        """Once a frame, after the window's events went to the UI (`handle_event`) and before drawing it."""
+        self.ui.layout()
+        for e in iter(self.ui.poll, None):
+            result = self.dialog.handle(e)              # every event, before the app looks at it
+            if result and result.kind == "saved":
+                self.save(result.paths[0], result.format)
+            elif e.kind == "command" and e.command == self.save_as:
+                self.dialog.open()
+        return self.dialog.update()                     # the listing, details and thumbnails made on other threads
+
+    def save(self, path, format):
+        try:
+            lost = write(self.doc, path, format)
+        except (OSError, bk.BrightkilnError) as e:      # a full disk, a folder that is read only
+            self.ui.message_dialog("Save As", str(e))
+            return
+        self.saved = path
+        if lost:
+            self.ui.message_dialog("Save As", "\n".join(str(w) for w in lost))
+
+    def close(self):
+        with open(SETTINGS, "w", encoding="utf-8") as f:
+            json.dump({"save_dialog": self.dialog.state()}, f)
+
+
+def settle(app):
+    """Runs frames until the dialog has nothing left to do; in a window they come by themselves."""
+    quiet = 0
+    while quiet < 3:
+        quiet = 0 if app.frame() or app.dialog.busy else quiet + 1
+        time.sleep(0.005)
+
+
+os.makedirs("pictures", exist_ok=True)
+app = App(imaging.Document.new(64, 48))
+app.ui.key(bk.K_s, True, bk.KMOD_CTRL | bk.KMOD_SHIFT)  # the user presses Ctrl+Shift+S...
+app.ui.key(bk.K_s, False)
+settle(app)
+assert app.dialog.is_open
+app.ui.key(bk.K_a, True, bk.KMOD_CTRL)                  # ...selects the whole name (only its stem was) and types...
+app.ui.type_text("pictures/sun.jpg")                    # ...another: its extension picks the format...
+app.ui.key(bk.K_RETURN, True)                           # ...and presses Enter
+app.ui.key(bk.K_RETURN, False)
+settle(app)
+assert not app.dialog.is_open and os.path.basename(app.saved) == "sun.jpg"
+with open("pictures/sun.jpg", "rb") as f:
+    assert f.read(2) == b"\xff\xd8"                     # a JPEG
+app.dialog.go("pictures")
+settle(app)
+app.close()
+
+app = App(imaging.Document.new(64, 48))                 # the next run: the dialog is where it was left
+assert os.path.basename(app.dialog.folder) == "pictures"
+```
+
+In a window, the loop gives the UI the window's events, calls `app.frame()` and draws the UI, with `run()` or by polling
+(sections 7 and 16). An open dialog is the same with `mode="open"`: its result is a list of paths, one or several. The
+[editor guide](editor.md#the-open-and-save-dialogs) has every part, key and option of both, and the browser as a panel.
 
 ## 22. When something goes wrong
 
@@ -4587,22 +4701,13 @@ Put together, these steps are the demo's own script, `examples/image_editor.txt`
 - `docs/reference.md` lists every function, class and constant; `docs/keys.md` lists every key.
 - `docs/c-api.md` explains using the library from C and other languages.
 - `docs/imaging.md` is the full guide to images: rasters, every format, operations, pipelines and batch runs,
-  from Rust, C and Python. `python/image_lab.py OUT_FOLDER` runs all of it end to end with no window (the same
-  program is `examples/image_lab.rs` in Rust and `examples/image_lab.c` in C).
+  from Rust, C and Python. `demos/imaging/image_lab.py OUT_FOLDER` runs all of it end to end with no window (the same
+  program is `demos/imaging/image_lab.rs` in Rust and `demos/imaging/image_lab.c` in C).
 - `docs/editor.md` is the full guide to the image editor: layered documents, their history, selections, painting,
   filters, the canvas view, the tools and the app itself, from Rust, C and Python.
 - `docs/audio.md` is the full guide to sound: the formats, everything an `AudioBuffer` can do, the mixer, its
   effects, the soundboard, output and streaming, from Rust, C and Python.
-- `python/bounce.py` and `python/bounce_gpu.py` are larger, runnable examples (with `--poll`, `--fps` and
-  `--log-stalls` options); `python/sprite_demo.py` animates a sprite sheet (add `--gpu` for the GPU window), and
-  `python/actions_demo.py` is a game with a controls screen; `python/collide_demo.py` is a platformer and a top-down
-  room with a debug view of the collisions; `python/tilemap_demo.py` is a scrolling platformer built from tile layers
-  and drawn through a camera; `python/particles_demo.py` shows fountains, fire, explosions and snow, with replays;
-  `python/ui_demo.py` is a settings panel next to a game in a viewport, built from `brightkiln.ui` widgets;
-  `python/editor_demo.py` is a docked level editor over an ECS world, with an outliner, an entity inspector, a table, a
-  text area and the game in a viewport, and a second view window; `python/ecs_demo.py` is an arena game built entirely on the ECS;
-  `python/window_demo.py` shows window modes, exclusive fullscreen, following surfaces, vsync, a second window,
-  cursor shapes and dropped files; `python/data_demo.py` is a level-data browser over JSON, CSV and XML files,
-  with an inspector, every format side by side, streaming, broken files and a saved ECS world;
-  `python/audio_demo.py` is a room full of sound: effects from where they happen, streamed music with fades and
-  filters, buses, an echo and drum pads.
+- The demos in `demos/` are whole small programs, a folder for each area, with their Rust, C and Python versions side by
+  side: windows and sprites, input, collision, tile maps, particles, a UI, a docked level editor, an ECS arena, data
+  files, sound, images, text and the image editor. [demos/README.md](../demos/README.md) lists them all and says how to
+  run them.

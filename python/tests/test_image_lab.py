@@ -1,4 +1,4 @@
-"""The image_lab demo: python/image_lab.py, examples/image_lab.c and examples/image_lab.rs do the same work and write
+"""The image_lab demo: image_lab.py, image_lab.c and image_lab.rs do the same work and write
 the same files, byte for byte, whatever the thread count. Each runs in its own temporary folder (removed after).
 
 `cancelled/` (the batch cancelled from its callback) is left out of the comparison: which items finish before the
@@ -11,6 +11,7 @@ import sys
 
 import pytest
 
+from demo_files import demo_path
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 LIB = os.path.join(ROOT, "target", "release")
 
@@ -38,7 +39,7 @@ def tree(folder):
 
 
 def run_python(out, *args):
-    r = subprocess.run([sys.executable, os.path.join(ROOT, "python", "image_lab.py"), str(out), *args],
+    r = subprocess.run([sys.executable, demo_path("image_lab.py"), str(out), *args],
                        capture_output=True, text=True, timeout=300)
     assert r.returncode == 0, r.stderr
     return r.stdout
@@ -76,7 +77,7 @@ def test_c_writes_the_same_files(python_files, tmp_path):
         pytest.skip("needs a C compiler and a built libbrightkiln (cargo build --release)")
     exe = tmp_path / "image_lab"
     build = subprocess.run([cc, "-Wall", "-Wextra", "-Werror", "-I" + os.path.join(ROOT, "include"),
-                            os.path.join(ROOT, "examples", "image_lab.c"), "-L" + LIB, "-lbrightkiln", "-o",
+                            demo_path("image_lab.c"), "-L" + LIB, "-lbrightkiln", "-o",
                             str(exe)], capture_output=True, text=True)
     assert build.returncode == 0, build.stderr
     env = dict(os.environ, LD_LIBRARY_PATH=LIB, DYLD_LIBRARY_PATH=LIB)

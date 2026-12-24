@@ -1,9 +1,9 @@
-//! The image_lab demo (`examples/image_lab.rs`) runs end to end in a temporary folder, and gives the same files
+//! The image_lab demo (`demos/imaging/image_lab.rs`) runs end to end in a temporary folder, and gives the same files
 //! with one thread and with all of them. `python/tests/test_image_lab.py` checks that the Python and C demos write
 //! these same files.
 
 #[allow(dead_code)] // the example's `main` and usage text are not called from here
-#[path = "../examples/image_lab.rs"]
+#[path = "../demos/imaging/image_lab.rs"]
 mod image_lab;
 
 use std::collections::BTreeMap;

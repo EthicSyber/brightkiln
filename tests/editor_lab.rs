@@ -1,9 +1,9 @@
-//! The editor_lab demo (`examples/editor_lab.rs`) runs end to end in a temporary folder, and gives the same files
+//! The editor_lab demo (`demos/editor/editor_lab.rs`) runs end to end in a temporary folder, and gives the same files
 //! with one thread and with all of them (its document's files too, 1b1, OpenRaster, 1b2b, the history, 2a1, its script, 2a2, selections, 2b, painting, 2c1 and 2c2, geometry, 2d1, layer transforms, 2d2, text layers, 2d3, filters, 2e, the canvas view, 3a, the editor's UI, 3b, colour, 4a4, and the image browser, 4b3b). `python/tests/test_editor_lab.py` checks that the Python and C demos write
 //! these same files.
 
 #[allow(dead_code)] // the example's `main` and usage text are not called from here
-#[path = "../examples/editor_lab.rs"]
+#[path = "../demos/editor/editor_lab.rs"]
 mod editor_lab;
 
 use std::collections::BTreeMap;

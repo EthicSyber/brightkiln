@@ -11,15 +11,11 @@ import pytest
 
 import brightkiln as bk
 from brightkiln import gpu
+from demo_files import demo_path, load_demo
 
-PYTHON_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 REQUIRE = bool(os.environ.get("BRIGHTKILN_REQUIRE_DISPLAY"))
 
-sys.path.insert(0, PYTHON_DIR)
-try:
-    import window_demo as demo
-finally:
-    sys.path.remove(PYTHON_DIR)
+demo = load_demo("window_demo")
 
 MODES = [bk.VideoMode((2560, 1440), 32, 60000), bk.VideoMode((1920, 1080), 32, 120000),
          bk.VideoMode((1920, 1080), 32, 60000), bk.VideoMode((1280, 720), 32, 60000)]
@@ -378,7 +374,7 @@ def test_tour_through_a_real_window(extra):
         pytest.skip("libbrightkiln has no GPU window support")
     # On macOS exclusive fullscreen would switch the real screen's resolution: the tests leave it out there.
     skip = ["--no-exclusive"] if sys.platform == "darwin" else []
-    r = subprocess.run([sys.executable, os.path.join(PYTHON_DIR, "window_demo.py"), "--tour", "--tour-frames", "6",
+    r = subprocess.run([sys.executable, demo_path("window_demo.py"), "--tour", "--tour-frames", "6",
                         "--log-stalls", *skip, *extra], capture_output=True, text=True, timeout=300)
     if r.returncode != 0 and "could not open" in r.stderr and not REQUIRE:
         pytest.skip(f"no window available here: {r.stderr.strip().splitlines()[-1]}")

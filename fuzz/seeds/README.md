@@ -39,5 +39,5 @@ cargo +nightly fuzz run -O editor_app fuzz/corpus/editor_app fuzz/seeds/editor_a
 - `time_zone` (0.36 4a1): POSIX rules and three zone files, after a first byte (even or odd) that says which and 8
   bytes of time.
 
-They were made by a short script from `examples/image_editor.txt`, `docs/editor.md` and editor_lab's output, with
+They were made by a short script from `demos/editor/image_editor.txt`, `docs/editor.md` and editor_lab's output, with
 random bytes from a fixed seed; any input is valid, so they never go stale, only less useful.

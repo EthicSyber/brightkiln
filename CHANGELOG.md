@@ -474,6 +474,15 @@
   and pictures in each to the demo's. The README names the three tutorials.
 - 0.36 5a7, fixed on the way: the Python tutorial and the imaging guide gave `brightness_contrast` a contrast of 0.1
   and 0.2, which makes a picture almost flat grey (1 is unchanged); they now raise it (1.1 and 1.2).
+- 0.36 5b1: "File dialogs" in the three tutorials (chapter 21): a **Save As...** command opening the library's save
+  dialog, the events pumped each frame, the document written in the format chosen there and the dialog's state kept
+  between runs, each a whole program the tests run. The demos moved into `demos/`, a folder for each area with the Rust,
+  C and Python versions side by side and the files they read beside them (`tilemap_level.txt`, `presets/`, `themes/`,
+  `image_editor.txt`), and `demos/README.md` lists them with how to run each language's; `examples/` keeps the bench and
+  the programs that write reference files. `cargo run --example <name>` works as before (`gpu_bounce` is now
+  `bounce_gpu`, as in Python). `python/tests/test_demo_files.py` holds the folders, the list and Cargo.toml together, and
+  names the demos still to be written in a language. Removed: `python/demo.py`, a check of the first drawing calls from
+  before the test suite. No library code changed.
 
 ## 0.35.0 (2026-12-11)
 

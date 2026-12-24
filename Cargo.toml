@@ -33,9 +33,32 @@ softbuffer = { version = "=0.4.6", optional = true, default-features = false, fe
 name = "brightkiln"
 crate-type = ["cdylib", "rlib"]
 
+# The demos: demos/<area>/<name>.rs, beside their C and Python versions (demos/README.md). `cargo run --example <name>`.
+[[example]]
+name = "image_lab"
+path = "demos/imaging/image_lab.rs"
+
+[[example]]
+name = "text_lab"
+path = "demos/text/text_lab.rs"
+
+[[example]]
+name = "editor_lab"
+path = "demos/editor/editor_lab.rs"
+
+[[example]]
+name = "image_editor"
+path = "demos/editor/image_editor.rs"
+
 [[example]]
 name = "sound_demo"
+path = "demos/audio/sound_demo.rs"
 required-features = ["audio"]
+
+[[example]]
+name = "bounce_gpu"
+path = "demos/windows/bounce_gpu.rs"
+required-features = ["gpu", "window"]
 
 # Writes the Rust API's results for the Python tests to compare with.
 [[example]]
@@ -54,10 +77,6 @@ proptest = { version = "=1.5.0", default-features = false, features = ["std"] }
 
 [profile.dev]
 overflow-checks = true
-
-[[example]]
-name = "gpu_bounce"
-required-features = ["gpu", "window"]
 
 # Runs on the main thread (winit requires it), so it provides its own `main`.
 [[test]]

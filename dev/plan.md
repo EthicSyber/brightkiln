@@ -695,6 +695,19 @@ Noticed, for the revisit after 0.36: C has no way to map data to a struct (the t
 `bk_data_object_find` and `bk_data_node_pos`); a table of fields, as components have, would do both directions. 5a is
 done: `scripts/test_all.sh` runs after piece 5. Next: 5b1, in a fresh chat.
 
+## 5b1: done
+
+"File dialogs" ends chapter 21 in all three tutorials (after the editor app, whose dialogs they are). The demos are in
+`demos/<area>/<name>.{rs,c,py}`: windows, input, collision, tiles, particles, ui, ecs, audio, data, imaging, text, editor,
+and `common/` for what the windowed ones share. Names kept (`gpu_bounce` became `bounce_gpu`, as in Python); Cargo.toml
+lists each Rust one by path. `python/tests/demo_files.py` finds a demo by its file name for the tests, and
+`test_demo_files.py`'s `STILL_TO_WRITE` shrinks to nothing by 5b5 (`audio/sound_demo` gets its C and Python versions there).
+
+Noticed, for the revisit after 0.36: C and Python have no `SaveFormat::write` (the tutorials write a function choosing
+among the four save calls by the format's key); and the save dialog opens with only the name's stem selected, so a whole
+name typed over it (`sun.jpg`) gets the chosen format's extension too (`sun.jpg.bkimage`) unless the name is selected
+whole first. Next: 5b2.
+
 ## Between 0.36 and 0.37
 
 Once 0.36 is released and pushed, we stop and revisit some items before starting 0.37. So far:
@@ -702,6 +715,8 @@ Once 0.36 is released and pushed, we stop and revisit some items before starting
 - Modifier bits: `bk_ui_key` takes `BK_UI_MOD_*` (Ctrl 1, Shift 2, Alt 4), window events give `BK_MOD_*` (Shift 1,
   Ctrl 2, Alt 4). Passing one for the other compiles and does the wrong thing; one set of bits would be a break.
 - `audio::analysis` from C and Python (the audio guide's "Measuring sound" is Rust only).
+- `SaveFormat::write` from C and Python (one call to save a document as a save dialog's result says), and a whole name
+  typed in the save dialog, over the selected stem, getting a second extension (0.36 5b1).
 - GitHub CI's first runs of 0.36 (Windows code, the docs job), which start with the push.
 - Wide colour in the Mac's software window: it is an sRGB window (macOS converts), so a P3 screen's extra colours
   show only in GPU windows. Showing them means replacing softbuffer's drawing there and converting the whole UI, not

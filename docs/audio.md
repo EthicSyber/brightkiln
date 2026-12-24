@@ -1565,10 +1565,10 @@ the same with a mixer of your own on another thread.)
 
 ## From Python
 
-`brightkiln.audio` wraps the C interface below, so it gives exactly the samples the Rust API gives (the tests compare them
-bit for bit). The tutorial's [Sound and music](tutorial.md#19-sound-and-music) chapter goes through it step by step, and
-`python3 python/audio_demo.py` puts it all in a small game. Every name is described in
-[the Python reference](reference.md#audio).
+`brightkiln.audio` wraps the C interface below, so it gives exactly the samples the Rust API gives (the tests compare
+them bit for bit). The tutorial's [Sound and music](tutorial.md#19-sound-and-music) chapter goes through it step by
+step, and `python3 demos/audio/audio_demo.py` puts it all in a small game. Every name is described in [the Python
+reference](reference.md#audio).
 
 ## From C
 

@@ -1,4 +1,4 @@
-"""The editor_lab demo: python/editor_lab.py, examples/editor_lab.c and examples/editor_lab.rs do the same work and
+"""The editor_lab demo: editor_lab.py, editor_lab.c and editor_lab.rs do the same work and
 write the same files, byte for byte, whatever the thread count (the browser's section, 4b3b, too: its disk cache's
 file names are the MD5 of paths relative to its folder, so they are the same on every machine). Each runs in its
 own temporary folder (removed after)."""
@@ -10,6 +10,7 @@ import sys
 
 import pytest
 
+from demo_files import demo_path
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 LIB = os.path.join(ROOT, "target", "release")
 FILES = {"document/flat.png", "document/part.png", "document/plain.png", "document/deep.png", "document/summary.txt",
@@ -153,7 +154,7 @@ def tree(folder):
 
 
 def run_python(out, *args):
-    r = subprocess.run([sys.executable, os.path.join(ROOT, "python", "editor_lab.py"), str(out), *args],
+    r = subprocess.run([sys.executable, demo_path("editor_lab.py"), str(out), *args],
                        capture_output=True, text=True, timeout=300)
     assert r.returncode == 0, r.stderr
     return r.stdout
@@ -337,7 +338,7 @@ def test_c_writes_the_same_files(python_files, tmp_path):
         pytest.skip("needs a C compiler and a built libbrightkiln (cargo build --release)")
     exe = tmp_path / "editor_lab"
     build = subprocess.run([cc, "-Wall", "-Wextra", "-Werror", "-I" + os.path.join(ROOT, "include"),
-                            os.path.join(ROOT, "examples", "editor_lab.c"), "-L" + LIB, "-lbrightkiln", "-o",
+                            demo_path("editor_lab.c"), "-L" + LIB, "-lbrightkiln", "-o",
                             str(exe)], capture_output=True, text=True)
     assert build.returncode == 0, build.stderr
     env = dict(os.environ, LD_LIBRARY_PATH=LIB, DYLD_LIBRARY_PATH=LIB)

@@ -428,7 +428,7 @@ module others will reuse.
   (`BK_PRINT_MENUS=1` prints the tables to paste); every named command (`Ui::command_count`), every
   `App::widget_names` entry, the `dialog.*` parts and every script word (read from `script.rs`'s match arms) must
   be named in backquotes. `app-script` fenced blocks (rustdoc and `test_docs.py` both skip that tag) are run in
-  the guide, and in the tutorial joined (comments and blanks dropped) must equal `examples/image_editor.txt`. The
+  the guide, and in the tutorial joined (comments and blanks dropped) must equal `demos/editor/image_editor.txt`. The
   tutorial's pictures in `docs/images/editor/` are the demo's screenshots compared byte for byte (`BK_BLESS=1`
   writes them); the software renderer and bk_sans make them the same on every machine.
 - Fuzzing: `fuzz/seeds/editor_app`, `session_script` and `ui_events` hold seed inputs (0.34.0) for runs that
@@ -1209,7 +1209,7 @@ module others will reuse.
 
 ## The image_lab demo (6b)
 
-- `examples/image_lab.rs` has `pub fn run(out, threads) -> Result<Vec<String>, String>` beside `main`, so
+- `demos/imaging/image_lab.rs` has `pub fn run(out, threads) -> Result<Vec<String>, String>` beside `main`, so
   `tests/image_lab.rs` includes it with `#[path]` (`#[allow(dead_code)]` on the module for `main` and `usage`).
   A change to what one demo does must be made in all three: `test_image_lab.py` compares every file (but
   `cancelled/`) and the file list (`FILES`).

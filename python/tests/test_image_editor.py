@@ -1,5 +1,5 @@
-"""The image_editor demo: python/image_editor.py, examples/image_editor.c and examples/image_editor.rs run the same
-script (examples/image_editor.txt) with no window and write the same files, byte for byte: six screenshots,
+"""The image_editor demo: image_editor.py, image_editor.c and image_editor.rs run the same
+script (image_editor.txt) with no window and write the same files, byte for byte: six screenshots,
 landscape.bkimage and landscape.png (and a settings folder of their own)."""
 import os
 import shutil
@@ -7,6 +7,8 @@ import subprocess
 import sys
 
 import pytest
+
+from demo_files import demo_path
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 LIB = os.path.join(ROOT, "target", "release")
@@ -29,7 +31,7 @@ def tree(root):
 @pytest.fixture(scope="module")
 def python_files(tmp_path_factory):
     out = tmp_path_factory.mktemp("image_editor_py")
-    r = subprocess.run([sys.executable, os.path.join(ROOT, "python", "image_editor.py"), "--script", str(out),
+    r = subprocess.run([sys.executable, demo_path("image_editor.py"), "--script", str(out),
                         "--threads", "2"], capture_output=True, text=True, timeout=600)
     assert r.returncode == 0, r.stderr
     assert r.stdout.strip() == SUMMARY
@@ -39,7 +41,7 @@ def python_files(tmp_path_factory):
 
 def test_python_writes_the_demo_files(python_files):
     assert set(python_files) == FILES
-    assert os.path.isfile(os.path.join(ROOT, "examples", "image_editor.txt"))
+    assert os.path.isfile(demo_path("image_editor.txt"))
 
 
 def test_c_writes_the_same_files(python_files, tmp_path):
@@ -49,7 +51,7 @@ def test_c_writes_the_same_files(python_files, tmp_path):
         pytest.skip("needs a C compiler and a built libbrightkiln (cargo build --release)")
     exe = tmp_path / "image_editor"
     build = subprocess.run([cc, "-Wall", "-Wextra", "-Werror", "-I" + os.path.join(ROOT, "include"),
-                            os.path.join(ROOT, "examples", "image_editor.c"), "-L" + LIB, "-lbrightkiln", "-o",
+                            demo_path("image_editor.c"), "-L" + LIB, "-lbrightkiln", "-o",
                             str(exe)], capture_output=True, text=True)
     assert build.returncode == 0, build.stderr
     env = dict(os.environ, LD_LIBRARY_PATH=LIB, DYLD_LIBRARY_PATH=LIB)

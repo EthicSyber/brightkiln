@@ -5,7 +5,7 @@
 //! the screenshots again instead of comparing them.
 
 #[allow(dead_code)] // the example's `main` and usage text are not called from here
-#[path = "../examples/image_editor.rs"]
+#[path = "../demos/editor/image_editor.rs"]
 mod image_editor;
 
 use brightkiln::editor::{run_script, App, AppOptions, ScriptOptions, SCRIPT_HEADER};
@@ -321,12 +321,12 @@ fn the_guides_app_scripts_run() {
 
 #[test]
 fn the_tutorials_scripts_are_the_demo_script() {
-    let demo = script_lines(&read("examples/image_editor.txt"));
+    let demo = script_lines(&read("demos/editor/image_editor.txt"));
     for doc in TUTORIALS {
         let blocks = script_blocks(&tutorial_chapter(doc));
         assert!(blocks.len() >= 6, "{doc}: the chapter builds the picture in steps");
         let joined: Vec<String> = blocks.iter().flat_map(|b| script_lines(b)).collect();
-        assert_eq!(joined, demo, "{doc}: the script steps, put together, are examples/image_editor.txt");
+        assert_eq!(joined, demo, "{doc}: the script steps, put together, are demos/editor/image_editor.txt");
     }
 }
 

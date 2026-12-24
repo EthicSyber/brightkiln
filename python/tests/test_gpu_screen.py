@@ -3,7 +3,7 @@ compare them with the software renderer at 1:1, 2x, downscaled and odd window si
 
 Needs: an X display (e.g. xvfb-run), xdotool, python-xlib, a GPU adapter that can present to the display
 (a software Vulkan driver works), and the example built with
-`cargo build --features gpu --example gpu_bounce`. Skipped otherwise."""
+`cargo build --features gpu --example bounce_gpu`. Skipped otherwise."""
 import os
 import select
 import shutil
@@ -19,13 +19,13 @@ from Xlib import X, display as xdisplay
 
 ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
 CANDIDATES = [os.environ.get("BRIGHTKILN_GPU_EXAMPLE", "")] + [
-    os.path.join(ROOT, "target", kind, "examples", "gpu_bounce") for kind in ("release", "debug")
+    os.path.join(ROOT, "target", kind, "examples", "bounce_gpu") for kind in ("release", "debug")
 ]
 EXAMPLE = next((p for p in CANDIDATES if p and os.path.exists(p)), None)
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("DISPLAY") or not shutil.which("xdotool") or EXAMPLE is None,
-    reason="needs DISPLAY, xdotool and the built gpu_bounce example (try xvfb-run)",
+    reason="needs DISPLAY, xdotool and the built bounce_gpu example (try xvfb-run)",
 )
 
 W, H = 320, 240

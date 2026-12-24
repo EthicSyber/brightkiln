@@ -2081,10 +2081,10 @@ print(controls.labels("jump", "xbox"))                # ['Space', 'A']
 
 Actions are named by their name or by the id (0, 1, ...) that `add_button` / `add_axis` gave, in the order they were
 added; an unknown name or id raises `KeyError`. Names are 1 to `actions.MAX_NAME` (64) bytes of letters, digits, `_`,
-`-` and `.`, unique within a set. Bindings are always given and returned as bindings text, one binding at a time
-(`"key space"`), the same spelling a saved text uses, so a binding can go straight from `take_listened` to `bind`, a
-file, or `label`. `tutorial.md` section 12 builds a game and a controls screen with them, and `python/actions_demo.py`
-is a complete one.
+`-` and `.`, unique within a set. Bindings are always given and returned as bindings text, one binding at a time (`"key
+space"`), the same spelling a saved text uses, so a binding can go straight from `take_listened` to `bind`, a file, or
+`label`. `tutorial.md` section 12 builds a game and a controls screen with them, and `demos/input/actions_demo.py` is a
+complete one.
 
 Constants: `actions.DEFAULT_THRESHOLD` (0.5), `actions.MAX_NAME` (64 bytes), `actions.MAX_BINDINGS` (32 per action),
 `actions.MAX_MOUSE_BUTTON` (5), `actions.LISTEN_PUSH` (0.5: how far an axis must move for `listen` to hear it).
@@ -8662,7 +8662,7 @@ from brightkiln import audio
 
 Sound: buffers, files, synthesis, a mixer with buses, a limiter and effects, a soundboard, and output to the sound card.
 It is a thin layer over the C audio API, so it gives exactly the samples the Rust API gives. To start, read the
-tutorial's [Sound and music](tutorial.md#19-sound-and-music) chapter and run `python3 python/audio_demo.py`; the
+tutorial's [Sound and music](tutorial.md#19-sound-and-music) chapter and run `python3 demos/audio/audio_demo.py`; the
 [audio guide](audio.md#from-python) has the formats, more examples and how it is checked.
 
 - **Native objects.** `AudioBuffer`, `AudioStream`, `Mixer`, `Soundboard` and `AudioOutput` hold a native object. It is freed when the

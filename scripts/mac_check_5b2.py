@@ -7,7 +7,7 @@ Run from the repo root after `cargo build --release --features gpu` (Python load
     python3 scripts/mac_check_5b2.py --no-exclusive  # the tour without exclusive fullscreen (no resolution switch)
     python3 scripts/mac_check_5b2.py --tour-only     # or --modes-only, or --macos-only (part 3 alone)
 
-Part 1 runs python/window_demo.py --tour in both loops (run, poll) and both window kinds (software, GPU).
+Part 1 runs demos/windows/window_demo.py --tour in both loops (run, poll) and both window kinds (software, GPU).
 Part 2 asks for window-mode changes faster than the window carries them out (borderless, maximized, windowed 0, 1
 and 6 frames apart, and seeded random bursts of 10) in the same four combinations; each must end in the mode asked
 for last with nothing still changing. Part 3 checks borderless as macOS does it (instant fullscreen on the current
@@ -134,7 +134,7 @@ def tour(loop, kind, exclusive):
     if kind == "gpu" and not gpu_ok():
         print(f"skip  {name}: no GPU window support", flush=True)
         return
-    args = [sys.executable, os.path.join(ROOT, "python", "window_demo.py"), "--tour", "--log-stalls"]
+    args = [sys.executable, os.path.join(ROOT, "demos", "windows", "window_demo.py"), "--tour", "--log-stalls"]
     args += (["--poll"] if loop == "poll" else []) + (["--gpu"] if kind == "gpu" else [])
     args += [] if exclusive else ["--no-exclusive"]
     print(f"....  {name} (about a minute; leave the windows alone)", flush=True)

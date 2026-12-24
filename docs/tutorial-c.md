@@ -495,8 +495,8 @@ the display's refresh, `BK_VSYNC_MAILBOX` waits too but always shows the newest 
 frames at once (the least delay, but it can tear). Set it in the options' `vsync`, or switch at any time with
 `bk_gpu_window_set_vsync`, which returns the mode it got: a system without the one you asked for gives `BK_VSYNC_FIFO`.
 
-`python3 python/window_demo.py` shows all of this live: a panel that reflows as the window changes, with the mode,
-sizes, scale, vsync and monitors, and the monitor's video modes to pick from.
+`python3 demos/windows/window_demo.py` shows all of this live: a panel that reflows as the window changes, with the
+mode, sizes, scale, vsync and monitors, and the monitor's video modes to pick from.
 
 ### More than one window
 
@@ -918,7 +918,7 @@ released when focus is lost, and your "held" state can never get stuck. A good g
 
 ### Try it
 
-`python3 python/input_demo.py` shows everything above live: every key you press (by name, code and scancode), the
+`python3 demos/input/input_demo.py` shows everything above live: every key you press (by name, code and scancode), the
 modifiers, the pointer, the wheel, the typed text and a log of events. It is the quickest way to see what a particular
 keyboard or mouse reports. Add `--gpu` for the GPU window.
 
@@ -1698,7 +1698,7 @@ int main(void) {
 }
 ```
 
-`python/sprite_demo.py` is a larger version of all this, in a software or GPU window (`--gpu`).
+`demos/windows/sprite_demo.py` is a larger version of all this, in a software or GPU window (`--gpu`).
 
 ## 12. Input actions
 
@@ -2019,8 +2019,8 @@ int main(void) {
 
 `bk_actions_unbind` removes one binding exactly as written. When the clash is part of a binding (one key of a pair such
 as `keys a d`, or half of a stick), find the overlapping one with `bk_actions_binding` and remove that.
-`python/actions_demo.py` is a complete controls screen: it rebinds with the keyboard, the mouse or a pad, takes an axis
-as a stick or as two keys or buttons, asks what to do about a clash, saves, loads and resets to the defaults. The
+`demos/input/actions_demo.py` is a complete controls screen: it rebinds with the keyboard, the mouse or a pad, takes an
+axis as a stick or as two keys or buttons, asks what to do about a clash, saves, loads and resets to the defaults. The
 [reference](reference.md#bindings-text) has the bindings text in full.
 
 ### Two players, and shortcuts
@@ -2353,8 +2353,8 @@ int main(void) {
 }
 ```
 
-Two things this small version leaves out, which `python/collide_demo.py` shows. Standing on a slope, gravity pulls
-the player a little into it each frame and the slide turns that into creeping down the slope; the demo keeps a
+Two things this small version leaves out, which `demos/collision/collide_demo.py` shows. Standing on a slope, gravity
+pulls the player a little into it each frame and the slide turns that into creeping down the slope; the demo keeps a
 standing player on the ground with a short cast straight down instead of gravity. And a slide turns walking into a
 too-steep slope into climbing it slowly; the demo walks with a plain cast there, which just stops.
 
@@ -2686,9 +2686,9 @@ coins (sensors) and bullets whose cast mask leaves out the coins and the player.
   still.
 - Pairs of static bodies are never reported by `bk_physics_world_contacts`: level pieces that overlap are fine.
 
-`python3 python/collide_demo.py` puts all of this together: a platformer and a top-down room (Tab switches; F1 shows
-the grid cells, outlines, contacts and normals). B drops crates and balls into the world, coins are sensors, and the
-player is a kinematic body moved with move-and-slide that pushes the crates it walks into.
+`python3 demos/collision/collide_demo.py` puts all of this together: a platformer and a top-down room (Tab switches; F1
+shows the grid cells, outlines, contacts and normals). B drops crates and balls into the world, coins are sensors, and
+the player is a kinematic body moved with move-and-slide that pushes the crates it walks into.
 
 ## 14. Camera and tilemaps
 
@@ -3265,7 +3265,7 @@ int main(void) {
   one.
 - A parallax camera is a copy: make it again after every update, or the backdrop lags a frame behind.
 
-`python3 python/tilemap_demo.py` puts it all together: a scrolling platformer whose level is tile text with flipped
+`python3 demos/tiles/tilemap_demo.py` puts it all together: a scrolling platformer whose level is tile text with flipped
 and turned tiles, a faded background layer and covers over a secret room and a hidden attic that fade and hide. The
 camera follows with a dead zone and a follow speed inside the level's bounds, zooms about the mouse and shakes on hard
 landings. A tile collider keeps the level in a physics world; crumbling blocks (a bridge over a chasm, stepping stones
@@ -3724,8 +3724,8 @@ int main(void) {
 }
 ```
 
-The particles demo keeps all its effects this way, in `python/presets/`, and P reads the files again, so you can tune
-an effect while it runs. The files are the same in Rust, C and Python.
+The particles demo keeps all its effects this way, in `demos/particles/presets/`, and P reads the files again, so you
+can tune an effect while it runs. The files are the same in Rust, C and Python.
 
 ### Collision: sparks that bounce
 
@@ -3812,12 +3812,12 @@ The settings live in presets too (`collision bounce`, `restitution 0.45`, `frict
   replays drift.
 - `BK_BLEND_ADD` brightens, so it vanishes on a white background. Use `BK_BLEND_ALPHA` for dark things like smoke.
 
-`python3 python/particles_demo.py` puts it together: a fountain of sprite-sheet droplets, a torch you carry whose
-flame you can switch between local and world space, explosions on demand (sparks that glow and bounce off the hills,
-smoke that drifts up), and snow drifting over a parallax backdrop, all through a following, zooming camera, with live
-particle counts. Every effect is a preset file in `python/presets/`; edit one and press P to see it. Press T to replay
-everything since the last reset from the same seed and see the same frame come out. The tilemap demo uses particles
-too: dust when you land, debris from crumbling blocks that bounces on the tiles, and sparkles from coins.
+`python3 demos/particles/particles_demo.py` puts it together: a fountain of sprite-sheet droplets, a torch you carry
+whose flame you can switch between local and world space, explosions on demand (sparks that glow and bounce off the
+hills, smoke that drifts up), and snow drifting over a parallax backdrop, all through a following, zooming camera, with
+live particle counts. Every effect is a preset file in `demos/particles/presets/`; edit one and press P to see it. Press
+T to replay everything since the last reset from the same seed and see the same frame come out. The tilemap demo uses
+particles too: dust when you land, debris from crumbling blocks that bounces on the tiles, and sparkles from coins.
 
 ## 16. User interface
 
@@ -4291,7 +4291,7 @@ int main(void) {
 }
 ```
 
-`python/ui_demo.py` keeps its light theme in `python/themes/light.txt` and reloads it with F5.
+`demos/ui/ui_demo.py` keeps its light theme in `demos/ui/themes/light.txt` and reloads it with F5.
 
 ### Fonts and images
 
@@ -4716,9 +4716,9 @@ int main(void) {
 }
 ```
 
-`python/ui_demo.py` puts all of this together: a settings panel with every kind of widget next to a small game in a
+`demos/ui/ui_demo.py` puts all of this together: a settings panel with every kind of widget next to a small game in a
 viewport with a HUD over it, theme and scale switching, keyboard, mouse and gamepad navigation, in a window that
-follows its size at the screen's pixel density, with the UI's cursor. `python/actions_demo.py`
+follows its size at the screen's pixel density, with the UI's cursor. `demos/input/actions_demo.py`
 builds its controls screen from these widgets.
 
 ### Immediate style: a panel as code
@@ -6680,7 +6680,7 @@ level saved from one loads in the others.
 - What a call copies out is not zero-terminated: print it with `%.*s` and its length.
 - Start options from `bk_data_options_default`, not from zeros: zeros turn the limits off.
 
-`python3 python/data_demo.py` puts it all together: a level read from JSON entities, a CSV tile grid and XML
+`python3 demos/data/data_demo.py` puts it all together: a level read from JSON entities, a CSV tile grid and XML
 settings, shown in a tree with an inspector to edit values; F1 writes every document in every format with sizes and
 a round-trip check, F2 streams a large file with a progress bar, F3 cycles through broken files showing each
 error's line and column, and F4 saves the ECS world inside a save document and loads it back.
@@ -7144,8 +7144,9 @@ int main(void) {
 }
 ```
 
-`python/audio_demo.py` is a complete example: a ball whose jumps, coins and bumps come from the side of the room they
-happen on, a hum that follows it, music that fades out, pauses and goes under water, an echo, volume keys and drum pads.
+`demos/audio/audio_demo.py` is a complete example: a ball whose jumps, coins and bumps come from the side of the room
+they happen on, a hum that follows it, music that fades out, pauses and goes under water, an echo, volume keys and drum
+pads.
 
 ### Pitfalls
 
@@ -7334,9 +7335,9 @@ int main(void) {
 }
 ```
 
-The last arguments are the paths of files to open, their lengths and how many there are.
-`settings` is a folder where the app keeps its layout, recent files and choices between runs (leave it null to keep
-nothing). `examples/image_editor.c` is the demo as a C program: given a file, it opens the window with it. The [editor
+The last arguments are the paths of files to open, their lengths and how many there are. `settings` is a folder where
+the app keeps its layout, recent files and choices between runs (leave it null to keep nothing).
+`demos/editor/image_editor.c` is the demo as a C program: given a file, it opens the window with it. The [editor
 guide](editor.md) covers the app in full, and every library call under it.
 
 This chapter paints a small landscape in the app: a sky, a sun, hills and warmer colours. Each step says what to do
@@ -7546,8 +7547,170 @@ answer file "landscape.png"
 quit
 ```
 
-Put together, these steps are the demo's own script, `examples/image_editor.txt`; `examples/image_editor.c` with
+Put together, these steps are the demo's own script, `demos/editor/image_editor.txt`; `demos/editor/image_editor.c` with
 `--script out` runs it (and so do the Rust and Python demos, with the same results).
+
+### File dialogs
+
+The app's open and save dialogs are the library's own, and any program with a `ui` can have them: `BkImgFileDialog` is a
+dialog that lists folders with places, details and thumbnails, asks before replacing a file, and gives back the path and
+the format chosen. A **Save As...** command needs four things:
+
+- **One dialog, made once** on the `BkUi` and opened by the command, so that it stays in the folder where the user left
+  it.
+- **Every frame**: each event the UI gives goes to the dialog first (`bk_img_file_dialog_handle`), and
+  `bk_img_file_dialog_update` takes in what its worker threads have read since the last frame. `handle` gives a result
+  once, when the user is done; the dialog is closed by then.
+- **The result**: the path, and the format with the options set in the dialog. `write_doc` below calls the save function
+  of that format. An error (a full disk, a folder that is read only) is the app's to show; here as a message.
+- **The state**, kept between runs: `bk_img_file_dialog_state` is what to put in the app's settings: the folder, the
+  view and the order.
+
+```c
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+#define SETTINGS "save_dialog.json"
+
+typedef struct {
+  BkImgDoc *doc;
+  BkUi *ui;
+  BkImgFileDialog *dialog;
+  uint32_t save_as;
+  char saved[1024];
+} App;
+
+/* Saves the document in the format chosen in the dialog: `format` is {"its kind": its options}, so the options are what
+ * stands between the first ": " and the last brace. */
+static int32_t write_doc(const BkImgDoc *doc, const char *path, const char *format) {
+  size_t n = strlen(path);
+  const char *options = strstr(format, ": ") + 2;
+  size_t len = strlen(options) - 1;
+  if (strncmp(format, "{\"bkimage\"", 10) == 0) return bk_img_doc_save(doc, path, n, options, len, NULL);
+  if (strncmp(format, "{\"ora\"", 6) == 0) return bk_img_doc_save_ora(doc, path, n, options, len, NULL);
+  if (strncmp(format, "{\"psd\"", 6) == 0) return bk_img_doc_save_psd(doc, path, n, options, len, NULL);
+  return bk_img_doc_export_to(doc, path, n, options, len, NULL); /* {"image": {"format": {"jpeg": {...}}}} */
+}
+
+static void save(App *app) {
+  char path[1024], format[4096], message[512];
+  size_t n = 0, len = 0;
+  uint32_t shown = 0;
+  if (bk_img_file_dialog_result_path(app->dialog, 0, (uint8_t *)path, sizeof path - 1, &n) || n >= sizeof path) return;
+  if (bk_img_file_dialog_result_format(app->dialog, (uint8_t *)format, sizeof format - 1, &len) ||
+      len >= sizeof format)
+    return;
+  path[n] = format[len] = 0;
+  if (write_doc(app->doc, path, format) == BK_OK) {
+    strcpy(app->saved, path);
+  } else { /* a full disk, a folder that is read only */
+    len = bk_last_error_message((uint8_t *)message, sizeof message);
+    bk_ui_message_dialog(app->ui, S("Save As"), message, len < sizeof message ? len : sizeof message, &shown);
+  }
+}
+
+static int app_new(App *app) {
+  uint32_t bar = 0, file = 0, item = 0;
+  memset(app, 0, sizeof *app);
+  if (bk_img_doc_new(64, 48, BK_IMG_DEPTH_U8, &app->doc) || bk_ui_new(1000, 680, &app->ui)) return 1;
+  bk_ui_set_platform(app->ui, BK_UI_PLATFORM_OTHER); /* Ctrl, on the Mac too (only so that the keys below fit) */
+  bk_ui_add_menu_bar(app->ui, BK_UI_ROOT, &bar);
+  bk_ui_set_size(app->ui, bar, (BkUiSize){BK_UI_SIZE_FILL, 1}, (BkUiSize){BK_UI_SIZE_FIT, 0});
+  bk_ui_command_add(app->ui, S("file.save_as"), &app->save_as);
+  if (bk_ui_shortcut_bind(app->ui, app->save_as, S("primary+shift+s"), 0)) return 1;
+  bk_ui_add_menu(app->ui, bar, S("&File"), &file);
+  bk_ui_add_menu_item(app->ui, file, S("Save &As..."), app->save_as, &item);
+  const char *options = "{\"mode\": \"save\", \"name\": \"Untitled\", \"browser\": {\"folder\": \".\"}}";
+  if (bk_img_file_dialog_new(app->ui, S(options), NULL, NULL, &app->dialog)) return 1;
+  FILE *f = fopen(SETTINGS, "rb");
+  if (f) { /* the folder, the view, the sort: as they were left */
+    char state[4096];
+    size_t n = fread(state, 1, sizeof state, f);
+    fclose(f);
+    if (bk_img_file_dialog_set_state(app->dialog, app->ui, state, n))
+      printf("the save dialog's folder is gone\n"); /* (the dialog starts at its own) */
+  }
+  return 0;
+}
+
+/* Once a frame, after the window's events went to the UI (bk_ui_handle_event) and before drawing it. Gives 1 if the
+ * dialog changed. */
+static int app_frame(App *app) {
+  BkUiEvent e;
+  size_t n = 0;
+  bk_ui_layout(app->ui);
+  while (bk_ui_poll(app->ui, &e) == 1) {
+    if (bk_img_file_dialog_handle(app->dialog, app->ui, &e) == 1) { /* every event, before the app looks at it */
+      if (bk_img_file_dialog_result(app->dialog, &n) == BK_IMG_DIALOG_SAVED) save(app);
+    } else if (e.kind == BK_UI_EVENT_COMMAND && e.data == app->save_as) {
+      bk_img_file_dialog_open(app->dialog, app->ui);
+    }
+  }
+  return bk_img_file_dialog_update(app->dialog, app->ui) == 1; /* what was read and made on other threads */
+}
+
+static void app_close(App *app) {
+  char state[4096];
+  size_t len = 0;
+  if (!bk_img_file_dialog_state(app->dialog, app->ui, (uint8_t *)state, sizeof state, &len) && len <= sizeof state) {
+    FILE *f = fopen(SETTINGS, "wb");
+    if (f) fwrite(state, 1, len, f), fclose(f);
+  }
+  bk_img_file_dialog_free(app->dialog);
+  bk_ui_free(app->ui);
+  bk_img_doc_free(app->doc);
+}
+
+/* Runs frames until the dialog has nothing left to do; in a window they come by themselves. */
+static void settle(App *app) {
+  struct timespec t = {0, 5000000};
+  for (int quiet = 0; quiet < 3;) {
+    int working = app_frame(app) || bk_img_file_dialog_busy(app->dialog, app->ui) == 1;
+    quiet = working ? 0 : quiet + 1;
+    nanosleep(&t, NULL);
+  }
+}
+
+int main(void) {
+  App app;
+  uint8_t head[2] = {0}, folder[1024];
+  size_t n = 0;
+  mkdir("pictures", 0755);
+  if (app_new(&app)) return 1;
+  bk_ui_key(app.ui, BK_K_S, 1, BK_UI_MOD_CTRL | BK_UI_MOD_SHIFT); /* the user presses Ctrl+Shift+S... */
+  bk_ui_key(app.ui, BK_K_S, 0, 0);
+  settle(&app);
+  assert(bk_img_file_dialog_is_open(app.dialog, app.ui) == 1);
+  bk_ui_key(app.ui, BK_K_A, 1, BK_UI_MOD_CTRL);   /* ...selects the whole name (only its stem was) and types... */
+  bk_ui_type_text(app.ui, S("pictures/sun.jpg")); /* ...another: its extension picks the format... */
+  bk_ui_key(app.ui, BK_K_RETURN, 1, 0);           /* ...and presses Enter */
+  bk_ui_key(app.ui, BK_K_RETURN, 0, 0);
+  settle(&app);
+  assert(bk_img_file_dialog_is_open(app.dialog, app.ui) == 0 && strstr(app.saved, "sun.jpg"));
+  FILE *f = fopen(app.saved, "rb");
+  assert(f && fread(head, 1, 2, f) == 2 && head[0] == 0xff && head[1] == 0xd8); /* a JPEG */
+  fclose(f);
+  bk_img_file_dialog_go(app.dialog, app.ui, S("pictures"));
+  settle(&app);
+  app_close(&app);
+
+  if (app_new(&app)) return 1; /* the next run: the dialog is where it was left */
+  bk_img_file_dialog_folder(app.dialog, folder, sizeof folder, &n);
+  assert(n > 8 && memcmp(folder + n - 8, "pictures", 8) == 0);
+  app_close(&app);
+  return 0;
+}
+```
+
+In a window, the loop gives the UI the window's events, calls `app_frame` and draws the UI, with `bk_display_run` or by
+polling (sections 7 and 16). An open dialog is the same with `"mode": "open"`: its result is a list of paths, one or
+several. The [editor guide](editor.md#the-open-and-save-dialogs) has every part, key and option of both, and the browser
+as a panel.
 
 ## 22. When something goes wrong
 
@@ -7586,9 +7749,8 @@ Put together, these steps are the demo's own script, `examples/image_editor.txt`
   selections, painting, filters, the canvas view, the tools and the app itself), [text](text.md) (fonts, styles, rich
   text, layouts), [audio](audio.md) (the formats, buffers, the mixer, effects, the soundboard, output and streaming)
   and [compression](compress.md) (DEFLATE and zip archives).
-- The C programs in `examples/` are larger: `image_lab.c`, `editor_lab.c` and `text_lab.c` (each runs its area end to
-  end with no window) and `image_editor.c` (the app). The `tests/c/` folder has a small program per area.
-- The demos in `python/` are whole small programs over the same calls: `ui_demo.py`, `editor_demo.py` (a docked level
-  editor over an ECS world), `ecs_demo.py` (an arena game), `tilemap_demo.py`, `particles_demo.py`, `audio_demo.py` and
-  more; the [README](../README.md) lists them all.
+- The demos in `demos/` are whole small programs, a folder for each area, with their Rust, C and Python versions side by
+  side: windows and sprites, input, collision, tile maps, particles, a UI, a docked level editor, an ECS arena, data
+  files, sound, images, text and the image editor. [demos/README.md](../demos/README.md) lists them all and says how to
+  run them. The `tests/c/` folder has a small C program per area.
 - The same tutorial is written for [Rust](tutorial-rust.md) and for [Python](tutorial.md).

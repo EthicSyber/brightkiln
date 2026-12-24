@@ -20,27 +20,26 @@ listed, sorted and watched, thumbnails made on worker threads and cached, and th
 no window. It builds on the [imaging guide](imaging.md): a layer's pixels are a `Raster`, layers blend by
 [compositing](imaging.md#operations)'s blend modes, and adjustment layers apply its colour adjustment steps.
 
-The editor_lab demo is a complete program in each language ([Rust](../examples/editor_lab.rs),
-[C](../examples/editor_lab.c), [Python](../python/editor_lab.py)): it builds a document of every kind of layer,
-draws it whole and in part, hides a layer and counts the tiles that changed, and turns it to 16 bits; then it saves
-it as a `.bkimage` file and reads it back, imports an image file, and exports the document flattened and layer by
-layer; and it edits a copy in named steps, then undoes and redoes some of them, recording the session as a script
-that it saves and plays back; and it makes a selection in named steps (an ellipse, a rectangle added, a lasso
-taken out, the magic wand, grown and feathered), masks a layer with it and plays that session back too; and it
-paints inside a selection (a stroke with pen pressure, a live eraser, a clone, a mask, a picked colour with an image
-tip, a bucket fill, a gradient and four shapes), recorded with hashes and played back; and it crops, grows, turns,
-mirrors, rotates and resamples the canvas, undoing and redoing some of it, and plays that back too; and it moves,
-turns, flips and transforms layers and the selection's contents; and it adds a title and a skewed note as text
-layers, edits, moves and flips them, turns the canvas with them, rasterizes one and saves them in a `.bkimage`
-file, playing that session back too; and it blurs, sharpens and adjusts a layer and a mask inside a soft
-selection, previews a blur on a thread (cancelling one preview for a newer one, polling the progress, drawing the
-preview) and applies it, playing that session back too; and it shows the document in a canvas view, rendered
-headless at five zooms, on a high-DPI screen, with the selection's ants, grids, bounds and guides, and again after a
-change, which redraws only the chunks over it; and it lists a folder of pictures by name, size and dimensions,
-makes their thumbnails through a disk cache twice (decoded, then from the disk) and saves over a file through a
-save dialog driven by keys; and it keeps guides in a document and its files, lists a view's ruler marks, drags a
-guide out of a ruler, snaps a layer to it, sets a free transform and a crop box by numbers and samples a colour.
-The three write the same files byte for byte. Every example below is run by the test suite.
+The editor_lab demo is a complete program in each language ([Rust](../demos/editor/editor_lab.rs),
+[C](../demos/editor/editor_lab.c), [Python](../demos/editor/editor_lab.py)): it builds a document of every kind of
+layer, draws it whole and in part, hides a layer and counts the tiles that changed, and turns it to 16 bits; then it
+saves it as a `.bkimage` file and reads it back, imports an image file, and exports the document flattened and layer by
+layer; and it edits a copy in named steps, then undoes and redoes some of them, recording the session as a script that
+it saves and plays back; and it makes a selection in named steps (an ellipse, a rectangle added, a lasso taken out, the
+magic wand, grown and feathered), masks a layer with it and plays that session back too; and it paints inside a
+selection (a stroke with pen pressure, a live eraser, a clone, a mask, a picked colour with an image tip, a bucket fill,
+a gradient and four shapes), recorded with hashes and played back; and it crops, grows, turns, mirrors, rotates and
+resamples the canvas, undoing and redoing some of it, and plays that back too; and it moves, turns, flips and transforms
+layers and the selection's contents; and it adds a title and a skewed note as text layers, edits, moves and flips them,
+turns the canvas with them, rasterizes one and saves them in a `.bkimage` file, playing that session back too; and it
+blurs, sharpens and adjusts a layer and a mask inside a soft selection, previews a blur on a thread (cancelling one
+preview for a newer one, polling the progress, drawing the preview) and applies it, playing that session back too; and
+it shows the document in a canvas view, rendered headless at five zooms, on a high-DPI screen, with the selection's
+ants, grids, bounds and guides, and again after a change, which redraws only the chunks over it; and it lists a folder
+of pictures by name, size and dimensions, makes their thumbnails through a disk cache twice (decoded, then from the
+disk) and saves over a file through a save dialog driven by keys; and it keeps guides in a document and its files, lists
+a view's ruler marks, drags a guide out of a ruler, snaps a layer to it, sets a free transform and a crop box by numbers
+and samples a colour. The three write the same files byte for byte. Every example below is run by the test suite.
 
 ## The shape of it
 
@@ -3424,17 +3423,17 @@ UTF-8 work everywhere in Rust; from C and Python, on Unix only.
 
 ## The app
 
-Everything above comes together in the **editor app**: documents in tabs over canvas views, the tool controller,
-menus and shortcuts, panels for the layers, the history and the colours, the filter and adjustment dialogs, and the
-file dialogs, in one window built on brightkiln's own UI. It lives in `brightkiln::editor` (Rust), `bk_editor_*`
-(C, [C API](c-api.md#the-image-editor-app)) and `brightkiln.editor` (Python, [reference](reference.md#editor)). The
-app is a library like the rest: an `App` owns a headless `Ui` and is given input, run a frame at a time and drawn,
-so a window, a script and a test all drive it the same way. `editor::run` opens it in a window; `editor::run_script`
-drives it from an **app script** with no window, writing screenshots and files. The image_editor demo
-([Rust](../examples/image_editor.rs), [C](../examples/image_editor.c), [Python](../python/image_editor.py)) does
-both: with no arguments (or files to open) it opens the window, and with `--script OUT` it runs
-[`examples/image_editor.txt`](../examples/image_editor.txt), which paints a small landscape the way a user would. The
-[tutorial](tutorial.md#21-an-image-editor) builds that landscape step by step.
+Everything above comes together in the **editor app**: documents in tabs over canvas views, the tool controller, menus
+and shortcuts, panels for the layers, the history and the colours, the filter and adjustment dialogs, and the file
+dialogs, in one window built on brightkiln's own UI. It lives in `brightkiln::editor` (Rust), `bk_editor_*` (C, [C
+API](c-api.md#the-image-editor-app)) and `brightkiln.editor` (Python, [reference](reference.md#editor)). The app is a
+library like the rest: an `App` owns a headless `Ui` and is given input, run a frame at a time and drawn, so a window, a
+script and a test all drive it the same way. `editor::run` opens it in a window; `editor::run_script` drives it from an
+**app script** with no window, writing screenshots and files. The image_editor demo
+([Rust](../demos/editor/image_editor.rs), [C](../demos/editor/image_editor.c),
+[Python](../demos/editor/image_editor.py)) does both: with no arguments (or files to open) it opens the window, and with
+`--script OUT` it runs [`demos/editor/image_editor.txt`](../demos/editor/image_editor.txt), which paints a small
+landscape the way a user would. The [tutorial](tutorial.md#21-an-image-editor) builds that landscape step by step.
 
 ### The window
 
