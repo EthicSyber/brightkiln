@@ -35,9 +35,9 @@ do), which Rust and Python never do: without it a demo works, but its files can 
 | `ui/ui_demo` | a settings panel with every kind of widget beside a game in a viewport, with a HUD (its light theme: `themes/`) | Rust, C, Python |
 | `ui/editor_demo` | tool panels: a docked level editor over an ECS world, with an outliner, an inspector and a second view | Rust, C, Python |
 | `ecs/ecs_demo` | an arena game built on the ECS: systems, syncs, hierarchy, save and load | Rust, C, Python |
-| `audio/audio_demo` | effects from where they happen, streamed music, buses, a hum that follows you, drum pads | Python |
-| `audio/sound_demo` | an arpeggio and a beat through the default output: whether sound works here | Rust |
-| `data/data_demo` | a level-data browser: JSON, CSV and XML files, streaming, broken files, a saved world | Python |
+| `audio/audio_demo` | effects from where they happen, streamed music, buses, a hum that follows you, drum pads | Rust, C, Python |
+| `audio/sound_demo` | an arpeggio and a beat through the default output: whether sound works here (`--silent`: no sound card needed) | Rust, C, Python |
+| `data/data_demo` | a level-data browser: JSON, CSV and XML files, streaming, broken files, a saved world | Rust, C, Python |
 | `imaging/image_lab` | every image format, operations, a pipeline and a batch run, with no window | Rust, C, Python |
 | `text/text_lab` | styles, wrapping, hit testing, a renderer of its own, Unicode, with no window | Rust, C, Python |
 | `editor/editor_lab` | the image editor's library end to end, with no window | Rust, C, Python |
@@ -53,6 +53,6 @@ ball and `pads` names a gamepad's buttons. Their options:
 - `--out FOLDER`: no window. The demo plays on a fixed step and writes what it drew (PNG files) and what it did
   (`log.txt`) into the folder: the files the tests compare. Several play a script, the text file beside them
   (`actions_demo.txt`): keys, clicks, pad buttons and when to take a picture, the same file for the three languages.
-  `demo_common.py`'s `play` lists its words. (The labs take the folder as their only argument.)
+  `demo_common.py`'s `play` lists its words. The audio demos also write what would have been heard (WAV files). (The labs take the folder as their only argument.)
 
 `examples/` keeps what is not a demo: the bench and the programs that write reference files for the tests.

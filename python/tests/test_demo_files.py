@@ -5,10 +5,6 @@ import re
 from demo_files import DEMOS, ROOT
 
 LANGUAGES = {".rs": "Rust", ".c": "C", ".py": "Python"}
-# Demos not in every language yet. An entry no longer needed fails the test, so the list only says what is true.
-STILL_TO_WRITE = {
-    "audio/audio_demo": {"Rust", "C"}, "audio/sound_demo": {"C", "Python"}, "data/data_demo": {"Rust", "C"},
-}
 
 
 def demos():
@@ -28,7 +24,7 @@ def demos():
 def test_every_demo_is_in_every_language():
     lacking = {d: set(LANGUAGES.values()) - set(files) for d, files in demos().items()}
     assert len(lacking) >= 20, lacking
-    assert {d: missing for d, missing in lacking.items() if missing} == STILL_TO_WRITE
+    assert {d: missing for d, missing in lacking.items() if missing} == {}
 
 
 def test_the_list_names_every_demo_and_its_languages():

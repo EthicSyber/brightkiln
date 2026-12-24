@@ -2303,4 +2303,11 @@ GitHub). None of this applies on the maintainer's Mac.
 - In C, set `BkUiTheme.struct_size` before loading a theme; `bk_ui_style`, `bk_ui_parent` and `bk_ui_imm_last` give `BK_OK`,
   while `bk_ui_rect`, `bk_ui_focused` and `bk_ui_poll` give 1 or 0 (5b4).
 - An entity's bits are `generation << 32 | (index + 1)`; Rust's `Entity::index` is one less than the low half (5b4).
+- A tuple of two `lock(&x)` calls in one Rust statement deadlocks (both guards live to its end); it showed only in the
+  windowed runs, after the loop. A hanging `test_demo_versions` run is worth a look at `ps` (5b4).
+- `bk_sound_board_press_key` needs its `count`, and `bk_sound_board_add_pad` its `index`, though `pads` may be null (5b5).
+- An output's block is silent when the program holds the mixer just then: `sound_demo --silent` loses one in some runs (of
+  850), in release too, so a test must allow a few. `AudioOutput::load` prepares a sound before it locks; `with_mixer(|m|
+  m.load(..))` holds the mixer all the while (5b5).
+- `mixer.render` by hand replaces a sound card: 800 frames per 1/60 s tick at 48 kHz (5b5).
 - `target/release/libbrightkiln.so` can be a link into another worktree's `target` while no library code changes.

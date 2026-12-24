@@ -495,7 +495,7 @@ the display's refresh, `BK_VSYNC_MAILBOX` waits too but always shows the newest 
 frames at once (the least delay, but it can tear). Set it in the options' `vsync`, or switch at any time with
 `bk_gpu_window_set_vsync`, which returns the mode it got: a system without the one you asked for gives `BK_VSYNC_FIFO`.
 
-`python3 demos/windows/window_demo.py` shows all of this live: a panel that reflows as the window changes, with the
+`demos/windows/window_demo.c` shows all of this live: a panel that reflows as the window changes, with the
 mode, sizes, scale, vsync and monitors, and the monitor's video modes to pick from.
 
 ### More than one window
@@ -918,7 +918,7 @@ released when focus is lost, and your "held" state can never get stuck. A good g
 
 ### Try it
 
-`python3 demos/input/input_demo.py` shows everything above live: every key you press (by name, code and scancode), the
+`demos/input/input_demo.c` shows everything above live: every key you press (by name, code and scancode), the
 modifiers, the pointer, the wheel, the typed text and a log of events. It is the quickest way to see what a particular
 keyboard or mouse reports. Add `--gpu` for the GPU window.
 
@@ -1698,7 +1698,7 @@ int main(void) {
 }
 ```
 
-`demos/windows/sprite_demo.py` is a larger version of all this, in a software or GPU window (`--gpu`).
+`demos/windows/sprite_demo.c` is a larger version of all this, in a software or GPU window (`--gpu`).
 
 ## 12. Input actions
 
@@ -2019,7 +2019,7 @@ int main(void) {
 
 `bk_actions_unbind` removes one binding exactly as written. When the clash is part of a binding (one key of a pair such
 as `keys a d`, or half of a stick), find the overlapping one with `bk_actions_binding` and remove that.
-`demos/input/actions_demo.py` is a complete controls screen: it rebinds with the keyboard, the mouse or a pad, takes an
+`demos/input/actions_demo.c` is a complete controls screen: it rebinds with the keyboard, the mouse or a pad, takes an
 axis as a stick or as two keys or buttons, asks what to do about a clash, saves, loads and resets to the defaults. The
 [reference](reference.md#bindings-text) has the bindings text in full.
 
@@ -2353,7 +2353,7 @@ int main(void) {
 }
 ```
 
-Two things this small version leaves out, which `demos/collision/collide_demo.py` shows. Standing on a slope, gravity
+Two things this small version leaves out, which `demos/collision/collide_demo.c` shows. Standing on a slope, gravity
 pulls the player a little into it each frame and the slide turns that into creeping down the slope; the demo keeps a
 standing player on the ground with a short cast straight down instead of gravity. And a slide turns walking into a
 too-steep slope into climbing it slowly; the demo walks with a plain cast there, which just stops.
@@ -2686,7 +2686,7 @@ coins (sensors) and bullets whose cast mask leaves out the coins and the player.
   still.
 - Pairs of static bodies are never reported by `bk_physics_world_contacts`: level pieces that overlap are fine.
 
-`python3 demos/collision/collide_demo.py` puts all of this together: a platformer and a top-down room (Tab switches; F1
+`demos/collision/collide_demo.c` puts all of this together: a platformer and a top-down room (Tab switches; F1
 shows the grid cells, outlines, contacts and normals). B drops crates and balls into the world, coins are sensors, and
 the player is a kinematic body moved with move-and-slide that pushes the crates it walks into.
 
@@ -3265,7 +3265,7 @@ int main(void) {
   one.
 - A parallax camera is a copy: make it again after every update, or the backdrop lags a frame behind.
 
-`python3 demos/tiles/tilemap_demo.py` puts it all together: a scrolling platformer whose level is tile text with flipped
+`demos/tiles/tilemap_demo.c` puts it all together: a scrolling platformer whose level is tile text with flipped
 and turned tiles, a faded background layer and covers over a secret room and a hidden attic that fade and hide. The
 camera follows with a dead zone and a follow speed inside the level's bounds, zooms about the mouse and shakes on hard
 landings. A tile collider keeps the level in a physics world; crumbling blocks (a bridge over a chasm, stepping stones
@@ -3812,7 +3812,7 @@ The settings live in presets too (`collision bounce`, `restitution 0.45`, `frict
   replays drift.
 - `BK_BLEND_ADD` brightens, so it vanishes on a white background. Use `BK_BLEND_ALPHA` for dark things like smoke.
 
-`python3 demos/particles/particles_demo.py` puts it together: a fountain of sprite-sheet droplets, a torch you carry
+`demos/particles/particles_demo.c` puts it together: a fountain of sprite-sheet droplets, a torch you carry
 whose flame you can switch between local and world space, explosions on demand (sparks that glow and bounce off the
 hills, smoke that drifts up), and snow drifting over a parallax backdrop, all through a following, zooming camera, with
 live particle counts. Every effect is a preset file in `demos/particles/presets/`; edit one and press P to see it. Press
@@ -4291,7 +4291,7 @@ int main(void) {
 }
 ```
 
-`demos/ui/ui_demo.py` keeps its light theme in `demos/ui/themes/light.txt` and reloads it with F5.
+`demos/ui/ui_demo.c` keeps its light theme in `demos/ui/themes/light.txt` and reloads it with F5.
 
 ### Fonts and images
 
@@ -4716,9 +4716,9 @@ int main(void) {
 }
 ```
 
-`demos/ui/ui_demo.py` puts all of this together: a settings panel with every kind of widget next to a small game in a
+`demos/ui/ui_demo.c` puts all of this together: a settings panel with every kind of widget next to a small game in a
 viewport with a HUD over it, theme and scale switching, keyboard, mouse and gamepad navigation, in a window that
-follows its size at the screen's pixel density, with the UI's cursor. `demos/input/actions_demo.py`
+follows its size at the screen's pixel density, with the UI's cursor. `demos/input/actions_demo.c`
 builds its controls screen from these widgets.
 
 ### Immediate style: a panel as code
@@ -6680,7 +6680,7 @@ level saved from one loads in the others.
 - What a call copies out is not zero-terminated: print it with `%.*s` and its length.
 - Start options from `bk_data_options_default`, not from zeros: zeros turn the limits off.
 
-`python3 demos/data/data_demo.py` puts it all together: a level read from JSON entities, a CSV tile grid and XML
+`demos/data/data_demo.c` puts it all together: a level read from JSON entities, a CSV tile grid and XML
 settings, shown in a tree with an inspector to edit values; F1 writes every document in every format with sizes and
 a round-trip check, F2 streams a large file with a progress bar, F3 cycles through broken files showing each
 error's line and column, and F4 saves the ECS world inside a save document and loads it back.
@@ -7144,9 +7144,9 @@ int main(void) {
 }
 ```
 
-`demos/audio/audio_demo.py` is a complete example: a ball whose jumps, coins and bumps come from the side of the room
+`demos/audio/audio_demo.c` is a complete example: a ball whose jumps, coins and bumps come from the side of the room
 they happen on, a hum that follows it, music that fades out, pauses and goes under water, an echo, volume keys and drum
-pads.
+pads. `demos/audio/sound_demo.c` plays an arpeggio and a short beat from a soundboard.
 
 ### Pitfalls
 

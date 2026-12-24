@@ -1,0 +1,114 @@
+# The data demo's run without a window (--out FOLDER), the same in Rust, C and Python; the words are described in
+# demo_common.py's `play`. One frame is 1/60 s.
+frames 2
+state
+shot start
+# The tree: open "entities", then the fourth of them (bat 3), and select its hp.
+click 1 32 111
+click 1 47 203
+state
+click 1 100 295
+state
+shot tree
+# The inspector: more hp, taken with Enter; then the name.
+click 1 1080 137
+tap end
+tap backspace
+tap backspace
+type 90
+tap return
+state
+click 1 100 226
+click 1 1080 137
+tap end
+tap backspace
+type the big one
+tap return
+state
+shot edited
+# Back to the level's view, so that the keys reach the demo; the tiles: open the second row and put water into it.
+click 1 600 300
+tap page down
+state
+shot tiles
+click 1 32 88
+click 1 100 134
+click 1 1080 137
+tap end
+tap backspace
+type 3
+tap return
+state
+# The settings: the music's volume, first as a word that is no number, then as one.
+click 1 180 15
+state
+shot settings
+click 1 100 180
+state
+click 1 1080 199
+tap end
+tap backspace
+tap backspace
+tap backspace
+type loud
+tap return
+state
+shot problem
+tap end
+tap backspace
+tap backspace
+tap backspace
+tap backspace
+type 0.5
+tap return
+state
+click 1 600 300
+# Written back, then every document in every format.
+tap f5
+tap f1
+state
+shot formats
+# Streaming: 3 000 records written, then read.
+tap f2
+tap f2
+frames 1
+state
+shot writing
+frames 2
+shot reading
+frames 10
+state
+shot streamed
+# The broken files, one after the other, and back.
+tap f3
+shot bad_comma
+tap f3
+state
+shot bad_element
+tap f3
+shot bad_quote
+tap f3
+state
+shot bad_value
+tap escape
+state
+# The level as an entity world, inside a save document; then every format again.
+tap f4
+state
+shot world
+tap f1
+state
+# A window of another size on a screen with twice the pixels.
+resize 1800 1100 1.5
+frames 2
+shot large
+resize 1200 720 1
+# From the start again.
+click 1 870 15
+state
+shot reset
+tap page up
+tap page up
+state
+tap escape
+state

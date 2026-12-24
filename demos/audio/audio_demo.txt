@@ -1,0 +1,94 @@
+# The audio demo's run without a window (--out FOLDER), the same in Rust, C and Python; the words are described in
+# demo_common.py's `play`. One frame is 1/60 s and 800 frames of sound.
+state
+frames 20
+shot start
+# To the left wall (a thud, once), then along it down to the bottom.
+down left
+frames 80
+state
+down down
+frames 50
+state
+shot corner
+up left
+up down
+# A jump, then the hum: it follows the ball to the right and up.
+tap space
+frames 10
+shot jump
+tap h
+down right
+down up
+frames 45
+state
+shot hum
+up up
+frames 30
+up right
+state
+# Two coins: one on the left, the next on the right.
+down up
+frames 25
+up up
+state
+down left
+frames 60
+up left
+down right
+down down
+frames 10
+up down
+frames 78
+up right
+state
+shot coins
+# Under water with an echo, the volume down twice and up once.
+tap u
+tap e
+tap -
+tap -
+tap =
+tap space
+frames 30
+state
+shot water
+# The pads: a kick, a snare, a hi-hat cut short by a kick, and a drone for as long as its key is held.
+tap 1
+frames 8
+tap 2
+frames 8
+tap 3
+frames 4
+state
+tap 1
+frames 4
+state
+down 4
+frames 40
+state
+shot pads
+up 4
+frames 30
+state
+tap h
+tap e
+tap u
+# The music pauses, goes on, fades out and starts again.
+tap p
+frames 10
+state
+tap p
+frames 10
+tap m
+frames 40
+state
+shot fading
+frames 30
+state
+tap m
+frames 50
+state
+shot end
+tap escape
+state

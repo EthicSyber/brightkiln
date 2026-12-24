@@ -24,14 +24,16 @@ Keys (and the buttons on top do the same):
   inside a save document as JSON, load it back into a new world and compare; the save then shows as a document.
 - F5 writes the edited documents back to their files, F9 starts again from freshly written files.
 - Tab moves the focus through the panels; Esc goes back, and quits from the level view. `--frames N` quits after N
-  frames; `--log-stalls` prints any long pause.
+  frames; `--log-stalls` prints any long pause; `--out FOLDER` opens no window: it plays data_demo.txt, a script of keys
+  and clicks, and writes pictures, a log and the level's files as they end up (in FOLDER/level).
 
 How it is built (see the tutorial's chapter on data formats):
 
 - `data.Document.load` reads each file into a tree of nodes; `Node` reads kinds, values, keys, element names and
   attributes and the position each node came from, and `Node.set` / `Node.set_attr` edit it.
-- The tree view's rows come from a `ui.RowSource` keyed by node id, so the selection survives edits; the inspector's
-  properties come from a `ui.PropertySource` over the selected node.
+- The tree view's rows come from a `ui.RowSource` keyed by document and node id, so the selection survives edits and
+  each document keeps the nodes that were opened in it; the inspector's properties come from a `ui.PropertySource` over
+  the selected node.
 - The drawing reads the documents through the mapping layer: `data.from_data` gives dataclasses (`Level`, `Entity`,
   `Settings`, read in place from the XML element, with an `Enum` and a `#text` field) and the tile grid comes from
   `Node.to_python`.
@@ -258,19 +260,23 @@ def node_path(node):
 
 
 class Tree(ui.RowSource):
-    """The tree view's rows: the browsed document's nodes, keyed by node id (one top row, its root)."""
+    """The tree view's rows: the browsed document's nodes, keyed by the document's index and the node's id (one top row,
+    its root)."""
 
     def __init__(self, game):
         self.game = game
+
+    def key_of(self, node_id):
+        return self.game.index << 32 | node_id
 
     def node(self, key):
         """The node with `key` in the browsed document, or None (none browsed, or a key the view kept from another
         document or from a removed node)."""
         doc = self.game.doc
-        if doc is None:
+        if doc is None or key >> 32 != self.game.index:
             return None
         try:
-            n = doc.node(key)
+            n = doc.node(key & 0xffffffff)
             n.kind  # noqa: B018 - raises if it was removed
             return n
         except ValueError:
@@ -287,7 +293,7 @@ class Tree(ui.RowSource):
 
     def key(self, parent, index):
         doc = self.game.doc
-        return doc.root.id if parent is None else self.node(parent)[index].id
+        return self.key_of(doc.root.id if parent is None else self.node(parent)[index].id)
 
     def row(self, parent, index, row):
         doc = self.game.doc
@@ -297,25 +303,25 @@ class Tree(ui.RowSource):
             p = self.node(parent)
             n = p[index]
             k = p.key_at(index) if p.kind == "object" else None
-        row.key = n.id
+        row.key = self.key_of(n.id)
         row.cell(label(n, k) if parent is not None else f"{FILES[self.game.index]}: {label(n)}")
         row.has_children = n.kind in ("array", "object", "element") and len(n) > 0
 
     def parent(self, key):
         n = self.node(key)
         p = None if n is None else n.parent
-        return None if p is None else p.id
+        return None if p is None else self.key_of(p.id)
 
     def find(self, parent, key):
         doc = self.game.doc
         if doc is None:
             return None
         if parent is None:
-            return 0 if key == doc.root.id else None
+            return 0 if key == self.key_of(doc.root.id) else None
         p = self.node(parent)
         if p is None or p.kind not in ("array", "object", "element"):
             return None
-        return next((i for i in range(len(p)) if p[i].id == key), None)
+        return next((i for i in range(len(p)) if self.key_of(p[i].id) == key), None)
 
 
 KEY_KIND, KEY_PATH, KEY_POS, KEY_SIZE, KEY_VALUE, KEY_NAME, KEY_ATTR = 1, 2, 3, 4, 5, 6, 100
@@ -335,10 +341,10 @@ class Props(ui.PropertySource):
         rows = []
         if n is not None:
             p = n.pos
+            read_from = f"line {p.line}, column {p.column}" if p.line else "edited since"
             rows += [ui.Property(KEY_KIND, "kind", ui.PropValue.text(n.kind), read_only=True),
                      ui.Property(KEY_PATH, "path", ui.PropValue.text(node_path(n)), read_only=True),
-                     ui.Property(KEY_POS, "read from", ui.PropValue.text(f"line {p.line}, column {p.column}"),
-                                 read_only=True)]
+                     ui.Property(KEY_POS, "read from", ui.PropValue.text(read_from), read_only=True)]
             k = n.kind
             if k in ("array", "object"):
                 rows.append(ui.Property(KEY_SIZE, "entries" if k == "object" else "items",
@@ -380,7 +386,7 @@ class Game:
         self.ctl = actions.Actions(DEFAULTS)
         self.ui = u = ui.Ui(W, H)
         self.font = bk.Font.builtin()
-        self.running, self.log, self.acc, self.ticks = True, [], 0.0, 0
+        self.running, self.log, self.said, self.acc, self.ticks = True, [], [], 0.0, 0
         self.docs = dict.fromkeys(FILES)
         self.index, self.mode, self.selected = 0, "browse", None
         self.level = self.settings = self.grid = None
@@ -410,7 +416,7 @@ class Game:
         u.set_size(self.view, ui.Size.fill(), ui.Size.fill())
         self.insp = u.add_inspector(body)
         u.set_size(self.insp, ui.Size.fixed(330), ui.Size.fill())
-        u.set_inspector_name_width(self.insp, 90)
+        u.set_inspector_name_width(self.insp, 110)
         self.log_labels = [u.add_label(main, "") for _ in range(4)]
         self.status = u.add_label(main, "")
         for w in self.log_labels + [self.status]:
@@ -454,7 +460,7 @@ class Game:
         self.edits, self.dirty = 0, set()
         self.remap()
         self.show(self.index if self.mode == "browse" else 0)
-        self.say(f"files written and read from {self.folder}")
+        self.say("the level's files written and read back")
 
     def remap(self):
         """Read the documents into the level's classes for drawing; a mapping error is shown instead."""
@@ -489,20 +495,20 @@ class Game:
         u.set_selection(self.tree, [])
         self.selected = None
         if d is not None:
-            u.set_expanded(self.tree, d.root.id, True)
+            u.set_expanded(self.tree, self.rows.key_of(d.root.id), True)
             first = d.root[0] if len(d.root) and d.root.kind in ("array", "object") else d.root
             if FILES[self.index] == "settings.xml":
                 first = next((n for n in d.root if n.kind == "element"), first)
-                u.set_expanded(self.tree, first.id, True)
+                u.set_expanded(self.tree, self.rows.key_of(first.id), True)
             if FILES[self.index] == "save.json" and d.root.get("world") is not None:
-                u.set_expanded(self.tree, d.root["world"].id, True)
+                u.set_expanded(self.tree, self.rows.key_of(d.root["world"].id), True)
             self.select(first.id)
         self.refresh_props()
 
     def select(self, node_id):
         self.selected = node_id
-        self.ui.set_selection(self.tree, [node_id])
-        self.ui.scroll_to_row(self.tree, node_id)
+        self.ui.set_selection(self.tree, [self.rows.key_of(node_id)])
+        self.ui.scroll_to_row(self.tree, self.rows.key_of(node_id))
         self.refresh_props()
 
     def refresh_props(self):
@@ -587,7 +593,7 @@ class Game:
         self.stream = {"phase": "write", "path": path, "writer": data.Writer("json", path, lines=True), "i": 0,
                        "progress": 0.0, "records": 0, "hp": 0, "alive": 0, "bytes": 0, "size": 0, "max_feed": 0,
                        "depth": 0, "key": None, "file": None, "reader": None}
-        self.say(f"streaming {self.records} records through {path}")
+        self.say(f"streaming {self.records} records through big.jsonl")
 
     def stream_tick(self):
         """One slice of the streaming job: a batch of records written, or one chunk read."""
@@ -742,6 +748,7 @@ class Game:
         print(line, flush=True)
         self.log.append(line)
         del self.log[:-40]
+        self.said.append(line)
 
     def in_panel(self):
         """Whether a panel widget (not the level's viewport) has the focus."""
@@ -813,7 +820,7 @@ class Game:
     def on_ui(self, ev):
         u, w, kind = self.ui, ev.widget, ev.kind
         if kind == "changed" and w == self.tree:
-            keys = u.selection(w)
+            keys = [k & 0xffffffff for k in u.selection(w)]
             if keys and keys[0] != self.selected:
                 self.selected = keys[0]
                 self.refresh_props()
@@ -838,6 +845,18 @@ class Game:
     def summary(self):
         return (f"file: {FILES[self.index] if self.mode == 'browse' else 'bad'}, edits: {self.edits}, "
                 f"streamed: {self.streamed}, errors shown: {self.errors_shown}")
+
+    def state(self):
+        """What is shown and what was done, for a script's log."""
+        n = self.node()
+        self.ui.layout()
+        shown = "none" if n is None else f"{n.kind} at {node_path(n)}"
+        s = self.stream
+        stream = "none" if s is None else (f"{s['phase']} {s['i']} written, {s['records']} read, "
+                                           f"{s['bytes']} of {s['size']} bytes")
+        return (f"tick {self.ticks}: {self.summary()}, selected: {shown}, rows {self.ui.view_row_count(self.tree)}, "
+                f"to write: {' '.join(sorted(self.dirty)) or 'none'}, problem: {self.problem or 'none'}, stream: {stream}, "
+                f"running: {'yes' if self.running else 'no'}")
 
     # ---- drawing
 
@@ -886,8 +905,8 @@ class Game:
                 sx, sy = at(*s.spawn)
                 bk.draw.line(target, (255, 255, 255), (sx - 6, sy), (sx + 6, sy), 2)
                 bk.draw.line(target, (255, 255, 255), (sx, sy - 6), (sx, sy + 6), 2)
-                f.draw(target, f"{s.title}   gravity {s.gravity:g}   {s.difficulty.value}   music "
-                               f"{s.music.track} at {s.music.volume:.0%}", (12, 10), 16, TEXT)
+                f.draw(target, f"{s.title}   gravity {s.gravity:.0f}   {s.difficulty.value}   music "
+                               f"{s.music.track} at {s.music.volume * 100:.0f}%", (12, 10), 16, TEXT)
             for e in self.level.entities if self.level else ():
                 c = KIND_COLORS.get(e.kind, (200, 200, 200))
                 p = at(*e.pos)
@@ -968,16 +987,24 @@ class Game:
 def main():
     argv = sys.argv[1:]
     opts, use_gpu = demo.Options(argv), "--gpu" in argv
+    if opts.out:
+        golden = demo.Golden(opts.out)
+        game = Game(golden.path("level"), 3000)
+        demo.play(golden, demo.read_text(demo.beside(__file__, "data_demo.txt")), game, (W, H))
+        game.close()
+        golden.close()
+        return
     stats = demo.Stats(opts.log_stalls)
     pads = gp.Gamepads()
     records = int(argv[argv.index("--records") + 1]) if "--records" in argv else 100_000
     game = Game(argv[argv.index("--dir") + 1] if "--dir" in argv else None, records)
     print(f"actions: {', '.join(game.ctl.names())}", flush=True)
-    print(f"files: {', '.join(FILES[:3])}", flush=True)
+    print(f"files: {', '.join(FILES[:3])} in {game.folder}", flush=True)
     win = None
 
     def frame(target):
         game.step(stats.tick(), pads)
+        game.said.clear()
         win.set_cursor(game.ui.cursor())
         game.draw(target)
         return game.running and (opts.frames is None or stats.frames < opts.frames)

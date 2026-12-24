@@ -738,6 +738,14 @@ and `draw_every_frame`. The ECS demos hash the world's text into the log, so a c
 once; writes also mark a component changed, which the flash and the physics sync act on, so the three write at the same
 places. Next: 5b5.
 
+## 5b5: done
+
+`audio_demo`, `data_demo` and `sound_demo` in all three languages; `STILL_TO_WRITE` is gone and `test_demo_files.py` asks for
+every language. Without a sound card a demo renders its mixer by hand, one tick's frames per tick, so the WAV files compare
+like the pictures. C has no mapping layer (noted at 5a7), so `data_demo.c` writes a small one with the library's messages.
+The Rust and C tutorials name their own demos. With this 5b is complete. Next: 5c (a fresh chat): 5c1 the CI docs job,
+5c2 the release.
+
 ## Between 0.36 and 0.37
 
 Once 0.36 is released and pushed, we stop and revisit some items before starting 0.37. So far:
@@ -746,6 +754,8 @@ Once 0.36 is released and pushed, we stop and revisit some items before starting
   Ctrl 2, Alt 4). Passing one for the other compiles and does the wrong thing; one set of bits would be a break.
 - winit 0.29's bindings (objc2 0.4.1) panic in debug builds on macOS 26 when screens are listed; `Cargo.toml` turns the
   check off here, but a program that depends on brightkiln has to do it too. A newer winit would end that (0.36 5b2).
+- A call that holds the mixer when the sound thread wants it makes that block silent (about 5 ms, which can be heard):
+  `sound_demo` loses one now and then. Handing changes over without a shared lock would end it (0.36 5b5).
 - `audio::analysis` from C and Python (the audio guide's "Measuring sound" is Rust only).
 - `SaveFormat::write` from C and Python (one call to save a document as a save dialog's result says), and a whole name
   typed in the save dialog, over the selected stem, getting a second extension (0.36 5b1).

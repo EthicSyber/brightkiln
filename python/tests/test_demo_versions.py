@@ -20,7 +20,7 @@ LIB = os.path.join(ROOT, "target", "release")
 REQUIRE = bool(os.environ.get("BRIGHTKILN_REQUIRE_DISPLAY"))
 GPU = gpu.HAS_GPU and gpu.is_available()
 
-# Each demo with the arguments of its windowed runs; None: it opens no window (the labs compare their files themselves).
+# Each demo with the arguments of its windowed runs; none: it opens no window (the labs compare their files themselves).
 LOOPS = [[], ["--poll"], ["--gpu"], ["--gpu", "--poll"]]
 DEMOS = {
     "bounce": [[], ["--poll"]],
@@ -36,6 +36,9 @@ DEMOS = {
     "ui_demo": LOOPS,
     "editor_demo": [*LOOPS, ["--view"], ["--view", "--poll"], ["--view", "--gpu"], ["--view", "--gpu", "--poll"]],
     "ecs_demo": LOOPS,
+    "audio_demo": [["--silent", *args] for args in LOOPS],
+    "sound_demo": [],
+    "data_demo": LOOPS,
 }
 
 
@@ -101,12 +104,25 @@ def test_the_three_versions_write_the_same_files(name, rust_demos, c_demos, tmp_
         assert r.returncode == 0, f"{language}: {r.stdout[-2000:]}{r.stderr}"
         files[language] = tree(tmp_path / language)
     python = files["python"]
-    assert python["log.txt"] and any(n.endswith(".png") for n in python), sorted(python)
+    assert python["log.txt"] and any(n.endswith((".png", ".wav")) for n in python), sorted(python)
     for language in ("c", "rust"):
         other = files[language]
         assert other["log.txt"].decode().splitlines() == python["log.txt"].decode().splitlines(), language
         assert set(other) == set(python), language
         assert [n for n in python if other[n] != python[n]] == [], language
+
+
+def test_the_sound_demo_plays_silently_in_every_language(rust_demos, c_demos):
+    """Through a real output, which plays in real time, but one that needs no sound card. A block is silent when the demo
+    holds the mixer at that very moment: now and then one may be, in a debug build on a busy machine."""
+    programs = {"python": [sys.executable, demo_path("sound_demo.py")], "c": [c_demos("sound_demo")],
+                "rust": [os.path.join(rust_demos, "sound_demo")]}
+    for language, command in programs.items():
+        r = run([*command, "--silent"], timeout=60)
+        assert r.returncode == 0, f"{language}: {r.stdout}{r.stderr}"
+        assert "sound output open: 48000 Hz, 2 channel(s)\n" in r.stdout, r.stdout
+        done = re.search(r"^(\d+) blocks, \d+ frames; (\d+) blocks lost to contention, 0 to panics$", r.stdout, re.M)
+        assert done and int(done[2]) * 100 <= int(done[1]), f"{language}: {r.stdout}"
 
 
 RUNS = [pytest.param(language, name, args, id=f"{language} {name} {' '.join(args)}".strip())
@@ -115,11 +131,12 @@ RUNS = [pytest.param(language, name, args, id=f"{language} {name} {' '.join(args
 
 @pytest.mark.skipif(not os.environ.get("DISPLAY") and sys.platform != "darwin", reason="needs a display (try xvfb-run)")
 @pytest.mark.parametrize("language,name,args", RUNS)
-def test_the_rust_and_c_versions_run_in_a_window(language, name, args, rust_demos, c_demos):
+def test_the_rust_and_c_versions_run_in_a_window(language, name, args, rust_demos, c_demos, tmp_path):
     if (name == "bounce_gpu" or "--gpu" in args) and not (gpu.HAS_WINDOW and GPU):
         pytest.skip("libbrightkiln has no GPU window support")
     program = os.path.join(rust_demos, name) if language == "rust" else c_demos(name)
-    r = run([program, "--frames", "20", *args], timeout=120)
+    folder = ["--dir", str(tmp_path / "files")] if name in ("audio_demo", "data_demo") else []
+    r = run([program, "--frames", "20", *args, *folder], timeout=120)
     if r.returncode != 0 and "could not open" in r.stderr and not REQUIRE:
         pytest.skip(f"no window available here: {r.stderr.strip().splitlines()[-1]}")
     assert r.returncode == 0, r.stdout + r.stderr

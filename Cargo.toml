@@ -53,7 +53,7 @@ path = "demos/editor/image_editor.rs"
 [[example]]
 name = "sound_demo"
 path = "demos/audio/sound_demo.rs"
-required-features = ["audio"]
+required-features = ["window", "audio"]
 
 [[example]]
 name = "bounce"
@@ -113,6 +113,16 @@ required-features = ["window"]
 [[example]]
 name = "ecs_demo"
 path = "demos/ecs/ecs_demo.rs"
+required-features = ["window"]
+
+[[example]]
+name = "audio_demo"
+path = "demos/audio/audio_demo.rs"
+required-features = ["window", "audio"]
+
+[[example]]
+name = "data_demo"
+path = "demos/data/data_demo.rs"
 required-features = ["window"]
 
 [[example]]

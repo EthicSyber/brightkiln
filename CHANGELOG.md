@@ -515,6 +515,14 @@
   checkbox; its greeting lay over the key hints, and in a small window the overlay lay over the HUD. `editor_demo`'s
   properties panel cut off its inputs and component names. `ecs_demo`'s ship started, and came back, drawn pointing right
   while it fired up.
+- 0.36 5b5: `audio_demo`, `data_demo` and `sound_demo` in Rust, C and Python, so every demo is now whole in each language.
+  `audio_demo.txt` and `data_demo.txt` are the scripts the three play for `--out FOLDER`; the audio demos also write what
+  would have been heard (`heard.wav`, `sound.wav`), rendered from the mixer by hand, and the data demo every file it made,
+  all the same byte for byte. `sound_demo` takes `--silent` (no sound card needed). The Rust and C tutorials send readers
+  to the demos of their own language. No library code changed.
+- 0.36 5b5, fixed on the way: in `data_demo` a node opened in one document's tree opened the node with the same number in
+  the others (each document now keeps its own), an edited node claimed to be read from "line 0, column 0", and the
+  inspector cut off "attributes"; `audio_demo` drew its last line partly below the window.
 
 ## 0.35.0 (2026-12-11)
 

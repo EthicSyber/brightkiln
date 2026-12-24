@@ -4261,7 +4261,8 @@ bk.display.quit()
 
 `demos/audio/audio_demo.py` is a complete example: a ball whose jumps, coins and bumps come from the side of the room
 they happen on, a hum that follows it, music that fades out, pauses and goes under water, an echo, volume keys and drum
-pads. It runs on a fixed step driven by input actions, so its tests render its mixer by hand and check what it played.
+pads. It runs on a fixed step driven by input actions, so its tests render its mixer by hand and check what it played. `python3 demos/audio/sound_demo.py` plays an arpeggio and a short beat from a
+soundboard.
 
 ### Pitfalls
 

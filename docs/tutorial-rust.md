@@ -354,7 +354,7 @@ for the display's refresh, `Mailbox` waits too but always shows the newest frame
 (the least delay, but it can tear). Open it with `vsync: VsyncMode::Mailbox.into()` in its options, or switch at any
 time with `set_vsync(mode)`, which returns the mode it got: a system without the one you asked for gives `Fifo`.
 
-`python3 demos/windows/window_demo.py` shows all of this live: a panel that reflows as the window changes, with the
+`cargo run --release --example window_demo` shows all of this live: a panel that reflows as the window changes, with the
 mode, sizes, scale, vsync and monitors, and the monitor's video modes to pick from.
 
 On macOS 26, a debug build of your own program panics when it asks about a monitor ("invalid message send ... expected
@@ -692,9 +692,9 @@ released when focus is lost, and your "held" state can never get stuck. A good g
 
 ### Try it
 
-`python3 demos/input/input_demo.py` shows everything above live: every key you press (by name, code and scancode), the
-modifiers, the pointer, the wheel, the typed text and a log of events. It is the quickest way to see what a particular
-keyboard or mouse reports. Add `--gpu` for the GPU window.
+`cargo run --release --example input_demo` shows everything above live: every key you press (by name, code and
+scancode), the modifiers, the pointer, the wheel, the typed text and a log of events. It is the quickest way to see what
+a particular keyboard or mouse reports. Add `--gpu` for the GPU window.
 
 ## 7. The callback loop: `run()`
 
@@ -1290,7 +1290,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-`demos/windows/sprite_demo.py` is a larger version of all this, in a software or GPU window (`--gpu`).
+`demos/windows/sprite_demo.rs` is a larger version of all this, in a software or GPU window (`--gpu`).
 
 ## 12. Input actions
 
@@ -1528,7 +1528,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 `unbind` removes one binding exactly as given. When the clash is part of a binding (one key of a pair such as `keys a
 d`, or half of a stick), find the one that `overlaps` it among `bindings(id)` and remove that.
-`demos/input/actions_demo.py` is a complete controls screen: it rebinds with the keyboard, the mouse or a pad, takes an
+`demos/input/actions_demo.rs` is a complete controls screen: it rebinds with the keyboard, the mouse or a pad, takes an
 axis as a stick or as two keys or buttons, asks what to do about a clash, saves, loads and resets to the defaults. The
 [reference](reference.md#bindings-text) has the bindings text in full.
 
@@ -1792,7 +1792,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Two things this small version leaves out, which `demos/collision/collide_demo.py` shows. Standing on a slope, gravity
+Two things this small version leaves out, which `demos/collision/collide_demo.rs` shows. Standing on a slope, gravity
 pulls the player a little into it each frame and the slide turns that into creeping down the slope; the demo keeps a
 standing player on the ground with a short cast straight down instead of gravity. And a slide turns walking into a
 too-steep slope into climbing it slowly; the demo walks with a plain cast there, which just stops.
@@ -2041,9 +2041,9 @@ coins (sensors) and bullets whose cast mask leaves out the coins and the player.
 - Teleporting a body with `set_position` keeps its velocity; set that to zero too if it should arrive still.
 - Pairs of static bodies are never reported in `World::contacts()`: level pieces that overlap are fine.
 
-`python3 demos/collision/collide_demo.py` puts all of this together: a platformer and a top-down room (Tab switches; F1
-shows the grid cells, outlines, contacts and normals). B drops crates and balls into the world, coins are sensors, and
-the player is a kinematic body moved with move-and-slide that pushes the crates it walks into.
+`cargo run --release --example collide_demo` puts all of this together: a platformer and a top-down room (Tab switches;
+F1 shows the grid cells, outlines, contacts and normals). B drops crates and balls into the world, coins are sensors,
+and the player is a kinematic body moved with move-and-slide that pushes the crates it walks into.
 
 ## 14. Camera and tilemaps
 
@@ -2500,11 +2500,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 - `World::clear()` removes the collider's bodies too; make a new collider afterwards rather than syncing the old one.
 - A parallax camera is a copy: make it again after every `update`, or the backdrop lags a frame behind.
 
-`python3 demos/tiles/tilemap_demo.py` puts it all together: a scrolling platformer whose level is tile text with flipped
-and turned tiles, a faded background layer and covers over a secret room and a hidden attic that fade and hide. The
-camera follows with a dead zone and a follow speed inside the level's bounds, zooms about the mouse and shakes on hard
-landings. A tile collider keeps the level in a physics world; crumbling blocks (a bridge over a chasm, stepping stones
-over spikes, and a roof that drops you into the attic) fall when stood on and grow back. Hills and distant clouds
+`cargo run --release --example tilemap_demo` puts it all together: a scrolling platformer whose level is tile text with
+flipped and turned tiles, a faded background layer and covers over a secret room and a hidden attic that fade and hide.
+The camera follows with a dead zone and a follow speed inside the level's bounds, zooms about the mouse and shakes on
+hard landings. A tile collider keeps the level in a physics world; crumbling blocks (a bridge over a chasm, stepping
+stones over spikes, and a roof that drops you into the attic) fall when stood on and grow back. Hills and distant clouds
 scroll behind it through `parallax`.
 
 ## 15. Particles
@@ -2966,7 +2966,7 @@ The settings live in presets too (`collision bounce`, `restitution 0.45`, `frict
   replays drift.
 - `BlendMode::Add` brightens, so it vanishes on a white background. Use `Alpha` for dark things like smoke.
 
-`python3 demos/particles/particles_demo.py` puts it together: a fountain of sprite-sheet droplets, a torch you carry
+`cargo run --release --example particles_demo` puts it together: a fountain of sprite-sheet droplets, a torch you carry
 whose flame you can switch between local and world space, explosions on demand (sparks that glow and bounce off the
 hills, smoke that drifts up), and snow drifting over a parallax backdrop, all through a following, zooming camera, with
 live particle counts. Every effect is a preset file in `demos/particles/presets/`; edit one and press P to see it. Press
@@ -3360,7 +3360,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-`demos/ui/ui_demo.py` keeps its light theme in `demos/ui/themes/light.txt` and reloads it with F5.
+`demos/ui/ui_demo.rs` keeps its light theme in `demos/ui/themes/light.txt` and reloads it with F5.
 
 ### Fonts and images
 
@@ -3670,9 +3670,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-`demos/ui/ui_demo.py` puts all of this together: a settings panel with every kind of widget next to a small game in a
+`demos/ui/ui_demo.rs` puts all of this together: a settings panel with every kind of widget next to a small game in a
 viewport with a HUD over it, theme and scale switching, keyboard, mouse and gamepad navigation, in a window that
-follows its size at the screen's pixel density, with the UI's cursor. `demos/input/actions_demo.py`
+follows its size at the screen's pixel density, with the UI's cursor. `demos/input/actions_demo.rs`
 builds its controls screen from these widgets.
 
 ### Immediate style: a panel as code
@@ -5116,7 +5116,7 @@ a level saved from one loads in the others.
 - A long decimal like `0.10000000000000000001` reads as the nearest `f64`.
 - `as_i64` gives `None` for a float: read a number that may be either with `as_f64`.
 
-`python3 demos/data/data_demo.py` puts it all together: a level read from JSON entities, a CSV tile grid and XML
+`cargo run --release --example data_demo` puts it all together: a level read from JSON entities, a CSV tile grid and XML
 settings, shown in a tree with an inspector to edit values; F1 writes every document in every format with sizes and
 a round-trip check, F2 streams a large file with a progress bar, F3 cycles through broken files showing each
 error's line and column, and F4 saves the ECS world inside a save document and loads it back.
@@ -5435,9 +5435,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-`demos/audio/audio_demo.py` is a complete example: a ball whose jumps, coins and bumps come from the side of the room
+`demos/audio/audio_demo.rs` is a complete example: a ball whose jumps, coins and bumps come from the side of the room
 they happen on, a hum that follows it, music that fades out, pauses and goes under water, an echo, volume keys and drum
-pads. In Rust, `cargo run --release --example sound_demo` plays an arpeggio and a short beat from a soundboard.
+pads. `cargo run --release --example sound_demo` plays an arpeggio and a short beat from a soundboard.
 
 ### Pitfalls
 

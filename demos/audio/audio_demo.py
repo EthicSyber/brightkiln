@@ -13,7 +13,9 @@ music out, or starts it again; P pauses and resumes it. U puts the music under w
 bus) and E adds an echo to the sound effects (a delay on the effects bus). = and - (or the shoulder buttons) change the
 master volume. 1 to 4 play the soundboard's pads: a kick, a snare, a hi-hat and a drone that sounds while its key is
 held. Esc quits. `--frames N` quits after N frames; `--log-stalls` prints any long pause between frames; `--dir D`
-writes the music file to D (a temporary folder by default).
+writes the music file to D (a temporary folder by default); `--out FOLDER` opens no window and no sound card: it plays
+audio_demo.txt, a script of keys, and writes pictures, a log, the music and everything that would have been heard
+(heard.wav).
 
 How it is built:
 - `audio.AudioOutput.default()` opens the sound card; with `--silent`, or when there is no sound card, the demo uses
@@ -36,7 +38,7 @@ How it is built:
   and the kick share a choke group, so a kick cuts a ringing hi-hat short.
 
 The game runs on a fixed 1/60 s step, driven by input actions. It never renders sound itself, so tests can give it a
-plain `audio.Mixer`, step it, and render the mixer by hand to hear what it did.
+plain `audio.Mixer`, step it, and render the mixer by hand to hear what it did; `--out` does just that.
 """
 import os
 import shutil
@@ -57,6 +59,7 @@ FIELD = (20, HUD + 20, 520, H - HUD - 80)  # x, y, w, h of the room the ball mov
 PANEL_X = 560
 STEP = 1 / 60
 RATE = 48000
+TICK_FRAMES = RATE // 60  # the sound of one tick
 BALL_R, SPEED, JUMP_TICKS = 16, 240.0, 30
 COIN_R = 10
 COINS = [(120, 140), (430, 120), (300, 300), (90, 340), (470, 360), (250, 200), (60, 160), (400, 250)]
@@ -129,6 +132,8 @@ class Game:
 
     def __init__(self, mixer, folder):
         self.mixer = mixer
+        self.heard = None  # in a run without a sound card: what was heard so far, rendered tick by tick
+        self.font = bk.Font.builtin()
         self.rate = mixer.sample_rate
         self.music_path = os.path.join(folder, "music.wav")
         if not os.path.exists(self.music_path):
@@ -147,7 +152,7 @@ class Game:
         self.board = audio.Soundboard(mixer, "drums")
         for pad, sound in make_pads():
             self.board.add_pad(pad, sound)
-        self.running, self.log, self.keys = True, [], []
+        self.running, self.log, self.said, self.keys = True, [], [], []
         self.acc, self.ticks = 0.0, 0
         self.x, self.y = FIELD[0] + FIELD[2] / 2, FIELD[1] + FIELD[3] / 2
         self.vx = self.vy = 0.0
@@ -170,6 +175,7 @@ class Game:
         print(line, flush=True)
         self.log.append(line)
         del self.log[:-3]
+        self.said.append(line)
 
     # -- sound
     def pan(self):
@@ -249,7 +255,7 @@ class Game:
             m.set_bypassed(self.echo, not m.is_bypassed(self.echo))
             self.say(f"echo: {'on' if not m.is_bypassed(self.echo) else 'off'}")
         if edges & {"louder", "quieter"}:
-            self.master = round(max(0.0, min(1.5, self.master + (0.1 if "louder" in edges else -0.1))), 1)
+            self.master = max(0, min(15, demo.half_up(self.master * 10) + (1 if "louder" in edges else -1))) / 10
             m.set_master_volume(self.master)
             self.say(f"master volume: {self.master:.1f}")
         if "hum" in edges:
@@ -262,12 +268,14 @@ class Game:
                 self.say("hum: off")
         self.move(mx, my, "jump" in edges)
         if self.hum is not None:  # a playing voice can be changed at any time
-            speed = (self.vx * self.vx + self.vy * self.vy) ** 0.5
+            speed = demo.length(self.vx, self.vy)
             m.set_pan(self.hum, self.pan())
             m.set_pitch(self.hum, 0.75 + 0.75 * (1 - (self.y - FIELD[1]) / FIELD[3]))
             m.set_volume(self.hum, 0.15 + 0.6 * min(speed / SPEED, 1.0))
         if self.stream is not None:
             self.stream.pump()  # with reading="thread" (the default) a reader thread does this
+        if self.heard is not None:
+            self.heard.append(m.render(TICK_FRAMES))
 
     def move(self, mx, my, jump):
         self.vx, self.vy = mx * SPEED, my * SPEED
@@ -302,8 +310,24 @@ class Game:
         t = self.jump_left / JUMP_TICKS
         return int(40 * 4 * t * (1 - t))
 
+    def state(self):
+        """Where everything is, for a script's log."""
+        m = self.mixer
+        at = f" at {m.position(self.music):.3f}" if self.music is not None else ""
+        lit = [self.board.pad(i).name for i in range(len(self.board)) if self.board.is_active(i)]
+
+        def on(yes):
+            return "on" if yes else "off"
+
+        return (f"tick {self.ticks}: ball {self.x:.3f}, {self.y:.3f}, pan {self.pan():.3f}, lift {self.lift()}, coins "
+                f"{self.coins}, jumps {self.jumps}, bumps {self.bumps}, music {self.music_state()}{at}, under water "
+                f"{on(not m.is_bypassed(self.underwater))}, echo {on(not m.is_bypassed(self.echo))}, hum "
+                f"{on(self.hum is not None)}, volume {self.master:.1f}, voices {m.voice_count}, pads "
+                f"{' '.join(lit) or 'none'}, running: {'yes' if self.running else 'no'}")
+
     # -- drawing
-    def draw(self, target, font):
+    def draw(self, target, font=None):
+        font = font or self.font
         target.fill(BG)
         x0, y0, w, h = FIELD
         bk.draw.rect(target, ROOM, FIELD)
@@ -323,7 +347,7 @@ class Game:
                   (10, 12), 14, DIM)
         self.draw_panel(target, font)
         for i, line in enumerate(self.log):
-            font.draw(target, line, (x0, H - 16 - 18 * (len(self.log) - 1 - i)), 14, TEXT)
+            font.draw(target, line, (x0, H - 20 - 18 * (len(self.log) - 1 - i)), 14, TEXT)
 
     def draw_panel(self, target, font):
         m, x, y = self.mixer, PANEL_X, HUD + 20
@@ -376,6 +400,16 @@ def open_output(silent):
 def main():
     argv = sys.argv[1:]
     opts, use_gpu = demo.Options(argv), "--gpu" in argv
+    if opts.out:
+        golden = demo.Golden(opts.out)
+        with audio.Mixer(RATE, 2) as mixer:
+            game = Game(mixer, opts.out)
+            game.heard = audio.AudioBuffer(RATE, 2, 0)
+            demo.play(golden, demo.read_text(demo.beside(__file__, "audio_demo.txt")), game, (W, H))
+            game.heard.save_wav(golden.path("heard.wav"))
+            game.close()
+        golden.close()
+        return
     folder = argv[argv.index("--dir") + 1] if "--dir" in argv else tempfile.mkdtemp(prefix="bk_audio_demo_")
     own_folder = "--dir" not in argv
     os.makedirs(folder, exist_ok=True)
@@ -390,6 +424,7 @@ def main():
 
     def frame(target):
         game.step(stats.tick(), pads)
+        game.said.clear()
         game.draw(target, font)
         return game.running and (opts.frames is None or stats.frames < opts.frames)
 
