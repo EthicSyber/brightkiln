@@ -105,7 +105,8 @@ fn scripts_run_through_c_as_from_rust() {
         let cache = dir.join("thumbs");
         std::fs::create_dir_all(&root).unwrap();
         let (rs, cs) = (root.to_str().unwrap(), cache.to_str().unwrap());
-        let places = format!(r#"[{{"name": "Root", "path": "{rs}", "kind": "bookmark"}}]"#);
+        // (`{:?}` quotes a path for JSON: Windows' separators need escaping)
+        let places = format!(r#"[{{"name": "Root", "path": {rs:?}, "kind": "bookmark"}}]"#);
         let mut z = o;
         (z.files_root, z.files_root_len) = (rs.as_ptr() as *const c_char, rs.len());
         (z.thumbnail_cache, z.thumbnail_cache_len) = (cs.as_ptr() as *const c_char, cs.len());

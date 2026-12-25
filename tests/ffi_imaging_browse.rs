@@ -42,6 +42,11 @@ fn bytes(p: &Path) -> Vec<u8> {
     p.to_str().unwrap().as_bytes().to_vec()
 }
 
+/// A path as a JSON string, quotes and all (Windows' separators need escaping).
+fn json(p: &Path) -> String {
+    format!("{:?}", p.to_str().unwrap())
+}
+
 /// Calls a (buf, cap, &len) function, growing the buffer until the whole result fits.
 fn text(f: impl Fn(*mut u8, usize, *mut usize) -> i32) -> String {
     let mut cap = 16;
@@ -172,7 +177,7 @@ fn details_and_thumbnails_now_and_on_workers() {
         ok(bk_img_infos_free(inf));
 
         // thumbnails on workers through a disk cache: the second thumbnailer finds them on disk
-        let o = format!(r#"{{"threads": 2, "disk": "{}", "disk_min_file": 0}}"#, cache.to_str().unwrap());
+        let o = format!(r#"{{"threads": 2, "disk": {}, "disk_min_file": 0}}"#, json(&cache));
         let mut sources = Vec::new();
         for _pass in 0..2 {
             let mut t = null_mut();
@@ -274,8 +279,8 @@ fn a_save_dialog_through_c() {
         let mut ui = null_mut();
         ok(bk_ui_new(1000, 680, &mut ui));
         let o = format!(
-            r#"{{"mode": "save", "name": "Untitled", "browser": {{"folder": "{}", "watch_ms": 0, "system_places": []}}}}"#,
-            d.to_str().unwrap()
+            r#"{{"mode": "save", "name": "Untitled", "browser": {{"folder": {}, "watch_ms": 0, "system_places": []}}}}"#,
+            json(&d)
         );
         let mut dlg = null_mut();
         ok(bk_img_file_dialog_new(ui, o.as_ptr() as *const c_char, o.len(), null(), null(), &mut dlg));
@@ -356,8 +361,7 @@ fn the_browser_panel_through_c_shares_a_thumbnailer() {
         let mut t = null_mut();
         let to = br#"{"threads": 1, "disk": ""}"#;
         ok(bk_img_thumbnailer_new(to.as_ptr() as *const c_char, to.len(), &mut t));
-        let o =
-            format!(r#"{{"folder": "{}", "view": "grid", "watch_ms": 0, "system_places": []}}"#, d.to_str().unwrap());
+        let o = format!(r#"{{"folder": {}, "view": "grid", "watch_ms": 0, "system_places": []}}"#, json(&d));
         let mut b = null_mut();
         ok(bk_img_browser_new(ui, BK_UI_ROOT, o.as_ptr() as *const c_char, o.len(), t, null(), &mut b));
         // the thumbnailer handle can go: the panel keeps its share

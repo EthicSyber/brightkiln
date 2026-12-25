@@ -820,8 +820,12 @@ It stands in until Web Kiln builds the real site in 0.38, which keeps the same p
      line ends kept by `.gitattributes`. The `rust` job took over an hour on Linux: it builds with `opt-level = 1` now,
      which halves it, and one run shows every failure (`--no-fail-fast`, `--keep-going`). Time limits about twice the times seen.
      Found while timing that: a race in `View` (its last chunks lost, and a waiter left waiting), fixed.
-     `sound_demo` lost 14 blocks of 1159 on a Mac runner: item 3 below. Open: Windows'
-     integration tests, which have not run yet; Mac runners, which GitHub often has none of. `test_all.sh` once CI is green.
+     `sound_demo` lost 14 blocks of 1159 on a Mac runner: item 3 below. Open: Mac runners,
+     which GitHub often has none of. `test_all.sh` once CI is green.
+   - **1d** (done): the third run's failures, all on Windows, where the integration tests ran for the first time (everything
+     else passed): tests that took a name with a dot for hidden, a folder opened to set its date, paths put into JSON
+     unescaped and `/` at the end of a completed folder for granted, two that still wanted `\` where files now have `/`,
+     and `audit_api.py` reading its files in the system's own encoding. Nothing in the library.
      Each sub-piece is pushed after `test_quick.sh`, since CI runs on a push.
 2. PyPI: `pip install brightkiln`, the GPU renderer included. The bindings are ctypes, so one py3-none wheel per platform:
    macOS arm64 and x86_64, Windows x86_64, Linux x86_64 and aarch64. `_load()` in `python/brightkiln/__init__.py` already looks

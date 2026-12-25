@@ -28,6 +28,7 @@
 - Soundboards: reading and converting sounds no longer holds the mixer. From C and Python that is so for `add_pad`,
   `set_pad_sound`, loading a board and saving one; in Rust there are `Soundboard::prepare` (with `PreparedBoard::build`),
   `add_prepared_pad` and `set_prepared_pad_sound`. An output frees unloaded sounds after it has let go of the mixer.
+- CI: the browse, editor and batch tests run on Windows as well as on Linux and the Mac.
 - `.gitattributes`: a checkout has the files' own bytes on every system (Git for Windows would change their line ends).
 
 ## 0.36.0 (2026-12-24)

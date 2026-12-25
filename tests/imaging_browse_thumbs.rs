@@ -402,7 +402,9 @@ fn disk_cache() {
     let name = f.file_name().unwrap().to_str().unwrap().to_string();
     assert_eq!(name.len(), 36);
     let d = imaging::decode(&std::fs::read(&f).unwrap(), &OpenOptions::default()).unwrap();
-    assert_eq!(d.meta.text_value("bk:path"), pic.to_str());
+    // (with `/` on Windows too, so that a cache's keys are the same on every system)
+    let key = pic.to_str().unwrap().replace(std::path::MAIN_SEPARATOR, "/");
+    assert_eq!(d.meta.text_value("bk:path"), Some(key.as_str()));
     assert_eq!(d.meta.text_value("bk:bucket"), Some("128"));
     #[cfg(unix)]
     {

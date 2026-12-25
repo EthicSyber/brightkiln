@@ -23,6 +23,35 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 /// 2026-01-02 03:04:00 UTC.
 const WHEN: u64 = 1_767_323_040;
 
+/// Makes an entry whose name starts with `.` hidden: on Windows that takes the attribute, the name alone does nothing.
+#[cfg(not(windows))]
+fn hide(_: &Path) {}
+
+#[cfg(windows)]
+fn hide(p: &Path) {
+    use std::os::windows::fs::MetadataExt;
+    std::process::Command::new("attrib").arg("+h").arg(p).status().unwrap();
+    assert!(std::fs::metadata(p).unwrap().file_attributes() & 2 != 0, "{} is not hidden", p.display());
+}
+
+/// Opens a file or folder to set its date. (Windows opens a folder only when asked to, and wants the right to change.)
+#[cfg(not(windows))]
+fn open_for_date(p: &Path) -> std::fs::File {
+    std::fs::File::open(p).unwrap()
+}
+
+#[cfg(windows)]
+fn open_for_date(p: &Path) -> std::fs::File {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    std::fs::File::options()
+        .access_mode(FILE_WRITE_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(p)
+        .unwrap()
+}
+
 /// A fresh folder of pictures: `Holiday/` (holding `inner.png`), `.secret.png` (hidden), `beach.qoi` (160x90),
 /// `notes.txt`, `portrait.png` (90x150), `sunset.png` (240x90), every date `WHEN` plus its index in minutes.
 fn folder(path: &Path) -> PathBuf {
@@ -45,9 +74,9 @@ fn folder(path: &Path) -> PathBuf {
     let names = [".secret.png", "beach.qoi", "notes.txt", "portrait.png", "sunset.png", "Holiday"];
     for (i, n) in names.iter().enumerate() {
         let t = UNIX_EPOCH + Duration::from_secs(WHEN + 60 * i as u64);
-        let f = std::fs::File::options().read(true).open(path.join(n)).unwrap();
-        let _ = f.set_modified(t);
+        open_for_date(&path.join(n)).set_modified(t).unwrap();
     }
+    hide(&path.join(".secret.png"));
     path.to_path_buf()
 }
 
@@ -799,6 +828,7 @@ fn tab_completes_a_typed_path() {
     shortcut(&mut ui, BK_K_L, Mods::NONE);
     flush(&mut ui, &mut d);
     let base = format!("{}/", dir.display());
+    let sep = std::path::MAIN_SEPARATOR; // a folder completed ends with the system's own
     let tab = |ui: &mut Ui, d: &mut FileDialog, text: &str| {
         ui.set_text(f, text).unwrap();
         ui.focus(f).unwrap();
@@ -806,7 +836,7 @@ fn tab_completes_a_typed_path() {
         flush(ui, d);
         ui.text(f).unwrap().to_string()
     };
-    assert_eq!(tab(&mut ui, &mut d, &format!("{base}Ho")), format!("{base}Holiday/"));
+    assert_eq!(tab(&mut ui, &mut d, &format!("{base}Ho")), format!("{base}Holiday{sep}"));
     assert_eq!(ui.focused(), Some(f), "Tab stays in the field");
     assert_eq!(tab(&mut ui, &mut d, &format!("{base}su")), format!("{base}sunset.png"));
     assert_eq!(tab(&mut ui, &mut d, &format!("{base}.s")), format!("{base}.secret.png"));
@@ -835,7 +865,7 @@ fn tab_completes_a_typed_path() {
     let got = tab(&mut ui, &mut d, &format!("{base}strass"));
     assert!([format!("{base}Straße"), format!("{base}STRASSE")].contains(&got), "{got}");
     // Relative to the folder shown.
-    assert_eq!(tab(&mut ui, &mut d, "Hol"), "Holiday/");
+    assert_eq!(tab(&mut ui, &mut d, "Hol"), format!("Holiday{sep}"));
     // Shift+Tab still moves the focus back.
     ui.key(BK_K_TAB, true, Mods::SHIFT);
     assert_ne!(ui.focused(), Some(f));

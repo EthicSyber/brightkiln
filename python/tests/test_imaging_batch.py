@@ -186,7 +186,7 @@ def test_folder_batches_and_report_text(tmp_path):
     assert rep.items[0].path.endswith("p0.png") and rep.items[0].outputs[0].path.endswith("p0.qoi")
     doc = json.loads(rep.to_text(base=str(tmp_path)))
     assert (doc["format"], doc["version"], doc["error_kind"]) == ("brightkiln_report", 1, None)
-    assert doc["items"][0]["path"] == os.path.join("in", "p0.png") and doc["items"][0]["error_kind"] is None
+    assert doc["items"][0]["path"] == "in/p0.png" and doc["items"][0]["error_kind"] is None
     rep.save(tmp_path / "report.json")
     assert json.load(open(tmp_path / "report.json")) == doc
     text = b.to_text(base=str(tmp_path))

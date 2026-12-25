@@ -1,7 +1,10 @@
-# piece 0.36.1 3: sound dropouts (a short wait for the mixer, soundboards made ready outside the lock)
-lib audio::
-doc audio::
-c audio_smoke.c -DBK_AUDIO
-pytest test_audio.py
-pytest test_demo_versions.py
+# piece 0.36.1 1d: CI's third run (tests on Windows; nothing in the library)
+lib imaging::batch::text
+test api_conventions
+test ffi_editor
+test ffi_imaging_browse
+test imaging_browse
+test imaging_browse_dialog
+test imaging_browse_thumbs
+pytest test_imaging_batch.py
 features default

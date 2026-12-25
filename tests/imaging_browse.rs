@@ -31,6 +31,17 @@ fn set_time(p: &Path, secs: u64) {
     f.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(secs)).unwrap();
 }
 
+/// Makes an entry whose name starts with `.` hidden: on Windows that takes the attribute, the name alone does nothing.
+#[cfg(not(windows))]
+fn hide(_: &Path) {}
+
+#[cfg(windows)]
+fn hide(p: &Path) {
+    use std::os::windows::fs::MetadataExt;
+    std::process::Command::new("attrib").arg("+h").arg(p).status().unwrap();
+    assert!(std::fs::metadata(p).unwrap().file_attributes() & 2 != 0, "{} is not hidden", p.display());
+}
+
 #[test]
 fn filters_hidden_and_order() {
     let d = temp("filters");
@@ -51,6 +62,8 @@ fn filters_hidden_and_order() {
     ] {
         touch(&d, n, size);
     }
+    hide(&d.join(".hidden folder"));
+    hide(&d.join(".secret.png"));
     let read = |o: &ListOptions| names(&Listing::read(&d, o).unwrap());
     let o = ListOptions::default();
     assert_eq!(

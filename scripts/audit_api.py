@@ -21,7 +21,7 @@ import sys
 args = [a for a in sys.argv[1:] if a != "--check"]
 check = "--check" in sys.argv[1:]
 root = args[0] if args else os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-hdr = open(os.path.join(root, "include/brightkiln.h")).read()
+hdr = open(os.path.join(root, "include/brightkiln.h"), encoding="utf-8").read()
 hdr_nc = re.sub(r"/\*.*?\*/", "", hdr, flags=re.S)
 hdr_nc = re.sub(r"//[^\n]*", "", hdr_nc)
 funcs = {}
@@ -80,7 +80,7 @@ py = ""
 for d, _, fs in os.walk(os.path.join(root, "python/brightkiln")):
     for f in fs:
         if f.endswith(".py"):
-            py += open(os.path.join(d, f)).read()
+            py += open(os.path.join(d, f), encoding="utf-8").read()
 prefixes = set(re.findall(r'["\'](bk_\w+_)["\']', py))
 quoted = set(re.findall(r'["\'](\w+)["\']', py))
 # C calls Python does without on purpose: it builds the struct itself, generates its key table from the same source,
@@ -112,12 +112,12 @@ for d, _, fs in os.walk(os.path.join(root, "src")):
         if not f.endswith(".rs") or f.startswith("ffi") or "tests" in f:
             continue
         p = os.path.join(d, f)
-        for m in re.finditer(r"pub\((?:crate|super|in [\w:]+)\)\s+(?:const\s+)?(?:unsafe\s+)?fn\s+(\w+)", open(p).read()):
+        for m in re.finditer(r"pub\((?:crate|super|in [\w:]+)\)\s+(?:const\s+)?(?:unsafe\s+)?fn\s+(\w+)", open(p, encoding="utf-8").read()):
             pubcrate.setdefault(m.group(1), []).append(os.path.relpath(p, root))
 ffi_src = {}
 for f in os.listdir(os.path.join(root, "src")):
     if f.startswith("ffi") and f.endswith(".rs"):
-        ffi_src[f] = open(os.path.join(root, "src", f)).read()
+        ffi_src[f] = open(os.path.join(root, "src", f), encoding="utf-8").read()
 for name, where in sorted(pubcrate.items()):
     users = [f for f, s in ffi_src.items() if re.search(r"[.:]" + name + r"\s*[(:<]", s)]
     if users and len(name) > 3:

@@ -1746,7 +1746,7 @@ fn the_report_document() {
     assert_eq!(root.get("version").unwrap().as_i64(), Some(1));
     let items = root.get("items").unwrap();
     let (a, bad) = (items.at(0).unwrap(), items.at(1).unwrap());
-    assert_eq!(a.get("path").unwrap().as_str(), Some(Path::new("in").join("a.qoi").to_str().unwrap()));
+    assert_eq!(a.get("path").unwrap().as_str(), Some("in/a.qoi"), "`/` on Windows too");
     assert_eq!(a.get("error_kind").unwrap().kind(), crate::data::Kind::Null);
     let crate::imaging::batch::ItemStatus::Failed(e) = &r.items[1].status else { panic!("{:?}", r.items[1].status) };
     assert_eq!(e.kind, ErrorKind::Format);

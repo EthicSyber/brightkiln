@@ -2386,3 +2386,10 @@ GitHub). None of this applies on the maintainer's Mac.
 - Hold times: `play` 0.2 us, `press` 0.2 us, a 0.3 s pad of another rate 14 ms, freeing 5 s of sound up to 5 ms.
 - `AudioOutput`'s mutex is not fair: a program calling without a pause kept the audio thread out, so `lock_mixer` lets it go
   first (`Shared::wanted`).
+
+## CI's third run (0.36.1, 1d)
+
+- Tests on Windows: a name starting with `.` is not hidden there (`hide` in the browse tests sets the attribute); a folder
+  opens only with `FILE_FLAG_BACKUP_SEMANTICS`, and setting a date wants `FILE_WRITE_ATTRIBUTES` (`open_for_date`); a path in
+  JSON needs its `\` escaped (`{:?}` does it); Python's `open` without `encoding` reads cp1252.
+- Real times: `rust` 24 (Linux), 31 (Mac) and 32 minutes (Windows), Python 12 to 21, docs 7 to 10, `gpu` 9, header 9.
