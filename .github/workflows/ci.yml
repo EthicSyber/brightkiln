@@ -32,8 +32,11 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo clippy --all-targets --no-default-features -- -D warnings
-      - run: cargo test --no-default-features --tests   # the doc tests are the docs job's
-      - run: cargo test --tests
+      # The tests run after a lint too: a new clippy's complaint should not hide what they would show.
+      - if: success() || failure()
+        run: cargo test --no-default-features --tests   # the doc tests are the docs job's
+      - if: success() || failure()
+        run: cargo test --tests
       - name: golden-image diffs on failure
         if: failure()
         uses: actions/upload-artifact@v4
@@ -89,6 +92,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y $LINUX_DEPS
       - run: cargo build --release
       - run: pip install pytest hypothesis python-xlib scipy   # scipy is a test-only reference (audio filter check)
+      - if: matrix.os == 'ubuntu-latest'      # what the image reference tests compare with: one job runs them
+        run: pip install pillow psd-tools pyora
       - if: runner.os == 'Linux'
         env:   # the docs job runs test_docs.py on every system; here only the oldest Python does too
           DOCS: ${{ matrix.py != '3.9' && '--ignore=python/tests/test_docs.py' || '' }}
@@ -132,7 +137,7 @@ jobs:
           RUSTC_BOOTSTRAP: "1"
           RUSTDOCFLAGS: "-Zunstable-options --merge-doctests=yes"
       - run: cargo build --release --features gpu
-      - run: pip install pytest
+      - run: pip install pytest numpy   # numpy: imaging.md's example of Raster.edit
       - name: Python and C examples, links and names
         if: runner.os == 'Linux'
         run: xvfb-run -a python -m pytest python/tests/test_docs.py python/tests/test_demo_files.py -q -rs --durations=10
@@ -158,13 +163,16 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y $LINUX_DEPS mesa-vulkan-drivers libvulkan1 vulkan-tools
       - run: vulkaninfo --summary
       - run: cargo clippy --features gpu --all-targets -- -D warnings
-      - run: cargo test --no-default-features --features gpu --test gpu_golden
+      - if: success() || failure()         # after a lint too, as in the rust job
+        run: cargo test --no-default-features --features gpu --test gpu_golden
         env:
           BRIGHTKILN_REQUIRE_GPU: "1"      # fail, rather than skip, if the driver is missing
-      - run: xvfb-run -a cargo test --features gpu --test gpu_window
+      - if: success() || failure()
+        run: xvfb-run -a cargo test --features gpu --test gpu_window
         env:
           BRIGHTKILN_REQUIRE_DISPLAY: "1"  # a window that cannot open is a failure here
       - name: Python and C GPU API, window and screen tests
+        if: success() || failure()
         run: |
           pip install pytest hypothesis python-xlib
           cargo build --release --features gpu

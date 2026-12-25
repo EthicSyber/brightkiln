@@ -2349,3 +2349,17 @@ GitHub). None of this applies on the maintainer's Mac.
   even inside code), and `2**32` outside code (bold).
 - `Swatinem/rust-cache` saves all of `target/`, with most files that are not cargo's taken out: the second `pages` run got back a
   `target/site` without its `search.json`, which `build_site.py` refused to empty. That workflow uses no cache.
+
+## CI's first run (0.36.1, 1a)
+
+- CI's clippy is newer than the Mac's (1.101 against 1.99) and cannot be installed here. `extend(x.drain(..))` between two
+  `VecDeque`s is `extend_with_drain`: use `append`. An index loop over a part of a list: `(a..).zip(&v[a..=b])`.
+- `cargo clippy --all-targets --keep-going --message-format short` without `-D warnings` lists every lint, tests and demos too,
+  where CI stops at the library.
+- Python at exit: only modules something still holds have their names set to None, the last imported first, and
+  `sys.stderr` goes last, taking later complaints with it. To see a `__del__` fail there, keep the object in a module older
+  than the library and hold both modules from `sys` (`test_handles.py`). A `__del__`, or the `close` it calls, takes the
+  library's function as a default argument (`_free=_L.bk_..._free`); the test finds a class that does not.
+- Rust 1.100's `char` methods are Unicode 18.0 (`char::UNICODE_VERSION`), our tables 17.0: a test that compares the two has to
+  treat what 17.0 leaves unassigned on its own.
+- Both Rust suites in debug, as CI's `rust` job runs them: 27 minutes headless and 28 with the default features, on two cores.

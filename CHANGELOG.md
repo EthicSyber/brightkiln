@@ -9,6 +9,11 @@
   IDs quoted here and in `dev/` are those of the repository's rewritten history.
 - Fixed in the docs, found by building them: a line in the image editor's guide that Markdown read as a quotation, formulas in
   the C guide that it broke into lists, and powers (`2**32`) in the Python reference that it read as bold.
+- Python: objects still alive when the interpreter exits are freed quietly. 25 classes (`Surface`, `Font`, `Control`, `ui.Ui`,
+  most of `imaging` and `browse`) could print "Exception ignored in ... `__del__`" then, their module's names being gone.
+- CI: what its first run showed. The tests run after a lint that fails, one job installs what the image reference tests
+  compare with, and `test_paths.py` no longer tries a name Windows cannot have,
+  and the case folding test holds when Rust's own Unicode version is newer than the library's 17.0.
 
 ## 0.36.0 (2026-12-24)
 

@@ -61,7 +61,7 @@ pub fn check_events(input: &[u8]) {
 }
 
 /// A C string from a text that ends in `\0`. (`c""` literals stop cbindgen 0.26.)
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
+#[cfg_attr(any(windows, not(feature = "window")), allow(dead_code))]
 pub(crate) fn c_text(s: &'static str) -> *const std::ffi::c_char {
     assert!(s.ends_with('\0'));
     s.as_ptr() as *const std::ffi::c_char

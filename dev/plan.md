@@ -808,6 +808,14 @@ It stands in until Web Kiln builds the real site in 0.38, which keeps the same p
 1. CI: fix what the first run shows (the Windows code and the docs job have never run there), set the time limits, add what
    is missing: `header-and-c-abi` builds 7 of the C smoke tests `test_all.sh` runs (none of imaging, text, UI or platform),
    and the weekly `fuzz` list stops at 0.32's targets.
+   - **1a** (done): the first run's failures. Clippy 1.101's two lints, `c_text` unused on Windows, the `__del__`s that needed
+     their module at exit, `test_paths.py`'s probe on Windows, numpy for the docs job, and (found here) the case folding
+     test, which took Rust's Unicode version for ours; and the tests run even when a lint
+     fails, as the rust and gpu jobs had shown nothing past clippy. No macOS runner was free for two jobs.
+   - **1b**: all 19 C smoke tests CI lacks (the ones with a GPU part in the `gpu` job), the fuzz targets taken from
+     `cargo fuzz list` over about 12 jobs, the actions off Node 20.
+   - **1c**: what the second run shows, then time limits at about twice each job's real time. `test_all.sh` after it.
+     Each sub-piece is pushed after `test_quick.sh`, since CI runs on a push.
 2. PyPI: `pip install brightkiln`, the GPU renderer included. The bindings are ctypes, so one py3-none wheel per platform:
    macOS arm64 and x86_64, Windows x86_64, Linux x86_64 and aarch64. `_load()` in `python/brightkiln/__init__.py` already looks
    beside the package first. Needed: `pyproject.toml`, a wheel build script, a CI job that builds, installs on a clean

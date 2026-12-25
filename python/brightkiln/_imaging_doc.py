@@ -544,10 +544,10 @@ class Document:
         _check(_L.bk_img_doc_new(_uint(width, "width"), _uint(height, "height"), _DEPTHS[depth], ctypes.byref(h)))
         return cls._adopt(h.value)
 
-    def __del__(self):
+    def __del__(self, _free=_L.bk_img_doc_free):
         h, self._h = getattr(self, "_h", None), None
         if h:
-            _L.bk_img_doc_free(h)
+            _free(h)
 
     @property
     def _handle(self):
@@ -1733,10 +1733,10 @@ class Script:
         self._h = handle
         return self
 
-    def __del__(self):
+    def __del__(self, _free=_L.bk_img_script_free):
         h, self._h = getattr(self, "_h", None), None
         if h:
-            _L.bk_img_script_free(h)
+            _free(h)
 
     @classmethod
     def from_text(cls, text, base=None):
@@ -1832,11 +1832,11 @@ class FilterPreview:
     def __exit__(self, *exc):
         self.close()
 
-    def close(self):
+    def close(self, _free=_L.bk_img_preview_free):
         """Cancels the preview and frees it (waiting for its thread); later calls fail."""
         h, self._h = getattr(self, "_h", None), None
         if h:
-            _L.bk_img_preview_free(h)
+            _free(h)
 
     def _live(self):
         if not self._h:
@@ -1899,10 +1899,10 @@ class Renderer:
         _check(_L.bk_img_renderer_new(ctypes.byref(h)))
         self._h = h.value
 
-    def __del__(self):
+    def __del__(self, _free=_L.bk_img_renderer_free):
         h, self._h = getattr(self, "_h", None), None
         if h:
-            _L.bk_img_renderer_free(h)
+            _free(h)
 
     def render(self, doc, rect=None, control=None):
         """As `Document.render`, taking unchanged tiles from what it kept."""
@@ -2121,10 +2121,10 @@ class RenderCache:
         self._h = handle
         return self
 
-    def __del__(self):
+    def __del__(self, _free=_L.bk_img_cache_free):
         h, self._h = getattr(self, "_h", None), None
         if h:
-            _L.bk_img_cache_free(h)
+            _free(h)
 
     @property
     def stats(self):
@@ -2279,11 +2279,11 @@ class View:
     def __exit__(self, *exc):
         self.close()
 
-    def close(self):
+    def close(self, _free=_L.bk_img_view_free):
         """Stops the drawing and frees the view (waiting for its thread); later calls fail."""
         h, self._h = getattr(self, "_h", None), None
         if h:
-            _L.bk_img_view_free(h)
+            _free(h)
 
     def _live(self):
         if not self._h:
@@ -2769,11 +2769,11 @@ class Tools:
     def __exit__(self, *exc):
         self.close()
 
-    def close(self):
+    def close(self, _free=_L.bk_img_tools_free):
         """Frees the controller; later calls fail."""
         h, self._h = getattr(self, "_h", None), None
         if h:
-            _L.bk_img_tools_free(h)
+            _free(h)
 
     def _live(self):
         if not self._h:

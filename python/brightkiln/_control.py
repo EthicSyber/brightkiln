@@ -55,10 +55,10 @@ class Control:
         self._h = h.value
         self.threads = threads
 
-    def __del__(self):
+    def __del__(self, _free=_L.bk_control_free):
         h, self._h = getattr(self, "_h", None), None
         if h:
-            _L.bk_control_free(h)
+            _free(h)
 
     @property
     def threads(self):

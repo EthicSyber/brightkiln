@@ -1626,11 +1626,11 @@ class Ui:
         self._h = h.value
         self._ev = None
 
-    def close(self):
+    def close(self, _free=_L.bk_ui_free):
         """Free the native Ui now (it is also freed when the object is collected). Later calls raise."""
         h, self._h = getattr(self, "_h", None), None
         if h:
-            _L.bk_ui_free(h)
+            _free(h)
 
     def __del__(self):
         self.close()

@@ -174,10 +174,10 @@ class Profile:
         self._h = handle
         return self
 
-    def __del__(self):
+    def __del__(self, _free=_L.bk_img_profile_free):
         h, self._h = getattr(self, "_h", None), None
         if h:
-            _L.bk_img_profile_free(h)
+            _free(h)
 
     @classmethod
     def parse(cls, data):
@@ -369,10 +369,10 @@ class Transform:
         _check(_L.bk_img_transform_new(s._h, d._h, ctypes.byref(h)))
         self._h = h.value
 
-    def __del__(self):
+    def __del__(self, _free=_L.bk_img_transform_free):
         h, self._h = getattr(self, "_h", None), None
         if h:
-            _L.bk_img_transform_free(h)
+            _free(h)
 
     @property
     def is_identity(self):

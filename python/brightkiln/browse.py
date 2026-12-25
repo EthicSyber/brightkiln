@@ -326,7 +326,7 @@ class Folder(_Handle):
     how often, in seconds, the folder is read again on a worker thread (0: only when `refresh` asks); `poll` takes
     in what it found. Fails when the folder cannot be read. Its entries: ``len(f)``, ``f[i]``, ``iter(f)``."""
 
-    _free = staticmethod(lambda h: _L.bk_img_folder_free(h))
+    _free = _L.bk_img_folder_free
 
     def __init__(self, path, watch=0.0, **options):
         p, o = _path(path, "folder path"), _opts(options)
@@ -430,7 +430,7 @@ class Infos(_Handle):
     """File details read on worker threads (`threads` 0: one per core, at most 4): `request` them under keys,
     `poll` the answers."""
 
-    _free = staticmethod(lambda h: _L.bk_img_infos_free(h))
+    _free = _L.bk_img_infos_free
 
     def __init__(self, threads=0):
         h = c_void_p()
@@ -492,7 +492,7 @@ class Thumbnailer(_Handle):
     `max_pixels`, `flatten_documents`. One can be shared with `FileDialog` and `Browser`: each polls only its
     own."""
 
-    _free = staticmethod(lambda h: _L.bk_img_thumbnailer_free(h))
+    _free = _L.bk_img_thumbnailer_free
 
     def __init__(self, **options):
         o, h = _opts(options), c_void_p()
@@ -542,7 +542,7 @@ class DiskCache(_Handle):
     """A thumbnail disk cache in `folder` (made private to its owner on Unix) of at most `max_bytes`. A picture's
     thumbnail is kept in a file named by the MD5 of its path, a 0 byte and the size bucket (`file_for`)."""
 
-    _free = staticmethod(lambda h: _L.bk_img_disk_cache_free(h))
+    _free = _L.bk_img_disk_cache_free
 
     def __init__(self, folder, max_bytes=256 * 1024 * 1024):
         p, h = _path(folder, "folder"), c_void_p()
@@ -675,7 +675,7 @@ class FileDialog(_OnUi):
     `open()` it, give it every event (`handle`: a `DialogResult` when the user is done, else None) and call
     `update()` each frame."""
 
-    _free = staticmethod(lambda h: _L.bk_img_file_dialog_free(h))
+    _free = _L.bk_img_file_dialog_free
     _state_fn, _set_state_fn = _L.bk_img_file_dialog_state, _L.bk_img_file_dialog_set_state
     _go_fn, _update_fn, _busy_fn = _L.bk_img_file_dialog_go, _L.bk_img_file_dialog_update, _L.bk_img_file_dialog_busy
     _folder_fn, _places_fn = _L.bk_img_file_dialog_folder, _L.bk_img_file_dialog_user_places
@@ -765,7 +765,7 @@ class Browser(_OnUi):
     `thumbnailer` and `display` as `FileDialog`'s. Give it every event (`handle`: a `BrowserEvent` or None) and
     call `update()` each frame."""
 
-    _free = staticmethod(lambda h: _L.bk_img_browser_free(h))
+    _free = _L.bk_img_browser_free
     _state_fn, _set_state_fn = _L.bk_img_browser_state, _L.bk_img_browser_set_state
     _go_fn, _update_fn, _busy_fn = _L.bk_img_browser_go, _L.bk_img_browser_update, _L.bk_img_browser_busy
     _folder_fn, _places_fn = _L.bk_img_browser_folder, _L.bk_img_browser_user_places

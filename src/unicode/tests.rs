@@ -846,6 +846,11 @@ fn case_folding() {
         assert_eq!(fold_case(&f), f, "{c:?} folds once");
         changed += usize::from(f != s);
         most = most.max(f.len() as isize - 3 * s.len() as isize);
+        // A newer Rust may know cases of characters that these tables' version leaves unassigned: they fold to themselves.
+        if general_category(c) == GeneralCategory::Unassigned {
+            assert_eq!(f, s, "{c:?}");
+            continue;
+        }
         // Either case folds alike (but for the characters whose one-to-one mapping the folding leaves out).
         if f.chars().count() == 1 && !matches!(c, 'ı' | '\u{13A0}'..='\u{13FD}' | '\u{AB70}'..='\u{ABBF}') {
             let lower: String = c.to_lowercase().collect();

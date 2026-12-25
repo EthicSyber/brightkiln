@@ -504,10 +504,10 @@ class Surface:
         self._h, self._owned = handle, False
         return self
 
-    def __del__(self):
+    def __del__(self, _free=_L.bk_surface_free):
         h, self._h = getattr(self, "_h", None), None
         if h and getattr(self, "_owned", False):
-            _L.bk_surface_free(h)
+            _free(h)
 
     @property
     def _handle(self):
@@ -785,10 +785,10 @@ class Font:
         p = _L.bk_font_builtin_data(ctypes.byref(n))
         return ctypes.string_at(p, n.value)
 
-    def __del__(self):
+    def __del__(self, _free=_L.bk_font_free):
         h, self._h = getattr(self, "_h", None), None
         if h:
-            _L.bk_font_free(h)
+            _free(h)
 
     @staticmethod
     def _px(size):

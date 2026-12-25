@@ -179,9 +179,9 @@ impl TextEditor {
         let r = self.rich.as_mut()?;
         r.out = OnceCell::new();
         let mut removed: RunLines = Vec::with_capacity(l1 - l0 + 1);
-        for l in l0..=l1 {
+        for (l, line) in (l0..).zip(&r.runs[l0..=l1]) {
             let (s, e) = (if l == l0 { c0 } else { 0 }, if l == l1 { c1 } else { usize::MAX });
-            removed.push(cut(&r.runs[l], s, e));
+            removed.push(cut(line, s, e));
         }
         let mut new = match ins {
             Ins::Given(g) => g,

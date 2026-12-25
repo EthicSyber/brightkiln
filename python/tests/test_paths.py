@@ -18,6 +18,8 @@ unix = pytest.mark.skipif(sys.platform == "win32", reason="names that are not UT
 
 
 def _raw_names_work():
+    if sys.platform == "win32":  # names are UTF-16 there, and Python refuses bytes that are not UTF-8
+        return False
     import tempfile
     with tempfile.TemporaryDirectory() as d:
         try:

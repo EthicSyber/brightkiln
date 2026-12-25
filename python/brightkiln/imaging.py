@@ -554,10 +554,10 @@ class Raster:
         self._h = handle
         return self
 
-    def __del__(self):
+    def __del__(self, _free=_L.bk_img_raster_free):
         h, self._h = getattr(self, "_h", None), None
         if h:
-            _L.bk_img_raster_free(h)
+            _free(h)
 
     @property
     def _handle(self):
@@ -820,10 +820,10 @@ class Meta:
         self._h = handle
         return self
 
-    def __del__(self):
+    def __del__(self, _free=_L.bk_img_meta_free):
         h, self._h = getattr(self, "_h", None), None
         if h:
-            _L.bk_img_meta_free(h)
+            _free(h)
 
     def copy(self):
         """A copy."""
@@ -1369,10 +1369,10 @@ class Animation:
         self._h = handle
         return self
 
-    def __del__(self):
+    def __del__(self, _free=_L.bk_img_anim_free):
         h, self._h = getattr(self, "_h", None), None
         if h:
-            _L.bk_img_anim_free(h)
+            _free(h)
 
     @classmethod
     def from_raster(cls, raster, meta=None):
@@ -2290,10 +2290,10 @@ class Pipeline:
         self._h = handle
         return self
 
-    def __del__(self):
+    def __del__(self, _free=_L.bk_img_pipeline_free):
         h, self._h = getattr(self, "_h", None), None
         if h:
-            _L.bk_img_pipeline_free(h)
+            _free(h)
 
     @classmethod
     def from_text(cls, text, base="", pictures=None):
@@ -2497,10 +2497,10 @@ class Report:
         self.items = items
         return self
 
-    def __del__(self):
+    def __del__(self, _free=_L.bk_img_report_free):
         h, self._h = getattr(self, "_h", None), None
         if h:
-            _L.bk_img_report_free(h)
+            _free(h)
 
     def __repr__(self):
         return f"<imaging.Report {self.summary}>"
@@ -2538,10 +2538,10 @@ class Batch:
         self._h = handle
         return self
 
-    def __del__(self):
+    def __del__(self, _free=_L.bk_img_batch_free):
         h, self._h = getattr(self, "_h", None), None
         if h:
-            _L.bk_img_batch_free(h)
+            _free(h)
 
     @classmethod
     def from_text(cls, text, base="", pictures=None):

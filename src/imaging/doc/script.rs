@@ -624,7 +624,7 @@ impl History {
             if changed {
                 self.redo.clear();
             }
-            self.undo.extend(p.undo.drain(..));
+            self.undo.append(&mut p.undo);
             self.redo.append(&mut p.redo);
             self.account();
         }
