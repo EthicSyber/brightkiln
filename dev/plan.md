@@ -826,6 +826,11 @@ It stands in until Web Kiln builds the real site in 0.38, which keeps the same p
      else passed): tests that took a name with a dot for hidden, a folder opened to set its date, paths put into JSON
      unescaped and `/` at the end of a completed folder for granted, two that still wanted `\` where files now have `/`,
      and `audit_api.py` reading its files in the system's own encoding. Nothing in the library.
+   - **1e** (done): the first run of the weekly jobs. No fuzz target was built (the jobs lacked the X11 packages the window
+     layer needs), so none has run on GitHub yet; `sanitizers` and `coverage` ran out of time (`opt-level = 1` now, and long
+     limits until their real times are known); and a test of cancelling that a busy Mac could finish first. Open: `miri`,
+     which cannot end in 45 minutes: the library's headless tests take 171 s on one thread without it, and it is hundreds
+     of times slower. Which tests it should run is to be decided.
      Each sub-piece is pushed after `test_quick.sh`, since CI runs on a push.
 2. PyPI: `pip install brightkiln`, the GPU renderer included. The bindings are ctypes, so one py3-none wheel per platform:
    macOS arm64 and x86_64, Windows x86_64, Linux x86_64 and aarch64. `_load()` in `python/brightkiln/__init__.py` already looks
@@ -851,6 +856,10 @@ It stands in until Web Kiln builds the real site in 0.38, which keeps the same p
 
 ### Later
 
+- After 0.37: a command line, as two tools. `scripts/bk` for development, wrapping the scripts there are (apply a tarball,
+  quick and full checks, CI's logs, C smoke tests, fuzzing). A `brightkiln` command for users: `info`, `convert`, `batch`,
+  `edit`, `new`; it needs a proposal first, as its names are a promise. `build` (packaging a finished game) is a version of
+  its own.
 - Start of 0.37: one set of modifier bits (breaking), with the deprecated C names going. `bk_ui_key` takes `BK_UI_MOD_*`
   (Ctrl 1, Shift 2, Alt 4), window events give `BK_MOD_*` (Shift 1, Ctrl 2, Alt 4): passing one for the other compiles and
   does the wrong thing.

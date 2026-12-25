@@ -513,18 +513,19 @@ fn cancel_stops_a_step_while_it_runs() {
     assert_eq!(unsafe { bk_img_apply(cr, null(), p, n, null(), c, &mut out) }, BK_ERR_CANCELLED);
     assert_eq!(error_kind(), BK_IMG_E_CANCELLED);
     ok(unsafe { bk_control_reset(c) });
-    // set from another thread while long steps run: each stops part way (blur, diffusion, quantize)
+    // Set from another thread while long steps run: each stops part way (blur, diffusion, resampling, quantize). Each
+    // takes 2 seconds or more with a little optimisation, as a busy machine can wake the other thread 150 ms late.
     let ch = c as usize;
     let huge = c_raster(&photo(3000, 3000));
     for (img, t) in [
-        (cr, r#"{"gaussian_blur": {"sigma_x": 60, "method": "exact"}}"#),
+        (huge, r#"{"gaussian_blur": {"sigma_x": 60, "method": "exact"}}"#),
         (
             huge,
             r#"{"convert": {"format": {"mode": "indexed", "depth": "u8"}, "palette": [[0, 0, 0, 255], [255, 255, 255, 255], [255, 0, 0, 255]], "dither": {"diffusion": {"kernel": "stucki", "serpentine": false}}}}"#,
         ),
         (
-            cr,
-            r#"{"transform": {"matrix": [0.3, 0.1, 0, -0.1, 0.3, 0], "sampler": "lanczos3", "frame": {"rect": [0, 0, 4000, 4000]}}}"#,
+            huge,
+            r#"{"transform": {"matrix": [1.3, 0.1, 0, -0.1, 1.3, 0], "sampler": "lanczos3", "frame": {"rect": [0, 0, 4000, 4000]}}}"#,
         ),
         (huge, r#"{"quantize": {"colors": 200, "refine": 50}}"#),
     ] {

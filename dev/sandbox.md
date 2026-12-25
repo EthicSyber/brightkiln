@@ -2393,3 +2393,12 @@ GitHub). None of this applies on the maintainer's Mac.
   opens only with `FILE_FLAG_BACKUP_SEMANTICS`, and setting a date wants `FILE_WRITE_ATTRIBUTES` (`open_for_date`); a path in
   JSON needs its `\` escaped (`{:?}` does it); Python's `open` without `encoding` reads cp1252.
 - Real times: `rust` 24 (Linux), 31 (Mac) and 32 minutes (Windows), Python 12 to 21, docs 7 to 10, `gpu` 9, header 9.
+
+## The weekly jobs' first run (0.36.1, 1e)
+
+- `gh run view --log-failed` leaves out jobs that ran out of time: get those with `gh run view --job <id> --log`.
+- The fuzz crate has the `window` feature, so a Linux machine needs the X11 packages (`LINUX_DEPS` in `ci.yml`) to build it.
+- The library's 714 headless tests take 171 s on one thread here (`RUSTC_BOOTSTRAP=1 <test program> -Zunstable-options
+  --report-time --test-threads=1`); 593 of them take 0.5 s together. The longest: `bands_give_the_whole_images_pixels` 62 s.
+- A test that cancels work from another thread needs work of seconds: that thread woke about 150 ms late on a Mac runner.
+- "The job was not acquired by Runner of type hosted" is GitHub having no machine: run the job again.

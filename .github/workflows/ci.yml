@@ -199,7 +199,7 @@ jobs:
 
   sanitizers:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 120   # not known yet: 45 was too little without optimisation
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     steps:
       - uses: actions/checkout@v7
@@ -214,6 +214,7 @@ jobs:
         env:
           RUSTFLAGS: "-Zsanitizer=address"
           RUSTDOCFLAGS: "-Zsanitizer=address -Zunstable-options --merge-doctests=yes"
+          CARGO_PROFILE_DEV_OPT_LEVEL: "1"    # as the rust job's: without it the tests do not end in 45 minutes
           CARGO_PROFILE_DEV_DEBUG: line-tables-only
           CARGO_INCREMENTAL: "0"
 
@@ -229,6 +230,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@nightly
+      - run: sudo apt-get update && sudo apt-get install -y $LINUX_DEPS   # the fuzz crate builds the window layer
       - run: cargo install cargo-fuzz --locked
       - name: Fuzz this job's targets
         run: |
@@ -250,7 +252,7 @@ jobs:
 
   coverage:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 90   # not known yet: 30 was too little without optimisation
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     steps:
       - uses: actions/checkout@v7
@@ -263,7 +265,7 @@ jobs:
           df -h /
       # Coverage needs no debug info (it has its own mapping); full debug info for every test binary filled the disk.
       - run: cargo llvm-cov --no-default-features --lcov --output-path lcov.info
-        env: { CARGO_PROFILE_DEV_DEBUG: "0", CARGO_INCREMENTAL: "0" }
+        env: { CARGO_PROFILE_DEV_OPT_LEVEL: "1", CARGO_PROFILE_DEV_DEBUG: "0", CARGO_INCREMENTAL: "0" }
       - uses: actions/upload-artifact@v7
         with: { name: lcov, path: lcov.info }
 

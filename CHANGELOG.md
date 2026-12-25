@@ -29,6 +29,7 @@
   `set_pad_sound`, loading a board and saving one; in Rust there are `Soundboard::prepare` (with `PreparedBoard::build`),
   `add_prepared_pad` and `set_prepared_pad_sound`. An output frees unloaded sounds after it has let go of the mixer.
 - CI: the browse, editor and batch tests run on Windows as well as on Linux and the Mac.
+- CI: the weekly fuzz jobs have the packages their targets need to build, and the sanitizer and coverage jobs time to end.
 - `.gitattributes`: a checkout has the files' own bytes on every system (Git for Windows would change their line ends).
 
 ## 0.36.0 (2026-12-24)

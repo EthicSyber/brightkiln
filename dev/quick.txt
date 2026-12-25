@@ -1,10 +1,3 @@
-# piece 0.36.1 1d: CI's third run (tests on Windows; nothing in the library)
-lib imaging::batch::text
-test api_conventions
-test ffi_editor
-test ffi_imaging_browse
-test imaging_browse
-test imaging_browse_dialog
-test imaging_browse_thumbs
-pytest test_imaging_batch.py
+# piece 0.36.1 1e: the weekly jobs' first run (one test; nothing in the library)
+test ffi_imaging_ops
 features default
