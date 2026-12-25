@@ -2412,3 +2412,5 @@ GitHub). None of this applies on the maintainer's Mac.
   The library's own test program does not fit in memory that way with two compiles at once.
 - A `fuzz` job takes 13 to 17 minutes at 60 s a target; the weekly 300 s make that about 40.
 - A vector from two that nearly cancel has no direction left: use the difference of the two, not the unit of their sum.
+- CI sets `CARGO_TERM_COLOR=always`: a script that reads what cargo prints asks for `--color never`, and is tried here with
+  that variable set. (`miri.sh` found none of its names on GitHub.)

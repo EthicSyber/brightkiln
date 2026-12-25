@@ -1,6 +1,3 @@
-# piece 0.36.1 1g: strokes that turn straight back, and a leak in a test
-lib imaging::path
-test imaging_path_stroke
-test ffi_ui
+# piece 0.36.1 1h: Miri's script reads test names without colour (CI only; nothing in the library)
 pytest test_site.py
 features default

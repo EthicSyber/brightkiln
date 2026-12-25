@@ -836,6 +836,7 @@ It stands in until Web Kiln builds the real site in 0.38, which keeps the same p
      `stroke_outline` found a bug in the library: a round join at a line turning straight back took its middle from the sum of
      two opposite normals, which is rounding alone, and could cancel what the line covers. The leak the sanitizers reported was
      a test's own. That job goes on after a failure now (`--no-fail-fast`).
+   - **1h** (done): `scripts/miri.sh` read the test names with CI's colour codes in them, knew none, and ran nothing.
      Each sub-piece is pushed after `test_quick.sh`, since CI runs on a push.
 2. PyPI: `pip install brightkiln`, the GPU renderer included. The bindings are ctypes, so one py3-none wheel per platform:
    macOS arm64 and x86_64, Windows x86_64, Linux x86_64 and aarch64. `_load()` in `python/brightkiln/__init__.py` already looks

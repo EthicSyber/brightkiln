@@ -8,8 +8,8 @@ cd "$(dirname "$0")/.." || exit 1
 RUN="${BK_MIRI:-cargo miri nextest}"
 export MIRIFLAGS="${MIRIFLAGS:--Zmiri-disable-isolation}"   # files, clocks and the environment are the real ones
 SLOW=$(grep -v '^#' scripts/miri_slow.txt)
-# A name that no test has any more is a failure, so the list stays true.
-ALL=$($RUN list --no-default-features --lib --test ffi --ignore-default-filter --message-format oneline) || exit 1
+# A name that no test has any more is a failure, so the list stays true. (No colour, which CI turns on: its codes are in the names.)
+ALL=$($RUN list --no-default-features --lib --test ffi --ignore-default-filter --message-format oneline --color never) || exit 1
 FILTER="none()"
 stale=""
 for t in $SLOW; do
