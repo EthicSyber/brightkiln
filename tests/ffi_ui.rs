@@ -2446,9 +2446,9 @@ proptest! {
     fn c_text_editing_matches_rust(area in any::<bool>(), edits in proptest::collection::vec(edit(), 0..40)) {
         let mut ui = Ui::new(300, 200);
         let c = new_ui(300, 200);
-        let board: &'static std::sync::Mutex<Option<String>> = Box::leak(Box::new(std::sync::Mutex::new(None)));
+        let board: Box<std::sync::Mutex<Option<String>>> = Box::default(); // freed after the interface
         let cb = BkUiClipboard {
-            user: board as *const _ as *mut std::ffi::c_void,
+            user: &*board as *const std::sync::Mutex<Option<String>> as *mut std::ffi::c_void,
             get: Some(board_get),
             set: Some(board_set),
             release: None,

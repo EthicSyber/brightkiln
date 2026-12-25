@@ -199,7 +199,7 @@ jobs:
 
   sanitizers:
     runs-on: ubuntu-latest
-    timeout-minutes: 120   # not known yet: 45 was too little without optimisation
+    timeout-minutes: 120   # not known yet: it stopped at a failure after 18, about halfway
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     steps:
       - uses: actions/checkout@v7
@@ -210,7 +210,7 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h /
       # Line tables are enough for ASan's reports; full debug info for every test binary filled the disk.
-      - run: cargo test --no-default-features -Zbuild-std --target x86_64-unknown-linux-gnu
+      - run: cargo test --no-default-features -Zbuild-std --target x86_64-unknown-linux-gnu --no-fail-fast
         env:
           RUSTFLAGS: "-Zsanitizer=address"
           RUSTDOCFLAGS: "-Zsanitizer=address -Zunstable-options --merge-doctests=yes"
@@ -252,7 +252,7 @@ jobs:
 
   coverage:
     runs-on: ubuntu-latest
-    timeout-minutes: 90   # not known yet: 30 was too little without optimisation
+    timeout-minutes: 110
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     steps:
       - uses: actions/checkout@v7

@@ -443,8 +443,10 @@ fn corner(out: &mut Vec<P>, p: P, a: P, b: P, h: f64, join: Join) {
         }
         Join::Round => {
             if d < 0.0 {
-                // more than a quarter turn: through the direction of travel first
-                let m = if dot(add(na, nb), add(na, nb)) > 0.0 { unit(add(na, nb)) } else { a };
+                // more than a quarter turn: through its middle first. Turning almost straight back, the normals' sum is
+                // nothing but rounding and could point anywhere; the directions' difference is the same way and is long.
+                let sum = add(na, nb);
+                let m = if dot(sum, sum) > 1e-8 { unit(sum) } else { unit(sub(a, b)) };
                 arc(out, p, h, na, m, 0);
                 arc(out, p, h, m, nb, 0);
             } else {

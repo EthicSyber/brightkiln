@@ -182,6 +182,39 @@ fn round_joins_and_caps_follow_the_distance_rule() {
     }
 }
 
+/// Lines that go back over themselves: the round join at the turn once went round the wrong side, by rounding alone, and
+/// cancelled what the lines cover (found by fuzzing, 0.36.1).
+#[test]
+fn a_line_turning_straight_back_covers_all_of_itself() {
+    let r = Rect { x: 0, y: 0, w: 60, h: 60 };
+    for i in 0..400 {
+        // from (30, 30) out along a direction, back past the start by a third, then forward again
+        let (dx, dy) = ((i % 20) as f32 * 1.0625 - 10.0, (i / 20) as f32 * 1.0625 - 10.0);
+        let pts = [
+            [30.0, 30.0],
+            [30.0 + dx, 30.0 + dy],
+            [30.0 - dx / 3.0, 30.0 - dy / 3.0],
+            [30.0 + dx / 7.0, 30.0 + dy / 7.0],
+        ];
+        for (n, width) in [(3, 9.25f32), (4, 26.75)] {
+            let mut p = Path::new();
+            p.move_to(pts[0][0], pts[0][1]);
+            for q in &pts[1..n] {
+                p.line_to(q[0], q[1]);
+            }
+            let c = cov(&p.stroked(&style(width, Join::Round, Cap::Round)), r, true);
+            let f: Vec<[f64; 2]> = pts[..n].iter().map(|q| [q[0] as f64, q[1] as f64]).collect();
+            for (k, v) in c.iter().enumerate() {
+                let q = [(k % 60) as f64 + 0.5, (k / 60) as f64 + 0.5];
+                let d = f.windows(2).map(|s| seg_dist(q, s[0], s[1])).fold(f64::INFINITY, f64::min);
+                let h = width as f64 / 2.0;
+                assert!(d + 0.75 >= h || *v > 0.999, "{f:?} width {width}: {v} at {q:?}, {d} from the lines");
+                assert!(d <= h + 0.75 || *v < 1e-6, "{f:?} width {width}: {v} at {q:?}, {d} from the lines");
+            }
+        }
+    }
+}
+
 #[test]
 fn degenerate_and_hostile_paths() {
     // a lone point: a dot for round and square caps, nothing for butt

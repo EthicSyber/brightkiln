@@ -16,6 +16,7 @@ cargo +nightly fuzz run -O editor_app fuzz/corpus/editor_app fuzz/seeds/editor_a
   texts and widths, alignment, placeholders, compositions, window focus, caret theme keys, arrows with modifiers).
   `hidden-grid-new-scale` (0.36 2x) is the input that found thumbnail copies kept past a new scale by a grid not
   laid out.
+- `stroke_outline`: `straight_back` (0.36.1) is the input that found round joins cancelling a line that turns straight back.
 - `text_layout`: span headers (a first byte giving the span count, 13 bytes each) and mixed text: Latin with
   kerning pairs, accents, Cyrillic and Greek, CJK, emoji sequences and flags, Devanagari, Hebrew and Arabic,
   controls and invisible characters.

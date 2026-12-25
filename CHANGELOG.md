@@ -28,6 +28,9 @@
 - Soundboards: reading and converting sounds no longer holds the mixer. From C and Python that is so for `add_pad`,
   `set_pad_sound`, loading a board and saving one; in Rust there are `Soundboard::prepare` (with `PreparedBoard::build`),
   `add_prepared_pad` and `set_prepared_pad_sound`. An output frees unloaded sounds after it has let go of the mixer.
+- Fixed (from fuzzing `stroke_outline`): a stroke with round joins (`Path::stroked`, and shapes the editor outlines with it)
+  could have holes, or draw nothing in places, where a line turned straight back over itself, most often on a diagonal.
+  Other strokes come out as before, byte for byte.
 - CI: the browse, editor and batch tests run on Windows as well as on Linux and the Mac.
 - CI: the weekly fuzz jobs have the packages their targets need to build, and the sanitizer and coverage jobs time to end.
   Miri runs the quick tests, all but the 122 that `scripts/miri_slow.txt` names (`scripts/miri.sh`): it never got through them all.

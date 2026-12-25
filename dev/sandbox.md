@@ -2404,3 +2404,11 @@ GitHub). None of this applies on the maintainer's Mac.
 - "The job was not acquired by Runner of type hosted" is GitHub having no machine: run the job again.
 - Miri has no nightly here to run on; `BK_MIRI="cargo nextest" sh scripts/miri.sh` tries its list and choice of tests (2 s).
   `cargo install cargo-nextest --locked` takes 5 minutes.
+
+## The weekly jobs' second run (0.36.1, 1g)
+
+- Leaks can be found here without nightly: `RUSTC_BOOTSTRAP=1 RUSTFLAGS="-Zsanitizer=leak" cargo test -j1 --target
+  x86_64-unknown-linux-gnu --target-dir /tmp/lsan --test ...` (the standard library is not instrumented, which leaks do not need).
+  The library's own test program does not fit in memory that way with two compiles at once.
+- A `fuzz` job takes 13 to 17 minutes at 60 s a target; the weekly 300 s make that about 40.
+- A vector from two that nearly cancel has no direction left: use the difference of the two, not the unit of their sum.
