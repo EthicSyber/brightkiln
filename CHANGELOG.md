@@ -22,6 +22,12 @@
 - Fixed: a document view (`View`, `bk_img_view_*`) could go on saying that it was still drawing, with its last chunks missing,
   until something made it draw again, when the drawing ended at the very moment the program looked; and a wait on it from
   C or Python could then never return. The image editor's canvas could stay stale that way.
+- Sound output drops far fewer blocks. A call that held the mixer just as a block was due made it silent, a click of about 5
+  ms; the audio thread now waits for it for up to a quarter of the block, and never more than 2 ms. In a test that changes
+  something every 200 microseconds, 11 blocks of 750 were lost and now none; a hold of 10 ms still costs blocks.
+- Soundboards: reading and converting sounds no longer holds the mixer. From C and Python that is so for `add_pad`,
+  `set_pad_sound`, loading a board and saving one; in Rust there are `Soundboard::prepare` (with `PreparedBoard::build`),
+  `add_prepared_pad` and `set_prepared_pad_sound`. An output frees unloaded sounds after it has let go of the mixer.
 - `.gitattributes`: a checkout has the files' own bytes on every system (Git for Windows would change their line ends).
 
 ## 0.36.0 (2026-12-24)

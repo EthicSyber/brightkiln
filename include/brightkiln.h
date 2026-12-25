@@ -5747,7 +5747,7 @@ typedef struct {
    */
   uint64_t frames;
   /**
-   * Blocks that were silent because the program held the mixer at that moment.
+   * Blocks that were silent because the program held the mixer for too long.
    */
   uint64_t contended;
   /**

@@ -97,8 +97,10 @@ fn play(speakers: &mut impl Speakers) -> Result<()> {
     let mut board = Soundboard::new("demo beat");
     let kick_spec = PadSpec { polyphony: 1, ..PadSpec::new("kick") };
     let hat_spec = PadSpec { choke_group: Some(1), volume: 0.6, pan: 0.3, ..PadSpec::new("hat") };
-    let kick_pad = speakers.mixer(|m| board.add_pad(m, kick_spec, Some(&kick)))?;
-    let hat_pad = speakers.mixer(|m| board.add_pad(m, hat_spec, Some(&hat)))?;
+    // the sounds are made ready first: the speakers wait for no more than putting them in
+    let (kick, hat) = (Mixer::prepare_sound(rate, &kick)?, Mixer::prepare_sound(rate, &hat)?);
+    let kick_pad = speakers.mixer(|m| board.add_prepared_pad(m, kick_spec, Some(kick)))?;
+    let hat_pad = speakers.mixer(|m| board.add_prepared_pad(m, hat_spec, Some(hat)))?;
     for step in 0..16 {
         if step % 4 == 0 {
             speakers.mixer(|m| board.press(m, kick_pad))?;

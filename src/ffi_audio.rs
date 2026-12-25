@@ -360,7 +360,7 @@ pub struct BkOutputStatus {
     pub callbacks: u64,
     /// Frames it was given in all.
     pub frames: u64,
-    /// Blocks that were silent because the program held the mixer at that moment.
+    /// Blocks that were silent because the program held the mixer for too long.
     pub contended: u64,
     /// Blocks that were silent because the mixer panicked (this should be 0).
     pub panics: u64,
@@ -2016,7 +2016,10 @@ fn build_board(
     o: &mut *mut BkSoundboard,
 ) -> Result<i32, i32> {
     let mx = mixer(m)?;
-    let (board, problems) = mx.with(|m| Soundboard::build(m, layout, base, trusted)).map_err(AudioError::fail)?;
+    // the files are read and converted with the mixer free, so what is playing goes on
+    let prepared =
+        Soundboard::prepare(mx.with(|m| m.sample_rate()), layout, base, trusted).map_err(AudioError::fail)?;
+    let (board, problems) = mx.with(|m| prepared.build(m)).map_err(AudioError::fail)?;
     *o = new_board(mx, board, problems);
     Ok(BK_OK)
 }
@@ -2053,7 +2056,7 @@ pub unsafe extern "C" fn bk_sound_board_to_json(
 ) -> i32 {
     run(|| {
         let (o, n) = (out(out_data, "the bytes")?, out(out_len, "the length")?);
-        crate::ffi_handle::give_bytes(board(b)?.with(|b, m| b.layout(m).to_json()).into_bytes(), o, n);
+        crate::ffi_handle::give_bytes(board(b)?.with(|b, m| b.layout(m)).to_json().into_bytes(), o, n);
         Ok(BK_OK)
     })
 }
@@ -2063,7 +2066,7 @@ pub unsafe extern "C" fn bk_sound_board_to_json(
 pub unsafe extern "C" fn bk_sound_board_save(b: *const BkSoundboard, path: *const c_char, len: usize) -> i32 {
     run(|| {
         let path = named_path(path, len, "path")?;
-        board(b)?.with(|b, m| b.save(m, &path)).map_err(AudioError::fail)?;
+        board(b)?.with(|b, m| b.layout(m)).save(&path).map_err(AudioError::fail)?;
         Ok(BK_OK)
     })
 }
@@ -2166,7 +2169,16 @@ pub unsafe extern "C" fn bk_sound_board_add_pad(
         let o = out(index, "the pad number")?;
         let spec = pad_in(pad.as_ref().ok_or_else(|| fail(BK_ERR_NULL, "the pad is null"))?)?;
         let snd = if sound.is_null() { None } else { Some(snapshot(sound)?) };
-        *o = board(b)?.with(|b, m| b.add_pad(m, spec, snd.as_ref())).map_err(AudioError::fail)?;
+        let obj = board(b)?;
+        let rate = obj.mixer.with(|m| m.sample_rate());
+        // converted with the mixer free; a bad pad is still told before a bad sound
+        let sound = snd.map(|s| Mixer::prepare_sound(rate, &s)).transpose();
+        *o = obj
+            .with(|b, m| {
+                b.check_new_pad(m, &spec)?;
+                b.add_prepared_pad(m, spec, sound?)
+            })
+            .map_err(AudioError::fail)?;
         Ok(BK_OK)
     })
 }
@@ -2202,7 +2214,14 @@ pub unsafe extern "C" fn bk_sound_board_set_pad_sound(
 ) -> i32 {
     run(|| {
         let snd = snapshot(sound)?;
-        board(b)?.with(|b, m| b.set_pad_sound(m, index, &snd)).map_err(AudioError::fail)?;
+        let obj = board(b)?;
+        let rate = obj.mixer.with(|m| m.sample_rate());
+        let sound = Mixer::prepare_sound(rate, &snd);
+        obj.with(|b, m| {
+            b.check_pad(index)?;
+            b.set_prepared_pad_sound(m, index, sound?)
+        })
+        .map_err(AudioError::fail)?;
         Ok(BK_OK)
     })
 }

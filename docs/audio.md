@@ -1335,9 +1335,11 @@ arpeggio and a short beat from a soundboard.)
 | `status()` | blocks asked for, frames rendered, blocks lost to contention, blocks lost to a panic |
 | `stop()` | stops the output (dropping it does the same) |
 
-**The audio thread never waits.** It only *tries* to take the mixer. If your thread happens to hold it at that instant, that one
-block is silent (and counted in `status().contended`) instead of the device stalling. So keep the work inside `with_mixer`
-short, and do slow things (decoding a file, converting a sound) outside it. A panic in your closure does not stop the sound,
+**The audio thread hardly waits.** If your thread holds the mixer when a block is due, the audio thread waits for it a quarter
+of the block's own length, and never more than 2 ms. Held for longer, that block is silent (and counted in
+`status().contended`) instead of the device stalling. So keep the work inside `with_mixer` short, and do slow things (decoding
+a file, converting a sound) outside it: `load` does, and for a soundboard there are `Mixer::prepare_sound` with
+`add_prepared_pad`, and `Soundboard::prepare` for a whole layout. From C and Python every call does this by itself. A panic in your closure does not stop the sound,
 and a panic inside the mixer is caught and gives a silent block.
 
 ```rust
@@ -1685,7 +1687,7 @@ can be left out.
   (blocks are pulled in real time and thrown away), for tests and machines without sound. `bk_audio_output_mixer(out,
   &m)` gives the mixer it plays; `bk_audio_output_info(out, &rate, &channels)` (either may be null);
   `bk_audio_output_status(out, &st)` fills a `BkOutputStatus` (`callbacks`, `frames`, `contended`: blocks played as
-  silence because a call held the mixer, `panics`).
+  silence because a call held the mixer for too long, `panics`).
 - `bk_audio_stream_info(s, &rate, &channels, &frames)` gives what the file says (`frames` -1 if it does not say; any
   pointer may be null; works in every state) and `bk_audio_stream_format(s, buf, cap, &len)` its format's name (not
   zero-terminated). The rest of streaming is in [the C guide](c-api.md#audio).
@@ -1824,8 +1826,8 @@ Effects are checked against things they did not come from:
 What is not verified: how the reverb *sounds* (only its decay, density and width are measured), and anything by ear on real
 hardware.
 
-Sound output is checked in two halves. The logic that does not depend on a platform (the lock the audio thread only tries, the
-silent block when it is busy, panic and poisoning handling, starting and stopping, the counters, the real-time pacing of the
+Sound output is checked in two halves. The logic that does not depend on a platform (the audio thread's short wait for the lock, the
+silent block when it is busy for longer, panic and poisoning handling, starting and stopping, the counters, the real-time pacing of the
 silent device) is tested directly. The macOS glue is tested on every platform against a *fake* CoreAudio that insists on being
 used correctly: the calls in the order the real one needs, the sizes of the structures, the format set before the callback, the
 unit stopped before it is torn down, and everything released after any failure; and the sound that comes out of the callback is

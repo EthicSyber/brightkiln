@@ -2376,3 +2376,13 @@ GitHub). None of this applies on the maintainer's Mac.
 - On Windows: `File::open` of a folder fails (Access is denied); `SystemTime` steps by 100 ns; `Path::join` writes `\`, and
   paths compare and hash by their parts, so key a map by `PathBuf`, not by text.
 - A test that needs a worker to have taken its job waits for the job to say so, not for 50 ms (`hold` in browse's tests).
+
+## Sound dropouts (0.36.1, item 3)
+
+- Blocks lost of 750 in 4 seconds of silent output (release, two cores), before and after: 2 us held every 200 us, 11 and 0;
+  5 us held without a pause, 747 and 0; 100 us every 1 ms, 92 and 0; 500 us every 2 ms, 145 and 0; 1 ms every 5 ms, 150
+  and 0; 10 ms every 50 ms, 150 and 125; a pad of another rate added every 30 ms, 245 and 0 (prepared first).
+- `sound_demo` under load hardly shows it (1 block in 15,000 before): measure with a program that calls all the time.
+- Hold times: `play` 0.2 us, `press` 0.2 us, a 0.3 s pad of another rate 14 ms, freeing 5 s of sound up to 5 ms.
+- `AudioOutput`'s mutex is not fair: a program calling without a pause kept the audio thread out, so `lock_mixer` lets it go
+  first (`Shared::wanted`).

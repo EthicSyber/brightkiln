@@ -1366,8 +1366,9 @@ class AudioStream(_Handle):
 class AudioOutput(_Handle):
     """A mixer playing through the sound card. Use `default()` or `silent()`; change what plays through `.mixer`.
 
-    Keep the work done on `.mixer` short (play, stop, change a volume): while a call runs, the audio thread's next block
-    is silent. `mixer.load()` converts the sound before taking the mixer, so loading does not interrupt playback."""
+    The audio thread waits up to 2 ms for a call on `.mixer` to end; a block kept waiting longer is silent (`status()`
+    counts them). Loading sounds, pads and boards reads and converts them before taking the mixer, so it does not
+    interrupt playback."""
 
     _free = _L.bk_audio_output_free
     _what = "audio output"

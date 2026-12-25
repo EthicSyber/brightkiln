@@ -820,7 +820,7 @@ It stands in until Web Kiln builds the real site in 0.38, which keeps the same p
      line ends kept by `.gitattributes`. The `rust` job took over an hour on Linux: it builds with `opt-level = 1` now,
      which halves it, and one run shows every failure (`--no-fail-fast`, `--keep-going`). Time limits about twice the times seen.
      Found while timing that: a race in `View` (its last chunks lost, and a waiter left waiting), fixed.
-     Open: `sound_demo` lost 14 blocks of 1159 on a Mac runner, which is item 3 below and not the test's fault; Windows'
+     `sound_demo` lost 14 blocks of 1159 on a Mac runner: item 3 below. Open: Windows'
      integration tests, which have not run yet; Mac runners, which GitHub often has none of. `test_all.sh` once CI is green.
      Each sub-piece is pushed after `test_quick.sh`, since CI runs on a push.
 2. PyPI: `pip install brightkiln`, the GPU renderer included. The bindings are ctypes, so one py3-none wheel per platform:
@@ -831,8 +831,11 @@ It stands in until Web Kiln builds the real site in 0.38, which keeps the same p
    2026-12-24: project `brightkiln`, repository `EthicSyber/brightkiln`, workflow `release.yml`, environment `pypi` (the
    upload job has to match all four, with `id-token: write`). TestPyPI needs one of its own. The first upload is what
    takes the name.
-3. Sound dropouts: a call that holds the mixer when the sound thread wants it makes that block silent (about 5 ms, which can
-   be heard); `sound_demo` loses one now and then, and more than the 1% its test allows on CI's Macs (1c). Handing changes over without a shared lock would end it (0.36 5b5).
+3. Sound dropouts, moved ahead of PyPI (**done**, option A): the audio thread waits up to a quarter of a block (2 ms at most)
+   for the mixer, and the slow parts of soundboards and unloading are out of the lock. A hold of up to 1 ms costs nothing now
+   (it lost up to all of the blocks); one of 10 ms still does, as does a program paused in the middle of a hold.
+   Option C for later, if that is ever heard: no shared lock at all, the program's changes going to the audio thread as
+   messages. `with_mixer` hands out the mixer itself, so it needs a version that may break things.
 4. Small gaps between languages: `audio::analysis` from C and Python (the audio guide's "Measuring sound" is Rust only);
    `SaveFormat::write` from C and Python (one call to save a document as a save dialog's result says); constants for the
    cursor's grab modes in C; names of gamepad buttons and axes in Rust and C; drawing an emitter or a particle set in one

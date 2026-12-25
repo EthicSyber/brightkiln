@@ -37,7 +37,8 @@
 use super::buffer::AudioBuffer;
 use super::decode::decode_file;
 use super::json::{self, Json};
-use super::mixer::{BusId, Loop, Mixer, PlayOptions, SoundId, VoiceId, BK_MIXER_MAX_BUSES, BK_MIXER_MAX_VOLUME};
+use super::mixer::{BusId, Loop, Mixer, PlayOptions, PreparedSound, SoundId, VoiceId};
+use super::mixer::{BK_MIXER_MAX_BUSES, BK_MIXER_MAX_TOTAL_SAMPLES, BK_MIXER_MAX_VOLUME};
 use super::AudioError;
 use std::path::{Component, Path, PathBuf};
 
@@ -459,6 +460,40 @@ impl Soundboard {
         spec: PadSpec,
         sound: Option<&AudioBuffer>,
     ) -> Result<usize, AudioError> {
+        self.check_new_pad(mixer, &spec)?;
+        let sound = sound.map(|s| Mixer::prepare_sound(mixer.sample_rate(), s)).transpose()?;
+        self.add_prepared_pad(mixer, spec, sound)
+    }
+
+    /// [`Soundboard::add_pad`] with a sound converted before by [`Mixer::prepare_sound`], so that an output's mixer is held
+    /// only for a moment.
+    ///
+    /// ```
+    /// use brightkiln::audio::mixer::Mixer;
+    /// use brightkiln::audio::output::AudioOutput;
+    /// use brightkiln::audio::soundboard::{PadSpec, Soundboard};
+    /// use brightkiln::audio::synth::{tone, Waveform};
+    /// let output = AudioOutput::start_silent(48000, 2).unwrap();
+    /// let blip = tone(Waveform::Sine, 880.0, 0.1, 44100, 0.5).unwrap();
+    /// let blip = Mixer::prepare_sound(output.sample_rate(), &blip).unwrap(); // the slow part, with the mixer free
+    /// let mut board = Soundboard::new("blips");
+    /// let pad = output.with_mixer(|m| board.add_prepared_pad(m, PadSpec::new("blip"), Some(blip))).unwrap();
+    /// assert!(board.has_sound(pad));
+    /// ```
+    pub fn add_prepared_pad(
+        &mut self,
+        mixer: &mut Mixer,
+        spec: PadSpec,
+        sound: Option<PreparedSound>,
+    ) -> Result<usize, AudioError> {
+        self.check_new_pad(mixer, &spec)?;
+        let sound = sound.map(|s| mixer.add_prepared(s)).transpose()?;
+        self.pads.push(Pad { spec, sound, voices: Vec::new() });
+        Ok(self.pads.len() - 1)
+    }
+
+    /// Whether a pad with these settings can be added.
+    pub(crate) fn check_new_pad(&self, mixer: &Mixer, spec: &PadSpec) -> Result<(), AudioError> {
         spec.validate()?;
         if self.pads.len() >= BK_SOUNDBOARD_MAX_PADS {
             return Err(format!("a soundboard has at most {BK_SOUNDBOARD_MAX_PADS} pads").into());
@@ -466,17 +501,33 @@ impl Soundboard {
         if mixer.bus_by_name(&spec.bus).is_none() {
             return Err(format!("the mixer has no bus called \"{}\"", spec.bus).into());
         }
-        let sound = sound.map(|s| mixer.load(s)).transpose()?;
-        self.pads.push(Pad { spec, sound, voices: Vec::new() });
-        Ok(self.pads.len() - 1)
+        Ok(())
     }
 
     /// Gives a pad a new sound (the old one is unloaded, and its voices stop).
     pub fn set_pad_sound(&mut self, mixer: &mut Mixer, index: usize, sound: &AudioBuffer) -> Result<(), AudioError> {
+        self.check_pad(index)?;
+        let sound = Mixer::prepare_sound(mixer.sample_rate(), sound)?;
+        self.set_prepared_pad_sound(mixer, index, sound)
+    }
+
+    pub(crate) fn check_pad(&self, index: usize) -> Result<(), AudioError> {
         if index >= self.pads.len() {
             return Err(format!("there is no pad {index}").into());
         }
-        let new = mixer.load(sound)?;
+        Ok(())
+    }
+
+    /// [`Soundboard::set_pad_sound`] with a sound converted before by [`Mixer::prepare_sound`], so that an output's mixer
+    /// is held only for a moment.
+    pub fn set_prepared_pad_sound(
+        &mut self,
+        mixer: &mut Mixer,
+        index: usize,
+        sound: PreparedSound,
+    ) -> Result<(), AudioError> {
+        self.check_pad(index)?;
+        let new = mixer.add_prepared(sound)?;
         if let Some(old) = self.pads[index].sound.replace(new) {
             mixer.unload(old);
         }
@@ -662,36 +713,40 @@ impl Soundboard {
         base_dir: &Path,
         trusted: bool,
     ) -> Result<(Soundboard, Vec<String>), AudioError> {
+        Soundboard::prepare(mixer.sample_rate(), layout, base_dir, trusted)?.build(mixer)
+    }
+
+    /// The slow part of [`Soundboard::build`], which needs no mixer: reads the layout's sound files and converts them for a
+    /// mixer that renders at `sample_rate`. [`PreparedBoard::build`] then holds an output's mixer only for a moment.
+    pub fn prepare(
+        sample_rate: u32,
+        layout: &Layout,
+        base_dir: &Path,
+        trusted: bool,
+    ) -> Result<PreparedBoard, AudioError> {
         layout.validate()?;
-        mixer.set_master_volume(layout.master_volume)?;
-        for b in &layout.buses {
-            let parent = mixer
-                .bus_by_name(&b.parent)
-                .ok_or_else(|| format!("bus \"{}\": the mixer has no bus called \"{}\"", b.name, b.parent))?;
-            let id = mixer.add_bus(&b.name, parent)?;
-            mixer.set_bus_volume(id, b.volume)?;
-            mixer.set_bus_muted(id, b.muted)?;
-        }
-        let mut board = Soundboard::new(&layout.name);
-        let mut problems = Vec::new();
-        for spec in &layout.pads {
-            let sound = if spec.file.is_empty() {
-                None
-            } else {
-                match resolve(base_dir, &spec.file, trusted).and_then(|p| decode_file(&p).map_err(|e| e.message)) {
-                    Ok(buf) => Some(buf),
-                    Err(e) => {
-                        problems.push(format!("pad \"{}\": {e}", spec.name));
-                        None
-                    }
-                }
-            };
-            if let Err(e) = board.add_pad(mixer, spec.clone(), sound.as_ref()) {
-                problems.push(format!("pad \"{}\" has no sound: {e}", spec.name));
-                board.add_pad(mixer, spec.clone(), None)?;
+        let mut samples = 0;
+        let mut sound = |spec: &PadSpec| {
+            if spec.file.is_empty() {
+                return PadSound::None;
             }
-        }
-        Ok((board, problems))
+            match resolve(base_dir, &spec.file, trusted).and_then(|p| decode_file(&p).map_err(|e| e.message)) {
+                Err(e) => PadSound::Unread(e),
+                Ok(b) => match Mixer::prepare_sound(sample_rate, &b) {
+                    Err(e) => PadSound::Refused(e),
+                    // no mixer takes more than this: do not hold more
+                    Ok(s) if samples + s.samples() > BK_MIXER_MAX_TOTAL_SAMPLES => {
+                        PadSound::Refused(Mixer::too_much_sound(BK_MIXER_MAX_TOTAL_SAMPLES))
+                    }
+                    Ok(s) => {
+                        samples += s.samples();
+                        PadSound::Ready(s)
+                    }
+                },
+            }
+        };
+        let sounds = layout.pads.iter().map(&mut sound).collect();
+        Ok(PreparedBoard { layout: layout.clone(), sounds })
     }
 
     /// Reads a layout file and builds the soundboard from it (see [`Soundboard::build`]); sound files are found next to it.
@@ -704,6 +759,56 @@ impl Soundboard {
         let layout = Layout::load(path)?;
         let base = path.parent().map_or_else(PathBuf::new, |p| p.to_path_buf());
         Soundboard::build(mixer, &layout, &base, trusted)
+    }
+}
+
+/// A layout whose sounds are read and converted, made by [`Soundboard::prepare`].
+pub struct PreparedBoard {
+    layout: Layout,
+    /// One for each of the layout's pads.
+    sounds: Vec<PadSound>,
+}
+
+enum PadSound {
+    None,
+    Ready(PreparedSound),
+    /// The file could not be read.
+    Unread(String),
+    /// It was read, and is no sound for a mixer.
+    Refused(AudioError),
+}
+
+impl PreparedBoard {
+    /// Builds the soundboard in `mixer` (of the sample rate it was prepared for): the rest of [`Soundboard::build`].
+    pub fn build(self, mixer: &mut Mixer) -> Result<(Soundboard, Vec<String>), AudioError> {
+        let layout = self.layout;
+        mixer.set_master_volume(layout.master_volume)?;
+        for b in &layout.buses {
+            let parent = mixer
+                .bus_by_name(&b.parent)
+                .ok_or_else(|| format!("bus \"{}\": the mixer has no bus called \"{}\"", b.name, b.parent))?;
+            let id = mixer.add_bus(&b.name, parent)?;
+            mixer.set_bus_volume(id, b.volume)?;
+            mixer.set_bus_muted(id, b.muted)?;
+        }
+        let mut board = Soundboard::new(&layout.name);
+        let mut problems = Vec::new();
+        for (spec, sound) in layout.pads.into_iter().zip(self.sounds) {
+            let added = match sound {
+                PadSound::None => board.add_prepared_pad(mixer, spec.clone(), None),
+                PadSound::Ready(s) => board.add_prepared_pad(mixer, spec.clone(), Some(s)),
+                PadSound::Unread(e) => {
+                    problems.push(format!("pad \"{}\": {e}", spec.name));
+                    board.add_prepared_pad(mixer, spec.clone(), None)
+                }
+                PadSound::Refused(e) => Err(e),
+            };
+            if let Err(e) = added {
+                problems.push(format!("pad \"{}\" has no sound: {e}", spec.name));
+                board.add_prepared_pad(mixer, spec, None)?;
+            }
+        }
+        Ok((board, problems))
     }
 }
 

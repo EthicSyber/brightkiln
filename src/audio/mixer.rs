@@ -207,6 +207,16 @@ struct SoundData {
 /// A sound converted for a mixer, not yet added to it. See [`Mixer::prepare_sound`].
 pub struct PreparedSound(SoundData);
 
+impl PreparedSound {
+    /// How many samples it has, in all channels.
+    pub(crate) fn samples(&self) -> usize {
+        self.0.data.len()
+    }
+}
+
+/// A sound unloaded from an output's mixer, to be freed once its lock is let go.
+pub(crate) struct Retired(#[allow(dead_code)] Arc<SoundData>);
+
 struct SoundSlot {
     generation: u32,
     data: Option<Arc<SoundData>>,
@@ -653,6 +663,8 @@ pub struct Mixer {
     events: Vec<MixerEvent>,
     frames_rendered: u64,
     next_effect: u64,
+    /// The sounds unloaded, kept for [`Mixer::take_retired`] (an output's mixer only).
+    retired: Option<Vec<Retired>>,
 }
 
 impl Mixer {
@@ -691,6 +703,7 @@ impl Mixer {
             events: Vec::new(),
             frames_rendered: 0,
             next_effect: 0,
+            retired: None,
         })
     }
 
@@ -757,15 +770,29 @@ impl Mixer {
         self.add_prepared(prepared)
     }
 
+    pub(crate) fn too_much_sound(limit: usize) -> AudioError {
+        format!("the mixer cannot hold that much sound (the limit is {limit} samples in all)").into()
+    }
+
+    /// From now on unloaded sounds wait in [`Mixer::take_retired`] instead of being freed at once.
+    pub(crate) fn keep_retired(&mut self) {
+        self.retired.get_or_insert_with(Vec::new);
+    }
+
+    pub(crate) fn take_retired(&mut self) -> Vec<Retired> {
+        self.retired.as_mut().map(std::mem::take).unwrap_or_default()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn retired_count(&self) -> usize {
+        self.retired.as_ref().map_or(0, Vec::len)
+    }
+
     /// Adds a sound made by [`Mixer::prepare_sound`] (for this mixer's sample rate).
     pub fn add_prepared(&mut self, prepared: PreparedSound) -> Result<SoundId, AudioError> {
         let samples = prepared.0.data.len();
         if samples > BK_AUDIO_MAX_SAMPLES || self.total_samples + samples > self.max_total_samples {
-            return Err(format!(
-                "the mixer cannot hold that much sound (the limit is {} samples in all)",
-                self.max_total_samples
-            )
-            .into());
+            return Err(Mixer::too_much_sound(self.max_total_samples));
         }
         let free = self.sounds.iter().position(|s| s.data.is_none());
         if free.is_none() && self.sounds.len() >= BK_MIXER_MAX_SOUNDS {
@@ -795,6 +822,9 @@ impl Mixer {
         }
         let data = slot.data.take().unwrap();
         self.total_samples -= data.data.len();
+        if let Some(retired) = &mut self.retired {
+            retired.push(Retired(data));
+        }
         let doomed: Vec<usize> = (0..self.voices.len())
             .filter(|&i| self.voices[i].voice.as_ref().is_some_and(|v| v.sound_index == sound.index))
             .collect();

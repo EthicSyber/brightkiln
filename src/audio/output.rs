@@ -3,10 +3,13 @@
 //! An [`AudioOutput`] owns a mixer and a device. The device asks, on its own audio thread, for the next block of sound, and
 //! the mixer renders it. Your program changes what plays from its own thread, through [`AudioOutput::with_mixer`].
 //!
-//! **The audio thread never waits.** The mixer sits behind a lock. The audio thread only ever *tries* the lock: if your
-//! thread happens to hold it at that instant, that one block is silent (and counted in [`OutputStatus::contended`]) instead of
-//! the device stalling. So keep the work inside `with_mixer` short (start a sound, stop a voice, change a volume), and do the
-//! slow things (decoding a file, converting a sound) outside it. [`AudioOutput::load`] already does that for you.
+//! **The audio thread hardly waits.** The mixer sits behind a lock. When your thread holds it as a block is due, the audio
+//! thread waits a moment for it: a quarter of the block's own length, and never more than 2 ms. A lock held longer than that
+//! costs the block, which is silent (and counted in [`OutputStatus::contended`]) instead of the device stalling. So keep the
+//! work inside `with_mixer` short (start a sound, stop a voice, change a volume), and do the slow things (decoding a file,
+//! converting a sound) outside it. [`AudioOutput::load`] already does that for you; for a soundboard, see
+//! [`Soundboard::prepare`](super::soundboard::Soundboard::prepare) and
+//! [`add_prepared_pad`](super::soundboard::Soundboard::add_prepared_pad).
 //!
 //! **Which devices.** [`AudioOutput::start_default`] opens the system's default output: CoreAudio on macOS, ALSA on Linux
 //! (which most desktops route on to PipeWire or PulseAudio), WASAPI on Windows. Elsewhere it gives an error that says so. [`AudioOutput::start_silent`] needs no sound card: it
@@ -14,18 +17,22 @@
 //! were playing without a device.
 
 use super::buffer::AudioBuffer;
-use super::mixer::{Mixer, PlayOptions, SoundId, VoiceId};
+use super::mixer::{Mixer, PlayOptions, Retired, SoundId, VoiceId};
 use super::stream::{StreamDecoder, StreamHandle, StreamOptions};
 use super::AudioError;
+use std::ops::{Deref, DerefMut};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, TryLockError};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 /// What the audio thread shares with the rest of the program.
 pub(crate) struct Shared {
     mixer: Mutex<Mixer>,
+    /// Set while the audio thread waits for the mixer: the program lets it go first.
+    wanted: AtomicBool,
+    sample_rate: u32,
     channels: usize,
     callbacks: AtomicU64,
     frames: AtomicU64,
@@ -34,8 +41,11 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
-    pub(crate) fn new(mixer: Mixer) -> Shared {
+    pub(crate) fn new(mut mixer: Mixer) -> Shared {
+        mixer.keep_retired();
         Shared {
+            wanted: AtomicBool::new(false),
+            sample_rate: mixer.sample_rate(),
             channels: mixer.channels() as usize,
             mixer: Mutex::new(mixer),
             callbacks: AtomicU64::new(0),
@@ -45,9 +55,44 @@ impl Shared {
         }
     }
 
-    /// Locks the mixer (from the program's side: this waits for the audio thread's block to finish).
-    pub(crate) fn lock_mixer(&self) -> std::sync::MutexGuard<'_, Mixer> {
-        self.mixer.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    /// Locks the mixer (from the program's side: this waits for the audio thread's block to finish, and lets the audio
+    /// thread go first when it is waiting, so that a program calling all the time does not keep it out).
+    pub(crate) fn lock_mixer(&self) -> MixerGuard<'_> {
+        if self.wanted.load(Ordering::Acquire) {
+            let start = Instant::now();
+            while self.wanted.load(Ordering::Acquire) && start.elapsed() < MOST_PATIENCE {
+                std::thread::yield_now();
+            }
+        }
+        MixerGuard(Some(self.mixer.lock().unwrap_or_else(|poisoned| poisoned.into_inner())))
+    }
+
+    /// The mixer for the audio thread: at once when it is free, else within `patience`, else not at all.
+    fn try_mixer(&self, patience: Duration) -> Option<MutexGuard<'_, Mixer>> {
+        let attempt = || match self.mixer.try_lock() {
+            Ok(mixer) => Some(mixer),
+            Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
+            Err(TryLockError::WouldBlock) => None,
+        };
+        if let Some(mixer) = attempt() {
+            return Some(mixer);
+        }
+        self.wanted.store(true, Ordering::Release);
+        let start = Instant::now();
+        let mixer = loop {
+            // Most holds last a microsecond or two. For a longer one, sleep: the holder may need this very core.
+            if start.elapsed() < Duration::from_micros(20) {
+                std::hint::spin_loop();
+            } else {
+                std::thread::sleep(Duration::from_micros(50));
+            }
+            let mixer = attempt();
+            if mixer.is_some() || start.elapsed() >= patience {
+                break mixer;
+            }
+        };
+        self.wanted.store(false, Ordering::Release);
+        mixer
     }
 
     #[cfg(any(target_os = "macos", test))]
@@ -56,23 +101,58 @@ impl Shared {
     }
 }
 
-/// Fills `out` (interleaved, whole frames) with the next block. This is what every device calls on its audio thread. It never
-/// blocks and never panics: a busy mixer gives a silent block, and a panic inside the mixer is caught and gives a silent block.
+/// The program's hold on the mixer. The sounds unloaded meanwhile are freed after the lock is let go: giving back a long
+/// sound's memory can take milliseconds.
+pub(crate) struct MixerGuard<'a>(Option<MutexGuard<'a, Mixer>>);
+
+impl Deref for MixerGuard<'_> {
+    type Target = Mixer;
+    fn deref(&self) -> &Mixer {
+        self.0.as_ref().expect("held until dropped")
+    }
+}
+
+impl DerefMut for MixerGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Mixer {
+        self.0.as_mut().expect("held until dropped")
+    }
+}
+
+impl Drop for MixerGuard<'_> {
+    fn drop(&mut self) {
+        let retired: Vec<Retired> = self.take_retired();
+        self.0 = None;
+        drop(retired);
+    }
+}
+
+/// The longest the audio thread waits for the mixer, whatever the block's length.
+const MOST_PATIENCE: Duration = Duration::from_millis(2);
+
+/// How long the audio thread may wait for the mixer for a block of `frames`: a quarter of the time the block lasts, which
+/// leaves the rest for rendering it.
+fn patience(frames: usize, sample_rate: u32) -> Duration {
+    Duration::from_secs_f64(frames as f64 / sample_rate.max(1) as f64 / 4.0).min(MOST_PATIENCE)
+}
+
+/// Fills `out` (interleaved, whole frames) with the next block. This is what every device calls on its audio thread. It waits
+/// for a busy mixer no longer than [`patience`] and never panics: a mixer busy for longer gives a silent block, and a panic
+/// inside the mixer is caught and gives a silent block.
 pub(crate) fn fill(shared: &Shared, out: &mut [f32]) {
-    let rendered = catch_unwind(AssertUnwindSafe(|| match shared.mixer.try_lock() {
-        Ok(mut mixer) => {
+    fill_within(shared, out, patience(out.len() / shared.channels.max(1), shared.sample_rate));
+}
+
+fn fill_within(shared: &Shared, out: &mut [f32], patience: Duration) {
+    let rendered = catch_unwind(AssertUnwindSafe(|| match shared.try_mixer(patience) {
+        Some(mut mixer) => {
             mixer.render_into(out);
-            Some(true)
+            true
         }
-        Err(TryLockError::Poisoned(poisoned)) => {
-            poisoned.into_inner().render_into(out);
-            Some(true)
-        }
-        Err(TryLockError::WouldBlock) => None,
+        None => false,
     }));
     match rendered {
-        Ok(Some(_)) => {}
-        Ok(None) => {
+        Ok(true) => {}
+        Ok(false) => {
             out.fill(0.0);
             shared.contended.fetch_add(1, Ordering::Relaxed);
         }
@@ -102,7 +182,7 @@ pub struct OutputStatus {
     pub callbacks: u64,
     /// Frames rendered (or replaced by silence).
     pub frames: u64,
-    /// Blocks that were silent because the program's thread held the mixer at that moment.
+    /// Blocks that were silent because the program's thread held the mixer for too long.
     pub contended: u64,
     /// Blocks that were silent because the mixer panicked (this should be 0).
     pub panics: u64,
@@ -172,8 +252,8 @@ impl AudioOutput {
         self.channels
     }
 
-    /// Runs `change` with the mixer. Keep it short: while it runs, the audio thread cannot use the mixer, and the block it was
-    /// about to render is silent.
+    /// Runs `change` with the mixer. Keep it short: while it runs, the audio thread cannot use the mixer, and a block it is
+    /// kept from for more than a quarter of the block's length (or 2 ms) is silent.
     pub fn with_mixer<R>(&self, change: impl FnOnce(&mut Mixer) -> R) -> R {
         change(&mut self.shared.lock_mixer())
     }
@@ -316,18 +396,56 @@ mod tests {
     }
 
     #[test]
-    fn a_busy_mixer_gives_a_silent_block_and_never_waits() {
+    fn a_mixer_held_for_too_long_gives_a_silent_block_soon() {
         let shared = Shared::new(Mixer::new(48000, 1).unwrap());
         shared.mixer.lock().unwrap().load(&dc(100, 0.5)).unwrap();
         let guard = shared.mixer.lock().unwrap();
         let mut out = vec![9.0f32; 64];
         let start = Instant::now();
         fill(&shared, &mut out);
-        assert!(start.elapsed() < Duration::from_millis(100), "it must not wait for the lock");
+        assert!(start.elapsed() < Duration::from_millis(100), "it must not wait for long");
         assert!(out.iter().all(|&x| x == 0.0) && shared.contended.load(Ordering::Relaxed) == 1);
         drop(guard);
         fill(&shared, &mut out);
         assert_eq!(shared.contended.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn a_mixer_let_go_in_time_costs_no_block() {
+        let shared = Shared::new(Mixer::new(48000, 1).unwrap());
+        let id = shared.lock_mixer().load(&dc(100, 0.5)).unwrap();
+        shared.lock_mixer().play(id, &PlayOptions::default()).unwrap();
+        let mut out = vec![9.0f32; 64];
+        let guard = shared.lock_mixer();
+        std::thread::scope(|s| {
+            // far more patience than a real block has, so that a busy machine cannot run it out
+            let filled = s.spawn(|| fill_within(&shared, &mut out, Duration::from_secs(20)));
+            wait_for("the audio thread to want the mixer", || shared.wanted.load(Ordering::Acquire));
+            drop(guard);
+            filled.join().unwrap();
+        });
+        assert!(out.iter().all(|&x| x == 0.5), "the block was played");
+        assert_eq!(shared.contended.load(Ordering::Relaxed), 0);
+        assert!(!shared.wanted.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn the_wait_is_a_quarter_of_the_block_and_at_most_2_ms() {
+        assert_eq!(patience(480, 48000), Duration::from_micros(2000));
+        assert_eq!(patience(96, 48000), Duration::from_micros(500));
+        assert_eq!(patience(48000, 48000), Duration::from_millis(2));
+        assert_eq!(patience(0, 48000), Duration::ZERO);
+    }
+
+    #[test]
+    fn an_unloaded_sound_is_freed_once_the_mixer_is_let_go() {
+        let shared = Shared::new(Mixer::new(48000, 1).unwrap());
+        let mut mixer = shared.lock_mixer();
+        let id = mixer.load(&dc(100, 0.5)).unwrap();
+        assert!(mixer.unload(id));
+        assert_eq!(mixer.retired_count(), 1);
+        drop(mixer);
+        assert_eq!(shared.lock_mixer().retired_count(), 0);
     }
 
     #[test]
