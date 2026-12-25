@@ -2363,3 +2363,16 @@ GitHub). None of this applies on the maintainer's Mac.
 - Rust 1.100's `char` methods are Unicode 18.0 (`char::UNICODE_VERSION`), our tables 17.0: a test that compares the two has to
   treat what 17.0 leaves unassigned on its own.
 - Both Rust suites in debug, as CI's `rust` job runs them: 27 minutes headless and 28 with the default features, on two cores.
+
+## CI's second run (0.36.1, 1b and 1c)
+
+- `cargo test` with `CARGO_PROFILE_DEV_OPT_LEVEL=1` and `CARGO_PROFILE_DEV_DEBUG=line-tables-only`: the headless suite took
+  12.5 minutes (7.5 building, 5 running) against 27 on two cores, but `target` passed 35 GB for both suites: use
+  `CARGO_PROFILE_DEV_DEBUG=0`, as the `rust` job does.
+- "still busy after the most frames" from an editor script was not a slow machine but a lost result: 1 run in 120 with four
+  at once. A job that hands over pieces and then an end is read end first (`View::install`), and the end stays for others.
+- Windows cannot be built here. What its tests leave unused shows with `cfg(unix)` made `cfg(any())` in a copy of `tests/`
+  and clippy run on that.
+- On Windows: `File::open` of a folder fails (Access is denied); `SystemTime` steps by 100 ns; `Path::join` writes `\`, and
+  paths compare and hash by their parts, so key a map by `PathBuf`, not by text.
+- A test that needs a worker to have taken its job waits for the job to say so, not for 50 ms (`hold` in browse's tests).

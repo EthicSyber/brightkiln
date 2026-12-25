@@ -1,2 +1,12 @@
-# piece 0.36.1 1b: C smoke tests and fuzz targets in CI (nothing in the library: `sh scripts/c_smoke.sh headless` is the check)
-lib unicode
+# piece 0.36.1 1c: CI's second run (relative paths written with /, a folder opened as a sound, tests on Windows)
+lib imaging::batch
+lib imaging::browse
+lib imaging::doc::view
+lib audio::source
+test image_editor
+test ffi_paths
+test imaging_browse
+test imaging_browse_dialog
+test imaging_batch_text
+pytest test_browse.py
+features default

@@ -106,11 +106,11 @@ def test_thumbnails_and_the_disk_cache(pics, tmp_path):
         assert t.usage[:2] == (0, 3)
         t.close()
     assert sources == [["decoded"] * 3, ["disk"] * 3]
-    # the disk cache's files are named by the MD5 of the path, a 0 byte and the bucket
+    # the disk cache's files are named by the MD5 of the path (with `/` on Windows too), a 0 byte and the bucket
     dc = browse.DiskCache(cache)
     for n in names:
         p = os.path.join(pics, n)
-        want = hashlib.md5(os.fsencode(p) + b"\0" + b"128").hexdigest() + ".png"
+        want = hashlib.md5(os.fsencode(p.replace(os.sep, "/")) + b"\0" + b"128").hexdigest() + ".png"
         f = dc.file_for(p, 128)
         assert os.path.basename(f) == want and os.path.isfile(f)
     assert dc.usage[0] == 3

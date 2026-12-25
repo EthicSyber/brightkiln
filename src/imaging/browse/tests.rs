@@ -48,11 +48,21 @@ fn collect(p: &Pool<u32>, n: usize) -> Vec<(u64, Result<u32, ImagingError>)> {
 /// One worker held by a gated job: the queue's order is what runs next.
 fn held() -> (Pool<u32>, Sender<()>) {
     let p = Pool::new(1).unwrap();
-    let (tx, rx) = channel();
-    p.request(1000, Priority::Visible, false, gated(rx, 1000));
-    // let the worker take the gated job off the queue
-    std::thread::sleep(Duration::from_millis(50));
+    let tx = hold(&p, 1000);
     (p, tx)
+}
+
+/// Requests a gated job and waits until a worker has taken it off the queue.
+fn hold(p: &Pool<u32>, key: u64) -> Sender<()> {
+    let ((tx, rx), (started, running)) = (channel(), channel());
+    let work = gated(rx, key as u32);
+    let job = Box::new(move || {
+        let _ = started.send(());
+        work()
+    });
+    p.request(key, Priority::Visible, false, job);
+    running.recv_timeout(Duration::from_secs(20)).expect("the worker took the job");
+    tx
 }
 
 #[test]
@@ -89,9 +99,7 @@ fn pool_cancel_and_generations() {
     assert_eq!(*log.lock().unwrap(), [1]);
 
     // a new generation drops the queue, the running job's result and unpolled results
-    let (tx, rx) = channel();
-    p.request(5, Priority::Visible, false, gated(rx, 5));
-    std::thread::sleep(Duration::from_millis(50));
+    let tx = hold(&p, 5);
     p.request(6, Priority::Visible, false, job(6, &log));
     p.cancel_all();
     p.request(7, Priority::Visible, false, job(7, &log));
@@ -210,7 +218,8 @@ fn dates() {
     use std::time::{Duration, UNIX_EPOCH};
     assert_eq!(format_time(UNIX_EPOCH, 0), "1970-01-01 00:00");
     assert_eq!(format_time(UNIX_EPOCH + Duration::from_nanos(59_999_999_999), 0), "1970-01-01 00:00");
-    assert_eq!(format_time(UNIX_EPOCH - Duration::from_nanos(1), 3600), "1970-01-01 00:59");
+    // 100 ns, the smallest step of a Windows time
+    assert_eq!(format_time(UNIX_EPOCH - Duration::from_nanos(100), 3600), "1970-01-01 00:59");
     assert_eq!(format_time(UNIX_EPOCH + Duration::from_secs(951_782_400), 0), "2000-02-29 00:00");
 }
 

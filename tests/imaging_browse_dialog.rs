@@ -15,10 +15,10 @@ use brightkiln::imaging::doc::SaveFormat;
 use brightkiln::imaging::{self, EncodeOptions, PixelFormat, Raster};
 use brightkiln::keys::*;
 use brightkiln::ui::{Answer, Platform, Ui, UiEvent, UiEventKind, WidgetId};
-use brightkiln::{imageio, Color, Rect, Surface};
+use brightkiln::{imageio, Rect, Surface};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 /// 2026-01-02 03:04:00 UTC.
 const WHEN: u64 = 1_767_323_040;
@@ -877,6 +877,7 @@ fn the_state_is_kept_as_text_and_shown_again() {
 
 // ---- goldens (Unix: the folder sits at a fixed path) ----
 
+#[cfg(unix)]
 fn compare_golden(name: &str, s: &Surface) {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/golden/{name}.png"));
     if std::env::var("BRIGHTKILN_UPDATE_GOLDEN").is_ok() {
@@ -915,13 +916,12 @@ fn golden_dialogs() {
             select(&mut ui, &mut d, &dir, &["portrait.png"]);
             pump(&mut ui, &mut d);
             let mut s = Surface::new(ui.viewport().0, ui.viewport().1);
-            s.fill(Color::new(16, 18, 26, 255));
+            s.fill(brightkiln::Color::new(16, 18, 26, 255));
             ui.draw(&mut s);
             let kind = if save { "save_grid" } else { "open_list" };
             compare_golden(&format!("browse_dialog_{kind}_{tag}"), &s);
         }
     }
-    let _ = SystemTime::now();
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

@@ -1,8 +1,8 @@
 //! The browser's folder model (0.34): listing, filters, sorting, keys, watching, file details on threads.
 
 use brightkiln::imaging::browse::{
-    file_info, info_of_bytes, Change, EntryKind, FileInfo, Filter, InfoOptions, Infos, ListOptions, Listing, Priority,
-    Sort, SortKey, Watcher,
+    file_info, info_of_bytes, Change, FileInfo, Filter, InfoOptions, Infos, ListOptions, Listing, Priority, Sort,
+    SortKey, Watcher,
 };
 use brightkiln::imaging::doc::{self, DocFormat, Document, Layer};
 use brightkiln::imaging::{
@@ -136,6 +136,7 @@ fn limits_links_and_odd_names() {
 
     #[cfg(unix)]
     {
+        use brightkiln::imaging::browse::EntryKind;
         use std::os::unix::ffi::OsStrExt;
         std::os::unix::fs::symlink(d.join("f1.png"), d.join("link.png")).unwrap();
         std::os::unix::fs::symlink(d.join("nothing"), d.join("broken.png")).unwrap();

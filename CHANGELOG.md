@@ -16,6 +16,13 @@
   and the case folding test holds when Rust's own Unicode version is newer than the library's 17.0.
 - CI: all 30 C smoke tests run (`scripts/c_smoke.sh`; 11 did), and the weekly fuzzing takes every target of `fuzz/Cargo.toml`
   (72; it named 13, and one that is gone). The actions are the versions that run on Node 24.
+- Windows, whose tests CI ran for the first time: a pipeline, batch or report saved there writes its relative paths with `/`,
+  so that it opens on every system (it wrote `\`, which only Windows reads); and opening a folder as a sound says that it is
+  not a file, where it said "Access is denied".
+- Fixed: a document view (`View`, `bk_img_view_*`) could go on saying that it was still drawing, with its last chunks missing,
+  until something made it draw again, when the drawing ended at the very moment the program looked; and a wait on it from
+  C or Python could then never return. The image editor's canvas could stay stale that way.
+- `.gitattributes`: a checkout has the files' own bytes on every system (Git for Windows would change their line ends).
 
 ## 0.36.0 (2026-12-24)
 

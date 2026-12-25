@@ -662,7 +662,8 @@ impl Text for PathBuf {
 }
 
 /// `path` relative to `base`, by their parts alone (no file system): `None` for an empty base, a base with `..`
-/// in it, or one absolute and one relative (or on different drives).
+/// in it, or one absolute and one relative (or on different drives). Its parts are joined with `/` on Windows too (which
+/// reads it as well as its own `\`), so a file written there finds its pictures on every system.
 pub(crate) fn relative(path: &Path, base: &Path) -> Option<PathBuf> {
     use std::path::Component;
     if base.as_os_str().is_empty() || path.is_absolute() != base.is_absolute() {
@@ -680,17 +681,18 @@ pub(crate) fn relative(path: &Path, base: &Path) -> Option<PathBuf> {
     if n < rooted(&b) || n < rooted(&p) {
         return None;
     }
-    let mut out = PathBuf::new();
-    for _ in n..b.len() {
-        out.push("..");
+    let up = b[n..].iter().map(|_| std::ffi::OsStr::new(".."));
+    let mut out = std::ffi::OsString::new();
+    for part in up.chain(p[n..].iter().map(|c| c.as_os_str())) {
+        if !out.is_empty() {
+            out.push("/");
+        }
+        out.push(part);
     }
-    for c in &p[n..] {
-        out.push(c.as_os_str());
-    }
-    if out.as_os_str().is_empty() {
+    if out.is_empty() {
         out.push(".");
     }
-    Some(out)
+    Some(out.into())
 }
 
 impl<T: Text, const N: usize> Text for [T; N] {

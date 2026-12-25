@@ -1146,8 +1146,10 @@ impl View {
 
     fn install(&mut self) {
         let Some(j) = self.job.take() else { return };
+        // The end first: a job that has ended has made everything, where one that ends just after its chunks were
+        // looked at would be let go with its last ones. It stays in place, as a [`Waiter`] may be about to read it.
+        let end = j.shared.end.lock().unwrap_or_else(|e| e.into_inner()).clone();
         self.install_from(&j);
-        let end = j.shared.end.lock().unwrap_or_else(|e| e.into_inner()).take();
         match end {
             None => self.job = Some(j),
             Some(r) => {
@@ -1935,5 +1937,47 @@ impl View {
         canvas.set_clip(Some(old_clip));
         self.gpu = gpu;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::imaging::Depth;
+
+    /// A view whose drawing has ended with nothing looked at yet, and what its job shares.
+    fn drawn() -> (View, Arc<Shared>) {
+        let doc = Document::new(64, 64, Depth::U8).unwrap();
+        let mut v = View::new(64, 64, 1.0).unwrap();
+        v.update(&doc);
+        assert!(v.waiter().unwrap().wait(Some(Duration::from_secs(60))));
+        let shared = v.job.as_ref().unwrap().shared.clone();
+        (v, shared)
+    }
+
+    #[test]
+    fn a_job_that_ends_while_it_is_looked_at_loses_nothing() {
+        let (mut v, shared) = drawn();
+        // back to just before the last chunks came; the lock holds `state` where it looks for the end
+        let mut end = shared.end.lock().unwrap();
+        let made = std::mem::take(&mut *shared.made.lock().unwrap());
+        assert!(!made.is_empty());
+        let result = end.take();
+        std::thread::scope(|s| {
+            let look = s.spawn(|| v.state());
+            std::thread::sleep(Duration::from_millis(100));
+            *shared.made.lock().unwrap() = made;
+            *end = result;
+            drop(end);
+            assert_eq!(look.join().unwrap(), ViewState::Current);
+        });
+    }
+
+    #[test]
+    fn looking_at_the_state_leaves_the_end_for_a_waiter() {
+        let (mut v, _shared) = drawn();
+        let w = v.waiter().unwrap();
+        assert_eq!(v.state(), ViewState::Current);
+        assert!(w.wait(Some(Duration::from_millis(200))), "the drawing has ended");
     }
 }

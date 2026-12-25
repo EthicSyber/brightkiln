@@ -27,7 +27,12 @@ impl FileSource {
     pub fn open(path: impl AsRef<std::path::Path>) -> Result<FileSource, String> {
         let p = path.as_ref();
         let path = p.display().to_string();
-        let file = File::open(p).map_err(|e| format!("could not open {path}: {e}"))?;
+        let file = match File::open(p) {
+            Ok(f) => f,
+            // Windows does not open a folder, and says only "Access is denied"
+            Err(_) if p.is_dir() => return Err(format!("{path} is not a file")),
+            Err(e) => return Err(format!("could not open {path}: {e}")),
+        };
         let meta = file.metadata().map_err(|e| format!("could not read {path}: {e}"))?;
         if !meta.is_file() {
             return Err(format!("{path} is not a file"));

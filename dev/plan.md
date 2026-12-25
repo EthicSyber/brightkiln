@@ -815,7 +815,13 @@ It stands in until Web Kiln builds the real site in 0.38, which keeps the same p
    - **1b** (done): `scripts/c_smoke.sh headless|gpu` runs all 30 C smoke tests, the 7 with a GPU or window part in the `gpu`
      job, and fails when one is in neither list. The weekly `fuzz` jobs share out `cargo fuzz list`, each target with its
      seeds, `-O` and `-detect_leaks=0` as in the runs on the Mac. The actions are off Node 20.
-   - **1c**: what the second run shows, then time limits at about twice each job's real time. `test_all.sh` after it.
+   - **1c** (done): the second run's failures. Windows' library tests (relative paths written with `\`, a folder opened as a
+     sound, and tests that took a path's text, 1 ns times and a 50 ms wait for granted), three test files' lints there,
+     line ends kept by `.gitattributes`. The `rust` job took over an hour on Linux: it builds with `opt-level = 1` now,
+     which halves it, and one run shows every failure (`--no-fail-fast`, `--keep-going`). Time limits about twice the times seen.
+     Found while timing that: a race in `View` (its last chunks lost, and a waiter left waiting), fixed.
+     Open: `sound_demo` lost 14 blocks of 1159 on a Mac runner, which is item 3 below and not the test's fault; Windows'
+     integration tests, which have not run yet; Mac runners, which GitHub often has none of. `test_all.sh` once CI is green.
      Each sub-piece is pushed after `test_quick.sh`, since CI runs on a push.
 2. PyPI: `pip install brightkiln`, the GPU renderer included. The bindings are ctypes, so one py3-none wheel per platform:
    macOS arm64 and x86_64, Windows x86_64, Linux x86_64 and aarch64. `_load()` in `python/brightkiln/__init__.py` already looks
@@ -826,7 +832,7 @@ It stands in until Web Kiln builds the real site in 0.38, which keeps the same p
    upload job has to match all four, with `id-token: write`). TestPyPI needs one of its own. The first upload is what
    takes the name.
 3. Sound dropouts: a call that holds the mixer when the sound thread wants it makes that block silent (about 5 ms, which can
-   be heard); `sound_demo` loses one now and then. Handing changes over without a shared lock would end it (0.36 5b5).
+   be heard); `sound_demo` loses one now and then, and more than the 1% its test allows on CI's Macs (1c). Handing changes over without a shared lock would end it (0.36 5b5).
 4. Small gaps between languages: `audio::analysis` from C and Python (the audio guide's "Measuring sound" is Rust only);
    `SaveFormat::write` from C and Python (one call to save a document as a save dialog's result says); constants for the
    cursor's grab modes in C; names of gamepad buttons and axes in Rust and C; drawing an emitter or a particle set in one

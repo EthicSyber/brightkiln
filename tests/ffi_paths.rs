@@ -5,7 +5,6 @@
 
 use brightkiln::*;
 use std::os::raw::c_char;
-use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 
 fn message() -> String {
@@ -19,7 +18,8 @@ fn ok(code: i32) {
 }
 
 /// A fresh folder for one test.
-fn folder(name: &str) -> PathBuf {
+#[cfg(unix)]
+fn folder(name: &str) -> std::path::PathBuf {
     let d = std::env::temp_dir().join(format!("bk_ffi_paths_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();

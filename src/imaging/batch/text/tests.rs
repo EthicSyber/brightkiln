@@ -745,13 +745,12 @@ fn custom_steps_and_unrecorded_pictures_have_no_text_form() {
 #[test]
 fn paths_resolve_against_the_base_and_are_written_relative() {
     let f = files();
-    let mut map: HashMap<String, Vec<u8>> = HashMap::new();
+    // keyed by path, not by text: Windows joins the base and a name with its own separator
+    let mut map: HashMap<PathBuf, Vec<u8>> = HashMap::new();
     for (k, v) in &f.map {
-        map.insert(format!("/data/job/{k}"), v.clone());
+        map.insert(format!("/data/job/{k}").into(), v.clone());
     }
-    let read = move |p: &Path| {
-        map.get(p.to_str().unwrap()).cloned().ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))
-    };
+    let read = move |p: &Path| map.get(p).cloned().ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound));
     let o = LoadOptions { base: "/data/job".into(), files: Some(Arc::new(read)), ..LoadOptions::default() };
     let text = "{\n  \"format\": \"brightkiln_pipeline\",\n  \"version\": 1,\n  \"steps\": [\n    {\"overlay\": {\"image\": \"logo.qoi\", \"mask\": {\"image\": \"pics/mask.qoi\"}}},\n    {\"overlay\": {\"image\": \"logo.qoi\"}}\n  ]\n}\n";
     let p = Pipeline::from_text(text, &o).unwrap();
@@ -765,7 +764,8 @@ fn paths_resolve_against_the_base_and_are_written_relative() {
     let other = p.to_text("/elsewhere".as_ref()).unwrap();
     assert!(other.contains("\"../data/job/logo.qoi\""), "{other}");
     let abs = p.to_text("relative/base".as_ref()).unwrap();
-    assert!(abs.contains("\"/data/job/logo.qoi\""), "{abs}");
+    let whole = Path::new("/data/job").join("logo.qoi"); // not relative to the base: as the system writes it
+    assert!(abs.contains(&format!("{:?}", whole.to_str().unwrap())), "{abs}");
 }
 
 #[test]

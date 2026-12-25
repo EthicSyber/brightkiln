@@ -14,6 +14,7 @@ env:
   CARGO_TERM_COLOR: always
   LINUX_DEPS: libx11-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev xvfb xdotool
 
+# The time limits are about twice what each job takes.
 jobs:
   rust:
     name: rust (${{ matrix.os }})
@@ -22,6 +23,9 @@ jobs:
       matrix: { os: [ubuntu-latest, macos-latest, windows-latest] }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    env:           # a little optimisation halves the tests' time; the overflow checks and debug assertions stay on
+      CARGO_PROFILE_DEV_OPT_LEVEL: "1"
+      CARGO_PROFILE_DEV_DEBUG: "0"    # with line tables the two builds pass 35 GB
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -30,13 +34,14 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y $LINUX_DEPS
       - run: cargo fmt --check
-      - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo clippy --all-targets --no-default-features -- -D warnings
-      # The tests run after a lint too: a new clippy's complaint should not hide what they would show.
+      # Each step runs whatever the ones before found, and goes on after its own failures: one run shows everything.
+      - run: cargo clippy --all-targets --keep-going -- -D warnings
       - if: success() || failure()
-        run: cargo test --no-default-features --tests   # the doc tests are the docs job's
+        run: cargo clippy --all-targets --no-default-features --keep-going -- -D warnings
       - if: success() || failure()
-        run: cargo test --tests
+        run: cargo test --no-default-features --tests --no-fail-fast   # the doc tests are the docs job's
+      - if: success() || failure()
+        run: cargo test --tests --no-fail-fast
       - name: golden-image diffs on failure
         if: failure()
         uses: actions/upload-artifact@v7
@@ -47,7 +52,7 @@ jobs:
 
   header-and-c-abi:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -75,7 +80,7 @@ jobs:
           - { os: macos-latest, py: "3.12" }
           - { os: windows-latest, py: "3.12" }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -105,7 +110,7 @@ jobs:
       fail-fast: false
       matrix: { os: [ubuntu-latest, macos-latest, windows-latest] }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -146,7 +151,7 @@ jobs:
   gpu:
     name: gpu (software Vulkan)
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
