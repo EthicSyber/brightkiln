@@ -1,3 +1,4 @@
-# piece 0.36.1 1e: the weekly jobs' first run (one test; nothing in the library)
-test ffi_imaging_ops
+# piece 0.36.1 1f: Miri runs the quick tests (CI only; nothing in the library)
+test ffi
+pytest test_site.py
 features default

@@ -828,9 +828,10 @@ It stands in until Web Kiln builds the real site in 0.38, which keeps the same p
      and `audit_api.py` reading its files in the system's own encoding. Nothing in the library.
    - **1e** (done): the first run of the weekly jobs. No fuzz target was built (the jobs lacked the X11 packages the window
      layer needs), so none has run on GitHub yet; `sanitizers` and `coverage` ran out of time (`opt-level = 1` now, and long
-     limits until their real times are known); and a test of cancelling that a busy Mac could finish first. Open: `miri`,
-     which cannot end in 45 minutes: the library's headless tests take 171 s on one thread without it, and it is hundreds
-     of times slower. Which tests it should run is to be decided.
+     limits until their real times are known); and a test of cancelling that a busy Mac could finish first.
+   - **1f** (done): `miri` ran out of time too: the library's headless tests take 171 s on one thread without it, and it is
+     often hundreds of times slower. For now it runs 602 tests (`scripts/miri.sh`): 593 of the library's 714 and the C
+     interface's but the random calls. `scripts/miri_slow.txt` names the 122 left out; a new test runs unless named there.
      Each sub-piece is pushed after `test_quick.sh`, since CI runs on a push.
 2. PyPI: `pip install brightkiln`, the GPU renderer included. The bindings are ctypes, so one py3-none wheel per platform:
    macOS arm64 and x86_64, Windows x86_64, Linux x86_64 and aarch64. `_load()` in `python/brightkiln/__init__.py` already looks

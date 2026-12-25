@@ -2402,3 +2402,5 @@ GitHub). None of this applies on the maintainer's Mac.
   --report-time --test-threads=1`); 593 of them take 0.5 s together. The longest: `bands_give_the_whole_images_pixels` 62 s.
 - A test that cancels work from another thread needs work of seconds: that thread woke about 150 ms late on a Mac runner.
 - "The job was not acquired by Runner of type hosted" is GitHub having no machine: run the job again.
+- Miri has no nightly here to run on; `BK_MIRI="cargo nextest" sh scripts/miri.sh` tries its list and choice of tests (2 s).
+  `cargo install cargo-nextest --locked` takes 5 minutes.
