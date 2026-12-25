@@ -14,6 +14,8 @@
 - CI: what its first run showed. The tests run after a lint that fails, one job installs what the image reference tests
   compare with, and `test_paths.py` no longer tries a name Windows cannot have,
   and the case folding test holds when Rust's own Unicode version is newer than the library's 17.0.
+- CI: all 30 C smoke tests run (`scripts/c_smoke.sh`; 11 did), and the weekly fuzzing takes every target of `fuzz/Cargo.toml`
+  (72; it named 13, and one that is gone). The actions are the versions that run on Node 24.
 
 ## 0.36.0 (2026-12-24)
 

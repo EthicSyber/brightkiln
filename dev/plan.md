@@ -812,8 +812,9 @@ It stands in until Web Kiln builds the real site in 0.38, which keeps the same p
      their module at exit, `test_paths.py`'s probe on Windows, numpy for the docs job, and (found here) the case folding
      test, which took Rust's Unicode version for ours; and the tests run even when a lint
      fails, as the rust and gpu jobs had shown nothing past clippy. No macOS runner was free for two jobs.
-   - **1b**: all 19 C smoke tests CI lacks (the ones with a GPU part in the `gpu` job), the fuzz targets taken from
-     `cargo fuzz list` over about 12 jobs, the actions off Node 20.
+   - **1b** (done): `scripts/c_smoke.sh headless|gpu` runs all 30 C smoke tests, the 7 with a GPU or window part in the `gpu`
+     job, and fails when one is in neither list. The weekly `fuzz` jobs share out `cargo fuzz list`, each target with its
+     seeds, `-O` and `-detect_leaks=0` as in the runs on the Mac. The actions are off Node 20.
    - **1c**: what the second run shows, then time limits at about twice each job's real time. `test_all.sh` after it.
      Each sub-piece is pushed after `test_quick.sh`, since CI runs on a push.
 2. PyPI: `pip install brightkiln`, the GPU renderer included. The bindings are ctypes, so one py3-none wheel per platform:

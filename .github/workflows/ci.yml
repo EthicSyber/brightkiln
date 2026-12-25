@@ -23,7 +23,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with: { components: "clippy, rustfmt" }
       - uses: Swatinem/rust-cache@v2
@@ -39,7 +39,7 @@ jobs:
         run: cargo test --tests
       - name: golden-image diffs on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: golden-failures-${{ matrix.os }}
           path: target/golden-failures
@@ -49,7 +49,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: sudo apt-get update && sudo apt-get install -y $LINUX_DEPS
@@ -62,13 +62,7 @@ jobs:
       - run: sh scripts/check_xinput_decls.sh  # XInput declarations vs the MinGW-w64 headers
       - run: sh scripts/check_platform_decls.sh  # the platform services' declarations vs the MinGW-w64 headers
       - run: cargo build --release --no-default-features --features audio
-      - run: gcc -Wall -Wextra -Werror -Iinclude tests/c/abi_smoke.c -Ltarget/release -lbrightkiln -o abi_smoke && LD_LIBRARY_PATH=target/release ./abi_smoke
-      - run: gcc -Wall -Wextra -Werror -DBK_AUDIO -Iinclude tests/c/audio_smoke.c -Ltarget/release -lbrightkiln -lpthread -lm -o audio_smoke && LD_LIBRARY_PATH=target/release ./audio_smoke
-      - run: gcc -Wall -Wextra -Werror -DBK_AUDIO -Iinclude tests/c/gamepad_smoke.c -Ltarget/release -lbrightkiln -lpthread -lm -o gamepad_smoke && LD_LIBRARY_PATH=target/release ./gamepad_smoke
-      - run: gcc -Wall -Wextra -Werror -Iinclude tests/c/actions_smoke.c -Ltarget/release -lbrightkiln -lm -o actions_smoke && LD_LIBRARY_PATH=target/release ./actions_smoke
-      - run: gcc -Wall -Wextra -Werror -Iinclude tests/c/ecs_smoke.c -Ltarget/release -lbrightkiln -lm -o ecs_smoke && LD_LIBRARY_PATH=target/release ./ecs_smoke
-      - run: gcc -Wall -Wextra -Werror -Iinclude tests/c/ecs_sync_smoke.c -Ltarget/release -lbrightkiln -lm -o ecs_sync_smoke && LD_LIBRARY_PATH=target/release ./ecs_sync_smoke
-      - run: gcc -Wall -Wextra -Werror -Iinclude tests/c/data_smoke.c -Ltarget/release -lbrightkiln -lm -o data_smoke && LD_LIBRARY_PATH=target/release ./data_smoke
+      - run: sh scripts/c_smoke.sh headless   # every C smoke test that needs no GPU or window
 
   python:
     name: python ${{ matrix.py }} (${{ matrix.os }})
@@ -83,10 +77,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with: { python-version: "${{ matrix.py }}" }
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y $LINUX_DEPS
@@ -113,10 +107,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with: { python-version: "3.12" }
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y $LINUX_DEPS mesa-vulkan-drivers libvulkan1
@@ -154,11 +148,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with: { components: "clippy" }
       - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with: { python-version: "3.12" }
       - run: sudo apt-get update && sudo apt-get install -y $LINUX_DEPS mesa-vulkan-drivers libvulkan1 vulkan-tools
       - run: vulkaninfo --summary
@@ -177,22 +171,11 @@ jobs:
           pip install pytest hypothesis python-xlib
           cargo build --release --features gpu
           cargo build --features gpu --example bounce_gpu
-          cc -Wall -Wextra -Werror -DBK_GPU -Iinclude tests/c/gpu_smoke.c -Ltarget/release -lbrightkiln -o gpu_smoke
-          LD_LIBRARY_PATH=target/release ./gpu_smoke | tee gpu_smoke.txt
-          grep -q "GPU C ABI ok" gpu_smoke.txt
-          cc -Wall -Wextra -Werror -DBK_GPU -DBK_WINDOW -Iinclude tests/c/run_smoke.c -Ltarget/release -lbrightkiln -o run_smoke
-          LD_LIBRARY_PATH=target/release xvfb-run -a ./run_smoke | tee run_smoke.txt
-          grep -q "run loop ok" run_smoke.txt
-          cc -Wall -Wextra -Werror -DBK_WINDOW -Iinclude tests/c/display_smoke.c -Ltarget/release -lbrightkiln -o display_smoke
-          LD_LIBRARY_PATH=target/release xvfb-run -a ./display_smoke | tee display_smoke.txt
-          grep -q "display smoke ok" display_smoke.txt
-          cc -Wall -Wextra -Werror -DBK_GPU -DBK_WINDOW -Iinclude tests/c/gpu_display_smoke.c -Ltarget/release -lbrightkiln -o gpu_display_smoke
-          LD_LIBRARY_PATH=target/release xvfb-run -a ./gpu_display_smoke | tee gpu_display_smoke.txt
-          grep -q "gpu display smoke ok" gpu_display_smoke.txt
+          xvfb-run -a sh scripts/c_smoke.sh gpu   # the others; a skipped one fails
           BRIGHTKILN_REQUIRE_GPU=1 BRIGHTKILN_REQUIRE_DISPLAY=1 xvfb-run -a python -m pytest python/tests/test_gpu.py python/tests/test_gpu_window.py python/tests/test_gpu_screen.py python/tests/test_run.py python/tests/test_demos.py python/tests/test_demo_versions.py python/tests/test_keys.py python/tests/test_input.py -q
       - name: GPU/software diffs on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: gpu-failures
           path: target/golden-failures
@@ -203,7 +186,7 @@ jobs:
     timeout-minutes: 45
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@nightly
         with: { components: miri }
       - run: cargo miri test --no-default-features --lib --test ffi -- --skip random_call_sequences
@@ -214,7 +197,7 @@ jobs:
     timeout-minutes: 45
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@nightly
         with: { components: rust-src }
       - name: Free disk space (a full disk kills the linker with SIGBUS)
@@ -229,21 +212,35 @@ jobs:
           CARGO_PROFILE_DEV_DEBUG: line-tables-only
           CARGO_INCREMENTAL: "0"
 
-  fuzz:
+  fuzz:            # every target of fuzz/Cargo.toml in turn, shared between the jobs; a new target needs nothing here
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 75
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     strategy:
-      matrix: { target: [decode_image, decode_audio, load_font, draw_ops, parse_json, parse_xml, parse_csv, parse_binary, decode_pnm, inflate, deflate_roundtrip, decode_png, png_roundtrip, decode_jpeg] }
+      fail-fast: false                 # a crash in one job does not stop the others
+      matrix: { shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] }
+    env:
+      SECONDS_EACH: ${{ github.event_name == 'schedule' && 300 || 60 }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@nightly
       - run: cargo install cargo-fuzz --locked
-      - run: cargo fuzz run ${{ matrix.target }} -- -max_total_time=${{ github.event_name == 'schedule' && 300 || 60 }}
+      - name: Fuzz this job's targets
+        run: |
+          cargo fuzz list > targets.txt
+          failed=""
+          for t in $(awk "NR % 12 == ${{ matrix.shard }}" targets.txt); do
+            echo "::group::$t"
+            mkdir -p "fuzz/corpus/$t"
+            seeds=""; if [ -d "fuzz/seeds/$t" ]; then seeds="fuzz/seeds/$t"; fi
+            cargo fuzz run -O "$t" "fuzz/corpus/$t" $seeds -- -detect_leaks=0 -max_total_time="$SECONDS_EACH" || failed="$failed $t"
+            echo "::endgroup::"
+          done
+          if [ -n "$failed" ]; then echo "::error::fuzzing failed:$failed"; exit 1; fi
       - if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: fuzz-crash-${{ matrix.target }}
+          name: fuzz-crash-${{ matrix.shard }}
           path: fuzz/artifacts
 
   coverage:
@@ -251,7 +248,7 @@ jobs:
     timeout-minutes: 30
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with: { components: llvm-tools-preview }
       - uses: taiki-e/install-action@cargo-llvm-cov
@@ -262,12 +259,12 @@ jobs:
       # Coverage needs no debug info (it has its own mapping); full debug info for every test binary filled the disk.
       - run: cargo llvm-cov --no-default-features --lcov --output-path lcov.info
         env: { CARGO_PROFILE_DEV_DEBUG: "0", CARGO_INCREMENTAL: "0" }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: { name: lcov, path: lcov.info }
 
   supply-chain:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: EmbarkStudios/cargo-deny-action@v2

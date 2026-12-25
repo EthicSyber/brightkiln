@@ -1,10 +1,2 @@
-# 0.36.1 1a: CI's first run (cleanups at exit in Python, two lints, the workflow)
-lib imaging::doc
-lib ui::
+# piece 0.36.1 1b: C smoke tests and fuzz targets in CI (nothing in the library: `sh scripts/c_smoke.sh headless` is the check)
 lib unicode
-pytest test_handles.py
-pytest test_paths.py
-pytest test_browse.py
-pytest test_imaging.py
-pytest test_demos.py
-features default
