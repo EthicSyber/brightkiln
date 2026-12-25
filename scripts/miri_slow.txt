@@ -1,6 +1,8 @@
 # Tests scripts/miri.sh leaves out, as Miri takes hours over them all: the library's headless tests of 20 ms or more without
-# it (0.36.1), and the random C calls. They still run in the rust, sanitizers and coverage jobs. A test not named here runs.
+# it, three more that took it over 10 minutes each (0.36.1), and the random C calls. They still run in the rust, sanitizers
+# and coverage jobs. A test not named here runs.
 actions::tests::saved_text_round_trips
+collide::world_tests::a_body_squeezed_fast_into_a_corner_stays_in_the_room
 collide::world_tests::bouncy_bodies_come_to_rest
 collide::world_tests::deterministic
 compress::huffman::tests::package_merge_is_optimal
@@ -17,6 +19,7 @@ font::tests::dejavu_matches_swash
 font::tests::kerning_matches_fonttools
 font::tests::limits_and_damage
 fontgen::tests::bk_sans_composites_read_as_their_flattened_twin
+fontgen::tests::bk_sans_matches_fonttools_reading
 gamepad::evdev::tests::rumble_uploads_one_effect_and_plays_it_for_its_time
 gamepad::evdev::tests::without_inotify_the_directory_is_looked_at_again_now_and_then
 gamepad::iokit::tests::a_flood_nobody_polls_stays_bounded_and_keeps_every_press
@@ -34,6 +37,7 @@ imaging::batch::text::tests::every_batch_option_round_trips
 imaging::batch::text::tests::every_step_and_option_round_trips
 imaging::browse::tests::pool_cancel_and_generations
 imaging::browse::tests::pool_hanging_workers_set_aside
+imaging::color::tests::equal_profiles_copy
 imaging::composite::tests::opaque_normal_over_copies_the_source
 imaging::composite::tests::transparent_source_and_zero_mask_keep_the_destination
 imaging::convert::tests::the_byte_shortcuts_give_what_the_per_pixel_path_gives

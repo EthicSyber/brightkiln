@@ -33,7 +33,7 @@
   Other strokes come out as before, byte for byte.
 - CI: the browse, editor and batch tests run on Windows as well as on Linux and the Mac.
 - CI: the weekly fuzz jobs have the packages their targets need to build, and the sanitizer and coverage jobs time to end.
-  Miri runs the quick tests, all but the 122 that `scripts/miri_slow.txt` names (`scripts/miri.sh`): it never got through them all.
+  Miri runs the quick tests, all but the 125 that `scripts/miri_slow.txt` names (`scripts/miri.sh`): it never got through them all.
 - `.gitattributes`: a checkout has the files' own bytes on every system (Git for Windows would change their line ends).
 
 ## 0.36.0 (2026-12-24)

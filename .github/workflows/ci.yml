@@ -188,13 +188,12 @@ jobs:
 
   miri:            # undefined-behaviour checker for the (few) unsafe blocks and FFI helpers
     runs-on: ubuntu-latest
-    timeout-minutes: 90   # not known yet; scripts/miri_slow.txt names the tests left out, which would take hours
+    timeout-minutes: 150   # not known yet, about 60 expected; scripts/miri_slow.txt names the tests left out, which would take hours
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@nightly
         with: { components: miri }
-      - uses: taiki-e/install-action@nextest
       - run: sh scripts/miri.sh
 
   sanitizers:

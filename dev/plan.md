@@ -837,6 +837,11 @@ It stands in until Web Kiln builds the real site in 0.38, which keeps the same p
      two opposite normals, which is rounding alone, and could cancel what the line covers. The leak the sanitizers reported was
      a test's own. That job goes on after a failure now (`--no-fail-fast`).
    - **1h** (done): `scripts/miri.sh` read the test names with CI's colour codes in them, knew none, and ran nothing.
+   - **1i** (done): the rest of the weekly run is green (72 of 72 fuzz targets, sanitizers 31 minutes, coverage 45). `miri`
+     got through 343 of its 602 tests in 90 minutes and found no undefined behaviour, but 37 seconds of each were Miri
+     starting: tests share a process now, in groups of 25. Its 4 failures were the tests' own (two waits too short for it, and a
+     comparison with the platform's `exp`, which it blurs on purpose). Three tests of over 10 minutes join
+     `scripts/miri_slow.txt`: 599 run, 125 are left out.
      Each sub-piece is pushed after `test_quick.sh`, since CI runs on a push.
 2. PyPI: `pip install brightkiln`, the GPU renderer included. The bindings are ctypes, so one py3-none wheel per platform:
    macOS arm64 and x86_64, Windows x86_64, Linux x86_64 and aarch64. `_load()` in `python/brightkiln/__init__.py` already looks

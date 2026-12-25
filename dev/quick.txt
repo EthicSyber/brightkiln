@@ -1,3 +1,5 @@
-# piece 0.36.1 1h: Miri's script reads test names without colour (CI only; nothing in the library)
+# piece 0.36.1 1i: Miri's tests share a process (CI, and two waits in tests; nothing in the library)
+lib gamepad::iokit
+lib imaging::doc::view
 pytest test_site.py
 features default

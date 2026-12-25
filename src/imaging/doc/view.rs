@@ -1950,7 +1950,8 @@ mod tests {
         let doc = Document::new(64, 64, Depth::U8).unwrap();
         let mut v = View::new(64, 64, 1.0).unwrap();
         v.update(&doc);
-        assert!(v.waiter().unwrap().wait(Some(Duration::from_secs(60))));
+        let patience = Duration::from_secs(if cfg!(miri) { 600 } else { 60 });
+        assert!(v.waiter().unwrap().wait(Some(patience)));
         let shared = v.job.as_ref().unwrap().shared.clone();
         (v, shared)
     }
