@@ -188,7 +188,7 @@ jobs:
 
   miri:            # undefined-behaviour checker for the (few) unsafe blocks and FFI helpers
     runs-on: ubuntu-latest
-    timeout-minutes: 150   # not known yet, about 60 expected; scripts/miri_slow.txt names the tests left out, which would take hours
+    timeout-minutes: 120   # took 63; scripts/miri_slow.txt names the tests left out, which would take hours
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     steps:
       - uses: actions/checkout@v7
@@ -198,7 +198,7 @@ jobs:
 
   sanitizers:
     runs-on: ubuntu-latest
-    timeout-minutes: 120   # not known yet: it stopped at a failure after 18, about halfway
+    timeout-minutes: 90    # took 31 and 42
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     steps:
       - uses: actions/checkout@v7

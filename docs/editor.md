@@ -2496,7 +2496,7 @@ divide). What it cannot hold is **baked into pixels** with a warning, so the fil
 
 | In the document | In the file |
 |---|---|
-| a mask | multiplied into its layer's alpha (rounded, so drawn pixels may differ by one level); a group with a mask is drawn into one layer first |
+| a mask | multiplied into its layer's alpha (rounded, so drawn pixels may differ by about one level; the stored colour of nearly clear pixels by more, which does not show); a group with a mask is drawn into one layer first |
 | a clipped run | the base and the layers clipped to it drawn into one layer, with the base's blend mode and opacity |
 | an adjustment layer, a pass-through group with a mask or an opacity below 1, a blend mode OpenRaster lacks | the layer and everything below it in its isolated stack drawn into one layer at the bottom of that stack |
 | Add | `svg:plus` where that is exact (the layer at opacity 1, fully opaque, over pixels fully opaque); else baked as the row above |

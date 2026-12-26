@@ -1,7 +1,9 @@
 #![no_main]
 //! A document OpenRaster holds, built from the input, saves with no warning and reads back equal, with the same
 //! bytes on 1 and 3 threads; any document (masks, clipping, adjustments, every blend mode) bakes into a file that
-//! draws the same pixels (masks multiplied into alpha within one level).
+//! draws the same pixels, exactly without masks. Masks are multiplied into alpha, rounded: alpha is within one level then,
+//! and so is each colour, or what shows of it (colour times alpha) within two: one level of a nearly clear pixel's alpha
+//! moves its stored colour by many, and none of that can be seen.
 #[path = "../../tests/support/doc_fix.rs"]
 mod doc_fix;
 
@@ -51,7 +53,10 @@ fuzz_target!(|data: &[u8]| {
             }
             for c in 0..4 {
                 let k = px(&a, 4 * p + c).abs_diff(px(&b, 4 * p + c));
-                assert!(k <= tol, "pixel {p} channel {c} off by {k}: {:?}", f.warnings);
+                let shown = |v: &[u8]| px(v, 4 * p + c) as u64 * px(v, 4 * p + 3) as u64;
+                let full = if wide { 65535 } else { 255 };
+                let unseen = c < 3 && tol > 0 && shown(&a).abs_diff(shown(&b)) <= 2 * tol as u64 * full;
+                assert!(k <= tol || unseen, "pixel {p} channel {c} off by {k}: {:?}", f.warnings);
             }
         }
     }

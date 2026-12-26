@@ -842,6 +842,10 @@ It stands in until Web Kiln builds the real site in 0.38, which keeps the same p
      starting: tests share a process now, in groups of 25. Its 4 failures were the tests' own (two waits too short for it, and a
      comparison with the platform's `exp`, which it blurs on purpose). Three tests of over 10 minutes join
      `scripts/miri_slow.txt`: 599 run, 125 are left out.
+   - **1j** (done): `miri` is green (599 tests, 63 minutes, no undefined behaviour), and so are the sanitizers (31 to 42
+     minutes) and coverage (27 to 54). The next fuzz run stopped two targets, both the targets' own faults: `probe_image` read
+     with the default limits, so a GIF of 53 bytes asking for 244 million pixels took 2 GB; `ora_roundtrip` compared the
+     stored colour of nearly clear pixels, which a mask's rounding moves by more than shows. Time limits set from the runs.
      Each sub-piece is pushed after `test_quick.sh`, since CI runs on a push.
 2. PyPI: `pip install brightkiln`, the GPU renderer included. The bindings are ctypes, so one py3-none wheel per platform:
    macOS arm64 and x86_64, Windows x86_64, Linux x86_64 and aarch64. `_load()` in `python/brightkiln/__init__.py` already looks

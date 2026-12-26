@@ -1,5 +1,5 @@
-# piece 0.36.1 1i: Miri's tests share a process (CI, and two waits in tests; nothing in the library)
-lib gamepad::iokit
-lib imaging::doc::view
+# piece 0.36.1 1j: two fuzz targets' own faults, and the weekly jobs' time limits (nothing in the library)
+test imaging_doc_ora
 pytest test_site.py
+pytest test_docs.py
 features default

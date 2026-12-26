@@ -17,6 +17,8 @@ cargo +nightly fuzz run -O editor_app fuzz/corpus/editor_app fuzz/seeds/editor_a
   `hidden-grid-new-scale` (0.36 2x) is the input that found thumbnail copies kept past a new scale by a grid not
   laid out.
 - `stroke_outline`: `straight_back` (0.36.1) is the input that found round joins cancelling a line that turns straight back.
+- `ora_roundtrip`: `nearly_clear_under_masks` (0.36.1), a pixel of alpha 6 whose stored colour a mask's rounding moves by 11.
+- `probe_image`: `huge_gif_screen` (0.36.1), 52 bytes that ask for 244 million pixels.
 - `text_layout`: span headers (a first byte giving the span count, 13 bytes each) and mixed text: Latin with
   kerning pairs, accents, Cyrillic and Greek, CJK, emoji sequences and flags, Devanagari, Hebrew and Arabic,
   controls and invisible characters.

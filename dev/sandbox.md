@@ -2414,3 +2414,10 @@ GitHub). None of this applies on the maintainer's Mac.
 - A vector from two that nearly cancel has no direction left: use the difference of the two, not the unit of their sum.
 - CI sets `CARGO_TERM_COLOR=always`: a script that reads what cargo prints asks for `--color never`, and is tried here with
   that variable set. (`miri.sh` found none of its names on GitHub.)
+
+## The weekly jobs' fourth run (0.36.1, 1j)
+
+- A fuzz target's inputs can be replayed here without nightly or cargo-fuzz: `cd fuzz && RUSTC_BOOTSTRAP=1 cargo build --bin
+  <target>`, then run the program with the files' names. The log has each crash's input as Base64.
+- A fuzz target that decodes pictures sets `Limits { max_pixels: 1 << 22, .. }`: libFuzzer stops at 2 GB.
+- Compare colours with straight alpha by what shows (colour times alpha) where alpha may differ by rounding.
