@@ -1,20 +1,19 @@
-/* Names and texts of gamepads, as Python's gamepad module gives them (its BUTTON_NAMES, a PadEvent's text). */
+/* Names and texts of gamepads, as Python's gamepad module gives them (a PadEvent's text). */
 #ifndef PADS_H
 #define PADS_H
 #include "demo_common.h"
 
-/* The standard buttons' names, by number. */
+/* A standard button's name (kept, zero-terminated, from the first time it is asked for). */
 static inline const char *button_name(int button) {
-  static const char *const names[] = {
-      "south", "east", "west", "north", "back", "guide", "start", "left_stick", "right_stick", "left_shoulder",
-      "right_shoulder", "dpad_up", "dpad_down", "dpad_left", "dpad_right", "misc1", "paddle1", "paddle2",
-      "paddle3", "paddle4", "touchpad"};
+  static char names[BK_PAD_BUTTON_COUNT][32];
+  check(bk_gamepad_button_name(button, (uint8_t *)names[button], sizeof names[button] - 1, NULL), "a button's name");
   return names[button];
 }
 
-/* The standard axes' names, by number. */
+/* A standard axis's name, kept the same way. */
 static inline const char *axis_name(int axis) {
-  static const char *const names[] = {"left_x", "left_y", "right_x", "right_y", "trigger_left", "trigger_right"};
+  static char names[BK_PAD_AXIS_COUNT][32];
+  check(bk_gamepad_axis_name(axis, (uint8_t *)names[axis], sizeof names[axis] - 1, NULL), "an axis's name");
   return names[axis];
 }
 

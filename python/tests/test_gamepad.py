@@ -1,4 +1,5 @@
 """The gamepad module with virtual pads only, so it runs without hardware."""
+import ctypes
 import gc
 import os
 import re
@@ -37,6 +38,19 @@ def test_constants_match_the_c_header():
         else:
             assert gp.KINDS[name[5:].lower()] == int(value), name
     assert len(gp.BUTTON_NAMES) == gp.BUTTON_COUNT and len(gp.AXIS_NAMES) == gp.AXIS_COUNT
+
+
+def test_names_match_the_librarys():
+    def named(call, number):
+        n, buf = ctypes.c_size_t(), ctypes.create_string_buffer(64)
+        code = call(ctypes.c_int32(number), buf, ctypes.c_size_t(64), ctypes.byref(n))
+        return buf.raw[:n.value].decode() if code == 0 else code
+
+    for call, names in (
+        (gp._L.bk_gamepad_button_name, gp.BUTTON_NAMES), (gp._L.bk_gamepad_axis_name, gp.AXIS_NAMES)
+    ):
+        assert tuple(named(call, i) for i in range(len(names))) == names
+        assert named(call, len(names)) == named(call, -1) == -4  # BK_ERR_INVALID
 
 
 def test_a_virtual_pad_appears_at_the_next_update(pads):

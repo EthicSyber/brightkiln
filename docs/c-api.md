@@ -33,8 +33,8 @@ The GPU and window functions sit behind `#if defined(BK_GPU)` and `#if defined(B
   limits given) and `BK_ERR_CANCELLED` (work stopped through a control handle). Since 0.36 the audio, window,
   actions, gamepad and timer calls give the status of what went wrong rather than one code per call: decoding a
   known but unsupported format (MP4, Opus) is `BK_ERR_UNSUPPORTED`, too many timers `BK_ERR_LIMIT`, an argument
-  out of range `BK_ERR_INVALID` (`bk_audio_output_start_silent` with a bad rate, a cursor grab mode that is not 0,
-  1 or 2), the sound card `BK_ERR_DEVICE`, the window system `BK_ERR_DISPLAY`. After a failure, `bk_last_error_message` copies a human-readable explanation
+  out of range `BK_ERR_INVALID` (`bk_audio_output_start_silent` with a bad rate, a cursor grab mode that is not one
+  of `BK_GRAB_*`), the sound card `BK_ERR_DEVICE`, the window system `BK_ERR_DISPLAY`. After a failure, `bk_last_error_message` copies a human-readable explanation
   into your buffer.
 - **Checked handles.** Every object is a handle: a number in a table, never reused, so a freed or made-up handle
   (or one of another kind) is `BK_ERR_HANDLE` rather than a crash, and freeing one twice is an error. Each kind has a
@@ -437,7 +437,7 @@ int32_t bk_display_pressed_keys(const BkDisplay *d, int32_t *out, size_t cap, si
 int32_t bk_display_pointer_state(const BkDisplay *d, BkPointerState *out);             /* pointer, buttons, mods, focus */
 int32_t bk_display_set_key_repeat(BkDisplay *d, int32_t enabled);
 int32_t bk_display_set_cursor_visible(const BkDisplay *d, int32_t visible);
-int32_t bk_display_set_cursor_grab(const BkDisplay *d, uint32_t mode);                 /* 0 free, 1 confined, 2 locked */
+int32_t bk_display_set_cursor_grab(const BkDisplay *d, uint32_t mode);                 /* BK_GRAB_* */
 int32_t bk_display_set_cursor(const BkDisplay *d, uint32_t shape);                     /* a BK_CURSOR_* shape */
 uint32_t bk_display_cursor(const BkDisplay *d);                                        /* the shape set */
 int32_t bk_display_drop_path(const BkDisplay *d, uint32_t serial, uint8_t *buf, size_t cap,
@@ -979,6 +979,9 @@ int main(void) {
   device's raw controls stay readable with `bk_gamepads_raw_button`, `bk_gamepads_raw_axis` and `bk_gamepads_raw_hat`
   (`BK_PAD_HAT_*` bits); `BkGamepadInfo` says how many it has. `bk_gamepads_buttons(pads, pad, &mask)` gives every
   standard button held at once, bit `n` for `BK_PAD_BUTTON_*` number `n` (0 for a pad not connected).
+- **Names.** `bk_gamepad_button_name(button, buf, cap, &len)` and `bk_gamepad_axis_name` give a standard control's name as
+  bindings and mapping texts write it (`south`, `dpad_up`, `left_x`), like `bk_last_error_message`: not zero-terminated,
+  full length in `len`. A number that is no standard control is `BK_ERR_INVALID`.
 - **Events** (`BkGamepadEvent`): `kind` is `BK_PAD_EV_ADDED` (`control` = the slot), `BK_PAD_EV_REMOVED`,
   `BK_PAD_EV_BUTTONDOWN`/`UP` (`control` = the button) or `BK_PAD_EV_AXIS` (`control` = the axis, `value` after the
   deadzone). A press and release between two updates both show; axis events are coalesced to one per axis per update.

@@ -35,7 +35,7 @@ use brightkiln::{Color, Font, InputEvent, WindowOptions};
 use brightkiln::{BK_EV_FOCUSLOST, BK_EV_MOUSEDOWN, BK_EV_MOUSELEAVE, BK_EV_MOUSEMOTION, BK_EV_MOUSEUP, BK_EV_QUIT};
 use demo_common::{beside, cut, draw_ui, finish, length, play, rgb, rgba, run_game};
 use demo_common::{Golden, Lines, Options, Result, Target};
-use pads::{event_text, info_text, kind_name, BUTTON_NAMES};
+use pads::{event_text, info_text, kind_name};
 use std::path::PathBuf;
 
 const W: i32 = 900;

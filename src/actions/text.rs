@@ -35,7 +35,7 @@
 use super::{
     name_ok, ActionKind, Actions, ActionsError, Binding, Mods, BK_ACTION_DEFAULT_THRESHOLD, BK_ACTION_MAX_BINDINGS,
 };
-use crate::gamepad::{Half, AXIS_NAMES, BUTTON_NAMES};
+use crate::gamepad::{axis_name, button_name, Half, AXIS_NAMES, BUTTON_NAMES};
 use crate::keys::KEYS;
 use std::collections::HashSet;
 use std::fmt;
@@ -122,7 +122,7 @@ fn num_name(code: i32, f: impl Fn(i32) -> Option<String>) -> String {
 }
 
 fn pad_button_name(b: i32) -> Option<String> {
-    BUTTON_NAMES.get(usize::try_from(b).ok()?).map(|s| s.to_string())
+    button_name(b).map(str::to_string)
 }
 
 impl fmt::Display for Binding {
@@ -136,7 +136,7 @@ impl fmt::Display for Binding {
             Binding::MouseChord(mods, m) => write!(f, "mouse {}{}", mods_text(mods), mouse_name(m)),
             Binding::PadButton(b) => write!(f, "pad {}", num_name(b, pad_button_name)),
             Binding::PadAxis(a, half) => {
-                let name = num_name(a, |a| AXIS_NAMES.get(usize::try_from(a).ok()?).map(|s| s.to_string()));
+                let name = num_name(a, |a| axis_name(a).map(str::to_string));
                 let sign = match half {
                     Half::Whole => "",
                     Half::Positive => "+",

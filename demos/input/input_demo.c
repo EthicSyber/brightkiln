@@ -15,7 +15,6 @@
 #include "../common/demo_common.h"
 
 enum { W = 820, H = 620, LOG = 16, LINE = 1200, MAX_HELD = 64 };
-enum { GRAB_CONFINED = 1, GRAB_LOCKED = 2 }; /* (the header describes the modes by number) */
 
 #define YELLOW rgba(255, 220, 120, 255)
 #define WHITE rgba(255, 255, 255, 255)
@@ -287,7 +286,7 @@ static void on_opened(void *user, Win *win) {
   ON_WIN(win, set_cursor_visible, !has_option(o, "--hide-cursor"));
   if (grab) {
     int locked = strcmp(grab, "locked") == 0;
-    if (ON_WIN(win, set_cursor_grab, locked ? GRAB_LOCKED : GRAB_CONFINED) == BK_OK) {
+    if (ON_WIN(win, set_cursor_grab, locked ? BK_GRAB_LOCKED : BK_GRAB_CONFINED) == BK_OK) {
       printf("cursor grab %s: ok\n", grab);
     } else {
       char message[256] = "";

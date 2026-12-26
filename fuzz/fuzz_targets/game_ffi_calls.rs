@@ -619,6 +619,19 @@ fuzz_target!(|data: &[u8]| {
                         _ => pool.surfs.first().map_or(1usize << 42, |s| s.h as usize),
                     };
                     displays(h);
+                    // Names of gamepad controls: any number, any room for them.
+                    let (i, cap) = (b.i(), b.get() as usize % 24);
+                    let (mut buf, mut n) = ([0xAAu8; 24], 0usize);
+                    let code = bk_gamepad_button_name(i, buf.as_mut_ptr(), cap, &mut n);
+                    match gamepad::button_name(i) {
+                        Some(s) => {
+                            assert_eq!((code, n), (BK_OK, s.len()));
+                            assert_eq!(buf[..n.min(cap)], s.as_bytes()[..n.min(cap)]);
+                        }
+                        None => assert_eq!((code, n), (BK_ERR_INVALID, 0)),
+                    }
+                    assert!(buf[cap..].iter().all(|&x| x == 0xAA), "written past the room given");
+                    assert_eq!(bk_gamepad_axis_name(i, null_mut(), 0, null_mut()) == BK_OK, (0..6).contains(&i));
                 }
             }
         }

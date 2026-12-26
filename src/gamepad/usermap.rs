@@ -61,6 +61,24 @@ pub const BUTTON_NAMES: [&str; BK_PAD_BUTTON_COUNT as usize] = [
 /// The standard axes' names, by number.
 pub const AXIS_NAMES: [&str; BK_PAD_AXIS_COUNT as usize] =
     ["left_x", "left_y", "right_x", "right_y", "trigger_left", "trigger_right"];
+
+/// A standard button's name (`BK_PAD_BUTTON_*`), `None` for any other number.
+///
+/// ```
+/// use brightkiln::gamepad::{axis_name, button_name, BK_PAD_AXIS_LEFTX, BK_PAD_BUTTON_SOUTH};
+/// assert_eq!(button_name(BK_PAD_BUTTON_SOUTH), Some("south"));
+/// assert_eq!(axis_name(BK_PAD_AXIS_LEFTX), Some("left_x"));
+/// assert_eq!(button_name(99), None);
+/// ```
+pub fn button_name(button: i32) -> Option<&'static str> {
+    BUTTON_NAMES.get(usize::try_from(button).ok()?).copied()
+}
+
+/// A standard axis's name (`BK_PAD_AXIS_*`), `None` for any other number.
+pub fn axis_name(axis: i32) -> Option<&'static str> {
+    AXIS_NAMES.get(usize::try_from(axis).ok()?).copied()
+}
+
 const KINDS: [(&str, u32); 4] = [
     ("unknown", BK_PAD_KIND_UNKNOWN),
     ("xbox", BK_PAD_KIND_XBOX),
@@ -101,8 +119,8 @@ impl UserMapping {
 
 fn target_name(t: Target) -> Option<&'static str> {
     match t {
-        Target::Button(b) => BUTTON_NAMES.get(usize::try_from(b).ok()?).copied(),
-        Target::Axis(a) => AXIS_NAMES.get(usize::try_from(a).ok()?).copied(),
+        Target::Button(b) => button_name(b),
+        Target::Axis(a) => axis_name(a),
     }
 }
 

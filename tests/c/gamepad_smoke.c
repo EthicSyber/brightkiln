@@ -187,6 +187,20 @@ int main(void) {
   CHECK(memcmp(mtext, "pad 0000:0000 pl", 16) == 0, 103);
   CHECK(bk_gamepads_mapping(g, 999, NULL, 0, &mlen) == 0, 104);
 
+  /* the standard controls' names */
+  char name[8] = "";
+  size_t nlen = 0;
+  CHECK(bk_gamepad_button_name(BK_PAD_BUTTON_SOUTH, (uint8_t *)name, sizeof name, &nlen) == BK_OK, 105);
+  CHECK(nlen == 5 && memcmp(name, "south", 5) == 0 && name[5] == 0, 106);
+  CHECK(bk_gamepad_button_name(BK_PAD_BUTTON_LEFTSHOULDER, (uint8_t *)name, 4, &nlen) == BK_OK, 107);
+  CHECK(nlen == 13 && memcmp(name, "lefth", 5) == 0, 108); /* cut to the 4 bytes given */
+  CHECK(bk_gamepad_axis_name(BK_PAD_AXIS_TRIGGERRIGHT, NULL, 0, &nlen) == BK_OK && nlen == 13, 109);
+  for (int i = 0; i < BK_PAD_BUTTON_COUNT; i++) CHECK(bk_gamepad_button_name(i, NULL, 0, NULL) == BK_OK, 110);
+  for (int i = 0; i < BK_PAD_AXIS_COUNT; i++) CHECK(bk_gamepad_axis_name(i, NULL, 0, NULL) == BK_OK, 111);
+  CHECK(bk_gamepad_button_name(BK_PAD_BUTTON_COUNT, NULL, 0, &nlen) == BK_ERR_INVALID, 112);
+  CHECK(last_error_contains("no standard button 21") && nlen == 13, 113); /* nothing written */
+  CHECK(bk_gamepad_axis_name(-1, NULL, 0, NULL) == BK_ERR_INVALID && last_error_contains("no standard axis -1"), 114);
+
   /* misuse: null, made-up and freed handles, null out-pointers */
   BkGamepadEvent e;
   CHECK(bk_gamepads_update(NULL) == BK_ERR_NULL, 79);

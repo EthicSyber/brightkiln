@@ -260,6 +260,19 @@ static uint64_t hash_particles(uint64_t h, const BkParticle *particles, size_t n
   return h;
 }
 
+/* Room for `n` particles, kept from call to call (a set or an emitter gives copies of its particles). */
+static BkParticle *particle_room(size_t n) {
+  static BkParticle *room = NULL;
+  static size_t have = 0;
+  if (n > have) {
+    free(room);
+    have = 2 * n;
+    room = malloc(have * sizeof *room);
+    if (!room) die("out of memory");
+  }
+  return room;
+}
+
 static uint64_t hash_emitter(uint64_t h, const BkEmitter *e) {
   size_t n = 0;
   bk_emitter_count(e, &n);

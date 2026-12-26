@@ -18,7 +18,7 @@ use brightkiln::gamepad::*;
 use brightkiln::keys::{BK_K_D, BK_K_ESCAPE, BK_K_R};
 use brightkiln::{Color, Font, InputEvent, Surface, WindowOptions, BK_EV_KEYDOWN, BK_EV_QUIT};
 use demo_common::{cut, event, finish, rect, rgb, run, Demo, Golden, Options, Result, Stats, Target, Win};
-use pads::{event_text, info_text, kind_name, BUTTON_NAMES};
+use pads::{event_text, info_text, kind_name};
 
 const W: i32 = 900;
 const H: i32 = 760;

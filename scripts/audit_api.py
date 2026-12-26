@@ -88,6 +88,8 @@ quoted = set(re.findall(r'["\'](\w+)["\']', py))
 C_ONLY = {
     # keys.py is generated from the same table by scripts/gen_keys.py
     "bk_key_count", "bk_key_info",
+    # gamepad.py holds the names (test_gamepad.py compares them with these)
+    "bk_gamepad_button_name", "bk_gamepad_axis_name",
     # Python takes every output's bytes when it makes a Report
     "bk_img_report_item_output_bytes",
     # Python reads a type's layout once (names, kinds, options) and finds fields by name in it

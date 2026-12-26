@@ -57,6 +57,7 @@ int main(void) {
   if (bk_gpu_window_pointer_state(gw, &gps) != BK_OK || bk_gpu_window_pressed_keys(gw, NULL, 0, &held) != BK_OK || held != 0) return 11;
   if (bk_gpu_window_key_down(gw, BK_K_A) != 0 || bk_gpu_window_set_key_repeat(gw, 1) != BK_OK) return 12;
   if (bk_gpu_window_set_cursor_grab(gw, 9) != BK_ERR_INVALID) return 13; /* an invalid mode is refused, not ignored */
+  if (bk_gpu_window_set_cursor_grab(gw, BK_GRAB_NONE) != BK_OK) return 17;
   bk_gpu_window_close(gw);
   if (code != BK_OK) return 2;
   if (bk_gpu_window_run(NULL, on_event, on_gpu_frame, &g, 0) != BK_ERR_NULL) return 3;
@@ -70,6 +71,7 @@ int main(void) {
   if (bk_display_pointer_state(dw, &dps) != BK_OK || bk_display_pressed_keys(dw, NULL, 0, &held) != BK_OK || held != 0) return 14;
   if (bk_display_key_down(dw, BK_K_A) != 0 || bk_display_set_cursor_visible(dw, 1) != BK_OK) return 15;
   if (bk_display_set_cursor_grab(dw, 9) != BK_ERR_INVALID) return 16;
+  if (bk_display_set_cursor_grab(dw, BK_GRAB_NONE) != BK_OK || BK_GRAB_CONFINED != 1 || BK_GRAB_LOCKED != 2) return 18;
   bk_display_close(dw);
   if (code != BK_OK) return 5;
 

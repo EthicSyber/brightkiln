@@ -1,34 +1,6 @@
-//! Names and texts of gamepads, as Python's `gamepad` module gives them (its `BUTTON_NAMES`, a `PadEvent`'s text).
+//! Names and texts of gamepads, as Python's `gamepad` module gives them (a `PadEvent`'s text).
 
 use brightkiln::gamepad::*;
-
-/// The standard buttons' names, by number.
-pub const BUTTON_NAMES: [&str; BK_PAD_BUTTON_COUNT as usize] = [
-    "south",
-    "east",
-    "west",
-    "north",
-    "back",
-    "guide",
-    "start",
-    "left_stick",
-    "right_stick",
-    "left_shoulder",
-    "right_shoulder",
-    "dpad_up",
-    "dpad_down",
-    "dpad_left",
-    "dpad_right",
-    "misc1",
-    "paddle1",
-    "paddle2",
-    "paddle3",
-    "paddle4",
-    "touchpad",
-];
-/// The standard axes' names, by number.
-pub const AXIS_NAMES: [&str; BK_PAD_AXIS_COUNT as usize] =
-    ["left_x", "left_y", "right_x", "right_y", "trigger_left", "trigger_right"];
 
 /// A kind of pad (`BK_PAD_KIND_*`) as a word.
 pub fn kind_name(kind: u32) -> &'static str {

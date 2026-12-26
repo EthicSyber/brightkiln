@@ -50,6 +50,10 @@
 - Linux: the library loads on a system without X11 (it needed `libX11` and `libX11-xcb` even to draw into memory); X11's
   libraries are looked for when a window opens. One that is missing is named, with the package it comes in, where
   `libxkbcommon-x11` was "brightkiln panicked" and the others "could not connect to the display server".
+- C: `BK_GRAB_NONE`, `BK_GRAB_CONFINED` and `BK_GRAB_LOCKED` for a window's cursor grab, which took bare numbers; and
+  `bk_gamepad_button_name` and `bk_gamepad_axis_name`, the standard controls' names as bindings write them. Rust has
+  `gamepad::button_name` and `axis_name` beside its tables. The demos use them, and the C demos draw a particle set or an
+  emitter with the one call there is for it, without copying the particles out first.
 
 ## 0.36.0 (2026-12-24)
 

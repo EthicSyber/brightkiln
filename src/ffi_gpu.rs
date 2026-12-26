@@ -582,9 +582,9 @@ mod window {
         crate::ffi_window::drop_path_out(d.drop_path(serial), serial, buf, cap, out_len)
     }
 
-    /// Grab the mouse cursor: 0 free, 1 confined to the window, 2 locked in place. `BK_ERR_DISPLAY` (with a
-    /// message from `bk_last_error_message`) if the platform does not support that mode, `BK_ERR_INVALID` for
-    /// another mode.
+    /// Grab the mouse cursor: `BK_GRAB_NONE` (free), `BK_GRAB_CONFINED` (to the window) or `BK_GRAB_LOCKED` (in place).
+    /// `BK_ERR_DISPLAY` (with a message from `bk_last_error_message`) if the platform does not support that mode,
+    /// `BK_ERR_INVALID` for another mode.
     #[no_mangle]
     pub unsafe extern "C" fn bk_gpu_window_set_cursor_grab(d: *const GpuDisplay, mode: u32) -> i32 {
         let d = gwin_or!(d);

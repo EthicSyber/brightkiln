@@ -197,7 +197,7 @@ pub(crate) fn drop_path_out(
     }
 }
 
-/// Grab the mouse cursor: 0 free, 1 confined to the window, 2 locked in place. `BK_ERR_DISPLAY` (with a
+/// Grab the mouse cursor: `BK_GRAB_NONE` (free), `BK_GRAB_CONFINED` (to the window) or `BK_GRAB_LOCKED` (in place). `BK_ERR_DISPLAY` (with a
 /// message from `bk_last_error_message`) if the platform does not support that mode, `BK_ERR_INVALID` for another
 /// mode.
 #[no_mangle]

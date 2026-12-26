@@ -833,8 +833,8 @@ int main(void) {
 
 `buttons` has one bit for each button: 1 for the left, 2 for the middle, 4 for the right, 8 and 16 for back and
 forward. `inside` says whether the pointer is over the window. `bk_display_set_cursor_visible(window, 0)` hides the
-cursor, and `bk_display_set_cursor_grab(window, 1)` keeps it inside the window (2 holds it still so you can steer with
-the movement, as a first-person camera does; 0 frees it). Not every platform supports every grab mode; an unsupported
+cursor, and `bk_display_set_cursor_grab(window, BK_GRAB_CONFINED)` keeps it inside the window (`BK_GRAB_LOCKED` holds it
+still so you can steer with the movement, as a first-person camera does; `BK_GRAB_NONE` frees it). Not every platform supports every grab mode; an unsupported
 one is an error.
 
 ### Cursor shapes and dropped files

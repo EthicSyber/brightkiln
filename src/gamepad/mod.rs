@@ -56,7 +56,7 @@ mod usermap;
 mod xinput;
 
 pub use mapping::*;
-pub use usermap::{UserMapping, AXIS_NAMES, BUTTON_NAMES};
+pub use usermap::{axis_name, button_name, UserMapping, AXIS_NAMES, BUTTON_NAMES};
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 

@@ -379,6 +379,34 @@ pub unsafe extern "C" fn bk_gamepads_rumble(g: *mut BkGamepads, pad: u32, low: f
     })
 }
 
+// ------------------------------------------------------------------ names
+
+fn name_out(name: Option<&str>, what: &str, number: i32, buf: *mut u8, cap: usize, len: *mut usize) -> i32 {
+    match name {
+        Some(n) => {
+            // SAFETY: the caller promises `cap` writable bytes at a non-null `buf`.
+            put(len, unsafe { copy_out(n, buf, cap) });
+            BK_OK
+        }
+        None => invalid(format!("there is no standard {what} {number}")),
+    }
+}
+
+/// The name of a standard button (`BK_PAD_BUTTON_*`), as bindings and mapping texts write it: `south`, `dpad_up`, ...
+/// Written like `bk_last_error_message`: not zero-terminated, cut to `cap` bytes; its full length goes to `*len`, which
+/// may be null. `BK_ERR_INVALID` for any other number.
+#[no_mangle]
+pub unsafe extern "C" fn bk_gamepad_button_name(button: i32, buf: *mut u8, cap: usize, len: *mut usize) -> i32 {
+    name_out(crate::gamepad::button_name(button), "button", button, buf, cap, len)
+}
+
+/// The name of a standard axis (`BK_PAD_AXIS_*`): `left_x`, `trigger_right`, ... Written as `bk_gamepad_button_name`
+/// does.
+#[no_mangle]
+pub unsafe extern "C" fn bk_gamepad_axis_name(axis: i32, buf: *mut u8, cap: usize, len: *mut usize) -> i32 {
+    name_out(crate::gamepad::axis_name(axis), "axis", axis, buf, cap, len)
+}
+
 // ------------------------------------------------------------------ mappings
 
 /// Reads a mapping text (`len` bytes of UTF-8; the format is in the reference) and uses its entries from now on: for

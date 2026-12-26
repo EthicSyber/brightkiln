@@ -4756,6 +4756,21 @@
  */
 #define BK_VSYNC_IMMEDIATE 2
 
+/**
+ * The pointer moves freely (the default).
+ */
+#define BK_GRAB_NONE 0
+
+/**
+ * The pointer cannot leave the window.
+ */
+#define BK_GRAB_CONFINED 1
+
+/**
+ * The pointer stays in place, its movement still reported.
+ */
+#define BK_GRAB_LOCKED 2
+
 #if defined(BK_WINDOW)
 /**
  * Event kinds (`InputEvent::kind`): the window was asked to close.
@@ -13332,6 +13347,25 @@ int32_t bk_gamepads_rumble(BkGamepads *g,
                            float low,
                            float high,
                            uint32_t ms);
+
+/**
+ * The name of a standard button (`BK_PAD_BUTTON_*`), as bindings and mapping texts write it: `south`, `dpad_up`, ...
+ * Written like `bk_last_error_message`: not zero-terminated, cut to `cap` bytes; its full length goes to `*len`, which
+ * may be null. `BK_ERR_INVALID` for any other number.
+ */
+int32_t bk_gamepad_button_name(int32_t button,
+                               uint8_t *buf,
+                               size_t cap,
+                               size_t *len);
+
+/**
+ * The name of a standard axis (`BK_PAD_AXIS_*`): `left_x`, `trigger_right`, ... Written as `bk_gamepad_button_name`
+ * does.
+ */
+int32_t bk_gamepad_axis_name(int32_t axis,
+                             uint8_t *buf,
+                             size_t cap,
+                             size_t *len);
 
 /**
  * Reads a mapping text (`len` bytes of UTF-8; the format is in the reference) and uses its entries from now on: for
@@ -23949,9 +23983,9 @@ int32_t bk_gpu_window_drop_path(const BkGpuWindow *d,
 
 #if (defined(BK_GPU) && defined(BK_WINDOW))
 /**
- * Grab the mouse cursor: 0 free, 1 confined to the window, 2 locked in place. `BK_ERR_DISPLAY` (with a
- * message from `bk_last_error_message`) if the platform does not support that mode, `BK_ERR_INVALID` for
- * another mode.
+ * Grab the mouse cursor: `BK_GRAB_NONE` (free), `BK_GRAB_CONFINED` (to the window) or `BK_GRAB_LOCKED` (in place).
+ * `BK_ERR_DISPLAY` (with a message from `bk_last_error_message`) if the platform does not support that mode,
+ * `BK_ERR_INVALID` for another mode.
  */
 int32_t bk_gpu_window_set_cursor_grab(const BkGpuWindow *d,
                                       uint32_t mode);
@@ -24398,7 +24432,7 @@ int32_t bk_display_drop_path(const BkDisplay *d,
 
 #if defined(BK_WINDOW)
 /**
- * Grab the mouse cursor: 0 free, 1 confined to the window, 2 locked in place. `BK_ERR_DISPLAY` (with a
+ * Grab the mouse cursor: `BK_GRAB_NONE` (free), `BK_GRAB_CONFINED` (to the window) or `BK_GRAB_LOCKED` (in place). `BK_ERR_DISPLAY` (with a
  * message from `bk_last_error_message`) if the platform does not support that mode, `BK_ERR_INVALID` for another
  * mode.
  */

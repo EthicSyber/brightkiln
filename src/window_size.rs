@@ -44,6 +44,13 @@ pub const BK_VSYNC_MAILBOX: u32 = 1;
 /// Present at once: least delay, may tear.
 pub const BK_VSYNC_IMMEDIATE: u32 = 2;
 
+/// The pointer moves freely (the default).
+pub const BK_GRAB_NONE: u32 = 0;
+/// The pointer cannot leave the window.
+pub const BK_GRAB_CONFINED: u32 = 1;
+/// The pointer stays in place, its movement still reported.
+pub const BK_GRAB_LOCKED: u32 = 2;
+
 /// Make a mode enum: `#[repr(u32)]` with the C numbers, `From<Enum> for u32`, and `TryFrom<u32>` giving
 /// a [`WindowError`] of kind `Invalid` with `$err` for any other number.
 macro_rules! mode_enum {
@@ -134,8 +141,8 @@ mode_enum!(
 );
 
 mode_enum!(
-    /// Whether a window holds the mouse pointer: 0 (free), 1 (confined) and 2 (locked) in C and Python. Not every
-    /// platform supports every mode.
+    /// Whether a window holds the mouse pointer: [`BK_GRAB_NONE`] and the other `BK_GRAB_*` numbers in C and Python.
+    /// Not every platform supports every mode.
     ///
     /// ```
     /// use brightkiln::window_size::CursorGrab;
@@ -145,15 +152,16 @@ mode_enum!(
     CursorGrab, CURSOR_GRAB_ERROR, {
         /// The pointer moves freely (the default).
         #[default]
-        Free = 0,
+        Free = BK_GRAB_NONE,
         /// The pointer cannot leave the window.
-        Confined = 1,
+        Confined = BK_GRAB_CONFINED,
         /// The pointer stays in place (its movement still reported).
-        Locked = 2,
+        Locked = BK_GRAB_LOCKED,
     }
 );
 
-pub(crate) const CURSOR_GRAB_ERROR: &str = "the cursor grab mode must be 0 (free), 1 (confined) or 2 (locked)";
+pub(crate) const CURSOR_GRAB_ERROR: &str =
+    "the cursor grab mode must be BK_GRAB_NONE (0), BK_GRAB_CONFINED (1) or BK_GRAB_LOCKED (2)";
 
 pub(crate) const WINDOW_MODE_ERROR: &str = "the window mode must be BK_WINDOW_WINDOWED (0), BK_WINDOW_BORDERLESS (1), \
      BK_WINDOW_MAXIMIZED (2) or BK_WINDOW_EXCLUSIVE (3)";
@@ -466,6 +474,7 @@ mod tests {
         assert_eq!(VsyncMode::try_from(3).unwrap_err().message, VSYNC_ERROR);
         assert_eq!(VsyncMode::try_from(u32::MAX).unwrap_err().message, VSYNC_ERROR);
         assert_eq!(SurfaceMode::try_from(2).unwrap_err().message, SURFACE_MODE_ERROR);
+        assert_eq!([BK_GRAB_NONE, BK_GRAB_CONFINED, BK_GRAB_LOCKED], [0, 1, 2]);
         let e = CursorGrab::try_from(3).unwrap_err();
         assert_eq!((e.kind, e.message.as_str()), (crate::ErrorKind::Invalid, CURSOR_GRAB_ERROR));
     }
