@@ -35,6 +35,12 @@
 - CI: the weekly fuzz jobs have the packages their targets need to build, and the sanitizer and coverage jobs time to end.
   Miri runs the quick tests, all but the 125 that `scripts/miri_slow.txt` names (`scripts/miri.sh`): it never got through them all.
 - `.gitattributes`: a checkout has the files' own bytes on every system (Git for Windows would change their line ends).
+- Python: `pip install .` in a clone builds the library, GPU renderer included, and installs the package.
+  `scripts/build_wheel.py` makes the wheel, with Python's standard library alone: named for the platform it reads from the
+  library (the oldest macOS, the newest glibc it asks for), with the licences of every crate in it.
+- Linux: the library loads on a system without X11 (it needed `libX11` and `libX11-xcb` even to draw into memory); X11's
+  libraries are looked for when a window opens. One that is missing is named, with the package it comes in, where
+  `libxkbcommon-x11` was "brightkiln panicked" and the others "could not connect to the display server".
 
 ## 0.36.0 (2026-12-24)
 

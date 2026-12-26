@@ -2421,3 +2421,14 @@ GitHub). None of this applies on the maintainer's Mac.
   <target>`, then run the program with the files' names. The log has each crash's input as Base64.
 - A fuzz target that decodes pictures sets `Limits { max_pixels: 1 << 22, .. }`: libFuzzer stops at 2 GB.
 - Compare colours with straight alpha by what shows (colour times alpha) where alpha may differ by rounding.
+
+## The wheel (0.36.1, 2a)
+
+- `python3 scripts/build_wheel.py` takes 5 minutes here (its own folder, `target/wheel-build`: 23 MB stripped, a 9.9 MB
+  wheel). `--lib target/release/libbrightkiln.so` packs a library built already, in a second.
+- To see what a window says without one of X11's libraries, move `/usr/lib/x86_64-linux-gnu/libxkbcommon-x11.so*` away for a
+  moment and run under `xvfb-run`.
+- Crates without a licence file: `spirv` and `profiling`, and on the Mac all of objc2's and `dispatch`. `cargo metadata
+  --filter-platform <target>` lists another system's crates, and fetches them.
+- Built on Ubuntu 24.04 the library asks for glibc 2.35; pip there takes the wheel, an older system's pip does not.
+- `apt-get update` first: without it `libxkbcommon-dev` is not found.

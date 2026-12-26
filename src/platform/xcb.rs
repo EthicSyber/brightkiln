@@ -200,6 +200,41 @@ library! {
     xcb_create_glyph_cursor: fn(Raw, u32, u32, u32, u16, u16, u16, u16, u16, u16, u16, u16) -> Cookie;
 }
 
+/// The libraries a window on X11 is opened with (winit looks for them by these names), each with the packages it comes in
+/// on Debian and Ubuntu, and on Fedora.
+const WINDOW_LIBRARIES: [(&str, &str, &str); 6] = [
+    ("libX11.so.6\0", "libx11-6", "libX11"),
+    ("libX11-xcb.so.1\0", "libx11-xcb1", "libX11-xcb"),
+    ("libXcursor.so.1\0", "libxcursor1", "libXcursor"),
+    ("libXi.so.6\0", "libxi6", "libXi"),
+    ("libxkbcommon.so.0\0", "libxkbcommon0", "libxkbcommon"),
+    ("libxkbcommon-x11.so.0\0", "libxkbcommon-x11-0", "libxkbcommon-x11"),
+];
+
+/// What to install before a window can open on X11, if anything: without one of its libraries winit panics, or says only
+/// that there is no display.
+pub(crate) fn missing_window_libraries() -> Option<String> {
+    missing(&WINDOW_LIBRARIES)
+}
+
+fn missing(libraries: &[(&'static str, &str, &str)]) -> Option<String> {
+    // SAFETY: names ending in NUL; what is found stays loaded, as the window needs it next.
+    let gone = |name| unsafe { dl::dlopen(crate::platform::c_text(name), dl::RTLD_NOW) }.is_null();
+    let gone: Vec<_> = libraries.iter().filter(|l| gone(l.0)).collect();
+    if gone.is_empty() {
+        return None;
+    }
+    let list = |f: fn(&(&'static str, &str, &str)) -> String, between| {
+        gone.iter().map(|l| f(l)).collect::<Vec<_>>().join(between)
+    };
+    Some(format!(
+        "windows need {}, not found on this system: install {} (Debian, Ubuntu) or {} (Fedora)",
+        list(|l| l.0.trim_end_matches('\0').to_string(), ", "),
+        list(|l| l.1.to_string(), " "),
+        list(|l| l.2.to_string(), " "),
+    ))
+}
+
 fn lib() -> Option<&'static Lib> {
     static LIB: OnceLock<Option<Lib>> = OnceLock::new();
     LIB.get_or_init(Lib::load).as_ref()
@@ -454,6 +489,21 @@ impl Connection {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_window_library_is_named_with_its_packages() {
+        let here = ("libc.so.6\0", "libc6", "glibc");
+        assert_eq!(missing(&[here]), None);
+        let gone =
+            [here, ("libbk-none.so.1\0", "libbk-none1", "libbk-none"), ("libbk-no.so.2\0", "libbk-no2", "bk-no")];
+        let want =
+            "windows need libbk-none.so.1, libbk-no.so.2, not found on this system: install libbk-none1 libbk-no2 \
+                    (Debian, Ubuntu) or libbk-none bk-no (Fedora)";
+        assert_eq!(missing(&gone).as_deref(), Some(want));
+        for (file, ..) in WINDOW_LIBRARIES {
+            assert!(file.ends_with('\0'));
+        }
+    }
 
     #[test]
     fn events_read() {

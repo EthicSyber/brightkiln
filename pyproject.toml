@@ -1,0 +1,6 @@
+# `pip install .` builds the library with cargo and packs the wheel: scripts/build_wheel.py, which takes the version, the
+# description and the licence from Cargo.toml.
+[build-system]
+requires = []
+build-backend = "build_wheel"
+backend-path = ["scripts"]

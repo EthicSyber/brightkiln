@@ -197,6 +197,16 @@ pub(crate) fn next_window_id() -> u32 {
 pub(crate) const OPEN_WHILE_RUNNING_ERROR: &str = "a window cannot be opened while a run() loop is running";
 
 fn build_event_loop() -> Result<EventLoop<()>, String> {
+    #[cfg(target_os = "linux")]
+    {
+        let set = |name| std::env::var_os(name).is_some_and(|v| !v.is_empty());
+        let wayland = cfg!(feature = "wayland") && (set("WAYLAND_DISPLAY") || set("WAYLAND_SOCKET"));
+        if set("DISPLAY") && !wayland {
+            if let Some(what) = crate::platform::xcb::missing_window_libraries() {
+                return Err(what);
+            }
+        }
+    }
     EventLoopBuilder::new().build().map_err(|e| match e {
         winit::error::EventLoopError::NotSupported(_) => {
             "could not connect to the display server (is a display available, and is DISPLAY or WAYLAND_DISPLAY set?)"

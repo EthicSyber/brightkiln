@@ -32,7 +32,7 @@ mod watch;
 // The system's own calls are declared in here; they are not part of the C interface (cbindgen: ignore)
 /// cbindgen:ignore
 #[cfg(all(target_os = "linux", feature = "window"))]
-mod xcb;
+pub(crate) mod xcb;
 
 pub(crate) use time_zone::unix_seconds;
 pub use time_zone::{LocalTime, TimeZone};

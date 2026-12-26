@@ -848,13 +848,21 @@ It stands in until Web Kiln builds the real site in 0.38, which keeps the same p
      stored colour of nearly clear pixels, which a mask's rounding moves by more than shows. Time limits set from the runs.
      Each sub-piece is pushed after `test_quick.sh`, since CI runs on a push.
 2. PyPI: `pip install brightkiln`, the GPU renderer included. The bindings are ctypes, so one py3-none wheel per platform:
-   macOS arm64 and x86_64, Windows x86_64, Linux x86_64 and aarch64. `_load()` in `python/brightkiln/__init__.py` already looks
-   beside the package first. Needed: `pyproject.toml`, a wheel build script, a CI job that builds, installs on a clean
-   machine, tests and uploads (trusted publishing), and Linux wheels for older distributions with the X11/xcb libraries they
-   need. TestPyPI first. PyPI has a pending trusted publisher since
-   2026-12-24: project `brightkiln`, repository `EthicSyber/brightkiln`, workflow `release.yml`, environment `pypi` (the
-   upload job has to match all four, with `id-token: write`). TestPyPI needs one of its own. The first upload is what
-   takes the name.
+   macOS arm64 and x86_64 (11.0 and later; tested from 15), Windows x86_64, Linux x86_64 and aarch64 (built in the
+   `manylinux_2_28` container). No source package: a system without a wheel gets "no matching distribution".
+   - **2a** (done): the wheel. `scripts/build_wheel.py` (also pip's build backend, through `pyproject.toml`), and X11's
+     libraries loaded only when a window opens (softbuffer's `x11-dlopen`), a missing one named with its package.
+   - **2b**: `.github/workflows/release.yml`. Builds the five wheels, installs each on a clean machine (Python 3.9 and the
+     newest) and runs there the tests that need only the package. Started by a pushed `v*` tag: uploads to TestPyPI with no
+     approval, installs from there on the five platforms, then waits for the maintainer's review before the same files go to
+     PyPI. Started by hand: TestPyPI only, as `X.Y.Z.devN`. A push to main uploads nothing. Version 0.36.1 everywhere first.
+   - **2c**: `pip install brightkiln` in the README, the tutorial and the site; then the tag `v0.36.1rc1`, the first upload,
+     which is what takes the name. Until a final version is there, `pip install brightkiln` installs the rc.
+   - Trusted publishers, both pending until their first upload: project `brightkiln`, repository `EthicSyber/brightkiln`,
+     workflow `release.yml`, environment `pypi` on PyPI (since 2026-12-24) and `testpypi` on TestPyPI (2026-12-25). The
+     upload jobs have to match all of it, with `id-token: write`. On GitHub the `pypi` environment has the maintainer as
+     required reviewer; both environments leave "Deployment branches and tags" at "No restriction", as a rule for `v*` tags
+     once blocked a release.
 3. Sound dropouts, moved ahead of PyPI (**done**, option A): the audio thread waits up to a quarter of a block (2 ms at most)
    for the mixer, and the slow parts of soundboards and unloading are out of the lock. A hold of up to 1 ms costs nothing now
    (it lost up to all of the blocks); one of 10 ms still does, as does a program paused in the middle of a hold.
