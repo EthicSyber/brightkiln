@@ -1,4 +1,5 @@
-# piece 0.36.1 2a: the Python wheel (pip install .), and Linux without X11
+# piece 0.36.1 2b: the release workflow, and version 0.36.1
+test ffi
 pytest test_wheel.py
 pytest test_core.py
 pytest test_docs.py

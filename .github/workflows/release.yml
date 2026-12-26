@@ -1,0 +1,230 @@
+# Builds the Python wheels, tests each on a machine of its own and uploads them, with trusted publishing (no passwords).
+# - A pushed tag v0.36.1 or v0.36.1rc1: to TestPyPI, installed from there on every platform, then to PyPI once the maintainer
+#   has approved it (the `pypi` environment's required reviewer).
+# - By hand (Actions > release > Run workflow): to TestPyPI only, as 0.36.1.dev<number of the run>.
+# PyPI and TestPyPI know this file by its name and the environments' names: changing one means changing it there too.
+name: release
+on:
+  push: { tags: ["v*"] }
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One release at a time; one that has started finishes.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - id: version
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            if ! git merge-base --is-ancestor HEAD origin/main; then
+              echo "::error::$GITHUB_REF_NAME is not on main"; exit 1
+            fi
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="$(python3 scripts/build_wheel.py --show-version).dev$GITHUB_RUN_NUMBER"
+          fi
+          # stops here if it is not Cargo.toml's version or a pre-release of it
+          python3 scripts/build_wheel.py --show-version --version "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: build (${{ matrix.name }})
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macos-arm64, os: macos-15 }
+          - { name: macos-x86_64, os: macos-15-intel }
+          - { name: windows-x86_64, os: windows-2022 }
+          - { name: linux-x86_64, os: ubuntu-24.04 }
+          - { name: linux-aarch64, os: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - if: runner.os != 'Linux'
+        uses: dtolnay/rust-toolchain@stable
+      - if: runner.os != 'Linux'
+        uses: actions/setup-python@v7
+        with: { python-version: "3.12" }
+      - if: runner.os != 'Linux'
+        shell: bash
+        run: python scripts/build_wheel.py --version "$VERSION"
+      # In a system as old as the wheel is for (glibc 2.28): what is built on a newer one asks for a newer glibc.
+      - if: runner.os == 'Linux'
+        run: |
+          docker run --rm -v "$PWD:/repo" -w /repo -e VERSION -e CARGO_HOME=/tmp/cargo -e RUSTUP_HOME=/tmp/rustup \
+            "quay.io/pypa/manylinux_2_28_$(uname -m)" bash -euc '
+              curl -fsSL https://sh.rustup.rs -o /tmp/rustup.sh
+              sh /tmp/rustup.sh -y -q --profile minimal
+              export PATH="/tmp/cargo/bin:$PATH"
+              /opt/python/cp312-cp312/bin/python scripts/build_wheel.py --version "$VERSION"
+              auditwheel show target/wheels/*.whl'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wheel-${{ matrix.name }}
+          path: target/wheels/*.whl
+          if-no-files-found: error
+
+  # On the oldest Python and the newest. pip chooses the wheel, as it will for everyone.
+  test:
+    name: test (${{ matrix.os }}, Python ${{ matrix.py }})
+    needs: [version, build]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel, windows-2022]
+        py: ["3.9", "3.15"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: { python-version: "${{ matrix.py }}" }
+      - uses: actions/download-artifact@v8
+        with: { pattern: wheel-*, path: dist, merge-multiple: true }
+      - shell: bash
+        run: |
+          python -m pip install --no-index --find-links dist "brightkiln==$VERSION"
+          python scripts/check_wheel.py --version "$VERSION" --smoke
+          python -m pip install pytest hypothesis
+          python scripts/check_wheel.py --version "$VERSION"
+
+  # Linux without a screen, X11's libraries or a sound system: the oldest glibc with the oldest Python, and the newest of both.
+  test-linux:
+    name: test (${{ matrix.image }}, ${{ matrix.os }})
+    needs: [version, build]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+        image: ["almalinux:8", "python:3.15-slim"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { pattern: wheel-*, path: dist, merge-multiple: true }
+      - run: |
+          docker run --rm -v "$PWD:/repo:ro" -w /tmp -e VERSION -e PYTHONDONTWRITEBYTECODE=1 "${{ matrix.image }}" sh -euc '
+            if command -v dnf > /dev/null; then dnf install -y -q python39; py=python3.9; else py=python3; fi
+            $py -m venv /tmp/venv
+            /tmp/venv/bin/pip install -q --upgrade pip
+            /tmp/venv/bin/pip install --no-index --find-links /repo/dist "brightkiln==$VERSION"
+            /tmp/venv/bin/python /repo/scripts/check_wheel.py --version "$VERSION" --smoke
+            /tmp/venv/bin/pip install -q pytest hypothesis
+            /tmp/venv/bin/python /repo/scripts/check_wheel.py --version "$VERSION"'
+
+  # Linux with a screen and a GPU (both in software): there a window or a renderer that does not open is a failure.
+  test-windows:
+    name: test (windows and GPU, ${{ matrix.os }})
+    needs: [version, build]
+    strategy:
+      fail-fast: false
+      matrix: { os: [ubuntu-24.04, ubuntu-24.04-arm] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.12" }
+      - uses: actions/download-artifact@v8
+        with: { pattern: wheel-*, path: dist, merge-multiple: true }
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xdotool mesa-vulkan-drivers libvulkan1 \
+            libx11-6 libx11-xcb1 libxcursor1 libxi6 libxkbcommon0 libxkbcommon-x11-0
+      - run: |
+          python -m pip install --no-index --find-links dist "brightkiln==$VERSION"
+          python -m pip install pytest hypothesis python-xlib
+          xvfb-run -a python scripts/check_wheel.py --version "$VERSION"
+        env:
+          BRIGHTKILN_REQUIRE_GPU: "1"
+          BRIGHTKILN_REQUIRE_DISPLAY: "1"
+
+  # The two upload jobs run nothing of the repository's: they alone may ask PyPI for a token.
+  testpypi:
+    needs: [version, test, test-linux, test-windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/project/brightkiln/${{ needs.version.outputs.version }}/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with: { pattern: wheel-*, path: dist, merge-multiple: true }
+      - run: ls -l dist && test "$(find dist -name '*.whl' | wc -l)" = 5
+      - uses: pypa/gh-action-pypi-publish@aef6c9b6e301dc803e1bc9133e9ce67ae9b0906b   # v1.14.3
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          skip-existing: true   # the job run again; from-testpypi sees whether what is there is this build
+
+  from-testpypi:
+    name: from TestPyPI (${{ matrix.os }})
+    needs: [version, testpypi]
+    strategy:
+      fail-fast: false
+      matrix: { os: [macos-15, macos-15-intel, windows-2022, ubuntu-24.04, ubuntu-24.04-arm] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.12" }
+      - uses: actions/download-artifact@v8
+        with: { pattern: wheel-*, path: dist, merge-multiple: true }
+      - shell: bash
+        run: |
+          for try in 1 2 3 4 5 6 7 8 9 10; do   # a new version takes a while to show
+            if python -m pip download --no-cache-dir --no-deps --index-url https://test.pypi.org/simple/ -d got \
+              "brightkiln==$VERSION"; then break; fi
+            echo "not there yet (try $try)"; sleep 30
+          done
+          wheel="$(basename got/*.whl)"
+          cmp "got/$wheel" "dist/$wheel"
+          python -m pip install --no-index "got/$wheel"
+          python scripts/check_wheel.py --version "$VERSION" --smoke
+
+  pypi:
+    if: github.event_name == 'push'
+    needs: [version, from-testpypi]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/project/brightkiln/${{ needs.version.outputs.version }}/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with: { pattern: wheel-*, path: dist, merge-multiple: true }
+      - run: ls -l dist && test "$(find dist -name '*.whl' | wc -l)" = 5
+      - uses: pypa/gh-action-pypi-publish@aef6c9b6e301dc803e1bc9133e9ce67ae9b0906b   # v1.14.3

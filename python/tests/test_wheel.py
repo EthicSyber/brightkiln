@@ -18,6 +18,7 @@ import brightkiln as bk
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 import build_wheel  # noqa: E402
+import check_wheel  # noqa: E402
 
 sys.path.pop(0)
 
@@ -164,3 +165,13 @@ def test_the_platform_is_read_from_the_library():
 def test_the_library_needs_no_window_system_to_load():
     with open(bk._L._name, "rb") as f:
         assert build_wheel.platform_tag(f.read()).startswith("manylinux_2_")
+
+
+def test_the_tests_left_out_of_a_wheels_check_exist():
+    here = os.path.dirname(os.path.abspath(__file__))
+    files = sum(check_wheel.FILES.values(), [])
+    assert [f for f in [*files, *check_wheel.TESTS] if not os.path.exists(os.path.join(here, f))] == []
+    for file, names in check_wheel.TESTS.items():
+        with open(os.path.join(here, file), encoding="utf-8") as f:
+            text = f.read()
+        assert [n for n in names if f"def {n}(" not in text] == []

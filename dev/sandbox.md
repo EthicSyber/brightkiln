@@ -2432,3 +2432,12 @@ GitHub). None of this applies on the maintainer's Mac.
   --filter-platform <target>` lists another system's crates, and fetches them.
 - Built on Ubuntu 24.04 the library asks for glibc 2.35; pip there takes the wheel, an older system's pip does not.
 - `apt-get update` first: without it `libxkbcommon-dev` is not found.
+
+## The release workflow (0.36.1, 2b)
+
+- No container image can be pulled here (Docker's and quay's registries are out of reach), so the `manylinux_2_28` build and
+  the Linux tests in containers run for the first time on GitHub. The wheel does build here with the X11 development packages
+  removed, as that image has none.
+- `scripts/check_wheel.py` in a venv (`uv venv -p 3.9 --seed`) is the workflow's test: 2 minutes with a screen, 20 s
+  without. For Linux without X11, move `libX11*`, `libxcb*` and `libxkbcommon*` away for a moment.
+- `pypa/gh-action-pypi-publish` is pinned to a commit, as it handles PyPI's token; the other actions follow their major version.

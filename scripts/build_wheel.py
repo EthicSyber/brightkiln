@@ -282,10 +282,13 @@ def make(out, version=None, target=None, lib=None):
     base = base_version()
     version = check_version(version or base, base)
     target = target or host()
-    lib = lib or build_library(target)
-    check_library(lib, base)
-    with open(lib, "rb") as f:
+    built = lib or build_library(target)
+    check_library(built, base)
+    with open(built, "rb") as f:
         library = f.read()
+    runtime = re.search(rb"(?i)\b(vcruntime|msvcp)[0-9_]+\.dll\0", library)
+    if runtime and not lib:
+        raise BuildError(f"the library needs {runtime.group()[:-1].decode()}, which not every Windows has")
     tag = f"py3-none-{platform_tag(library)}"
     answer = _cargo("metadata", "--locked", "--format-version", "1", "--features", FEATURES, "--filter-platform", target,
                     stdout=subprocess.PIPE, encoding="utf-8").stdout
@@ -338,10 +341,14 @@ def main():
     p = argparse.ArgumentParser(description="Builds brightkiln's Python wheel.")
     p.add_argument("--out", default=os.path.join(ROOT, "target", "wheels"), help="the folder it goes in")
     p.add_argument("--version", help="Cargo.toml's version, or a pre-release of it: 0.36.1rc1, 0.36.1.dev4")
+    p.add_argument("--show-version", action="store_true", help="only check the version and print it")
     p.add_argument("--target", help="the Rust target to build for (this computer's)")
     p.add_argument("--lib", help="a library built already, instead of building one")
     a = p.parse_args()
     try:
+        if a.show_version:
+            print(check_version(a.version or base_version(), base_version()))
+            return
         path = make(a.out, a.version, a.target, a.lib)
     except BuildError as e:
         sys.exit(f"build_wheel.py: {e}")

@@ -852,10 +852,12 @@ It stands in until Web Kiln builds the real site in 0.38, which keeps the same p
    `manylinux_2_28` container). No source package: a system without a wheel gets "no matching distribution".
    - **2a** (done): the wheel. `scripts/build_wheel.py` (also pip's build backend, through `pyproject.toml`), and X11's
      libraries loaded only when a window opens (softbuffer's `x11-dlopen`), a missing one named with its package.
-   - **2b**: `.github/workflows/release.yml`. Builds the five wheels, installs each on a clean machine (Python 3.9 and the
-     newest) and runs there the tests that need only the package. Started by a pushed `v*` tag: uploads to TestPyPI with no
-     approval, installs from there on the five platforms, then waits for the maintainer's review before the same files go to
-     PyPI. Started by hand: TestPyPI only, as `X.Y.Z.devN`. A push to main uploads nothing. Version 0.36.1 everywhere first.
+   - **2b** (done; its first run may bring fixes): `.github/workflows/release.yml`, and version 0.36.1 everywhere. Builds the
+     five wheels, installs each on clean machines (Python 3.9 and 3.15; Linux in containers with no X11, and once with a screen
+     and a software GPU) and runs `scripts/check_wheel.py` there: all of `python/tests` but what needs the repository.
+     Started by a pushed `v*` tag, which has to be on main and Cargo.toml's version or a pre-release of it: uploads to TestPyPI
+     with no approval, installs from there on the five platforms, then waits for the maintainer's review before the same files
+     go to PyPI. Started by hand: TestPyPI only, as `X.Y.Z.devN` (N the run's number). A push to main uploads nothing.
    - **2c**: `pip install brightkiln` in the README, the tutorial and the site; then the tag `v0.36.1rc1`, the first upload,
      which is what takes the name. Until a final version is there, `pip install brightkiln` installs the rc.
    - Trusted publishers, both pending until their first upload: project `brightkiln`, repository `EthicSyber/brightkiln`,
