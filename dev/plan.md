@@ -876,7 +876,7 @@ It stands in until Web Kiln builds the real site in 0.38, which keeps the same p
    - **4a** (done): `BK_GRAB_*` for the cursor's grab modes in C; names of gamepad buttons and axes in C (Rust's tables were
      public already; `button_name` and `axis_name` are new). Drawing an emitter or a particle set in one call was there in C
      since 0.27 (`bk_surface_draw_emitter`, `bk_surface_draw_particle_set`, `bk_gpu_canvas_*`): only the demos did not use it.
-   - **4b**: `audio::analysis` from C (`bk_audio_spectrum`, `bk_audio_goertzel`, `bk_audio_buffer_dominant_frequency`) and
+   - **4b** (done): `audio::analysis` from C (`bk_audio_spectrum`, `bk_audio_goertzel`, `bk_audio_buffer_dominant_frequency`) and
      Python (`audio.spectrum`, `audio.goertzel`, `AudioBuffer.dominant_frequency()`); "Measuring sound" in the audio guide in
      three languages, with a warning in the Rust docs that the first two take one channel.
    - **4c**: `SaveFormat::write` from C (`bk_img_doc_save_as`) and Python (`doc.save_as`): the save dialog's format as it

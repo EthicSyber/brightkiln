@@ -1,12 +1,9 @@
-# piece 0.36.1 4a: grab constants, gamepad names, particles in one call (C demos)
-lib window_size
-lib gamepad
-doc gamepad
+# piece 0.36.1 4b: measuring sound from C and Python
+lib audio::analysis
 test api_conventions
-c gamepad_smoke.c -DBK_AUDIO
-c run_smoke.c -DBK_GPU -DBK_WINDOW
-c particles_smoke.c -DBK_GPU
-pytest test_gamepad.py
-pytest test_demo_versions.py
+c audio_smoke.c -DBK_AUDIO
+doc AudioGuide
+pytest test_audio.py
 pytest test_docs.py
+pytest test_site.py
 features gpu

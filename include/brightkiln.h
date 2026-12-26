@@ -11008,6 +11008,45 @@ int32_t bk_audio_note_frequency(const char *name, size_t len, double *out_hz);
 
 #if defined(BK_AUDIO)
 /**
+ * The magnitude spectrum of the first `size` of `count` samples of one channel (zero-padded if there are fewer):
+ * `size / 2 + 1` values, for the frequencies 0, rate / size, 2 * rate / size, ... up to half the sample rate, written to `magnitudes`
+ * (as many as fit in `cap`), and how many there are to `*len`. A full-scale sine reads about 1.0. `size` is a power of two
+ * from 2 to `BK_AUDIO_MAX_FFT_SIZE` (`BK_ERR_INVALID` otherwise). Interleaved stereo samples give wrong frequencies: mix a
+ * buffer down first (`bk_audio_buffer_to_channels`).
+ */
+int32_t bk_audio_spectrum(const float *samples,
+                          size_t count,
+                          size_t size,
+                          float *magnitudes,
+                          size_t cap,
+                          size_t *len);
+#endif
+
+#if defined(BK_AUDIO)
+/**
+ * The strength of the component at `freq_hz` (any frequency, not only `bk_audio_spectrum`'s) in `count` samples of one
+ * channel, to `*strength`. A full-scale sine at that frequency reads about 1.0. 0 for fewer than two samples, a rate of 0 or
+ * a frequency that is not a number.
+ */
+int32_t bk_audio_goertzel(const float *samples,
+                          size_t count,
+                          uint32_t sample_rate,
+                          double freq_hz,
+                          float *strength);
+#endif
+
+#if defined(BK_AUDIO)
+/**
+ * The strongest frequency in a buffer (its channels averaged), measured over up to 65536 frames from the middle: 1 with it in
+ * `*hz`, or 0 with 0 there when the buffer is silent or shorter than 256 frames (so 1 is not a failure; those are
+ * negative). That is the strongest component, which in the sound of an instrument can be an overtone.
+ */
+int32_t bk_audio_buffer_dominant_frequency(const BkAudioBuffer *buffer,
+                                           float *hz);
+#endif
+
+#if defined(BK_AUDIO)
+/**
  * A mixer rendering at `sample_rate` with 1 or 2 channels. Free it with `bk_mixer_free`.
  */
 int32_t bk_mixer_new(uint32_t sample_rate, uint16_t channels, BkMixer **out_mixer);

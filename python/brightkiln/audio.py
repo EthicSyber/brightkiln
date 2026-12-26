@@ -147,6 +147,9 @@ _sig = {
     "bk_audio_sweep": [c_int32, c_float, c_double, c_double, c_double, c_uint32, c_float, c_int32, _B],
     "bk_audio_noise": [c_int32, c_double, c_uint32, c_float, c_uint64, _B],
     "bk_audio_note_frequency": [c_char_p, c_size_t, POINTER(c_double)],
+    "bk_audio_spectrum": [POINTER(c_float), c_size_t, c_size_t, POINTER(c_float), c_size_t, POINTER(c_size_t)],
+    "bk_audio_goertzel": [POINTER(c_float), c_size_t, c_uint32, c_double, POINTER(c_float)],
+    "bk_audio_buffer_dominant_frequency": [_P, POINTER(c_float)],
     "bk_mixer_new": [c_uint32, c_uint16, _B],
     "bk_mixer_free": [_P],
     "bk_mixer_info": [_P, POINTER(c_uint32), POINTER(c_uint16), POINTER(c_uint64)],
@@ -470,6 +473,13 @@ class AudioBuffer(_Handle):
         _check(_L.bk_audio_buffer_level(self._handle, None, ctypes.byref(r)))
         return r.value
 
+    def dominant_frequency(self):
+        """The strongest frequency in Hz (channels averaged, over up to 65536 frames from the middle), or None for a
+        buffer that is silent or shorter than 256 frames. That is the strongest component, which in the sound of an
+        instrument can be an overtone rather than the note played."""
+        hz = c_float()
+        return hz.value if _check(_L.bk_audio_buffer_dominant_frequency(self._handle, ctypes.byref(hz))) else None
+
     def gain(self, factor):
         """Multiply every sample by `factor` (0 to 1000)."""
         _check(_L.bk_audio_buffer_gain(self._handle, _num(factor, "factor")))
@@ -614,6 +624,49 @@ def note_frequency(name):
     hz = c_double()
     _check(_L.bk_audio_note_frequency(b, len(b), ctypes.byref(hz)))
     return hz.value
+
+
+def _one_channel(samples):
+    """One channel's samples as a C array (or None), their count, and the rate (None for bare samples)."""
+    rate = None
+    if isinstance(samples, AudioBuffer):
+        rate, channels, _ = samples._info()
+        if channels != 1:
+            raise ValueError(f"the buffer has {channels} channels: measure one, as in buffer.to_channels(1)")
+        samples = samples.samples()
+    a = samples if isinstance(samples, array.array) and samples.typecode == "f" else array.array("f", samples)
+    return ((c_float * len(a)).from_buffer(a) if len(a) else None), len(a), rate
+
+
+def spectrum(samples, size):
+    """The magnitude of each frequency in the first `size` samples (zero-padded if there are fewer), as an
+    ``array('f')`` of ``size // 2 + 1`` values for 0 Hz, rate / size, 2 * rate / size, ... up to half the sample rate.
+    `samples` is a mono `AudioBuffer` or one channel's samples; `size` is a power of two from 2 to 2**20. A full-scale
+    sine reads about 1.0."""
+    size = _usize(size, "size")
+    ptr, count, _ = _one_channel(samples)
+    n = c_size_t()
+    _check(_L.bk_audio_spectrum(ptr, count, size, None, 0, ctypes.byref(n)))
+    out = array.array("f", bytes(4 * n.value))
+    _check(_L.bk_audio_spectrum(ptr, count, size, (c_float * len(out)).from_buffer(out), len(out), ctypes.byref(n)))
+    return out
+
+
+def goertzel(samples, freq, sample_rate=None):
+    """The strength at `freq` Hz (any frequency, not only those of `spectrum`); a full-scale sine there reads about 1.0.
+    `samples` is a mono `AudioBuffer`, which has its own rate, or one channel's samples at `sample_rate` (default
+    48000)."""
+    freq = _num(freq, "freq")
+    if sample_rate is not None:
+        sample_rate = _u32(sample_rate, "sample_rate")
+    ptr, count, rate = _one_channel(samples)
+    if rate is None:
+        rate = 48000 if sample_rate is None else sample_rate
+    elif sample_rate not in (None, rate):
+        raise ValueError(f"the buffer's sample rate is {rate}, not {sample_rate}")
+    strength = c_float()
+    _check(_L.bk_audio_goertzel(ptr, count, rate, freq, ctypes.byref(strength)))
+    return strength.value
 
 
 # ----------------------------------------------------------------------------- effects

@@ -138,6 +138,44 @@ def test_note_frequencies_follow_equal_temperament():
         assert audio.midi_frequency(midi) == pytest.approx(want, rel=1e-12)
 
 
+def test_measuring():
+    rate = 44100
+    tone = audio.tone(1234.5, 0.5, sample_rate=rate, amplitude=0.8)
+    assert abs(audio.goertzel(tone, 1234.5) - 0.8) < 0.02 and audio.goertzel(tone, 5000) < 0.01
+    assert audio.goertzel(tone.samples(), 1234.5, sample_rate=rate) == audio.goertzel(tone, 1234.5)
+    assert audio.goertzel(tone, 1234.5, sample_rate=rate) == audio.goertzel(tone, 1234.5)
+    assert audio.goertzel([], 440) == audio.goertzel([1.0], 440) == audio.goertzel(tone, math.nan) == 0
+    assert abs(tone.dominant_frequency() - 1234.5) < 0.5
+    assert abs(tone.to_channels(2).dominant_frequency() - 1234.5) < 0.5
+    assert audio.AudioBuffer(rate, 1, 5000).dominant_frequency() is None
+    assert audio.tone(440, 0.001).dominant_frequency() is None  # too short
+    assert len(audio.spectrum([], 8)) == 5
+    for size in (0, 3, 2**21):
+        with pytest.raises(audio.AudioError) as e:
+            audio.spectrum(tone, size)
+        assert e.value.kind == "invalid"
+    for stereo in (lambda b: audio.spectrum(b, 8), lambda b: audio.goertzel(b, 440)):
+        with pytest.raises(ValueError, match="2 channels"):
+            stereo(tone.to_channels(2))
+    with pytest.raises(ValueError, match="44100"):
+        audio.goertzel(tone, 440, sample_rate=48000)
+    with pytest.raises(TypeError):
+        audio.goertzel(tone, "A4")
+
+
+def test_the_spectrum_matches_numpy():
+    np = pytest.importorskip("numpy")
+    x = np.random.default_rng(5).uniform(-1, 1, 1000)
+    x32 = x.astype(np.float32)
+    for size in (2, 256, 4096):
+        part = np.zeros(size)
+        part[:min(size, 1000)] = x32[:size]
+        window = 0.5 - 0.5 * np.cos(2 * np.pi * np.arange(size) / size)
+        want = 2 * np.abs(np.fft.rfft(part * window)) / window.sum()
+        assert np.allclose(audio.spectrum(x32, size), want, atol=1e-6)
+        assert np.allclose(audio.spectrum(array.array("f", x32), size), want, atol=1e-6)
+
+
 def test_wav_written_here_reads_with_the_wave_module(tmp_path):
     b = audio.AudioBuffer.from_samples([0.0, 0.5, -0.5, 1.0, -1.0, 0.25] * 50, 22050, 2)
     path = tmp_path / "x.wav"

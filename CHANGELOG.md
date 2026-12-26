@@ -54,6 +54,11 @@
   `bk_gamepad_button_name` and `bk_gamepad_axis_name`, the standard controls' names as bindings write them. Rust has
   `gamepad::button_name` and `axis_name` beside its tables. The demos use them, and the C demos draw a particle set or an
   emitter with the one call there is for it, without copying the particles out first.
+- Measuring sound from C and Python, which was Rust only: `bk_audio_spectrum`, `bk_audio_goertzel` and
+  `bk_audio_buffer_dominant_frequency`; `audio.spectrum`, `audio.goertzel` and `AudioBuffer.dominant_frequency()`. The
+  audio guide shows them in the three languages, and says what interleaved stereo samples do to the first two. Fixed:
+  `goertzel` of a single sample, or at a frequency near the largest a number holds, and `dominant_frequency` of samples near the
+  largest a float holds could give a value that is not a number.
 
 ## 0.36.0 (2026-12-24)
 

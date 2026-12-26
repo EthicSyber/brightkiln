@@ -618,13 +618,19 @@ rain = audio.noise(1.0, kind="pink", amplitude=0.3, seed=42)
 
 ## Measuring sound
 
-`brightkiln::audio::analysis` (from Rust only, so far):
+`brightkiln::audio::analysis` in Rust, `bk_audio_spectrum`, `bk_audio_goertzel` and `bk_audio_buffer_dominant_frequency` in
+C, `audio.spectrum`, `audio.goertzel` and `AudioBuffer.dominant_frequency` in Python:
 
 | Function | |
 |---|---|
 | `spectrum(&samples, size)` | the magnitude of each frequency, as `size / 2 + 1` values from 0 Hz up to half the sample rate. `size` is a power of two, 2 to 2^20. A full-scale sine reads about 1.0 |
 | `goertzel(&samples, rate, freq_hz)` | the strength at one frequency (any frequency, not only FFT bins) |
-| `dominant_frequency(&buffer)` | the pitch of the strongest component, or `None` for silence |
+| `dominant_frequency(&buffer)` | the frequency of the strongest component, or nothing for silence and for less than 256 frames |
+
+`spectrum` and `goertzel` take the samples of **one channel**. A stereo buffer's samples are interleaved (left, right, left,
+...), and measured as they are they give wrong frequencies, so mix the buffer down to one channel first; Python refuses a
+buffer of more. `dominant_frequency` averages the channels itself, and measures up to 65536 frames from the middle of the
+sound. It finds the strongest component, not the note: in the sound of an instrument that can be an overtone.
 
 ```rust
 use brightkiln::audio::analysis::{dominant_frequency, goertzel, spectrum};
@@ -637,6 +643,43 @@ assert!((pitch - 1000.0).abs() < 2.0, "{pitch}");
 assert!(goertzel(sound.samples(), 44100, 1000.0) > 0.7); // it is there
 assert!(goertzel(sound.samples(), 44100, 3000.0) < 0.05); // and this is not
 assert_eq!(spectrum(sound.samples(), 4096).unwrap().len(), 2049);
+```
+
+In C, `bk_audio_spectrum` writes as many magnitudes as there is room for and gives their full number, so a call with no room
+asks for it; and `bk_audio_buffer_dominant_frequency` returns 1 for found and 0 for nothing there (failures are negative).
+
+```c
+#define BK_AUDIO 1
+#include "brightkiln.h"
+
+int main(void) {
+  BkAudioBuffer *sound = NULL;
+  static float samples[44100], magnitudes[2049];
+  float pitch = 0, there = 0, not_there = 0;
+  size_t n = 0;
+  if (bk_audio_tone(BK_WAVE_SINE, 0.5f, 1000.0, 1.0, 44100, 0.8f, &sound)) return 1;
+  if (bk_audio_buffer_dominant_frequency(sound, &pitch) != 1 || pitch < 998 || pitch > 1002) return 2;
+  if (bk_audio_buffer_read(sound, 0, samples, 44100, &n)) return 3;
+  if (bk_audio_goertzel(samples, n, 44100, 1000.0, &there) || there < 0.7f) return 4;
+  if (bk_audio_goertzel(samples, n, 44100, 3000.0, &not_there) || not_there > 0.05f) return 5;
+  if (bk_audio_spectrum(samples, 44100, 4096, magnitudes, 2049, &n) || n != 2049) return 6;
+  bk_audio_buffer_free(sound);
+  return 0;
+}
+```
+
+```python
+from brightkiln import audio
+
+sound = audio.tone(1000, 1.0, sample_rate=44100, amplitude=0.8)
+assert abs(sound.dominant_frequency() - 1000) < 2
+
+assert audio.goertzel(sound, 1000) > 0.7   # it is there
+assert audio.goertzel(sound, 3000) < 0.05  # and this is not
+
+magnitudes = audio.spectrum(sound, 4096)
+loudest = max(range(len(magnitudes)), key=magnitudes.__getitem__)
+assert abs(loudest * sound.sample_rate / 4096 - 1000) < 11  # the steps are 10.8 Hz apart
 ```
 
 ## Changing the sample rate
@@ -1615,6 +1658,9 @@ can be left out.
 - **Pitches:** `bk_audio_note_frequency(name, len, &hz)` reads a note name such as `A4`, `C#3` or `Bb2`
   (`BK_ERR_INVALID` for anything else); `bk_audio_midi_frequency(note)` returns the frequency of a MIDI note number
   directly (69 is 440 Hz; fractions are cents).
+- **Measuring:** `bk_audio_spectrum(samples, count, size, magnitudes, cap, &n)` and `bk_audio_goertzel(samples, count, rate,
+  hz, &strength)` for one channel's samples; `bk_audio_buffer_dominant_frequency(buf, &hz)` (1 if found, 0 if not). See
+  [Measuring sound](#measuring-sound).
 
 ### The mixer in C
 

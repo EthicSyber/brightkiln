@@ -135,7 +135,6 @@ def test_the_c_api_docs_name_every_function():
 GUIDES = ["audio.md", "compress.md", "editor.md", "imaging.md", "text.md"]
 # Sections that do not, and why. An entry no longer needed fails the test, so the list only says what is true.
 NOT_IN_EVERY_LANGUAGE = {
-    ("audio.md", "Measuring sound"): "the analysis calls are Rust's only",
     ("audio.md", "MP3 notes"): "about two of the test files; decoding is the same from C and Python",
 }
 

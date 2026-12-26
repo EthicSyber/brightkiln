@@ -1,4 +1,8 @@
-//! Measuring audio: spectrum, the strength of one frequency, and the dominant pitch.
+//! Measuring audio: spectrum, the strength of one frequency, and the strongest frequency.
+//!
+//! [`spectrum`] and [`goertzel`] take the samples of **one channel**. The samples of a stereo buffer are interleaved (left,
+//! right, left, ...), and given as they are they measure wrong frequencies without an error: mix them down first
+//! (`buffer.to_channels(1)`).
 
 use super::AudioBuffer;
 use std::f64::consts::PI;
@@ -48,13 +52,20 @@ fn hann(n: usize, size: usize) -> f64 {
     0.5 - 0.5 * (2.0 * PI * n as f64 / size as f64).cos()
 }
 
-/// The magnitude spectrum of the first `size` samples (zero-padded if there are fewer), as `size / 2 + 1` values
-/// for the frequencies 0, rate/size, 2*rate/size, ... up to half the sample rate. A Hann window is applied and the
-/// scale is such that a full-scale sine wave reads about 1.0. `size` must be a power of two from 2 to 2^20.
-pub fn spectrum(samples: &[f32], size: usize) -> Result<Vec<f32>, super::AudioError> {
+/// Refuses an FFT size [`spectrum`] does not take.
+pub(crate) fn check_size(size: usize) -> Result<(), super::AudioError> {
     if !size.is_power_of_two() || !(2..=BK_AUDIO_MAX_FFT_SIZE).contains(&size) {
         return Err(format!("the FFT size must be a power of two from 2 to {BK_AUDIO_MAX_FFT_SIZE}, not {size}").into());
     }
+    Ok(())
+}
+
+/// The magnitude spectrum of the first `size` samples of one channel (zero-padded if there are fewer), as
+/// `size / 2 + 1` values for the frequencies 0, rate/size, 2*rate/size, ... up to half the sample rate. A Hann window
+/// is applied and the scale is such that a full-scale sine wave reads about 1.0. `size` must be a power of two from 2
+/// to 2^20.
+pub fn spectrum(samples: &[f32], size: usize) -> Result<Vec<f32>, super::AudioError> {
+    check_size(size)?;
     let mut re: Vec<f64> = (0..size).map(|i| samples.get(i).map_or(0.0, |&s| s as f64) * hann(i, size)).collect();
     let mut im = vec![0.0; size];
     fft(&mut re, &mut im);
@@ -62,14 +73,15 @@ pub fn spectrum(samples: &[f32], size: usize) -> Result<Vec<f32>, super::AudioEr
     Ok((0..=size / 2).map(|k| (2.0 * (re[k] * re[k] + im[k] * im[k]).sqrt() / window_sum) as f32).collect())
 }
 
-/// The strength of the component at `freq_hz` (a Hann-windowed single-frequency transform, so any frequency can be
-/// asked about, not just FFT bin centres). A full-scale sine at exactly that frequency reads about 1.0.
+/// The strength of one channel's component at `freq_hz` (a Hann-windowed single-frequency transform, so any frequency can be
+/// asked about, not just FFT bin centres). A full-scale sine at exactly that frequency reads about 1.0. 0 for fewer than two
+/// samples, a rate of 0 or a frequency that is not a number.
 pub fn goertzel(samples: &[f32], sample_rate: u32, freq_hz: f64) -> f32 {
     let n = samples.len();
-    if n == 0 || sample_rate == 0 || !freq_hz.is_finite() {
-        return 0.0;
-    }
     let step = 2.0 * PI * freq_hz / sample_rate as f64;
+    if n < 2 || !(step * n as f64).is_finite() {
+        return 0.0; // (a window of one sample weighs nothing)
+    }
     let (mut re, mut im, mut window_sum) = (0.0, 0.0, 0.0);
     for (i, &s) in samples.iter().enumerate() {
         let w = hann(i, n);
@@ -82,7 +94,8 @@ pub fn goertzel(samples: &[f32], sample_rate: u32, freq_hz: f64) -> f32 {
 }
 
 /// The strongest frequency in the audio (channels averaged), measured over up to 65536 frames from the middle, with
-/// the peak refined to better than a bin. None if the audio is too short (under 256 frames) or silent.
+/// the peak refined to better than a bin. That is the strongest component, which in the sound of an instrument can be an
+/// overtone rather than the note played. None if the audio is too short (under 256 frames) or silent.
 pub fn dominant_frequency(buf: &AudioBuffer) -> Option<f32> {
     let frames = buf.frames();
     let size = (1usize << (usize::BITS - 1 - frames.clamp(1, 1 << 16).leading_zeros())).min(1 << 16);
@@ -95,13 +108,13 @@ pub fn dominant_frequency(buf: &AudioBuffer) -> Option<f32> {
         (start..start + size).map(|i| buf.samples()[i * c..(i + 1) * c].iter().sum::<f32>() / c as f32).collect();
     let mags = spectrum(&mono, size).ok()?;
     let (k, &peak) = mags.iter().enumerate().skip(1).take(size / 2 - 2).max_by(|a, b| a.1.total_cmp(b.1))?;
-    if peak < 1e-5 {
+    if peak.is_nan() || peak < 1e-5 {
         return None;
     }
     // parabolic interpolation on the log magnitudes around the peak
     let (a, b, c3) = ((mags[k - 1].max(1e-12) as f64).ln(), (peak as f64).ln(), (mags[k + 1].max(1e-12) as f64).ln());
     let denom = a - 2.0 * b + c3;
-    let delta = if denom.abs() < 1e-12 { 0.0 } else { (0.5 * (a - c3) / denom).clamp(-0.5, 0.5) };
+    let delta = if denom.abs() < 1e-12 || !denom.is_finite() { 0.0 } else { (0.5 * (a - c3) / denom).clamp(-0.5, 0.5) };
     Some(((k as f64 + delta) * buf.sample_rate() as f64 / size as f64) as f32)
 }
 
@@ -155,6 +168,10 @@ mod tests {
         assert!(goertzel(&s, 44100, 3000.0) < 0.01);
         assert_eq!(goertzel(&[], 44100, 100.0), 0.0);
         assert_eq!(goertzel(&s, 44100, f64::NAN), 0.0);
+        // these were not a number
+        assert_eq!(goertzel(&[1.0], 44100, 100.0), 0.0);
+        assert_eq!(goertzel(&s, 1, f64::MAX), 0.0);
+        assert_eq!(goertzel(&s, 0, 0.0), 0.0);
     }
 
     #[test]
@@ -173,5 +190,15 @@ mod tests {
         );
         assert!(dominant_frequency(&AudioBuffer::silence(44100, 1, 5000).unwrap()).is_none());
         assert!(dominant_frequency(&AudioBuffer::new(44100, 1).unwrap()).is_none());
+    }
+
+    #[test]
+    fn samples_as_large_as_they_get_never_give_a_frequency_that_is_not_a_number() {
+        for channels in [1u16, 2] {
+            let s: Vec<f32> =
+                (0..4096).map(|i| if i / channels as usize % 8 < 4 { f32::MAX } else { -f32::MAX }).collect();
+            let f = dominant_frequency(&AudioBuffer::from_samples(8000, channels, s).unwrap());
+            assert!(f.is_none_or(|f| f.is_finite()), "{f:?}");
+        }
     }
 }

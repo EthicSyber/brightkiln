@@ -65,6 +65,37 @@ int main(void) {
   CHECK(bk_audio_note_frequency("A4", 2, &hz) == BK_OK && fabs(hz - 440.0) < 1e-9, 5);
   CHECK(fabs(bk_audio_midi_frequency(60) - 261.6255653005986) < 1e-9, 6);
 
+  /* measuring: the tone is a sine of 440 Hz at half amplitude */
+  {
+    static float mags[2049];
+    float strength = 0, found = 0;
+    size_t n = 0;
+    CHECK(bk_audio_spectrum(s, 4800, 4096, NULL, 0, &n) == BK_OK && n == 2049, 230);
+    CHECK(bk_audio_spectrum(s, 4800, 4096, mags, 2049, &n) == BK_OK && n == 2049, 231);
+    size_t top = 0;
+    for (size_t i = 1; i < n; i++)
+      if (mags[i] > mags[top]) top = i;
+    CHECK(top == 38, 232); /* 440 / (48000 / 4096) = 37.5 */
+    float few[4] = {-1, -1, -1, -1};
+    CHECK(bk_audio_spectrum(s, 4800, 4096, few, 3, &n) == BK_OK && n == 2049 && few[2] == mags[2] && few[3] == -1, 233);
+    CHECK(bk_audio_spectrum(s, 4800, 1000, mags, 2049, &n) == BK_ERR_INVALID && n == 2049, 234);
+    CHECK(bk_audio_spectrum(NULL, 0, 8, mags, 2049, &n) == BK_OK && n == 5 && mags[4] == 0, 235);
+    CHECK(bk_audio_spectrum(NULL, 9, 8, mags, 2049, &n) == BK_ERR_NULL, 236);
+    CHECK(bk_audio_spectrum(s, 4800, 8, NULL, 5, &n) == BK_ERR_NULL, 237);
+    CHECK(bk_audio_spectrum(s, 4800, 8, mags, 5, NULL) == BK_ERR_NULL, 238);
+    CHECK(bk_audio_goertzel(s, 4800, 48000, 440.0, &strength) == BK_OK && fabs(strength - 0.5) < 0.01, 239);
+    CHECK(bk_audio_goertzel(s, 4800, 48000, 3000.0, &strength) == BK_OK && strength < 0.01, 240);
+    CHECK(bk_audio_goertzel(s, 1, 48000, 440.0, &strength) == BK_OK && strength == 0, 241);
+    CHECK(bk_audio_goertzel(s, 4800, 48000, 440.0, NULL) == BK_ERR_NULL, 242);
+    CHECK(bk_audio_buffer_dominant_frequency(tone, &found) == 1 && fabs(found - 440.0) < 0.5, 243);
+    BkAudioBuffer *silent = NULL;
+    CHECK(bk_audio_buffer_new(48000, 2, 5000, &silent) == BK_OK, 244);
+    CHECK(bk_audio_buffer_dominant_frequency(silent, &found) == 0 && found == 0, 245);
+    CHECK(bk_audio_buffer_dominant_frequency(tone, NULL) == BK_ERR_NULL, 246);
+    CHECK(bk_audio_buffer_free(silent) == BK_OK, 247);
+    CHECK(bk_audio_buffer_dominant_frequency(silent, &found) == BK_ERR_HANDLE, 248);
+  }
+
   /* WAV bytes by hand: RIFF/WAVE, PCM 16-bit mono at 48 kHz, 4800 frames */
   uint8_t *wav = NULL; size_t wav_len = 0;
   CHECK(bk_audio_encode_wav(tone, BK_WAV_PCM16, &wav, &wav_len) == BK_OK, 10);

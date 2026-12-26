@@ -20,6 +20,7 @@
 #![allow(unknown_lints)]
 #![allow(clippy::manual_is_multiple_of)]
 
+use crate::audio::analysis;
 use crate::audio::decode;
 use crate::audio::effects::{
     Chorus, Compressor, Delay, Distortion, Effect, EffectId, Filter, FilterKind, Reverb, Shape,
@@ -1122,6 +1123,70 @@ pub unsafe extern "C" fn bk_audio_note_frequency(name: *const c_char, len: usize
         let o = out(out_hz, "the frequency")?;
         *o = synth::note_frequency(text(name, len, "the note name")?).map_err(AudioError::fail)?;
         Ok(BK_OK)
+    })
+}
+
+// ------------------------------------------------------------------ measuring
+
+/// The magnitude spectrum of the first `size` of `count` samples of one channel (zero-padded if there are fewer):
+/// `size / 2 + 1` values, for the frequencies 0, rate / size, 2 * rate / size, ... up to half the sample rate, written to `magnitudes`
+/// (as many as fit in `cap`), and how many there are to `*len`. A full-scale sine reads about 1.0. `size` is a power of two
+/// from 2 to `BK_AUDIO_MAX_FFT_SIZE` (`BK_ERR_INVALID` otherwise). Interleaved stereo samples give wrong frequencies: mix a
+/// buffer down first (`bk_audio_buffer_to_channels`).
+#[no_mangle]
+pub unsafe extern "C" fn bk_audio_spectrum(
+    samples: *const f32,
+    count: usize,
+    size: usize,
+    magnitudes: *mut f32,
+    cap: usize,
+    len: *mut usize,
+) -> i32 {
+    run(|| {
+        let n = out(len, "the length")?;
+        let data = slice(samples, count, "the samples")?;
+        analysis::check_size(size).map_err(AudioError::fail)?;
+        if cap > 0 {
+            if magnitudes.is_null() {
+                return Err(fail(BK_ERR_NULL, "the pointer for the magnitudes is null"));
+            }
+            let m = analysis::spectrum(data, size).map_err(AudioError::fail)?;
+            // SAFETY: the caller promises room for `cap` values at `magnitudes`.
+            unsafe { std::ptr::copy_nonoverlapping(m.as_ptr(), magnitudes, m.len().min(cap)) };
+        }
+        *n = size / 2 + 1;
+        Ok(BK_OK)
+    })
+}
+
+/// The strength of the component at `freq_hz` (any frequency, not only `bk_audio_spectrum`'s) in `count` samples of one
+/// channel, to `*strength`. A full-scale sine at that frequency reads about 1.0. 0 for fewer than two samples, a rate of 0 or
+/// a frequency that is not a number.
+#[no_mangle]
+pub unsafe extern "C" fn bk_audio_goertzel(
+    samples: *const f32,
+    count: usize,
+    sample_rate: u32,
+    freq_hz: f64,
+    strength: *mut f32,
+) -> i32 {
+    run(|| {
+        let o = out(strength, "the strength")?;
+        *o = analysis::goertzel(slice(samples, count, "the samples")?, sample_rate, freq_hz);
+        Ok(BK_OK)
+    })
+}
+
+/// The strongest frequency in a buffer (its channels averaged), measured over up to 65536 frames from the middle: 1 with it in
+/// `*hz`, or 0 with 0 there when the buffer is silent or shorter than 256 frames (so 1 is not a failure; those are
+/// negative). That is the strongest component, which in the sound of an instrument can be an overtone.
+#[no_mangle]
+pub unsafe extern "C" fn bk_audio_buffer_dominant_frequency(buffer: *const BkAudioBuffer, hz: *mut f32) -> i32 {
+    run(|| {
+        let o = out(hz, "the frequency")?;
+        let found = analysis::dominant_frequency(&snapshot(buffer)?);
+        *o = found.unwrap_or(0.0);
+        bool_result(found.is_some())
     })
 }
 

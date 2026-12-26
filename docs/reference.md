@@ -8716,6 +8716,18 @@ The frequency of a MIDI note number (69 is A4, 440 Hz; fractions are cents).
 
 The frequency of a note name such as `"A4"`, `"C#3"` or `"Bb2"` (middle C is `"C4"`).
 
+### audio.spectrum(samples, size)
+
+The magnitude of each frequency in the first `size` samples (zero-padded if there are fewer): an `array('f')` of
+`size // 2 + 1` values, for 0 Hz, rate / size, 2 * rate / size, ... up to half the sample rate. `samples` is a mono
+`AudioBuffer` or one channel's samples (any sequence of numbers); `size` is a power of two from 2 to `2**20`. A full-scale
+sine reads about 1.0. A buffer of more than one channel is a `ValueError`: measure `buffer.to_channels(1)`.
+
+### audio.goertzel(samples, freq, sample_rate=None)
+
+The strength at `freq` Hz (any frequency, not only those of `spectrum`); a full-scale sine there reads about 1.0. `samples` is
+as for `spectrum`: a buffer has its own rate, bare samples are at `sample_rate` (48000 if not given).
+
 ### audio.live_handles()
 
 How many native audio objects are alive, of every kind (for finding leaks).
@@ -8749,6 +8761,12 @@ Every sample, interleaved, as an `array('f')`. `AudioBuffer.to_i16()` gives them
 ### AudioBuffer.peak()
 
 The largest absolute sample. `AudioBuffer.rms()` is the root-mean-square level.
+
+### AudioBuffer.dominant_frequency()
+
+The strongest frequency in Hz (the channels averaged, over up to 65536 frames from the middle), or `None` for a buffer that is
+silent or shorter than 256 frames. It is the strongest component, which in the sound of an instrument can be an overtone
+rather than the note played.
 
 ### AudioBuffer.gain(factor)
 
