@@ -362,6 +362,7 @@ _sig.update({
     "bk_img_doc_save_ora": [_P, _B, _S, _B, _S, _P],
     "bk_img_doc_to_psd": [_P, _B, _S, _P, _PB, _PS],
     "bk_img_doc_save_psd": [_P, _B, _S, _B, _S, _P],
+    "bk_img_doc_save_as": [_P, _B, _S, _B, _S, _P],
     "bk_img_doc_read_preview": [_B, _S, _B, _S, _PP],
     "bk_img_doc_export": [_P, _B, _S, _P, _PB, _PS],
     "bk_img_doc_export_to": [_P, _B, _S, _B, _S, _P],
@@ -1399,6 +1400,18 @@ class Document:
         b = _fspath(path)
         t = _text(options) if options else b""
         _check(_L.bk_img_doc_save_psd(self._handle, b, len(b), t, len(t), _ctl(control)))
+        return _decoded_warnings()
+
+    def save_as(self, path, format=None, control=None):
+        """Writes the document to `path` in `format`, a save dialog's `DialogResult.format`: a dict of one key,
+        ``"bkimage"``, ``"ora"``, ``"psd"`` or ``"image"``, holding that format's options (such as ``{"image": {"format":
+        {"jpeg": {"quality": 90}}}}``). With None, the format is the one of the path's extension, with its defaults.
+        Returns the warnings: what the format cannot hold (always [] for ``.bkimage`` and images)."""
+        if format is not None and not isinstance(format, dict):
+            raise TypeError(f"format must be a dict of one format or None, not {type(format).__name__}")
+        b = _fspath(path)
+        t = b"" if format is None else _text(format)
+        _check(_L.bk_img_doc_save_as(self._handle, b, len(b), t, len(t), _ctl(control)))
         return _decoded_warnings()
 
     def export(self, format="png", background=None, control=None, profile=None, **options):

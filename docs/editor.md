@@ -3094,8 +3094,8 @@ int main(void) {
 - **The preview**: a 256-pixel thumbnail of the selected file and its details.
 - **Open**: the filter button chooses what is listed (the app's `filters`; by default images and documents,
   images, documents, all files).
-- **Save**: the name field (a typed extension of a format offered picks that format; a name without one gets the
-  chosen format's), the format button with a menu of the `formats` offered, and **Options...**, a dialog of the
+- **Save**: the name field (a typed extension of a format offered picks that format, also when the name was typed
+  over the stem alone and the extension offered still stands after it; a name without one gets the chosen format's), the format button with a menu of the `formats` offered, and **Options...**, a dialog of the
   chosen format's main options (JPEG's quality, PNG's compression, ...; the rest kept as the app gave them).
   Saving over an existing file asks first ("Replace it?"): **Yes** gives the result, **No** goes back to the
   name.
@@ -3122,7 +3122,7 @@ On the Mac, Cmd takes Ctrl's place (`Ui::platform`).
 **Embedding.** Make the dialog with `FileDialog::new` on your `Ui`, `open` it from a menu command, then each frame
 call `update` (details, thumbnails and the watcher's changes come in) and give it every event the UI polls
 (`handle`). When the user is done, `handle` gives the result: `Opened` with the paths, `Saved` with the path and the
-`SaveFormat` (whose `write` saves a document so), or `Cancelled`; the dialog is closed by then. `busy` says whether
+`SaveFormat` (whose `write` saves a document so; `bk_img_doc_save_as` in C and `doc.save_as` in Python), or `Cancelled`; the dialog is closed by then. `busy` says whether
 workers still owe answers. The dialog's **state** (folder, view, order, hidden files, the panes' widths, the grid's
 box size) is `BrowserState`, as text with `to_text`, to keep in the app's settings and give back with `set_state`
 the next time.

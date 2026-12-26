@@ -59,6 +59,12 @@
   audio guide shows them in the three languages, and says what interleaved stereo samples do to the first two. Fixed:
   `goertzel` of a single sample, or at a frequency near the largest a number holds, and `dominant_frequency` of samples near the
   largest a float holds could give a value that is not a number.
+- One call to save a document as a save dialog's result says, from C and Python too: `bk_img_doc_save_as` and
+  `Document.save_as` (Rust's `SaveFormat::write`). Given no format, they go by the path's extension, as
+  `SaveFormat::for_path` does in Rust.
+- Fixed: a whole name typed in the save dialog over the stem it selects (`sun.jpg` over `Untitled` in `Untitled.bkimage`) was
+  saved as `sun.jpg.bkimage`. It is `sun.jpg` now, a JPEG, as when it is typed over everything; `sun.v2` still gets
+  the extension of the format chosen.
 
 ## 0.36.0 (2026-12-24)
 

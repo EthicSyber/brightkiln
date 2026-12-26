@@ -1,9 +1,12 @@
-# piece 0.36.1 4b: measuring sound from C and Python
-lib audio::analysis
+# piece 0.36.1 4c: one call to save in a dialog's format, names typed over the stem
+lib imaging::browse::dialog
+doc save_format
+test imaging_browse_dialog
+test ffi_imaging_doc_file
+test ffi_imaging_browse
 test api_conventions
-c audio_smoke.c -DBK_AUDIO
-doc AudioGuide
-pytest test_audio.py
+c imaging_browse_smoke.c
+pytest test_imaging_ora.py
 pytest test_docs.py
 pytest test_site.py
 features gpu

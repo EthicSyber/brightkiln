@@ -9,6 +9,7 @@
 use brightkiln::imaging::browse::{
     self, BrowserOptions, FileDialogOptions, Filter, ListOptions, Listing, ThumbOptions, ThumbnailerOptions, Watcher,
 };
+use brightkiln::imaging::doc::SaveFormat;
 use brightkiln::keys::*;
 use brightkiln::*;
 use libfuzzer_sys::fuzz_target;
@@ -53,6 +54,20 @@ unsafe fn options(text: &[u8]) {
             assert_eq!(bk_img_thumbnailer_free(h), BK_OK);
         }
     }
+
+    // a small document saved in the format the text gives, or refused as Rust refuses the text
+    let mut doc = null_mut();
+    assert_eq!(bk_img_doc_new(3, 2, BK_IMG_DEPTH_U8, &mut doc), BK_OK);
+    let to = std::env::temp_dir().join(format!("bk_fuzz_save_as_{}.png", std::process::id()));
+    let to = to.to_str().expect("a plain path");
+    let rc = bk_img_doc_save_as(doc, to.as_ptr() as *const c_char, to.len(), tp, t.len(), null());
+    if t.is_empty() {
+        assert_eq!(rc, BK_OK);
+    } else if SaveFormat::from_text(t).is_err() {
+        assert!(rc < 0, "{t}");
+    }
+    let _ = std::fs::remove_file(to);
+    assert_eq!(bk_img_doc_free(doc), BK_OK);
 
     let mut ui = null_mut();
     assert_eq!(bk_ui_new(400, 300, &mut ui), BK_OK);

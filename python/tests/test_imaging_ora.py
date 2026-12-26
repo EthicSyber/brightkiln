@@ -65,6 +65,37 @@ def test_a_document_comes_back_equal(tmp_path):
         doc.to_ora(level=10)
 
 
+def test_save_as_writes_what_each_format_s_own_call_does(tmp_path):
+    doc = plain()
+    doc.add_adjustment({"invert": {}}, "inverted")
+    a, b = tmp_path / "a", tmp_path / "b"
+    jpeg = {"image": {"format": {"jpeg": {"quality": 60}}, "background": [1, 2, 3]}}
+    for format, own in (
+        ({"bkimage": {"level": 9}}, lambda: doc.save(b, level=9)),
+        ({"ora": {}}, lambda: doc.save_ora(b)),
+        ({"psd": {"compression": "raw"}}, lambda: doc.save_psd(b, compression="raw")),
+        (jpeg, lambda: doc.export_to(b, "jpeg", (1, 2, 3), quality=60)),
+    ):
+        lost = doc.save_as(a, format)  # (the name has no extension: the format given is used)
+        want = own() or []
+        assert a.read_bytes() == b.read_bytes()
+        assert [w.message for w in lost] == [w.message for w in want]
+        assert bool(lost) == ("ora" in format or "psd" in format and bool(want))
+    for name, kind in (("x.bkimage", "bkimage"), ("x.ORA", "openraster"), ("x.psd", "psd"), ("x.png", imaging.Format.PNG)):
+        doc.save_as(tmp_path / name)
+        assert imaging.open_document(tmp_path / name).format == kind
+    for name in ("x", "x.txt"):
+        with pytest.raises(imaging.ImagingError, match="no image format"):
+            doc.save_as(tmp_path / name)
+        assert not (tmp_path / name).exists()
+    with pytest.raises(data.DataError):
+        doc.save_as(tmp_path / "x.ora", {})
+    with pytest.raises(data.DataError):
+        doc.save_as(tmp_path / "x.ora", {"ora": {}, "psd": {}})
+    with pytest.raises(TypeError):
+        doc.save_as(tmp_path / "x.ora", "ora")
+
+
 def test_what_openraster_cannot_hold_is_baked_with_warnings():
     doc = plain()
     sky = doc.layers[0]

@@ -7561,8 +7561,8 @@ the format chosen. A **Save As...** command needs four things:
 - **Every frame**: each event the UI gives goes to the dialog first (`bk_img_file_dialog_handle`), and
   `bk_img_file_dialog_update` takes in what its worker threads have read since the last frame. `handle` gives a result
   once, when the user is done; the dialog is closed by then.
-- **The result**: the path, and the format with the options set in the dialog. `write_doc` below calls the save function
-  of that format. An error (a full disk, a folder that is read only) is the app's to show; here as a message.
+- **The result**: the path, and the format with the options set in the dialog, which `bk_img_doc_save_as` takes as they
+  come (given no format, it goes by the path's extension). An error (a full disk, a folder that is read only) is the app's to show; here as a message.
 - **The state**, kept between runs: `bk_img_file_dialog_state` is what to put in the app's settings: the folder, the
   view and the order.
 
@@ -7585,18 +7585,6 @@ typedef struct {
   char saved[1024];
 } App;
 
-/* Saves the document in the format chosen in the dialog: `format` is {"its kind": its options}, so the options are what
- * stands between the first ": " and the last brace. */
-static int32_t write_doc(const BkImgDoc *doc, const char *path, const char *format) {
-  size_t n = strlen(path);
-  const char *options = strstr(format, ": ") + 2;
-  size_t len = strlen(options) - 1;
-  if (strncmp(format, "{\"bkimage\"", 10) == 0) return bk_img_doc_save(doc, path, n, options, len, NULL);
-  if (strncmp(format, "{\"ora\"", 6) == 0) return bk_img_doc_save_ora(doc, path, n, options, len, NULL);
-  if (strncmp(format, "{\"psd\"", 6) == 0) return bk_img_doc_save_psd(doc, path, n, options, len, NULL);
-  return bk_img_doc_export_to(doc, path, n, options, len, NULL); /* {"image": {"format": {"jpeg": {...}}}} */
-}
-
 static void save(App *app) {
   char path[1024], format[4096], message[512];
   size_t n = 0, len = 0;
@@ -7606,7 +7594,7 @@ static void save(App *app) {
       len >= sizeof format)
     return;
   path[n] = format[len] = 0;
-  if (write_doc(app->doc, path, format) == BK_OK) {
+  if (bk_img_doc_save_as(app->doc, path, n, format, len, NULL) == BK_OK) {
     strcpy(app->saved, path);
   } else { /* a full disk, a folder that is read only */
     len = bk_last_error_message((uint8_t *)message, sizeof message);

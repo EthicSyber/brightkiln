@@ -357,6 +357,48 @@ fn saved(r: Option<FileDialogResult>) -> (PathBuf, SaveFormat) {
 }
 
 #[test]
+fn a_whole_name_typed_over_the_stem_is_the_name() {
+    let dir = temp("save_typed");
+    let (mut ui, mut d) = dialog(true, &dir, |_| {});
+    let n = d.parts().name.unwrap();
+    // over the stem alone, the name's own extension is the one that counts
+    assert_eq!(ui.text(n), Some("Untitled.bkimage"));
+    ui.type_text("sun.jpg");
+    assert_eq!(ui.text(n), Some("sun.jpg.bkimage"));
+    press(&mut ui, BK_K_RETURN, Mods::NONE);
+    let (p, f) = saved(pump(&mut ui, &mut d));
+    assert_eq!((p, f.name()), (dir.join("sun.jpg"), "JPEG"));
+    assert_eq!((ui.text(n), ui.text(d.parts().chooser)), (Some("sun.jpg"), Some("JPEG")));
+    // a dot in a name is not an extension
+    d.open(&mut ui).unwrap();
+    ui.type_text("sun.v2");
+    press(&mut ui, BK_K_RETURN, Mods::NONE);
+    assert_eq!(saved(pump(&mut ui, &mut d)).0, dir.join("sun.v2.jpg"));
+    // typed over everything, both extensions are the user's
+    d.open(&mut ui).unwrap();
+    let all = ui.text(n).unwrap().len();
+    ui.set_text_selection(n, 0, all).unwrap();
+    ui.type_text("sun.png.jpg");
+    press(&mut ui, BK_K_RETURN, Mods::NONE);
+    let (p, f) = saved(pump(&mut ui, &mut d));
+    assert_eq!((p, f.name()), (dir.join("sun.png.jpg"), "JPEG"));
+    // which editing the stem then keeps
+    d.open(&mut ui).unwrap();
+    ui.type_text("moon.png");
+    press(&mut ui, BK_K_RETURN, Mods::NONE);
+    assert_eq!(saved(pump(&mut ui, &mut d)).0, dir.join("moon.png.jpg"));
+    // a file that exists under the name typed is asked about
+    let (mut ui, mut d) = dialog(true, &dir, |_| {});
+    ui.type_text("sunset.png");
+    press(&mut ui, BK_K_RETURN, Mods::NONE);
+    assert!(pump(&mut ui, &mut d).is_none());
+    let q = d.confirm_dialog().expect("the question");
+    ui.close_dialog(q, Answer::Yes.code()).unwrap();
+    assert_eq!(saved(pump(&mut ui, &mut d)).0, dir.join("sunset.png"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn saving_names_formats_and_replacing() {
     let dir = temp("save");
     let (mut ui, mut d) = dialog(true, &dir, |_| {});

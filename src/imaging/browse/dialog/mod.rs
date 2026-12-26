@@ -304,6 +304,8 @@ pub struct FileDialog {
     confirm: Option<(WidgetId, PathBuf)>,
     options: Option<(WidgetId, Arc<Mutex<SaveFormat>>)>,
     name: String,
+    /// The name field's extension, as the dialog put it there.
+    offered: save::OfferedExt,
     opened_once: bool,
 }
 
@@ -418,6 +420,7 @@ impl FileDialog {
             dragged: Vec::new(),
             options: None,
             name: o.name.clone(),
+            offered: Default::default(),
             opened_once: false,
         };
         if fd.mode == FileDialogMode::Save {
@@ -425,7 +428,9 @@ impl FileDialog {
             let (n, i) = save::resolve_name(&fd.name, &fd.formats, 0);
             fd.name = n;
             fd.choose_format(ui, i)?;
-            ui.set_text(name_field.expect("a save dialog's name"), &fd.name)?;
+            let n = name_field.expect("a save dialog's name");
+            let name = fd.name.clone();
+            fd.put_name(ui, n, &name)?;
         }
         Ok(fd)
     }
@@ -527,6 +532,10 @@ impl FileDialog {
                 self.panel.rest();
                 return Some(FileDialogResult::Cancelled);
             }
+            UiEventKind::Changed if Some(e.widget) == p.name => {
+                self.offered.changed(ui.text(e.widget).unwrap_or(""), ui.caret(e.widget).unwrap_or(0));
+                return None;
+            }
             UiEventKind::Clicked if e.widget == p.chooser => {
                 if let Some(r) = ui.rect(p.chooser) {
                     let _ = ui.open_menu(p.chooser_menu, r.x, r.y + r.h);
@@ -551,7 +560,7 @@ impl FileDialog {
                             if let Some(n) = p.name {
                                 let text = ui.text(n).unwrap_or("").to_string();
                                 let renamed = save::rename_for(&text, &old, &self.formats[i]);
-                                let _ = ui.set_text(n, &renamed);
+                                let _ = self.put_name(ui, n, &renamed);
                             }
                         }
                     }
@@ -564,7 +573,7 @@ impl FileDialog {
                 // a file clicked gives its name
                 if let ([one], Some(n)) = (self.panel.selected(ui).as_slice(), p.name) {
                     if one.kind == super::EntryKind::File {
-                        let _ = ui.set_text(n, &one.display_name());
+                        let _ = self.put_name(ui, n, &one.display_name());
                     }
                 }
             }
@@ -575,7 +584,7 @@ impl FileDialog {
                 FileDialogMode::Open => Some(self.finish_open(ui, paths)),
                 FileDialogMode::Save => {
                     if let (Some(n), Some(name)) = (p.name, paths.first().and_then(|f| f.file_name())) {
-                        let _ = ui.set_text(n, &name.to_string_lossy());
+                        let _ = self.put_name(ui, n, &name.to_string_lossy());
                     }
                     self.accept(ui)
                 }
@@ -594,7 +603,7 @@ impl FileDialog {
                 FileDialogMode::Open => Some(self.finish_open(ui, paths)),
                 FileDialogMode::Save => {
                     let name = paths.first()?.file_name()?.to_string_lossy().into_owned();
-                    let _ = ui.set_text(self.parts.name?, &name);
+                    let _ = self.put_name(ui, self.parts.name?, &name);
                     self.accept(ui)
                 }
             },
@@ -624,10 +633,16 @@ impl FileDialog {
         FileDialogResult::Opened(paths)
     }
 
+    /// Puts a name in the name field.
+    fn put_name(&mut self, ui: &mut Ui, field: WidgetId, name: &str) -> Result<(), UiError> {
+        self.offered = save::OfferedExt::put(name, &self.formats);
+        ui.set_text(field, name)
+    }
+
     /// The name taken: a folder is gone into; a file that exists asks first; else done.
     fn save(&mut self, ui: &mut Ui) -> Option<FileDialogResult> {
         let n = self.parts.name?;
-        let text = ui.text(n).unwrap_or("").trim().to_string();
+        let text = self.offered.name(ui.text(n).unwrap_or(""), &self.formats).trim().to_string();
         if let Some(why) = save::bad_name(&text) {
             let _ = ui.message_dialog("Cannot save", why);
             return None;
@@ -635,7 +650,8 @@ impl FileDialog {
         let typed = self.panel.resolve(Path::new(&text));
         if typed.is_dir() {
             let _ = self.panel.go(ui, &typed, true);
-            let _ = ui.set_text(n, &self.name);
+            let name = self.name.clone();
+            let _ = self.put_name(ui, n, &name);
             let _ = ui.focus(n);
             return None;
         }
@@ -656,7 +672,7 @@ impl FileDialog {
             return None;
         }
         let path = folder.join(&name);
-        let _ = ui.set_text(n, &name);
+        let _ = self.put_name(ui, n, &name);
         if path.is_dir() {
             let _ = self.panel.go(ui, &path, true);
             return None;

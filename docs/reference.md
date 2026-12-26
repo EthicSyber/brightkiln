@@ -8264,6 +8264,9 @@ guide and the Rust documentation of `brightkiln::imaging::doc`; every result is 
   control=None, **options)` (the warnings); `imaging.Document.to_psd(control=None, **options)` (a PSD file as an
   `imaging.PsdFile`: `data` and `warnings`; `compression`: `"rle"`, `"raw"` or `"zip"`; `grey`: `"rgb"`,
   `"auto"` or `"grey"`) and `imaging.Document.save_psd(path, control=None, **options)` (the warnings);
+  `imaging.Document.save_as(path, format=None, control=None)` (0.36.1: in a save dialog's `format`, a dict such as
+  `{"ora": {}}` or `{"image": {"format": {"jpeg": {"quality": 90}}}}`; None: the one of the path's extension; gives the
+  warnings);
   `imaging.Document.export(format="png", background=None, control=None, profile=None, **options)` (flattened,
   through a codec with that format's options; `profile` converts to that profile and embeds it) and
   `imaging.Document.export_to(path, format=None, background=None, control=None, profile=None, **options)` (no
@@ -8636,7 +8639,7 @@ bad option text `data.DataError`.
   `browse.FileDialog.dismiss()` (closes it from code), `browse.FileDialog.is_open`, `browse.FileDialog.update()`
   (each frame), `browse.FileDialog.busy`, `browse.FileDialog.handle(event)` (each `ui.UiEvent`: a
   `browse.DialogResult` when the user is done, with `kind` `"opened"`, `"saved"` or `"cancelled"`, `paths` and the
-  save `format` as a dict, else None), `browse.FileDialog.take_drag()` (0.36: the paths of
+  save `format` as a dict, for `imaging.Document.save_as`, else None), `browse.FileDialog.take_drag()` (0.36: the paths of
   what the user has begun to drag out of the dialog, mostly []: ask after `handle`, and give them to
   `Window.drag_files` while the button is held), `browse.FileDialog.parts` (a `browse.DialogParts` holding
   `browse.BrowserParts`), `browse.FileDialog.overlay(which)` (`"options"`, `"confirm"`, `"name"`,

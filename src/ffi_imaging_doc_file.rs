@@ -14,7 +14,7 @@ use crate::ffi_imaging_doc::{doc, new_doc, BkImgDoc};
 use crate::ffi_path::path_out;
 use crate::imaging::doc::{
     self, DocFormat, Document, ExportOptions, ExportedLayer, LayerExportOptions, LoadOptions, Loaded, OraOptions,
-    PsdOptions, SaveOptions,
+    PsdOptions, SaveFormat, SaveOptions,
 };
 use crate::imaging::EncodeOptions;
 use crate::{BK_ERR_INVALID, BK_OK};
@@ -316,6 +316,40 @@ pub unsafe extern "C" fn bk_img_doc_save_psd(
         let o = psd_opts(options, options_len, control)?;
         let d = self::doc(doc)?;
         let w = d.save_psd(&p, &o).map_err(ierr)?;
+        WARNINGS.with(|x| *x.borrow_mut() = w);
+        Ok(BK_OK)
+    })
+}
+
+/// Writes the document to `path` (the system's bytes; written beside it, then renamed onto it) in a format given as
+/// `SaveFormat` text: one of `{"bkimage": {...}}`, `{"ora": {...}}`, `{"psd": {...}}` (the options of `bk_img_doc_save`,
+/// `_save_ora` and `_save_psd`) and `{"image": {...}}` (those of `bk_img_doc_export`), as `bk_img_file_dialog_result_format`
+/// gives it. No text (a length of 0): the format of the path's extension with its defaults, `BK_ERR_INVALID` when no format
+/// has it. What the format cannot hold is a warning each, as `bk_img_warning` gives them.
+#[no_mangle]
+pub unsafe extern "C" fn bk_img_doc_save_as(
+    doc: *const BkImgDoc,
+    path: *const c_char,
+    path_len: usize,
+    format: *const c_char,
+    format_len: usize,
+    control: *const BkControl,
+) -> i32 {
+    irun(|| {
+        let p = path_arg(path, path_len)?;
+        let mut f = match opt_text(format, format_len, "format text")? {
+            Some(t) => SaveFormat::from_text(t).map_err(terr)?,
+            None => SaveFormat::for_path(&p).map_err(ierr)?,
+        };
+        let c = ctl(control)?;
+        match &mut f {
+            SaveFormat::BkImage(o) => (o.threads, o.cancel) = c,
+            SaveFormat::OpenRaster(o) => (o.threads, o.cancel) = c,
+            SaveFormat::Psd(o) => (o.threads, o.cancel) = c,
+            SaveFormat::Image(o) => (o.threads, o.cancel) = c,
+        }
+        let d = self::doc(doc)?;
+        let w = f.write(&d, &p).map_err(ierr)?;
         WARNINGS.with(|x| *x.borrow_mut() = w);
         Ok(BK_OK)
     })

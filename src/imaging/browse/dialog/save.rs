@@ -39,6 +39,52 @@ pub(crate) fn rename_for(name: &str, old: &SaveFormat, new: &SaveFormat) -> Stri
     }
 }
 
+/// The extension put after the name in the save dialog's field, followed while the user types: a whole name typed over the
+/// stem (`sun.jpg` over `Untitled` in `Untitled.bkimage`) is then the name, not `sun.jpg.bkimage`.
+#[derive(Default)]
+pub(crate) struct OfferedExt {
+    /// The extension with its dot, while it stands as it was put there.
+    ext: Option<String>,
+    /// The field's text after the user's last change in front of it.
+    typed: Option<String>,
+}
+
+impl OfferedExt {
+    /// After `text` was put in the field. A name with an offered extension in front of its last one (`a.png.bkimage`) is
+    /// kept as it is, so that editing it does not change its format.
+    pub(crate) fn put(text: &str, formats: &[SaveFormat]) -> OfferedExt {
+        let known = |name: &str| extension_of(name).filter(|e| formats.iter().any(|f| f.has_extension(e)));
+        let ext = known(text).map(|e| text[text.len() - e.len() - 1..].to_string());
+        let ext = ext.filter(|e| known(&text[..text.len() - e.len()]).is_none());
+        OfferedExt { ext, typed: None }
+    }
+
+    /// The user changed the field to `text`, the caret now at byte `caret`. A change that is not in front of the extension
+    /// makes the extension the user's own.
+    pub(crate) fn changed(&mut self, text: &str, caret: usize) {
+        let before = self.ext.as_ref().is_some_and(|e| text.ends_with(e.as_str()) && caret <= text.len() - e.len());
+        self.typed = before.then(|| text.to_string());
+        if !before {
+            self.ext = None;
+        }
+    }
+
+    /// The name the field's `text` stands for: without the extension offered when what was typed in front of it has the
+    /// extension of a format offered itself.
+    pub(crate) fn name<'a>(&self, text: &'a str, formats: &[SaveFormat]) -> &'a str {
+        let (Some(ext), Some(typed)) = (&self.ext, &self.typed) else { return text };
+        match text.strip_suffix(ext.as_str()) {
+            Some(stem)
+                if typed == text
+                    && extension_of(stem.trim()).is_some_and(|e| formats.iter().any(|f| f.has_extension(&e))) =>
+            {
+                stem
+            }
+            _ => text,
+        }
+    }
+}
+
 /// Why a name cannot be saved to (empty, `.` or `..`, a NUL, or a character Windows refuses there), if it cannot.
 pub(crate) fn bad_name(name: &str) -> Option<&'static str> {
     let n = name.trim();
@@ -289,6 +335,38 @@ mod tests {
         assert_eq!(bad_name("  "), Some("Type a name to save as."));
         assert_eq!(bad_name(".."), Some("That name cannot be used."));
         assert_eq!(bad_name("ok.png"), None);
+    }
+
+    #[test]
+    fn an_offered_extension_goes_when_a_whole_name_is_typed_before_it() {
+        let all = SaveFormat::all();
+        let after = |offered: &str, changes: &[(&str, usize)]| {
+            let mut o = OfferedExt::put(offered, &all);
+            for &(text, caret) in changes {
+                o.changed(text, caret);
+            }
+            o.name(changes.last().map_or(offered, |c| c.0), &all).to_string()
+        };
+        let u = "Untitled.bkimage";
+        assert_eq!(after(u, &[("sun.jpg.bkimage", 7)]), "sun.jpg");
+        assert_eq!(after(u, &[("s.bkimage", 1), ("sun.JPG.bkimage", 7)]), "sun.JPG");
+        assert_eq!(after(u, &[("sun.bkimage.bkimage", 11)]), "sun.bkimage");
+        // no format's extension: kept
+        assert_eq!(after(u, &[("sun.v2.bkimage", 6)]), "sun.v2.bkimage");
+        assert_eq!(after(u, &[(".jpg.bkimage", 4)]), ".jpg.bkimage");
+        // the whole name typed or pasted, the extension touched, or put back by hand: the user's own
+        assert_eq!(after(u, &[("s", 1), ("sun.jpg.bkimage", 15)]), "sun.jpg.bkimage");
+        assert_eq!(after(u, &[("sun.jpg.bkimage", 15)]), "sun.jpg.bkimage");
+        assert_eq!(after(u, &[("Untitled.bkimag", 15), (u, 16), ("sun.jpg.bkimage", 7)]), "sun.jpg.bkimage");
+        // a name that had two already, one nobody typed, and a text that was put there since
+        assert_eq!(after("a.png.bkimage", &[("b.png.bkimage", 1)]), "b.png.bkimage");
+        assert_eq!(after("a.png.bkimage", &[]), "a.png.bkimage");
+        let mut o = OfferedExt::put(u, &all);
+        o.changed("sun.jpg.bkimage", 7);
+        assert_eq!(o.name("moon.jpg.bkimage", &all), "moon.jpg.bkimage");
+        // characters of several bytes, and nothing at all
+        assert_eq!(after(u, &[("été.png.bkimage", 9)]), "été.png");
+        assert_eq!(after("", &[("é", 2)]), "é");
     }
 
     #[test]

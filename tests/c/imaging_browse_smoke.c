@@ -157,6 +157,20 @@ int main(void) {
   CHECK(bk_img_file_dialog_result_format(d, (uint8_t *)fmt, sizeof fmt - 1, &len) == BK_OK, 59);
   fmt[len] = 0;
   CHECK(strcmp(fmt, "{\"image\": {\"format\": {\"png\": {}}}}") == 0, 60);
+  /* a document saved as the dialog says, then by a name's extension alone */
+  BkImgDoc *doc = NULL;
+  BkImgLoaded back;
+  CHECK(bk_img_doc_new(8, 6, BK_IMG_DEPTH_U8, &doc) == BK_OK, 71);
+  CHECK(bk_img_doc_save_as(doc, S(path), fmt, len, NULL) == BK_OK, 72);
+  CHECK(bk_img_doc_open(S(path), NULL, 0, NULL, &back) == BK_OK && back.kind == BK_IMG_DOC_IMAGE, 73);
+  CHECK(back.image_format == BK_IMG_FORMAT_PNG && bk_img_doc_free(back.doc) == BK_OK, 74);
+  at(want, sizeof want, "drawing.ora");
+  CHECK(bk_img_doc_save_as(doc, S(want), NULL, 0, NULL) == BK_OK, 75);
+  CHECK(bk_img_doc_open(S(want), NULL, 0, NULL, &back) == BK_OK && back.kind == BK_IMG_DOC_OPENRASTER, 76);
+  CHECK(bk_img_doc_free(back.doc) == BK_OK, 77);
+  at(want, sizeof want, "drawing");
+  CHECK(bk_img_doc_save_as(doc, S(want), NULL, 0, NULL) == BK_ERR_INVALID, 78);
+  CHECK(bk_img_doc_free(doc) == BK_OK, 79);
   /* Misuse: another BkUi, a freed dialog. */
   BkUi *other = NULL;
   CHECK(bk_ui_new(10, 10, &other) == BK_OK, 61);

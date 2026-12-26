@@ -2448,3 +2448,14 @@ GitHub). None of this applies on the maintainer's Mac.
 - `gh run view --job <id> --log-failed` lists the failed tests at its end since `check_wheel.py` passes pytest `-rsfE`.
 - `test_memory_batches_on_item_and_custom_steps_on_threads` failed 1 run in 10 here: one thread could take all six small
   images before a second woke. Its step holds the first thread until a second is there: the same check, always met.
+
+## Small gaps between languages (0.36.1, item 4)
+
+- Check a gap in the code before writing it down as one: two of this list's were there already (drawing an emitter in one call
+  from C, the pad names in Rust), and only the demos did not use them.
+- A guide section that has its last language is taken off `NOT_IN_EVERY_LANGUAGE` in `python/tests/test_docs.py`, which says so.
+- A doc comment line starting with `+ ` or `- ` is a list to rustdoc and clippy, also in the middle of a formula: break the line
+  elsewhere, or keep the formula in one pair of backticks.
+- What the user did to a text field can be told from `Changed` with the caret's place: text typed in front of something leaves the
+  caret in front of it (`OfferedExt` in the save dialog).
+- `sh scripts/check_header.sh` prints cbindgen's hundreds of warnings: look at its exit code, not its output.

@@ -4427,7 +4427,8 @@ The reference list (every `bk_img_` function, grouped):
   `_open`, `_from_image`,
   `_to_bkimage`, `_save`, `_to_ora`, `_save_ora` (OpenRaster, what it cannot hold baked into pixels with a
   warning each), `_to_psd`, `_save_psd` (PSD, options as `PsdOptions` text: `compression`, `grey`; what it cannot
-  hold baked or left out with a warning each), `_read_preview` (a null raster when the file has none), `_export`, `_export_to`,
+  hold baked or left out with a warning each), `_save_as` (0.36.1: in a format given as `SaveFormat` text, as the save
+  dialog gives it, or, given none, the one of the path's extension), `_read_preview` (a null raster when the file has none), `_export`, `_export_to`,
   `_export_layers`, `_export_layers_to`, `bk_img_doc_export_layers_to_files` (0.36: the files written, with
   their paths and no bytes); the files of `bk_img_doc_export_layers` (`BkImgLayerFile`: id, name, bytes, valid
   while the handle lives): `bk_img_layer_files_count`, `_get`, `_free`, `_live_handles`, `bk_img_layer_files_path`
@@ -4472,7 +4473,7 @@ The reference list (every `bk_img_` function, grouped):
   thumbnailer to share and a display transform, either null), `_free`, `_open`, `_close`, `_is_open`, `_update`
   (each frame), `_busy`, `_handle` (each `BkUiEvent` the UI polls: 1 when the user is done), `bk_img_file_dialog_result`
   (`BK_IMG_DIALOG_OPENED`, `_SAVED`, `_CANCELLED` and the number of paths), `_result_path`, `_result_format` (the
-  save format as text: `{"bkimage": {}}`, `{"image": {"format": {"png": {}}}}`, ...),
+  save format as text: `{"bkimage": {}}`, `{"image": {"format": {"png": {}}}}`, ..., which `bk_img_doc_save_as` takes),
   `bk_img_file_dialog_take_drag` and `_drag_path` (0.36: what the user has begun to drag out of the dialog, mostly
   nothing: ask after `_handle`, and give the paths to the window's drag call while the button is held), `_parts`
   (`BkImgFileDialogParts` holding `BkImgBrowserParts`), `_overlay` (0 the options, 1 the replace question, 2 the

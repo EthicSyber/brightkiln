@@ -10,6 +10,7 @@ use brightkiln::imaging::doc::{self, Document, ExportOptions, LayerExportOptions
 use brightkiln::imaging::{self, Depth, EncodeOptions, PixelFormat, Raster};
 use brightkiln::*;
 use std::os::raw::c_char;
+use std::path::Path;
 use std::ptr::{null, null_mut};
 use std::sync::Mutex;
 
@@ -274,6 +275,62 @@ fn openraster_through_c() {
         std::fs::remove_dir_all(&dir).unwrap();
         ok(bk_img_doc_free(h));
     }
+    assert_eq!(bk_img_doc_live_handles(), 0);
+}
+
+#[test]
+fn save_as_through_c() {
+    let _g = serial();
+    let d = sample();
+    let dir = std::env::temp_dir().join(format!("bk_ffi_doc_save_as_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let named = |n: &str| dir.join(n).to_str().unwrap().to_string();
+    unsafe {
+        let h = c_doc(&d);
+        // the format given, whatever the name; else the name's
+        let formats = [
+            r#"{"bkimage": {"level": 1}}"#,
+            r#"{"ora": {}}"#,
+            r#"{"psd": {"compression": "zip"}}"#,
+            r#"{"image": {"format": {"jpeg": {"quality": 70}}}}"#,
+            "",
+        ];
+        for (i, t) in formats.iter().enumerate() {
+            let (path, want) = (named(&format!("doc{i}.ora")), named("want"));
+            let ((pp, pn), (fp, fn_)) = (text(&path), text(t));
+            ok(bk_img_doc_save_as(h, pp, pn, fp, fn_, null()));
+            let got = warning_messages();
+            let f = match *t {
+                "" => doc::SaveFormat::OpenRaster(Default::default()),
+                t => doc::SaveFormat::from_text(t).unwrap(),
+            };
+            let warnings: Vec<String> = f.write(&d, &want).unwrap().iter().map(|w| w.message.clone()).collect();
+            assert_eq!(got, warnings, "{t}");
+            assert_eq!(std::fs::read(&path).unwrap(), std::fs::read(&want).unwrap(), "{t}");
+        }
+        // refused, with nothing written
+        let gone = named("gone.xyz");
+        let (pp, pn) = text(&gone);
+        assert_eq!(bk_img_doc_save_as(h, pp, pn, null(), 0, null()), BK_ERR_INVALID);
+        for t in ["{}", "{", r#"{"ora": {"level": 12}}"#, r#"{"ora": {}, "psd": {}}"#] {
+            let (fp, fn_) = text(t);
+            assert!(bk_img_doc_save_as(h, pp, pn, fp, fn_, null()) < 0, "{t}");
+        }
+        // cancelled before it starts
+        let mut c = null_mut();
+        ok(bk_control_new(&mut c));
+        ok(bk_control_cancel(c));
+        for t in &formats[..4] {
+            let (fp, fn_) = text(t);
+            assert_eq!(bk_img_doc_save_as(h, pp, pn, fp, fn_, c), BK_ERR_CANCELLED, "{t}");
+        }
+        ok(bk_control_free(c));
+        assert!(!Path::new(&gone).exists());
+        ok(bk_img_doc_free(h));
+        let (fp, fn_) = text(formats[0]);
+        assert_eq!(bk_img_doc_save_as(h, pp, pn, fp, fn_, null()), BK_ERR_HANDLE);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(bk_img_doc_live_handles(), 0);
 }
 

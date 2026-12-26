@@ -6,8 +6,8 @@ it did.
 0.35.0 (Type I) is released and tagged v0.35.0; its pieces are in the CHANGELOG's 0.35.0 section, grouped by area,
 and its open points are below.
 
-0.36.0 is released (v0.36.0). Now: "Between 0.36 and 0.37" below, before 0.37 starts: 0.36.1's items 1, 2 and 3
-are finished and 0.36.1rc1 is on PyPI; item 4 is under way.
+0.36.0 is released (v0.36.0). Now: "Between 0.36 and 0.37" below, before 0.37 starts: 0.36.1's items 1 to 4
+are finished and 0.36.1rc1 is on PyPI; next the tag v0.36.1rc2, then item 5.
 
 ## Pieces
 
@@ -872,14 +872,14 @@ It stands in until Web Kiln builds the real site in 0.38, which keeps the same p
    (it lost up to all of the blocks); one of 10 ms still does, as does a program paused in the middle of a hold.
    Option C for later, if that is ever heard: no shared lock at all, the program's changes going to the audio thread as
    messages. `with_mixer` hands out the mixer itself, so it needs a version that may break things.
-4. Small gaps between languages (noticed in 0.36 5b1 to 5b3), in three pieces:
+4. Small gaps between languages (**done**; noticed in 0.36 5b1 to 5b3), in three pieces:
    - **4a** (done): `BK_GRAB_*` for the cursor's grab modes in C; names of gamepad buttons and axes in C (Rust's tables were
      public already; `button_name` and `axis_name` are new). Drawing an emitter or a particle set in one call was there in C
      since 0.27 (`bk_surface_draw_emitter`, `bk_surface_draw_particle_set`, `bk_gpu_canvas_*`): only the demos did not use it.
    - **4b** (done): `audio::analysis` from C (`bk_audio_spectrum`, `bk_audio_goertzel`, `bk_audio_buffer_dominant_frequency`) and
      Python (`audio.spectrum`, `audio.goertzel`, `AudioBuffer.dominant_frequency()`); "Measuring sound" in the audio guide in
      three languages, with a warning in the Rust docs that the first two take one channel.
-   - **4c**: `SaveFormat::write` from C (`bk_img_doc_save_as`) and Python (`doc.save_as`): the save dialog's format as it
+   - **4c** (done): `SaveFormat::write` from C (`bk_img_doc_save_as`) and Python (`doc.save_as`): the save dialog's format as it
      comes, or none for the path's extension. And a whole name typed in the save dialog over the selected stem (`sun.jpg` over
      `Untitled`) saves that name, not `sun.jpg.bkimage`: the extension offered goes when it was left as it was and the name typed
      has the extension of a format offered; one typed over the whole name stays.

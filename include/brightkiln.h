@@ -21130,6 +21130,20 @@ int32_t bk_img_doc_save_psd(const BkImgDoc *doc,
                             const BkControl *control);
 
 /**
+ * Writes the document to `path` (the system's bytes; written beside it, then renamed onto it) in a format given as
+ * `SaveFormat` text: one of `{"bkimage": {...}}`, `{"ora": {...}}`, `{"psd": {...}}` (the options of `bk_img_doc_save`,
+ * `_save_ora` and `_save_psd`) and `{"image": {...}}` (those of `bk_img_doc_export`), as `bk_img_file_dialog_result_format`
+ * gives it. No text (a length of 0): the format of the path's extension with its defaults, `BK_ERR_INVALID` when no format
+ * has it. What the format cannot hold is a warning each, as `bk_img_warning` gives them.
+ */
+int32_t bk_img_doc_save_as(const BkImgDoc *doc,
+                           const char *path,
+                           size_t path_len,
+                           const char *format,
+                           size_t format_len,
+                           const BkControl *control);
+
+/**
  * The preview of a `.bkimage` file in memory as a new 8-bit RGBA raster in `*out_raster` (null when the file has
  * none), reading nothing else of the file. Options as `bk_img_decode`'s (the limits).
  */

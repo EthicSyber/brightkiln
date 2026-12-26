@@ -4570,8 +4570,8 @@ and the format chosen. A **Save As...** command needs four things:
 - **Every frame**: each event the UI gives goes to the dialog first (`dialog.handle(event)`), and `dialog.update()`
   takes in what its worker threads have read since the last frame. `handle` gives a result once, when the user is done;
   the dialog is closed by then.
-- **The result**: the path, and the format with the options set in the dialog. `write` below calls the save function of
-  that format. An error (a full disk, a folder that is read only) is the app's to show; here as a message.
+- **The result**: the path, and the format with the options set in the dialog, which `doc.save_as` takes as they come (given
+  no format, it goes by the path's extension) and answers with what the format cannot hold. An error (a full disk, a folder that is read only) is the app's to show; here as a message.
 - **The state**, kept between runs: `dialog.state()` is what to put in the app's settings: the folder, the view and the
   order.
 
@@ -4581,17 +4581,6 @@ import brightkiln as bk
 from brightkiln import browse, imaging, ui
 
 SETTINGS = "settings.json"
-
-
-def write(doc, path, format):
-    """Saves the document in the format chosen in the dialog, with its options; returns what the format cannot hold."""
-    kind, options = next(iter(format.items()))
-    if kind == "image":                                 # {"format": {"jpeg": {"quality": 90}}}
-        name, encoding = next(iter(options["format"].items()))
-        doc.export_to(path, name, options.get("background"), **encoding)
-        return []
-    save = {"bkimage": doc.save, "ora": doc.save_ora, "psd": doc.save_psd}[kind]
-    return save(path, **options) or []
 
 
 class App:
@@ -4626,7 +4615,7 @@ class App:
 
     def save(self, path, format):
         try:
-            lost = write(self.doc, path, format)
+            lost = self.doc.save_as(path, format)
         except (OSError, bk.BrightkilnError) as e:      # a full disk, a folder that is read only
             self.ui.message_dialog("Save As", str(e))
             return

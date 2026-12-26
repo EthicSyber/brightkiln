@@ -113,6 +113,26 @@ impl SaveFormat {
         formats.iter().find(|f| f.has_extension(ext))
     }
 
+    /// The format a path's extension names (any case), with its default options; an error of kind `Invalid` when no
+    /// format has it.
+    ///
+    /// ```
+    /// use brightkiln::imaging::doc::SaveFormat;
+    /// assert_eq!(SaveFormat::for_path("scenes/cat.ORA").unwrap().name(), "OpenRaster");
+    /// assert_eq!(SaveFormat::for_path("cat.jpg").unwrap().name(), "JPEG");
+    /// assert!(SaveFormat::for_path("cat").is_err());
+    /// ```
+    pub fn for_path(path: impl AsRef<Path>) -> Result<SaveFormat, ImagingError> {
+        let path = path.as_ref();
+        let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+        Ok(match ext.as_str() {
+            "bkimage" => SaveFormat::BkImage(Default::default()),
+            "ora" => SaveFormat::OpenRaster(Default::default()),
+            "psd" => SaveFormat::Psd(Default::default()),
+            _ => SaveFormat::Image(ExportOptions { encode: EncodeOptions::for_path(path)?, ..Default::default() }),
+        })
+    }
+
     /// Whether two are the same format, whatever their options.
     pub fn same_format(&self, other: &SaveFormat) -> bool {
         self.name() == other.name()
