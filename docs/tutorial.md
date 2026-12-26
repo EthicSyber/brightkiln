@@ -12,13 +12,17 @@ Every example is a complete program: copy it into a file and run it. They are al
 
 ## Before you start
 
-1. Build the library: `cargo build --release` in the repository. For the GPU parts of the tutorial add
-   `--features gpu`: `cargo build --release --features gpu`.
-2. Run scripts from the repository root with the Python package on the path:
-   `PYTHONPATH=python python3 myscript.py` (or put your script in `python/`).
+1. Install brightkiln: `pip install brightkiln`, with Python 3.9 or later. It has everything the tutorial uses, the GPU
+   renderer included. There are packages for macOS (11 or later), Windows (x86_64) and Linux (x86_64 and aarch64, glibc 2.28
+   or later).
+2. Run your scripts from any folder: `python3 myscript.py`.
 3. The text examples use the built-in font, `bk.Font.builtin()`: bk_sans, which covers ASCII, Latin-1,
    Latin Extended-A, Greek, Cyrillic and common punctuation and symbols. For other characters or another look, load any TrueType or OpenType file with
    `bk.Font("path/to/font.ttf")`.
+
+To use a clone of the repository instead (for the demos, or a system without a package), build the library with
+`cargo build --release --features gpu` and run scripts from the repository's root with
+`PYTHONPATH=python python3 myscript.py`. `pip install .` there builds the package and installs it.
 
 Pixels are numbered from the **top-left** corner: `x` grows to the right and `y` grows **downwards**.
 Colours are `(red, green, blue)` or `(red, green, blue, alpha)` with each number from 0 to 255; alpha 255 is
@@ -4673,8 +4677,9 @@ In a window, the loop gives the UI the window's events, calls `app.frame()` and 
 
 | You see | Why, and what to do |
 |---|---|
-| `OSError: could not find libbrightkiln...` | The library is not built, or Python cannot find it. Run `cargo build --release`, or set `BRIGHTKILN_LIB` to the library's path. |
-| `RuntimeError: this build of libbrightkiln has no GPU support` | Build with `cargo build --release --features gpu`. |
+| `OSError: could not find libbrightkiln...` | In a clone of the repository: the library is not built, or Python cannot find it. Run `cargo build --release`, or set `BRIGHTKILN_LIB` to the library's path. With `pip install brightkiln` the library comes along. |
+| `RuntimeError: this build of libbrightkiln has no GPU support` | Build with `cargo build --release --features gpu` (the package from pip has it). |
+| `WindowError: could not open a window ... windows need libxkbcommon-x11.so.0` (or another library) | On Linux: install the package the message names. |
 | `RuntimeError: could not open a window` | No display is available (a remote shell?). |
 | `BrightkilnError: ... different GPU contexts` | An image was made on one context and drawn on a canvas from another. Make images with `window.image(...)` (or `context.image(...)`) for the canvas you draw on. |
 | `ValueError: color components must be ints in 0..255` | Colours are whole numbers from 0 to 255, as 3 or 4 values. |

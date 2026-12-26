@@ -61,6 +61,7 @@ RUST = ("reference/rust/", "Rust", "Every public item of the crate, made by carg
 PROJECT = [("ROADMAP.md", "roadmap/", "Roadmap", False, ""), ("CHANGELOG.md", "changelog/", "Changelog", "versions", "")]
 
 
+INSTALL = "pip install brightkiln"
 COMMANDS = f"""git clone {REPO}
 cd brightkiln
 cargo build --release
@@ -735,7 +736,7 @@ class Site:
         counts = self.counts()
         body = re.sub(r"\{\{count (\w+)\}\}", lambda m: f"{counts[m.group(1)]:,}", body)
         body = re.sub(r"\{\{release ([\d.]+)\}\}", release, body)
-        body = body.replace("{{commands}}", code_block(COMMANDS, "sh")).replace("{{version}}", self.version)
+        body = body.replace("{{commands}}", code_block(COMMANDS, "sh")).replace("{{install}}", code_block(INSTALL, "sh")).replace("{{version}}", self.version)
         body = body.replace("{{repo}}", REPO)
         self.fill("", "brightkiln", "One library for games, the tools to make them and media processing, "
                   "written in Rust and the same from Rust, C and Python.", self.menu("") + body, "home")

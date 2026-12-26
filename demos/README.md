@@ -4,7 +4,7 @@ Small whole programs, a folder for each area. Each demo is one program in three 
 `<name>.py`, beside the files it reads. The three do the same things, and run without a window they write the same files,
 byte for byte, on the same machine (the tests compare them), so any of them can be read as the reference for the others.
 
-From the repository's root, after `cargo build --release` (`--features gpu` for the GPU windows):
+From the root of a clone of the repository, after `cargo build --release` (`--features gpu` for the GPU windows):
 
 ```sh
 python3 demos/windows/sprite_demo.py               # Python (it loads the library from target/release)

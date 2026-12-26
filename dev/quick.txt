@@ -1,3 +1,5 @@
-# piece 0.36.1 2b-fix2: the upload action's commit (nothing in the library)
+# piece 0.36.1 2c: pip install in the docs, and the roadmap (nothing in the library)
 pytest test_wheel.py
-features default
+pytest test_docs.py
+pytest test_site.py
+features gpu

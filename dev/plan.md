@@ -852,15 +852,16 @@ It stands in until Web Kiln builds the real site in 0.38, which keeps the same p
    `manylinux_2_28` container). No source package: a system without a wheel gets "no matching distribution".
    - **2a** (done): the wheel. `scripts/build_wheel.py` (also pip's build backend, through `pyproject.toml`), and X11's
      libraries loaded only when a window opens (softbuffer's `x11-dlopen`), a missing one named with its package.
-   - **2b** (done; its first run passed but for a time zone fault on AlmaLinux 8, fixed in 2b-fix1): `.github/workflows/release.yml`, and version 0.36.1 everywhere. Builds the
+   - **2b** (done; 0.36.1.dev3 is on TestPyPI, installed from there on all five): `.github/workflows/release.yml`, and version 0.36.1 everywhere. Builds the
      five wheels, installs each on clean machines (Python 3.9 and 3.15; Linux in containers with no X11, and once with a screen
      and a software GPU) and runs `scripts/check_wheel.py` there: all of `python/tests` but what needs the repository.
      Started by a pushed `v*` tag, which has to be on main and Cargo.toml's version or a pre-release of it: uploads to TestPyPI
      with no approval, installs from there on the five platforms, then waits for the maintainer's review before the same files
      go to PyPI. Started by hand: TestPyPI only, as `X.Y.Z.devN` (N the run's number). A push to main uploads nothing.
-   - **2c**: `pip install brightkiln` in the README, the tutorial and the site; then the tag `v0.36.1rc1`, the first upload,
-     which is what takes the name. Until a final version is there, `pip install brightkiln` installs the rc.
-   - Trusted publishers, both pending until their first upload: project `brightkiln`, repository `EthicSyber/brightkiln`,
+   - **2c** (done): `pip install brightkiln` in the README, the tutorial and the site, and the roadmap's terminal app. Then the
+     tag `v0.36.1rc1` on main once CI is green: the first upload to PyPI, which is what takes the name. Until a final
+     version is there, `pip install brightkiln` installs the rc.
+   - Trusted publishers (PyPI's is pending until its first upload): project `brightkiln`, repository `EthicSyber/brightkiln`,
      workflow `release.yml`, environment `pypi` on PyPI (since 2026-12-24) and `testpypi` on TestPyPI (2026-12-25). The
      upload jobs have to match all of it, with `id-token: write`. On GitHub the `pypi` environment has the maintainer as
      required reviewer; both environments leave "Deployment branches and tags" at "No restriction", as a rule for `v*` tags
@@ -1024,7 +1025,7 @@ Carried as they were at the release; the imaging points are where the editor may
   are not changed in place: copy entries with `add_raw` into a new one. C and Python write archives in memory only
   (`bk_zip_writer_save` writes the finished bytes; no streaming entries, which are Rust's `add_from`), and their
   entry options have no raw extra fields; a C reader made from bytes copies them. Methods besides stored and
-  deflated, and encryption, are for 0.51 (entries keep what they need). The option text of `EntryOptions` and
+  deflated, and encryption, are for 0.52 (entries keep what they need). The option text of `EntryOptions` and
   `ZipLimits` lives in `imaging::batch::text::zip`, with the other option sets' text machinery.
 - 1b2b: masks baked into alpha round once (the renderer multiplies coverage unrounded), so a file can draw one
   level away where a mask was; each baking with a backdrop merges everything below in its isolated stack, so an
@@ -1302,7 +1303,7 @@ Carried as they were at the release; the imaging points are where the editor may
   4 workers at once). Animations give their first frame, TIFF its first page. The disk cache is keyed by the path
   as given (one file reached by two paths is kept twice); on Windows, entries for paths that are not UTF-8 are
   pruned for room only. `file_info` (4b1a) sees a PNG's `eXIf` only within the first 256 KiB. Video and audio
-  thumbnails wait for 0.55; an encrypted cache for 0.51.
+  thumbnails wait for 0.56; an encrypted cache for 0.52.
 - 4b2a: type-ahead compares the first cell only, as typed (no search across columns, no accents folded beyond
   `char::to_lowercase`), and a large source without `find_prefix` (all of C and Python's) fills its rows in turn
   on each key; the search resets only by time when the app calls `Ui::step`. A band starts from empty space or a

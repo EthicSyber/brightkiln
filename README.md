@@ -41,6 +41,17 @@ Web documents, numerics, a terminal, 3D, animation, modeling, video and more com
 
 ## Quick start
 
+For Python, on macOS (11 or later), Windows (x86_64) and Linux (x86_64 and aarch64, glibc 2.28 or later), with Python 3.9
+or later:
+
+```sh
+pip install brightkiln
+```
+
+Nothing needs building, and the GPU renderer is in it. On Linux a window needs the X11 libraries most desktops have; if one
+is missing, the error names the package to install. For the demos, and for Rust and C, build the library in a clone of the
+repository:
+
 ```sh
 cargo build --release                      # X11 window support on Linux by default
 cargo build --release --features gpu       # with the GPU renderer and GPU windows (the demos' --gpu)
@@ -718,7 +729,7 @@ why Cargo.toml's license is `(MIT OR Apache-2.0) AND Unicode-3.0`.
 
 ## Known limits
 
-- The GPU renderer is not a default feature: build with `--features gpu`. It draws rectangles and outlines, image
+- The GPU renderer is not a default feature: build with `--features gpu` (the Python package from pip has it). It draws rectangles and outlines, image
   sprites, lines (plain and thick), circles and rings, even-odd polygons, text and particles, offscreen or in a window
   (`GpuDisplay`, `bk.gpu.Window`, `bk_gpu_window_*`), matching the software renderer pixel for pixel. The software
   window (`Display`, `bk.display`) and the GPU window are separate types. Large software alpha blits cost about
