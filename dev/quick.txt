@@ -1,7 +1,3 @@
-# piece 0.36.1 2b-fix1: time zones before their first change
-test platform_time_zone
-lib platform
-pytest test_platform.py
-pytest test_imaging_batch.py
+# piece 0.36.1 2b-fix2: the upload action's commit (nothing in the library)
 pytest test_wheel.py
 features default

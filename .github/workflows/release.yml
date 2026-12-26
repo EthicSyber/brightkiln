@@ -180,7 +180,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with: { pattern: wheel-*, path: dist, merge-multiple: true }
       - run: ls -l dist && test "$(find dist -name '*.whl' | wc -l)" = 5
-      - uses: pypa/gh-action-pypi-publish@aef6c9b6e301dc803e1bc9133e9ce67ae9b0906b   # v1.14.3
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086   # v1.14.3
         with:
           repository-url: https://test.pypi.org/legacy/
           skip-existing: true   # the job run again; from-testpypi sees whether what is there is this build
@@ -227,4 +227,4 @@ jobs:
       - uses: actions/download-artifact@v8
         with: { pattern: wheel-*, path: dist, merge-multiple: true }
       - run: ls -l dist && test "$(find dist -name '*.whl' | wc -l)" = 5
-      - uses: pypa/gh-action-pypi-publish@aef6c9b6e301dc803e1bc9133e9ce67ae9b0906b   # v1.14.3
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086   # v1.14.3
