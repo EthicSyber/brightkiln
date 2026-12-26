@@ -852,7 +852,7 @@ It stands in until Web Kiln builds the real site in 0.38, which keeps the same p
    `manylinux_2_28` container). No source package: a system without a wheel gets "no matching distribution".
    - **2a** (done): the wheel. `scripts/build_wheel.py` (also pip's build backend, through `pyproject.toml`), and X11's
      libraries loaded only when a window opens (softbuffer's `x11-dlopen`), a missing one named with its package.
-   - **2b** (done; its first run may bring fixes): `.github/workflows/release.yml`, and version 0.36.1 everywhere. Builds the
+   - **2b** (done; its first run passed but for a time zone fault on AlmaLinux 8, fixed in 2b-fix1): `.github/workflows/release.yml`, and version 0.36.1 everywhere. Builds the
      five wheels, installs each on clean machines (Python 3.9 and 3.15; Linux in containers with no X11, and once with a screen
      and a software GPU) and runs `scripts/check_wheel.py` there: all of `python/tests` but what needs the repository.
      Started by a pushed `v*` tag, which has to be on main and Cargo.toml's version or a pre-release of it: uploads to TestPyPI

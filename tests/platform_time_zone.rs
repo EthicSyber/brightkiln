@@ -147,6 +147,29 @@ fn leap_seconds_are_taken_off() {
     assert_eq!((z.offset_at(999_999), z.offset_at(1_000_000)), (0, 3600));
 }
 
+/// Times before a zone's first change have its first standard time, also in a file of an older system (AlmaLinux 8's
+/// EST5EDT) whose first offset is the summer time of that change; the first offset where there is no standard time.
+#[test]
+fn before_the_first_change() {
+    let zone = |types: [(i32, u8); 2]| {
+        let mut b = b"TZif\0".to_vec();
+        b.extend([0; 15]);
+        [0u32, 0, 0, 2, 2, 8].iter().for_each(|n| b.extend(n.to_be_bytes()));
+        [1000i32, 2000].iter().for_each(|t| b.extend(t.to_be_bytes()));
+        b.extend([0, 1]); // which offset each change starts
+        for (i, (seconds, dst)) in types.into_iter().enumerate() {
+            b.extend(seconds.to_be_bytes());
+            b.extend([dst, 4 * i as u8]);
+        }
+        b.extend(b"AAA\0BBB\0");
+        let z = TimeZone::from_tzif("x", &b).unwrap();
+        [i64::MIN, 999, 1000, 1999, 2000].map(|t| z.offset_at(t))
+    };
+    assert_eq!(zone([(-14_400, 1), (-18_000, 0)]), [-18_000, -18_000, -14_400, -14_400, -18_000]);
+    assert_eq!(zone([(-18_000, 0), (-14_400, 1)]), [-18_000, -18_000, -18_000, -18_000, -14_400]);
+    assert_eq!(zone([(-14_400, 1), (-10_800, 1)]), [-14_400, -14_400, -14_400, -14_400, -10_800]);
+}
+
 #[test]
 fn the_systems_own_zone() {
     let z = TimeZone::local();

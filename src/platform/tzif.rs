@@ -9,8 +9,9 @@ use super::PlatformError;
 pub(super) struct Table {
     /// When (seconds from 1970, UTC, ascending) each type starts.
     changes: Vec<(i64, u8)>,
-    /// The offsets; the first is in force before the first change.
     types: Vec<Offset>,
+    /// The offset in force before the first change.
+    early: u8,
     /// The rule after the last change.
     rule: Option<Rule>,
 }
@@ -24,7 +25,7 @@ impl Table {
             }
         }
         // (each index was checked, and there is at least one type)
-        &self.types[if n == 0 { 0 } else { self.changes[n - 1].1 as usize }]
+        &self.types[if n == 0 { self.early } else { self.changes[n - 1].1 } as usize]
     }
 }
 
@@ -143,5 +144,8 @@ fn block(h: &Header, d: &[u8], w: usize, rule: Option<Rule>) -> Result<Table, Pl
         }
         changes.push((at, i));
     }
-    Ok(Table { changes, types, rule })
+    // The RFC gives the first offset to the times before every change. Files of older systems can have summer time there,
+    // for a zone whose first change is to it: the first standard time then, as glibc and Python read them.
+    let early = types.iter().position(|t| !t.dst).unwrap_or(0) as u8; // (at most 256 types)
+    Ok(Table { changes, types, early, rule })
 }

@@ -2441,3 +2441,8 @@ GitHub). None of this applies on the maintainer's Mac.
 - `scripts/check_wheel.py` in a venv (`uv venv -p 3.9 --seed`) is the workflow's test: 2 minutes with a screen, 20 s
   without. For Linux without X11, move `libX11*`, `libxcb*` and `libxkbcommon*` away for a moment.
 - `pypa/gh-action-pypi-publish` is pinned to a commit, as it handles PyPI's token; the other actions follow their major version.
+- Time zone files differ by system: AlmaLinux 8's put a summer time first in `EST5EDT`. `zic -b fat -d OUT
+  /usr/share/zoneinfo/tzdata.zi`, old `tzdata` wheels from PyPI and `PYTHONTZPATH` give `test_platform.py` others to read.
+- `gh run view --job <id> --log-failed` lists the failed tests at its end since `check_wheel.py` passes pytest `-rsfE`.
+- `test_memory_batches_on_item_and_custom_steps_on_threads` failed 1 run in 10 here: one thread could take all six small
+  images before a second woke. Its step holds the first thread until a second is there: the same check, always met.

@@ -41,6 +41,8 @@
 - Python: wheels for macOS (arm64 and x86_64), Windows (x86_64) and Linux (x86_64 and aarch64, glibc 2.28 and later), built by
   the `release` workflow when a version's tag is pushed. Each is tested installed, away from the repository
   (`scripts/check_wheel.py`), on Python 3.9 and 3.15, then goes to TestPyPI and, once approved, to PyPI.
+- Fixed: time zones read from the files of some older systems (AlmaLinux 8) had summer time before their first change, so
+  `EST5EDT` was an hour off before 1918. They have standard time there now, as glibc and Python read them.
 - Linux: the library loads on a system without X11 (it needed `libX11` and `libX11-xcb` even to draw into memory); X11's
   libraries are looked for when a window opens. One that is missing is named, with the package it comes in, where
   `libxkbcommon-x11` was "brightkiln panicked" and the others "could not connect to the display server".

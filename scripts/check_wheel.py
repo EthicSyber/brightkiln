@@ -62,7 +62,7 @@ def tests():
         for folder in ("tests/assets", "tests/golden", "assets/fonts", "include"):
             shutil.copytree(os.path.join(ROOT, folder), os.path.join(there, folder))
         out = [f"--deselect=python/tests/{file}::{name}" for file, names in TESTS.items() for name in names]
-        return subprocess.run([sys.executable, "-m", "pytest", "python/tests", "-q", "-rs", "--durations=10", *out],
+        return subprocess.run([sys.executable, "-m", "pytest", "python/tests", "-q", "-rsfE", "--durations=10", *out],
                               cwd=there).returncode
 
 

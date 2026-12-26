@@ -121,10 +121,14 @@ def test_custom_steps():
 def test_memory_batches_on_item_and_custom_steps_on_threads():
     seen_threads = set()
     lock = threading.Lock()
+    two = threading.Event()  # the first thread waits here for a second: on its own it could be done with all six images
 
     def tag(r, m):
         with lock:
             seen_threads.add(threading.get_ident())
+            if len(seen_threads) >= 2:
+                two.set()
+        two.wait(30)
         return r.invert()
 
     p = Pipeline().then("resize", scale=0.5).custom(tag, name="tag")
