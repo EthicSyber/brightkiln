@@ -8,7 +8,8 @@ and its open points are below.
 
 0.36.0 is released (v0.36.0). Now: "Between 0.36 and 0.37" below, before 0.37 starts: 0.36.1's items 1 to 4
 are finished, 0.36.1rc2 (2dc1140) is on PyPI and CI is green on it. Item 5, a newer winit, was tried and moved to 0.37 (below).
-Next: `test_all.sh`, then 0.36.1's release.
+All of 0.36.1 is
+written; next `test_all.sh`, then its release.
 
 ## Pieces
 
@@ -906,9 +907,9 @@ It stands in until Web Kiln builds the real site in 0.38, which keeps the same p
   - winit 0.30.13 asks for few changes, all in `src/display.rs`, and gives nothing away in our own API. Window opening keeps one
     deprecated call, which 0.31 drops; 0.37 may break things, so windows could be opened inside a running loop instead.
   - Since 0.30.10 a loop that exits closes every open window on macOS, and ours outlive a `run()`. The try built `run()` on
-    `pump_app_events` to get round that. Whether this, 0.30 itself or something older breaks the fullscreen switch is not known:
-    `sample` showed the loop alive, its window hidden, and nothing of the switch. First step: the same clicks on 0.29.15, and on
-    0.30 with a plain `run_app_on_demand`.
+    `pump_app_events` to get round that. This or 0.30 itself breaks the fullscreen switch: the same clicks on 0.29.15 work
+    (2026-12-26, longest gap between frames 109 ms, against 1 s). `sample` showed the loop alive, its window hidden, and nothing of
+    the switch. First step: the same clicks on 0.30 with a plain `run_app_on_demand`.
   - winit 0.30 drops a size, scale or focus that changes between two pumps on macOS: the branch asks the window after each pump.
   - `tests/window_loop.rs`, on the branch, holds what polling and `run()` promise of each other. No test covers the title bar's
     fullscreen button: it has to be tried by hand, many times in a row, before anything else is built on a port.
