@@ -36,8 +36,8 @@ docs and a demo.
   video modes), monitors and vsync, and the built-in font from C and Python; 3 more than one window, polled or all
   driven by one `run()`; 4 stretch: cursor shapes and dropped files; 5 the UI and editor demos on following windows,
   a window demo, mode changes that are never lost, then the version bump. On macOS, borderless is instant
-  fullscreen on the current desktop to keep clear of a winit 0.29 deadlock; moving to winit 0.30 is the complete fix,
-  after which borderless can use the system's own fullscreen again.
+  fullscreen on the current desktop to keep clear of a winit 0.29 deadlock; a move to a newer winit, after which
+  borderless could use the system's own fullscreen again, is planned for 0.37.
 - **0.32.0, data formats** (done): 1 one value tree (`Document`) with positions and exact numbers, and JSON; 2 XML
   (everything kept: comments, CDATA, instructions, doctypes, whitespace) and CSV; 3 brightkiln's binary form, pull
   readers and checked streaming writers for every format with one `Event` type, limits for untrusted input, and
@@ -80,6 +80,9 @@ docs and a demo.
   Text dialog styling any part of a text layer; 4 platform services (time zones, folder watchers, monitors' colour
   profiles, files dragged out); 5 a tutorial in each language, every guide and demo in Rust, C and Python, and a CI job
   reviewing the documentation.
+- **0.36.1, wheels and a website** (done): `pip install brightkiln` on macOS, Windows and Linux, the GPU renderer included;
+  the documentation as a website; CI on the three systems, and the faults it found; fewer dropped sound blocks; small gaps
+  between the languages closed (measuring sound, saving as a save dialog says, names for grab modes and controllers).
 
 ## Next, in order
 

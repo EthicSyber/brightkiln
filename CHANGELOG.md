@@ -1,5 +1,26 @@
 # Changelog
-## 0.36.1 (unreleased)
+## 0.36.1 (2026-12-27)
+
+Installing and polish. `pip install brightkiln` installs a ready-made wheel on macOS, Windows and Linux, the GPU renderer
+included, and the documentation has a website, <https://ethicsyber.github.io/brightkiln/>. Sound output drops far fewer
+blocks, a hidden GPU window no longer keeps the computer busy, and C and Python reach some calls that only Rust had: measuring
+sound, saving as a save dialog says, and names for cursor grab modes and controller buttons. CI runs the tests on Linux,
+macOS and Windows, and what it found is fixed. Nothing breaks: programs written for 0.36.0 need no change.
+
+### Installing from PyPI
+
+- Python: wheels for macOS (arm64 and x86_64), Windows (x86_64) and Linux (x86_64 and aarch64, glibc 2.28 and later), built by
+  the `release` workflow when a version's tag is pushed. Each is tested installed, away from the repository
+  (`scripts/check_wheel.py`), on Python 3.9 and 3.15, then goes to TestPyPI and, once approved, to PyPI.
+- Python: `pip install .` in a clone builds the library, GPU renderer included, and installs the package.
+  `scripts/build_wheel.py` makes the wheel, with Python's standard library alone: named for the platform it reads from the
+  library (the oldest macOS, the newest glibc it asks for), with the licences of every crate in it.
+- Linux: the library loads on a system without X11 (it needed `libX11` and `libX11-xcb` even to draw into memory); X11's
+  libraries are looked for when a window opens. One that is missing is named, with the package it comes in, where
+  `libxkbcommon-x11` was "brightkiln panicked" and the others "could not connect to the display server".
+- Docs: the README, the Python tutorial and the website start from `pip install brightkiln`.
+
+### The website, the docs and the roadmap
 
 - A website for the documentation, built by `scripts/build_site.py` from `docs/*.md`, the roadmap and this file with Python's
   standard library alone, into `target/site` (`--serve` shows it on this computer). A home page; the tutorials by chapter, in
@@ -9,64 +30,69 @@
   IDs quoted here and in `dev/` are those of the repository's rewritten history.
 - Fixed in the docs, found by building them: a line in the image editor's guide that Markdown read as a quotation, formulas in
   the C guide that it broke into lists, and powers (`2**32`) in the Python reference that it read as bold.
-- Python: objects still alive when the interpreter exits are freed quietly. 25 classes (`Surface`, `Font`, `Control`, `ui.Ui`,
-  most of `imaging` and `browse`) could print "Exception ignored in ... `__del__`" then, their module's names being gone.
-- CI: what its first run showed. The tests run after a lint that fails, one job installs what the image reference tests
-  compare with, and `test_paths.py` no longer tries a name Windows cannot have,
-  and the case folding test holds when Rust's own Unicode version is newer than the library's 17.0.
-- CI: all 30 C smoke tests run (`scripts/c_smoke.sh`; 11 did), and the weekly fuzzing takes every target of `fuzz/Cargo.toml`
-  (72; it named 13, and one that is gone). The actions are the versions that run on Node 24.
-- Windows, whose tests CI ran for the first time: a pipeline, batch or report saved there writes its relative paths with `/`,
-  so that it opens on every system (it wrote `\`, which only Windows reads); and opening a folder as a sound says that it is
-  not a file, where it said "Access is denied".
-- Fixed: a document view (`View`, `bk_img_view_*`) could go on saying that it was still drawing, with its last chunks missing,
-  until something made it draw again, when the drawing ended at the very moment the program looked; and a wait on it from
-  C or Python could then never return. The image editor's canvas could stay stale that way.
+- Roadmap: a terminal app (0.44, Terminal III), with colour emoji moved to it from Type III and the system's own fonts; the
+  system clipboard in 0.40; speed and safety spelled out for 0.41's terminal; Type II's ligatures applied by the text
+  engine. 3D and everything after it move up by one version.
+
+### Sound
+
 - Sound output drops far fewer blocks. A call that held the mixer just as a block was due made it silent, a click of about 5
   ms; the audio thread now waits for it for up to a quarter of the block, and never more than 2 ms. In a test that changes
   something every 200 microseconds, 11 blocks of 750 were lost and now none; a hold of 10 ms still costs blocks.
 - Soundboards: reading and converting sounds no longer holds the mixer. From C and Python that is so for `add_pad`,
   `set_pad_sound`, loading a board and saving one; in Rust there are `Soundboard::prepare` (with `PreparedBoard::build`),
   `add_prepared_pad` and `set_prepared_pad_sound`. An output frees unloaded sounds after it has let go of the mixer.
-- Fixed (from fuzzing `stroke_outline`): a stroke with round joins (`Path::stroked`, and shapes the editor outlines with it)
-  could have holes, or draw nothing in places, where a line turned straight back over itself, most often on a diagonal.
-  Other strokes come out as before, byte for byte.
-- CI: the browse, editor and batch tests run on Windows as well as on Linux and the Mac.
-- CI: the weekly fuzz jobs have the packages their targets need to build, and the sanitizer and coverage jobs time to end.
-  Miri runs the quick tests, all but the 125 that `scripts/miri_slow.txt` names (`scripts/miri.sh`): it never got through them all.
-- `.gitattributes`: a checkout has the files' own bytes on every system (Git for Windows would change their line ends).
-- Python: `pip install .` in a clone builds the library, GPU renderer included, and installs the package.
-  `scripts/build_wheel.py` makes the wheel, with Python's standard library alone: named for the platform it reads from the
-  library (the oldest macOS, the newest glibc it asks for), with the licences of every crate in it.
-- Python: wheels for macOS (arm64 and x86_64), Windows (x86_64) and Linux (x86_64 and aarch64, glibc 2.28 and later), built by
-  the `release` workflow when a version's tag is pushed. Each is tested installed, away from the repository
-  (`scripts/check_wheel.py`), on Python 3.9 and 3.15, then goes to TestPyPI and, once approved, to PyPI.
-- Docs: the README, the Python tutorial and the website start from `pip install brightkiln`.
-- Roadmap: a terminal app (0.44, Terminal III), with colour emoji moved to it from Type III and the system's own fonts; the
-  system clipboard in 0.40; speed and safety spelled out for 0.41's terminal; Type II's ligatures applied by the text
-  engine. 3D and everything after it move up by one version.
-- Fixed: time zones read from the files of some older systems (AlmaLinux 8) had summer time before their first change, so
-  `EST5EDT` was an hour off before 1918. They have standard time there now, as glibc and Python read them.
-- Linux: the library loads on a system without X11 (it needed `libX11` and `libX11-xcb` even to draw into memory); X11's
-  libraries are looked for when a window opens. One that is missing is named, with the package it comes in, where
-  `libxkbcommon-x11` was "brightkiln panicked" and the others "could not connect to the display server".
-- C: `BK_GRAB_NONE`, `BK_GRAB_CONFINED` and `BK_GRAB_LOCKED` for a window's cursor grab, which took bare numbers; and
-  `bk_gamepad_button_name` and `bk_gamepad_axis_name`, the standard controls' names as bindings write them. Rust has
-  `gamepad::button_name` and `axis_name` beside its tables. The demos use them, and the C demos draw a particle set or an
-  emitter with the one call there is for it, without copying the particles out first.
 - Measuring sound from C and Python, which was Rust only: `bk_audio_spectrum`, `bk_audio_goertzel` and
   `bk_audio_buffer_dominant_frequency`; `audio.spectrum`, `audio.goertzel` and `AudioBuffer.dominant_frequency()`. The
   audio guide shows them in the three languages, and says what interleaved stereo samples do to the first two. Fixed:
   `goertzel` of a single sample, or at a frequency near the largest a number holds, and `dominant_frequency` of samples near the
   largest a float holds could give a value that is not a number.
+
+### Windows and controllers
+
+- Fixed: `run()` without an `fps` drew thousands of frames a second while a GPU window was hidden, as macOS says it is behind
+  another one or on another desktop: nothing was shown, so nothing paced it. It keeps to 60 a second then.
+- C: `BK_GRAB_NONE`, `BK_GRAB_CONFINED` and `BK_GRAB_LOCKED` for a window's cursor grab, which took bare numbers; and
+  `bk_gamepad_button_name` and `bk_gamepad_axis_name`, the standard controls' names as bindings write them. Rust has
+  `gamepad::button_name` and `axis_name` beside its tables. The demos use them, and the C demos draw a particle set or an
+  emitter with the one call there is for it, without copying the particles out first.
+
+### Images, documents and files
+
 - One call to save a document as a save dialog's result says, from C and Python too: `bk_img_doc_save_as` and
   `Document.save_as` (Rust's `SaveFormat::write`). Given no format, they go by the path's extension, as
   `SaveFormat::for_path` does in Rust.
 - Fixed: a whole name typed in the save dialog over the stem it selects (`sun.jpg` over `Untitled` in `Untitled.bkimage`) was
   saved as `sun.jpg.bkimage`. It is `sun.jpg` now, a JPEG, as when it is typed over everything; `sun.v2` still gets
   the extension of the format chosen.
-- Fixed: `run()` without an `fps` drew thousands of frames a second while a GPU window was hidden, as macOS says it is behind
-  another one or on another desktop: nothing was shown, so nothing paced it. It keeps to 60 a second then.
+- Fixed: a document view (`View`, `bk_img_view_*`) could go on saying that it was still drawing, with its last chunks missing,
+  until something made it draw again, when the drawing ended at the very moment the program looked; and a wait on it from
+  C or Python could then never return. The image editor's canvas could stay stale that way.
+- Fixed (from fuzzing `stroke_outline`): a stroke with round joins (`Path::stroked`, and shapes the editor outlines with it)
+  could have holes, or draw nothing in places, where a line turned straight back over itself, most often on a diagonal.
+  Other strokes come out as before, byte for byte.
+- Windows, whose tests CI ran for the first time: a pipeline, batch or report saved there writes its relative paths with `/`,
+  so that it opens on every system (it wrote `\`, which only Windows reads); and opening a folder as a sound says that it is
+  not a file, where it said "Access is denied".
+
+### Python and time zones
+
+- Python: objects still alive when the interpreter exits are freed quietly. 25 classes (`Surface`, `Font`, `Control`, `ui.Ui`,
+  most of `imaging` and `browse`) could print "Exception ignored in ... `__del__`" then, their module's names being gone.
+- Fixed: time zones read from the files of some older systems (AlmaLinux 8) had summer time before their first change, so
+  `EST5EDT` was an hour off before 1918. They have standard time there now, as glibc and Python read them.
+
+### Tests and CI
+
+- CI: what its first run showed. The tests run after a lint that fails, one job installs what the image reference tests
+  compare with, and `test_paths.py` no longer tries a name Windows cannot have,
+  and the case folding test holds when Rust's own Unicode version is newer than the library's 17.0.
+- CI: all 30 C smoke tests run (`scripts/c_smoke.sh`; 11 did), and the weekly fuzzing takes every target of `fuzz/Cargo.toml`
+  (72; it named 13, and one that is gone). The actions are the versions that run on Node 24.
+- CI: the browse, editor and batch tests run on Windows as well as on Linux and the Mac.
+- CI: the weekly fuzz jobs have the packages their targets need to build, and the sanitizer and coverage jobs time to end.
+  Miri runs the quick tests, all but the 125 that `scripts/miri_slow.txt` names (`scripts/miri.sh`): it never got through them all.
+- `.gitattributes`: a checkout has the files' own bytes on every system (Git for Windows would change their line ends).
 
 ## 0.36.0 (2026-12-24)
 

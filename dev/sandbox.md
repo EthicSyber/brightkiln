@@ -2477,3 +2477,9 @@ GitHub). None of this applies on the maintainer's Mac.
 - A pump without a time limit waits for ever when nothing is waiting and the control flow is `Wait`: set `Poll` before the first.
 - The window tests need `libx11-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev xvfb xdotool
   mesa-vulkan-drivers` and python-xlib. Listing a system's crates before and after: `cargo metadata --filter-platform`.
+
+## The 0.36.1 release
+
+- The version numbers were 0.36.1 since item 2, as the tag has to match `Cargo.toml`: a release after an rc changes only text.
+- `site/home.html` names versions as `{{release X.Y.Z}}`, which takes the name from ROADMAP.md: add the version there first.
+- A file on PyPI cannot be replaced: what is found after the approval goes into the next version.

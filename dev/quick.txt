@@ -1,10 +1,5 @@
-# piece 0.36.1 5: hidden windows keep to 60 frames a second; winit waits for 0.37
-lib display
-test gpu_window
-test api_conventions
-c display_smoke.c -DBK_WINDOW
-c gpu_display_smoke.c -DBK_GPU -DBK_WINDOW
-c run_smoke.c -DBK_GPU -DBK_WINDOW
+# piece 0.36.1 release: the changelog, README, roadmap, home page and notes
 pytest test_docs.py
 pytest test_site.py
+pytest test_wheel.py
 features gpu

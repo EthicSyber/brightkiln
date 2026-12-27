@@ -1,4 +1,4 @@
-# The current version: 0.36.0, consolidation
+# The current version: 0.36.1; next, 0.37
 
 The versions after this one are in [ROADMAP.md](../ROADMAP.md). Each piece is one chat; its CHANGELOG bullet says what
 it did.
@@ -6,10 +6,12 @@ it did.
 0.35.0 (Type I) is released and tagged v0.35.0; its pieces are in the CHANGELOG's 0.35.0 section, grouped by area,
 and its open points are below.
 
-0.36.0 is released (v0.36.0). Now: "Between 0.36 and 0.37" below, before 0.37 starts: 0.36.1's items 1 to 4
-are finished, 0.36.1rc2 (2dc1140) is on PyPI and CI is green on it. Item 5, a newer winit, was tried and moved to 0.37 (below).
-All of 0.36.1 is
-written; next `test_all.sh`, then its release.
+0.36.0 is released (v0.36.0), and 0.36.1 is finished: its items are in "Between 0.36 and 0.37" below. `test_all.sh` passed on
+3db7cab and CI is green on 87847a3; the release piece on top changes only text. Its tag is `v0.36.1`, with no rc3: since rc2
+the library changed only in how `run()` paces a hidden window, and the tag tests every wheel before PyPI.
+
+Next: 0.37, which starts with the breaking changes listed under "Later" (one set of modifier bits, the deprecated C names
+going) and a newer winit, then Web Kiln I.
 
 ## Pieces
 
@@ -893,6 +895,9 @@ It stands in until Web Kiln builds the real site in 0.38, which keeps the same p
    full screen nor movable. Agreed beforehand: one fix, then 0.37. "A newer winit" under "Later" has what is known. winit 0.29's bindings (objc2 0.4.1) panic in debug builds on
    macOS 26 when screens are listed; `Cargo.toml` turns the check off here, but a program that depends on brightkiln has to
    do it too (0.36 5b2).
+
+6. The release (**done**): the CHANGELOG's section dated, summed up and grouped by area; README, ROADMAP and the home page.
+   After the tag and the approval on PyPI: `cargo clean` on the Mac.
 
 ### Later
 

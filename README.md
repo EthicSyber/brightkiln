@@ -777,10 +777,10 @@ why Cargo.toml's license is `(MIT OR Apache-2.0) AND Unicode-3.0`.
   fullscreen desktop of its own: winit 0.29 deadlocks when macOS refuses a system fullscreen entry, which an animated
   borderless change could trigger. Exclusive fullscreen and the title bar's fullscreen button still use the system's
   animated fullscreen, so brightkiln spaces those out across all its windows (a second apart, none during another);
-  that lowers the risk but cannot remove it until brightkiln moves to winit 0.30.
+  that lowers the risk but cannot remove it. A move to a newer winit is planned for 0.37.
 - On macOS, exclusive fullscreen asked for by a polled window after a `run()` loop has ended in the same program
   does not finish (winit 0.29 keeps that loop's exit), and the window then stays fullscreen. Polling alone and
-  `run()` alone are fine; this too goes away with winit 0.30.
+  `run()` alone are fine. This too is for 0.37's move to a newer winit.
 - On Linux, a notice that a window has been covered or uncovered that arrives while windows are polled, before a
   `run()` loop starts, never reaches that loop: a covered window then keeps being drawn by it, or an uncovered one
   is skipped.
