@@ -2459,3 +2459,21 @@ GitHub). None of this applies on the maintainer's Mac.
 - What the user did to a text field can be told from `Changed` with the caret's place: text typed in front of something leaves the
   caret in front of it (`OfferedExt` in the save dialog).
 - `sh scripts/check_header.sh` prints cbindgen's hundreds of warnings: look at its exit code, not its output.
+- `browse_ffi_calls` on the Mac stops after about 137,000 inputs at libFuzzer's 2 GB limit. That is no leak of ours:
+  AddressSanitizer keeps about 6 KB for every thread ever started, and this target's scripts start threads (about 11 KB an
+  input, here as there); without the sanitizer 13,440 long scripts stayed at 49 MB. So it is fuzzed for long without it, on the Mac with
+  `RUSTFLAGS="-Clink-arg=-Wl,-undefined,dynamic_lookup" cargo +nightly fuzz run -s none browse_ffi_calls ...` (brightkiln's dylib
+  does not link there otherwise): 255,450 inputs in 30 minutes, clean, 60 MB after loading the corpus and 78 MB at the end, flat from
+  about 180,000 on.
+
+## A newer winit, tried (0.36.1, item 5)
+
+- Read winit's source for the systems that cannot run here: its changelog has one line for "`run_app_on_demand` returning
+  without closing open windows" (0.30.10), which meant every window of a program closed when a `run()` ended.
+- `sample <program> 3 -file out.txt` in a second Terminal, while a window misbehaves, tells a program that is stuck from one that is
+  busy or waiting. It says nothing of what macOS itself is waiting for.
+- A GPU window that macOS counts as hidden gets no image to draw into, at once (`Occluded`), so nothing paces a loop with `fps`
+  0: 3 seconds of drawing without one `nextDrawable`, 3,500 frames a second in the demo. `unshown_wait` paces it now.
+- A pump without a time limit waits for ever when nothing is waiting and the control flow is `Wait`: set `Poll` before the first.
+- The window tests need `libx11-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev xvfb xdotool
+  mesa-vulkan-drivers` and python-xlib. Listing a system's crates before and after: `cargo metadata --filter-platform`.

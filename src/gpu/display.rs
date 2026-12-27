@@ -599,7 +599,7 @@ impl GpuDisplay {
         if presented_by_loop(self.window.id()) {
             return Ok(());
         }
-        self.present_now()
+        self.present_now().map(|_| ())
     }
 
     /// Have every `run()` loop draw this window too (software windows' loops included): when a frame is due, `f`
@@ -624,10 +624,11 @@ impl GpuDisplay {
         is_joined(self.window.id())
     }
 
-    pub(crate) fn present_now(&mut self) -> Result<(), GpuError> {
+    /// `false`: there was nothing to show the canvas in (see `Shown::present`).
+    pub(crate) fn present_now(&mut self) -> Result<bool, GpuError> {
         let size = self.window.inner_size();
         if size.width == 0 || size.height == 0 {
-            return Ok(()); // minimised: nothing to show
+            return Ok(false); // minimised: nothing to show
         }
         if size.width != self.config.width || size.height != self.config.height {
             self.config.width = size.width;
@@ -639,10 +640,10 @@ impl GpuDisplay {
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(f) | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
             // Nothing to draw into right now; the next flip tries again.
-            wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => return Ok(()),
+            wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => return Ok(false),
             wgpu::CurrentSurfaceTexture::Outdated => {
                 self.surface.configure(&self.ctx.device, &self.config);
-                return Ok(());
+                return Ok(true); // a new size: draw again at once
             }
             wgpu::CurrentSurfaceTexture::Lost => return Err(GpuError::Device("the window surface was lost".into())),
             wgpu::CurrentSurfaceTexture::Validation => {
@@ -692,7 +693,7 @@ impl GpuDisplay {
         self.ctx.queue.present(frame);
         match pollster::block_on(scope.pop()) {
             Some(e) => Err(GpuError::Validation(e.to_string())),
-            None => Ok(()),
+            None => Ok(true),
         }
     }
 }
@@ -719,7 +720,7 @@ impl Shown for GpuDisplay {
         self.input.borrow_mut().deliver(e);
         self.after_delivery(e);
     }
-    fn present(&mut self) -> Result<(), GpuError> {
+    fn present(&mut self) -> Result<bool, GpuError> {
         self.present_now()
     }
 }

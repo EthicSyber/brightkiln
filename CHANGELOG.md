@@ -65,6 +65,8 @@
 - Fixed: a whole name typed in the save dialog over the stem it selects (`sun.jpg` over `Untitled` in `Untitled.bkimage`) was
   saved as `sun.jpg.bkimage`. It is `sun.jpg` now, a JPEG, as when it is typed over everything; `sun.v2` still gets
   the extension of the format chosen.
+- Fixed: `run()` without an `fps` drew thousands of frames a second while a GPU window was hidden, as macOS says it is behind
+  another one or on another desktop: nothing was shown, so nothing paced it. It keeps to 60 a second then.
 
 ## 0.36.0 (2026-12-24)
 

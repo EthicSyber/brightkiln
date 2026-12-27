@@ -7,7 +7,8 @@ it did.
 and its open points are below.
 
 0.36.0 is released (v0.36.0). Now: "Between 0.36 and 0.37" below, before 0.37 starts: 0.36.1's items 1 to 4
-are finished and 0.36.1rc1 is on PyPI; next the tag v0.36.1rc2, then item 5.
+are finished, 0.36.1rc2 (2dc1140) is on PyPI and CI is green on it. Item 5, a newer winit, was tried and moved to 0.37 (below).
+Next: `test_all.sh`, then 0.36.1's release.
 
 ## Pieces
 
@@ -883,8 +884,12 @@ It stands in until Web Kiln builds the real site in 0.38, which keeps the same p
      comes, or none for the path's extension. And a whole name typed in the save dialog over the selected stem (`sun.jpg` over
      `Untitled`) saves that name, not `sun.jpg.bkimage`: the extension offered goes when it was left as it was and the name typed
      has the extension of a format offered; one typed over the whole name stays.
-   - Then the tag `v0.36.1rc2`, so that the new calls are tried from installed wheels before item 5.
-5. A newer winit, alone and last; it moves to 0.37 if it grows. winit 0.29's bindings (objc2 0.4.1) panic in debug builds on
+   - The tag `v0.36.1rc2` (2dc1140) is on PyPI since 2026-12-26, all five wheels; CI, pages and release are green on it.
+   - Fuzzed on the Mac, 30 minutes each: `game_ffi_calls` and `decode_audio` clean, `browse_ffi_calls` clean without the
+     sanitizer (with it, it stops at libFuzzer's 2 GB: `dev/sandbox.md`).
+5. A newer winit (0.29.15 to 0.30.13), alone and last: **moved to 0.37** (2026-12-26). The port passed every test here and
+   on the Mac, but the title bar's fullscreen button left the switch half done there: a black desktop, the window neither
+   full screen nor movable. Agreed beforehand: one fix, then 0.37. "A newer winit" under "Later" has what is known. winit 0.29's bindings (objc2 0.4.1) panic in debug builds on
    macOS 26 when screens are listed; `Cargo.toml` turns the check off here, but a program that depends on brightkiln has to
    do it too (0.36 5b2).
 
@@ -897,6 +902,16 @@ It stands in until Web Kiln builds the real site in 0.38, which keeps the same p
 - Start of 0.37: one set of modifier bits (breaking), with the deprecated C names going. `bk_ui_key` takes `BK_UI_MOD_*`
   (Ctrl 1, Shift 2, Alt 4), window events give `BK_MOD_*` (Shift 1, Ctrl 2, Alt 4): passing one for the other compiles and
   does the wrong thing.
+- A newer winit (0.37). What the try for 0.36.1 showed; its code is on the maintainer's local branch `winit-0.30`:
+  - winit 0.30.13 asks for few changes, all in `src/display.rs`, and gives nothing away in our own API. Window opening keeps one
+    deprecated call, which 0.31 drops; 0.37 may break things, so windows could be opened inside a running loop instead.
+  - Since 0.30.10 a loop that exits closes every open window on macOS, and ours outlive a `run()`. The try built `run()` on
+    `pump_app_events` to get round that. Whether this, 0.30 itself or something older breaks the fullscreen switch is not known:
+    `sample` showed the loop alive, its window hidden, and nothing of the switch. First step: the same clicks on 0.29.15, and on
+    0.30 with a plain `run_app_on_demand`.
+  - winit 0.30 drops a size, scale or focus that changes between two pumps on macOS: the branch asks the window after each pump.
+  - `tests/window_loop.rs`, on the branch, holds what polling and `run()` promise of each other. No test covers the title bar's
+    fullscreen button: it has to be tried by hand, many times in a row, before anything else is built on a port.
 - A piece of its own: cancelling inside image decoding and encoding.
 - Not planned yet: wide colour in the Mac's software window. It is an sRGB window (macOS converts), so a P3 screen's extra
   colours show only in GPU windows. Showing them means replacing softbuffer's drawing there and converting the whole UI, not

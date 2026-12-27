@@ -85,7 +85,7 @@ docs and a demo.
 
 Each version is about five pieces, agreed at its start; the order can change as needs show up.
 
-- **0.37.0, Web Kiln I: HTML, CSS and URLs as data**: HTML parsed to the WHATWG HTML Standard: the full tokenizer
+- **0.37.0, Web Kiln I: HTML, CSS and URLs as data** (and, before it, windows on a newer winit): HTML parsed to the WHATWG HTML Standard: the full tokenizer
   and every tree-construction insertion mode, including the adoption agency algorithm, foster parenting, `<template>`,
   foreign content (SVG, MathML) and fragment parsing in a context; all named character references; encoding sniffing
   (BOM, `<meta>`, transport) with the WHATWG Encoding Standard's decoders, the CJK multi-byte ones included; the

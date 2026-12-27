@@ -1638,7 +1638,9 @@ pub(crate) trait Shown {
     fn translate(&mut self, ev: &WindowEvent) -> Vec<InputEvent>;
     /// Record that the program has been given an event (updates the input state).
     fn deliver(&mut self, e: &InputEvent);
-    fn present(&mut self) -> Result<(), Self::Error>;
+    /// Shows what was drawn. `false`: the system had nothing to show it in (a hidden or minimised window), and said so at
+    /// once instead of waiting for the screen.
+    fn present(&mut self) -> Result<bool, Self::Error>;
 }
 
 // ------------------------------------------------------------------ windows drawn by a run() loop
@@ -1721,7 +1723,7 @@ impl<D: Shown> FrameDriver for Driver<D> {
             if CLOSED_WHILE_DRAWING.with(Cell::get) {
                 return Ok(true); // closed from its own callback: nothing to present
             }
-            d.present().map(|()| true).map_err(|e| e.to_string())
+            d.present().map(|_| true).map_err(|e| e.to_string())
         })
         .unwrap_or(Ok(true))
     }
@@ -2091,6 +2093,15 @@ impl Drop for TargetGuard {
     }
 }
 
+/// How long a loop without an `fps` waits after a frame begun at `began`. Presenting paces it to the screen; a frame that was not
+/// `shown` had nothing to wait for, and without this the loop draws thousands a second that nobody sees.
+fn unshown_wait(shown: bool, began: Instant, now: Instant) -> Duration {
+    if shown {
+        return Duration::ZERO;
+    }
+    FALLBACK_FRAME.saturating_sub(now.saturating_duration_since(began))
+}
+
 /// Run a callback-driven main loop until the handler returns `false`.
 ///
 /// Unlike polling, the window system calls us, so frames keep being drawn while the OS is busy with the
@@ -2129,14 +2140,16 @@ pub(crate) fn run_loop<D: Shown>(
         match event {
             Event::WindowEvent { window_id, event } if window_id == main_id => match event {
                 WindowEvent::RedrawRequested => {
+                    let began = Instant::now();
                     let r = catch_unwind(AssertUnwindSafe(|| handler(d, RunEvent::Frame)));
                     drain_closed();
                     match r {
-                        Ok(true) => {
-                            if let Err(e) = d.present() {
+                        Ok(true) => match d.present() {
+                            Err(e) => {
                                 outcome = Err(e);
                                 stop = true;
-                            } else {
+                            }
+                            Ok(shown) => {
                                 TICK.with(|t| t.set(t.get() + 1));
                                 last_main = Instant::now();
                                 last_tick = last_main;
@@ -2150,9 +2163,11 @@ pub(crate) fn run_loop<D: Shown>(
                                     } else {
                                         next = now; // running behind: do not try to catch up
                                     }
+                                } else {
+                                    std::thread::sleep(unshown_wait(shown, began, last_main));
                                 }
                             }
-                        }
+                        },
                         Ok(false) => stop = true,
                         Err(p) => {
                             panicked = Some(p);
@@ -2305,7 +2320,7 @@ impl Shown for Display {
         self.st.input.borrow_mut().deliver(e);
         self.after_delivery(e);
     }
-    fn present(&mut self) -> Result<(), String> {
+    fn present(&mut self) -> Result<bool, String> {
         self.present_now().map_err(|e| e.message)
     }
 }
@@ -2685,7 +2700,7 @@ impl Display {
         if presented_by_loop(self.st.window.id()) {
             return Ok(());
         }
-        self.present_now()
+        self.present_now().map(|_| ())
     }
 
     /// Have every `run()` loop draw this window too: when a frame is due, `f` is called with the window (draw on
@@ -2739,15 +2754,15 @@ impl Display {
         is_joined(self.st.window.id())
     }
 
-    pub(crate) fn present_now(&mut self) -> Result<(), WindowError> {
+    pub(crate) fn present_now(&mut self) -> Result<bool, WindowError> {
         let st = &mut self.st;
         let size = st.window.inner_size();
         let (ww, wh) = (size.width, size.height);
-        let (Some(nw), Some(nh)) = (NonZeroU32::new(ww), NonZeroU32::new(wh)) else { return Ok(()) };
+        let (Some(nw), Some(nh)) = (NonZeroU32::new(ww), NonZeroU32::new(wh)) else { return Ok(false) };
         st.sb.resize(nw, nh).map_err(|e| e.to_string())?;
         let mut buf = st.sb.buffer_mut().map_err(|e| e.to_string())?;
         crate::present::to_xrgb_scaled(&st.framebuffer, &mut buf, ww as usize);
-        buf.present().map_err(|e| WindowError::display(e.to_string()))
+        buf.present().map(|()| true).map_err(|e| WindowError::display(e.to_string()))
     }
 }
 
@@ -3388,6 +3403,18 @@ mod tests {
         let cancel = inp.translate(&WindowEvent::HoveredFileCancelled, WIN, FB);
         assert_eq!(kinds(&cancel), vec![BK_EV_DROPCANCEL]);
         assert_eq!((cancel[0].a, cancel[0].c, cancel[0].d), (0, 0, 0));
+    }
+
+    #[test]
+    fn a_frame_that_was_not_shown_waits_for_the_rest_of_its_time() {
+        let t0 = Instant::now();
+        let ms = Duration::from_millis;
+        assert_eq!(unshown_wait(true, t0, t0), Duration::ZERO);
+        assert_eq!(unshown_wait(false, t0, t0), FALLBACK_FRAME);
+        assert_eq!(unshown_wait(false, t0, t0 + ms(6)), FALLBACK_FRAME - ms(6));
+        // one that took its time already, waiting in vain for the screen
+        assert_eq!(unshown_wait(false, t0, t0 + ms(1000)), Duration::ZERO);
+        assert_eq!(unshown_wait(false, t0 + ms(5), t0), FALLBACK_FRAME);
     }
 
     #[test]
