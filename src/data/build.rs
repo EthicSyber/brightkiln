@@ -121,13 +121,14 @@ impl DocBuilder {
             Event::BigNum(t) => Data::BigNum(t.into_boxed_str()),
             Event::String(s) => Data::Str(s.into_boxed_str()),
             Event::Bytes(b) => Data::Bytes(b.into_boxed_slice()),
-            Event::StartElement { name, attrs } => {
+            Event::StartElement { .. } | Event::StartHtmlElement { .. } => {
+                let (space, name, attrs) = event.element();
                 need += attrs.len();
                 let attrs = attrs
                     .into_iter()
                     .map(|(n, v)| Attr { name: n.into_boxed_str(), value: v.into_boxed_str(), pos: Pos::default() })
                     .collect();
-                Data::Element(Box::new(Elem { name: name.into_boxed_str(), attrs, children: Vec::new() }))
+                Data::Element(Box::new(Elem { space, name: name.into_boxed_str(), attrs, children: Vec::new() }))
             }
             Event::Comment(t) => Data::Comment(t.into_boxed_str()),
             Event::CData(t) => Data::Cdata(t.into_boxed_str()),

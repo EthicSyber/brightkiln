@@ -552,6 +552,7 @@ fn options(p: *const BkDataOptions) -> Result<(ReadOptions, WriteOptions), i32> 
         csv,
         checksum: flag(o.checksum, "checksum")?,
         binary_positions: flag(o.binary_positions, "binary_positions")?,
+        html_scripting: false,
     };
     Ok((r, w))
 }
@@ -1599,7 +1600,7 @@ impl CReader {
                 self.text = b;
                 BK_DATA_EV_BYTES
             }
-            Event::StartElement { name, attrs } => {
+            Event::StartElement { name, attrs } | Event::StartHtmlElement { name, attrs, .. } => {
                 self.name = name;
                 self.attrs = attrs;
                 BK_DATA_EV_START_ELEMENT

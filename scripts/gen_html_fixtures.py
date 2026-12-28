@@ -11,6 +11,11 @@ to the repository, from html5lib-tests (MIT License, tests/assets/web/LICENSE-ht
   escapes undone. Tests with a surrogate alone, which text in Rust cannot hold, are left out and counted.
 - tests/assets/web/html_encoding.json.gz: {file: [[bytes as hex, the encoding's label]...]}.
 
+and from web-platform-tests (BSD-3-Clause, tests/assets/web/LICENSE-WPT.md):
+
+- tests/assets/web/html_trees.json.gz: {file: [[input, how many errors, the context element or "", "on", "off" or "" for
+  scripting, the tree]...]}, but for the files whose pages run scripts.
+
 `--check` compares the gzip files' contents, as zlib builds differ in the bytes.
 """
 import argparse
@@ -78,6 +83,34 @@ def encoding(suite):
     return out
 
 
+def trees(suite):
+    out, left_out = {}, 0
+    for path in sorted(glob.glob(os.path.join(suite, "html", "syntax", "parsing", "resources", "*.dat"))):
+        name = os.path.basename(path)
+        with open(path, encoding="utf-8", newline="") as f:
+            text = "\n" + f.read()
+        cases = []
+        for case in re.split(r"(?:^|\n)\n?(?:#description\n(?:(?!#data).*\n)*)?#data\n", text)[1:]:
+            source, rest = ("\n" + case).split("\n#errors", 1)
+            rest, tree = rest.split("\n#document\n", 1)
+            errors, context, script = 0, "", ""
+            lines = iter(rest.split("\n"))
+            for line in lines:
+                if line == "#document-fragment":
+                    context = next(lines)
+                elif line in ("#script-on", "#script-off"):
+                    script = line[len("#script-"):]
+                elif line and line != "#new-errors":
+                    errors += 1
+            cases.append([source[1:], errors, context, script, tree.rstrip("\n")])
+        if name.startswith("scripted_"):
+            left_out += len(cases)
+        else:
+            out[name] = cases
+    print(sum(map(len, out.values())), "tree tests,", left_out, "left out because they run scripts")
+    return out
+
+
 def main():
     args = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     args.add_argument("data")
@@ -86,7 +119,12 @@ def main():
     suite = os.path.join(args.data, "suites", "html5lib-tests")
     with open(os.path.join(suite, "LICENSE"), "rb") as f:
         files = {"LICENSE-html5lib-tests.txt": f.read()}
-    for name, value in (("html_tokenizer.json.gz", tokenizer(suite)), ("html_encoding.json.gz", encoding(suite))):
+    packs = {
+        "html_tokenizer.json.gz": tokenizer(suite),
+        "html_encoding.json.gz": encoding(suite),
+        "html_trees.json.gz": trees(os.path.join(args.data, "suites", "wpt")),
+    }
+    for name, value in packs.items():
         files[name] = json.dumps(value, ensure_ascii=True, separators=(",", ":")).encode()
     bad = False
     for name, text in files.items():

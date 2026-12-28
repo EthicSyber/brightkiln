@@ -8,6 +8,7 @@ use std::path::Path;
 use super::error::{DataError, Pos};
 use super::events::{Ev, Walk};
 use super::json::{is_json_number, Event, Step};
+use super::namespace::{is_html_attr_name, is_html_name, HtmlNamespace};
 use super::tree::{Attr, Data, Document, Elem, NodeId};
 use super::xml::{is_xml_name, quoted};
 use super::{ReadOptions, WriteOptions};
@@ -36,6 +37,9 @@ const T_COMMENT: u8 = 0x0D;
 const T_CDATA: u8 = 0x0E;
 const T_DOCTYPE: u8 = 0x0F;
 const T_INSTRUCTION: u8 = 0x10;
+const T_HTML: u8 = 0x11;
+const T_SVG: u8 = 0x12;
+const T_MATHML: u8 = 0x13;
 const T_END: u8 = 0x1F;
 const T_SMALL: u8 = 0x80;
 const SMALL_MIN: i64 = -32;
@@ -168,8 +172,14 @@ impl Enc {
             Ev::Key(k) => self.sref(k, 1),
             Ev::EndObject => self.out.push(0),
             Ev::EndArray | Ev::EndElement => self.out.push(T_END),
-            Ev::StartElement(name, attrs) => {
-                self.tag(T_ELEMENT, p);
+            Ev::StartElement(space, name, attrs) => {
+                let tag = match space {
+                    None => T_ELEMENT,
+                    Some(HtmlNamespace::Html) => T_HTML,
+                    Some(HtmlNamespace::Svg) => T_SVG,
+                    Some(HtmlNamespace::MathMl) => T_MATHML,
+                };
+                self.tag(tag, p);
                 self.sref(name, 0);
                 put_varint(&mut self.out, attrs.len() as u64);
                 for i in 0..attrs.len() {
@@ -370,11 +380,11 @@ impl Cur<'_> {
 enum Item {
     Event(Event, Pos),
     End,
-    Element { name: String, pos: Pos, count: u64 },
+    Element { space: Option<HtmlNamespace>, name: String, pos: Pos, count: u64 },
 }
 
 fn known_tag(t: u8) -> bool {
-    matches!(t, T_NULL..=T_INSTRUCTION | T_END) || t >= T_SMALL
+    matches!(t, T_NULL..=T_MATHML | T_END) || t >= T_SMALL
 }
 
 /// One value (or an end marker) and the offset of its tag.
@@ -410,13 +420,17 @@ fn value(cur: &mut Cur, positions: bool) -> R<(Item, u64)> {
         T_BYTES => Event::Bytes(cur.raw("a byte string")?.1.to_vec()),
         T_ARRAY => Event::StartArray,
         T_OBJECT => Event::StartObject,
-        T_ELEMENT => {
+        T_ELEMENT | T_HTML | T_SVG | T_MATHML => {
+            let space = match t {
+                T_HTML => Some(HtmlNamespace::Html),
+                T_SVG => Some(HtmlNamespace::Svg),
+                T_MATHML => Some(HtmlNamespace::MathMl),
+                _ => None,
+            };
             let name = cur.sref()?;
-            if !is_xml_name(&name) {
-                return Err(bad_at(at, format!("{} is not a valid XML name", quoted(&name))).into());
-            }
+            name_ok(space, &name, at, is_html_name)?;
             let count = cur.varint()?;
-            return Ok((Item::Element { name, pos, count }, at));
+            return Ok((Item::Element { space, name, pos, count }, at));
         }
         T_COMMENT => Event::Comment(cur.text("a string")?),
         T_CDATA => Event::CData(cur.text("a string")?),
@@ -440,12 +454,24 @@ enum Got {
     Value(Item, u64),
 }
 
-fn attr(cur: &mut Cur, positions: bool) -> R<Got> {
+/// Checks an element's or attribute's name, HTML's with `html`.
+fn name_ok(
+    space: Option<HtmlNamespace>,
+    name: &str,
+    at: u64,
+    html: impl Fn(HtmlNamespace, &str) -> bool,
+) -> Result<(), DataError> {
+    let (ok, what) = match space {
+        Some(space) => (html(space, name), "HTML"),
+        None => (is_xml_name(name), "XML"),
+    };
+    ok.then_some(()).ok_or_else(|| bad_at(at, format!("{} is not a valid {what} name", quoted(name))))
+}
+
+fn attr(cur: &mut Cur, space: Option<HtmlNamespace>, positions: bool) -> R<Got> {
     let at = cur.off();
     let name = cur.sref()?;
-    if !is_xml_name(&name) {
-        return Err(bad_at(at, format!("{} is not a valid XML name", quoted(&name))).into());
-    }
+    name_ok(space, &name, at, is_html_attr_name)?;
     let value = cur.text("a string")?;
     let pos = cur.pos(at, positions)?;
     Ok(Got::Attr(name, value, pos, at))
@@ -477,6 +503,7 @@ enum St {
 }
 
 struct PendingElem {
+    space: Option<HtmlNamespace>,
     name: String,
     pos: Pos,
     count: u64,
@@ -753,8 +780,8 @@ impl BinaryReader {
                 added: Vec::new(),
                 max_string: self.opts.limits.max_string,
             };
-            let res = if self.pending.is_some() {
-                attr(&mut cur, positions)
+            let res = if let Some(p) = &self.pending {
+                attr(&mut cur, p.space, positions)
             } else if top == Some(Ctx::Object) && !self.want_value {
                 key(&mut cur)
             } else {
@@ -810,15 +837,15 @@ impl BinaryReader {
                 self.close();
                 Step::Event(event, Pos::default())
             }
-            Got::Value(Item::Element { name, pos, count }, at) => {
+            Got::Value(Item::Element { space, name, pos, count }, at) => {
                 self.check_depth(at)?;
                 self.want_value = false;
                 let max = self.opts.limits.max_nodes;
                 if count >= max as u64 {
                     return Err(bad_at(at, format!("the document has more nodes than the limit of {max}")));
                 }
-                let p =
-                    PendingElem { name, pos, count, attrs: Vec::new(), attr_pos: Vec::new(), seen: Default::default() };
+                let (attrs, attr_pos, seen) = Default::default();
+                let p = PendingElem { space, name, pos, count, attrs, attr_pos, seen };
                 if count == 0 {
                     self.open_element(p)
                 } else {
@@ -867,7 +894,12 @@ impl BinaryReader {
     fn open_element(&mut self, p: PendingElem) -> Step {
         self.stack.push(Ctx::Element);
         self.attr_pos = p.attr_pos;
-        Step::Event(Event::StartElement { name: p.name, attrs: p.attrs }, p.pos)
+        let PendingElem { space, name, attrs, pos, .. } = p;
+        let event = match space {
+            Some(namespace) => Event::StartHtmlElement { namespace, name, attrs },
+            None => Event::StartElement { name, attrs },
+        };
+        Step::Event(event, pos)
     }
 }
 
@@ -911,7 +943,8 @@ fn build(
             Event::BigNum(t) => Data::BigNum(t.into_boxed_str()),
             Event::String(s) => Data::Str(s.into_boxed_str()),
             Event::Bytes(b) => Data::Bytes(b.into_boxed_slice()),
-            Event::StartElement { name, attrs } => {
+            Event::StartElement { .. } | Event::StartHtmlElement { .. } => {
+                let (space, name, attrs) = event.element();
                 need += attrs.len();
                 let ps = r.attr_positions();
                 let attrs = attrs
@@ -923,7 +956,7 @@ fn build(
                         pos: ps.get(i).copied().unwrap_or_default(),
                     })
                     .collect();
-                Data::Element(Box::new(Elem { name: name.into_boxed_str(), attrs, children: Vec::new() }))
+                Data::Element(Box::new(Elem { space, name: name.into_boxed_str(), attrs, children: Vec::new() }))
             }
             Event::Comment(t) => Data::Comment(t.into_boxed_str()),
             Event::CData(t) => Data::Cdata(t.into_boxed_str()),
@@ -954,7 +987,7 @@ impl Document {
     /// The node (and everything under it) in brightkiln's binary form.
     ///
     /// Every node kind is kept exactly: ints, floats to the bit (NaN payloads, infinities and `-0.0` too),
-    /// bignum text, bytes, key order and repeated keys, XML elements with their attributes, comments, CDATA,
+    /// bignum text, bytes, key order and repeated keys, XML and HTML elements with their attributes, comments, CDATA,
     /// instructions and DOCTYPEs. [`WriteOptions::checksum`] (on by default) ends the data with a CRC-32 and
     /// [`WriteOptions::binary_positions`] keeps every node's source position; the text options don't apply.
     ///
@@ -970,7 +1003,8 @@ impl Document {
     ///   table, `0A` array (values then `1F`), `0B` object (entries, then a key reference of 0), `0C` element
     ///   (name, attribute count, each attribute's name and value (and position), children, then `1F`), `0D`
     ///   comment, `0E` CDATA, `0F` DOCTYPE (each length and UTF-8), `10` instruction (target, then the data's
-    ///   length and UTF-8), `1F` end, and `80` to `FF` the ints -32 to 95 in the tag itself.
+    ///   length and UTF-8), `11`, `12` and `13` HTML, SVG and MathML elements of an HTML document (each as `0C`; from
+    ///   0.37, and an older brightkiln refuses them as unknown), `1F` end, and `80` to `FF` the ints -32 to 95 in the tag itself.
     /// - String table: keys, element and attribute names, instruction targets and tag-`09` strings are
     ///   references: 0 is a new string written inline (length and UTF-8), `n` is the `n`-th table entry. Object
     ///   keys add one (0 ends the object). A new string joins the table when it has at most 255 bytes and the

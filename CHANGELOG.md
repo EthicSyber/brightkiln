@@ -34,8 +34,17 @@
 - `data::HtmlReader` reads HTML a piece at a time, as browsers do: every state of the HTML Standard's tokenizer (its new
   processing instructions included), all 2,231 named character references, and the page's encoding found from its byte order
   mark, `HtmlOptions::encoding` or its own `<meta>`. Bad markup never fails, only limits do; the errors the standard names are
-  listed with their places if asked for (`HtmlOptions::max_errors`). `Encoding::from_html` finds the encoding alone. The tree
-  follows in the next piece.
+  listed with their places if asked for (`HtmlOptions::max_errors`). `Encoding::from_html` finds the encoding alone.
+- `Document::read_html`, `parse_html`, `load_html` and `Format::Html`: HTML as a tree beside XML and JSON, built by the HTML
+  Standard's rules, so the tree of any page, however broken, is the one browsers make. `read_html_fragment` and
+  `set_inner_html` read a piece as in its place, `to_html`, `inner_html` and `save_html` write as browsers do,
+  `read_html_report` lists the encoding and the errors with their places, and `html_quirks` tells how a browser would show the
+  page. Scripts are kept, not run. Elements hold whether they are HTML's, SVG's or MathML's (`HtmlNamespace`,
+  `Value::HtmlElement`, `Event::StartHtmlElement`); the binary form keeps that with three new tags, which brightkiln before
+  0.37 refuses with an error, and XML is written as XHTML with its namespaces. Without `Limits::max_nodes`, a page has a limit
+  that grows with its size, against small pages that would make huge trees.
+- Rust: `data::Value`, `data::Event` and `data::Format` have a new variant for HTML and `WriteOptions` a new field: a `match`
+  or a literal that lists them all needs one more line.
 - The license line gains `BSD-3-Clause`, for the standards' tables of encodings and references; the notice is in the wheel too.
 
 ### Windows

@@ -1,7 +1,16 @@
 //! HTML as the HTML Standard has it: reading markup of any quality as a stream of tokens.
 
+mod doctype;
 mod entities;
+mod page;
+mod rules;
+mod tags;
 mod tokenizer;
+mod tree;
+mod write;
+
+pub use doctype::HtmlQuirks;
+pub use page::HtmlReport;
 
 use super::error::{DataError, Pos};
 use super::json::Step;
@@ -90,8 +99,17 @@ pub struct HtmlAttr {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct HtmlError {
-    /// The standard's name for the error, such as `eof-in-comment`. Its
-    /// [list](https://html.spec.whatwg.org/multipage/parsing.html#parse-errors) says what each means.
+    /// The error's name, such as `eof-in-comment`. For errors in the text of a page it is the standard's, whose
+    /// [list](https://html.spec.whatwg.org/multipage/parsing.html#parse-errors) says what each means. The standard has no names
+    /// for how elements are placed; these are brightkiln's, for whole pages only:
+    ///
+    /// - `missing-doctype`, `obsolete-doctype` (one other than `<!DOCTYPE html>`), `unexpected-doctype`
+    /// - `unexpected-start-tag`, `unexpected-end-tag`: a tag that has no business there; most are left out
+    /// - `unclosed-element`: an element that was still open when something closed around it, or at the page's end
+    /// - `misnested-end-tag`: `</b>` in `<b><i></b></i>`
+    /// - `misplaced-in-table`: what cannot be in a table and is put before it, or left out
+    /// - `unexpected-in-frameset`, `unexpected-in-noscript`, `unexpected-after-body`
+    /// - `unexpected-namespace`: an `xmlns` on SVG or MathML that says something else
     pub code: &'static str,
     /// Where it is: at the character that showed it, or the input's end.
     pub pos: Pos,
@@ -202,18 +220,10 @@ impl HtmlReader {
         if self.decoder.is_some() || !enough(3) {
             return;
         }
-        let bom = Encoding::from_bom(&self.head);
-        let html = &self.opts.html;
-        let encoding = if let Some((encoding, _)) = bom {
-            encoding
-        } else if let Some(encoding) = html.encoding {
-            encoding
-        } else if enough(HEAD) {
-            Encoding::from_html(&self.head[..self.head.len().min(HEAD)]).unwrap_or(html.fallback)
-        } else {
+        let Settled { encoding, certain, mark } = settle(&self.head, &self.opts.html);
+        if !certain && !enough(HEAD) {
             return;
-        };
-        let mark = bom.map_or(0, |(_, n)| n);
+        }
         if encoding == Encoding::Utf8 {
             self.tokens.skip(mark);
         }
@@ -264,6 +274,28 @@ impl HtmlReader {
         self.tokens.cdata = self.foreign.inside();
         Ok(step)
     }
+}
+
+/// The encoding to read a page in.
+#[derive(Clone, Copy, Debug)]
+struct Settled {
+    encoding: Encoding,
+    /// Whether nothing in the page can change it: not its first bytes, nor a `<meta>` further on.
+    certain: bool,
+    /// How long the byte order mark is.
+    mark: usize,
+}
+
+/// Finds a page's encoding from its first bytes.
+fn settle(bytes: &[u8], html: &HtmlOptions) -> Settled {
+    if let Some((encoding, mark)) = Encoding::from_bom(bytes) {
+        return Settled { encoding, certain: true, mark };
+    }
+    if let Some(encoding) = html.encoding {
+        return Settled { encoding, certain: true, mark: 0 };
+    }
+    let encoding = Encoding::from_html(&bytes[..bytes.len().min(HEAD)]).unwrap_or(html.fallback);
+    Settled { encoding, certain: false, mark: 0 }
 }
 
 /// How what is in an HTML element is read, if not as markup.
@@ -326,6 +358,11 @@ const BREAKOUT: [&str; 44] = [
     "var",
 ];
 
+/// Whether a start tag ends the SVG or MathML it is met in.
+fn breaks_out(name: &str, attrs: &[HtmlAttr]) -> bool {
+    BREAKOUT.contains(&name) || (name == "font" && attrs.iter().any(|a| matches!(&*a.name, "color" | "face" | "size")))
+}
+
 /// The elements inside SVG or MathML whose own content is HTML again.
 const HTML_INSIDE: [&str; 9] = ["foreignobject", "desc", "title", "mi", "mo", "mn", "ms", "mtext", "annotation-xml"];
 
@@ -365,8 +402,7 @@ impl Foreign {
 
     /// Whether the element that starts here is HTML's own.
     fn start(&mut self, name: &str, attrs: &[HtmlAttr], self_closing: bool) -> bool {
-        let font = || name == "font" && attrs.iter().any(|a| matches!(&*a.name, "color" | "face" | "size"));
-        if self.inside() && (BREAKOUT.contains(&name) || font()) {
+        if self.inside() && breaks_out(name, attrs) {
             self.leave();
         }
         let html = !self.inside();

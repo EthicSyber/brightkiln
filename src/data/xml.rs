@@ -2,11 +2,14 @@
 
 use super::base64::base64_encode;
 use super::error::{DataError, Pos};
+use super::events::Attrs;
 use super::json::Step;
+use super::namespace::{foreign_attr_namespace, is_html_attr_name, HtmlNamespace, XLINK_NS};
 use super::tree::{Attr, Data, Document, Elem, NodeId, Value, NO_NODE};
 use super::{NonFinite, ReadOptions, WriteOptions};
 use crate::imaging::Runner;
-use std::collections::HashSet;
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -1112,7 +1115,7 @@ fn build(
                     .into_iter()
                     .map(|a| Attr { name: a.name.into_boxed_str(), value: a.value.into_boxed_str(), pos: a.pos })
                     .collect();
-                Data::Element(Box::new(Elem { name: name.into_boxed_str(), attrs, children: Vec::new() }))
+                Data::Element(Box::new(Elem { space: None, name: name.into_boxed_str(), attrs, children: Vec::new() }))
             }
             XmlEvent::Text(t) => Data::Str(t.into_boxed_str()),
             XmlEvent::CData(t) => Data::Cdata(t.into_boxed_str()),
@@ -1135,13 +1138,13 @@ fn build(
     Ok(doc)
 }
 
-struct Out<'w> {
-    text: String,
-    sink: Option<&'w mut dyn std::io::Write>,
+pub(crate) struct Out<'w> {
+    pub(crate) text: String,
+    pub(crate) sink: Option<&'w mut dyn std::io::Write>,
 }
 
 impl Out<'_> {
-    fn flush(&mut self, all: bool) -> Result<(), DataError> {
+    pub(crate) fn flush(&mut self, all: bool) -> Result<(), DataError> {
         if let Some(w) = self.sink.as_mut() {
             if all || self.text.len() >= CHUNK {
                 w.write_all(self.text.as_bytes())
@@ -1223,12 +1226,136 @@ struct Frame {
     indent: bool,
 }
 
+/// What the open elements declare. HTML's elements know their namespaces where XML writes them out, so writing them as XML
+/// adds the declarations.
+#[derive(Default)]
+pub(crate) struct Scope {
+    /// Each open element's namespace, if it is HTML's, and how many prefixes it declares.
+    open: Vec<(Option<HtmlNamespace>, usize)>,
+    declared: Vec<Box<str>>,
+    /// How many open elements declare a prefix.
+    prefixes: HashMap<Box<str>, usize>,
+}
+
+impl Scope {
+    fn declare(&mut self, prefix: &str) {
+        *self.prefixes.entry(prefix.into()).or_insert(0) += 1;
+        self.declared.push(prefix.into());
+    }
+
+    /// Writes an element's start tag up to its `>` or `/>`.
+    pub(crate) fn start(
+        &mut self,
+        out: &mut String,
+        (space, tag): (Option<HtmlNamespace>, &str),
+        attrs: Attrs,
+        ascii_only: bool,
+    ) -> Result<(), DataError> {
+        let before = self.declared.len();
+        let all = || (0..attrs.len()).map(|i| attrs.get(i));
+        for (n, v, _) in all() {
+            if can_declare(n, v) {
+                self.declare(&n["xmlns:".len()..]);
+            }
+        }
+        if space.is_some() {
+            if tag.starts_with("xmlns:") {
+                let what = format!("{} cannot be written as XML: no element can use that prefix", quoted(tag));
+                return Err(DataError::plain(what));
+            }
+            self.check(tag)?;
+        }
+        out.push('<');
+        name(out, tag, ascii_only)?;
+        if let Some(space) = space {
+            if self.open.last().and_then(|o| o.0) != Some(space) {
+                let _ = write!(out, " xmlns=\"{}\"", space.uri());
+            }
+            let xlink = |n: &str| space != HtmlNamespace::Html && foreign_attr_namespace(n) == Some(XLINK_NS);
+            if !self.prefixes.contains_key("xlink") && all().any(|(n, ..)| xlink(n)) {
+                let _ = write!(out, " xmlns:xlink=\"{XLINK_NS}\"");
+                self.declare("xlink");
+            }
+        }
+        for (n, v, _) in all() {
+            if space.is_some() {
+                if n == "xmlns" {
+                    continue; // it says nothing in HTML
+                }
+                if n.starts_with("xmlns:") && !can_declare(n, v) {
+                    let what = format!("the attribute {} cannot be written as XML: it declares no prefix", quoted(n));
+                    return Err(DataError::plain(what));
+                }
+                self.check(n)?;
+            }
+            out.push(' ');
+            name(out, n, ascii_only)?;
+            out.push_str("=\"");
+            escape(out, v, true, ascii_only)?;
+            out.push('"');
+        }
+        self.open.push((space, self.declared.len() - before));
+        Ok(())
+    }
+
+    /// Whether XML can hold a name of HTML's here.
+    fn check(&self, n: &str) -> Result<(), DataError> {
+        let why = match n.split_once(':') {
+            _ if !is_xml_name(n) || !is_qname(n) => "it is not a valid XML name",
+            Some(("xml", _)) | None => return Ok(()),
+            Some(("xmlns", prefix)) if self.prefixes.contains_key(prefix) => return Ok(()),
+            Some((prefix, _)) if self.prefixes.contains_key(prefix) => return Ok(()),
+            Some(_) => "nothing declares its prefix",
+        };
+        Err(DataError::plain(format!("{} cannot be written as XML: {why}", quoted(n))))
+    }
+
+    /// Leaves the element started last.
+    pub(crate) fn end(&mut self) {
+        let (_, declared) = self.open.pop().unwrap_or_default();
+        for prefix in self.declared.drain(self.declared.len() - declared..) {
+            if let Entry::Occupied(mut e) = self.prefixes.entry(prefix) {
+                *e.get_mut() -= 1;
+                if *e.get() == 0 {
+                    e.remove();
+                }
+            }
+        }
+    }
+}
+
+/// Whether an attribute is an `xmlns:` one that XML allows.
+fn can_declare(n: &str, v: &str) -> bool {
+    match n.strip_prefix("xmlns:") {
+        None | Some("" | "xmlns") => false,
+        Some(prefix) => !v.is_empty() && (prefix != "xml" || v == XML_NS),
+    }
+}
+
+/// Whether an HTML document's DOCTYPE is one that XML can hold.
+pub(crate) fn check_html_doctype(text: &str) -> Result<(), DataError> {
+    let id = |t: &str| -> Option<usize> {
+        let quote = t.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        t[1..].find(quote).map(|n| n + 2)
+    };
+    let (name, rest) = text.split_once(' ').unwrap_or((text, ""));
+    let ok = is_xml_name(name)
+        && match rest.split_once(' ') {
+            None => rest.is_empty(),
+            Some(("SYSTEM", system)) => id(system) == Some(system.len()),
+            Some(("PUBLIC", ids)) => id(ids)
+                .is_some_and(|n| ids[n..].strip_prefix(' ').is_some_and(|system| id(system) == Some(system.len()))),
+            _ => false,
+        };
+    ok.then_some(()).ok_or_else(|| DataError::plain(format!("the DOCTYPE {} cannot be written as XML", quoted(text))))
+}
+
 /// Writes one node; an element with children is opened and pushed onto `stack`.
 fn open(
     doc: &Document,
     id: NodeId,
     o: &WriteOptions,
-    out: &mut String,
+    (out, scope): (&mut String, &mut Scope),
     stack: &mut Vec<Frame>,
 ) -> Result<(), DataError> {
     let a = o.ascii_only;
@@ -1288,16 +1415,9 @@ fn open(
         }
         Data::Doctype(_) => return Err(DataError::plain("a DOCTYPE can only be at the top of a document")),
         Data::Element(e) => {
-            out.push('<');
-            name(out, &e.name, a)?;
-            for at in &e.attrs {
-                out.push(' ');
-                name(out, &at.name, a)?;
-                out.push_str("=\"");
-                escape(out, &at.value, true, a)?;
-                out.push('"');
-            }
+            scope.start(out, (e.space, &e.name), Attrs::Tree(&e.attrs), a)?;
             if e.children.is_empty() {
+                scope.end();
                 out.push_str("/>");
             } else {
                 out.push('>');
@@ -1311,8 +1431,8 @@ fn open(
 
 /// Writes one node and everything under it, without recursion.
 fn write_node(doc: &Document, root: NodeId, o: &WriteOptions, out: &mut Out, base: usize) -> Result<(), DataError> {
-    let mut stack: Vec<Frame> = Vec::new();
-    open(doc, root, o, &mut out.text, &mut stack)?;
+    let (mut stack, mut scope) = (Vec::<Frame>::new(), Scope::default());
+    open(doc, root, o, (&mut out.text, &mut scope), &mut stack)?;
     loop {
         let depth = base + stack.len();
         let Some(top) = stack.last_mut() else { break };
@@ -1320,6 +1440,7 @@ fn write_node(doc: &Document, root: NodeId, o: &WriteOptions, out: &mut Out, bas
         let indent = top.indent;
         if top.next == e.children.len() {
             stack.pop();
+            scope.end();
             if indent {
                 newline(&mut out.text, o, depth - 1);
             }
@@ -1334,7 +1455,7 @@ fn write_node(doc: &Document, root: NodeId, o: &WriteOptions, out: &mut Out, bas
         if indent {
             newline(&mut out.text, o, depth);
         }
-        open(doc, child, o, &mut out.text, &mut stack)?;
+        open(doc, child, o, (&mut out.text, &mut scope), &mut stack)?;
         out.flush(false)?;
     }
     Ok(())
@@ -1344,11 +1465,16 @@ fn write_xml_tree(doc: &Document, id: NodeId, o: &WriteOptions, out: &mut Out) -
     let pretty = o.indent > 0 || o.tabs;
     let items: Vec<NodeId> = match doc.data(id).ok_or_else(|| DataError::plain(NO_NODE))? {
         Data::Array(items) => {
-            let mut elements = 0;
+            let (mut elements, mut doctype) = (0, None);
             for &c in items {
                 match doc.data(c) {
-                    Some(Data::Element(_)) => elements += 1,
-                    Some(Data::Doctype(_)) if elements == 0 => {}
+                    Some(Data::Element(e)) => {
+                        elements += 1;
+                        if let (Some(t), true) = (doctype, e.space.is_some()) {
+                            check_html_doctype(t)?;
+                        }
+                    }
+                    Some(Data::Doctype(t)) if elements == 0 => doctype = Some(&**t),
                     Some(Data::Doctype(_)) => {
                         return Err(DataError::plain("a DOCTYPE must come before the root element"))
                     }
@@ -1483,6 +1609,10 @@ impl Document {
     /// so text is never changed. [`WriteOptions::xml_declaration`](super::WriteOptions) starts the text with
     /// `<?xml version="1.0" encoding="UTF-8"?>`.
     ///
+    /// An HTML document is written as XHTML, with the `xmlns` attributes that takes. HTML allows much that XML does
+    /// not, such as an element named `a<b`: that is an error. An HTML element `<fb:like>` has a plain name; in XML it is `like` in
+    /// the namespace that the page declares for `fb`, and an error if it declares none.
+    ///
     /// ```
     /// use brightkiln::data::{Document, WriteOptions};
     ///
@@ -1534,10 +1664,14 @@ impl Document {
 
     /// Sets an element's attribute: its value is replaced if it is there, else it is added at the end.
     pub fn set_attr(&mut self, elem: NodeId, name: &str, value: &str) -> Result<(), DataError> {
-        if !is_xml_name(name) {
-            return Err(DataError::plain(format!("{} is not a valid XML name", quoted(name))));
-        }
         let e = self.element_mut(elem)?;
+        let (ok, what) = match e.space {
+            Some(space) => (is_html_attr_name(space, name), "HTML attribute"),
+            None => (is_xml_name(name), "XML"),
+        };
+        if !ok {
+            return Err(DataError::plain(format!("{} is not a valid {what} name", quoted(name))));
+        }
         match e.attrs.iter_mut().find(|a| &*a.name == name) {
             Some(a) => a.value = value.into(),
             None => e.attrs.push(Attr { name: name.into(), value: value.into(), pos: Pos::default() }),
@@ -1634,6 +1768,9 @@ impl Document {
         let mut at = Some(start);
         while let Some(id) = at {
             let Some(Data::Element(e)) = self.data(id) else { return None };
+            if e.space.is_some() {
+                return None; // attributes declare nothing in HTML
+            }
             if let Some(a) = e.attrs.iter().find(|a| *a.name == *decl) {
                 return (!a.value.is_empty()).then_some(&*a.value);
             }
@@ -1643,7 +1780,8 @@ impl Document {
     }
 
     /// The namespace of an element: the `xmlns` (or `xmlns:prefix`) declaration in scope for its name's prefix.
-    /// `None` if there is none (or the default namespace was undeclared with `xmlns=""`).
+    /// `None` if there is none (or the default namespace was undeclared with `xmlns=""`). An HTML document's element
+    /// has the one of its [`HtmlNamespace`], whatever its attributes say.
     ///
     /// ```
     /// use brightkiln::data::Document;
@@ -1658,12 +1796,19 @@ impl Document {
     /// ```
     pub fn namespace(&self, elem: NodeId) -> Option<&str> {
         let Some(Data::Element(e)) = self.data(elem) else { return None };
+        if let Some(space) = e.space {
+            return Some(space.uri());
+        }
         self.resolve(elem, e.name.split_once(':').map(|s| s.0))
     }
 
     /// The namespace of an attribute name on an element: unprefixed attributes have none; `xmlns` and `xmlns:*`
-    /// are in the namespace of declarations.
+    /// are in the namespace of declarations. In an HTML document only a few names on SVG's and MathML's elements have
+    /// one, such as `xlink:href` and `xml:lang`.
     pub fn attr_namespace(&self, elem: NodeId, attr: &str) -> Option<&str> {
+        if let Some(space) = self.node(elem).and_then(|n| n.html_namespace()) {
+            return if space == HtmlNamespace::Html { None } else { foreign_attr_namespace(attr) };
+        }
         if attr == "xmlns" {
             return Some(XMLNS_NS);
         }

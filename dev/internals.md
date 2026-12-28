@@ -1987,3 +1987,26 @@ module others will reuse.
   whether `<title>` is text and `<![CDATA[` a section.
 - `entities.rs` (`scripts/gen_entities.py`): the names in byte order in one string. `find_reference` narrows the range of names
   that start with what was read, a character at a time.
+
+## The HTML tree (`src/data/html/`, 0.37 3c)
+
+- `page.rs` runs the tokenizer and hands each token to `rules.rs`, the standard's insertion modes as one `match` each, which
+  changes the arena in `tree.rs`; `finish` copies the arena into a `Document` in document order. The rules need nodes that
+  move (foster parents, the adoption agency), which linked nodes do at once and a `Document`'s lists do not.
+- The stack of open elements comes with a count of open ones for each `Tag`, so "is there a `p` in scope" is a look at a number
+  when there is none; hundreds of end tags of nothing on a deep stack stay cheap.
+- `Tag` holds only the names some rule asks about; all others are `Tag::Other`, compared by their text.
+- An attribute's namespace is not stored: `xlink:`, `xml:` and `xmlns` on an SVG or MathML element are the only ones HTML gives
+  one, and `namespace.rs` tells it from the element and the name. The page's mode (`html_quirks`) comes from the DOCTYPE's text,
+  which `doctype.rs` writes so that it reads as the same token.
+- The tokenizer gives waiting text before `<![CDATA[` (`Flow::Text`): the text can change the current node (it opens an
+  element again), and so whether that is a section.
+- A `<meta>` past the first 1024 bytes that names another encoding stops the reading, which starts again once, with the
+  encoding certain. A file is held whole for that.
+- `to_html` is the standard's serializer but for the DOCTYPE, which it would cut to its name: that would change the mode a saved
+  page is shown in. What a round trip loses is listed, with how often, in `tests/web_html_tree.rs` (`lost`).
+- The node limit: a page of n bytes with k formatting elements left open makes k nodes for each `<p>`. 1,548 pages were read to
+  set it (976 of web-platform-tests and the standards, 572 from the test data of article extractors, parsers and
+  documentation tools on PyPI and npm, among them hundreds of saved news pages): of those over 5 KB, the densest made 0.13 nodes and attributes a
+  byte, none more than 94,285 in all, and none was deeper than 256. Tags alone reach 0.5 (`<a b c d`). So: 50,000 and one a
+  byte. A repeated element's attributes count for every 64 bytes of their text, which came to 9 on the worst real page.

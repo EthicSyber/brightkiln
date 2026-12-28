@@ -10,8 +10,9 @@ use super::csv::{check_options, line_end, put_str};
 use super::error::{DataError, Pos};
 use super::events::{Ctx, Ev, Order, Walk};
 use super::json::{is_json_number, quote_json, write_str, Event};
+use super::namespace::check_html;
 use super::tree::{clip, Document, NodeId};
-use super::xml::{escape, is_xml_name, is_xml_ws, name, quoted, raw};
+use super::xml::{check_html_doctype, escape, is_xml_name, is_xml_ws, name, quoted, raw, Scope};
 use super::{NonFinite, WriteOptions};
 
 const CHUNK: usize = 64 * 1024;
@@ -31,7 +32,8 @@ fn bignum_ok(t: &str) -> Result<(), DataError> {
 /// The XML rules the tree keeps (names, attributes, instruction targets), for events made in code.
 pub(crate) fn xml_ok(ev: &Ev) -> Result<(), DataError> {
     match ev {
-        Ev::StartElement(n, attrs) => {
+        Ev::StartElement(Some(ns), n, attrs) => check_html(*ns, n, (0..attrs.len()).map(|i| attrs.get(i).0)),
+        Ev::StartElement(None, n, attrs) => {
             if !is_xml_name(n) {
                 return Err(DataError::plain(format!("{} is not a valid XML name", quoted(n))));
             }
@@ -334,6 +336,8 @@ struct XState {
     document: bool,
     elements: usize,
     items: usize,
+    scope: Scope,
+    doctype: Option<String>,
 }
 
 impl<W: Write> XmlWriter<W> {
@@ -414,6 +418,7 @@ fn xml_emit(out: &mut String, o: &WriteOptions, x: &mut XState, order: &Order, e
             let Some(f) = x.frames.last_mut() else { return Ok(()) };
             if let Ev::EndElement = ev {
                 let Some(f) = x.frames.pop() else { return Ok(()) };
+                x.scope.end();
                 if f.children == 0 {
                     out.push_str("/>");
                 } else {
@@ -511,18 +516,13 @@ fn xml_node(out: &mut String, o: &WriteOptions, x: &mut XState, ev: &Ev, top: bo
             out.push_str("<!DOCTYPE ");
             raw(out, t, "a DOCTYPE", a)?;
             out.push('>');
+            x.doctype = Some(t.to_string());
         }
-        Ev::StartElement(n, attrs) => {
-            out.push('<');
-            name(out, n, a)?;
-            for i in 0..attrs.len() {
-                let (an, av, _) = attrs.get(i);
-                out.push(' ');
-                name(out, an, a)?;
-                out.push_str("=\"");
-                escape(out, av, true, a)?;
-                out.push('"');
+        Ev::StartElement(space, n, attrs) => {
+            if let (true, Some(_), Some(t)) = (top, space, &x.doctype) {
+                check_html_doctype(t)?;
             }
+            x.scope.start(out, (*space, n), *attrs, a)?;
             x.frames.push(XFrame { name: n.to_string(), children: 0, indent: false });
         }
     }

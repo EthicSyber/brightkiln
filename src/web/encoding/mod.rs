@@ -31,6 +31,7 @@ mod tables;
 
 pub use decode::{DecodeError, Decoded, Decoder};
 pub use encode::{EncodeError, Encoded, Encoder};
+pub(crate) use sniff::from_content;
 
 use std::fmt;
 use tables::{ENCODINGS, INDEXES, LABELS, SINGLE};

@@ -386,6 +386,8 @@ impl World {
             Format::Binary => self.to_data().save_binary(path, opts),
             Format::Xml => self.to_element()?.save_xml(path, opts),
             Format::Csv => Err(DataError::plain("a world cannot be written as CSV")),
+            #[cfg(feature = "html")]
+            Format::Html => Err(DataError::plain("a world cannot be written as HTML")),
         }
     }
 
@@ -480,6 +482,8 @@ impl World {
             Format::Xml => Document::load_xml(path, opts)?,
             Format::Binary => Document::load_binary(path, opts)?,
             Format::Csv => return Err(DataError::plain("a world cannot be read from CSV")),
+            #[cfg(feature = "html")]
+            Format::Html => return Err(DataError::plain("a world cannot be read from HTML")),
         };
         self.load_data(&d, d.root(), &MapOptions::strict())
     }

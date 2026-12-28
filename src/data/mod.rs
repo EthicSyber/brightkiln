@@ -21,8 +21,9 @@
 //! CSV reads into an array of rows ([`Document::read_csv`]): arrays of fields, or objects keyed by a header row
 //! ([`CsvOptions::header`]); fields are strings unless [`CsvOptions::infer`] types them.
 //!
-//! HTML reads as a stream of tokens, exactly as browsers read it (`HtmlReader`, with the `html` feature); the tree comes
-//! later in 0.37.
+//! HTML (with the `html` feature) reads into the same tree exactly as browsers read it (`Document::read_html`), so bad markup
+//! never fails; its elements also hold whether they are HTML's, SVG's or MathML's ([`HtmlNamespace`]). `HtmlReader` gives its
+//! tokens a piece at a time.
 //!
 //! Rust types map to and from documents through [`ToData`] and [`FromData`] ([`Document::map`], [`from_json`],
 //! [`to_json`]); [`bk_data_struct!`](crate::bk_data_struct) and [`bk_data_enum!`](crate::bk_data_enum) implement
@@ -51,6 +52,7 @@ mod events;
 mod html;
 pub(crate) mod json;
 mod map;
+mod namespace;
 mod tree;
 mod writers;
 mod xml;
@@ -62,7 +64,7 @@ pub use csv::{CsvEvent, CsvReader};
 pub use error::{DataError, ErrorKind, Pos};
 pub use events::{Events, NodeEvents, PullReader};
 #[cfg(feature = "html")]
-pub use html::{HtmlAttr, HtmlError, HtmlEvent, HtmlOptions, HtmlReader};
+pub use html::{HtmlAttr, HtmlError, HtmlEvent, HtmlOptions, HtmlQuirks, HtmlReader, HtmlReport};
 pub use json::{Event, JsonReader, Step};
 #[doc(hidden)]
 pub use map::__macro;
@@ -70,6 +72,7 @@ pub use map::{
     expected, from_binary, from_csv, from_json, from_xml, to_binary, to_csv, to_element, to_json, to_xml, Bytes,
     DataKey, FromData, MapOptions, ToData, Unknown,
 };
+pub use namespace::HtmlNamespace;
 pub use tree::{Document, Kind, Node, NodeId, Value};
 pub use writers::{BinaryWriter, CsvWriter, JsonWriter, XmlWriter};
 pub use xml::{XmlAttr, XmlEvent, XmlReader};
@@ -225,6 +228,9 @@ pub enum Format {
     Csv,
     /// brightkiln's binary form (see [`Document::to_binary`]).
     Binary,
+    /// HTML, as browsers read it.
+    #[cfg(feature = "html")]
+    Html,
 }
 
 impl Document {
@@ -257,6 +263,8 @@ impl Document {
             Format::Xml => Document::read_xml_run(bytes, opts, runner),
             Format::Csv => Document::read_csv_run(bytes, opts, runner),
             Format::Binary => Document::read_binary_run(bytes, opts, runner),
+            #[cfg(feature = "html")]
+            Format::Html => Document::read_html_run(bytes, opts, runner),
         }
     }
 
@@ -280,6 +288,8 @@ impl Document {
             Format::Xml => Document::read_xml_from_run(file, opts, runner),
             Format::Csv => Document::read_csv_from_run(file, opts, runner),
             Format::Binary => Document::read_binary_from_run(file, opts, runner),
+            #[cfg(feature = "html")]
+            Format::Html => Document::read_html_from_run(file, opts, runner),
         }
     }
 }
@@ -317,6 +327,9 @@ pub struct WriteOptions {
     /// Keep every node's source position (line, column, offset) in the binary form, so a file read from text and
     /// stored as binary still reports its source lines (default off).
     pub binary_positions: bool,
+    /// Write HTML as a browser that runs scripts does: the text in a `<noscript>` as it is (default off). Set it for pages
+    /// read with `HtmlOptions::scripting`.
+    pub html_scripting: bool,
 }
 
 impl Default for WriteOptions {
@@ -331,6 +344,7 @@ impl Default for WriteOptions {
             csv: CsvOptions::default(),
             checksum: true,
             binary_positions: false,
+            html_scripting: false,
         }
     }
 }

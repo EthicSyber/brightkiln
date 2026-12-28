@@ -2,6 +2,7 @@
 
 use super::error::{DataError, Pos};
 use super::json::{is_json_number, quote_json};
+use super::namespace::{check_html, HtmlNamespace};
 use super::Duplicates;
 use std::collections::HashMap;
 
@@ -53,16 +54,17 @@ pub enum Kind {
     Array,
     /// Keys and values, in the order they were added; keys may repeat (see [`Duplicates`]).
     Object,
-    /// An XML element: a name, ordered attributes (name and value strings) and children (elements, text as
-    /// strings, comments, CDATA sections, processing instructions).
+    /// An XML or HTML element: a name, ordered attributes (name and value strings) and children (elements, text as
+    /// strings, comments, CDATA sections, processing instructions). [`Node::html_namespace`] tells HTML's from XML's.
     Element,
-    /// An XML comment's text.
+    /// A comment's text, in XML or HTML.
     Comment,
     /// An XML CDATA section's text.
     CData,
-    /// An XML processing instruction: a target name and its data.
+    /// A processing instruction, in XML or HTML: a target name and its data.
     Instruction,
-    /// An XML DOCTYPE, kept as its raw text (its entity declarations are never expanded).
+    /// A DOCTYPE. XML's is kept as its raw text (its entity declarations are never expanded), HTML's as its name and
+    /// identifiers.
     Doctype,
 }
 
@@ -122,7 +124,18 @@ pub enum Value {
         /// Text (strings), elements and the other XML nodes, in order.
         children: Vec<Value>,
     },
-    /// An XML comment's text.
+    /// An element of an HTML document.
+    HtmlElement {
+        /// Whether it is HTML's own, SVG's or MathML's.
+        namespace: HtmlNamespace,
+        /// The name: in lower case, but for some of SVG's (`linearGradient`).
+        name: String,
+        /// Attribute names and values, in order.
+        attrs: Vec<(String, String)>,
+        /// Text (strings), elements, comments and instructions, in order. A `<template>`'s contents are here too.
+        children: Vec<Value>,
+    },
+    /// A comment's text.
     Comment(String),
     /// A CDATA section's text.
     CData(String),
@@ -150,7 +163,7 @@ impl Value {
             Value::Bytes(_) => Kind::Bytes,
             Value::Array(_) => Kind::Array,
             Value::Object(_) => Kind::Object,
-            Value::Element { .. } => Kind::Element,
+            Value::Element { .. } | Value::HtmlElement { .. } => Kind::Element,
             Value::Comment(_) => Kind::Comment,
             Value::CData(_) => Kind::CData,
             Value::Instruction { .. } => Kind::Instruction,
@@ -170,6 +183,13 @@ impl Value {
                 Value::Element { name: na, attrs: aa, children: ca },
                 Value::Element { name: nb, attrs: ab, children: cb },
             ) => na == nb && aa == ab && ca.len() == cb.len() && ca.iter().zip(cb).all(|(x, y)| x.identical(y)),
+            (
+                Value::HtmlElement { namespace: sa, name: na, attrs: aa, children: ca },
+                Value::HtmlElement { namespace: sb, name: nb, attrs: ab, children: cb },
+            ) => {
+                let head = sa == sb && na == nb && aa == ab;
+                head && ca.len() == cb.len() && ca.iter().zip(cb).all(|(x, y)| x.identical(y))
+            }
             _ => self == other,
         }
     }
@@ -265,7 +285,7 @@ impl Obj {
     }
 }
 
-/// An XML attribute held in its element (attributes are not nodes).
+/// An attribute held in its element (attributes are not nodes).
 #[derive(Clone, Debug)]
 pub(crate) struct Attr {
     pub(crate) name: Box<str>,
@@ -275,6 +295,8 @@ pub(crate) struct Attr {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Elem {
+    /// For HTML's elements; XML's have `xmlns` attributes.
+    pub(crate) space: Option<HtmlNamespace>,
     pub(crate) name: Box<str>,
     pub(crate) attrs: Vec<Attr>,
     pub(crate) children: Vec<NodeId>,
@@ -325,9 +347,12 @@ impl Data {
         match self {
             Data::Array(_) => Data::Array(Vec::new()),
             Data::Object(_) => Data::Object(Obj::default()),
-            Data::Element(e) => {
-                Data::Element(Box::new(Elem { name: e.name.clone(), attrs: e.attrs.clone(), children: Vec::new() }))
-            }
+            Data::Element(e) => Data::Element(Box::new(Elem {
+                children: Vec::new(),
+                attrs: e.attrs.clone(),
+                name: e.name.clone(),
+                ..**e
+            })),
             d => d.clone(),
         }
     }
@@ -344,14 +369,20 @@ impl Data {
             Value::Bytes(b) => Data::Bytes(b.as_slice().into()),
             Value::Array(_) => Data::Array(Vec::new()),
             Value::Object(_) => Data::Object(Obj::default()),
-            Value::Element { name, attrs, .. } => Data::Element(Box::new(Elem {
-                name: name.as_str().into(),
-                attrs: attrs
-                    .iter()
-                    .map(|(n, v)| Attr { name: n.as_str().into(), value: v.as_str().into(), pos: Pos::default() })
-                    .collect(),
-                children: Vec::new(),
-            })),
+            Value::Element { name, attrs, .. } | Value::HtmlElement { name, attrs, .. } => {
+                Data::Element(Box::new(Elem {
+                    space: match v {
+                        Value::HtmlElement { namespace, .. } => Some(*namespace),
+                        _ => None,
+                    },
+                    name: name.as_str().into(),
+                    attrs: attrs
+                        .iter()
+                        .map(|(n, v)| Attr { name: n.as_str().into(), value: v.as_str().into(), pos: Pos::default() })
+                        .collect(),
+                    children: Vec::new(),
+                }))
+            }
             Value::Comment(t) => Data::Comment(t.as_str().into()),
             Value::CData(t) => Data::Cdata(t.as_str().into()),
             Value::Instruction { target, data } => Data::Instruction(target.as_str().into(), data.as_str().into()),
@@ -583,6 +614,23 @@ impl Document {
         Ok(())
     }
 
+    /// Puts copies of the nodes in the root array of `from` in place of an element's children.
+    #[cfg(feature = "html")]
+    pub(crate) fn replace_children(&mut self, elem: NodeId, from: &Document) -> Result<(), DataError> {
+        let old = match self.data_mut(elem) {
+            Some(Data::Element(e)) => std::mem::take(&mut e.children),
+            _ => Vec::new(),
+        };
+        for c in old {
+            self.kill(c);
+        }
+        for c in from.children(from.root()) {
+            let id = self.add_child(elem, None, Data::Null, Pos::default(), Duplicates::Keep)?;
+            self.graft(id, from, c)?;
+        }
+        Ok(())
+    }
+
     /// Marks a node and everything under it dead (no recursion, so any depth is fine).
     pub(crate) fn kill(&mut self, id: NodeId) {
         let mut stack = vec![id];
@@ -610,6 +658,10 @@ impl Document {
                 super::xml::check_value(value)?;
                 children.iter().try_for_each(Document::check)
             }
+            Value::HtmlElement { namespace, name, attrs, children } => {
+                check_html(*namespace, name, attrs.iter().map(|a| a.0.as_str()))?;
+                children.iter().try_for_each(Document::check)
+            }
             Value::Instruction { .. } => super::xml::check_value(value),
             _ => Ok(()),
         }
@@ -617,7 +669,9 @@ impl Document {
 
     fn fill(&mut self, id: NodeId, value: &Value) -> Result<(), DataError> {
         match value {
-            Value::Array(items) | Value::Element { children: items, .. } => {
+            Value::Array(items)
+            | Value::Element { children: items, .. }
+            | Value::HtmlElement { children: items, .. } => {
                 for v in items {
                     let c = self.add_child(id, None, Data::shallow(v), Pos::default(), Duplicates::Keep)?;
                     self.fill(c, v)?;
@@ -669,7 +723,7 @@ impl Document {
         Ok(id)
     }
 
-    /// Adds `value` at the end of an array, or as the last child of an XML element; returns its id.
+    /// Adds `value` at the end of an array, or as the last child of an element; returns its id.
     pub fn push(&mut self, array: NodeId, value: impl Into<Value>) -> Result<NodeId, DataError> {
         self.container(array, false)?;
         self.put(array, None, &value.into())
@@ -743,11 +797,15 @@ impl Document {
                     .map(|(k, c)| Some((k.to_string(), self.value_at(*c, depth + 1)?)))
                     .collect::<Option<_>>()?,
             ),
-            Data::Element(e) => Value::Element {
-                name: e.name.to_string(),
-                attrs: e.attrs.iter().map(|a| (a.name.to_string(), a.value.to_string())).collect(),
-                children: e.children.iter().map(|&c| self.value_at(c, depth + 1)).collect::<Option<_>>()?,
-            },
+            Data::Element(e) => {
+                let name = e.name.to_string();
+                let attrs = e.attrs.iter().map(|a| (a.name.to_string(), a.value.to_string())).collect();
+                let children = e.children.iter().map(|&c| self.value_at(c, depth + 1)).collect::<Option<_>>()?;
+                match e.space {
+                    Some(namespace) => Value::HtmlElement { namespace, name, attrs, children },
+                    None => Value::Element { name, attrs, children },
+                }
+            }
             Data::Comment(t) => Value::Comment(t.to_string()),
             Data::Cdata(t) => Value::CData(t.to_string()),
             Data::Instruction(t, d) => Value::Instruction { target: t.to_string(), data: d.to_string() },
@@ -773,7 +831,8 @@ impl Document {
                 | (Data::Doctype(p), Data::Doctype(q)) => p == q,
                 (Data::Instruction(p, d), Data::Instruction(q, e)) => p == q && d == e,
                 (Data::Element(p), Data::Element(q)) => {
-                    let head = p.name == q.name
+                    let head = p.space == q.space
+                        && p.name == q.name
                         && p.children.len() == q.children.len()
                         && p.attrs.len() == q.attrs.len()
                         && p.attrs.iter().zip(&q.attrs).all(|(x, y)| x.name == y.name && x.value == y.value);
@@ -982,7 +1041,7 @@ impl<'a> Node<'a> {
         self.doc.to_value(self.id).unwrap_or(Value::Null)
     }
 
-    /// An XML element's name as written (`prefix:local`), or a processing instruction's target.
+    /// An element's name (XML's as written, `prefix:local`), or a processing instruction's target.
     pub fn name(&self) -> Option<&'a str> {
         match &self.slot.data {
             Data::Element(e) => Some(&e.name),
@@ -991,7 +1050,16 @@ impl<'a> Node<'a> {
         }
     }
 
-    /// An XML element's attributes in order, as (name, value); empty for other nodes.
+    /// Which language an HTML document's element belongs to: `<svg>` and what is in it are SVG's. `None` for an XML
+    /// document's elements and for other nodes.
+    pub fn html_namespace(&self) -> Option<HtmlNamespace> {
+        match &self.slot.data {
+            Data::Element(e) => e.space,
+            _ => None,
+        }
+    }
+
+    /// An element's attributes in order, as (name, value); empty for other nodes.
     pub fn attrs(&self) -> impl Iterator<Item = (&'a str, &'a str)> + 'a {
         let attrs: &'a [super::tree::Attr] = match &self.slot.data {
             Data::Element(e) => &e.attrs,
@@ -1000,12 +1068,12 @@ impl<'a> Node<'a> {
         attrs.iter().map(|a| (&*a.name, &*a.value))
     }
 
-    /// The value of an XML element's attribute.
+    /// The value of an element's attribute.
     pub fn attr(&self, name: &str) -> Option<&'a str> {
         self.attr_slot(name).map(|a| &*a.value)
     }
 
-    /// Where an XML element's attribute was read (line 0 if it was made in code).
+    /// Where an element's attribute was read (line 0 if it was made in code).
     pub fn attr_pos(&self, name: &str) -> Option<Pos> {
         self.attr_slot(name).map(|a| a.pos)
     }

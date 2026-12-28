@@ -3,6 +3,7 @@
 use super::error::{DataError, Pos};
 use super::json::Event;
 use super::json::Step;
+use super::namespace::HtmlNamespace;
 use super::tree::{Attr, Data, Document, NodeId, Value, NO_NODE};
 use super::{BinaryReader, CsvEvent, CsvReader, JsonReader, XmlEvent, XmlReader};
 
@@ -20,7 +21,8 @@ pub(crate) enum Ev<'a> {
     StartObject,
     Key(&'a str),
     EndObject,
-    StartElement(&'a str, Attrs<'a>),
+    /// An element's start, HTML's with their namespace.
+    StartElement(Option<HtmlNamespace>, &'a str, Attrs<'a>),
     EndElement,
     Comment(&'a str),
     CData(&'a str),
@@ -68,7 +70,10 @@ impl<'a> Ev<'a> {
             Event::StartObject => Ev::StartObject,
             Event::Key(k) => Ev::Key(k),
             Event::EndObject => Ev::EndObject,
-            Event::StartElement { name, attrs } => Ev::StartElement(name, Attrs::Pairs(attrs)),
+            Event::StartElement { name, attrs } => Ev::StartElement(None, name, Attrs::Pairs(attrs)),
+            Event::StartHtmlElement { namespace, name, attrs } => {
+                Ev::StartElement(Some(*namespace), name, Attrs::Pairs(attrs))
+            }
             Event::EndElement => Ev::EndElement,
             Event::Comment(t) => Ev::Comment(t),
             Event::CData(t) => Ev::CData(t),
@@ -107,15 +112,19 @@ impl<'a> Ev<'a> {
             Ev::StartObject => Event::StartObject,
             Ev::Key(k) => Event::Key(k.to_string()),
             Ev::EndObject => Event::EndObject,
-            Ev::StartElement(name, attrs) => Event::StartElement {
-                name: name.to_string(),
-                attrs: (0..attrs.len())
+            Ev::StartElement(space, name, attrs) => {
+                let name = name.to_string();
+                let attrs = (0..attrs.len())
                     .map(|i| {
                         let (n, v, _) = attrs.get(i);
                         (n.to_string(), v.to_string())
                     })
-                    .collect(),
-            },
+                    .collect();
+                match space {
+                    Some(namespace) => Event::StartHtmlElement { namespace, name, attrs },
+                    None => Event::StartElement { name, attrs },
+                }
+            }
             Ev::EndElement => Event::EndElement,
             Ev::Comment(t) => Event::Comment(t.to_string()),
             Ev::CData(t) => Event::CData(t.to_string()),
@@ -142,7 +151,11 @@ pub(crate) fn walk_value(v: &Value, mut f: impl FnMut(&Ev) -> Result<(), DataErr
                     stack.push(ValueFrame::Seq(items.iter(), false));
                 }
                 Value::Element { name, attrs, children } => {
-                    f(&Ev::StartElement(name, Attrs::Pairs(attrs)))?;
+                    f(&Ev::StartElement(None, name, Attrs::Pairs(attrs)))?;
+                    stack.push(ValueFrame::Seq(children.iter(), true));
+                }
+                Value::HtmlElement { namespace, name, attrs, children } => {
+                    f(&Ev::StartElement(Some(*namespace), name, Attrs::Pairs(attrs)))?;
                     stack.push(ValueFrame::Seq(children.iter(), true));
                 }
                 Value::Object(entries) => {
@@ -236,7 +249,7 @@ impl<'a> Walk<'a> {
             }
             Some(Data::Element(e)) => {
                 self.stack.push(Frame { id, next: 0 });
-                Ev::StartElement(&e.name, Attrs::Tree(&e.attrs))
+                Ev::StartElement(e.space, &e.name, Attrs::Tree(&e.attrs))
             }
         };
         (ev, pos)

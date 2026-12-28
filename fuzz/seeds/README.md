@@ -19,6 +19,8 @@ cargo +nightly fuzz run -O editor_app fuzz/corpus/editor_app fuzz/seeds/editor_a
 - `stroke_outline`: `straight_back` (0.36.1) is the input that found round joins cancelling a line that turns straight back.
 - `parse_html` (0.37 3b): a byte of options and one for the encoding, then a page: SVG, text elements, markup, a declared
   encoding.
+- `html_tree` (0.37 3c): a byte of options and one for the element to refill, then a page: misnested formatting, a table with
+  things to move out of it, SVG and MathML, a select, templates and framesets.
 - `ora_roundtrip`: `nearly_clear_under_masks` (0.36.1), a pixel of alpha 6 whose stored colour a mask's rounding moves by 11.
 - `probe_image`: `huge_gif_screen` (0.36.1), 52 bytes that ask for 244 million pixels.
 - `text_layout`: span headers (a first byte giving the span count, 13 bytes each) and mixed text: Latin with

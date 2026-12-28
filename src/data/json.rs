@@ -47,9 +47,18 @@ pub enum Event {
         /// Its attributes, names and decoded values, in order.
         attrs: Vec<(String, String)>,
     },
-    /// An XML element's end.
+    /// An HTML element's start. Its children follow, then [`EndElement`](Event::EndElement).
+    StartHtmlElement {
+        /// Whether it is HTML's own, SVG's or MathML's.
+        namespace: super::HtmlNamespace,
+        /// The element's name.
+        name: String,
+        /// Its attributes, names and values, in order.
+        attrs: Vec<(String, String)>,
+    },
+    /// An element's end.
     EndElement,
-    /// An XML comment's text.
+    /// A comment's text.
     Comment(String),
     /// A CDATA section's text.
     CData(String),
@@ -62,6 +71,17 @@ pub enum Event {
     },
     /// A DOCTYPE's raw text.
     Doctype(String),
+}
+
+impl Event {
+    /// A start event's namespace, name and attributes (nothing for other events).
+    pub(crate) fn element(self) -> (Option<super::HtmlNamespace>, String, Vec<(String, String)>) {
+        match self {
+            Event::StartElement { name, attrs } => (None, name, attrs),
+            Event::StartHtmlElement { namespace, name, attrs } => (Some(namespace), name, attrs),
+            _ => Default::default(),
+        }
+    }
 }
 
 /// What a pull reader's `next` found: [`JsonReader::next`] gives [`Event`]s,

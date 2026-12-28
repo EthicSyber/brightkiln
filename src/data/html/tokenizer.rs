@@ -129,6 +129,8 @@ enum Next {
 enum Flow {
     Go,
     More,
+    /// Give the text so far, and go on where it is.
+    Text,
     Emit(HtmlEvent),
     /// The input's end.
     End,
@@ -195,6 +197,8 @@ pub(super) struct Tokenizer {
     done: bool,
     /// Whether `<![CDATA[` starts a section here: only in SVG and MathML.
     pub(super) cdata: bool,
+    /// Give the text before a `<![CDATA[` on its own: what takes it may change [`cdata`](Self::cdata).
+    pub(super) split_at_cdata: bool,
     max_string: usize,
     max_errors: usize,
     pub(super) errors: Vec<HtmlError>,
@@ -282,6 +286,7 @@ impl Tokenizer {
             queued: None,
             done: false,
             cdata: false,
+            split_at_cdata: false,
             max_string,
             max_errors,
             errors: Vec::new(),
@@ -344,6 +349,7 @@ impl Tokenizer {
                     self.done = true;
                     continue;
                 }
+                Flow::Text => return Ok(self.take_text()),
                 Flow::Emit(event) => event,
                 Flow::EmitEnd(event) => {
                     self.done = true;
@@ -1105,6 +1111,7 @@ impl Tokenizer {
             match self.ahead(word, any_case) {
                 None => return Flow::More,
                 Some(false) => continue,
+                Some(true) if i == 2 && self.split_at_cdata && !self.text.is_empty() => return Flow::Text,
                 Some(true) if i == 2 && !self.cdata => {
                     self.advance(word.len() - 1);
                     self.error("cdata-in-html-content");

@@ -2511,6 +2511,10 @@ GitHub). None of this applies on the maintainer's Mac.
   others see a few there, and the encodings are shared out over threads (12 s).
 - html5lib-tests' tokenizer cases need a start state and a last start tag, which the public reader does not take: they run as
   the lib's own tests (`data::html`), the rest in `tests/web_html.rs`.
+- html5lib's tree-construction tests are web-platform-tests' now (`html/syntax/parsing/resources/*.dat`), without the option to
+  say how many errors are right: the counts there disagree with the standard's own names, so only trees are compared.
+- PyPI's source packages of article extractors (newspaper4k, trafilatura, w3lib, lxml) and npm's `htmlparser-benchmark` hold
+  real saved pages, to measure on; none is copied into the repo.
 - `encoding_rs` in a scratch crate outside the repo is a third opinion on the encodings.
 
 ## The 0.36.1 release
