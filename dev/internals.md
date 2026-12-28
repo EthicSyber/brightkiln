@@ -2010,3 +2010,26 @@ module others will reuse.
   documentation tools on PyPI and npm, among them hundreds of saved news pages): of those over 5 KB, the densest made 0.13 nodes and attributes a
   byte, none more than 94,285 in all, and none was deeper than 256. Tags alone reach 0.5 (`<a b c d`). So: 50,000 and one a
   byte. A repeated element's attributes count for every 64 bytes of their text, which came to 9 on the worst real page.
+
+## CSS and selectors (`src/web/css/`, 0.37 3d)
+
+- `token.rs` is CSS Syntax 3's tokenizer on text whose newlines are made one as it goes, so that places are those of the source.
+  `parse.rs` makes a tree of brackets from the tokens first, with a stack of its own, and finds rules and declarations in that
+  tree: where the standard tries a declaration, fails and goes back, the tree is only looked at again (`value_length`), so nothing
+  is read twice and the time stays in step. Brackets nest at most 1,000 deep whatever the limits say, as these are plain nested
+  values that Rust drops by recursion.
+- A custom property keeps its text as written (`Declaration::text`), as browsers do. If the input ended inside it, that text would
+  take in what is written after it, so it is made from the components then.
+- `write.rs` puts `/**/` between two tokens that would read as one, by the standard's table and a few pairs more (`Glue`). One thing
+  cannot be written: a rule `b: {}` that is last in its block, which is a declaration by the time it is read again.
+- A selector is made from components, so `Selector::parse` and one in a rule's prelude (`from_components`) are the same code.
+  `:is()` and `:where()` keep what they could not read as text, as browsers write it back.
+- `matching.rs`: a list's compounds get a bit each. One walk in document order keeps, for each element, the bits its parent, all it
+  is in, and its siblings before it have; `:has()` is the same walk backwards. A list inside a pseudo-class is worked out for the
+  whole document when it is first asked about, and kept; `:nth-child()` counts a parent's children once. So a search takes elements
+  times compounds, not the product of the ways to match. `Matcher` answers its first 8 questions one by one, then for all at once.
+- `:scope` and `&` make a selector `scoped`: what was kept is dropped when the element asked from changes.
+- A template's contents are not in the page: the walk leaves them out, and starting in one makes the template's inside the page.
+- Never matched, as a file has no state: `:hover`, `:focus`, `:visited`, `:target`, `:valid`, `:in-range`, `:indeterminate`,
+  `:default` and the like (`STATES`). `:checked`, `:disabled`, `:required`, `:read-write`, `:placeholder-shown` and `:open` go by
+  the markup.

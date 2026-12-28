@@ -1,0 +1,2 @@
+*|a[*|k^="v" i]:nth-last-of-type(-n+2), |b:only-child
+<r xmlns:p="u"><p:a p:k="Vx"/><a k="v"/><c><b/></c></r>

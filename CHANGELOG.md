@@ -43,6 +43,16 @@
   `Value::HtmlElement`, `Event::StartHtmlElement`); the binary form keeps that with three new tags, which brightkiln before
   0.37 refuses with an error, and XML is written as XHTML with its namespaces. Without `Limits::max_nodes`, a page has a limit
   that grows with its size, against small pages that would make huge trees.
+- `brightkiln::web::css` (Rust; C and Python follow later in 0.37): CSS as data, read as CSS Syntax 3 says. `StyleSheet` holds
+  rules, nested ones too, declarations and their values, each with its place in the text; all can be changed or made in code,
+  and `to_string()` writes them back. Bad CSS never fails: what a browser leaves out is left out, and listed if asked for
+  (`CssOptions::max_errors`). What properties mean comes with 0.38.
+- Selectors: `query`, `query_all`, `matches` and `closest` on every `Document` and `Node`, HTML and XML alike, with Selectors
+  4: `:is()`, `:not()`, `:has()`, `:nth-child(2n of ...)`, `:lang()`, `:dir()`, forms and links, case and quirks mode as in
+  browsers. `Selector` is one read once (with namespaces and its own limits on length and nesting, and `specificities`), and
+  `Matcher` asks one about many elements. Searches take time in step with the document, whatever the selector. What needs a
+  live page (`:hover`, `:visited`, `:valid`, pseudo-elements) is read and matches nothing, and what a `<template>` holds is
+  found only from inside it.
 - Rust: `data::Value`, `data::Event` and `data::Format` have a new variant for HTML and `WriteOptions` a new field: a `match`
   or a literal that lists them all needs one more line.
 - The license line gains `BSD-3-Clause`, for the standards' tables of encodings and references; the notice is in the wheel too.

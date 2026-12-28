@@ -1,0 +1,2 @@
+p:has(> b + i, ~ p ~ div):not(:has(u)) *
+<p><b></b><i><a></a></i></p><p></p><div><p><u></u></p></div>

@@ -452,6 +452,18 @@ test = false
 doc = false
 
 [[bin]]
+name = "css_select"
+path = "fuzz_targets/css_select.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "parse_css"
+path = "fuzz_targets/parse_css.rs"
+test = false
+doc = false
+
+[[bin]]
 name = "html_tree"
 path = "fuzz_targets/html_tree.rs"
 test = false

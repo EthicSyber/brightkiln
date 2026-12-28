@@ -1,0 +1,2 @@
+:checked, :disabled > :enabled, :read-write:placeholder-shown, :required
+<form><select><option><option selected></select><fieldset disabled><legend><input></legend><input placeholder=x required></fieldset><input>

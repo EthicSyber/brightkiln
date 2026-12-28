@@ -532,6 +532,12 @@ impl Document {
         self.alive
     }
 
+    /// A number above that of every node there ever was.
+    #[cfg(feature = "html")]
+    pub(crate) fn id_end(&self) -> usize {
+        self.slots.len() + 1
+    }
+
     fn slot(&self, id: NodeId) -> Option<&Slot> {
         self.slots.get(id.slot()).filter(|s| !matches!(s.data, Data::Dead))
     }
@@ -894,6 +900,11 @@ impl<'a> Node<'a> {
     /// The node's id.
     pub fn id(&self) -> NodeId {
         self.id
+    }
+
+    /// The document it is in.
+    pub fn document(&self) -> &'a Document {
+        self.doc
     }
 
     /// What the node holds.

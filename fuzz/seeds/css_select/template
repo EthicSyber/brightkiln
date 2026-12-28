@@ -1,0 +1,2 @@
+template > :scope p:first-child, :empty:root
+<template><p><b></b><p></template><p>
