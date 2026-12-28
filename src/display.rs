@@ -1315,9 +1315,7 @@ pub(crate) struct Input {
     told: Option<Told>,
     told_resized: Option<[i32; 4]>,
     told_focus: bool,
-    // The system may still say again what the last size event, or focus event, said: that is not told twice. So it is after
-    // `missed`, and after a change of scale, which winit follows with a size event (a new window's on a Retina screen, say).
-    looked_size: bool,
+    // After `missed`, the system may still say again what the focus event said: that is not told twice.
     looked_focus: bool,
 }
 
@@ -1345,7 +1343,6 @@ impl Input {
             told: None,
             told_resized: None,
             told_focus: false,
-            looked_size: false,
             looked_focus: false,
         }
     }
@@ -1530,7 +1527,7 @@ impl Input {
         }
         match ev {
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
-                self.size_told(&mut v, phys, matches!(ev, WindowEvent::ScaleFactorChanged { .. }));
+                self.size_told(&mut v, phys);
             }
             WindowEvent::Focused(gained) => {
                 if std::mem::take(&mut self.looked_focus) && self.told_focus == *gained {
@@ -1544,15 +1541,15 @@ impl Input {
     }
 
     /// `v` is what a size event, or a change of scale, says of a window `phys` pixels large: notes it, or empties `v` if it
-    /// was said already (see `looked_size`).
-    fn size_told(&mut self, v: &mut Vec<InputEvent>, phys: (u32, u32), scale_changed: bool) {
+    /// was said already. Systems repeat themselves: after `missed`, after a change of scale (a new window's on a Retina screen,
+    /// say), and Windows for a window that got its size while it was being made.
+    fn size_told(&mut self, v: &mut Vec<InputEvent>, phys: (u32, u32)) {
         let now = Some(Told { size: phys, scale: self.scale });
         let says = v.last().map(|e| [e.a, e.b, e.c, e.d]);
-        if self.looked_size && self.told == now && self.told_resized == says {
+        if self.told == now && self.told_resized == says {
             v.clear();
         }
         (self.told, self.told_resized) = (now, says);
-        self.looked_size = scale_changed;
     }
 
     /// The events a window's state shows to be missing (see [`DROPS_EVENTS`]): it is `now` large and has the keyboard
@@ -1565,7 +1562,6 @@ impl Input {
             let e = self.resized(now.size);
             let says = e.as_ref().map(|e| [e.a, e.b, e.c, e.d]);
             if says != self.told_resized || self.told.is_some_and(|t| t.scale != now.scale) {
-                self.looked_size = e.is_some();
                 out.extend(e);
             }
             (self.told, self.told_resized) = (Some(now), says);
@@ -2119,16 +2115,50 @@ fn take_turn(id: WindowId, tick: u64) -> bool {
     })
 }
 
-fn request_joined_redraws(except: WindowId) {
+/// Whose turn it is to be drawn in a `run()` loop with several windows. Windows gives a loop one redraw before it is
+/// about to wait again, and picks the window itself: one asked for anew each time can be picked each time, and the others
+/// never. So the windows are asked for in rounds, and a new one starts when each has had its redraw.
+struct Rounds<T> {
+    // Asked for in this round and not drawn yet.
+    waiting: Vec<T>,
+    // Whether one of them was drawn since the loop was last about to wait.
+    came: bool,
+}
+
+impl<T: PartialEq> Rounds<T> {
+    fn new() -> Rounds<T> {
+        Rounds { waiting: Vec::new(), came: false }
+    }
+
+    /// A window's redraw has come.
+    fn drawn(&mut self, id: T) {
+        if let Some(i) = self.waiting.iter().position(|w| *w == id) {
+            self.waiting.swap_remove(i);
+            self.came = true;
+        }
+    }
+
+    /// The loop is about to wait: whether to start a new round. A round also ends when none of its windows was drawn
+    /// since the last time, as a minimised or covered one may never be.
+    fn over(&mut self) -> bool {
+        !std::mem::take(&mut self.came) || self.waiting.is_empty()
+    }
+}
+
+/// Asks for a redraw of every window drawn by the loop but `except`, and returns which.
+fn request_joined_redraws(except: WindowId) -> Vec<WindowId> {
     let ids: Vec<(WindowId, bool)> = SLOTS.with(|s| s.borrow().iter().map(|x| (x.id, x.occluded)).collect());
+    let mut asked = Vec::new();
     for (id, occluded) in ids {
         if id == except || occluded {
             continue;
         }
         if let Some(w) = window_of(id).filter(|w| showing(w)) {
             w.request_redraw();
+            asked.push(id);
         }
     }
+    asked
 }
 
 /// The events waiting in window `id`'s queue (from before it joined the loop), not yet delivered.
@@ -2313,6 +2343,7 @@ pub(crate) fn run_loop<D: Shown>(
     let stopping = Cell::new(false);
     let mut outcome: Result<(), D::Error> = Ok(());
     let mut panicked: Option<Panic> = None;
+    let mut rounds = Rounds::new();
     // What the windows went through before this loop, told before anything in it.
     #[cfg(target_os = "macos")]
     let mut missed = end_polling(el)?;
@@ -2326,6 +2357,9 @@ pub(crate) fn run_loop<D: Shown>(
                 end_loop(el); // still going: ask again
             }
             return;
+        }
+        if let Some((id, WindowEvent::RedrawRequested)) = &event {
+            rounds.drawn(*id);
         }
         let mut stop = false;
         let ends = if event.is_none() { drag_ends() } else { Vec::new() };
@@ -2428,8 +2462,11 @@ pub(crate) fn run_loop<D: Shown>(
                     TICK.with(|t| t.set(t.get() + 1));
                     last_tick = Instant::now();
                 }
-                d.request_redraw();
-                request_joined_redraws(main_id);
+                if rounds.over() {
+                    d.request_redraw();
+                    rounds.waiting = request_joined_redraws(main_id);
+                    rounds.waiting.push(main_id);
+                }
             }
         }
         if stop {
@@ -3588,6 +3625,38 @@ mod tests {
         assert_eq!((cancel[0].a, cancel[0].c, cancel[0].d), (0, 0, 0));
     }
 
+    /// A window system that hands out one redraw before each wait, and to the first of `order` that is asked for.
+    #[test]
+    fn every_window_gets_its_turn_whichever_the_system_picks() {
+        for order in [[1, 2, 3], [3, 2, 1], [2, 3, 1]] {
+            let (mut rounds, mut asked, mut drawn) = (Rounds::new(), Vec::new(), [0; 4]);
+            for _ in 0..30 {
+                if rounds.over() {
+                    rounds.waiting = vec![1, 2, 3];
+                    asked = vec![1, 2, 3];
+                }
+                let id = *order.iter().find(|&id| asked.contains(id)).expect("a round always asks for one");
+                asked.retain(|&a| a != id);
+                rounds.drawn(id);
+                drawn[id] += 1;
+            }
+            assert_eq!(drawn, [0, 10, 10, 10], "{order:?}");
+        }
+    }
+
+    #[test]
+    fn a_window_that_is_never_drawn_does_not_hold_up_the_round() {
+        let mut rounds = Rounds::new();
+        assert!(rounds.over());
+        rounds.waiting = vec![1, 2];
+        rounds.drawn(1);
+        assert!(!rounds.over(), "the other may still come");
+        assert!(rounds.over(), "it did not");
+        rounds.waiting = vec![1, 2];
+        rounds.drawn(3); // not asked for: a system redraw of a window the loop does not draw
+        assert!(rounds.over());
+    }
+
     #[test]
     fn a_frame_that_was_not_shown_waits_for_the_rest_of_its_time() {
         let t0 = Instant::now();
@@ -3638,8 +3707,8 @@ mod tests {
         assert_eq!(inp.missed(Told { size: (300, 200), scale: 1.0 }, true).len(), 2);
         assert!(size_event(&mut inp, 300, 200).is_empty());
         assert!(inp.translate(&WindowEvent::Focused(true), WIN, FB).is_empty());
-        // only the one that was late: from then on events are told as they come
-        assert_eq!(size_event(&mut inp, 300, 200).len(), 1);
+        // a size is never told twice in a row, and of the focus only the one that was late is left out
+        assert!(size_event(&mut inp, 300, 200).is_empty());
         assert_eq!(inp.translate(&WindowEvent::Focused(true), WIN, FB).len(), 1);
         // and another one is news
         assert_eq!(inp.missed(Told { size: (310, 200), scale: 1.0 }, false).len(), 2);
@@ -3648,12 +3717,23 @@ mod tests {
     }
 
     #[test]
+    fn a_new_windows_size_said_twice_is_told_once() {
+        // Windows: the size winit makes the window with, the size asked for, and that again once the window is made
+        let mut inp = Input::new();
+        assert_eq!(size_event(&mut inp, 952, 734).len(), 1);
+        assert_eq!(size_event(&mut inp, 480, 160).len(), 1);
+        assert!(size_event(&mut inp, 480, 160).is_empty());
+        assert_eq!(size_event(&mut inp, 500, 180).len(), 1);
+        assert_eq!(size_event(&mut inp, 480, 160).len(), 1, "a size had before is news again");
+    }
+
+    #[test]
     fn a_scale_and_the_size_it_comes_with_are_told_once() {
         // (a change of scale cannot be built outside winit: this is what `translate` does for one)
         let scale_event = |inp: &mut Input, scale: f64, w: u32, h: u32| {
             inp.set_scale(scale);
             let mut v: Vec<InputEvent> = inp.resized((w, h)).into_iter().collect();
-            inp.size_told(&mut v, (w, h), true);
+            inp.size_told(&mut v, (w, h));
             v
         };
         // the system's pair for a new window, then a size of its own
