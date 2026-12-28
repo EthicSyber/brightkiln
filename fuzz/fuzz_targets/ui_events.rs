@@ -302,7 +302,7 @@ fuzz_target!(|data: &[u8]| {
             }
             5..=8 => {
                 let k = KEYS[b(1) as usize % KEYS.len()];
-                ui.key(k, b(3) & 1 == 0, Mods::from_bits(b(2) & 15).unwrap());
+                ui.key(k, b(3) & 1 == 0, Mods::from_bits(u32::from(b(2) & 15)).unwrap());
             }
             9 => {
                 ui.pointer_wheel(0.0, b(1) as f32 - 128.0, x, y);
@@ -449,7 +449,7 @@ fuzz_target!(|data: &[u8]| {
                         }
                         _ => {
                             let keys = [BK_K_F, BK_K_H, BK_K_G, BK_K_RETURN, BK_K_ESCAPE];
-                            let mods = Mods::from_bits(b(0) >> 4).unwrap_or(Mods::NONE);
+                            let mods = Mods::from_bits(u32::from(b(0) >> 4)).unwrap_or(Mods::NONE);
                             ui.key(keys[b(0) as usize % 5], true, mods);
                             ui.key(keys[b(0) as usize % 5], false, mods);
                         }

@@ -1953,15 +1953,7 @@ impl Ui {
     pub fn handle_event(&mut self, e: &crate::InputEvent) -> bool {
         use crate::actions::Mods;
         use crate::{BK_EV_FOCUSLOST, BK_EV_MOUSEDOWN, BK_EV_MOUSELEAVE, BK_EV_MOUSEMOTION, BK_EV_MOUSEUP};
-        let mods = [
-            (crate::BK_MOD_SHIFT, Mods::SHIFT),
-            (crate::BK_MOD_CTRL, Mods::CTRL),
-            (crate::BK_MOD_ALT, Mods::ALT),
-            (crate::BK_MOD_SUPER, Mods::SUPER),
-        ]
-        .iter()
-        .filter(|(bit, _)| e.mods & bit != 0)
-        .fold(Mods::NONE, |m, &(_, k)| m | k);
+        let mods = e.modifiers();
         match e.kind {
             BK_EV_MOUSEMOTION => self.pointer_moved(e.a, e.b),
             BK_EV_MOUSEDOWN => self.pointer_button(e.a, true, e.b, e.c),

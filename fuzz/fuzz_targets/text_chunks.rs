@@ -139,7 +139,7 @@ fuzz_target!(|data: &[u8]| {
     for (i, step) in data[split..].chunks(4).take(200).enumerate() {
         let g = |k: usize| step.get(k).copied().unwrap_or(0);
         let v = usize::from(g(1)) | usize::from(g(2)) << 8 | usize::from(g(3)) << 16;
-        let mods = Mods::from_bits(g(2) & 15).unwrap_or(Mods::NONE);
+        let mods = Mods::from_bits(u32::from(g(2) & 15)).unwrap_or(Mods::NONE);
         let text_x = w.scroll_offset(b).unwrap().0;
         for (ui, id) in [(&mut c, a), (&mut w, b)] {
             match g(0) % 12 {

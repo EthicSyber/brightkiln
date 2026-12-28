@@ -1135,14 +1135,11 @@ pub unsafe extern "C" fn bk_ui_sort_indicator(
     })
 }
 
-/// The modifier keys held (`BK_UI_MOD_*` bits), for clicks; `bk_ui_key` keeps them up to date too.
+/// The modifier keys held (`BK_MOD_*` bits), for clicks; `bk_ui_key` keeps them up to date too.
 #[no_mangle]
 pub unsafe extern "C" fn bk_ui_set_modifiers(ui: *mut BkUi, mods: u32) -> i32 {
     with(ui, |u| {
-        let m = u8::try_from(mods)
-            .ok()
-            .and_then(Mods::from_bits)
-            .ok_or_else(|| invalid(format!("{mods:#x} is not a set of BK_UI_MOD_* bits")))?;
+        let m = Mods::from_bits(mods).ok_or_else(|| invalid(format!("{mods:#x} is not a set of BK_MOD_* bits")))?;
         u.set_modifiers(m);
         Ok(BK_OK)
     })

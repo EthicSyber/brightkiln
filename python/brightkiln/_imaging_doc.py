@@ -2654,14 +2654,12 @@ _DEVICES = {"mouse": 0, "pen": 1, "eraser": 2, "touch": 3}
 _BUTTONS = {"primary": 0, "secondary": 1, "middle": 2}
 _INPUTS = {"down": 1, "move": 2, "up": 3, "wheel": 4, "key": 5, "mods": 6, "leave": 7, "focus_lost": 8,
            "deactivated": 9, "modal_opened": 10}
-# KMOD_* bits (SHIFT 1, CTRL 2, ALT 4, SUPER 8) to BK_UI_MOD_* bits (CTRL 1, SHIFT 2).
-_KMODS = ((1, 2), (2, 1), (4, 4), (8, 8))
 
 
 def _mods(m):
     if isinstance(m, bool) or not isinstance(m, int) or not 0 <= m < 16:
         raise ValueError(f"mods are KMOD_* bits (0 to 15), not {m!r}")
-    return sum(c for k, c in _KMODS if m & k)
+    return m
 
 
 class _ToolSample(Structure):

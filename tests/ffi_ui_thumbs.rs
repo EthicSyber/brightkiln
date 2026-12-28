@@ -149,11 +149,11 @@ fn run_both(r: &mut Ui, g: WidgetId, c: *mut BkUi, cg: u32, op: &Op, asked: &mut
                 assert_eq!(i32::from(r.pointer_button(b, d, x, y)), bk_ui_pointer_button(c, b, i32::from(d), x, y))
             }
             Op::Key(k, m) => {
-                let mods = [0u32, BK_UI_MOD_SHIFT, BK_UI_MOD_CTRL, BK_UI_MOD_CTRL | BK_UI_MOD_SHIFT][m as usize];
+                let mods = [0u32, BK_MOD_SHIFT, BK_MOD_CTRL, BK_MOD_CTRL | BK_MOD_SHIFT][m as usize];
                 assert_eq!(bk_ui_set_modifiers(c, mods), BK_OK);
-                r.set_modifiers(Mods::from_bits(mods as u8).unwrap());
-                assert_eq!(i32::from(r.key(k, true, Mods::from_bits(mods as u8).unwrap())), bk_ui_key(c, k, 1, mods));
-                assert_eq!(i32::from(r.key(k, false, Mods::from_bits(mods as u8).unwrap())), bk_ui_key(c, k, 0, mods));
+                r.set_modifiers(Mods::from_bits(mods).unwrap());
+                assert_eq!(i32::from(r.key(k, true, Mods::from_bits(mods).unwrap())), bk_ui_key(c, k, 1, mods));
+                assert_eq!(i32::from(r.key(k, false, Mods::from_bits(mods).unwrap())), bk_ui_key(c, k, 0, mods));
             }
             Op::Wheel(dy, x, y) => {
                 assert_eq!(i32::from(r.pointer_wheel(0.0, dy, x, y)), bk_ui_pointer_wheel(c, 0.0, dy, x, y))

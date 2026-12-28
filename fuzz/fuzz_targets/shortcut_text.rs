@@ -34,7 +34,7 @@ fuzz_target!(|input: &[u8]| {
         u.set_platform(if first & 2 == 0 { Platform::Mac } else { Platform::Other });
         let id = u.command("view.grid").unwrap();
         u.bind_shortcut(id, c, Scope::Global).unwrap();
-        let mods = Mods::from_bits(first >> 4).unwrap_or(Mods::NONE);
+        let mods = Mods::from_bits(u32::from(first >> 4)).unwrap_or(Mods::NONE);
         u.key(c.key, true, mods);
         u.key(c.key, false, mods);
         return;

@@ -1033,7 +1033,7 @@ GitHub). None of this applies on the maintainer's Mac.
 - clippy 1.97 flags `|c, n| Vec::<Overlay>::get(c, n)` as a redundant closure: pass `Vec::<Overlay>::get`.
 - An untracked history (a C or Python document with its history off) keeps no records, so a step the controller
   cancels cannot be undone: the C calls refuse such a document, and the tests turn the history on first.
-- `Mods` and `BK_UI_MOD_*` share their bits; Python's `KMOD_*` swap Shift and Ctrl (`_KMODS`).
+- `Mods`, `BK_MOD_*` and Python's `KMOD_*` are the same bits (since 0.37: Shift 1, Ctrl 2, Alt 4, Super 8).
 - The C demo is built with `-Wall -Wextra -Werror` and no `-lm`: the demo's stroke uses integer arithmetic, not
   `sin`. Pressures are computed in `f32` in all three (`struct.pack("f", ...)` in Python).
 - The three editor_lab demos were byte for byte the same on the first run of the tools section; the test files
@@ -1972,7 +1972,7 @@ GitHub). None of this applies on the maintainer's Mac.
 - `ui_events` with 2b2b (sandbox, 5 minutes): 465 runs, clean. The environment restarted twice during these
   checks: `checks.sh` resumes from its `done/` markers, but the swap file is off again afterwards.
 - The check job's C smoke step ran each `test_all.sh` line in a loop that kept only the last exit code, so a C test
-  that failed to compile (`BK_MOD_CTRL` needs `-DBK_WINDOW`; the UI's own is `BK_UI_MOD_CTRL`) passed the step: read
+  that failed to compile (`BK_MOD_CTRL` needed `-DBK_WINDOW` before 0.37) passed the step: read
   the step's output for each test's "ok" line. Python's letter keys are lowercase (`bk.K_c`, `bk.K_v`).
 
 ## Long lines in chunks (0.36, 2b3a)

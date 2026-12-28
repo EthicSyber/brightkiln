@@ -152,7 +152,7 @@ fn c_event(e: UiEvent) -> BkUiEvent {
 enum Op {
     Move(i32, i32),
     Button(i32, bool, i32, i32),
-    Key(i32, bool, u8),
+    Key(i32, bool, u32),
     Wheel(f32, i32, i32),
 }
 
@@ -184,7 +184,7 @@ fn op() -> impl Strategy<Value = Op> {
         (0i32..420, 0i32..260).prop_map(|(x, y)| Op::Move(x, y)),
         (prop::sample::select(vec![1, 3]), any::<bool>(), 0i32..420, 0i32..260)
             .prop_map(|(b, d, x, y)| Op::Button(b, d, x, y)),
-        (keys, any::<bool>(), 0u8..16).prop_map(|(k, d, m)| Op::Key(k, d, m)),
+        (keys, any::<bool>(), 0u32..16).prop_map(|(k, d, m)| Op::Key(k, d, m)),
         (-3.0f32..3.0, 0i32..420, 0i32..260).prop_map(|(d, x, y)| Op::Wheel(d, x, y)),
     ]
 }
@@ -194,7 +194,7 @@ fn run_both(r: &mut Ui, c: *mut BkUi, op: &Op) {
         let (a, b) = match *op {
             Op::Move(x, y) => (r.pointer_moved(x, y), bk_ui_pointer_moved(c, x, y)),
             Op::Button(bt, d, x, y) => (r.pointer_button(bt, d, x, y), bk_ui_pointer_button(c, bt, i32::from(d), x, y)),
-            Op::Key(k, d, m) => (r.key(k, d, Mods::from_bits(m).unwrap()), bk_ui_key(c, k, i32::from(d), u32::from(m))),
+            Op::Key(k, d, m) => (r.key(k, d, Mods::from_bits(m).unwrap()), bk_ui_key(c, k, i32::from(d), m)),
             Op::Wheel(dy, x, y) => (r.pointer_wheel(0.0, dy, x, y), bk_ui_pointer_wheel(c, 0.0, dy, x, y)),
         };
         assert_eq!(i32::from(a), b, "{op:?}");

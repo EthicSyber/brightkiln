@@ -3,6 +3,7 @@
 //! The input handling, event-loop reuse and window creation here are shared with the GPU window
 //! (`gpu::GpuDisplay`); only the way pixels reach the screen differs.
 
+use crate::actions::{Mods, BK_MOD_ALT, BK_MOD_CTRL, BK_MOD_SHIFT, BK_MOD_SUPER};
 use crate::cursor::{to_icon, CursorShape, BK_CURSOR_ARROW};
 use crate::imaging::color::Profile;
 use crate::keys;
@@ -68,15 +69,6 @@ pub const BK_EV_DROPHOVER: u32 = 16;
 pub const BK_EV_DROPCANCEL: u32 = 17;
 /// A drag of files out of the window ended ([`Display::drag_files`], 0.36).
 pub const BK_EV_DRAGEND: u32 = 18;
-
-/// Modifier keys held, as a bit mask in `InputEvent::mods`.
-pub const BK_MOD_SHIFT: u32 = 1;
-/// Ctrl.
-pub const BK_MOD_CTRL: u32 = 2;
-/// Alt (Option on macOS).
-pub const BK_MOD_ALT: u32 = 4;
-/// The Command key on macOS, the Windows key elsewhere.
-pub const BK_MOD_SUPER: u32 = 8;
 
 /// Size of `InputEvent::text`, including the terminating zero.
 pub const BK_TEXT_CAP: usize = 512;
@@ -158,6 +150,11 @@ impl InputEvent {
     pub fn text_str(&self) -> &str {
         let end = self.text.iter().position(|&b| b == 0).unwrap_or(BK_TEXT_CAP);
         std::str::from_utf8(&self.text[..end]).unwrap_or("")
+    }
+
+    /// The modifier keys held when the event happened: `mods` as [`Mods`], ready for [`Ui::key`](crate::ui::Ui::key).
+    pub fn modifiers(&self) -> Mods {
+        Mods::known(self.mods)
     }
 }
 
@@ -1132,6 +1129,13 @@ pub struct PointerState {
     pub focused: bool,
     /// The pointer is over the window.
     pub inside: bool,
+}
+
+impl PointerState {
+    /// The modifier keys held: `mods` as [`Mods`].
+    pub fn modifiers(&self) -> Mods {
+        Mods::known(self.mods)
+    }
 }
 
 fn button_bit(button: i32) -> u32 {

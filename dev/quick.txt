@@ -1,5 +1,24 @@
-# piece 0.36.1 release: the changelog, README, roadmap, home page and notes
+# piece 0.37 1: one set of modifier bits, the C names from before 0.36 gone
+features gpu
+lib actions::
+lib ui::
+lib editor::
+test api_conventions
+test ffi_ui
+test ffi_ui_dialogs
+test ffi_ui_menus
+test ffi_ui_picker
+test ffi_ui_thumbs
+test ffi_imaging_doc_tools
+test imaging_doc_tools
+test ui_shortcuts
+c abi_smoke.c
+c text_smoke.c
+c ui_smoke.c -DBK_GPU -DBK_WINDOW
+c ui_menus_smoke.c
+c imaging_batch_smoke.c
+pytest test_keys.py
+pytest test_ui.py
+pytest test_imaging_doc_tools.py
 pytest test_docs.py
 pytest test_site.py
-pytest test_wheel.py
-features gpu

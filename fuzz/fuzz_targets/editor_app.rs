@@ -252,7 +252,7 @@ fuzz_target!(|data: &[u8]| {
                     brightkiln::keys::BK_K_Z,
                     brightkiln::keys::BK_K_SPACE,
                 ][b(1) as usize % 6];
-                let mods = brightkiln::actions::Mods::from_bits(b(2) & 0xF).unwrap_or(brightkiln::actions::Mods::NONE);
+                let mods = brightkiln::actions::Mods::from_bits(u32::from(b(2) & 0xF)).unwrap_or(brightkiln::actions::Mods::NONE);
                 a.key(k, b(3) & 1 == 0, false, mods);
             }
             5 => {
@@ -316,7 +316,7 @@ fuzz_target!(|data: &[u8]| {
                         3 => {
                             let k = [BK_K_LEFT, BK_K_RIGHT, BK_K_UP, BK_K_DOWN, BK_K_HOME, BK_K_END, BK_K_BACKSPACE]
                                 [b(2) as usize % 7];
-                            let mods = brightkiln::actions::Mods::from_bits(b(3) & 0xF).unwrap();
+                            let mods = brightkiln::actions::Mods::from_bits(u32::from(b(3) & 0xF)).unwrap();
                             a.key(k, true, false, mods);
                             a.key(k, false, false, mods);
                         }

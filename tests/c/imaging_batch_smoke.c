@@ -1,9 +1,7 @@
 /* Pipelines and batch runs C API smoke test: a pipeline read from text with a custom step of C code added, a
  * batch of three pictures in memory run on two threads with a callback per item (in item order), the first
  * output's FNV-1a (the value tests/ffi_imaging_batch.rs checks against Rust), the report's totals, summary and
- * text, the control's progress counts, a run cancelled from the callback, and no handle left behind. It keeps the
- * control's names from before 0.36 (BkImgControl, bk_img_control_*), the header's deprecated #defines, so that
- * they are checked to still build and work. */
+ * text, the control's progress counts, a run cancelled from the callback, and no handle left behind. */
 #include "brightkiln.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -100,9 +98,9 @@ int main(void) {
     EXPECT(counter.released == 0);
     const char *names[3] = {"a.png", "b.png", "c.png"};
     for (int i = 0; i < 3; i++) CHECK(bk_img_batch_add_input_raster(b, names[i], 5, r, NULL));
-    BkImgControl *c = NULL;
-    CHECK(bk_img_control_new(&c));
-    CHECK(bk_img_control_set_threads(c, 2));
+    BkControl *c = NULL;
+    CHECK(bk_control_new(&c));
+    CHECK(bk_control_set_threads(c, 2));
     Seen seen = {{0}, 0, 99};
     const char *opts = "{\"in_flight\": 2}";
     BkImgReport *rep = NULL;
@@ -130,7 +128,7 @@ int main(void) {
     EXPECT(len > 40 && memcmp(text, "{\n  \"format\": \"brightkiln_report\",", 34) == 0);
     bk_buffer_free(text, len);
     BkImgProgress pr;
-    CHECK(bk_img_control_progress(c, &pr));
+    CHECK(bk_control_progress(c, &pr));
     EXPECT(pr.total == 3 && pr.finished == 3 && pr.done == 3);
     CHECK(bk_img_report_free(rep));
 
@@ -139,10 +137,10 @@ int main(void) {
     CHECK(bk_img_batch_run(b, opts, strlen(opts), c, on_item, &stop, &rep));
     CHECK(bk_img_report_totals(rep, &t));
     EXPECT(t.cancelled == 1 && t.done == 1 && t.not_run + t.done + t.failed == 3);
-    EXPECT(bk_img_control_cancelled(c) == 1);
+    EXPECT(bk_control_cancelled(c) == 1);
     CHECK(bk_img_report_free(rep));
 
-    CHECK(bk_img_control_free(c));
+    CHECK(bk_control_free(c));
     CHECK(bk_img_batch_free(b));
     EXPECT(counter.released == 1);
     CHECK(bk_img_raster_free(r));

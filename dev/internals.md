@@ -304,7 +304,7 @@ module others will reuse.
   `overlay_to_text`) is in `imaging/batch/text/view.rs` (`ShapeT` holds every kind's fields; `read_root` /
   `write_root` in `batch/text/doc.rs` are `pub(super)` now).
 - Python: the end of `_imaging_doc.py` (`View.rotation`, `flipped`, `overlay` appended to `View`; `Tools`,
-  `ToolEvent`, `_ToolInput`, `_ToolEvent`, `_ToolSample`, `_KMODS`); exported from `imaging.py`.
+  `ToolEvent`, `_ToolInput`, `_ToolEvent`, `_ToolSample`); exported from `imaging.py`.
 - Tests: `tests/ffi_imaging_doc_tools.rs` (a scripted `session` of `Act`s given to both sides, events compared as
   text, overlays through the C text, the documents through `.bkimage`), `python/tests/test_imaging_doc_tools.py`,
   editor_lab's `tools` section in three languages (`ToolRun` in Rust and Python, the `t*` helpers in C); fuzz

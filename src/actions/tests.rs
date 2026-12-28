@@ -714,6 +714,10 @@ fn chords_in_bindings_text() {
     assert!(Binding::KeyChord(Mods::NONE, BK_K_S).validate().is_err());
     assert!(Binding::MouseChord(Mods::SHIFT, 6).validate().is_err());
     assert_eq!(Mods::from_bits(16), None);
+    assert_eq!(Mods::from_bits(1 << 31), None);
+    let bits = [Mods::SHIFT, Mods::CTRL, Mods::ALT, Mods::SUPER].map(Mods::bits);
+    assert_eq!(bits, [crate::BK_MOD_SHIFT, crate::BK_MOD_CTRL, crate::BK_MOD_ALT, crate::BK_MOD_SUPER]);
+    assert_eq!(bits, [1, 2, 4, 8]);
     assert_eq!(Mods::from_bits(3), Some(Mods::CTRL | Mods::SHIFT));
     let (a, ..) = chords();
     let text = a.save();

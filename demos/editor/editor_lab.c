@@ -1468,13 +1468,13 @@ static void editor_ui(void) {
     check(bk_ui_command_count(eu, &count), "count");
     line("ui: %u commands, %d menus", count, 5);
 
-    bk_ui_key(eu, BK_K_V, 1, BK_UI_MOD_ALT);
+    bk_ui_key(eu, BK_K_V, 1, BK_MOD_ALT);
     bk_ui_key(eu, BK_K_DOWN, 1, 0);
     bk_ui_key(eu, BK_K_RIGHT, 1, 0);
     bk_ui_key(eu, BK_K_DOWN, 1, 0);
     eu_shot("ui/view_menu.png");
     bk_ui_key(eu, BK_K_RETURN, 1, 0);
-    bk_ui_key(eu, BK_K_QUOTE, 1, BK_UI_MOD_CTRL);
+    bk_ui_key(eu, BK_K_QUOTE, 1, BK_MOD_CTRL);
     bk_ui_key(eu, BK_K_B, 1, 0);
     check(bk_ui_focus(eu, canvas), "focus");
     bk_ui_key(eu, BK_K_B, 1, 0);
@@ -1591,7 +1591,7 @@ static void editor_dialogs(void) {
     check(bk_ui_focus(eu, props_button), "focus");
     check(bk_ui_open_dialog(eu, props), "open");
     line("dialogs: focus on %u inside %u", ed_focused(), props);
-    bk_ui_key(eu, BK_K_A, 1, BK_UI_MOD_CTRL);
+    bk_ui_key(eu, BK_K_A, 1, BK_MOD_CTRL);
     bk_ui_type_text(eu, "Morning sun", 11);
     bk_ui_key(eu, BK_K_TAB, 1, 0);
     bk_ui_key(eu, BK_K_SPACE, 1, 0);
@@ -1662,7 +1662,7 @@ static void editor_colours(void) {
     uint32_t which[2] = {BK_UI_PICKER_HEX, BK_UI_PICKER_HUE_FIELD};
     for (int i = 0; i < 2; i++) {
         check(bk_ui_focus(eu, ec_part(p, which[i])), "focus");
-        bk_ui_key(eu, BK_K_A, 1, BK_UI_MOD_CTRL);
+        bk_ui_key(eu, BK_K_A, 1, BK_MOD_CTRL);
         bk_ui_type_text(eu, texts[i], strlen(texts[i]));
     }
     bk_ui_key(eu, BK_K_RETURN, 1, 0);
@@ -1849,7 +1849,7 @@ static void editor_thumbs(void) {
     bk_ui_key(eu, BK_K_RIGHT, 1, 0);
     bk_ui_key(eu, BK_K_DOWN, 1, 0);
     et_state("right, right, down");
-    bk_ui_key(eu, BK_K_DOWN, 1, BK_UI_MOD_SHIFT);
+    bk_ui_key(eu, BK_K_DOWN, 1, BK_MOD_SHIFT);
     et_state("shift+down");
     menu = eu_menu(BK_UI_ROOT, "Layer");
     item = eu_item(menu, "Show in layers", 0);

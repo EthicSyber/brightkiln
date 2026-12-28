@@ -174,7 +174,7 @@ fuzz_target!(|data: &[u8]| {
                         [device as usize];
                     let but =
                         [Some(Button::Primary), Some(Button::Secondary), Some(Button::Middle), None][button as usize];
-                    let m = u8::try_from(mods).ok().and_then(Mods::from_bits);
+                    let m = Mods::from_bits(mods);
                     let s = |k: usize| {
                         let a = &samples[k];
                         Sample { x: a.x, y: a.y, time: a.time, pressure: a.pressure, tilt: a.tilt }

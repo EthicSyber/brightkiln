@@ -1059,16 +1059,7 @@ impl App {
     /// A window event: pointer, keys, text, focus, a dropped file (opened) and the close button (Quit).
     #[cfg(feature = "window")]
     pub fn handle_event(&mut self, e: &crate::InputEvent) -> bool {
-        use crate::{BK_MOD_ALT, BK_MOD_CTRL, BK_MOD_SHIFT, BK_MOD_SUPER};
-        let mods = [
-            (BK_MOD_SHIFT, Mods::SHIFT),
-            (BK_MOD_CTRL, Mods::CTRL),
-            (BK_MOD_ALT, Mods::ALT),
-            (BK_MOD_SUPER, Mods::SUPER),
-        ]
-        .iter()
-        .filter(|(bit, _)| e.mods & bit != 0)
-        .fold(Mods::NONE, |m, &(_, k)| m | k);
+        let mods = e.modifiers();
         match e.kind {
             crate::BK_EV_MOUSEMOTION => {
                 self.set_modifiers(mods);

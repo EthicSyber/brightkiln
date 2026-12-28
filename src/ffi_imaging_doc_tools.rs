@@ -195,7 +195,7 @@ pub struct BkImgToolInput {
     pub button: u32,
     /// The buttons held, bits 1, 2 and 4 (move).
     pub buttons: u32,
-    /// `BK_UI_MOD_*` bits held (every kind but leave and the interruptions).
+    /// `BK_MOD_*` bits held (every kind but leave and the interruptions).
     pub mods: u32,
     /// The samples: one for down and up, 1 to 65536 for a move.
     pub samples: *const BkImgToolSample,
@@ -347,10 +347,7 @@ fn cursor_num(c: ToolCursor) -> u32 {
 }
 
 fn mods_in(m: u32) -> Result<Mods, i32> {
-    u8::try_from(m)
-        .ok()
-        .and_then(Mods::from_bits)
-        .ok_or_else(|| bad(format!("{m:#x} is not a set of BK_UI_MOD_* bits")))
+    Mods::from_bits(m).ok_or_else(|| bad(format!("{m:#x} is not a set of BK_MOD_* bits")))
 }
 
 fn device_in(d: u32) -> Result<Device, i32> {

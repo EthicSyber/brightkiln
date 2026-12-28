@@ -276,6 +276,7 @@ mod display;
 #[cfg(feature = "window")]
 pub use display::*;
 
+pub use actions::{BK_MOD_ALT, BK_MOD_CTRL, BK_MOD_SHIFT, BK_MOD_SUPER};
 pub use anim::{Animation, Playback, SpriteSheet, BK_MAX_FRAME_TIME};
 pub use camera::{Camera2D, CameraError};
 pub use cursor::{

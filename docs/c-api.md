@@ -20,10 +20,10 @@ The GPU and window functions sit behind `#if defined(BK_GPU)` and `#if defined(B
 ## Conventions
 
 - **Naming.** Functions start with `bk_`, with words separated by underscores; types are opaque handles named
-  `Bk...` (`BkSurface`, `BkFont`, `BkDisplay`, `BkGpuCanvas`, ...). Before 0.36 four families joined their words
-  (`bk_particleset_*`, `bk_tilelayer_*`, `bk_tilecollider_*`, `bk_soundboard_*`, and `bk_surface_draw_particleset`,
-  `bk_gpu_canvas_draw_particleset`): they are now `bk_particle_set_*`, `bk_tile_layer_*`, `bk_tile_collider_*` and
-  `bk_sound_board_*`, the old names `#define`s of the new until 0.37 (left out with `BK_NO_DEPRECATED`).
+  `Bk...` (`BkSurface`, `BkFont`, `BkDisplay`, `BkGpuCanvas`, ...). A renamed thing keeps its old name for one version,
+  as a `#define` of the new one at the end of the header (define `BK_NO_DEPRECATED` before including it to leave them
+  out). Now those are `BK_UI_MOD_CTRL`, `_SHIFT`, `_ALT` and `_SUPER`, the UI's own modifier bits before 0.37: they are
+  `BK_MOD_CTRL` and so on until 0.38. The names from before 0.36 are gone.
 - **Colours** are packed as `0xRRGGBBAA` in a `uint32_t`.
 - **Status codes.** Most functions return `BK_OK` (0) or a negative `BK_ERR_*` code: `BK_ERR_NULL` (a null
   handle), `BK_ERR_PANIC`, `BK_ERR_DISPLAY`, `BK_ERR_INVALID` (a bad argument), `BK_ERR_DECODE` (bad image, sound or
@@ -90,9 +90,7 @@ The GPU and window functions sit behind `#if defined(BK_GPU)` and `#if defined(B
   `bk_audio_stream_open_ctl`, `bk_audio_stream_open_memory_ctl`, `bk_audio_stream_seek_ctl`), which use its flag
   only, as they run on one thread. Null is the plain call. A call given a control whose flag is set fails with `BK_ERR_CANCELLED`, and one running stops
   soon after it is set (data reads every 64 KiB of input, inflating every 256 KiB of output, deflating every 64 KiB,
-  world text every 1024 lines), leaving nothing half made. Before 0.36 this was imaging's `BkImgControl` with
-  `bk_img_control_*` calls: those names are `#define`s of the new ones until 0.37 (define `BK_NO_DEPRECATED` before
-  including the header to leave them out).
+  world text every 1024 lines), leaving nothing half made.
 
 ## A first program
 
@@ -425,7 +423,8 @@ is one of the `BK_EV_*` values and says which of the fields mean something: key 
 `BK_K_*` value), `b` (the platform scancode, -1 if there is none; 0 is a real code), `c` (1 for an auto-repeat) and `text`; mouse events carry positions and
 buttons; wheel events carry `fx` and `fy` in lines; `text` holds typed characters (`BK_EV_TEXTINPUT`) or a dropped
 file's path (`BK_EV_DROPFILE`), as zero-terminated UTF-8 of at most `BK_TEXT_CAP - 1` bytes. `mods` is a mask of
-`BK_MOD_SHIFT`, `BK_MOD_CTRL`, `BK_MOD_ALT` and `BK_MOD_SUPER`. `window` is the id of the window the event belongs to
+`BK_MOD_SHIFT` (1), `BK_MOD_CTRL` (2), `BK_MOD_ALT` (4) and `BK_MOD_SUPER` (8), the bits every other call with
+modifiers takes too (`bk_ui_key`, `bk_ui_set_modifiers`, `BkImgToolInput`). `window` is the id of the window the event belongs to
 (see [More than one window](#more-than-one-window)). The comment on `BkInputEvent` in the header lists every field for
 every kind.
 
@@ -2155,10 +2154,9 @@ viewport, and a removed or never-made id is `BK_ERR_INVALID` (as is a call that 
   `_set_max_chars` (null for no limit)/`_max_chars`, `_type_text`; `bk_ui_viewport_point` maps a physical pixel to
   image pixels (1 inside, 0 outside). Your own `set` calls queue no events.
 - **Focus and input**: `bk_ui_focus`, `_focused` (1 with the id, 0 for none), `_clear_focus`,
-  `_set_key_nav`/`_key_nav`; `bk_ui_key(ui, code, down, mods)` with `BK_K_*` codes and `BK_UI_MOD_*` bits (the actions
-  layer's bits: Ctrl 1, Shift 2, Alt 4, Super 8, not the window's `BK_MOD_*`); `bk_ui_pointer_moved`,
-  `_pointer_button`, `_pointer_left`; `bk_ui_handle_event` (`BK_WINDOW`) takes a `BkInputEvent` and converts its
-  modifiers itself; `bk_ui_handle_actions` reads a `BkActions` through a `BkUiNav` of action ids. Each input call
+  `_set_key_nav`/`_key_nav`; `bk_ui_key(ui, code, down, mods)` with `BK_K_*` codes and `BK_MOD_*` bits (an event's
+  `mods` as they are; the constants need no `BK_WINDOW`); `bk_ui_pointer_moved`, `_pointer_button`, `_pointer_left`;
+  `bk_ui_handle_event` (`BK_WINDOW`) takes a whole `BkInputEvent`; `bk_ui_handle_actions` reads a `BkActions` through a `BkUiNav` of action ids. Each input call
   returns 1 if the UI consumed it (the game should skip it). `bk_ui_poll` gives `BkUiEvent`s (`BK_UI_EVENT_CLICKED`,
   `_CHANGED`, `_SUBMITTED`, `_BACK`, and the panel, dock and view events below, some with `data`) oldest first;
   `bk_ui_clicked` says whether a widget was clicked this frame and `bk_ui_submitted` whether a text input was
@@ -2811,10 +2809,10 @@ int main(void) {
   bk_ui_focus(ui, area);
 
   bk_ui_set_text_selection(ui, area, 0, 5);  /* "first" */
-  bk_ui_key(ui, BK_K_X, 1, BK_UI_MOD_CTRL);   /* cut it to the board */
+  bk_ui_key(ui, BK_K_X, 1, BK_MOD_CTRL);   /* cut it to the board */
   bk_ui_set_text_selection(ui, area, 12, 12); /* after "second" */
   bk_ui_type_text(ui, S(" and "));
-  bk_ui_key(ui, BK_K_V, 1, BK_UI_MOD_CTRL);
+  bk_ui_key(ui, BK_K_V, 1, BK_MOD_CTRL);
   char text[64];
   size_t len, lines;
   bk_ui_text(ui, area, (uint8_t *)text, sizeof text, &len);
@@ -3099,9 +3097,9 @@ int main(void) {
   bk_ui_add_menu(ui, bar, S("&Edit"), &edit);
   bk_ui_add_menu_item(ui, edit, S("&Undo"), undo, &item);
 
-  bk_ui_key(ui, BK_K_F, 1, BK_UI_MOD_ALT); /* Alt+F opens File */
+  bk_ui_key(ui, BK_K_F, 1, BK_MOD_ALT); /* Alt+F opens File */
   bk_ui_key(ui, BK_K_G, 1, 0);             /* G chooses Show grid */
-  bk_ui_key(ui, BK_K_Z, 1, BK_UI_MOD_CTRL); /* Ctrl+Z runs Undo */
+  bk_ui_key(ui, BK_K_Z, 1, BK_MOD_CTRL); /* Ctrl+Z runs Undo */
   int ran = 0;
   while (bk_ui_poll(ui, &e) == 1)
     if (e.kind == BK_UI_EVENT_COMMAND) ran = ran * 10 + (int)e.data;
@@ -4395,7 +4393,7 @@ The reference list (every `bk_img_` function, grouped):
   order): `bk_img_tools_new`, `_free`, `_live_handles`, `_set_platform` (`BK_UI_PLATFORM_*`), `_event` (a
   `BkImgToolInput`: `kind` `BK_IMG_INPUT_DOWN`, `_MOVE`, `_UP`, `_WHEEL`, `_KEY`, `_MODS`, `_LEAVE`, `_FOCUS_LOST`,
   `_DEACTIVATED` or `_MODAL_OPENED`, `device` `BK_IMG_DEVICE_MOUSE`, `_PEN`, `_ERASER` or `_TOUCH`, `button`
-  `BK_IMG_BUTTON_PRIMARY`, `_SECONDARY` or `_MIDDLE`, `mods` as `BK_UI_MOD_*` bits, `BkImgToolSample`s for downs,
+  `BK_IMG_BUTTON_PRIMARY`, `_SECONDARY` or `_MIDDLE`, `mods` as `BK_MOD_*` bits, `BkImgToolSample`s for downs,
   moves and ups, a key's time), `_poll` (a `BkImgToolEvent`: `kind` `BK_IMG_TOOL_EVENT_STATUS`, `_STEP_MADE`,
   `_TOOL_CHANGED`, `_CURSOR_CHANGED`, `_LAYER_CHOSEN`, `_GUIDES_CHANGED`, `_VIEW_CHANGED`, `_OPTIONS_CHANGED`,
   `_REFUSED`, `_COLOR_PICKED`, `_COLORS_CHANGED`, `_TEXT_WANTED` or `_SAMPLED`; its text lives until the next

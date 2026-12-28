@@ -78,32 +78,48 @@ pub const BK_ACTION_MAX_MOUSE_BUTTON: i32 = 5;
 /// How far a pad axis must be pushed for [`Actions::listen`] to hear it.
 pub const BK_ACTION_LISTEN_PUSH: f32 = 0.5;
 
-/// Modifier keys a chord needs held ([`Binding::KeyChord`], [`Binding::MouseChord`]). Either side's key counts: left
-/// or right Ctrl is `CTRL`, and so on. Combine them with `|`.
+/// Shift held: a bit of an event's `mods`, of `bk_ui_key`'s and of [`Mods`] (one set of bits everywhere since 0.37).
+pub const BK_MOD_SHIFT: u32 = 1;
+/// Ctrl.
+pub const BK_MOD_CTRL: u32 = 2;
+/// Alt (Option on macOS).
+pub const BK_MOD_ALT: u32 = 4;
+/// The Command key on macOS, the Windows key elsewhere.
+pub const BK_MOD_SUPER: u32 = 8;
+
+/// Modifier keys held, or needed by a chord ([`Binding::KeyChord`], [`Binding::MouseChord`]). Either side's key
+/// counts: left or right Ctrl is `CTRL`, and so on. Combine them with `|`. The bits are `BK_MOD_*`, as in a window
+/// event's `mods`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct Mods(u8);
+pub struct Mods(u32);
 
 impl Mods {
     /// No modifiers.
     pub const NONE: Mods = Mods(0);
     /// Ctrl.
-    pub const CTRL: Mods = Mods(1);
+    pub const CTRL: Mods = Mods(BK_MOD_CTRL);
     /// Shift.
-    pub const SHIFT: Mods = Mods(2);
+    pub const SHIFT: Mods = Mods(BK_MOD_SHIFT);
     /// Alt (Option on macOS).
-    pub const ALT: Mods = Mods(4);
+    pub const ALT: Mods = Mods(BK_MOD_ALT);
     /// The Command key on a Mac, the Windows key on a PC.
-    pub const SUPER: Mods = Mods(8);
+    pub const SUPER: Mods = Mods(BK_MOD_SUPER);
     /// Every modifier.
-    pub const ALL: Mods = Mods(15);
+    pub const ALL: Mods = Mods(BK_MOD_SHIFT | BK_MOD_CTRL | BK_MOD_ALT | BK_MOD_SUPER);
 
-    /// The modifiers from their bits (`CTRL` 1, `SHIFT` 2, `ALT` 4, `SUPER` 8), or `None` if other bits are set.
-    pub fn from_bits(bits: u8) -> Option<Mods> {
+    /// The modifiers from their bits (`BK_MOD_*`: `SHIFT` 1, `CTRL` 2, `ALT` 4, `SUPER` 8), or `None` if other bits are set.
+    pub fn from_bits(bits: u32) -> Option<Mods> {
         (bits & !Mods::ALL.0 == 0).then_some(Mods(bits))
     }
 
-    /// The modifier bits.
-    pub fn bits(self) -> u8 {
+    /// The modifiers among `bits`, any other bit left out.
+    #[cfg(feature = "window")]
+    pub(crate) fn known(bits: u32) -> Mods {
+        Mods(bits & Mods::ALL.0)
+    }
+
+    /// The modifier bits (`BK_MOD_*`).
+    pub fn bits(self) -> u32 {
         self.0
     }
 

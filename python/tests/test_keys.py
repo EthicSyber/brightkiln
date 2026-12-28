@@ -1,5 +1,6 @@
 """The key table and the input API that needs no window."""
 import os
+import re
 import subprocess
 import sys
 
@@ -52,6 +53,14 @@ def test_event_types_modifiers_and_buttons_are_distinct():
     mods = [bk.KMOD_SHIFT, bk.KMOD_CTRL, bk.KMOD_ALT, bk.KMOD_SUPER]
     assert all(m & (m - 1) == 0 for m in mods) and len(set(mods)) == 4 and bk.KMOD_NONE == 0
     assert (bk.BUTTON_LEFT, bk.BUTTON_MIDDLE, bk.BUTTON_RIGHT, bk.BUTTON_BACK, bk.BUTTON_FORWARD) == (1, 2, 3, 4, 5)
+
+
+
+def test_the_modifier_bits_are_the_c_headers():
+    """One set of modifier bits (0.37): Python's KMOD_* are C's BK_MOD_*, which every call takes."""
+    header = open(os.path.join(ROOT, "include", "brightkiln.h"), encoding="utf-8").read()
+    c = {n: int(v) for n, v in re.findall(r"^#define BK_MOD_(\w+) (\d+)$", header, re.M)}
+    assert c == {"SHIFT": bk.KMOD_SHIFT, "CTRL": bk.KMOD_CTRL, "ALT": bk.KMOD_ALT, "SUPER": bk.KMOD_SUPER}
 
 
 def test_an_event_has_every_field_and_unused_ones_are_none():

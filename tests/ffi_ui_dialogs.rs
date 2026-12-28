@@ -120,7 +120,7 @@ fn c_event(e: UiEvent) -> BkUiEvent {
 enum Op {
     Move(i32, i32),
     Button(i32, bool, i32, i32),
-    Key(i32, bool, u8),
+    Key(i32, bool, u32),
     Wheel(f32, i32, i32),
     Text(&'static str),
     Open,
@@ -152,7 +152,7 @@ fn op() -> impl Strategy<Value = Op> {
         3 => (0i32..420, 0i32..300).prop_map(|(x, y)| Op::Move(x, y)),
         3 => (prop::sample::select(vec![1, 3]), any::<bool>(), 0i32..420, 0i32..300)
             .prop_map(|(b, d, x, y)| Op::Button(b, d, x, y)),
-        4 => (keys, any::<bool>(), 0u8..16).prop_map(|(k, d, m)| Op::Key(k, d, m)),
+        4 => (keys, any::<bool>(), 0u32..16).prop_map(|(k, d, m)| Op::Key(k, d, m)),
         1 => (-3.0f32..3.0, 0i32..420, 0i32..300).prop_map(|(d, x, y)| Op::Wheel(d, x, y)),
         1 => prop::sample::select(vec!["a", "Bé"]).prop_map(Op::Text),
         2 => Just(Op::Open),
@@ -176,9 +176,7 @@ fn run_both(r: &mut Ui, c: *mut BkUi, dialog: WidgetId, op: &Op) {
             Op::Button(bt, d, x, y) => {
                 (i32::from(r.pointer_button(bt, d, x, y)), bk_ui_pointer_button(c, bt, i32::from(d), x, y))
             }
-            Op::Key(k, d, m) => {
-                (i32::from(r.key(k, d, Mods::from_bits(m).unwrap())), bk_ui_key(c, k, i32::from(d), u32::from(m)))
-            }
+            Op::Key(k, d, m) => (i32::from(r.key(k, d, Mods::from_bits(m).unwrap())), bk_ui_key(c, k, i32::from(d), m)),
             Op::Wheel(dy, x, y) => (i32::from(r.pointer_wheel(0.0, dy, x, y)), bk_ui_pointer_wheel(c, 0.0, dy, x, y)),
             Op::Text(t) => {
                 let (p, n) = s(t);

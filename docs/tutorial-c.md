@@ -704,7 +704,7 @@ shows the desktop). A program that must run on a Mac should not depend on the to
 
 Every event carries `mods`, a bit mask of `BK_MOD_SHIFT`, `BK_MOD_CTRL`, `BK_MOD_ALT` and `BK_MOD_SUPER` (the Command
 key on macOS, the Windows key elsewhere): test one with `e.mods & BK_MOD_CTRL`. A `BkPointerState`'s `mods` is the
-current mask.
+current mask, and the UI's calls take the same bits.
 
 ### Typed text is not the same as keys
 
@@ -5081,7 +5081,7 @@ int main(void) {
 
   uint32_t open[4] = {0};
   size_t n = 0;
-  bk_ui_key(app, BK_K_V, 1, BK_UI_MOD_ALT);                 /* Alt+V opens View */
+  bk_ui_key(app, BK_K_V, 1, BK_MOD_ALT);                 /* Alt+V opens View */
   bk_ui_key(app, BK_K_RETURN, 1, 0);                        /* Enter chooses Show grid */
   bk_ui_focus(app, canvas);
   bk_ui_key(app, BK_K_B, 1, 0);                             /* the canvas's shortcut */
@@ -5103,8 +5103,7 @@ int main(void) {
 }
 ```
 
-The modifier bits of `bk_ui_key` are `BK_UI_MOD_*`, the actions layer's, not the window events' `BK_MOD_*`;
-`bk_ui_handle_event` converts them for you.
+The modifier bits of `bk_ui_key` are `BK_MOD_*`, the ones a window event's `mods` has, so `e.mods` can be passed as it is.
 
 #### Shortcuts in files
 
@@ -7670,11 +7669,11 @@ int main(void) {
   size_t n = 0;
   mkdir("pictures", 0755);
   if (app_new(&app)) return 1;
-  bk_ui_key(app.ui, BK_K_S, 1, BK_UI_MOD_CTRL | BK_UI_MOD_SHIFT); /* the user presses Ctrl+Shift+S... */
+  bk_ui_key(app.ui, BK_K_S, 1, BK_MOD_CTRL | BK_MOD_SHIFT); /* the user presses Ctrl+Shift+S... */
   bk_ui_key(app.ui, BK_K_S, 0, 0);
   settle(&app);
   assert(bk_img_file_dialog_is_open(app.dialog, app.ui) == 1);
-  bk_ui_key(app.ui, BK_K_A, 1, BK_UI_MOD_CTRL);   /* ...selects the whole name (only its stem was) and types... */
+  bk_ui_key(app.ui, BK_K_A, 1, BK_MOD_CTRL);   /* ...selects the whole name (only its stem was) and types... */
   bk_ui_type_text(app.ui, S("pictures/sun.jpg")); /* ...another: its extension picks the format... */
   bk_ui_key(app.ui, BK_K_RETURN, 1, 0);           /* ...and presses Enter */
   bk_ui_key(app.ui, BK_K_RETURN, 0, 0);

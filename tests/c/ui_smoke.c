@@ -234,10 +234,10 @@ static int advanced(void) {
   char buf[64];
   CHECK(bk_ui_selected_text(ui, area, (uint8_t *)buf, sizeof buf, &len) == BK_OK && len == 5, 324);
   CHECK(memcmp(buf, "world", 5) == 0, 325);
-  CHECK(bk_ui_focus(ui, area) == BK_OK && bk_ui_key(ui, BK_K_C, 1, BK_UI_MOD_CTRL) == 1, 326);
+  CHECK(bk_ui_focus(ui, area) == BK_OK && bk_ui_key(ui, BK_K_C, 1, BK_MOD_CTRL) == 1, 326);
   CHECK(board.has && board.len == 5, 327);
   CHECK(bk_ui_set_text_selection(ui, area, 0, 5) == BK_OK, 328);
-  CHECK(bk_ui_key(ui, BK_K_V, 1, BK_UI_MOD_CTRL) == 1, 329);
+  CHECK(bk_ui_key(ui, BK_K_V, 1, BK_MOD_CTRL) == 1, 329);
   CHECK(bk_ui_text(ui, area, (uint8_t *)buf, sizeof buf, &len) == BK_OK && len == 11, 330);
   CHECK(memcmp(buf, "world\nworld", 11) == 0, 331);
   CHECK(bk_ui_undo(ui, area) == 1 && bk_ui_can_redo(ui, area) == 1, 332);
@@ -561,7 +561,7 @@ int main(void) {
   CHECK(bk_ui_poll(ui, &e) == 1 && e.kind == BK_UI_EVENT_SUBMITTED, 126);
   CHECK(bk_ui_key(ui, BK_K_RETURN, 0, 0) == 1, 127);
   CHECK(bk_ui_clear_focus(ui) == BK_OK && bk_ui_focused(ui, &focused) == 0, 128);
-  CHECK(bk_ui_key(ui, BK_K_TAB, 1, BK_UI_MOD_SHIFT) == 1, 129); /* from nothing, Shift+Tab: the last one */
+  CHECK(bk_ui_key(ui, BK_K_TAB, 1, BK_MOD_SHIFT) == 1, 129); /* from nothing, Shift+Tab: the last one */
   CHECK(bk_ui_focused(ui, &focused) == 1 && focused == view, 130);
   CHECK(bk_ui_key(ui, BK_K_ESCAPE, 1, 0) == 0, 131); /* a focused viewport leaves keys to the game, but Tab */
   CHECK(bk_ui_key(ui, BK_K_TAB, 1, 0) == 1 && bk_ui_focused(ui, &focused) == 1 && focused == play, 134);
@@ -648,6 +648,27 @@ int main(void) {
     ev.b = 1;
     CHECK(bk_ui_handle_event(ui, &ev) == 0, 171);
     CHECK(bk_ui_handle_event(ui, NULL) == BK_ERR_NULL, 172);
+    /* an event's mods go straight into bk_ui_key: every combination does what the event does */
+    for (uint32_t mods = 0; mods < 16; mods++) {
+      char got[2][32];
+      size_t len[2] = {0, 0};
+      int32_t took[2];
+      for (int by_key = 0; by_key < 2; by_key++) {
+        BkUi *u = NULL;
+        uint32_t field = 0;
+        CHECK(bk_ui_new(200, 100, &u) == BK_OK && bk_ui_set_platform(u, BK_UI_PLATFORM_OTHER) == BK_OK, 173);
+        CHECK(bk_ui_add_text_input(u, BK_UI_ROOT, "one two", 7, &field) == BK_OK && bk_ui_focus(u, field) == BK_OK, 174);
+        memset(&ev, 0, sizeof ev);
+        ev.kind = BK_EV_KEYDOWN;
+        ev.a = BK_K_LEFT;
+        ev.mods = mods;
+        took[by_key] = by_key ? bk_ui_key(u, ev.a, 1, ev.mods) : bk_ui_handle_event(u, &ev);
+        CHECK(bk_ui_type_text(u, "X", 1) >= 0, 175);
+        CHECK(bk_ui_text(u, field, (uint8_t *)got[by_key], sizeof got[by_key], &len[by_key]) >= 0, 176);
+        CHECK(bk_ui_free(u) == BK_OK, 177);
+      }
+      CHECK(took[0] == took[1] && len[0] == len[1] && memcmp(got[0], got[1], len[0]) == 0, 178);
+    }
   }
 #endif
 

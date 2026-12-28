@@ -109,8 +109,8 @@ fn c_input(i: &Input) -> (BkImgToolInput, Vec<BkImgToolSample>) {
         Button::Middle => BK_IMG_BUTTON_MIDDLE,
         _ => BK_IMG_BUTTON_PRIMARY,
     };
-    // Mods and BK_UI_MOD_* share their bits
-    let m = |m: &Mods| m.bits() as u32;
+    // Mods has the BK_MOD_* bits
+    let m = |m: &Mods| m.bits();
     let mut e = BkImgToolInput {
         kind: 0,
         pointer: 0,

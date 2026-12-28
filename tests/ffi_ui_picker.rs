@@ -120,7 +120,7 @@ fn run_both(r: &mut Ui, c: *mut BkUi, picker: WidgetId, op: &Op) {
             }
             Op::Key(k, d, m) => {
                 let mods = [Mods::NONE, Mods::SHIFT, Mods::CTRL, Mods::CTRL | Mods::SHIFT][m as usize];
-                (i32::from(r.key(k, d, mods)), bk_ui_key(c, k, i32::from(d), u32::from(mods.bits())))
+                (i32::from(r.key(k, d, mods)), bk_ui_key(c, k, i32::from(d), mods.bits()))
             }
             Op::Text(t) => {
                 let (p, n) = s(t);

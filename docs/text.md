@@ -1153,7 +1153,7 @@ int main(void) {
 
   bk_ui_set_text_selection(ui, notes, 9, 13);          /* "kiln" */
   bk_ui_focus(ui, notes);
-  bk_ui_key(ui, BK_K_F, 1, BK_UI_MOD_CTRL);
+  bk_ui_key(ui, BK_K_F, 1, BK_MOD_CTRL);
   bk_ui_key(ui, BK_K_RETURN, 1, 0);
   uint8_t text[16];
   size_t n = 0;

@@ -364,6 +364,26 @@ def test_controls():
     assert u.focused == vp
 
 
+def test_an_events_mods_go_straight_into_key():
+    """For every combination of modifiers, `key` does what `handle_event` does with the event."""
+    seen = set()
+    for mods in range(16):
+        for code in (bk.K_LEFT, bk.K_a, bk.K_BACKSPACE):
+            event = bk.Event(bk.KEYDOWN, key=code, mods=mods)
+            got = []
+            for press in (lambda u: u.handle_event(event), lambda u: u.key(event.key, True, event.mods)):
+                u = ui.Ui(300, 200)
+                u.platform = "other"
+                field = u.add_text_input(u.root, "one two")
+                u.focus(field)
+                took = press(u)
+                u.type_text("X")
+                got.append((took, u.text(field)))
+            assert got[0] == got[1], (mods, code)
+            seen.add((code, got[0]))
+    assert len(seen) > 5, "the modifiers must make a difference"
+
+
 def test_focus_keys_pointer_and_events():
     u = ui.Ui(300, 200)
     col = u.add_column(u.root)

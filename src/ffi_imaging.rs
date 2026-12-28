@@ -172,8 +172,7 @@ pub struct BkImgMeta {
 
 /// The settings of long calls, shared between threads: the number of threads to use and a cancel flag any thread
 /// may set. The imaging calls take one (threads and cancel), and so do the `_ctl` forms of the long data, zip,
-/// compress and ECS calls (cancel only: they run on one thread). Free with `bk_control_free`. Before 0.36 it was
-/// `BkImgControl` with `bk_img_control_*` calls: those names stay as `#define`s until 0.37.
+/// compress and ECS calls (cancel only: they run on one thread). Free with `bk_control_free`.
 #[allow(dead_code)]
 pub struct BkControl {
     _private: [u8; 0],

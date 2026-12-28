@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Report where the C API, the Rust sources and the Python bindings stray from brightkiln's API conventions.
 
-    python3 scripts/audit_api.py           # from the repo: prints the report (dev/plan.md's inventory came from it)
+    python3 scripts/audit_api.py           # from the repo: prints the report (0.36's inventory came from it)
     python3 scripts/audit_api.py --check   # exits 1, naming each call, if a C call breaks the conventions
 
 `--check` (0.36; run by tests/api_conventions.rs) holds the C API to the conventions 0.36 set: every call returns

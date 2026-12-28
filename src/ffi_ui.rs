@@ -218,15 +218,6 @@ pub const BK_UI_DRAW_POP_CLIP: u32 = 5;
 /// can draw the text as a `BK_UI_DRAW_TEXT` until the glyphs come to C.
 pub const BK_UI_DRAW_LAYOUT: u32 = 6;
 
-/// `bk_ui_key` modifier bits (the bits the actions layer uses for chords; not the window's `BK_MOD_*` bits).
-pub const BK_UI_MOD_CTRL: u32 = 1;
-/// Shift.
-pub const BK_UI_MOD_SHIFT: u32 = 2;
-/// Alt (Option on macOS).
-pub const BK_UI_MOD_ALT: u32 = 4;
-/// Super (Command on macOS; acts like Ctrl for editing shortcuts).
-pub const BK_UI_MOD_SUPER: u32 = 8;
-
 /// A size rule for one axis: `BK_UI_SIZE_*` and its value.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -1911,15 +1902,12 @@ pub unsafe extern "C" fn bk_ui_key_nav(ui: *const BkUi) -> i32 {
     with(ui, |u| Ok(yes(u.key_nav())))
 }
 
-/// A key (`BK_K_*`) went down (`down` not 0) or up, with modifiers `mods` (`BK_UI_MOD_*` bits): 1 if the UI
-/// consumed it (the game should skip it), else 0.
+/// A key (`BK_K_*`) went down (`down` not 0) or up, with modifiers `mods` (`BK_MOD_*` bits, as in an event's
+/// `mods`): 1 if the UI consumed it (the game should skip it), else 0.
 #[no_mangle]
 pub unsafe extern "C" fn bk_ui_key(ui: *mut BkUi, code: i32, down: i32, mods: u32) -> i32 {
     with(ui, |u| {
-        let m = u8::try_from(mods)
-            .ok()
-            .and_then(Mods::from_bits)
-            .ok_or_else(|| invalid(format!("{mods:#x} is not a set of BK_UI_MOD_* bits")))?;
+        let m = Mods::from_bits(mods).ok_or_else(|| invalid(format!("{mods:#x} is not a set of BK_MOD_* bits")))?;
         Ok(yes(u.key(code, down != 0, m)))
     })
 }

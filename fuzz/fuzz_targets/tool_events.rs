@@ -102,7 +102,7 @@ fuzz_target!(|data: &[u8]| {
         t += (c % 8) as f64 * 0.1;
         let x = (a as f64 - 40.0) * lw / 176.0;
         let y = (b as f64 - 40.0) * lh / 176.0;
-        let mods = Mods::from_bits(c >> 4).unwrap_or(Mods::NONE);
+        let mods = Mods::from_bits(u32::from(c >> 4)).unwrap_or(Mods::NONE);
         let pointer = (c >> 3) as u32 & 1;
         let device = [Device::Mouse, Device::Pen, Device::Eraser, Device::Touch][(c & 3) as usize];
         let sample =

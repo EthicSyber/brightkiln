@@ -81,8 +81,6 @@ DRAW_KINDS = ("rect", "rect_outline", "text", "image", "push_clip", "pop_clip", 
 TEXT_ALIGNS = ("start", "end", "center", "justify")
 TEXT_OVERFLOWS = ("clip", "ellipsis")
 _SIZE_KINDS = ("fit", "fixed", "fill")
-# Window modifier bits (KMOD_SHIFT 1, KMOD_CTRL 2, ALT 4, SUPER 8) to the C API's BK_UI_MOD_* bits.
-_MODS = ((1, 2), (2, 1), (4, 4), (8, 8))
 
 
 class NoSuchWidget(ValueError):
@@ -2129,8 +2127,7 @@ class Ui:
             raise TypeError("mods must be an int of KMOD_* bits")
         if not 0 <= mods <= 15:
             raise ValueError("mods must be KMOD_* bits (0 to 15)")
-        bits = sum(c for w, c in _MODS if mods & w)
-        return _check(_L.bk_ui_key(self._handle, key, _bool(down, "down"), bits)) == 1
+        return _check(_L.bk_ui_key(self._handle, key, _bool(down, "down"), mods)) == 1
 
     def handle_actions(self, actions, nav):
         """Move focus and press widgets from `actions` (an `actions.Actions`, read as of its last update) through
@@ -2801,7 +2798,7 @@ class Ui:
             raise TypeError("mods must be an int of KMOD_* bits")
         if not 0 <= mods <= 15:
             raise ValueError("mods must be KMOD_* bits (0 to 15)")
-        _check(_L.bk_ui_set_modifiers(self._handle, sum(c for w, c in _MODS if mods & w)))
+        _check(_L.bk_ui_set_modifiers(self._handle, mods))
 
     def step(self, dt):
         """Advance the UI's clock by `dt` seconds (0 or more): call it on the fixed step. It times double clicks and

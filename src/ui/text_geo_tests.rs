@@ -775,7 +775,7 @@ fn fields_stay_consistent_through_random_events() {
         for i in 0..400 {
             r = r.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             let v = (r >> 33) as usize;
-            let mods = Mods::from_bits((v >> 8) as u8 & 15).unwrap();
+            let mods = Mods::from_bits((v >> 8) as u32 & 15).unwrap();
             match v % 9 {
                 0..=3 => key(&mut ui, keys[(v >> 4) % keys.len()], mods),
                 4 => {
@@ -1103,7 +1103,7 @@ fn chunked_lines_look_and_act_as_whole_ones() {
         for i in 0..250 {
             r = r.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             let v = (r >> 33) as usize;
-            let mods = Mods::from_bits((v >> 8) as u8 & 15).unwrap();
+            let mods = Mods::from_bits((v >> 8) as u32 & 15).unwrap();
             let text_x = ed(&w, b).scroll.offset[0];
             for (ui, id) in [(&mut c, a), (&mut w, b)] {
                 match v % 12 {

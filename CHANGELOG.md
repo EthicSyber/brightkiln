@@ -1,4 +1,29 @@
 # Changelog
+## 0.37.0 (unreleased)
+
+### Moving from 0.36
+
+- C: rebuild with the new header. A program built with 0.36's header and run on this library has its Ctrl taken for Shift in
+  `bk_ui_key`, `bk_ui_set_modifiers` and `BkImgToolInput`.
+- C: `BK_UI_MOD_*` still compile, as `#define`s of `BK_MOD_*`, and go in 0.38. Where the numbers 1 and 2 were written by hand
+  for those calls, swap them: Shift is 1 and Ctrl 2.
+- C: the names from before 0.36 are gone. `bk_particleset_*` is `bk_particle_set_*`, `bk_tilelayer_*` `bk_tile_layer_*`,
+  `bk_tilecollider_*` `bk_tile_collider_*`, `bk_soundboard_*` `bk_sound_board_*`, `bk_surface_draw_particleset` and
+  `bk_gpu_canvas_draw_particleset` end in `_particle_set`, and `BkImgControl` with `bk_img_control_*` is `BkControl` with
+  `bk_control_*`.
+- Rust: `Mods::bits` and `Mods::from_bits` are `u32`, no longer `u8`, and `CTRL` is 2 and `SHIFT` 1, no longer 1 and 2: check
+  numbers written by hand. The constants `BK_UI_MOD_*` are `BK_MOD_*`.
+- Python: nothing to change.
+
+### Input
+
+- One set of modifier bits: Shift 1, Ctrl 2, Alt 4, Super 8, as window events and Python's `KMOD_*` had them. The UI's keys, the
+  image tools and the actions' chords had Ctrl 1 and Shift 2, so an event's `mods` passed to `bk_ui_key` compiled and turned
+  Ctrl+C into Shift+C; now it can be passed as it is. C's `BK_MOD_*` no longer need `BK_WINDOW`. Rust gains
+  `InputEvent::modifiers` and `PointerState::modifiers`, which give a `Mods`. Bindings, shortcuts and scripts are saved with
+  names (`ctrl+s`), so files read as before.
+- C: the 94 `#define`s of names from before 0.36 are gone, as announced there.
+
 ## 0.36.1 (2026-12-27)
 
 Installing and polish. `pip install brightkiln` installs a ready-made wheel on macOS, Windows and Linux, the GPU renderer

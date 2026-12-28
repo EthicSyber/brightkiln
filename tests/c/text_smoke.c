@@ -210,7 +210,7 @@ int main(void) {
   while (bk_ui_poll(ui, &ev) == 1) {
   }
   CHECK(bk_ui_focus(ui, area) == BK_OK && bk_ui_set_text_selection(ui, area, 7, 7) == BK_OK, 108);
-  CHECK(bk_ui_key(ui, BK_K_RETURN, 1, BK_UI_MOD_CTRL) == 1, 109);
+  CHECK(bk_ui_key(ui, BK_K_RETURN, 1, BK_MOD_CTRL) == 1, 109);
   CHECK(bk_ui_poll(ui, &ev) == 1 && ev.kind == BK_UI_EVENT_LINK && ev.widget == area && ev.data == 42, 110);
   CHECK(bk_ui_undo(ui, area) == 1, 101); /* the link */
   CHECK(bk_ui_undo(ui, area) == 1, 102); /* the clearing */

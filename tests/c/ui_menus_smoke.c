@@ -68,7 +68,7 @@ int main(void) {
 
   /* Keyboard: Alt+F opens File, Down skips the separator... G chooses Show grid by its mnemonic. */
   uint32_t ev_widget;
-  CHECK(bk_ui_key(ui, BK_K_F, 1, BK_UI_MOD_ALT) == 1, 30);
+  CHECK(bk_ui_key(ui, BK_K_F, 1, BK_MOD_ALT) == 1, 30);
   size_t count = 0;
   uint32_t open[4];
   CHECK(bk_ui_open_menus(ui, open, 4, &count) == BK_OK && count == 1 && open[0] == file, 31);
@@ -96,7 +96,7 @@ int main(void) {
   CHECK(bk_ui_focus(ui, input) == BK_OK, 50);
   CHECK(bk_ui_key(ui, BK_K_G, 1, 0) == 1, 51);
   CHECK(bk_ui_type_text(ui, S("g")) == 1, 52);
-  CHECK(bk_ui_key(ui, BK_K_S, 1, BK_UI_MOD_CTRL) == 1, 53);
+  CHECK(bk_ui_key(ui, BK_K_S, 1, BK_MOD_CTRL) == 1, 53);
   CHECK(find(ui, BK_UI_EVENT_COMMAND, &ev_widget) == save && ev_widget == input, 54);
   CHECK(bk_ui_command_checked(ui, grid) == 1, 55); /* g went to the text */
   CHECK(bk_ui_key(ui, BK_K_MENU, 1, 0) == 1, 56);

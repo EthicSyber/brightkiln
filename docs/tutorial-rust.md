@@ -531,7 +531,7 @@ shows the desktop). A program that must run on a Mac should not depend on the to
 
 Every event carries `mods`, a bit mask of `BK_MOD_SHIFT`, `BK_MOD_CTRL`, `BK_MOD_ALT` and `BK_MOD_SUPER` (the Command
 key on macOS, the Windows key elsewhere): test one with `e.mods & BK_MOD_CTRL != 0`. `pointer_state().mods` gives the
-current mask.
+current mask. `e.modifiers()` gives the same as an `actions::Mods`, which the UI's `key` takes.
 
 ### Typed text is not the same as keys
 

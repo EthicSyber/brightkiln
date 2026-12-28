@@ -150,9 +150,11 @@ int main(void){
     if (bk_animation_update(NULL, 1.0) != BK_ERR_NULL || anim_frame(NULL) != 0) return 73;
     printf("sprite sheets and animations ok\n");
   }
-  /* Names joined before 0.36 stay as aliases until 0.37 (left out with BK_NO_DEPRECATED). */
-  if (bk_tilelayer_live_handles() != bk_tile_layer_live_handles()) return 90;
-  if (bk_particleset_live_handles() != bk_particle_set_live_handles()) return 91;
+  /* One set of modifier bits since 0.37, there without BK_WINDOW; the UI's old names stay as aliases until 0.38 (left out
+   * with BK_NO_DEPRECATED). */
+  if (BK_MOD_SHIFT != 1 || BK_MOD_CTRL != 2 || BK_MOD_ALT != 4 || BK_MOD_SUPER != 8) return 90;
+  if (BK_UI_MOD_SHIFT != BK_MOD_SHIFT || BK_UI_MOD_CTRL != BK_MOD_CTRL || BK_UI_MOD_ALT != BK_MOD_ALT ||
+      BK_UI_MOD_SUPER != BK_MOD_SUPER) return 91;
   /* Every object is a checked handle: a freed one is refused, never used. */
   {
     BkSurface *g = NULL;

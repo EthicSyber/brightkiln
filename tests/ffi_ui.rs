@@ -455,7 +455,7 @@ enum Input {
     Move(i32, i32),
     Button(i32, bool, i32, i32),
     Left,
-    Key(i32, bool, u8),
+    Key(i32, bool, u32),
     Type(String),
     Focus(u32),
 }
@@ -480,7 +480,7 @@ fn input() -> impl Strategy<Value = Input> {
         (0i32..400, 0i32..400).prop_map(|(x, y)| Input::Move(x, y)),
         (1i32..4, any::<bool>(), 0i32..400, 0i32..400).prop_map(|(b, d, x, y)| Input::Button(b, d, x, y)),
         Just(Input::Left),
-        (key, any::<bool>(), 0u8..16).prop_map(|(k, d, m)| Input::Key(k, d, m)),
+        (key, any::<bool>(), 0u32..16).prop_map(|(k, d, m)| Input::Key(k, d, m)),
         "[a-zé ]{0,3}".prop_map(Input::Type),
         (1u32..40).prop_map(Input::Focus),
     ]
@@ -496,9 +496,9 @@ fn apply(ui: &mut Ui, c: *mut BkUi, i: &Input) -> Result<(), TestCaseError> {
             ui.pointer_left();
             (BK_OK, unsafe { bk_ui_pointer_left(c) })
         }
-        Input::Key(k, d, m) => (i32::from(ui.key(*k, *d, Mods::from_bits(*m).unwrap())), unsafe {
-            bk_ui_key(c, *k, i32::from(*d), u32::from(*m))
-        }),
+        Input::Key(k, d, m) => {
+            (i32::from(ui.key(*k, *d, Mods::from_bits(*m).unwrap())), unsafe { bk_ui_key(c, *k, i32::from(*d), *m) })
+        }
         Input::Type(t) => {
             let (p, n) = s(t);
             (i32::from(ui.type_text(t)), unsafe { bk_ui_type_text(c, p, n) })
@@ -1179,12 +1179,12 @@ fn focus_keys_and_pointer() {
         assert_eq!(bk_ui_key(ui, BK_K_TAB, 0, 0), 1);
         assert_eq!(bk_ui_focused(ui, &mut f), 1);
         assert_eq!(f, a);
-        assert_eq!(bk_ui_key(ui, BK_K_TAB, 1, BK_UI_MOD_SHIFT), 1); // wraps backwards
+        assert_eq!(bk_ui_key(ui, BK_K_TAB, 1, BK_MOD_SHIFT), 1); // wraps backwards
         assert_eq!(bk_ui_focused(ui, &mut f), 1);
         assert_eq!(f, b);
         assert_eq!(bk_ui_key(ui, BK_K_TAB, 1, 16), BK_ERR_INVALID);
         assert_eq!(bk_ui_key(ui, BK_K_TAB, 1, 0x101), BK_ERR_INVALID);
-        assert_eq!(bk_ui_key(ui, BK_K_SPACE, 1, BK_UI_MOD_CTRL | BK_UI_MOD_ALT | BK_UI_MOD_SUPER), 1);
+        assert_eq!(bk_ui_key(ui, BK_K_SPACE, 1, BK_MOD_CTRL | BK_MOD_ALT | BK_MOD_SUPER), 1);
         assert_eq!(bk_ui_clicked(ui, b), 1);
         assert_eq!(bk_ui_clicked(ui, a), 0);
         assert_eq!(bk_ui_key(ui, BK_K_ESCAPE, 1, 0), 1);
@@ -1342,6 +1342,56 @@ fn wrapping_labels_come_line_by_line() {
 #[cfg(feature = "window")]
 fn ev(kind: u32, a: i32, b: i32, c: i32) -> InputEvent {
     InputEvent { kind, a, b, c, ..Default::default() }
+}
+
+/// An event's `mods` go straight into `bk_ui_key` (one set of bits since 0.37): for each of the 16 combinations the
+/// key does what the event does through `bk_ui_handle_event`, and what Rust does with the event.
+#[cfg(feature = "window")]
+#[test]
+fn an_events_mods_are_the_ui_keys_mods() {
+    assert_eq!([BK_MOD_SHIFT, BK_MOD_CTRL, BK_MOD_ALT, BK_MOD_SUPER], [1, 2, 4, 8]);
+    let mut results = std::collections::HashSet::new();
+    for mods in 0..16u32 {
+        for code in [BK_K_A, BK_K_LEFT, BK_K_HOME, BK_K_BACKSPACE, BK_K_Z] {
+            let e = InputEvent { mods, ..ev(BK_EV_KEYDOWN, code, -1, 0) };
+            assert_eq!(e.modifiers(), Mods::from_bits(mods).unwrap());
+            // each of the three presses the key, then types over whatever it selected
+            let mut rust = Ui::new(300, 200);
+            rust.set_platform(brightkiln::ui::Platform::Other);
+            let field = rust.add_text_input(rust.root(), "one two three").unwrap();
+            rust.focus(field).unwrap();
+            let took = i32::from(rust.handle_event(&e));
+            rust.type_text("X");
+            let want = (took, rust.text(field).map(str::to_string));
+            for by_event in [true, false] {
+                let ui = new_ui(300, 200);
+                unsafe {
+                    let mut ti = 0;
+                    let (p, n) = s("one two three");
+                    assert_eq!(bk_ui_add_text_input(ui, BK_UI_ROOT, p, n, &mut ti), BK_OK);
+                    assert_eq!(bk_ui_focus(ui, ti), BK_OK);
+                    assert_eq!(bk_ui_set_platform(ui, BK_UI_PLATFORM_OTHER), BK_OK);
+                    let took = if by_event { bk_ui_handle_event(ui, &e) } else { bk_ui_key(ui, code, 1, e.mods) };
+                    let (p, n) = s("X");
+                    bk_ui_type_text(ui, p, n);
+                    assert_eq!((took, c_text(ui, ti)), want, "mods {mods}, key {code}, by event {by_event}");
+                    bk_ui_free(ui);
+                }
+            }
+            results.insert((code, want));
+        }
+    }
+    assert!(results.len() > 8, "the modifiers must make a difference: {results:?}");
+    // bits that are no modifier are refused by the calls and left out of an event's modifiers
+    let ui = new_ui(300, 200);
+    unsafe {
+        assert_eq!(bk_ui_key(ui, BK_K_A, 1, 16), BK_ERR_INVALID);
+        assert_eq!(bk_ui_set_modifiers(ui, 1 << 31), BK_ERR_INVALID);
+        bk_ui_free(ui);
+    }
+    let odd = InputEvent { mods: 16 | BK_MOD_CTRL, ..Default::default() };
+    assert_eq!(odd.modifiers(), Mods::CTRL);
+    assert_eq!(PointerState { mods: 32 | BK_MOD_SHIFT, ..Default::default() }.modifiers(), Mods::SHIFT);
 }
 
 #[cfg(feature = "window")]
@@ -2083,8 +2133,8 @@ fn same_view(ui: &mut Ui, c: *mut BkUi, v: u32) -> Result<(), TestCaseError> {
 
 #[derive(Clone, Debug)]
 enum ViewInput {
-    Key(i32, u8),
-    Click(i32, i32, u8),
+    Key(i32, u32),
+    Click(i32, i32, u32),
     Wheel(i8),
     Step,
     Invalidate,
@@ -2105,8 +2155,8 @@ fn view_input() -> impl Strategy<Value = ViewInput> {
         BK_K_A,
     ]);
     prop_oneof![
-        (key, 0u8..4).prop_map(|(k, m)| ViewInput::Key(k, m)),
-        (0i32..360, 0i32..300, 0u8..4).prop_map(|(x, y, m)| ViewInput::Click(x, y, m)),
+        (key, 0u32..4).prop_map(|(k, m)| ViewInput::Key(k, m)),
+        (0i32..360, 0i32..300, 0u32..4).prop_map(|(x, y, m)| ViewInput::Click(x, y, m)),
         (-3i8..4).prop_map(ViewInput::Wheel),
         Just(ViewInput::Step),
         Just(ViewInput::Invalidate),
@@ -2128,13 +2178,13 @@ proptest! {
                     let mods = Mods::from_bits(m).unwrap();
                     let r = i32::from(ui.key(code, true, mods));
                     ui.key(code, false, mods);
-                    let g = unsafe { bk_ui_key(c, code, 1, u32::from(m)) };
-                    unsafe { bk_ui_key(c, code, 0, u32::from(m)) };
+                    let g = unsafe { bk_ui_key(c, code, 1, m) };
+                    unsafe { bk_ui_key(c, code, 0, m) };
                     (r, g)
                 }
                 ViewInput::Click(x, y, m) => {
                     ui.set_modifiers(Mods::from_bits(m).unwrap());
-                    prop_assert_eq!(unsafe { bk_ui_set_modifiers(c, u32::from(m)) }, BK_OK);
+                    prop_assert_eq!(unsafe { bk_ui_set_modifiers(c, m) }, BK_OK);
                     let r = i32::from(ui.pointer_button(1, true, x, y)) + i32::from(ui.pointer_button(1, false, x, y));
                     let g = unsafe { bk_ui_pointer_button(c, 1, 1, x, y) + bk_ui_pointer_button(c, 1, 0, x, y) };
                     (r, g)
@@ -2355,8 +2405,8 @@ fn callbacks_cannot_call_back_into_their_ui() {
         let (p, l) = s("copy me");
         assert_eq!(bk_ui_add_text_input(c, BK_UI_ROOT, p, l, &mut t), BK_OK);
         assert_eq!(bk_ui_focus(c, t), BK_OK);
-        assert_eq!(bk_ui_key(c, BK_K_A, 1, BK_UI_MOD_CTRL), 1);
-        assert_eq!(bk_ui_key(c, BK_K_C, 1, BK_UI_MOD_CTRL), 1);
+        assert_eq!(bk_ui_key(c, BK_K_A, 1, BK_MOD_CTRL), 1);
+        assert_eq!(bk_ui_key(c, BK_K_C, 1, BK_MOD_CTRL), 1);
         {
             let inner = INNER.lock().unwrap();
             assert_eq!(inner.len(), 1);
@@ -2396,7 +2446,7 @@ unsafe extern "C" fn board_set(user: *mut std::ffi::c_void, text: *const c_char,
 #[derive(Clone, Debug)]
 enum Edit {
     Type(String),
-    Key(i32, u8),
+    Key(i32, u32),
     Replace(usize, usize, String),
     Select(usize, usize),
     Undo,
@@ -2427,7 +2477,7 @@ fn edit() -> impl Strategy<Value = Edit> {
     ]);
     prop_oneof![
         "[a-c é\n]{0,6}".prop_map(Edit::Type),
-        (key, 0u8..4).prop_map(|(k, m)| Edit::Key(k, m)),
+        (key, 0u32..4).prop_map(|(k, m)| Edit::Key(k, m)),
         (0usize..40, 0usize..40, "[xy\n]{0,3}").prop_map(|(a, b, t)| Edit::Replace(a, b, t)),
         (0usize..40, 0usize..40).prop_map(|(a, b)| Edit::Select(a, b)),
         Just(Edit::Undo),
@@ -2473,7 +2523,7 @@ proptest! {
                     Edit::Type(x) => { let (p, l) = s(x); (i32::from(ui.type_text(x)), bk_ui_type_text(c, p, l)) }
                     Edit::Key(k, m) => {
                         let mods = Mods::from_bits(*m).unwrap();
-                        (i32::from(ui.key(*k, true, mods)), bk_ui_key(c, *k, 1, u32::from(*m)))
+                        (i32::from(ui.key(*k, true, mods)), bk_ui_key(c, *k, 1, *m))
                     }
                     Edit::Replace(a, b, x) => {
                         let (p, l) = s(x);
