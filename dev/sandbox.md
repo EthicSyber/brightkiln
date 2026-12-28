@@ -2496,6 +2496,12 @@ GitHub). None of this applies on the maintainer's Mac.
 - The window tests need `libx11-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev xvfb xdotool
   mesa-vulkan-drivers` and python-xlib. Listing a system's crates before and after: `cargo metadata --filter-platform`.
 
+- Windows' window tests run here with Wine: `apt-get install gcc-mingw-w64-x86-64 wine wine64 xvfb`, `mkdir -p /run/user/0`
+  (wineserver crashes without it), build with `--target x86_64-pc-windows-gnu`, run the .exe with `xvfb-run -a wine`. Wine's
+  video modes trip an assertion in winit: leave `video_modes` out of the test in a throwaway copy.
+- winit 0.30 hands out one redraw a turn on Windows, and the window drawn last kept getting it: `tests/window_loop.rs` hung in
+  CI there alone (2c).
+
 ## Web Kiln (0.37 3)
 
 - The `html` feature is not in `--no-default-features` runs: the headless test step of CI and `test_all.sh`, the sanitizer and
@@ -2503,6 +2509,8 @@ GitHub). None of this applies on the maintainer's Mac.
 - The standards' sites are blocked here; `scripts/fetch_web_data.sh` is run on the Mac and its tarball attached.
 - A test over all 1.1 million characters in all 40 encodings took 67 s unoptimized: past U+2FFFF only gb18030 has any, so the
   others see a few there, and the encodings are shared out over threads (12 s).
+- html5lib-tests' tokenizer cases need a start state and a last start tag, which the public reader does not take: they run as
+  the lib's own tests (`data::html`), the rest in `tests/web_html.rs`.
 - `encoding_rs` in a scratch crate outside the repo is a third opinion on the encodings.
 
 ## The 0.36.1 release

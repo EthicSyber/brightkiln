@@ -21,6 +21,9 @@
 //! CSV reads into an array of rows ([`Document::read_csv`]): arrays of fields, or objects keyed by a header row
 //! ([`CsvOptions::header`]); fields are strings unless [`CsvOptions::infer`] types them.
 //!
+//! HTML reads as a stream of tokens, exactly as browsers read it (`HtmlReader`, with the `html` feature); the tree comes
+//! later in 0.37.
+//!
 //! Rust types map to and from documents through [`ToData`] and [`FromData`] ([`Document::map`], [`from_json`],
 //! [`to_json`]); [`bk_data_struct!`](crate::bk_data_struct) and [`bk_data_enum!`](crate::bk_data_enum) implement
 //! them for your own types, and mapping errors name the path to the value (`players[2].hp`).
@@ -44,6 +47,8 @@ mod build;
 pub(crate) mod csv;
 mod error;
 mod events;
+#[cfg(feature = "html")]
+mod html;
 pub(crate) mod json;
 mod map;
 mod tree;
@@ -56,6 +61,8 @@ pub use build::DocBuilder;
 pub use csv::{CsvEvent, CsvReader};
 pub use error::{DataError, ErrorKind, Pos};
 pub use events::{Events, NodeEvents, PullReader};
+#[cfg(feature = "html")]
+pub use html::{HtmlAttr, HtmlError, HtmlEvent, HtmlOptions, HtmlReader};
 pub use json::{Event, JsonReader, Step};
 #[doc(hidden)]
 pub use map::__macro;
@@ -119,6 +126,9 @@ pub struct ReadOptions {
     pub xml: XmlOptions,
     /// How CSV is laid out and typed.
     pub csv: CsvOptions,
+    /// How HTML is read.
+    #[cfg(feature = "html")]
+    pub html: HtmlOptions,
 }
 
 /// What reading XML keeps. By default everything is kept as written: comments, CDATA sections, processing

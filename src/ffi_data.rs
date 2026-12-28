@@ -535,6 +535,8 @@ fn options(p: *const BkDataOptions) -> Result<(ReadOptions, WriteOptions), i32> 
             namespaces: flag(o.xml_namespaces, "xml_namespaces")?,
         },
         csv,
+        #[cfg(feature = "html")]
+        html: Default::default(),
     };
     let w = WriteOptions {
         indent: o.indent as usize,

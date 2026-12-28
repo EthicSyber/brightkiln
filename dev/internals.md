@@ -1966,3 +1966,24 @@ module others will reuse.
 - Tests: `tests/support/encoding_ref.rs` is the standard's text written out a byte at a time with its queue, sharing nothing with
   the library; the integration test and the fuzz target `web_encoding` both use it. `scripts/gen_wpt_fixtures.js` runs
   web-platform-tests' scripts in Node with a recording `TextDecoder` and writes what they expect as JSON.
+
+## The HTML tokenizer (`src/data/html/`, 0.37 3b)
+
+- `Tokenizer` is the standard's state machine on decoded text. `peek` shows the next character (a CR as LF; the LF after a CR
+  is dropped by the next `peek`), `bump` takes it; not taking it is the standard's "reconsume". Input can end anywhere: a
+  state that finds nothing returns `Flow::More` and is run again. Only three places look further ahead (`ahead`, for `--`,
+  `DOCTYPE`, `[CDATA[`, `PUBLIC` and `SYSTEM`, and `find_reference`), and take nothing until they know.
+- States the standard repeats per kind are one with a parameter: `RawLessThan`, `RawEndOpen` and `RawEndName` for title, style,
+  script and escaped script text; `Escaped(n)` and `DoubleEscaped(n)` with the hyphens just seen; `DoctypeId(id, quote)`.
+- `eof_state` answers for the states that say something about the input's end. The others get `char::MAX`, which is "anything
+  else" to them, and none of them stores it.
+- Runs of plain characters are copied whole (`text_run`, `field_run`); NUL and CR end every run, so only single characters need
+  their rules.
+- Errors are at `here`, the character looked at and not taken. That is html5lib's convention but for two that it puts at a
+  character already taken: an end tag's `>` and the last `[` of `<![CDATA[`. Its columns count UTF-16 units, ours characters.
+- A NUL in a processing instruction's data becomes U+FFFD with an error. The standard's text of 2026-12-28 has no rule for it there;
+  web-platform-tests expects U+FFFD.
+- `HtmlReader` has no tree, so `Foreign` follows only `svg`, `math` and the elements in them whose content is HTML, to know
+  whether `<title>` is text and `<![CDATA[` a section.
+- `entities.rs` (`scripts/gen_entities.py`): the names in byte order in one string. `find_reference` narrows the range of names
+  that start with what was read, a character at a time.

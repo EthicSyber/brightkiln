@@ -31,7 +31,12 @@
   minds byte order marks, `decode_strict` and `encode_strict` say where the first problem is, `Encoding::encode` writes missing
   characters as `&#1234;` as forms do, and `Decoder` and `Encoder` take input a piece at a time. The new `html` feature holds
   the web modules and is on by default.
-- The license line gains `BSD-3-Clause`, for the standard's encoding tables; the notice is in the wheel too.
+- `data::HtmlReader` reads HTML a piece at a time, as browsers do: every state of the HTML Standard's tokenizer (its new
+  processing instructions included), all 2,231 named character references, and the page's encoding found from its byte order
+  mark, `HtmlOptions::encoding` or its own `<meta>`. Bad markup never fails, only limits do; the errors the standard names are
+  listed with their places if asked for (`HtmlOptions::max_errors`). `Encoding::from_html` finds the encoding alone. The tree
+  follows in the next piece.
+- The license line gains `BSD-3-Clause`, for the standards' tables of encodings and references; the notice is in the wheel too.
 
 ### Windows
 

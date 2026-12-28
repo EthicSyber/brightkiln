@@ -455,6 +455,8 @@ pull_reader!(JsonReader, Event);
 pull_reader!(XmlReader, XmlEvent);
 pull_reader!(CsvReader, CsvEvent);
 pull_reader!(BinaryReader, Event);
+#[cfg(feature = "html")]
+pull_reader!(super::HtmlReader, super::HtmlEvent);
 
 const CHUNK: usize = 64 * 1024;
 

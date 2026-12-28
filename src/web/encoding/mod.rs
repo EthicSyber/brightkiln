@@ -26,6 +26,7 @@
 
 mod decode;
 mod encode;
+mod sniff;
 mod tables;
 
 pub use decode::{DecodeError, Decoded, Decoder};
