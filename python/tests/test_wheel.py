@@ -100,7 +100,7 @@ def test_every_crates_licence_is_there(wheel, tmp_path):
     with zipfile.ZipFile(wheel) as z:
         text = z.read(next(n for n in z.namelist() if n.endswith("THIRD-PARTY.txt"))).decode()
     listed = text.split("=" * 80)[0]
-    assert re.search(r"^wgpu \d", listed, re.M) and re.search(r"^winit 0\.29\.15: Apache-2.0", listed, re.M)
+    assert re.search(r"^wgpu \d", listed, re.M) and re.search(r"^winit 0\.30\.13: Apache-2.0", listed, re.M)
     assert not re.search(r"^(brightkiln|image|proptest) \d", listed, re.M)  # itself, and what only its tests use
     crate = {"name": "a", "version": "1.0.0", "repository": None, "authors": ["Ann"],
              "manifest_path": str(tmp_path / "Cargo.toml")}

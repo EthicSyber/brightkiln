@@ -42,6 +42,10 @@ jobs:
         run: cargo test --no-default-features --tests --no-fail-fast   # the doc tests are the docs job's
       - if: success() || failure()
         run: cargo test --tests --no-fail-fast
+      # Real windows on every system: a window that cannot open is a failure here, not a skip.
+      - if: success() || failure()
+        env: { BRIGHTKILN_REQUIRE_DISPLAY: "1" }
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} cargo test --test window_loop
       - name: golden-image diffs on failure
         if: failure()
         uses: actions/upload-artifact@v7

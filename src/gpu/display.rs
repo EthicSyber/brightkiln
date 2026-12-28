@@ -149,6 +149,8 @@ impl GpuDisplay {
         // If anything below fails, the window must not linger on screen.
         let d = Self::build_on(window.clone(), opts, ctx).inspect_err(|_| window.set_visible(false))?;
         register_window(&d.window, &d.input);
+        #[cfg(target_os = "macos")]
+        crate::platform::fullscreen::watch();
         let id = d.id();
         OPEN_CONTEXTS.with(|c| {
             let mut c = c.borrow_mut();
@@ -636,6 +638,13 @@ impl GpuDisplay {
             self.surface.configure(&self.ctx.device, &self.config);
         }
         self.canvas.flush()?;
+
+        // While macOS switches a window into or out of its fullscreen it may show none of what it was given, and waiting
+        // for a picture to come free then stops the whole program, the switch included.
+        #[cfg(target_os = "macos")]
+        if crate::platform::fullscreen::switching(&self.window) {
+            return Ok(false);
+        }
 
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(f) | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,

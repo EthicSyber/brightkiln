@@ -1,6 +1,6 @@
-/* Checks what src/platform/drag/mac.rs asks of AppKit against Apple's SDK: its constants and structures, and for every
+/* Checks what src/platform's drag/mac.rs, app.rs and fullscreen.rs ask of AppKit against Apple's SDK: its constants and structures, and for every
  * message it sends, the types of the method's result and arguments as the Objective-C runtime has them. Compiled and
- * run by scripts/check_platform_decls.sh on macOS. Keep it in step with mac.rs. */
+ * run by scripts/check_platform_decls.sh on macOS. Keep it in step with them. */
 #import <AppKit/AppKit.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
@@ -10,12 +10,13 @@
 
 _Static_assert(sizeof(NSPoint) == 16 && offsetof(NSPoint, y) == 8 && sizeof(NSRect) == 32, "NSPoint, NSRect");
 _Static_assert(sizeof(NSInteger) == 8 && sizeof(NSUInteger) == 8 && sizeof(BOOL) == 1, "integers");
-_Static_assert(NSEventTypeLeftMouseDown == 1 && NSEventTypeLeftMouseDragged == 6, "event types");
+_Static_assert(NSEventTypeLeftMouseDown == 1 && NSEventTypeLeftMouseDragged == 6 && NSEventTypeApplicationDefined == 15,
+               "event types");
 _Static_assert(NSDragOperationCopy == 1, "NSDragOperationCopy");
 /* The runtime's own calls take and give pointers alone, but for a size and yes or no. */
 _Static_assert(sizeof(Class) == 8 && sizeof(SEL) == 8 && sizeof(IMP) == 8 && sizeof(id) == 8, "pointers");
 
-/* One letter a type: @ object, v nothing, i a BOOL, q and Q integers, d and f floats, P a point, R a rectangle, * text. */
+/* One letter a type: @ object, v nothing, i a BOOL, q and Q integers, d and f floats, P a point, R a rectangle, * text, : a selector, s a short. */
 static char letter(const char *t) {
   while (strchr("rnNoORV", *t) && *t) t++;
   if (strncmp(t, "{CGPoint", 8) == 0) return 'P';
@@ -50,6 +51,12 @@ int main(void) {
       {"NSEvent", "type", 0, "Q"},
       {"NSEvent", "mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:",
        1, "@QPQdq@qqf"},
+      {"NSApplication", "stop:", 0, "v@"}, {"NSApplication", "postEvent:atStart:", 0, "v@i"},
+      {"NSApplication", "windows", 0, "@"}, {"NSArray", "array", 1, "@"},
+      {"NSEvent", "otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:", 1,
+       "@QPQdq@sqq"},
+      {"NSNotificationCenter", "defaultCenter", 1, "@"},
+      {"NSNotificationCenter", "addObserver:selector:name:object:", 0, "v@:@@"}, {"NSNotification", "object", 0, "@"},
       {"NSProcessInfo", "processInfo", 1, "@"}, {"NSProcessInfo", "systemUptime", 0, "d"},
     };
     int bad = 0;

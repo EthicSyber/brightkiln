@@ -16,12 +16,24 @@
 
 // The system's own calls are declared in here; they are not part of the C interface (cbindgen: ignore)
 /// cbindgen:ignore
+#[cfg(all(target_os = "macos", feature = "window"))]
+pub(crate) mod app;
+// The system's own calls are declared in here; they are not part of the C interface (cbindgen: ignore)
+/// cbindgen:ignore
 #[cfg(feature = "window")]
 pub(crate) mod drag;
 // The system's own calls are declared in here; they are not part of the C interface (cbindgen: ignore)
 /// cbindgen:ignore
+#[cfg(all(target_os = "macos", feature = "window", feature = "gpu"))]
+pub(crate) mod fullscreen;
+// The system's own calls are declared in here; they are not part of the C interface (cbindgen: ignore)
+/// cbindgen:ignore
 #[cfg(feature = "window")]
 pub(crate) mod monitor;
+// The system's own calls are declared in here; they are not part of the C interface (cbindgen: ignore)
+/// cbindgen:ignore
+#[cfg(all(target_os = "macos", feature = "window"))]
+pub(crate) mod objc;
 mod posix_tz;
 // The system's own calls are declared in here; they are not part of the C interface (cbindgen: ignore)
 /// cbindgen:ignore

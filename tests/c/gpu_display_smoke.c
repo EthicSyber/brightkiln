@@ -72,10 +72,11 @@ static int run_many(void) {
   memset(&m, 0, sizeof m);
   m.main = NULL;
   bk_gpu_window_open(120, 90, "gpu smoke run main", &m.main);
+  /* One wide and one tall: neither can cover the other, as a covered window is not drawn. */
   m.gextra = NULL;
-  bk_gpu_window_open(80, 60, "gpu smoke run extra", &m.gextra);
+  bk_gpu_window_open(200, 60, "gpu smoke run extra", &m.gextra);
   m.sextra = NULL;
-  bk_display_open(80, 60, "gpu smoke run software extra", &m.sextra);
+  bk_display_open(80, 200, "gpu smoke run software extra", &m.sextra);
   CHECK(m.main != NULL && m.gextra != NULL && m.sextra != NULL, 70);
   BkGpuFrameFn bad = {&m, NULL, many_release};
   CHECK(bk_gpu_window_set_on_frame(m.gextra, &bad) == BK_ERR_INVALID && m.released == 0, 71);

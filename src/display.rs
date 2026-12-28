@@ -17,14 +17,16 @@ use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use winit::error::EventLoopError;
-use winit::event::{ElementState, Event, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
-use winit::event_loop::{ControlFlow, EventLoop, EventLoopBuilder, EventLoopWindowTarget};
+use winit::application::ApplicationHandler;
+use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{ModifiersState, PhysicalKey};
-use winit::platform::pump_events::{EventLoopExtPumpEvents, PumpStatus};
+use winit::platform::pump_events::EventLoopExtPumpEvents;
+#[cfg(target_os = "macos")]
+use winit::platform::pump_events::PumpStatus;
 use winit::platform::run_on_demand::EventLoopExtRunOnDemand;
 use winit::platform::scancode::PhysicalKeyExtScancode;
-use winit::window::{Window, WindowBuilder, WindowId};
+use winit::window::{Window, WindowAttributes, WindowId};
 
 use crate::window_size::{
     check_limits, check_window_mode, follow_size, logical_size, sort_video_modes, MonitorInfo, VideoMode,
@@ -176,6 +178,9 @@ struct Session {
     // None before the first window opens, and while a `run()` loop holds it (`made` tells the two apart).
     event_loop: Option<EventLoop<()>>,
     made: bool,
+    // Whether it has been polled since it was made or last run.
+    #[cfg(target_os = "macos")]
+    polled: bool,
     windows: Vec<Entry>,
 }
 
@@ -204,7 +209,7 @@ fn build_event_loop() -> Result<EventLoop<()>, String> {
             }
         }
     }
-    EventLoopBuilder::new().build().map_err(|e| match e {
+    EventLoop::new().map_err(|e| match e {
         winit::error::EventLoopError::NotSupported(_) => {
             "could not connect to the display server (is a display available, and is DISPLAY or WAYLAND_DISPLAY set?)"
                 .to_string()
@@ -213,15 +218,44 @@ fn build_event_loop() -> Result<EventLoop<()>, String> {
     })
 }
 
+/// Where a window is made: on the idle event loop, or inside a running `run()` loop.
+pub(crate) enum Opener<'a> {
+    Idle(&'a EventLoop<()>),
+    Running(&'a ActiveEventLoop),
+}
+
+impl Opener<'_> {
+    // winit would rather have every window made inside a running loop; `Display::open` has none, and programs use the
+    // window before they first poll. winit 0.31 has no such call.
+    #[allow(deprecated)]
+    fn create(&self, a: WindowAttributes) -> Result<Window, winit::error::OsError> {
+        match self {
+            Opener::Idle(el) => el.create_window(a),
+            Opener::Running(el) => el.create_window(a),
+        }
+    }
+}
+
+/// Hands the window system's events to a closure: a window's event, or `None` when the loop is about to wait.
+struct Handler<F>(F);
+
+impl<F: FnMut(Option<(WindowId, WindowEvent)>, &ActiveEventLoop)> ApplicationHandler for Handler<F> {
+    fn resumed(&mut self, _: &ActiveEventLoop) {}
+    fn window_event(&mut self, el: &ActiveEventLoop, id: WindowId, ev: WindowEvent) {
+        (self.0)(Some((id, ev)), el);
+    }
+    fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        (self.0)(None, el);
+    }
+}
+
 /// Call `f` with the session's event loop (made on first use), to create a window on it. Inside a running
 /// `run()` loop, `f` gets that loop instead, so windows can be opened from its callbacks.
-pub(crate) fn with_event_loop<R, E: From<String>>(
-    f: impl FnOnce(&EventLoopWindowTarget<()>) -> Result<R, E>,
-) -> Result<R, E> {
+pub(crate) fn with_event_loop<R, E: From<String>>(f: impl FnOnce(&Opener<'_>) -> Result<R, E>) -> Result<R, E> {
     let running = RUNNING_TARGET.with(Cell::get);
     if !running.is_null() {
         // SAFETY: set only while the running loop's callback, which lent it, is on the stack (`TargetGuard`).
-        return f(unsafe { &*running });
+        return f(&Opener::Running(unsafe { &*running }));
     }
     SESSION.with(|s| {
         let mut s = s.borrow_mut();
@@ -233,7 +267,7 @@ pub(crate) fn with_event_loop<R, E: From<String>>(
             s.made = true;
         }
         match s.event_loop.as_ref() {
-            Some(el) => f(el),
+            Some(el) => f(&Opener::Idle(el)),
             None => Err(E::from(OPEN_WHILE_RUNNING_ERROR.to_string())),
         }
     })
@@ -275,16 +309,49 @@ pub(crate) fn return_event_loop(el: EventLoop<()>) {
 pub(crate) fn pump_events() {
     SESSION.with(|s| {
         let mut s = s.borrow_mut();
+        #[cfg(target_os = "macos")]
+        {
+            s.polled |= s.event_loop.is_some();
+        }
         let Session { event_loop, windows, .. } = &mut *s;
         if let Some(el) = event_loop.as_mut() {
-            let _ = el.pump_events(Some(Duration::ZERO), |ev, _| {
-                if let Event::WindowEvent { window_id, event } = ev {
-                    route(windows, window_id, &event);
+            let mut handler = Handler(|ev: Option<(WindowId, WindowEvent)>, _: &ActiveEventLoop| {
+                if let Some((id, event)) = ev {
+                    route(windows, id, &event);
                 }
             });
+            let _ = el.pump_app_events(Some(Duration::ZERO), &mut handler);
+            for (id, evs) in missed_events(windows) {
+                let input = windows.iter().find(|e| e.id == id).and_then(|e| e.input.upgrade());
+                let Some(input) = input else { continue };
+                let Ok(mut i) = input.try_borrow_mut() else { continue };
+                evs.into_iter().for_each(|e| i.enqueue(e));
+            }
         }
     });
     advance_modes();
+}
+
+/// Whether the window system drops what a window sends while no loop runs. On macOS a size or focus changed by a call
+/// between two pumps is told at once, inside that call, and winit (0.30) keeps no event it cannot hand over. X11 and
+/// Windows keep theirs, and there a window's state can be ahead of its events: looking would tell them twice.
+const DROPS_EVENTS: bool = cfg!(target_os = "macos");
+
+/// What the windows went through without an event since last asked, by window (see [`Input::missed`]). Asked between
+/// pumps only: inside one, an event may still be on its way.
+fn missed_events(windows: &[Entry]) -> Vec<(WindowId, Vec<InputEvent>)> {
+    if !DROPS_EVENTS {
+        return Vec::new();
+    }
+    windows
+        .iter()
+        .filter_map(|e| {
+            let size = e.window.inner_size();
+            let now = Told { size: (size.width, size.height), scale: e.window.scale_factor() };
+            let ev = e.input.upgrade()?.try_borrow_mut().ok()?.missed(now, e.window.has_focus());
+            (!ev.is_empty()).then_some((e.id, ev))
+        })
+        .collect()
 }
 
 /// Route an event for a window that a `run()` loop is not drawing to that window's queue.
@@ -297,15 +364,46 @@ pub(crate) fn route_event(id: WindowId, ev: &WindowEvent) {
 }
 
 fn route(windows: &[Entry], id: WindowId, ev: &WindowEvent) {
-    let Some(entry) = windows.iter().find(|e| e.id == id) else { return }; // a window that has just closed
-    let Some(input) = entry.input.upgrade() else { return };
+    let Some(input) = windows.iter().find(|e| e.id == id).and_then(|e| e.input.upgrade()) else { return };
+    let evs = translated(windows, id, ev);
     let Ok(mut inp) = input.try_borrow_mut() else { return };
+    evs.into_iter().for_each(|e| inp.enqueue(e));
+}
+
+/// What an event of an open window is to the program (nothing for a window that has just closed).
+fn translated(windows: &[Entry], id: WindowId, ev: &WindowEvent) -> Vec<InputEvent> {
+    let Some(entry) = windows.iter().find(|e| e.id == id) else { return Vec::new() };
+    let Some(input) = entry.input.upgrade() else { return Vec::new() };
+    let Ok(mut inp) = input.try_borrow_mut() else { return Vec::new() };
     inp.set_scale(entry.window.scale_factor());
     let size = entry.window.inner_size();
     let shown = inp.shown;
-    for e in inp.translate(ev, (size.width, size.height), shown) {
-        inp.enqueue(e);
+    inp.translate(ev, (size.width, size.height), shown)
+}
+
+/// Ends a polling session, for a `run()` loop to follow: on macOS winit counts one as a loop still running until it is
+/// told to exit, which would close every open window. Returns the events that came meanwhile.
+#[cfg(target_os = "macos")]
+fn end_polling(el: &mut EventLoop<()>) -> Result<Vec<(WindowId, Vec<InputEvent>)>, String> {
+    let mut came = Vec::new();
+    if !SESSION.with(|s| std::mem::take(&mut s.borrow_mut().polled)) {
+        return Ok(came);
     }
+    let _unlisted = crate::platform::app::Unlisted::new().ok_or("the application's windows cannot be kept open")?;
+    SESSION.with(|s| {
+        let s = s.borrow();
+        let mut leave = Handler(|ev: Option<(WindowId, WindowEvent)>, el: &ActiveEventLoop| {
+            if let Some((id, ev)) = ev {
+                came.push((id, translated(&s.windows, id, &ev)));
+            }
+            el.exit();
+        });
+        // The first ends it; a few more in case the system has the program wait in between.
+        let ended = (0..16)
+            .any(|_| matches!(el.pump_app_events(Some(Duration::from_millis(50)), &mut leave), PumpStatus::Exit(_)));
+        ended.then_some(()).ok_or("the polling loop did not end")
+    })?;
+    Ok(came)
 }
 
 /// A window's next event: its queue first, else pump the window system once (filling every window's queue).
@@ -386,12 +484,8 @@ pub(crate) fn max_limit(m: (u32, u32)) -> Option<winit::dpi::LogicalSize<u32>> {
     (m != (0, 0)).then(|| winit::dpi::LogicalSize::new(side(m.0), side(m.1)))
 }
 
-pub(crate) fn create_window(
-    el: &EventLoopWindowTarget<()>,
-    o: &WindowOptions,
-    title: &str,
-) -> Result<Arc<Window>, String> {
-    let mut b = WindowBuilder::new()
+pub(crate) fn create_window(el: &Opener<'_>, o: &WindowOptions, title: &str) -> Result<Arc<Window>, String> {
+    let mut b = WindowAttributes::default()
         .with_title(title)
         .with_inner_size(winit::dpi::LogicalSize::new(o.width, o.height))
         .with_resizable(o.resizable != 0);
@@ -408,7 +502,7 @@ pub(crate) fn create_window(
         BK_WINDOW_MAXIMIZED => b = b.with_maximized(true),
         _ => {}
     }
-    let w = Arc::new(b.build(el).map_err(|e| e.to_string())?);
+    let w = Arc::new(el.create(b).map_err(|e| e.to_string())?);
     #[cfg(target_os = "macos")]
     if o.window_mode == BK_WINDOW_BORDERLESS {
         let _ = mac::enter(&w, None);
@@ -471,7 +565,7 @@ pub(crate) fn current_profile(w: &Window) -> Result<Option<Profile>, WindowError
     Profile::parse(&b).map(Some).map_err(e)
 }
 
-fn to_mode(v: &winit::monitor::VideoMode) -> VideoMode {
+fn to_mode(v: &winit::monitor::VideoModeHandle) -> VideoMode {
     let s = v.size();
     VideoMode {
         width: s.width,
@@ -634,7 +728,7 @@ pub(crate) fn simple_remove<T: PartialEq + Copy>(stack: &mut Vec<T>, id: T) -> V
     later
 }
 
-/// macOS simple fullscreen (borderless). The macOS-only calls are kept here, small, against winit 0.29.15's
+/// macOS simple fullscreen (borderless). The macOS-only calls are kept here, small, against winit 0.30's
 /// `WindowExtMacOS`.
 #[cfg(target_os = "macos")]
 mod mac {
@@ -1179,6 +1273,13 @@ fn to_logical(pos: (f64, f64), phys: (u32, u32), logical: (u32, u32)) -> (i32, i
     (x.floor() as i32, y.floor() as i32)
 }
 
+/// A window's size in physical pixels and its scale factor, as its events have told them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Told {
+    pub(crate) size: (u32, u32),
+    pub(crate) scale: f64,
+}
+
 /// Translates OS events into [`InputEvent`]s and keeps the input state.
 pub(crate) struct Input {
     queue: VecDeque<InputEvent>,
@@ -1211,6 +1312,14 @@ pub(crate) struct Input {
     drag: Option<std::sync::Arc<crate::platform::drag::Slot>>,
     // Mode changes under way or held.
     pub(crate) modes: ModeChanger<ModeTarget>,
+    // The size and scale at the last size event, what that event said, and the focus last told (see `missed`).
+    told: Option<Told>,
+    told_resized: Option<[i32; 4]>,
+    told_focus: bool,
+    // The system may still say again what the last size event, or focus event, said: that is not told twice. So it is after
+    // `missed`, and after a change of scale, which winit follows with a size event (a new window's on a Retina screen, say).
+    looked_size: bool,
+    looked_focus: bool,
 }
 
 impl Input {
@@ -1234,6 +1343,11 @@ impl Input {
             batch: (0, 0),
             drag: None,
             modes: ModeChanger::new(),
+            told: None,
+            told_resized: None,
+            told_focus: false,
+            looked_size: false,
+            looked_focus: false,
         }
     }
 
@@ -1415,7 +1529,61 @@ impl Input {
         for e in &mut v {
             e.window = self.id;
         }
+        match ev {
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                self.size_told(&mut v, phys, matches!(ev, WindowEvent::ScaleFactorChanged { .. }));
+            }
+            WindowEvent::Focused(gained) => {
+                if std::mem::take(&mut self.looked_focus) && self.told_focus == *gained {
+                    v.clear();
+                }
+                self.told_focus = *gained;
+            }
+            _ => {}
+        }
         v
+    }
+
+    /// `v` is what a size event, or a change of scale, says of a window `phys` pixels large: notes it, or empties `v` if it
+    /// was said already (see `looked_size`).
+    fn size_told(&mut self, v: &mut Vec<InputEvent>, phys: (u32, u32), scale_changed: bool) {
+        let now = Some(Told { size: phys, scale: self.scale });
+        let says = v.last().map(|e| [e.a, e.b, e.c, e.d]);
+        if self.looked_size && self.told == now && self.told_resized == says {
+            v.clear();
+        }
+        (self.told, self.told_resized) = (now, says);
+        self.looked_size = scale_changed;
+    }
+
+    /// The events a window's state shows to be missing (see [`DROPS_EVENTS`]): it is `now` large and has the keyboard
+    /// focus or not, and no event said so. A window that never had a size event gets its first.
+    pub(crate) fn missed(&mut self, now: Told, focused: bool) -> Vec<InputEvent> {
+        let mut out = Vec::new();
+        if self.told != Some(now) {
+            self.scale = now.scale;
+            self.modes.resized(Instant::now());
+            let e = self.resized(now.size);
+            let says = e.as_ref().map(|e| [e.a, e.b, e.c, e.d]);
+            if says != self.told_resized || self.told.is_some_and(|t| t.scale != now.scale) {
+                self.looked_size = e.is_some();
+                out.extend(e);
+            }
+            (self.told, self.told_resized) = (Some(now), says);
+        }
+        if self.told_focus != focused {
+            (self.told_focus, self.looked_focus) = (focused, true);
+            if !focused {
+                // (the system tells the modifiers' release to the window that has the focus)
+                self.mods = 0;
+                self.held_mod_keys.clear();
+            }
+            let kind = if focused { BK_EV_FOCUSGAINED } else { BK_EV_FOCUSLOST };
+            let mut e = InputEvent::new(kind, 0, 0, 0, 0, self.mods);
+            e.window = self.id;
+            out.push(e);
+        }
+        out
     }
 
     /// The cursor shape shown over the window.
@@ -1607,7 +1775,7 @@ pub(crate) fn set_cursor_shape(window: &Window, input: &RefCell<Input>, shape: C
         std::mem::replace(&mut inp.cursor, shape) != shape
     };
     if changed {
-        window.set_cursor_icon(to_icon(shape));
+        window.set_cursor(to_icon(shape));
     }
 }
 
@@ -1765,7 +1933,7 @@ thread_local! {
     static NEXT_GEN: Cell<u64> = const { Cell::new(1) };
     static TICK: Cell<u64> = const { Cell::new(1) };
     // While a run() loop is calling us: the running loop's window target (new windows open on it), else null.
-    static RUNNING_TARGET: Cell<*const EventLoopWindowTarget<()>> = const { Cell::new(std::ptr::null()) };
+    static RUNNING_TARGET: Cell<*const ActiveEventLoop> = const { Cell::new(std::ptr::null()) };
     // The window running a run() loop, and the joined window whose frame callback is running.
     static RUN_WINDOW: Cell<Option<WindowId>> = const { Cell::new(None) };
     static DRAWING: Cell<Option<WindowId>> = const { Cell::new(None) };
@@ -2083,10 +2251,10 @@ impl Drop for RunGuard {
 }
 
 /// Makes the running loop's window target available to `with_event_loop` for one callback.
-struct TargetGuard(*const EventLoopWindowTarget<()>);
+struct TargetGuard(*const ActiveEventLoop);
 
 impl TargetGuard {
-    fn enter(t: &EventLoopWindowTarget<()>) -> Self {
+    fn enter(t: &ActiveEventLoop) -> Self {
         TargetGuard(RUNNING_TARGET.with(|c| c.replace(t as *const _)))
     }
 }
@@ -2104,6 +2272,18 @@ fn unshown_wait(shown: bool, began: Instant, now: Instant) -> Duration {
         return Duration::ZERO;
     }
     FALLBACK_FRAME.saturating_sub(now.saturating_duration_since(began))
+}
+
+/// Ends the running loop once its callback returns. On macOS winit's own way closes every open window (since 0.30.10),
+/// and brightkiln's stay open and can be polled after a loop, so there the application's loop is ended directly.
+fn end_loop(el: &ActiveEventLoop) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = el;
+        crate::platform::app::stop();
+    }
+    #[cfg(not(target_os = "macos"))]
+    el.exit();
 }
 
 /// Run a callback-driven main loop until the handler returns `false`.
@@ -2131,18 +2311,39 @@ pub(crate) fn run_loop<D: Shown>(
     let mut last_tick = Instant::now();
     // Once the handler has asked to stop, deliver nothing more: some platforms (macOS) keep delivering queued
     // events for a while before the loop actually exits, and a callback must not run after returning `false`.
-    let mut stopping = false;
+    let stopping = Cell::new(false);
     let mut outcome: Result<(), D::Error> = Ok(());
     let mut panicked: Option<Panic> = None;
-    let mut callback = |event: Event<()>, elwt: &EventLoopWindowTarget<()>| {
-        let _target = TargetGuard::enter(elwt);
-        if stopping {
-            elwt.exit();
+    // What the windows went through before this loop, told before anything in it.
+    #[cfg(target_os = "macos")]
+    let mut missed = end_polling(el)?;
+    #[cfg(not(target_os = "macos"))]
+    let mut missed = Vec::new();
+    missed.extend(SESSION.with(|s| s.try_borrow().map(|s| missed_events(&s.windows)).unwrap_or_default()));
+    let callback = |event: Option<(WindowId, WindowEvent)>, el: &ActiveEventLoop| {
+        let _target = TargetGuard::enter(el);
+        if stopping.get() {
+            if event.is_none() {
+                end_loop(el); // still going: ask again
+            }
             return;
         }
         let mut stop = false;
+        let ends = if event.is_none() { drag_ends() } else { Vec::new() };
+        for (id, evs) in std::mem::take(&mut missed).into_iter().chain(ends) {
+            stop = stop
+                || if id == main_id {
+                    feed_main(d, evs, &mut handler, &mut panicked)
+                } else if is_joined(id) {
+                    feed(d, id, evs, &mut handler, &mut panicked)
+                } else {
+                    queue_events(id, evs);
+                    false
+                };
+        }
         match event {
-            Event::WindowEvent { window_id, event } if window_id == main_id => match event {
+            _ if stop => {}
+            Some((window_id, event)) if window_id == main_id => match event {
                 WindowEvent::RedrawRequested => {
                     let began = Instant::now();
                     let r = catch_unwind(AssertUnwindSafe(|| handler(d, RunEvent::Frame)));
@@ -2184,7 +2385,7 @@ pub(crate) fn run_loop<D: Shown>(
                     stop = feed_main(d, evs, &mut handler, &mut panicked);
                 }
             },
-            Event::WindowEvent { window_id, event } if is_joined(window_id) => match event {
+            Some((window_id, event)) if is_joined(window_id) => match event {
                 WindowEvent::RedrawRequested => {
                     if take_turn(window_id, TICK.with(Cell::get)) {
                         match draw_joined(window_id) {
@@ -2207,22 +2408,9 @@ pub(crate) fn run_loop<D: Shown>(
                     stop = feed(d, window_id, evs, &mut handler, &mut panicked);
                 }
             },
-            Event::WindowEvent { window_id, event } => route_event(window_id, &event), // a window polled instead
-            Event::AboutToWait => {
-                // Always poll. On macOS the OS runs its own loop while a window edge or title bar is held;
-                // it keeps calling a polling handler, but timer-based waits (`WaitUntil`) may not fire.
-                elwt.set_control_flow(ControlFlow::Poll);
+            Some((window_id, event)) => route_event(window_id, &event), // a window polled instead
+            None => {
                 advance_modes();
-                for (id, evs) in drag_ends() {
-                    stop |= if id == main_id {
-                        feed_main(d, evs, &mut handler, &mut panicked)
-                    } else if is_joined(id) {
-                        feed(d, id, evs, &mut handler, &mut panicked)
-                    } else {
-                        queue_events(id, evs);
-                        false
-                    };
-                }
                 // Events that waited in a window's queue from before it joined the loop.
                 for id in joined_ids(main_id) {
                     let evs = take_queued(id);
@@ -2244,31 +2432,21 @@ pub(crate) fn run_loop<D: Shown>(
                 d.request_redraw();
                 request_joined_redraws(main_id);
             }
-            _ => {}
         }
         if stop {
-            stopping = true;
-            elwt.exit();
+            stopping.set(true);
+            end_loop(el);
         }
     };
-    let mut status = el.run_on_demand(&mut callback);
-    if matches!(status, Err(EventLoopError::AlreadyRunning)) {
-        // The loop was being polled (`pump_events`), which counts as running. End that session, then run.
-        // A pump only calls its callback when there is an event, so wake the loop with a user event; the
-        // callback then asks to exit. Repeat until winit reports that the session has ended.
-        let proxy = el.create_proxy();
-        for _ in 0..16 {
-            let _ = proxy.send_event(());
-            if let PumpStatus::Exit(_) = el.pump_events(Some(Duration::from_millis(50)), |_, elwt| elwt.exit()) {
-                break;
-            }
-        }
-        status = el.run_on_demand(&mut callback);
-    }
+    // Always poll. On macOS the OS runs its own loop while a window edge or title bar is held; it keeps calling a
+    // polling handler, but timer-based waits (`WaitUntil`) may not fire. Set before the loop starts: after a polling loop
+    // nothing may be waiting, and the first wait would last for ever.
+    el.set_control_flow(ControlFlow::Poll);
+    let ended = el.run_app_on_demand(&mut Handler(callback));
     if let Some(p) = panicked {
         std::panic::resume_unwind(p);
     }
-    if let Err(e) = status {
+    if let Err(e) = ended {
         if outcome.is_ok() {
             outcome = Err(D::Error::from(e.to_string()));
         }
@@ -3141,8 +3319,7 @@ mod tests {
     use winit::event::{DeviceId, TouchPhase};
 
     fn dev() -> DeviceId {
-        // SAFETY: only used to build events for these tests
-        unsafe { DeviceId::dummy() }
+        DeviceId::dummy()
     }
 
     fn kinds(v: &[InputEvent]) -> Vec<u32> {
@@ -3419,6 +3596,93 @@ mod tests {
         // one that took its time already, waiting in vain for the screen
         assert_eq!(unshown_wait(false, t0, t0 + ms(1000)), Duration::ZERO);
         assert_eq!(unshown_wait(false, t0 + ms(5), t0), FALLBACK_FRAME);
+    }
+
+    #[test]
+    fn a_change_no_event_told_is_told_once() {
+        let mut inp = Input::new();
+        inp.set_id(7);
+        let at = |w, h, scale| Told { size: (w, h), scale };
+        // a new window: its first size, and the focus it opened with
+        let v = inp.missed(at(200, 100, 2.0), true);
+        assert_eq!(kinds(&v), vec![BK_EV_RESIZED, BK_EV_FOCUSGAINED]);
+        assert_eq!((v[0].a, v[0].b, v[0].c, v[0].d, v[0].fx, v[0].window), (200, 100, 100, 50, 2.0, 7));
+        assert!(inp.missed(at(200, 100, 2.0), true).is_empty());
+        // told by an event: nothing is missing
+        assert_eq!(size_event(&mut inp, 300, 200).len(), 1);
+        assert!(inp.missed(at(300, 200, 2.0), true).is_empty());
+        assert_eq!(kinds(&inp.translate(&WindowEvent::Focused(false), WIN, FB)), vec![BK_EV_FOCUSLOST]);
+        assert!(inp.missed(at(300, 200, 2.0), false).is_empty());
+        // each alone: the scale (at the same size), the size, the focus
+        let v = inp.missed(at(300, 200, 1.0), false);
+        assert_eq!((kinds(&v), v[0].fx, v[0].c), (vec![BK_EV_RESIZED], 1.0, 300));
+        assert_eq!(kinds(&inp.missed(at(320, 200, 1.0), false)), vec![BK_EV_RESIZED]);
+        assert_eq!(kinds(&inp.missed(at(320, 200, 1.0), true)), vec![BK_EV_FOCUSGAINED]);
+        assert!(inp.missed(at(320, 200, 1.0), true).is_empty());
+    }
+
+    #[test]
+    fn a_size_told_before_the_window_had_it_is_not_told_again() {
+        let mut inp = Input::new();
+        let ev = WindowEvent::Resized(winit::dpi::PhysicalSize::new(300, 200));
+        assert_eq!(inp.translate(&ev, (200, 100), FB).len(), 1); // the window still says its old size
+        assert!(inp.missed(Told { size: (300, 200), scale: 1.0 }, false).is_empty());
+        assert_eq!(inp.missed(Told { size: (200, 100), scale: 1.0 }, false).len(), 1);
+    }
+
+    #[test]
+    fn an_event_that_comes_after_all_is_not_told_again() {
+        let mut inp = Input::new();
+        assert_eq!(inp.missed(Told { size: (300, 200), scale: 1.0 }, true).len(), 2);
+        assert!(size_event(&mut inp, 300, 200).is_empty());
+        assert!(inp.translate(&WindowEvent::Focused(true), WIN, FB).is_empty());
+        // only the one that was late: from then on events are told as they come
+        assert_eq!(size_event(&mut inp, 300, 200).len(), 1);
+        assert_eq!(inp.translate(&WindowEvent::Focused(true), WIN, FB).len(), 1);
+        // and another one is news
+        assert_eq!(inp.missed(Told { size: (310, 200), scale: 1.0 }, false).len(), 2);
+        assert_eq!(size_event(&mut inp, 320, 200).len(), 1);
+        assert_eq!(inp.translate(&WindowEvent::Focused(true), WIN, FB).len(), 1);
+    }
+
+    #[test]
+    fn a_scale_and_the_size_it_comes_with_are_told_once() {
+        // (a change of scale cannot be built outside winit: this is what `translate` does for one)
+        let scale_event = |inp: &mut Input, scale: f64, w: u32, h: u32| {
+            inp.set_scale(scale);
+            let mut v: Vec<InputEvent> = inp.resized((w, h)).into_iter().collect();
+            inp.size_told(&mut v, (w, h), true);
+            v
+        };
+        // the system's pair for a new window, then a size of its own
+        let mut inp = Input::new();
+        assert_eq!(scale_event(&mut inp, 2.0, 960, 320).len(), 1);
+        assert!(size_event(&mut inp, 960, 320).is_empty());
+        assert_eq!(size_event(&mut inp, 1000, 360).len(), 1);
+        // the pair after `missed` has told both
+        let mut inp = Input::new();
+        assert_eq!(inp.missed(Told { size: (960, 320), scale: 2.0 }, false).len(), 1);
+        assert!(scale_event(&mut inp, 2.0, 960, 320).is_empty());
+        assert!(size_event(&mut inp, 960, 320).is_empty());
+        // another scale is news, and so is the size when the window keeps its logical one
+        assert_eq!(scale_event(&mut inp, 1.0, 960, 320).len(), 1);
+        assert_eq!(size_event(&mut inp, 480, 160).len(), 1);
+        assert!(inp.missed(Told { size: (480, 160), scale: 1.0 }, false).is_empty());
+    }
+
+    #[test]
+    fn a_missed_loss_of_focus_lets_the_modifiers_go() {
+        let mut inp = Input::new();
+        assert!(inp.missed(Told { size: WIN, scale: 1.0 }, true).len() == 2);
+        inp.key_input(true, false, keys::BK_K_LSHIFT, 0, "");
+        let v = inp.missed(Told { size: WIN, scale: 1.0 }, false);
+        assert_eq!((kinds(&v), v[0].mods), (vec![BK_EV_FOCUSLOST], 0));
+        let v = inp.key_input(true, false, keys::BK_K_A, 0, "a");
+        assert_eq!(v[0].mods, 0);
+    }
+
+    fn size_event(inp: &mut Input, w: u32, h: u32) -> Vec<InputEvent> {
+        inp.translate(&WindowEvent::Resized(winit::dpi::PhysicalSize::new(w, h)), (w, h), FB)
     }
 
     #[test]

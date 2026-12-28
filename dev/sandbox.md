@@ -2466,7 +2466,7 @@ GitHub). None of this applies on the maintainer's Mac.
   does not link there otherwise): 255,450 inputs in 30 minutes, clean, 60 MB after loading the corpus and 78 MB at the end, flat from
   about 180,000 on.
 
-## A newer winit, tried (0.36.1, item 5)
+## A newer winit (0.36.1's try, then 0.37's piece 2)
 
 - Read winit's source for the systems that cannot run here: its changelog has one line for "`run_app_on_demand` returning
   without closing open windows" (0.30.10), which meant every window of a program closed when a `run()` ended.
@@ -2474,7 +2474,21 @@ GitHub). None of this applies on the maintainer's Mac.
   busy or waiting. It says nothing of what macOS itself is waiting for.
 - A GPU window that macOS counts as hidden gets no image to draw into, at once (`Occluded`), so nothing paces a loop with `fps`
   0: 3 seconds of drawing without one `nextDrawable`, 3,500 frames a second in the demo. `unshown_wait` paces it now.
-- A pump without a time limit waits for ever when nothing is waiting and the control flow is `Wait`: set `Poll` before the first.
+- A loop (or a pump without a time limit) waits for ever when nothing is waiting and the control flow is `Wait`: set `Poll` before
+  it starts, not in its first callback.
+- winit 0.30 on macOS hands an event over at once, queues it if a handler is running, and drops it if there is no handler (between
+  two pumps). 0.29 queued it. Windows buffers it and X11 has it on the wire, where a window's size can be ahead of its events.
+- To see the Mac's losses here: in a copy, make `route` leave out `Resized` and `Focused` (`tests/window_loop.rs` fails), then set
+  `DROPS_EVENTS` to `true` as well (it passes).
+- On macOS each pump starts and stops the whole application loop, and winit's exit closes every window the application lists.
+  winit counts polling as a loop still running until it is told to exit, and starting `run()` then stops a debug build:
+  `end_polling` exits it with the windows unlisted for that one pump. `-[NSApplication stop:]` and an event of our own end a
+  `run()` without winit's exit, so its exit flag is never left set for the next pump.
+- On a Retina screen winit gives a new window a `ScaleFactorChanged` and a `Resized` that say the same: told once
+  (`Input::size_told`).
+- Windows a test counts frames of get sizes that cannot cover each other (one wide, one tall): a covered one is not drawn.
+- The window code of every system type-checks here: `cargo check --features gpu` with `--target aarch64-apple-darwin` or
+  `x86_64-pc-windows-gnu`, and `--features wayland` (`libwayland-dev`). Only Linux's runs.
 - The window tests need `libx11-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev xvfb xdotool
   mesa-vulkan-drivers` and python-xlib. Listing a system's crates before and after: `cargo metadata --filter-platform`.
 

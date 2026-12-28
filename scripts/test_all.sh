@@ -169,9 +169,9 @@ step "canvas view on the GPU vs software (skips if no GPU adapter)"; cargo test 
 step "canvas view from C on the GPU vs software (skips if no GPU adapter)"; cargo test --no-default-features --features gpu --test ffi_imaging_doc_view the_gpu
 step "doc tests with the gpu feature (the gpu module, the Rust tutorial; windows are only compiled)"
 RUSTDOC="$RUSTDOC_TESTS" cargo test --features gpu --doc
-step "GPU window smoke test (opens a window briefly; skips if there is no display)"
+step "window tests: the GPU window, polling and run() (opens a window briefly; skips if there is no display)"
 if [ -n "$DISPLAY" ] || [ "$(uname)" = "Darwin" ] || ! command -v xvfb-run >/dev/null; then
-  cargo test --features gpu --test gpu_window
+  cargo test --features gpu --test gpu_window --test window_loop
 else
-  xvfb-run -a cargo test --features gpu --test gpu_window
+  xvfb-run -a cargo test --features gpu --test gpu_window --test window_loop
 fi

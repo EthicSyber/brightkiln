@@ -24,6 +24,17 @@
   names (`ctrl+s`), so files read as before.
 - C: the 94 `#define`s of names from before 0.36 are gone, as announced there.
 
+### Windows
+
+- Windows are on winit 0.30.13 (from 0.29.15); nothing changes in how brightkiln is called. Debug builds on macOS 26 no longer
+  stop when the screens are asked about, also in a program that depends on brightkiln, which had to turn a check off for it.
+  A size or focus that changes between two polls on macOS, which winit now drops, is still told, once. A change of scale that
+  comes with a size, as every new window's does on a Retina screen, gives one `BK_EV_RESIZED` where it gave two that said the
+  same. A window with a frame callback that was covered just before `run()` started is left undrawn from the start, as
+  documented (that was missed before on X11). While macOS switches a GPU window into or out of its fullscreen, the picture
+  stands still and frames go on at 60 a second in `run()`. A new test (`tests/window_loop.rs`) opens windows on Linux, macOS
+  and Windows and holds polling and `run()` to what they promise of each other.
+
 ## 0.36.1 (2026-12-27)
 
 Installing and polish. `pip install brightkiln` installs a ready-made wheel on macOS, Windows and Linux, the GPU renderer

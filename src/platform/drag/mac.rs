@@ -2,21 +2,11 @@
 //! Finder icons, and a dragging source class of brightkiln's own, made through the Objective-C runtime.
 
 use super::*;
+use crate::platform::objc::*;
 use std::ffi::{c_char, c_void};
 use std::os::unix::ffi::OsStrExt;
 use std::sync::OnceLock;
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-
-type Id = *mut c_void;
-type Class = *mut c_void;
-type Sel = *const c_void;
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct Point {
-    x: f64,
-    y: f64,
-}
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -33,37 +23,6 @@ const ICON: f64 = 32.0;
 const STEP: f64 = 4.0;
 /// Files past this many are dragged without an icon of their own to ask the system for.
 const ICONS: usize = 20;
-
-#[link(name = "objc")]
-extern "C" {
-    fn objc_getClass(name: *const c_char) -> Class;
-    fn objc_getProtocol(name: *const c_char) -> *mut c_void;
-    fn objc_allocateClassPair(superclass: Class, name: *const c_char, extra: usize) -> Class;
-    fn objc_registerClassPair(class: Class);
-    fn class_addMethod(class: Class, name: Sel, imp: *const c_void, types: *const c_char) -> bool;
-    fn class_addProtocol(class: Class, protocol: *mut c_void) -> bool;
-    fn sel_registerName(name: *const c_char) -> Sel;
-    fn objc_msgSend();
-    fn objc_autoreleasePoolPush() -> *mut c_void;
-    fn objc_autoreleasePoolPop(pool: *mut c_void);
-}
-
-#[link(name = "AppKit", kind = "framework")]
-extern "C" {}
-
-/// Sends a message: `send!(object, "selector", (argument: type, ...) -> result)`.
-macro_rules! send {
-    ($to:expr, $sel:literal $(, $arg:expr => $ty:ty)* ; $ret:ty) => {{
-        let f: unsafe extern "C" fn(Id, Sel $(, $ty)*) -> $ret =
-            std::mem::transmute::<unsafe extern "C" fn(), unsafe extern "C" fn(Id, Sel $(, $ty)*) -> $ret>(objc_msgSend);
-        f($to, sel_registerName(crate::platform::c_text(concat!($sel, "\0"))) $(, $arg)*)
-    }};
-}
-
-fn class(name: &str) -> Class {
-    // SAFETY: a name ending in NUL.
-    unsafe { objc_getClass(name.as_ptr() as *const c_char) }
-}
 
 /// The drag under way: one at a time on the whole system.
 static NOW: Mutex<Option<Arc<Slot>>> = Mutex::new(None);

@@ -14,7 +14,16 @@ Agreed 2026-12-27, from 8b21346:
    `scripts/test_all.sh`, then push. The window's numbers won (Shift 1, Ctrl 2, Alt 4, Super 8), as Python's `KMOD_*` and every
    event had them already. `BK_UI_MOD_*` stay as `#define`s of `BK_MOD_*` until 0.38: take them out of `cbindgen.toml`'s trailer
    then, with their lines in `docs/c-api.md`, `tests/c/abi_smoke.c` and `test_the_docs_use_no_old_c_names`.
-2. **A newer winit**: a proposal first ("A newer winit" under "Later" has what is known).
+2. **A newer winit** (0.29.15 to 0.30.13; the proposal was approved 2026-12-28). It passes on the title bar's fullscreen button,
+   tried by hand on the Mac; one fix is allowed, and if that fails too, 0.37 stays on 0.29.15.
+   - **2a** (written, to check on the Mac): the port. `run()` is winit's own loop (`run_app_on_demand`), not pumping, which is what
+     broke the button in 0.36.1's try. On macOS brightkiln ends that loop itself (`src/platform/app.rs`), as winit's exit closes
+     every window, and hides the windows from winit while a polling session ends before a `run()`. GPU windows draw nothing
+     while macOS switches them (`src/platform/fullscreen.rs`): the one-second pause seen with the button is taken to be the wait
+     for a picture to draw into, which was not measured. The hand check: the button 20 times with `run()` and 20 with `--poll`,
+     and again after a `run()` has ended; every switch finishes and no gap with `run()` reaches 250 ms.
+   - **2b**, if 2a passes: `scripts/mac_check_5b2.py` no longer skips exclusive fullscreen after a `run()`, and README's and
+     ROADMAP's limits of winit 0.29 are looked at again.
 3. **Web Kiln I**: its own pieces, after a proposal (ROADMAP).
 
 ## Between 0.36 and 0.37
@@ -153,13 +162,14 @@ It stands in until Web Kiln builds the real site in 0.38, which keeps the same p
   quick and full checks, CI's logs, C smoke tests, fuzzing). A `brightkiln` command for users: `info`, `convert`, `batch`,
   `edit`, `new`; it needs a proposal first, as its names are a promise. `build` (packaging a finished game) is a version of
   its own.
-- A newer winit (0.37). What the try for 0.36.1 showed; its code is on the maintainer's local branch `winit-0.30`:
+- A newer winit: under way as 0.37's piece 2 (above). What the try for 0.36.1 showed; its code is on the maintainer's local
+  branch `winit-0.30`:
   - winit 0.30.13 asks for few changes, all in `src/display.rs`, and gives nothing away in our own API. Window opening keeps one
     deprecated call, which 0.31 drops; 0.37 may break things, so windows could be opened inside a running loop instead.
   - Since 0.30.10 a loop that exits closes every open window on macOS, and ours outlive a `run()`. The try built `run()` on
-    `pump_app_events` to get round that. This or 0.30 itself breaks the fullscreen switch: the same clicks on 0.29.15 work
-    (2026-12-26, longest gap between frames 109 ms, against 1 s). `sample` showed the loop alive, its window hidden, and nothing of
-    the switch. First step: the same clicks on 0.30 with a plain `run_app_on_demand`.
+    `pump_app_events` to get round that, and the fullscreen switch broke: the same clicks on 0.29.15 work (2026-12-26, longest gap
+    between frames 109 ms, against 1 s). `sample` showed the loop alive, its window hidden, and nothing of the switch. On 0.30.13
+    with winit's own loop, and with `--poll`, the clicks work (2026-12-28, 30 seconds of each), with one pause of 1,045 ms.
   - winit 0.30 drops a size, scale or focus that changes between two pumps on macOS: the branch asks the window after each pump.
   - `tests/window_loop.rs`, on the branch, holds what polling and `run()` promise of each other. No test covers the title bar's
     fullscreen button: it has to be tried by hand, many times in a row, before anything else is built on a port.
