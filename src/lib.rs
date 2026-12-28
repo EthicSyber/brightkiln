@@ -45,6 +45,8 @@
 //!   or data, and prefabs.
 //! - **Data.** [`data`]: one value tree for JSON, XML, CSV and a binary form, with pull readers, checked
 //!   streaming writers and mapping to Rust types and ECS components.
+//! - **Web documents** (`html` feature). The `web` module: the character encodings web pages come in, read and written
+//!   as the WHATWG Encoding Standard says.
 //! - **Images.** [`imaging`]: [`imaging::Raster`], images in grey, RGB, RGBA or palette modes at 8 or 16 bits or as
 //!   floats, sRGB or linear, stored in copy-on-write tiles, with conversions, dithering, palette quantizing,
 //!   multi-threaded work with thread-independent results and the PNM file family.
@@ -56,6 +58,7 @@
 //!
 //! - `window` (default): windows, input events and the software presenter.
 //! - `audio` (default): the audio module. It adds no dependencies.
+//! - `html` (default): the `web` module. It adds no dependencies.
 //! - `gpu`: the GPU renderer (Vulkan, Metal and DirectX 12), and GPU windows together with `window`.
 //! - `wayland`: Wayland support for windows on Linux.
 //!
@@ -257,6 +260,8 @@ pub mod tiles;
 pub mod timers;
 pub mod ui;
 pub mod unicode;
+#[cfg(feature = "html")]
+pub mod web;
 pub mod window_size;
 
 #[cfg(feature = "gpu")]

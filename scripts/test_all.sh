@@ -121,7 +121,7 @@ sh scripts/check_iokit_decls.sh
 sh scripts/check_evdev_decls.sh
 sh scripts/check_xinput_decls.sh
 sh scripts/check_platform_decls.sh
-step "rust tests (headless)"; RUSTDOC="$RUSTDOC_TESTS" cargo test --no-default-features
+step "rust tests (headless)"; RUSTDOC="$RUSTDOC_TESTS" cargo test --no-default-features --features html
 step "data formats (release)"; cargo test --release --no-default-features --test data_json --test data_xml
 step "rust tests (with window feature)"; RUSTDOC="$RUSTDOC_TESTS" cargo test
 step "rustdoc, no window (no warnings)"; RUSTDOCFLAGS="-D warnings" cargo doc --no-default-features --no-deps

@@ -33,6 +33,7 @@ A piece's prompt says what is new (goal, scope, anything that overrides these fi
 - `src/compress/`: inflate, deflate, zlib, gzip, Huffman tables, `Limits`.
 - `src/imaging/`: `Raster`, `Runner` and the codecs (`png/`, `jpeg/`, `bmp.rs`, `qoi.rs`, `tiff/`, `webp/`, `pnm.rs`),
   `file.rs` (`Format`, `decode` / `encode`), `filter/`, `resample/`, `adjust/`, `composite/`, `meta.rs`, `orient.rs`.
+- `src/web/`: web documents (feature `html`): `encoding/`, the WHATWG encodings.
 - `site/`: the website's look, behaviour and home page (`scripts/build_site.py` builds it from `docs/`).
 - `include/`: the generated C header (`scripts/gen_header.sh`, checked by `scripts/check_header.sh`).
 - `tests/`: integration tests (`tests/support/` holds the test writers); `fuzz/`: cargo-fuzz targets;

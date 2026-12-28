@@ -1949,3 +1949,20 @@ module others will reuse.
   written by a small script (strokes per letter, `diag` for the fills); it is not kept.
 - Tests: `fontgen::tests` (composites by hand, the flattened twin read and drawn the same, fontTools' reading),
   `tests/fontgen.rs` (coverage list, twins, whole code pages, line limits, size under 64 KB, ASCII hash).
+
+## The web's encodings (`src/web/encoding/`, 0.37 3a)
+
+- `scripts/gen_encoding.py <web-data>` writes `tables.rs` (names, labels sorted for a binary search, where each index starts)
+  and `indexes.bin` (little-endian u16s, 0 for no character; Big5's characters of plane 2 are marked in a bit set after its
+  index). `--check` says whether the files are what the data gives.
+- Decoders are one function, `step`: what do the bytes from here start with? A character, two (four Big5 pointers), a malformed
+  sequence of n bytes, or not enough to tell. The standard's "restore a byte" is then only a smaller n: gb18030's bad third or
+  fourth byte takes 1, an unmatched UTF-16 lead 2, an ASCII trail 1 where any other takes 2. Cut off at the end is one error for
+  all that is left. Only ISO-2022-JP has state (`State`).
+- `Decoder` keeps the start of a cut sequence in `held` and feeds it a byte at a time until it is read, then goes on in the
+  caller's slice without copying.
+- Encoders look up inverse tables made on first use (`OnceLock`). Which pointer wins when a character has two is the standard's:
+  the first, but Big5's from lead 0xA1 on and the last for six characters, and Shift_JIS's without 8272 to 8835.
+- Tests: `tests/support/encoding_ref.rs` is the standard's text written out a byte at a time with its queue, sharing nothing with
+  the library; the integration test and the fuzz target `web_encoding` both use it. `scripts/gen_wpt_fixtures.js` runs
+  web-platform-tests' scripts in Node with a recording `TextDecoder` and writes what they expect as JSON.

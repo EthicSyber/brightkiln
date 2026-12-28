@@ -1,6 +1,6 @@
-# piece 0.37 2b: the limits of winit 0.29 (scripts/mac_check_5b2.py is run by hand)
-features gpu
-lib display
-test window_loop
+# piece 0.37 3a: the web's encodings
+features default
+doc web/encoding
+test web_encoding
+pytest test_wheel.py
 pytest test_docs.py
-pytest test_site.py

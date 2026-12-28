@@ -9,7 +9,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-brightkiln = { path = "..", default-features = false, features = ["audio", "window"] }
+brightkiln = { path = "..", default-features = false, features = ["audio", "html", "window"] }
 
 [[bin]]
 name = "decode_image"
@@ -442,5 +442,11 @@ doc = false
 [[bin]]
 name = "time_zone"
 path = "fuzz_targets/time_zone.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "web_encoding"
+path = "fuzz_targets/web_encoding.rs"
 test = false
 doc = false

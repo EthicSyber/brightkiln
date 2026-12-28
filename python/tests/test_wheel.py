@@ -42,7 +42,7 @@ def test_the_wheel_holds_the_package_and_says_what_it_is(wheel):
     assert {n[len("brightkiln/"):] for n in files if n.startswith("brightkiln/")} == want
     assert {n[len(info):] for n in files if n.startswith(info)} == {
         "METADATA", "WHEEL", "RECORD", "licenses/LICENSE-APACHE", "licenses/LICENSE-MIT", "licenses/LICENSE-Unicode.txt",
-        "licenses/THIRD-PARTY.txt"}
+        "licenses/LICENSE-WHATWG.txt", "licenses/THIRD-PARTY.txt"}
     assert f"Tag: {'-'.join(tag)}\n".encode() in files[info + "WHEEL"]
     # every file, with its size and hash, and the record itself without
     rows = {r[0]: r[1:] for r in csv.reader(io.StringIO(files[info + "RECORD"].decode()))}
@@ -52,7 +52,7 @@ def test_the_wheel_holds_the_package_and_says_what_it_is(wheel):
         assert (digest, size) == (f"sha256={sha}", str(len(files[n])))
     m = email.message_from_bytes(files[info + "METADATA"])
     assert (m["Name"], m["Version"], m["Requires-Python"]) == ("brightkiln", base, ">=3.9")
-    assert m["License-Expression"] == "(MIT OR Apache-2.0) AND Unicode-3.0"
+    assert m["License-Expression"] == "(MIT OR Apache-2.0) AND Unicode-3.0 AND BSD-3-Clause"
     assert {info + "licenses/" + f for f in m.get_all("License-File")} == {n for n in files if "/licenses/" in n}
 
 

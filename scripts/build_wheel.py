@@ -296,7 +296,8 @@ def make(out, version=None, target=None, lib=None):
     info = f"brightkiln-{version}.dist-info"
     licenses = {name: _read(path) for name, path in (
         ("LICENSE-APACHE", "LICENSE-APACHE"), ("LICENSE-MIT", "LICENSE-MIT"),
-        ("LICENSE-Unicode.txt", "src/unicode/LICENSE-Unicode.txt"))}
+        ("LICENSE-Unicode.txt", "src/unicode/LICENSE-Unicode.txt"),
+        ("LICENSE-WHATWG.txt", "src/web/encoding/LICENSE-WHATWG.txt"))}
     licenses["THIRD-PARTY.txt"] = notices(crates(json.loads(answer)))
     files = {}
     package = os.path.join(ROOT, "python", "brightkiln")

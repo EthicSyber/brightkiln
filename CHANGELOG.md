@@ -24,6 +24,15 @@
   names (`ctrl+s`), so files read as before.
 - C: the 94 `#define`s of names from before 0.36 are gone, as announced there.
 
+### Web documents
+
+- `brightkiln::web::encoding` (Rust; C and Python follow later in 0.37): the 40 character encodings of the WHATWG Encoding
+  Standard, found by any of their 228 labels, decoded and encoded exactly as browsers do it. `Encoding::decode` never fails and
+  minds byte order marks, `decode_strict` and `encode_strict` say where the first problem is, `Encoding::encode` writes missing
+  characters as `&#1234;` as forms do, and `Decoder` and `Encoder` take input a piece at a time. The new `html` feature holds
+  the web modules and is on by default.
+- The license line gains `BSD-3-Clause`, for the standard's encoding tables; the notice is in the wheel too.
+
 ### Windows
 
 - Windows are on winit 0.30.13 (from 0.29.15); nothing changes in how brightkiln is called. Debug builds on macOS 26 no longer

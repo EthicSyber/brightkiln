@@ -694,8 +694,9 @@ under an hour to several. Turn that off for your terminal in System Settings > P
 | Screen pixels | real X-screen readback after `flip()` at 1:1, 2x and downscaled window sizes (Linux/Xvfb) | `python/tests/test_screen.py` |
 | Windows and displays | follow sizes and scale math, size limits, window and vsync modes, video-mode sorting (unit); C display and GPU display smoke tests (follow, modes, monitors, several windows, one `run()` for all, cursors, drops, fast mode changes); several windows polled and run, routing, close buttons, GPU context sharing, cursors, real XDND drops, held mode changes, the window demo and its tour (Linux/Xvfb) | `src/window_size.rs`, `src/display.rs`, `src/cursor.rs`, `tests/c/display_smoke.c`, `tests/c/gpu_display_smoke.c`, `python/tests/test_window.py`, `test_run_many.py`, `test_cursor_drop.py`, `test_mode_change.py`, `test_window_demo.py` |
 | Fuzzing (CI, nightly) | libFuzzer on image decode (every format, animations, probing), image round trips (PNG, JPEG, WebP, TIFF, animations), batch documents, imaging option text and C call sequences, audio decode (every format), fonts (faces, CFF, rasterizing, fontgen's glyph text), Unicode
-text, text layout, styles as CSS, text layers and the text C API, draw ops, and JSON, XML, CSV and binary data reading; documents (`.bkimage`, OpenRaster, PSD, zip, ICC profiles), session scripts, text layers, strokes, previews, the canvas view, the tools, UI events, the browser and the editor app | `fuzz/` |
+text, text layout, styles as CSS, text layers and the text C API, draw ops, and JSON, XML, CSV and binary data reading, web encodings; documents (`.bkimage`, OpenRaster, PSD, zip, ICC profiles), session scripts, text layers, strokes, previews, the canvas view, the tools, UI events, the browser and the editor app | `fuzz/` |
 | Font reader | TrueType and OpenType (CFF, CID-keyed, collections) read as FreeType reads them unhinted, against stored readings of every glyph and character of the test fonts; kerning against fontTools; damaged fonts by the thousand; synthesized bold and oblique outlines | `src/font/tests.rs`, `src/imaging/doc/text_fonts_tests.rs`, `tests/fontgen.rs`, `tests/assets/fonts/` |
+| Web encodings | the WHATWG Encoding Standard's 40 encodings and 228 labels against its data files and its steps written out plainly: every input of one and two bytes, every longer sequence of the East Asian ones, every Unicode character encoded and read back, mixed bytes cut in every way; web-platform-tests' cases | `tests/web_encoding.rs`, `tests/support/encoding_ref.rs`, `scripts/gen_wpt_fixtures.js` |
 | Unicode | every case of Unicode 17.0's `GraphemeBreakTest.txt`, `WordBreakTest.txt`, `LineBreakTest.txt` and `NormalizationTest.txt` (NFC and NFD), from Rust, C and Python; finding text against its definition tried plainly; cell widths, scripts and properties | `src/unicode/tests.rs`, `tests/ffi_text.rs`, `python/tests/test_unicode.py` |
 | Text engine | styles and their CSS (round trips, strict reading), font matching, shaping and kerning by script, lines, alignment, line boxes, decorations, hit testing (by hand and randomized invariants), drawing on both renderers, a renderer of one's own giving the same pixels; UI labels and text fields on layouts; rich text layers and 0.34's files; the same from C and Python; the guide's pictures and bk_sans's coverage; the text_lab demo in Rust, C and Python writing the same files | `src/text/*_tests.rs`, `tests/text_*.rs`, `tests/ui_text.rs`, `tests/ffi_text.rs`, `tests/ffi_ui_text.rs`, `tests/c/text_smoke.c`, `python/tests/test_text.py`, `test_ui_text.py`, `test_text_lab.py`, `tests/text_lab.rs` |
 | Miri / ASan / coverage / cargo-deny | see `.github/workflows/ci.yml` | CI |
@@ -724,8 +725,14 @@ characters bk_sans lacks, and keeps its own permissive license (`tests/assets/De
 
 `brightkiln::unicode`'s tables (`src/unicode/tables.rs`, `norm_tables.rs` and `fold_tables.rs`, written by `scripts/gen_unicode.py`) hold data derived
 from the Unicode Character Database, and the tests read Unicode's test files (`tests/assets/unicode/`): both are
-used under the Unicode License v3, Copyright © 1991-2026 Unicode, Inc. (`src/unicode/LICENSE-Unicode.txt`), which is
-why Cargo.toml's license is `(MIT OR Apache-2.0) AND Unicode-3.0`.
+used under the Unicode License v3, Copyright © 1991-2026 Unicode, Inc. (`src/unicode/LICENSE-Unicode.txt`).
+
+`brightkiln::web::encoding`'s tables (`src/web/encoding/tables.rs` and `indexes.bin`, written by `scripts/gen_encoding.py`) are
+made from the WHATWG Encoding Standard's data files, Copyright © WHATWG (Apple, Google, Mozilla, Microsoft), used under the
+BSD 3-Clause License (`src/web/encoding/LICENSE-WHATWG.txt`). The tests also read those files and cases from web-platform-tests,
+under the same license (`tests/assets/web/`).
+
+These two sets of tables are why Cargo.toml's license is `(MIT OR Apache-2.0) AND Unicode-3.0 AND BSD-3-Clause`.
 
 ## Known limits
 

@@ -2496,6 +2496,15 @@ GitHub). None of this applies on the maintainer's Mac.
 - The window tests need `libx11-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev xvfb xdotool
   mesa-vulkan-drivers` and python-xlib. Listing a system's crates before and after: `cargo metadata --filter-platform`.
 
+## Web Kiln (0.37 3)
+
+- The `html` feature is not in `--no-default-features` runs: the headless test step of CI and `test_all.sh`, the sanitizer and
+  the coverage jobs add `--features html`. Miri runs only the lib's tests and `tests/ffi.rs`, and the web code has no `unsafe`.
+- The standards' sites are blocked here; `scripts/fetch_web_data.sh` is run on the Mac and its tarball attached.
+- A test over all 1.1 million characters in all 40 encodings took 67 s unoptimized: past U+2FFFF only gb18030 has any, so the
+  others see a few there, and the encodings are shared out over threads (12 s).
+- `encoding_rs` in a scratch crate outside the repo is a third opinion on the encodings.
+
 ## The 0.36.1 release
 
 - The version numbers were 0.36.1 since item 2, as the tag has to match `Cargo.toml`: a release after an rc changes only text.

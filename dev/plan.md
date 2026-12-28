@@ -30,7 +30,19 @@ Agreed 2026-12-27, from 8b21346:
      lock); macOS has not been made to refuse one.
    - Open: with `--poll` a switch still pauses the program (up to 1,017 ms, 2026-12-28; 600 ms on 0.29.15). Not looked into: the
      README names it as a limit, and `run()` does not have it.
-3. **Web Kiln I**: its own pieces, after a proposal (ROADMAP).
+3. **Web Kiln I** (the proposal was approved 2026-12-28), as data only: no layout, no scripts. The feature `html` is on by default,
+   the encodings are written as well as read, host names use Unicode 17, and the license line gains BSD-3-Clause.
+   - **3a** (written, to check on the Mac): encodings, `src/web/encoding/`.
+   - **3b**: the HTML tokenizer, character references, encoding sniffing, `HtmlReader`.
+   - **3c**: tree building, the serializer, limits, the binary form.
+   - **3d**: CSS syntax and selectors. **3e**: URLs and IDNA. **3f**: C and Python. **3g**: docs, demo, benches, the release.
+   - The standards' data and test suites, fetched 2026-12-28 with `scripts/fetch_web_data.sh` on the Mac (the sandbox cannot
+     reach the standards' sites): html5lib-tests c5495c539ca8, wpt 61c600e7c939, css-parsing-tests 203ce36bffd6. Stay on
+     these for the whole of 0.37.
+   - Found while planning, for 3b and 3c: the HTML Standard now has states for processing instructions and no "in select"
+     insertion modes, the serializer escapes `<` and `>` in attributes, and html5lib's tree-construction tests live on in
+     web-platform-tests (`html/syntax/parsing`).
+   - For 3f: `Encoding` needs fixed numbers for C (`repr(u32)`), which it does not have yet.
 
 ## Between 0.36 and 0.37
 
