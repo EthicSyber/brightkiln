@@ -40,9 +40,6 @@ NAMES = {bk.WINDOWED: "windowed", bk.BORDERLESS: "borderless", bk.MAXIMIZED: "ma
 HANG_LIMIT = 90.0  # seconds with no frame anywhere before the check calls it a hang
 
 results = []
-# Whether a run() loop has ended in this process: on macOS, exclusive fullscreen in a polling loop after that is a
-# known limit of winit 0.29 (README, Known limits), so those cases are skipped then.
-ran_run = [False]
 TRACE_ROWS = 60
 watch = {"beat": time.monotonic(), "case": "start"}
 
@@ -236,7 +233,6 @@ def one_case(loop, kind, label, plan):
             print(f"skip  {name}: no monitor reported", flush=True)
             return
         if loop == "run":
-            ran_run[0] = True
             win.run(lambda target: (paint(target), tick())[1], fps=60)
         else:
             while True:
@@ -280,7 +276,6 @@ def pump(wins, loop, step, limit=SETTLE_LIMIT):
     if loop == "run":
         for w in wins[1:]:
             w.set_on_frame(lambda t: (paint(t), True)[1])
-        ran_run[0] = True
         wins[0].run(lambda t: (paint(t), tick())[1], fps=60)
         for w in wins[1:]:
             w.set_on_frame(None)
@@ -321,10 +316,6 @@ def close_then(loop, kind, mode):
     (the case that hung macOS before 0.31 piece 5b2c)."""
     name = f"macos {loop} {kind}: close while {mode_name(mode)}, then {mode_name(mode)} at once"
     beat(name)
-    if loop == "poll" and mode == bk.EXCLUSIVE and ran_run[0]:
-        print(f"skip  {name}: a run() loop has ended in this process (known limit; --macos-only runs it first)",
-              flush=True)
-        return
     t0, wins = time.monotonic(), []
     try:
         a = open_window(kind, f"bk-check-a-{loop}-{kind}")
@@ -411,7 +402,8 @@ def other_monitor(loop, kind):
 
 
 def part3(exclusive):
-    for loop in ("poll", "run"):  # polling first: see ran_run
+    # run() first: exclusive fullscreen in a polling loop after a run() never finished on winit 0.29.
+    for loop in LOOPS:
         for kind in KINDS:
             if kind == "gpu" and not gpu_ok():
                 print(f"skip  macos {loop} gpu: no GPU window support", flush=True)

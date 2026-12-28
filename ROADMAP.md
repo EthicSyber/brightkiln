@@ -36,8 +36,8 @@ docs and a demo.
   video modes), monitors and vsync, and the built-in font from C and Python; 3 more than one window, polled or all
   driven by one `run()`; 4 stretch: cursor shapes and dropped files; 5 the UI and editor demos on following windows,
   a window demo, mode changes that are never lost, then the version bump. On macOS, borderless is instant
-  fullscreen on the current desktop to keep clear of a winit 0.29 deadlock; a move to a newer winit, after which
-  borderless could use the system's own fullscreen again, is planned for 0.37.
+  fullscreen on the current desktop, first to keep clear of a winit 0.29 deadlock; 0.37's newer winit does not have it,
+  and borderless stays the instant kind.
 - **0.32.0, data formats** (done): 1 one value tree (`Document`) with positions and exact numbers, and JSON; 2 XML
   (everything kept: comments, CDATA, instructions, doctypes, whitespace) and CSV; 3 brightkiln's binary form, pull
   readers and checked streaming writers for every format with one `Event` type, limits for untrusted input, and

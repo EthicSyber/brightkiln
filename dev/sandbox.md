@@ -2484,6 +2484,10 @@ GitHub). None of this applies on the maintainer's Mac.
   winit counts polling as a loop still running until it is told to exit, and starting `run()` then stops a debug build:
   `end_polling` exits it with the windows unlisted for that one pump. `-[NSApplication stop:]` and an event of our own end a
   `run()` without winit's exit, so its exit flag is never left set for the next pump.
+- `ControlFlow::Poll` outlives a `run()`, on 0.29 as on 0.30, and on macOS it keeps a timer always due. Polling after a `run()`
+  then never finished leaving exclusive fullscreen (`scripts/mac_check_5b2.py`, 2026-12-28), nor did 0.36.1's try, which pumped
+  with `Poll`, finish the title bar's switch, while polling that never set it does both. Read from winit's source: a pump
+  takes one wakeup from the system, and the timer is always there first. `run_loop` sets `Wait` again when it ends.
 - On a Retina screen winit gives a new window a `ScaleFactorChanged` and a `Resized` that say the same: told once
   (`Input::size_told`).
 - Windows a test counts frames of get sizes that cannot cover each other (one wide, one tall): a covered one is not drawn.

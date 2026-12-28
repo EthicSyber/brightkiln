@@ -774,13 +774,11 @@ why Cargo.toml's license is `(MIT OR Apache-2.0) AND Unicode-3.0`.
 - The callback loop never uses timer-based waiting: macOS may not fire timers while a window is held, so it always polls and
   paces frames by sleeping after each one.
 - On macOS, borderless fullscreen is the instant kind on the current desktop (menu bar and dock hidden), not a
-  fullscreen desktop of its own: winit 0.29 deadlocks when macOS refuses a system fullscreen entry, which an animated
-  borderless change could trigger. Exclusive fullscreen and the title bar's fullscreen button still use the system's
-  animated fullscreen, so brightkiln spaces those out across all its windows (a second apart, none during another);
-  that lowers the risk but cannot remove it. A move to a newer winit is planned for 0.37.
-- On macOS, exclusive fullscreen asked for by a polled window after a `run()` loop has ended in the same program
-  does not finish (winit 0.29 keeps that loop's exit), and the window then stays fullscreen. Polling alone and
-  `run()` alone are fine. This too is for 0.37's move to a newer winit.
+  fullscreen desktop of its own. Exclusive fullscreen and the title bar's fullscreen button use the system's animated
+  fullscreen, which macOS can refuse while another change is under way, so brightkiln spaces those out across all its
+  windows (a second apart, none during another).
+- On macOS a *polling* loop stutters while the system's fullscreen animation runs, with pauses of up to about a second.
+  The callback loop, `run()`, does not.
 - On Linux, a notice that a window has been covered or uncovered that arrives while windows are polled, before a
   `run()` loop starts, never reaches that loop: a covered window then keeps being drawn by it, or an uncovered one
   is skipped.

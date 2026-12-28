@@ -657,8 +657,7 @@ pub(crate) enum ModeTarget {
     },
     Full(Fullscreen),
     /// macOS borderless: the window covers its monitor on the current desktop, menu bar and dock hidden, with no
-    /// animation and no transition the system can refuse (winit 0.29 deadlocks when macOS refuses a native
-    /// fullscreen entry). The monitor, if given, is the one to move the window onto first.
+    /// animation and no transition the system can refuse. The monitor, if given, is the one to move the window onto first.
     #[cfg(target_os = "macos")]
     Simple(Option<MonitorHandle>),
 }
@@ -2443,6 +2442,9 @@ pub(crate) fn run_loop<D: Shown>(
     // nothing may be waiting, and the first wait would last for ever.
     el.set_control_flow(ControlFlow::Poll);
     let ended = el.run_app_on_demand(&mut Handler(callback));
+    // Back to what polling starts with: `Poll` keeps a timer always due on macOS, and a pump, which takes one thing from the
+    // system before it returns, would then take that each time and leave a fullscreen change unfinished.
+    el.set_control_flow(ControlFlow::Wait);
     if let Some(p) = panicked {
         std::panic::resume_unwind(p);
     }

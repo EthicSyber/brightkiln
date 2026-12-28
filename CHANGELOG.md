@@ -32,7 +32,8 @@
   comes with a size, as every new window's does on a Retina screen, gives one `BK_EV_RESIZED` where it gave two that said the
   same. A window with a frame callback that was covered just before `run()` started is left undrawn from the start, as
   documented (that was missed before on X11). While macOS switches a GPU window into or out of its fullscreen, the picture
-  stands still and frames go on at 60 a second in `run()`. A new test (`tests/window_loop.rs`) opens windows on Linux, macOS
+  stands still and frames go on at 60 a second in `run()`. Exclusive fullscreen asked for by a polled window after a `run()` has
+  ended finishes now on macOS, and a fullscreen entry that macOS refuses no longer hangs the program. A new test (`tests/window_loop.rs`) opens windows on Linux, macOS
   and Windows and holds polling and `run()` to what they promise of each other.
 
 ## 0.36.1 (2026-12-27)

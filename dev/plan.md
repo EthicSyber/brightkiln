@@ -16,14 +16,20 @@ Agreed 2026-12-27, from 8b21346:
    then, with their lines in `docs/c-api.md`, `tests/c/abi_smoke.c` and `test_the_docs_use_no_old_c_names`.
 2. **A newer winit** (0.29.15 to 0.30.13; the proposal was approved 2026-12-28). It passes on the title bar's fullscreen button,
    tried by hand on the Mac; one fix is allowed, and if that fails too, 0.37 stays on 0.29.15.
-   - **2a** (written, to check on the Mac): the port. `run()` is winit's own loop (`run_app_on_demand`), not pumping, which is what
+   - **2a** (passed on the Mac 2026-12-28: longest gap with `run()` 44 ms): the port. `run()` is winit's own loop (`run_app_on_demand`), not pumping, which is what
      broke the button in 0.36.1's try. On macOS brightkiln ends that loop itself (`src/platform/app.rs`), as winit's exit closes
      every window, and hides the windows from winit while a polling session ends before a `run()`. GPU windows draw nothing
      while macOS switches them (`src/platform/fullscreen.rs`): the one-second pause seen with the button is taken to be the wait
      for a picture to draw into, which was not measured. The hand check: the button 20 times with `run()` and 20 with `--poll`,
      and again after a `run()` has ended; every switch finishes and no gap with `run()` reaches 250 ms.
-   - **2b**, if 2a passes: `scripts/mac_check_5b2.py` no longer skips exclusive fullscreen after a `run()`, and README's and
-     ROADMAP's limits of winit 0.29 are looked at again.
+   - **2b** (written, to check on the Mac with `scripts/mac_check_5b2.py`, then `scripts/test_all.sh`): that script tests exclusive
+     fullscreen in a polling loop after a `run()`, which it skipped. Those two cases failed at first (2026-12-28), as on 0.29:
+     `run()` left `ControlFlow::Poll` set for the polling after it, and now sets it back (`dev/sandbox.md`).
+     README's and ROADMAP's limits of winit 0.29 are gone.
+     That a refused fullscreen entry no longer hangs is read from winit's source (0.29 took one lock twice there, 0.30 has no
+     lock); macOS has not been made to refuse one.
+   - Open: with `--poll` a switch still pauses the program (up to 1,017 ms, 2026-12-28; 600 ms on 0.29.15). Not looked into: the
+     README names it as a limit, and `run()` does not have it.
 3. **Web Kiln I**: its own pieces, after a proposal (ROADMAP).
 
 ## Between 0.36 and 0.37
