@@ -464,3 +464,53 @@ fn slide_pushes_out_first() {
     assert!((r.delta.y + 3.01).abs() < 1e-4, "{r:?}");
     assert!(!overlaps(&sunk.translated(r.delta), &g.get(ShapeId(1)).copied().unwrap()));
 }
+
+/// A rectangle a denormal high said it held the point (0, 0), half a unit to its left: the product that tells the sides apart
+/// underflowed to 0, which counts as on the edge.
+#[test]
+fn shapes_too_thin_for_the_products_hold_nothing_beside_them() {
+    let thin = Shape::rect(0.5, 0.0, 1.0, f32::from_bits(1));
+    assert!(!thin.contains_point(v(0.0, 0.0)) && !thin.contains_point(v(2.0, 0.0)));
+    assert!(thin.contains_point(v(0.5, 0.0)) && thin.contains_point(v(1.0, 0.0)) && thin.contains_point(v(1.5, 0.0)));
+
+    // whatever is well outside a shape's box does not meet it
+    let sizes = [0.0, f32::from_bits(1), f32::from_bits(3), 1e-40, 1e-30, 1e-22, 1e-12, 0.1, 1.0, 60.0];
+    let places = [-0.0, 0.5, -3.0];
+    let mut shapes = Vec::new();
+    for x in places {
+        for y in places {
+            for w in sizes {
+                shapes.push(Shape::circle(v(x, y), w));
+                for h in sizes {
+                    shapes.push(Shape::rect(x, y, w, h));
+                    shapes.push(Shape::segment(v(x, y), v(x + w, y - h)));
+                    shapes.extend(Shape::polygon(&[v(x, y), v(x + w, y), v(x + w, y + h)]));
+                }
+            }
+        }
+    }
+    let apart = |a: &Aabb, b: &Aabb| {
+        let gap = |a0: f32, a1: f32, b0: f32, b1: f32| (b0 - a1).max(a0 - b1);
+        gap(a.min.x, a.max.x, b.min.x, b.max.x).max(gap(a.min.y, a.max.y, b.min.y, b.max.y)) > 0.01
+    };
+    for a in &shapes {
+        let of = a.aabb();
+        for x in [-4.0, -0.0, 0.25, 0.5, 2.0, 70.0] {
+            for y in [-70.0, -3.0, -1e-3, 0.0, 0.5, 2.0] {
+                let p = v(x, y);
+                if apart(&of, &Aabb { min: p, max: p }) {
+                    assert!(!a.contains_point(p), "{a:?} {p:?}");
+                    let q = v(x + 0.001, y);
+                    if apart(&of, &Aabb { min: p, max: q }) {
+                        assert_eq!(a.raycast(p, q), None, "{a:?} {p:?}");
+                    }
+                }
+            }
+        }
+        for b in shapes.iter().step_by(7) {
+            if apart(&of, &b.aabb()) {
+                assert!(!overlaps(a, b) && collide(a, b).is_none(), "{a:?} {b:?}");
+            }
+        }
+    }
+}

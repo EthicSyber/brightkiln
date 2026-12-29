@@ -2,7 +2,8 @@
 
 use super::expr::{Expr, Part};
 use crate::data::{DataError, HtmlNamespace};
-use crate::web::url::{percent_encode, Url, UrlOptions};
+use crate::web::address::{check_address, is_address, place, runs, BASES};
+use crate::web::url::{percent_encode, Url};
 
 /// What an attribute's values go through.
 #[derive(Clone, Debug)]
@@ -45,9 +46,7 @@ pub(super) fn use_of(
     let (elem, name) = (elem.to_ascii_lowercase(), name.to_ascii_lowercase());
     let (elem, name) = (elem.as_str(), name.as_str());
     let no = |why: &str| fail(format!("there can be no value in '{name}': {why}"));
-    // (Vue, Alpine, Angular and htmx run what is in these)
-    const FRAMEWORKS: [&str; 7] = ["@", ":", "v-", "x-", "ng-", "hx-on", "hx-vals"];
-    if name.starts_with("on") || FRAMEWORKS.iter().any(|p| name.starts_with(p)) {
+    if runs(name) {
         return no("it is run as a script");
     }
     match name {
@@ -66,28 +65,7 @@ pub(super) fn use_of(
         "srcset" | "imagesrcset" => return sources(parts).map(Use::Sources),
         _ => {}
     }
-    let url = matches!(
-        name,
-        "href"
-            | "xlink:href"
-            | "src"
-            | "action"
-            | "formaction"
-            | "cite"
-            | "poster"
-            | "data"
-            | "background"
-            | "longdesc"
-            | "manifest"
-            | "codebase"
-            | "classid"
-            | "archive"
-            | "icon"
-            | "profile"
-            | "lowsrc"
-            | "dynsrc"
-    );
-    if url {
+    if is_address(name) {
         let code = match elem {
             "script" | "iframe" | "frame" | "embed" | "object" | "applet" | "base" | "link" | "use" => true,
             _ => matches!(name, "manifest" | "codebase" | "classid" | "archive"),
@@ -204,32 +182,6 @@ fn push(parts: &mut Vec<Part>, c: char) {
     }
 }
 
-/// The addresses in a `srcset`, as browsers find them.
-pub(super) fn addresses(set: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut rest = set;
-    loop {
-        rest = rest.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == ',');
-        if rest.is_empty() {
-            return out;
-        }
-        let end = rest.find(|c: char| c.is_ascii_whitespace()).unwrap_or(rest.len());
-        let url = &rest[..end];
-        rest = &rest[end..];
-        let bare = url.trim_end_matches(',');
-        out.push(bare);
-        if bare.len() == url.len() {
-            // (a comma in brackets is no end)
-            let mut depth = false;
-            let end = rest.find(|c: char| {
-                depth = (depth || c == '(') && c != ')';
-                c == ',' && !depth
-            });
-            rest = &rest[end.unwrap_or(rest.len())..];
-        }
-    }
-}
-
 /// An address made of a template's text and values.
 #[derive(Default)]
 pub(super) struct Address {
@@ -297,38 +249,4 @@ impl Address {
         }
         Ok(self.text)
     }
-}
-
-/// Where a page could be. An address that means the same place in both is not one of its own site. (`https:a` is one in a page
-/// that came over HTTPS, and another site in one that did not.)
-const BASES: [&str; 2] = ["https://page.invalid/a/", "http://page.invalid/a/"];
-
-fn place(text: &str, base: &str) -> Option<Url> {
-    let base = Url::parse(base).ok()?;
-    Url::parse_with(text, &UrlOptions { base: Some(&base), ..Default::default() }).ok()
-}
-
-/// Checks an address that is all a value's: on the page's own site, or with a scheme of the list.
-pub(super) fn check_address(text: &str, code: bool, schemes: &[String]) -> Result<(), DataError> {
-    for base in BASES {
-        let Some(url) = place(text, base) else { return fail(format!("{text:?} is not an address")) };
-        let own = base.starts_with(&format!("{}:", url.scheme()))
-            && url.host().is_some_and(|h| h.to_string() == "page.invalid")
-            && url.port().is_none();
-        if own {
-            continue;
-        }
-        if code {
-            return fail(format!(
-                "the address {text:?} is of another site, and what is there would be run: write the site in the template"
-            ));
-        }
-        if !schemes.iter().any(|s| s.eq_ignore_ascii_case(url.scheme())) {
-            return fail(format!(
-                "the address {text:?} has the scheme '{}', which is not one of those allowed",
-                url.scheme()
-            ));
-        }
-    }
-    Ok(())
 }

@@ -2546,6 +2546,24 @@ GitHub). None of this applies on the maintainer's Mac.
 - `web_template` found in 3 minutes that the value `x` could change a site: `https://a.org{{x}}` was compared with the same address with
   an `x` in it. Now with a `y` too.
 
+## The sanitizer (0.38 3)
+
+- web-platform-tests' folder `sanitizer-api/` has the tests; `fetch_web_data.sh` takes it since this piece. Pages of theirs with settings that
+  say what goes, not what stays, are turned into lists of what is in the text (`configured` in `tests/web_sanitize.rs`).
+- A second parser as referee: a scratch crate that cleans DOMPurify's 223 test payloads and 150,000 mixes of their pieces with four
+  settings, and a Node script that reads each result with parse5 (from npm) in a fragment and in a page, scripts on and off, and once more
+  after parse5 wrote it: 600,892 texts, nothing harmful. DOMPurify's payloads are not in the repository.
+- It showed `java\u{3}script:`: a path to browsers, as only tabs and line ends are dropped inside an address, but refused now anyway.
+- Written and read until nothing is taken out is not enough: `<tbody>` with no table around, or a `<div>` left in an `<svg>`, has nothing to
+  take out but is read as something else. The text has to be what it is written as again.
+- `web_sanitize` ran 280,000 times in 7 minutes on three cores, clean, from those payloads and its seeds.
+- `target/debug` had grown to 57 GB and filled the disk here: the linker's `No space left on device` looks like failed doc tests.
+- `tests/gpu_window.rs` failed once on the Mac with piece 2 (a nested run gave nothing), then passed three times: its handler ended the
+  loop at the first event of any kind, and one from the window can come before the first frame. A handler in a test has to wait for its frame.
+- `test_grid_agrees_with_testing_every_shape` failed on the Mac by chance (Hypothesis): `contains_point` said that a rectangle one
+  denormal high held a point half a unit beside it, as a product underflowed to 0. The grid was right. `shapes_too_thin_...` in
+  `src/collide/tests.rs` tries such sizes on every test of two shapes.
+
 ## Releases (0.36.1, 0.37.0)
 
 - The version number is in `Cargo.toml`, `Cargo.lock`, `python/brightkiln/__init__.py` and `bk_version` in `src/lib.rs` (`test_core.py`

@@ -99,10 +99,11 @@ fn main() {
     // 5. Running a loop inside a loop is refused, not deadlocked.
     let mut nested = None;
     d.run(0, |d, step| {
+        // (an event, such as the pointer passing over the window, can come before the first frame)
         if let RunEvent::Frame = step {
             nested = Some(d.run(0, |_, _| false).is_err());
         }
-        false
+        nested.is_none()
     })
     .expect("outer run");
     assert_eq!(nested, Some(true), "a nested run must return an error");

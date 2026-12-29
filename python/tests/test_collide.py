@@ -6,7 +6,7 @@ import os
 import re
 
 import pytest
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 import brightkiln as bk
@@ -206,6 +206,8 @@ def shapes(draw):
 
 @settings(max_examples=60, deadline=None)
 @given(st.lists(shapes(), max_size=14), shapes(), st.floats(4, 120, width=32))
+# (0.38: a rectangle this thin held points beside it)
+@example([co.Rect(0, 0, 0, 0), co.Rect(0.5, 0, 1, 1.401298464324817e-45)], co.Rect(0, 0, 0, 0), 4.0)
 def test_grid_agrees_with_testing_every_shape(items, probe, cell):
     with co.SpatialGrid(cell) as g:
         ids = [g.insert(s, data=k) for k, s in enumerate(items)]

@@ -6,9 +6,10 @@ use std::sync::Arc;
 
 use super::compile::{is_code, Attr, Call, Filled, Op, Program};
 use super::expr::{placed, Expr, Part, Scope, Val};
-use super::place::{addresses, check_address, style_value, Address, Source, Use};
+use super::place::{style_value, Address, Source, Use};
 use super::TemplateOptions;
 use crate::data::{DataError, Document, HtmlNamespace, Kind, Node, NodeId, Pos, ReadOptions, Value, WriteOptions};
+use crate::web::address::{addresses, check_address};
 use crate::web::html::context;
 
 /// How deep components, and what is put in them, may be in each other.

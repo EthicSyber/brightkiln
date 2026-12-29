@@ -2048,6 +2048,17 @@ module others will reuse.
   compared with the same address with nothing for its values, and with `x` if that is the same site as with `y`: scheme, host, port and user have to be the same.
 - `is_code` is asked again when a value is written, as a component's slot can be in a `<style>` of an SVG.
 
+## The sanitizer (`src/web/sanitize.rs`, 0.38 3)
+
+- Only a list of what is kept: the standard's lists of what goes would let through what comes into HTML tomorrow. `NEVER`,
+  `holds_raw_text` and `address::runs` are asked when something is put on the list, and `never` again for each element.
+- `run` reads the text, copies what may stay into a new document (`Pass`, a stack of work), writes it and reads that. It ends when a
+  round took nothing out and wrote what it read; the text given is one that the last round found clean, never one that was not read
+  again. After `ROUNDS` a clean text is given though it still changes, and one that is not clean becomes its words alone.
+- The standard cleans while it parses, so its tree can have a row without its table; ours is a text, which cannot say that. Those and
+  the other differences are in `tests/web_sanitize.rs` (`OTHERWISE`).
+- `address.rs` holds what templates and the sanitizer both know of addresses and of attributes that run something.
+
 ## URLs and host names (`src/web/url/`, `src/web/idna/`, 0.37 3e)
 
 - `parse.rs` is the URL Standard's basic parser, state for state and in its words, so that a change of the standard can be

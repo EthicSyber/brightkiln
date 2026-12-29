@@ -370,6 +370,53 @@ error, not a gap in the page.
 Mistakes have their line: a name that is not in the data, a component that is not there, HTML with an element left open. A
 name that is missing is no error in a condition or before `or`.
 
+## HTML from others: the sanitizer
+
+What strangers write, a comment or a description, goes through a sanitizer before it is in a page:
+
+```rust
+use brightkiln::web::sanitize::Sanitizer;
+
+let clean = Sanitizer::new();
+let text = "<h2 onclick=x>Hi</h2><script>x</script><a href='javascript:x'>a</a> <img src=x onerror=x>";
+assert_eq!(clean.clean(text).unwrap(), "<h2>Hi</h2><a>a</a> ");
+
+let posts = Sanitizer::new()
+    .allow_element("img", &["src", "alt"])
+    .allow_styles(&["color"])
+    .remove_element("h1")
+    .link_rel("nofollow ugc");
+posts.check().unwrap(); // all this can be had
+let cleaned = posts.clean_report("<p style='color: red; top: 0'><img src=/a.png onload=x>", "div").unwrap();
+assert_eq!(cleaned.html, "<p style=\"color: red\"><img src=\"/a.png\"></p>");
+assert_eq!(cleaned.removed.len(), 2);
+```
+
+It keeps what is on its list, and the list it starts with is that of the HTML Standard's own sanitizer: text, headings, lists,
+tables, links, formulas and simple SVG. No pictures, forms, comments, `class`, `id`, `style` or `data-` until you ask for them.
+
+| Call | What it does |
+|---|---|
+| `Sanitizer::nothing()` | starts with an empty list |
+| `allow_element("img", &["src"])`, `"svg image"`, `"math mi"` | keeps an element, and these attributes on it |
+| `allow_attributes(&["id"])`, `remove_attributes` | on every element |
+| `remove_element("h1")` | takes it out with all that is in it |
+| `unwrap_element("font")`, `keep_text(true)` | keeps what is in it; the same for all that is not on the list |
+| `allow_styles(&["color"])` | keeps these properties of `style`, with plain values: no `url()` |
+| `allow_scheme("tel")`, `remove_scheme`, `relative_addresses(false)` | which addresses are kept: `http`, `https`, `mailto` and the page's own site at first |
+| `link_rel("nofollow")`, `comments(true)`, `data_attributes(true)`, `limits` | the rest |
+| `clean`, `clean_in(text, "tbody")`, `clean_report`, `clean_node` | clean a text; for another place; with a list of what went; in a `Document` |
+
+Never kept, and an error to ask for: scripts, style sheets, frames, `<object>`, `<base>`, `<meta>`, `<link>`, `<noscript>`, SVG's
+`<use>`, all attributes that begin with `on`, those that script libraries run (`v-`, `x-`, `@click`), and `javascript:` addresses.
+HTML can become something else when it is written and read again, and attacks use that: so what is cleaned is read again, as browsers
+do, until nothing changes.
+
+**What it gives is safe as the content of an element** such as a `<div>`, for example with `bk-html` in a template. It is not for an
+attribute, a `<script>` or a `<style>`, and a change made to it afterwards can undo it. It is still someone else's text. With `id` or
+`name` allowed, it can take names that your scripts look for; with `class`, look like a part of your page; with `img`, see who reads
+it.
+
 ## Encodings
 
 Text on the web is in UTF-8, and in 39 older encodings. They are found by any of their 228 labels, and read and
@@ -493,13 +540,13 @@ assert web.host_to_unicode("xn--bcher-kva.example") == ("bücher.example", None)
 - Reading runs no script and fetches nothing: not images, not `@import`, not a DOCTYPE's address.
 - Templates nest components 1,000 deep, so one that uses itself for ever is an error. What a page may grow to is
   `Templates::options`' limits.
-- **This is no sanitizer.** To show a page from someone you do not trust, keep a list of the elements, attributes
-  and URL schemes you allow, and leave out all the rest. Taking out `<script>` is not enough: there are `onclick`,
+- **Reading cleans nothing.** Before you show HTML from someone you do not trust, clean it
+  ([the sanitizer](#html-from-others-the-sanitizer)). Taking out `<script>` is not enough: there are `onclick`,
   `javascript:` links, `<iframe>` and more.
 
 ## What it does not do yet
 
-- What CSS properties mean, cleaning HTML from others, Markdown and whole sites come later in 0.38.
+- What CSS properties mean, Markdown and whole sites come later in 0.38.
 - Showing pages comes later, and scripts after that ([the roadmap](../ROADMAP.md)).
 - What only a live page has is left out of the tree: declarative shadow roots, and the copy of the chosen option in a
   `<selectedcontent>`.
@@ -508,6 +555,8 @@ assert web.host_to_unicode("xn--bcher-kva.example") == ("bücher.example", None)
 
 - HTML, URL and Encoding: the WHATWG's Living Standards as of December 2026, checked with web-platform-tests and
   html5lib-tests.
+- The sanitizer's list: the HTML Standard's, checked with web-platform-tests. It is stricter where the standard lets through
+  what is not known to be harmful: schemes, attributes that begin with `on`.
 - CSS: CSS Syntax 3 and Selectors 4, checked with web-platform-tests and css-parsing-tests.
 - Host names: UTS #46 of Unicode 17, checked with all of its `IdnaTestV2.txt`; Punycode: RFC 3492.
 - The tables of encodings and character references come from the standards' own files (BSD-3-Clause; the notice is

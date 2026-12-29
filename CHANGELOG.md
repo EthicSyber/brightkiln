@@ -14,6 +14,15 @@
   `set_style` and `remove_style`; `web::css` makes and changes rules and declarations, whose values cannot end the rule they are in.
   `web::template` has templates: values, `bk-each`, `bk-if`, components with slots. A value stays a value: it is escaped, cannot be a
   `javascript:` address or lead a script to another site, and is refused in scripts and `on...` attributes.
+- `web::sanitize` cleans HTML from people you do not trust (Rust so far): it keeps what is on a list, the HTML Standard's at first,
+  which can be made longer and shorter, by element, attribute, URL scheme and CSS property. Scripts, frames, `on...` attributes and
+  `javascript:` cannot be put on it. What it gives is read again as browsers read it until nothing changes, and it can say what it
+  took out.
+
+### Collisions
+
+- `Shape::contains_point`, and `query_point` and `raycast` with it, no longer find a point in a rectangle or polygon that is only beside
+  it, when the shape is thinner than about 1e-37. All other results are the same, bit for bit.
 
 ### Project
 

@@ -1,12 +1,12 @@
-# piece 0.38 2: pages, elements, style sheets and templates made in code (Rust)
+# piece 0.38 3b: points beside very thin shapes
 features default
-lib data::html
-doc web
-doc Guide
-test web_make
-test web_template
-test web_css
-test web_html
-test web_html_tree
+lib collide::
+doc collide
+test collide
+test tiles
+test physics
+test particle_collision
+pytest test_collide.py
+pytest test_physics.py
+pytest test_tiles.py
 pytest test_docs.py
-pytest test_site.py

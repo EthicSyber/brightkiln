@@ -79,7 +79,7 @@ suite html5lib-tests https://github.com/html5lib/html5lib-tests.git "${HTML5LIB_
 suite wpt https://github.com/web-platform-tests/wpt.git "${WPT_COMMIT:-}" \
   '/LICENSE.md' '/html/syntax/parsing/' '/html/syntax/serializing-html-fragments/' '/url/' \
   '/encoding/' '!/encoding/legacy-mb-*/' '/css/selectors/' '/css/css-syntax/' '/dom/nodes/*elector*' '/dom/nodes/*matches*' \
-  '/dom/nodes/*closest*'
+  '/dom/nodes/*closest*' '/sanitizer-api/'
 suite css-parsing-tests https://github.com/SimonSapin/css-parsing-tests.git "${CSS_COMMIT:-}" '/*'
 
 {

@@ -378,7 +378,7 @@ impl Core {
         self.n >= 3
             && (0..self.n).all(|i| {
                 let (a, b) = self.edge(i);
-                (b - a).cross(p - a) >= 0.0
+                is_right_of(b - a, p - a)
             })
     }
 
@@ -390,6 +390,16 @@ impl Core {
         let q = self.closest_on_boundary(p);
         (p - q).length_squared() <= self.r * self.r
     }
+}
+
+/// Whether `w` is clockwise from `d` on screen, or along its line: `d.cross(w) >= 0`, but for products too small for an `f32`,
+/// which would round to 0 and put a point beside a very thin shape on its edge. Those are compared in `f64`, where they are exact.
+fn is_right_of(d: Vec2, w: Vec2) -> bool {
+    let (l, r) = (d.x * w.y, d.y * w.x);
+    if l.abs() < f32::MIN_POSITIVE && r.abs() < f32::MIN_POSITIVE {
+        return f64::from(d.x) * f64::from(w.y) >= f64::from(d.y) * f64::from(w.x);
+    }
+    l - r >= 0.0
 }
 
 /// The point of segment `ab` closest to `p` (`a` when the segment has no length).
