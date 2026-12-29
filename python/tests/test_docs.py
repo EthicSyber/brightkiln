@@ -222,12 +222,12 @@ def test_links_to_headings_resolve():
 
 
 def test_the_docs_use_no_old_c_names():
-    """The names kept as `#define`s for one version appear only where the C guide says what they became."""
+    """Names that are gone, and those kept as `#define`s for one version, appear only where the C guide says what they became."""
     header = open(os.path.join(ROOT, "include", "brightkiln.h"), encoding="utf-8").read()
-    old = re.findall(r"^#define (\w+) (?:bk|BK|Bk)\w+$", header[header.index("Deprecated names, kept"):], re.M)
-    assert old, "no deprecated names in the header: this test can go"
+    # the deprecated names at the header's end (cbindgen.toml's trailer), when a version has any
+    old = re.findall(r"^#define (\w+) (?:bk|BK|Bk)\w+$", header.partition("Deprecated names, kept")[2], re.M)
     # and names that are gone for good, which nothing in the header lists any more
-    gone = r"\b(?:bk_(?:particleset|tilelayer|tilecollider|soundboard|img_control)_\w+|\w+_draw_particleset|BkImgControl)\b"
+    gone = r"\b(?:BK_UI_MOD_\w+|bk_(?:particleset|tilelayer|tilecollider|soundboard|img_control)_\w+|\w+_draw_particleset|BkImgControl)\b"
     used = []
     for name in doc_files() + [os.path.join(os.pardir, "README.md")]:
         text = open(os.path.join(DOCS, name), encoding="utf-8").read()

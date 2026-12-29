@@ -23,8 +23,8 @@ documents](#web-documents) want `-DBK_HTML`.
 - **Naming.** Functions start with `bk_`, with words separated by underscores; types are opaque handles named
   `Bk...` (`BkSurface`, `BkFont`, `BkDisplay`, `BkGpuCanvas`, ...). A renamed thing keeps its old name for one version,
   as a `#define` of the new one at the end of the header (define `BK_NO_DEPRECATED` before including it to leave them
-  out). Now those are `BK_UI_MOD_CTRL`, `_SHIFT`, `_ALT` and `_SUPER`, the UI's own modifier bits before 0.37: they are
-  `BK_MOD_CTRL` and so on until 0.38. The names from before 0.36 are gone.
+  out). Now there are none: the last, `BK_UI_MOD_CTRL`, `_SHIFT`, `_ALT` and `_SUPER`, went in 0.38 and are `BK_MOD_CTRL`
+  and so on.
 - **Colours** are packed as `0xRRGGBBAA` in a `uint32_t`.
 - **Status codes.** Most functions return `BK_OK` (0) or a negative `BK_ERR_*` code: `BK_ERR_NULL` (a null
   handle), `BK_ERR_PANIC`, `BK_ERR_DISPLAY`, `BK_ERR_INVALID` (a bad argument), `BK_ERR_DECODE` (bad image, sound or

@@ -26170,11 +26170,3 @@ int32_t bk_display_poll(BkDisplay *d, BkInputEvent *out);
 #endif // __cplusplus
 
 #endif /* BK_H */
-
-/* Deprecated names, kept until 0.38. Before 0.37 the UI's modifier bits were its own, with Ctrl 1 and Shift 2. */
-#ifndef BK_NO_DEPRECATED
-#define BK_UI_MOD_CTRL BK_MOD_CTRL
-#define BK_UI_MOD_SHIFT BK_MOD_SHIFT
-#define BK_UI_MOD_ALT BK_MOD_ALT
-#define BK_UI_MOD_SUPER BK_MOD_SUPER
-#endif /* BK_NO_DEPRECATED */

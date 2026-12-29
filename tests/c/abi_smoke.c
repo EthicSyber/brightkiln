@@ -150,11 +150,11 @@ int main(void){
     if (bk_animation_update(NULL, 1.0) != BK_ERR_NULL || anim_frame(NULL) != 0) return 73;
     printf("sprite sheets and animations ok\n");
   }
-  /* One set of modifier bits since 0.37, there without BK_WINDOW; the UI's old names stay as aliases until 0.38 (left out
-   * with BK_NO_DEPRECATED). */
+  /* One set of modifier bits since 0.37, there without BK_WINDOW; the UI's old names are gone since 0.38. */
   if (BK_MOD_SHIFT != 1 || BK_MOD_CTRL != 2 || BK_MOD_ALT != 4 || BK_MOD_SUPER != 8) return 90;
-  if (BK_UI_MOD_SHIFT != BK_MOD_SHIFT || BK_UI_MOD_CTRL != BK_MOD_CTRL || BK_UI_MOD_ALT != BK_MOD_ALT ||
-      BK_UI_MOD_SUPER != BK_MOD_SUPER) return 91;
+#if defined(BK_UI_MOD_SHIFT) || defined(BK_UI_MOD_CTRL) || defined(BK_UI_MOD_ALT) || defined(BK_UI_MOD_SUPER)
+  return 91;
+#endif
   /* Every object is a checked handle: a freed one is refused, never used. */
   {
     BkSurface *g = NULL;

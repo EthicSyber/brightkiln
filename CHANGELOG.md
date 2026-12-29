@@ -1,4 +1,18 @@
 # Changelog
+## 0.38.0 (unreleased)
+
+### Moving from 0.37
+
+- C: `BK_UI_MOD_CTRL`, `_SHIFT`, `_ALT` and `_SUPER` are gone, as announced in 0.37: use `BK_MOD_CTRL`, `_SHIFT`, `_ALT` and
+  `_SUPER`, which have the same values. The header has no deprecated names now.
+- Rust, Python: nothing to change.
+
+### Project
+
+- Roadmap: numerics is two versions, 0.39 (arrays, linear algebra, the FFT, statistics, charts, and now NumPy's files) and 0.40
+  (sparse matrices, differential equations, fitting, geometry, signal tools, automatic differentiation), so every later version
+  moves up by one. Markdown joins 0.38, and data tables the data stores (0.59).
+
 ## 0.37.0 (2026-12-29)
 
 Web Kiln I: web documents as data. HTML is a data format beside JSON and XML, read as browsers read it, so that the tree of any

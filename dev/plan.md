@@ -1,15 +1,42 @@
-# The current version: 0.37
+# The current version: 0.38
 
 The versions after this one are in [ROADMAP.md](../ROADMAP.md). Each piece is one chat; its CHANGELOG bullet says what
 it did.
 
-0.37 is finished: its pieces are below, and 3h is the release. Next: 0.38, Web Kiln II, which starts with a proposal and with taking
-the `BK_UI_MOD_*` names out.
+0.37's pieces are below 0.38's.
 
 0.36.1 is released (v0.36.1, 8b21346). The pieces of 0.35 and 0.36 are in the CHANGELOG, grouped by area; their open points
 are below.
 
-## Pieces
+## Pieces of 0.38, Web Kiln II
+
+The proposal was approved 2026-12-29. Base: v0.37.0. Everything is under the `html` feature, in `brightkiln::web`, and makes a
+`Document`; no new dependency.
+
+1. **The old C names out** (written): `BK_UI_MOD_*` gone, so `cbindgen.toml` has no trailer (0.37's shows how to keep names for one
+   version); ROADMAP renumbered for two numerics versions.
+2. **Building**: elements and style sheets as objects; templates and components. Loops and conditions are attributes (`bk-each`,
+   `bk-if`), as HTML moves loose text out of a `<table>`. Values are always text; links need an allowed scheme; values in
+   `<script>`, `<style>` and `on...` are refused.
+3. **Sanitizer**: the HTML Standard's built-in safe default (no images, forms, `style`, `data-*`, comments), never scripts, event
+   handlers or `javascript:`; beyond the standard, links only relative, http, https or mailto unless a scheme is added, and the
+   result read again and checked, as the standard warns of what changes when parsed twice.
+4. **Markdown**, public: CommonMark 0.31.2, and GitHub's tables, strikethrough, task lists and bare links. CommonMark's 652 examples
+   are CC-BY-SA 4.0: never in the repository; the test fetches one fixed version, checks its hash, and skips with a message
+   when offline.
+5. **Site builder and pictures**: pages, navigation, checked links and anchors, sitemap, search index; `<picture>` sets, sprite
+   sheets with CSS, favicons with `favicon.ico` and a manifest.
+6. **C and Python** for 2 to 5.
+7. **brightkiln's own site** on it, the script still in Python; the old and new sites compared page by page (addresses, anchors,
+   links, text).
+8. **Reports** in HTML: golden images, fuzz runs, benches; attached to CI runs that fail.
+9. **The cascade** (CSS Cascade 5 with layers, `@media` against a described screen, custom properties) and computed values, in the
+   three languages. Nothing else waits for it. `<a href>` onto rich text spans.
+10. **Guide, tutorial chapter, demo, benches, the release.**
+
+Left out: layout, scripts, fetching, `@scope`, `@container`, a web server in the library, a public code colourer.
+
+## Pieces of 0.37, Web Kiln I
 
 Agreed 2026-12-27, from 8b21346:
 
@@ -341,7 +368,7 @@ Carried as they were at the release; the imaging points are where the editor may
 - 5b: bk_sans has no localized forms (Bulgarian shapes, Serbian and Macedonian italic б п т ...: GSUB, with Type
   II), no historic Cyrillic (Ѣ Ѫ Ѧ Ѳ Ѵ, titlos) and no polytonic Greek (with Type III's mark attachment); a U+0301
   typed after a Greek capital draws over it, not at its left (Ά itself is precomposed). Box drawing and shade blocks
-  (cp437, KOI8) are for bk_mono with the terminal (0.40, 0.41).
+  (cp437, KOI8) are for bk_mono with the terminal (0.41, 0.42).
 
 ## Left open from 0.34
 
@@ -366,7 +393,7 @@ Carried as they were at the release; the imaging points are where the editor may
   are not changed in place: copy entries with `add_raw` into a new one. C and Python write archives in memory only
   (`bk_zip_writer_save` writes the finished bytes; no streaming entries, which are Rust's `add_from`), and their
   entry options have no raw extra fields; a C reader made from bytes copies them. Methods besides stored and
-  deflated, and encryption, are for 0.52 (entries keep what they need). The option text of `EntryOptions` and
+  deflated, and encryption, are for 0.53 (entries keep what they need). The option text of `EntryOptions` and
   `ZipLimits` lives in `imaging::batch::text::zip`, with the other option sets' text machinery.
 - 1b2b: masks baked into alpha round once (the renderer multiplies coverage unrounded), so a file can draw one
   level away where a mask was; each baking with a backdrop merges everything below in its isolated stack, so an
@@ -644,7 +671,7 @@ Carried as they were at the release; the imaging points are where the editor may
   4 workers at once). Animations give their first frame, TIFF its first page. The disk cache is keyed by the path
   as given (one file reached by two paths is kept twice); on Windows, entries for paths that are not UTF-8 are
   pruned for room only. `file_info` (4b1a) sees a PNG's `eXIf` only within the first 256 KiB. Video and audio
-  thumbnails wait for 0.56; an encrypted cache for 0.52.
+  thumbnails wait for 0.57; an encrypted cache for 0.53.
 - 4b2a: type-ahead compares the first cell only, as typed (no search across columns, no accents folded beyond
   `char::to_lowercase`), and a large source without `find_prefix` (all of C and Python's) fills its rows in turn
   on each key; the search resets only by time when the app calls `Ui::step`. A band starts from empty space or a
