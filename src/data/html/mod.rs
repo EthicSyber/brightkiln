@@ -19,6 +19,16 @@ use crate::web::encoding::{Decoder, Encoding};
 use std::fmt;
 use tokenizer::{Mode, Tokenizer};
 
+/// Whether one of HTML's own elements has no end tag, and nothing in it: `<br>`.
+pub(crate) fn is_void(name: &str) -> bool {
+    tags::Tag::of(name).is_void()
+}
+
+/// Whether the text in one of HTML's own elements is written as it is, with no escapes: `<script>`.
+pub(crate) fn holds_raw_text(name: &str) -> bool {
+    tags::Tag::of(name).holds_raw_text(false)
+}
+
 /// How much of a page is looked at for the encoding it declares, as browsers do.
 const HEAD: usize = 1024;
 

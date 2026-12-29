@@ -2,6 +2,7 @@
 
 brightkiln reads the web's own formats as browsers read them: **HTML** pages, however broken, **CSS** as data, CSS
 **selectors** to find things with, the web's 40 text **encodings**, and **URLs** with international **host names**.
+Pages are made too: from **elements** in code, and from **templates**.
 All of it is written in brightkiln, follows the standards step by step, and is held to the web's own test suites. It
 is data only: no layout, no scripts, nothing fetched. It is the same library from every language: Rust
 (`brightkiln::web`, and HTML in `brightkiln::data`), C (`bk_html_*`, `bk_css_*`, `bk_url_*` and more, with
@@ -268,6 +269,107 @@ style = web.parse_css_declarations("color: red; width: calc(1px + 2%)").to_pytho
 assert [d["name"] for d in style["items"]] == ["color", "width"]
 ```
 
+### Making style sheets
+
+(From Rust so far; C and Python get this and the two parts below later in 0.38.) A value is one value and no more, so
+one from a settings file cannot end the rule it is in:
+
+```rust
+use brightkiln::web::css::{Declaration, Rule, StyleSheet};
+
+let mut sheet = StyleSheet::new();
+sheet.push(Rule::style("h1, h2", &[("color", "#c60"), ("margin", "0 auto")]).unwrap());
+let mut print = Rule::at("media", "print").unwrap();
+print.push(Rule::style("nav", &[("display", "none")]).unwrap());
+sheet.push(print);
+sheet.rules[0].set("color", "black").unwrap();
+assert_eq!(sheet.rules[0].get("color").unwrap().value_text(), "black");
+assert!(sheet.to_string().starts_with("h1, h2 {\n  color: black;\n  margin: 0 auto;\n}"));
+assert!(Declaration::new("color", "red } body { display: none").is_err());
+```
+
+## Making pages: elements
+
+`el("p")` is an element, which takes attributes, text and more elements. `Page` is a whole page, with the
+`<!DOCTYPE html>`, title, encoding and the rest that each one needs:
+
+```rust
+use brightkiln::web::html::{el, Page};
+
+let pots = [("Salt & fire", 3), ("Clay", 0)];
+let list = el("ul").children(pots.map(|(name, left)| {
+    el("li").class("pot").child(name).children((left == 0).then(|| el("em").child(" sold out")))
+}));
+let page = Page::new("Pots").lang("en").stylesheet("style.css").child(el("h1").child("Pots")).child(list);
+let doc = page.to_document().unwrap();
+doc.check_html(doc.root()).unwrap();
+assert!(page.to_html().unwrap().ends_with(
+    "<ul><li class=\"pot\">Salt &amp; fire</li><li class=\"pot\">Clay<em> sold out</em></li></ul></body></html>"
+));
+```
+
+- Text is escaped as it is written, in attributes too. `Child::trusted_html` puts in ready-made HTML as it is.
+- What cannot be written is an error at the end, from `to_document` or `to_html`: a space in a name, something in a
+  `<br>`, `</script>` in a script.
+- **`check_html`** says whether browsers read a page as the tree you made. HTML moves some elements: a `<div>` in a
+  `<p>` ends up after it. The error names the element.
+- The same calls change a page that was read: `add_to` puts an element into any `Document`, `add_class`,
+  `remove_class`, `set_style` and `remove_style` change one there.
+- An address in an attribute is taken as it is. From someone you do not trust it can be `javascript:`; templates look
+  at that.
+
+## Making pages: templates
+
+A template is HTML with `{{values}}`, filled in from an object: a document from JSON, or any struct of yours with
+[`bk_data_struct!`](tutorial.md#18-data-formats). Loops and conditions are attributes, as HTML allows no loose text in
+a `<table>`:
+
+```rust
+use brightkiln::{data::Document, web::template::Templates};
+
+let mut site = Templates::new();
+site.add("frame", "<!DOCTYPE html><html lang=en><head><title>{{title}}</title></head><body><bk-slot></bk-slot></body></html>").unwrap();
+site.add("price", "<b class=\"{{low and 'low'}}\">{{amount}} €</b>").unwrap();
+site.add("pots", r#"<bk-frame title="{{shop}}: pots">
+<table bk-if="pots"><tbody>
+<tr bk-each="pot in pots"><td>{{loop.index}}</td><td><a href="/pots/{{pot.id}}">{{pot.name}}</a></td>
+<td><bk-price amount="{{pot.price}}" low="{{pot.price < 10}}"></bk-price></td></tr>
+</tbody></table>
+<p bk-else>Nothing left.</p>
+</bk-frame>"#).unwrap();
+site.check().unwrap(); // every component is there
+
+let data = r#"{"shop": "Kiln", "pots": [{"id": "a/b", "name": "<Salt>", "price": 8}]}"#;
+let page = site.render_html("pots", &Document::parse_json(data).unwrap()).unwrap();
+assert!(page.contains("<title>Kiln: pots</title>"));
+assert!(page.contains("<td><a href=\"/pots/a/b\">&lt;Salt&gt;</a></td>"));
+assert!(page.contains("<b class=\"low\">8 €</b>"));
+```
+
+| Written | What it does |
+|---|---|
+| `{{pot.name}}`, `{{pots.0}}`, `{{pots.length}}` | a value, as text |
+| `{{name or "nobody"}}`, `{{n > 3 and "many"}}` | a default; a word or nothing |
+| `disabled="{{sold}}"` | the attribute is there or not |
+| `bk-each="pot in pots"`, `"i, pot in pots"`, `"key, value in object"` | the element once for each; `loop.index`, `.first`, `.last`, `.length` |
+| `bk-if`, `bk-else-if`, `bk-else` | the element, or one of those after it |
+| `<template bk-each="...">` | the same with no element around |
+| `<bk-card title="...">` | the template `card`, which knows only its attributes |
+| `<bk-slot>`, `<bk-slot name="foot">`; `bk-slot="foot"` | where a component has what is in it; what goes there |
+| `<template bk-use="card">`, `<template bk-place="foot">` | the same two, for tables and the `<head>` |
+| `bk-html="body"` | HTML that you trust, as it is |
+| `bk-json="pots"` | data for a script, in a `<script type="application/json">` |
+| `bk-raw` | leaves braces alone |
+
+**A value stays a value.** Text is escaped. Addresses from values are on the page's own site or have a scheme you allow
+(`http`, `https`, `mailto`), a value inside an address cannot lead to another site, and scripts, style sheets and frames
+cannot come from an address that is a value unless it is on the page's own site. In a `style` a value is a plain word or number. In a
+`<script>`, a `<style>` or an `onclick` there can be none: such a template is refused when it is read. What is refused is an
+error, not a gap in the page.
+
+Mistakes have their line: a name that is not in the data, a component that is not there, HTML with an element left open. A
+name that is missing is no error in a condition or before `or`.
+
 ## Encodings
 
 Text on the web is in UTF-8, and in 39 older encodings. They are found by any of their 228 labels, and read and
@@ -389,13 +491,15 @@ assert web.host_to_unicode("xn--bcher-kva.example") == ("bücher.example", None)
 - A small page can make a huge tree, as HTML repeats elements that were left open. Without `max_nodes`, a page has a
   limit that grows with its size.
 - Reading runs no script and fetches nothing: not images, not `@import`, not a DOCTYPE's address.
+- Templates nest components 1,000 deep, so one that uses itself for ever is an error. What a page may grow to is
+  `Templates::options`' limits.
 - **This is no sanitizer.** To show a page from someone you do not trust, keep a list of the elements, attributes
   and URL schemes you allow, and leave out all the rest. Taking out `<script>` is not enough: there are `onclick`,
   `javascript:` links, `<iframe>` and more.
 
 ## What it does not do yet
 
-- What CSS properties mean, and pages and sites made from code, come in 0.38.
+- What CSS properties mean, cleaning HTML from others, Markdown and whole sites come later in 0.38.
 - Showing pages comes later, and scripts after that ([the roadmap](../ROADMAP.md)).
 - What only a live page has is left out of the tree: declarative shadow roots, and the copy of the chosen option in a
   `<selectedcontent>`.

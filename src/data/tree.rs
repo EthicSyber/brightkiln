@@ -631,10 +631,17 @@ impl Document {
             self.kill(c);
         }
         for c in from.children(from.root()) {
-            let id = self.add_child(elem, None, Data::Null, Pos::default(), Duplicates::Keep)?;
-            self.graft(id, from, c)?;
+            self.push_copy(elem, from, c)?;
         }
         Ok(())
+    }
+
+    /// Adds a copy of a node of another document, and all under it, at the end of an array or element.
+    #[cfg(feature = "html")]
+    pub(crate) fn push_copy(&mut self, parent: NodeId, from: &Document, src: NodeId) -> Result<NodeId, DataError> {
+        let id = self.add_child(parent, None, Data::Null, Pos::default(), Duplicates::Keep)?;
+        self.graft(id, from, src)?;
+        Ok(id)
     }
 
     /// Marks a node and everything under it dead (no recursion, so any depth is fine).

@@ -1,0 +1,1 @@
+<ul bk-if="list"><li bk-each="i, k in list" class="a {{i}}">{{k or "none"}}{{loop.index}}</li></ul><p bk-else>{{x}}</p>a<b>

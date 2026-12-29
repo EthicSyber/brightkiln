@@ -486,3 +486,9 @@ name = "parse_html"
 path = "fuzz_targets/parse_html.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "web_template"
+path = "fuzz_targets/web_template.rs"
+test = false
+doc = false

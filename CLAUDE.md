@@ -33,7 +33,7 @@ A piece's prompt says what is new (goal, scope, anything that overrides these fi
 - `src/compress/`: inflate, deflate, zlib, gzip, Huffman tables, `Limits`.
 - `src/imaging/`: `Raster`, `Runner` and the codecs (`png/`, `jpeg/`, `bmp.rs`, `qoi.rs`, `tiff/`, `webp/`, `pnm.rs`),
   `file.rs` (`Format`, `decode` / `encode`), `filter/`, `resample/`, `adjust/`, `composite/`, `meta.rs`, `orient.rs`.
-- `src/web/`: web documents (feature `html`): `encoding/`, the WHATWG encodings; `css/`, CSS as data, and `css/selector/`, selectors on `data` documents; `url/`, URLs; `idna/`, international host names. HTML itself is in `src/data/html/`: tokens, the tree, writing. In C it is `src/ffi_html.rs`, `ffi_css.rs` and `ffi_url.rs`, in Python `data.py` and `web.py`.
+- `src/web/`: web documents (feature `html`): `encoding/`, the WHATWG encodings; `html.rs`, elements and pages made in code; `template/`, templates; `css/`, CSS as data and made in code, and `css/selector/`, selectors on `data` documents; `url/`, URLs; `idna/`, international host names. HTML itself is in `src/data/html/`: tokens, the tree, writing. In C it is `src/ffi_html.rs`, `ffi_css.rs` and `ffi_url.rs`, in Python `data.py` and `web.py`.
 - `site/`: the website's look, behaviour and home page (`scripts/build_site.py` builds it from `docs/`).
 - `include/`: the generated C header (`scripts/gen_header.sh`, checked by `scripts/check_header.sh`).
 - `tests/`: integration tests (`tests/support/` holds the test writers); `fuzz/`: cargo-fuzz targets;

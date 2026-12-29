@@ -1,0 +1,1 @@
+<a href="/a/{{x}}?b={{x}}" style="color: {{o.x}}" disabled="{{o.x > 1}}"></a><img srcset="/a{{x}} 1x, {{x}} 2x">//evil.org

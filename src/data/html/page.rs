@@ -135,13 +135,13 @@ fn read_page(bytes: &[u8], opts: &ReadOptions, runner: &Runner) -> Result<(Docum
     }
 }
 
-fn read_fragment(text: &str, context: Context, opts: &ReadOptions) -> Result<Document, DataError> {
+fn read_fragment(text: &str, context: Context, opts: &ReadOptions) -> Result<(Document, HtmlReport), DataError> {
     if text.len() as u64 > opts.limits.max_input {
         return Err(too_large(&opts.limits));
     }
     let how = Settled { encoding: Encoding::Utf8, certain: true, mark: 0 };
     match read_in(text.as_bytes(), &how, opts, &Runner::default(), Some(context))? {
-        Read1::Done(doc, _) => Ok(doc),
+        Read1::Done(doc, report) => Ok((doc, report)),
         Read1::Restart(_) => Err(DataError::plain("a fragment has no encoding to change")),
     }
 }
@@ -281,6 +281,14 @@ impl Document {
     /// assert_eq!(html("div"), "12");
     /// ```
     pub fn read_html_fragment(text: &str, context: &str, opts: &ReadOptions) -> Result<Document, DataError> {
+        Document::read_html_fragment_report(text, context, opts).map(|(doc, _)| doc)
+    }
+
+    pub(crate) fn read_html_fragment_report(
+        text: &str,
+        context: &str,
+        opts: &ReadOptions,
+    ) -> Result<(Document, HtmlReport), DataError> {
         let (space, name) = match context.split_once(' ') {
             Some(("svg", name)) => (HtmlNamespace::Svg, name),
             Some(("math", name)) => (HtmlNamespace::MathMl, name),
@@ -330,7 +338,7 @@ impl Document {
             _ => false,
         };
         let in_form = std::iter::successors(Some(elem), |&id| self.parent(id)).any(|id| form(&id));
-        let new = read_fragment(text, Context { element, in_form, quirks: self.html_quirks() }, opts)?;
+        let (new, _) = read_fragment(text, Context { element, in_form, quirks: self.html_quirks() }, opts)?;
         self.replace_children(elem, &new)
     }
 }

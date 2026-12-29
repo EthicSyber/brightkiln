@@ -10,7 +10,8 @@ use crate::web::encoding::Encoding;
 use std::fmt::Write as _;
 use std::path::Path;
 
-fn escape(out: &mut String, text: &str, attr: bool, ascii_only: bool) {
+/// `exact`: a carriage return is one when it is read again, and not a line end.
+fn escape(out: &mut String, text: &str, attr: bool, exact: bool, ascii_only: bool) {
     let mut from = 0;
     for (i, c) in text.char_indices() {
         let entity = match c {
@@ -19,6 +20,7 @@ fn escape(out: &mut String, text: &str, attr: bool, ascii_only: bool) {
             '>' => "&gt;",
             '"' if attr => "&quot;",
             '\u{A0}' => "&nbsp;",
+            '\r' if exact => "&#13;",
             c if ascii_only && !c.is_ascii() => "",
             _ => continue,
         };
@@ -48,12 +50,15 @@ struct Frame {
     raw: bool,
     /// It is written without its own tags.
     bare: bool,
+    /// A line end at its start is not read as a part of its text.
+    skips_line: bool,
 }
 
 fn open(
     doc: &Document,
     id: NodeId,
     opts: &WriteOptions,
+    exact: bool,
     out: &mut String,
     stack: &mut Vec<Frame>,
 ) -> Result<(), DataError> {
@@ -77,10 +82,15 @@ fn open(
             if stack.last().is_some_and(|f| f.raw) {
                 raw(out, t, "the text of a script, a style or the like", opts)?;
             } else {
-                escape(out, t, false, opts.ascii_only);
+                if exact && t.starts_with('\n') && stack.last().is_some_and(|f| f.skips_line && f.next == 1) {
+                    out.push('\n');
+                }
+                escape(out, t, false, exact, opts.ascii_only);
             }
         }
-        Data::Array(_) if stack.is_empty() => stack.push(Frame { id, next: 0, raw: false, bare: true }),
+        Data::Array(_) if stack.is_empty() => {
+            stack.push(Frame { id, next: 0, raw: false, bare: true, skips_line: false })
+        }
         Data::Array(_) | Data::Object(_) => {
             return Err(DataError::plain("an array or object cannot be written as HTML"));
         }
@@ -108,23 +118,34 @@ fn open(
                 out.push(' ');
                 raw(out, &a.name, "an attribute's name", opts)?;
                 out.push_str("=\"");
-                escape(out, &a.value, true, opts.ascii_only);
+                escape(out, &a.value, true, exact, opts.ascii_only);
                 out.push('"');
             }
             out.push('>');
             let tag = if e.space == Some(HtmlNamespace::Html) { Tag::of(&e.name) } else { Tag::Other };
             if !tag.is_void() {
-                stack.push(Frame { id, next: 0, raw: tag.holds_raw_text(opts.html_scripting), bare: false });
+                let (raw, skips_line) = (tag.holds_raw_text(opts.html_scripting), tag.skips_line());
+                stack.push(Frame { id, next: 0, raw, bare: false, skips_line });
             }
         }
     }
     Ok(())
 }
 
-fn write(doc: &Document, id: NodeId, inner: bool, opts: &WriteOptions, out: &mut Out) -> Result<(), DataError> {
+/// How much of a node is written, and how.
+#[derive(Clone, Copy, PartialEq)]
+enum What {
+    Whole,
+    Inner,
+    /// With what the standard's rules lose.
+    Exact,
+}
+
+fn write(doc: &Document, id: NodeId, what: What, opts: &WriteOptions, out: &mut Out) -> Result<(), DataError> {
     let mut stack = Vec::new();
-    open(doc, id, opts, &mut out.text, &mut stack)?;
-    if inner {
+    let exact = what == What::Exact;
+    open(doc, id, opts, exact, &mut out.text, &mut stack)?;
+    if what == What::Inner {
         out.text.clear();
         if let Some(f) = stack.first_mut() {
             f.bare = true;
@@ -138,7 +159,7 @@ fn write(doc: &Document, id: NodeId, inner: bool, opts: &WriteOptions, out: &mut
         };
         if let Some(&child) = children.get(top.next) {
             top.next += 1;
-            open(doc, child, opts, &mut out.text, &mut stack)?;
+            open(doc, child, opts, exact, &mut out.text, &mut stack)?;
         } else {
             if !top.bare {
                 out.text.push_str("</");
@@ -176,7 +197,15 @@ impl Document {
     /// ```
     pub fn to_html(&self, id: NodeId, opts: &WriteOptions) -> Result<String, DataError> {
         let mut out = Out { text: String::new(), sink: None };
-        write(self, id, false, opts, &mut out)?;
+        write(self, id, What::Whole, opts, &mut out)?;
+        Ok(out.text)
+    }
+
+    /// [`Document::to_html`] for pages made in code, where a text comes back as it was: a line end that starts a `<textarea>` and
+    /// carriage returns are written so that they are read again.
+    pub(crate) fn to_html_exact(&self, id: NodeId) -> Result<String, DataError> {
+        let mut out = Out { text: String::new(), sink: None };
+        write(self, id, What::Exact, &WriteOptions::default(), &mut out)?;
         Ok(out.text)
     }
 
@@ -187,14 +216,14 @@ impl Document {
             return Err(DataError::plain(if self.contains(elem) { "that node is not an element" } else { NO_NODE }));
         }
         let mut out = Out { text: String::new(), sink: None };
-        write(self, elem, true, &WriteOptions::default(), &mut out)?;
+        write(self, elem, What::Inner, &WriteOptions::default(), &mut out)?;
         Ok(out.text)
     }
 
     /// Writes the node as HTML (see [`Document::to_html`]) to a stream, in UTF-8.
     pub fn write_html(&self, id: NodeId, mut dest: impl std::io::Write, opts: &WriteOptions) -> Result<(), DataError> {
         let mut out = Out { text: String::new(), sink: Some(&mut dest) };
-        write(self, id, false, opts, &mut out)?;
+        write(self, id, What::Whole, opts, &mut out)?;
         dest.flush().map_err(|e| DataError::io(format!("could not write the output: {e}")))
     }
 

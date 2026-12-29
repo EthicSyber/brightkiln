@@ -2034,6 +2034,20 @@ module others will reuse.
   `:default` and the like (`STATES`). `:checked`, `:disabled`, `:required`, `:read-write`, `:placeholder-shown` and `:open` go by
   the markup.
 
+## Pages made in code (`src/web/html.rs`, `src/web/template/`, 0.38 2)
+
+- An `Element` is a plain nested value (so at most 512 deep) that becomes a `Document`; the first mistake waits in it until then.
+  `to_html` there writes `Document::to_html_exact`: a line end that starts a `<textarea>` twice, a carriage return as `&#13;`.
+- `check_html` writes, reads again and compares both trees as flat lists; it has no rules of its own.
+- A template is read by the HTML parser with `max_errors: 1`, and any error refuses it: an unclosed or misplaced element would put
+  directives where their author did not. `compile.rs` turns the tree into a flat list of steps with a stack of work, not by recursion;
+  `render.rs` runs them with stacks for loops, components and names. Names are a list where each knows the one outside it: what is put
+  in a slot sees its author's names, not the component's.
+- `place.rs` decides what a value may be, from the element and attribute it is in: refused when the template is read if it could never be
+  safe (`use_of`), else checked when filled in. An address is read against an HTTPS and an HTTP page, as `https:a` is relative in one only, and
+  compared with the same address with nothing for its values, and with `x` if that is the same site as with `y`: scheme, host, port and user have to be the same.
+- `is_code` is asked again when a value is written, as a component's slot can be in a `<style>` of an SVG.
+
 ## URLs and host names (`src/web/url/`, `src/web/idna/`, 0.37 3e)
 
 - `parse.rs` is the URL Standard's basic parser, state for state and in its words, so that a change of the standard can be

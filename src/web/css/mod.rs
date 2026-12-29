@@ -17,6 +17,20 @@
 //! assert_eq!((margin.pos.line, margin.pos.column), (1, 28));
 //! ```
 //!
+//! Sheets are made from [`Rule::style`], [`Rule::at`] and [`Declaration::new`]:
+//!
+//! ```
+//! use brightkiln::web::css::{Rule, StyleSheet};
+//!
+//! let mut sheet = StyleSheet::new();
+//! sheet.push(Rule::style("nav a", &[("color", "#0af"), ("margin", "0 auto")]).unwrap());
+//! let mut print = Rule::at("media", "print").unwrap();
+//! print.push(Rule::style("nav", &[("display", "none")]).unwrap());
+//! sheet.push(print);
+//! let text = "nav a {\n  color: #0af;\n  margin: 0 auto;\n}\n@media print {\n  nav {\n    display: none;\n  }\n}\n";
+//! assert_eq!(sheet.to_string(), text);
+//! ```
+//!
 //! Selectors are used on [`data`](crate::data) documents, most simply by [`Document::query_all`](crate::data::Document::query_all):
 //!
 //! ```
@@ -30,6 +44,7 @@
 
 mod anb;
 mod as_data;
+mod make;
 mod parse;
 mod selector;
 mod token;

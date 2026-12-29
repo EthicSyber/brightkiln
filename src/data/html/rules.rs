@@ -1472,6 +1472,8 @@ impl Tree {
             Token::End(..) => return self.ignore_end(),
             Token::Eof => {
                 if !self.is_open(Template) {
+                    // (what goes into a template, read on its own)
+                    self.check_all_closed();
                     return DONE;
                 }
                 self.error("unclosed-element");

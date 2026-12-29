@@ -1,0 +1,1 @@
+<bk-a t="{{x}}" l="{{list}}"><b bk-slot="foot">{{o.x}}</b>in</bk-a><div><bk-slot>-</bk-slot><bk-slot name="foot"></bk-slot><bk-b bk-each="q in l" q="{{q}}"></bk-b></div><i>{{q or "?"}}</i>"><script>

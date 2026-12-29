@@ -64,6 +64,8 @@ pub use csv::{CsvEvent, CsvReader};
 pub use error::{DataError, ErrorKind, Pos};
 pub use events::{Events, NodeEvents, PullReader};
 #[cfg(feature = "html")]
+pub(crate) use html::{holds_raw_text, is_void};
+#[cfg(feature = "html")]
 pub use html::{HtmlAttr, HtmlError, HtmlEvent, HtmlOptions, HtmlQuirks, HtmlReader, HtmlReport};
 pub use json::{Event, JsonReader, Step};
 #[doc(hidden)]

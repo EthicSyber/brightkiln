@@ -26,6 +26,8 @@ cargo +nightly fuzz run -O editor_app fuzz/corpus/editor_app fuzz/seeds/editor_a
   in lists, `:has()`, counting, forms, languages and directions, a template.
 - `parse_url` (0.37 3e): a byte of options, then a URL, a base and a value to change parts to, with a byte 1 between: paths with
   dots, a user and a port, files with drives, IPv4 and IPv6, host names in several scripts.
+- `web_template` (0.38 2): a template, two components `a` and `b` and a value, with a byte 1 between: loops, slots, a whole page,
+  addresses, expressions.
 - `ora_roundtrip`: `nearly_clear_under_masks` (0.36.1), a pixel of alpha 6 whose stored colour a mask's rounding moves by 11.
 - `probe_image`: `huge_gif_screen` (0.36.1), 52 bytes that ask for 244 million pixels.
 - `text_layout`: span headers (a first byte giving the span count, 13 bytes each) and mixed text: Latin with

@@ -2536,6 +2536,16 @@ GitHub). None of this applies on the maintainer's Mac.
   at the end.
 - `tests/web_html_tree.rs` does everything with the deepest page on a stack of 128 KB, which any recursion overflows.
 
+## Pages made in code (0.38 2)
+
+- A nightly installs here now (`rustup toolchain install nightly --profile minimal`), and `cargo install cargo-fuzz --locked` works:
+  `cargo +nightly fuzz build -O web_template` took 9 minutes, most of it one core. It writes `fuzz/Cargo.lock`: put that back.
+- What the tests found that looked right: a `<!--` before a selector is skipped, so what is after it comes first in the sheet;
+  `--x:` starts a declaration there, not a rule; `</scr` and `ipt>` are two harmless texts side by side in a script; an unquoted
+  `href={{x}}/>` takes the `/` into the address.
+- `web_template` found in 3 minutes that the value `x` could change a site: `https://a.org{{x}}` was compared with the same address with
+  an `x` in it. Now with a `y` too.
+
 ## Releases (0.36.1, 0.37.0)
 
 - The version number is in `Cargo.toml`, `Cargo.lock`, `python/brightkiln/__init__.py` and `bk_version` in `src/lib.rs` (`test_core.py`

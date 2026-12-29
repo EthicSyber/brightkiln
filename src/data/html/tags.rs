@@ -185,6 +185,11 @@ impl Tag {
         matches!(self, Style | Script | Xmp | Iframe | Noembed | Noframes | Plaintext)
             || (self == Noscript && scripting)
     }
+
+    /// Whether a line end right after its start tag is left out.
+    pub(super) fn skips_line(self) -> bool {
+        matches!(self, Tag::Pre | Tag::Textarea | Tag::Listing)
+    }
 }
 
 /// What the rules ask of an element, as bits.

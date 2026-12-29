@@ -15,9 +15,10 @@ The proposal was approved 2026-12-29. Base: v0.37.0. Everything is under the `ht
 
 1. **The old C names out** (written): `BK_UI_MOD_*` gone, so `cbindgen.toml` has no trailer (0.37's shows how to keep names for one
    version); ROADMAP renumbered for two numerics versions.
-2. **Building**: elements and style sheets as objects; templates and components. Loops and conditions are attributes (`bk-each`,
+2. **Building** (written): elements and style sheets as objects; templates and components. Loops and conditions are attributes (`bk-each`,
    `bk-if`), as HTML moves loose text out of a `<table>`. Values are always text; links need an allowed scheme; values in
    `<script>`, `<style>` and `on...` are refused.
+   Left for 6: `Element`, `Page`, the CSS makers and `Templates` in C and Python (a template's data is a document there too).
 3. **Sanitizer**: the HTML Standard's built-in safe default (no images, forms, `style`, `data-*`, comments), never scripts, event
    handlers or `javascript:`; beyond the standard, links only relative, http, https or mailto unless a scheme is added, and the
    result read again and checked, as the standard warns of what changes when parsed twice.

@@ -7,6 +7,14 @@
   `_SUPER`, which have the same values. The header has no deprecated names now.
 - Rust, Python: nothing to change.
 
+### Web documents
+
+- Pages made in code (Rust; C and Python follow in this version): `web::html` has elements (`el`, `svg`) and whole pages (`Page`),
+  and `Document` has `check_html`, which says whether browsers read a page as the tree it was made as, `add_class`, `remove_class`,
+  `set_style` and `remove_style`; `web::css` makes and changes rules and declarations, whose values cannot end the rule they are in.
+  `web::template` has templates: values, `bk-each`, `bk-if`, components with slots. A value stays a value: it is escaped, cannot be a
+  `javascript:` address or lead a script to another site, and is refused in scripts and `on...` attributes.
+
 ### Project
 
 - Roadmap: numerics is two versions, 0.39 (arrays, linear algebra, the FFT, statistics, charts, and now NumPy's files) and 0.40

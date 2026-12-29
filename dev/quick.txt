@@ -1,5 +1,12 @@
-# piece 0.38 1: the old C names out, the roadmap renumbered
-features gpu
-c abi_smoke.c
+# piece 0.38 2: pages, elements, style sheets and templates made in code (Rust)
+features default
+lib data::html
+doc web
+doc Guide
+test web_make
+test web_template
+test web_css
+test web_html
+test web_html_tree
 pytest test_docs.py
 pytest test_site.py
