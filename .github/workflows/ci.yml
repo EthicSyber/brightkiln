@@ -70,7 +70,7 @@ jobs:
       - run: sh scripts/check_evdev_decls.sh   # evdev declarations vs linux/input.h
       - run: sh scripts/check_xinput_decls.sh  # XInput declarations vs the MinGW-w64 headers
       - run: sh scripts/check_platform_decls.sh  # the platform services' declarations vs the MinGW-w64 headers
-      - run: cargo build --release --no-default-features --features audio
+      - run: cargo build --release --no-default-features --features audio,html
       - run: sh scripts/c_smoke.sh headless   # every C smoke test that needs no GPU or window
 
   python:

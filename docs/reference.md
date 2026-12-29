@@ -22,6 +22,7 @@ Contents, in the tutorial's order:
 - User interface: [ui](#ui)
 - Entities: [ecs](#ecs)
 - Data formats: [data](#data)
+- Web documents: [web](#web)
 - Compression and zip archives: [compress](#compress)
 - Images: [imaging](#imaging)
 - Sound: [audio](#audio), [AudioBuffer](#audiobuffer), [Mixer](#mixer), [Effects](#effects),
@@ -7306,7 +7307,7 @@ Plain objects, both ways:
 | XML element, comment, CDATA, instruction, DOCTYPE | `data.Element`, `data.Comment`, `data.CData`, `data.Instruction`, `data.Doctype` |
 
 Text formats are given as `str` (UTF-8 bytes are accepted) and returned as `str`; the binary form is `bytes`.
-Formats are named `"json"`, `"xml"`, `"csv"` and `"binary"`. Options are keyword arguments; an unknown one raises
+Formats are named `"json"`, `"xml"`, `"csv"`, `"binary"` and `"html"` (0.37). Options are keyword arguments; an unknown one raises
 `TypeError`, a bad value `ValueError`:
 
 - reading: `max_depth` (256), `max_string` (64 MiB), `max_nodes`, `max_input` (None for no limit), `duplicates`
@@ -7316,7 +7317,9 @@ Formats are named `"json"`, `"xml"`, `"csv"` and `"binary"`. Options are keyword
 - writing: `indent` (spaces per level, 0 for compact), `pretty` (2 spaces), `tabs`, `sort_keys`, `ascii_only`,
   `non_finite` (`"error"` or `"null"`), `xml_declaration`, `checksum` (binary, on by default), `binary_positions`;
 - CSV, both ways: `separator` (`","`), `quote` (`'"'`), `line_ending` (`"lf"` or `"crlf"`), `header`, `infer`
-  (type numbers, bools and empty fields), `ragged`, `quote_all`, `skip_blank`, `comment` (a character, or None).
+  (type numbers, bools and empty fields), `ragged`, `quote_all`, `skip_blank`, `comment` (a character, or None);
+- HTML: `encoding` and `fallback` (any label; a page that is a `str` needs none), `max_errors` (see
+  `data.Document.parse_html_report`), and both ways `scripting` (a `<noscript>` holds plain text).
 
 ### data.loads_json(text, **options)
 
@@ -7336,6 +7339,15 @@ The list of the top-level nodes: the element, plus comments, instructions and th
 
 XML text of a `data.Element`, or of a list of top-level nodes holding exactly one element.
 
+### data.loads_html(text, **options)
+
+An HTML page, as browsers read it: a list of its top-level nodes (a `data.Doctype`, comments, the `<html>` `data.Element`). Bad
+markup never fails. To find things in a page, use `data.Document.parse(text, "html")` and its `query`.
+
+### data.dumps_html(obj, **options)
+
+HTML text of a `data.Element` or a list of nodes.
+
 ### data.loads_csv(text, **options)
 
 A list of rows: lists of strings, or dicts with `header=True`; `infer=True` types the fields.
@@ -7354,7 +7366,7 @@ The binary form (`bytes`): every value comes back exactly. `multiple=True` write
 
 ### data.load(path, format=None, **options)
 
-Plain objects from a file; `format` may be left out for `.json`, `.xml` and `.csv`. A missing file raises
+Plain objects from a file; `format` may be left out for `.json`, `.xml`, `.csv`, `.html` and `.htm`. A missing file raises
 `OSError`.
 
 ### data.save(obj, path, format=None, **options)
@@ -7376,9 +7388,10 @@ from the binary form without positions.
 
 A `list` of `(key, value)` pairs that is read and written as an object, keeping order and repeated keys.
 
-### data.Element(name, attrs=None, children=None)
+### data.Element(name, attrs=None, children=None, html_namespace=None)
 
-An XML element: `name`, `attrs` (a dict of names to string values) and `children` (strings and XML nodes).
+An XML or HTML element: `name`, `attrs` (a dict of names to string values) and `children` (strings and nodes);
+in HTML `html_namespace` is `"html"`, `"svg"` or `"mathml"`, in XML None.
 Elements compare equal by value. `data.Comment(text)`, `data.CData(text)` and `data.Doctype(text)` hold a `text`;
 `data.Instruction(target, data="")` a `target` and `data`.
 
@@ -7391,13 +7404,43 @@ objects. Use it with `with`, or call `close`, to free it at once.
 
 Reads text or bytes in a format; `control` as `data.loads_json`'s.
 
+### data.Document.parse_html_report(src, control=None, *, max_errors=100, **options)
+
+Reads a page as `parse(src, "html")` does and gives `(document, report)`. The `data.HtmlReport` is a named tuple: the
+`encoding` it was read in, its `errors` (each a `data.HtmlError` `(code, pos)`, with the standard's names) and `decode_errors`, how
+many byte sequences were not valid.
+
+```python
+from brightkiln import data
+
+doc, report = data.Document.parse_html_report("<!DOCTYPE html><ul><li>One<li a=1 a=2>Two</ul>")
+assert [li.text for li in doc.query_all("li")] == ["One", "Two"]
+assert (report.encoding, report.errors[0].code) == ("UTF-8", "duplicate-attribute")
+doc.query("li").inner_html = "<b>1"
+assert doc.dumps("html", doc.query("ul")) == '<ul><li><b>1</b></li><li a="1">Two</li></ul>'
+```
+
+### data.Document.parse_html_fragment(text, context="body", **options)
+
+Reads a piece of HTML as what is in a `context` element (`"tr"`, `"svg g"`); the root is an array of its nodes.
+
+### data.Document.html_quirks
+
+How browsers treat the page by its DOCTYPE: `"no"`, `"limited"` or `"full"`.
+
+### data.Document.query(selector)
+
+The first element that a CSS selector (a `str` or a `web.Selector`) matches, or None; `data.Document.query_all(selector)` gives
+all of them, in the document's order. For HTML and XML. Compare with `is None`: a node with nothing in it is false, as an empty
+list is.
+
 ### data.Document.load(path, format=None, control=None, **options)
 
 Reads a file; `control` as `data.loads_json`'s.
 
 ### data.Document.root
 
-The root `data.Node`: for XML an array of the top-level nodes, for CSV an array of rows.
+The root `data.Node`: for XML and HTML an array of the top-level nodes, for CSV an array of rows.
 
 ### data.Document.node_count
 
@@ -7509,6 +7552,20 @@ One attribute of an element.
 
 Where an attribute was read from (its name), or None.
 
+### data.Node.html_namespace
+
+`"html"`, `"svg"` or `"mathml"` for an element of an HTML document, else None.
+
+### data.Node.query(selector)
+
+The first element under this node that a CSS selector matches, or None; `data.Node.query_all(selector)`: all of them.
+`data.Node.matches(selector)`: whether this one does; `data.Node.closest(selector)`: the nearest that does of this one and
+those it is in, or None.
+
+### data.Node.inner_html
+
+What is in an element, as HTML text; it can be set. `data.Node.set_inner_html(text, **options)` sets it with reading options.
+
 ### data.Node.namespace
 
 The namespace URI of an element's name, or None.
@@ -7556,7 +7613,9 @@ A named tuple `(kind, value, name, attrs, quoted, pos)`: one step of a stream. K
 `"end_object"`, `"start_array"`, `"end_array"`, `"key"` (value: the key), `"null"`, `"bool"`, `"int"`,
 `"float"`, `"bignum"`, `"string"`, `"bytes"`, `"start_element"` (`name`, `attrs`: a list of `(name, value)`
 pairs), `"end_element"`, `"comment"`, `"cdata"`, `"doctype"`, `"instruction"` (`name` the target, `value` the
-data); CSV read as events gives `"field"` (`value` the raw text, `quoted`) and `"end_row"`.
+data); CSV read as events gives `"field"` (`value` the raw text, `quoted`) and `"end_row"`. HTML gives the tags, texts and comments as they were written, not a tree: an `"end_element"` has a
+`name` and may have no start, and a `"start_element"` that ends in `/>` has True as its `value`. In the binary form of a page a
+`"start_element"`'s `value` is its `html_namespace`.
 
 ### data.Reader(format, source=None, *, chunk_size=65536, **options)
 
@@ -7591,6 +7650,10 @@ Says the input is complete.
 
 Yields a `data.Document` per top-level value instead of events: each JSON Lines line or binary value, each
 top-level XML node, each CSV row. A reader gives either events or documents, not both.
+
+### data.Reader.html_report()
+
+What an HTML reader found so far, as a `data.HtmlReport`.
 
 ### data.Reader.depth
 
@@ -7812,6 +7875,124 @@ A type marker: a 2D vector read from `[x, y]` or `{"x": .., "y": ..}` (or x/y at
 
 A type marker: a color read from `"#rrggbbaa"`, `"#rrggbb"`, `[r, g, b]` or `[r, g, b, a]` as an `(r, g, b, a)`
 tuple of 0-255 ints, written as `"#rrggbbaa"`. It cannot be instantiated.
+
+## web
+
+`from brightkiln import web` (0.37): the web's encodings, CSS as data, CSS selectors, URLs and international host names, as
+browsers have them (`brightkiln::web` in Rust, `bk_encoding_*`, `bk_css_*`, `bk_url_*` and `bk_idna_*` in C). HTML itself is a
+format of [data](#data). What is wrong in a text raises `data.DataError`.
+
+```python
+from brightkiln import data, web
+
+page = data.Document.parse('<nav><a href="a b.html">A</a><a class=external href="//x.example">X</a></nav>', "html")
+links = [web.Url(a.attr("href"), base="https://example.com/docs/") for a in page.query_all("nav a[href]:not(.external)")]
+assert [str(u) for u in links] == ["https://example.com/docs/a%20b.html"]
+assert links[0].segments == ["docs", "a b.html"]
+
+sheet = web.parse_css("a { color: red !important }").to_python()
+rule = sheet["rules"][0]
+assert (rule["text"], rule["items"][0]["text"], rule["items"][0]["important"]) == ("a", "red", True)
+
+assert web.decode(b"caf\xe9", "latin1").text == "caf\u00e9"
+assert web.host_to_ascii("b\u00fccher.example") == "xn--bcher-kva.example"
+```
+
+### web.Url(text, base=None, *, encoding="utf-8")
+
+A URL; `base` (a `web.Url` or a `str`) is what a relative one is relative to, `encoding` that of the page it is in. Text that
+is no URL raises `web.UrlError`. Its parts are those of JavaScript's `URL`, and can be set: `href`, `origin` (only read),
+`protocol`, `username`, `password`, `host`, `hostname`, `port`, `pathname`, `search` and `hash`, all `str`. `str(url)` is the
+`href`; two URLs are equal if those are.
+
+- `params`: the query as `(name, value)` pairs; set it to pairs or a dict.
+- `segments`: the path's segments, decoded. `port_or_default`: the port to connect to, or None.
+- `host_kind`: `"domain"`, `"ipv4"`, `"ipv6"`, `"opaque"`, `"empty"` or None; `address`: an `ipaddress` object, or None.
+- `is_special` (http, https, ws, wss, ftp, file), `is_opaque` (as `mailto:`).
+- `join(text)`: another URL relative to this one; `copy()`; `display()`: for showing it, in Unicode and without a password.
+- `web.Url.live_handles()`: how many the library holds.
+
+### web.UrlError
+
+A `data.DataError` with the error's name in the URL Standard as `code` and the byte where it is as `offset`.
+
+### web.check_url(text, base=None, *, encoding="utf-8", max_errors=100)
+
+What is wrong with a URL, though browsers may repair it: `(whether it is one, a list of web.UrlIssue)`. A `web.UrlIssue` is a
+named tuple `(code, offset, message)`.
+
+### web.parse_query(text)
+
+A query (without its `?`) as `(name, value)` pairs. `web.format_query(pairs, encoding="utf-8")` writes one from pairs or a
+dict.
+
+### web.percent_encode(text)
+
+A text as one value in a URL, like JavaScript's `encodeURIComponent`. `web.percent_decode(text)` gives the bytes back.
+
+### web.Selector(text, namespaces=None, *, max_length=None, max_depth=None)
+
+Selectors read once, to be used often; `Document.query` and the like take one or a `str`. `namespaces` is a dict of prefixes
+(`{"svg": "http://www.w3.org/2000/svg"}` for `svg|a`). `str(selector)` writes them. `query(where)` and `query_all(where)` look in
+a `data.Document` or under a `data.Node`; `specificities` has a `web.Specificity` (`ids`, `classes`, `types`; they compare) for
+each; `web.Selector.live_handles()` counts.
+
+### web.parse_css(src, **options)
+
+A style sheet (`str` or `bytes`) as a `data.Document`: an object with `encoding`, `rules` and `errors`. Everything in it is an
+object with a `type`:
+
+| type | the rest |
+| --- | --- |
+| `rule` | `at` (an at-rule's name, else None), `text` and `prelude` (what is before the block, as text and as components), `items` (its declarations and rules; None without a block) |
+| `declaration` | `name`, `text`, `important`, `value` (components) |
+| `function`, `block` | `name` and `args`; `bracket` and `items` |
+| `number`, `percentage`, `dimension` | `value`, `text` (as written), and a dimension's `unit` |
+| `ident`, `string`, `url`, `at-keyword`, `delim`, `hash` | `value`, and a hash's `id` (whether it could be one) |
+| `unicode-range`, `close` | `start` and `end`; `bracket` |
+| `whitespace`, `colon`, `semicolon`, `comma`, `cdo`, `cdc`, `bad-string`, `bad-url` | nothing |
+
+Bad CSS never fails, only the limits (`max_depth`, `max_string`, `max_nodes`, `max_input`). `max_errors` (0) is how many errors to
+list; `encoding` and `fallback` are for bytes. `web.parse_css_declarations(text, **options)` reads a `style` attribute, into an
+object with `items` and `errors`; `web.parse_css_components(text, **options)` a value, into an array.
+
+### web.quote_ident(text)
+
+Any text as a CSS name, for ids and classes in a selector. `web.quote_string(text)`: as a string in double quotes.
+
+### web.decode(data, encoding="utf-8", *, strict=False)
+
+Bytes as text, as browsers read them: a `web.Decoded` `(text, encoding, errors)`. A byte order mark wins over `encoding`; bytes
+that are not valid are U+FFFD, and counted. `strict=True` raises at the first.
+
+### web.encode(text, encoding="utf-8", *, strict=False)
+
+Text as bytes: a `web.Encoded` `(data, encoding, errors)`. Characters that the encoding lacks are written as `&#1234;`, and
+counted. `strict=True` raises at the first.
+
+### web.Decoder(encoding="utf-8")
+
+`web.decode` a piece at a time: `feed(data)` and `finish()` give text, `errors` counts. `web.Encoder(encoding="utf-8")` is the
+same for `web.encode`. After `finish` they can be used again; `live_handles()` counts both.
+
+### web.encodings()
+
+The names of the web's 40 encodings. An encoding is named by any of its labels, whatever the case:
+
+- `web.encoding_name(label)`: the name that a label stands for, or None. `web.encoding_labels(encoding)`: all its labels.
+- `web.encoding_output(encoding)`: the encoding to write in, UTF-8 for UTF-16.
+- `web.encoding_from_bom(data)`: `(name, length)` of a byte order mark, or None.
+- `web.encoding_from_html(data)`: what a page's `<meta>` declares, or None.
+
+### web.host_to_ascii(name, *, strict=False, ...)
+
+A host name in ASCII; `data.DataError` if it is none. The checks are those of browsers, or with `strict=True` all of them, and
+each can be turned on or off: `check_hyphens`, `check_bidi`, `check_joiners`, `std3` (only letters, digits and hyphens in ASCII)
+and `check_length`. `web.host_to_unicode(name, *, strict=False, ...)` gives `(text, what is wrong or None)`, for showing it.
+
+### web.punycode_encode(text)
+
+Punycode without `xn--`; `web.punycode_decode(code)` reads it.
 
 ## compress
 

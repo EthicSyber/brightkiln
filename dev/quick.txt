@@ -1,8 +1,21 @@
-# piece 0.37 3e: URLs and host names
+# piece 0.37 3f: C and Python for web documents
 features default
+lib ffi_
+lib web::
 doc web/
-test web_url
+test ffi_web
+test ffi_data
+test api_conventions
 test web_encoding
+test web_html_tree
 test web_css
-pytest test_wheel.py
+test web_selectors
+test web_url
+c web_smoke.c -DBK_HTML
+c data_smoke.c
+pytest test_web.py
+pytest test_data.py
+pytest test_data_map.py
+pytest test_handles.py
 pytest test_docs.py
+pytest test_site.py

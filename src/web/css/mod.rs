@@ -29,12 +29,14 @@
 //! ```
 
 mod anb;
+mod as_data;
 mod parse;
 mod selector;
 mod token;
 mod write;
 
 pub use anb::Nth;
+pub(crate) use as_data::{components_to_data, items_to_data};
 pub use parse::{
     parse_component, parse_components, parse_declarations, read_declarations, Block, Component, ComponentKind,
     CssError, CssOptions, Declaration, Item, Rule, StyleSheet,

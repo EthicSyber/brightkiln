@@ -33,15 +33,18 @@ pub use decode::{DecodeError, Decoded, Decoder};
 pub use encode::{EncodeError, Encoded, Encoder};
 pub(crate) use sniff::from_content;
 
+use crate::data::DataError;
 use std::fmt;
 use tables::{ENCODINGS, INDEXES, LABELS, SINGLE};
 
-/// A character encoding of the WHATWG Encoding Standard.
+/// A character encoding of the WHATWG Encoding Standard. Its number (`u32::from`, and `Encoding::try_from` back) is C's
+/// `BK_ENCODING_*`; 0 is none.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[repr(u32)]
 pub enum Encoding {
     /// UTF-8, the one to write.
     #[default]
-    Utf8,
+    Utf8 = 1,
     /// IBM866: Cyrillic, from DOS.
     Ibm866,
     /// ISO-8859-2: Central European.
@@ -122,6 +125,9 @@ pub enum Encoding {
     XUserDefined,
 }
 
+/// An encoding, its name, its labels, and which single-byte index it has.
+type Entry = (Encoding, &'static str, &'static [&'static str], Option<u8>);
+
 impl Encoding {
     /// Every encoding, in the standard's order.
     pub fn all() -> impl ExactSizeIterator<Item = Encoding> {
@@ -155,12 +161,12 @@ impl Encoding {
 
     /// The standard's name for it, as `Shift_JIS`.
     pub fn name(self) -> &'static str {
-        ENCODINGS[self as usize].1
+        self.entry().1
     }
 
     /// Every label that names it, in lower case.
     pub fn labels(self) -> &'static [&'static str] {
-        ENCODINGS[self as usize].2
+        self.entry().2
     }
 
     /// The encoding to write where this one was read: itself, but UTF-8 for UTF-16 and [`Encoding::Replacement`],
@@ -172,9 +178,28 @@ impl Encoding {
         }
     }
 
+    fn entry(self) -> &'static Entry {
+        &ENCODINGS[self as usize - 1]
+    }
+
     /// Where its single-byte index starts in `INDEXES`, if it has one.
     fn single(self) -> Option<usize> {
-        ENCODINGS[self as usize].3.map(|n| SINGLE + usize::from(n) * 256)
+        self.entry().3.map(|n| SINGLE + usize::from(n) * 256)
+    }
+}
+
+impl From<Encoding> for u32 {
+    fn from(e: Encoding) -> u32 {
+        e as u32
+    }
+}
+
+impl TryFrom<u32> for Encoding {
+    type Error = DataError;
+
+    fn try_from(n: u32) -> Result<Encoding, DataError> {
+        let entry = (n as usize).checked_sub(1).and_then(|i| ENCODINGS.get(i));
+        entry.map(|e| e.0).ok_or_else(|| DataError::plain(format!("no encoding has the number {n}")))
     }
 }
 

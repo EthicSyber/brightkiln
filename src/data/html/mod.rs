@@ -115,6 +115,18 @@ pub struct HtmlError {
     pub pos: Pos,
 }
 
+impl HtmlEvent {
+    /// A DOCTYPE's text as the tree keeps it.
+    pub(crate) fn doctype_text(&self) -> Option<String> {
+        match self {
+            HtmlEvent::Doctype { name, public, system, force_quirks } => {
+                Some(doctype::text(name.as_deref(), public.as_deref(), system.as_deref(), *force_quirks))
+            }
+            _ => None,
+        }
+    }
+}
+
 impl fmt::Display for HtmlError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "line {}, column {}: {}", self.pos.line, self.pos.column, self.code)

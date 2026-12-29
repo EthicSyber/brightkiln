@@ -135,6 +135,26 @@ impl Selector {
         }
     }
 
+    /// A document's first match, its root included.
+    pub(crate) fn first_in<'a>(&self, doc: &'a Document) -> Option<Node<'a>> {
+        let mut found = None;
+        self.find(doc, &mut |n| {
+            found = Some(n);
+            false
+        });
+        found
+    }
+
+    /// All of a document's matches, its root included.
+    pub(crate) fn all_in<'a>(&self, doc: &'a Document) -> Vec<Node<'a>> {
+        let mut found = Vec::new();
+        self.find(doc, &mut |n| {
+            found.push(n);
+            true
+        });
+        found
+    }
+
     /// Whether `node` is an element that matches. To ask about many of a document's elements, use a [`Matcher`].
     pub fn matches(&self, node: Node) -> bool {
         Matcher::new(self, node.document()).matches(node)
@@ -159,13 +179,7 @@ impl Document {
     /// assert_eq!(page.query("p:first").unwrap_err().to_string(), "line 1, column 2: ':first' is no pseudo-class");
     /// ```
     pub fn query(&self, selector: &str) -> Result<Option<Node<'_>>, DataError> {
-        let selector = Selector::parse(selector)?;
-        let mut found = None;
-        selector.find(self, &mut |n| {
-            found = Some(n);
-            false
-        });
-        Ok(found)
+        Ok(Selector::parse(selector)?.first_in(self))
     }
 
     /// Every element that `selector` matches, in the document's order. An error says what is wrong with the selector.
@@ -177,13 +191,7 @@ impl Document {
     /// assert_eq!(titles.len(), 1);
     /// ```
     pub fn query_all(&self, selector: &str) -> Result<Vec<Node<'_>>, DataError> {
-        let selector = Selector::parse(selector)?;
-        let mut found = Vec::new();
-        selector.find(self, &mut |n| {
-            found.push(n);
-            true
-        });
-        Ok(found)
+        Ok(Selector::parse(selector)?.all_in(self))
     }
 }
 

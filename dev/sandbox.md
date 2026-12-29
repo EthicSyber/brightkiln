@@ -2521,6 +2521,9 @@ GitHub). None of this applies on the maintainer's Mac.
   left out, as they are ahead of the standard.
 - css-parsing-tests follow the CSS Syntax draft of 2021: what has changed since is listed in `tests/web_css.rs` (`CHANGED`).
 - web-platform-tests make their host names from the newest Unicode, 18 by now: 7 cases have characters that 17 lacks.
+- cbindgen moves whole parts of the header when a file is added: `git diff --patience` shows what really changed.
+- 3f's `tests/ffi_web.rs` compares documents in C with Rust's by way of the binary form with places (`binary_positions`).
+- `web_ffi_calls` (3f) ran 695,711 times in 4 minutes, clean, from 130 seeds made of one call each.
 - A fuzz target takes over 8 minutes to build after a change in the library here, so both of a piece are built with one command.
 
 ## The 0.36.1 release

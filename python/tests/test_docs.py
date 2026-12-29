@@ -23,7 +23,7 @@ import sys
 import pytest
 
 import brightkiln as bk
-from brightkiln import actions, audio, browse, camera, collide, compress, data, ecs, editor, gamepad, gpu, imaging, particles, platform, text, tiles, ui, unicode
+from brightkiln import actions, audio, browse, camera, collide, compress, data, ecs, editor, gamepad, gpu, imaging, particles, platform, text, tiles, ui, unicode, web
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 DOCS = os.path.join(ROOT, "docs")
@@ -97,7 +97,7 @@ def run_c_example(code, tmp_path, tags=()):
     if not cc or not has_lib or sys.platform == "win32":
         _skip_or_fail("needs a C compiler and a built libbrightkiln (cargo build --release)", "BRIGHTKILN_REQUIRE_CC")
     (tmp_path / "prog.c").write_text(code, encoding="utf-8")
-    extra = ["-DBK_GPU"] if "gpu" in tags else []
+    extra = ["-DBK_HTML"] + (["-DBK_GPU"] if "gpu" in tags else [])
     extra += ["-DBK_WINDOW"] if "window" in tags else []
     extra += ["-DBK_AUDIO=1"] if "sound" in tags else []
     if "window" in tags or "sound" in tags:
@@ -397,7 +397,7 @@ def test_the_reference_describes_every_public_name():
                       and f.__module__ == data.__name__]
     missing += [f"data.{n}" for n in data_functions + ["DataError", "Pos", "Pairs", "Element", "Comment", "CData",
                                                        "Instruction", "Doctype", "Event", "Document", "Node",
-                                                       "Reader", "Writer"] if f"data.{n}" not in reference]
+                                                       "Reader", "Writer", "HtmlError", "HtmlReport"] if f"data.{n}" not in reference]
     missing += [f"data.{n}" for n in dir(data) if n.isupper() and not n.startswith("_") and n != "POINTER"
                 and f"data.{n}" not in reference]
     compress_functions = [n for n, f in vars(compress).items() if inspect.isfunction(f) and not n.startswith("_")
@@ -412,6 +412,7 @@ def test_the_reference_describes_every_public_name():
     missing += [f"TimeZone.{n}" for n in dir(platform.TimeZone) if not n.startswith("_") and f"TimeZone.{n}" not in reference]
     missing += [f"FolderWatch.{n}" for n in dir(platform.FolderWatch)
                 if not n.startswith("_") and f"FolderWatch.{n}" not in reference]
+    missing += [f"web.{n}" for n in web.__all__ if f"web.{n}" not in reference]
     missing += [f"unicode.{n}" for n in unicode.__all__ if f"unicode.{n}" not in reference]
     missing += [f"editor.{n}" for n in editor.__all__ if f"editor.{n}" not in reference]
     for cls in (browse.Folder, browse.Infos, browse.Thumbnailer, browse.DiskCache, browse.FileDialog, browse.Browser):

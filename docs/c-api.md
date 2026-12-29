@@ -15,7 +15,8 @@ LD_LIBRARY_PATH=target/release ./my_program      # DYLD_LIBRARY_PATH on macOS
 ```
 
 The GPU and window functions sit behind `#if defined(BK_GPU)` and `#if defined(BK_WINDOW)`. Compile with
-`-DBK_GPU` (and `-DBK_WINDOW` for windows) to see them, against a library built with the matching features.
+`-DBK_GPU` (and `-DBK_WINDOW` for windows) to see them, against a library built with the matching features. Those for [web
+documents](#web-documents) want `-DBK_HTML`.
 
 ## Conventions
 
@@ -3717,6 +3718,7 @@ none), never reused: a removed node's id stays invalid (`BK_ERR_INVALID`).
   zero-terminated) and sets `len` to the full length: call again with a bigger buffer when `len > cap`.
   `bk_data_save` writes a file. Bytes are written as base64 strings in the text formats; the binary form keeps them.
   Every format reads back to the same tree (`bk_data_same`).
+- **HTML** is a fifth format, `BK_DATA_HTML`: see [Web documents](#web-documents).
 
 Every string goes in as a pointer and a length and comes out through `(buf, cap, &len)`, so a call with a null
 buffer asks for the length first:
@@ -4032,6 +4034,104 @@ int main(void) {
     bk_ecs_world_free(w2);
     bk_ecs_world_free(w);
     return ok ? 0 : 1;
+}
+```
+
+## Web documents
+
+HTML, the web's encodings, CSS as data, selectors, URLs and international host names (0.37), as browsers have them. These
+functions sit behind `#if defined(BK_HTML)`: compile with `-DBK_HTML`, against a library built with the `html` feature, which
+is on by default. Trees are `BkDataDoc`s, so everything under [Data formats](#data-formats) works on them, and where a call
+takes `const BkDataOptions *data` that is for the limits, null for the defaults.
+
+- **HTML documents**: `BK_DATA_HTML` is a format like the others for `bk_data_parse`, `_load`, `_write`, `_save` and
+  `bk_data_reader_new`. Bad markup is never an error, only the limits are. `bk_html_parse(bytes, len, data, html, control,
+  &doc, &report)` and `bk_html_load(path, path_len, ...)` also take a `BkHtmlOptions` (fill it with
+  `bk_html_options_default`: `encoding`, `fallback`, `max_errors`, `scripting`) and, unless `out_report` is null, give a second
+  document: `{encoding, decode_errors, errors: [{code, line, column, offset}]}`. `bk_html_parse_fragment(s, len, context,
+  context_len, data, html, &doc)` reads a piece of a page as what is in a `context` element. `bk_html_quirks(doc, &quirks)`
+  gives a `BK_HTML_QUIRKS_*`.
+- **Elements of a page** are `BK_DATA_K_ELEMENT` nodes whose `BkDataValue.i` is a `BK_HTML_NS_*`: HTML, SVG or MathML, and 0
+  in XML. To make one, give `bk_data_add` or `bk_data_set` a value of the kind `BK_DATA_K_HTML_ELEMENT` with that in `i`.
+  `bk_html_inner(doc, elem, buf, cap, &len)` and `bk_html_set_inner(doc, elem, s, len, data, html)` are `innerHTML`; if setting
+  fails, nothing changes.
+- **Writing**: `bk_html_write(doc, node, data, html, buf, cap, &len)` and `bk_html_save(doc, node, path, path_len, data, html)`
+  write as `bk_data_write` and `bk_data_save` do with `BK_DATA_HTML`, with `scripting` (whether a `<noscript>` holds plain text)
+  from `html`. A saved page is UTF-8, with a byte order mark if the page does not say so itself.
+- **HTML as a stream**: `bk_data_reader_new_html(data, html, &r)` makes a `BkDataReader` whose events are the tags, texts and
+  comments as they were written, not a tree: `BK_DATA_EV_END_ELEMENT` has a name and may have no start, and `b` is 1 for a start
+  that ends in `/>`. `bk_data_reader_html_report(r, &report)` gives the report so far. HTML has no streaming writer. In the binary
+  form of a page, elements are `BK_DATA_EV_START_HTML_ELEMENT` with the namespace in `i`.
+- **Selectors**: `bk_data_query(doc, node, selector, len, &found)` finds the first element under a node (0: in the whole
+  document) that a CSS selector matches (1, or 0 for none), `bk_data_query_all(doc, node, selector, len, arr, cap, &count)` all of
+  them, `bk_data_matches` asks about one element and `bk_data_closest` looks from it upwards. They work on XML too. A selector
+  used often, or with namespace prefixes, is read once with `bk_css_selector_new(s, len, namespaces, count, max_length,
+  max_depth, &selector)` (`BkDataAttr`s as prefix and namespace; limits of 0 are the usual ones), for `bk_css_selector_query`,
+  `_query_all`, `_matches` and `_closest`; `bk_css_selector_text` writes it, `bk_css_selector_specificities` fills
+  `BkCssSpecificity`s (`ids`, `classes`, `types`), `bk_css_selector_free` frees it.
+- **CSS**: `bk_css_parse(bytes, len, data, css, &doc)` reads a sheet into `{encoding, rules, errors}`, where rules, declarations and
+  components are objects with a `type` (the header lists them) that keep their places. `bk_css_parse_declarations` reads a
+  `style` attribute, `bk_css_parse_components` any value. `BkCssOptions` (`bk_css_options_default`) has `encoding`, `fallback`
+  and `max_errors`. `bk_css_quote_ident` and `bk_css_quote_string` write any text as a name or a string.
+- **Encodings** are `BK_ENCODING_*` numbers. `bk_encoding_from_label` finds one by any of its labels (1 or 0),
+  `bk_encoding_from_bom` by a byte order mark, `bk_encoding_from_html` by a page's `<meta>`; `bk_encoding_name` and
+  `bk_encoding_labels` (a line each) give its names, and `bk_encoding_output` the one to write in. `bk_encoding_decode` and
+  `bk_encoding_encode` do as browsers do and fill a `BkEncodingResult` (the encoding used, how many errors); the `_strict` ones,
+  `bk_encoding_decode_strict` and `bk_encoding_encode_strict`, fail at the first error with its place in
+  `bk_data_error_position`. For data that comes in pieces, `bk_encoding_stream_new(encoding, BK_ENCODING_DECODE, &stream)` (or
+  `BK_ENCODING_ENCODE`), then `bk_encoding_stream_feed`, `bk_encoding_stream_finish`, `bk_encoding_stream_info` (the bytes that
+  wait, the errors) and `bk_encoding_stream_take`; `bk_encoding_stream_free` frees it.
+- **URLs**: `bk_url_parse(s, len, base, encoding, &url)` reads one, relative to `base` unless that is null (`encoding` is the
+  page's, 0 for UTF-8). `bk_url_get(url, part, buf, cap, &len)` and `bk_url_set(url, part, s, len)` work on a `BK_URL_*` part as
+  JavaScript's `URL` has it; `bk_url_info` fills a `BkUrlInfo` (ports, the kind of host, an address's bytes); `bk_url_display`
+  writes the URL for people, `bk_url_segments` gives the path as an array. Text that is no URL gives `BK_ERR_DECODE`, a part that
+  cannot be so `BK_ERR_INVALID`, and `bk_url_error_code` the name of the error in the standard. `bk_url_check` lists all that is
+  wrong with a URL. `bk_url_clone` copies one, `bk_url_free` frees it.
+- **Queries**: `bk_url_params_parse` reads a query into an array of `[name, value]`, `bk_url_params_write` writes `BkDataAttr`s as
+  one; `bk_url_percent_encode` and `bk_url_percent_decode` are for one value.
+- **Host names**: `bk_idna_to_ascii(name, len, flags, buf, cap, &len)` and `bk_idna_to_unicode` (1, or 0 with what is wrong in
+  `bk_last_error_message`), with `BK_IDNA_DEFAULT`, which is what browsers ask, `BK_IDNA_STRICT` or any `BK_IDNA_*` flags;
+  `bk_idna_punycode_encode` and `bk_idna_punycode_decode` are Punycode alone.
+- **Leaks**: `bk_css_selector_live_handles`, `bk_url_live_handles` and `bk_encoding_stream_live_handles`.
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+  const char *page = "<nav><a href='a b.html'>A</a><a class=external href='//x.example'>X</a></nav>";
+  BkDataDoc *doc = NULL;
+  BkUrl *base = NULL, *link = NULL;
+  if (bk_html_parse((const uint8_t *)page, strlen(page), NULL, NULL, NULL, &doc, NULL)) return 1;
+  if (bk_url_parse(S("https://example.com/docs/"), NULL, 0, &base)) return 2;
+
+  uint32_t found[16];
+  size_t count = 0, len = 0;
+  char text[256];
+  if (bk_data_query_all(doc, 0, S("nav a[href]:not(.external)"), found, 16, &count)) return 3;
+  for (size_t i = 0; i < count && i < 16; i++) {
+    if (bk_data_element_attr(doc, found[i], S("href"), (uint8_t *)text, sizeof text, &len) != 1) return 4;
+    if (len > sizeof text || bk_url_parse(text, len, base, 0, &link)) return 5;
+    bk_url_get(link, BK_URL_HREF, (uint8_t *)text, sizeof text, &len);
+    bk_url_free(link);
+    printf("%.*s\n", (int)len, text);                       /* https://example.com/docs/a%20b.html */
+  }
+  int ok = count == 1 && len == strlen("https://example.com/docs/a%20b.html");
+
+  /* A change, and the page as text again. */
+  uint32_t nav = 0;
+  bk_data_query(doc, 0, S("nav"), &nav);
+  bk_html_set_inner(doc, nav, S("<b>Gone"), NULL, NULL);
+  bk_html_write(doc, nav, NULL, NULL, (uint8_t *)text, sizeof text, &len);
+  ok = ok && len == strlen("<nav><b>Gone</b></nav>");
+
+  bk_url_free(base);
+  bk_data_doc_free(doc);
+  return ok ? 0 : 6;
 }
 ```
 

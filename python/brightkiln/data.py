@@ -1,4 +1,4 @@
-"""Data formats: JSON, XML, CSV and brightkiln's own binary form, read and written as plain Python objects, as
+"""Data formats: JSON, XML, CSV, HTML and brightkiln's own binary form, read and written as plain Python objects, as
 documents you can walk and edit, or as streams of events. A thin layer over the C data API (``bk_data_*``).
 
     from brightkiln import data
@@ -40,13 +40,16 @@ from ._paths import fspath as _fspath
 _INVALID, _DECODE, _IO = -4, -5, -9
 _ERR_NAMES = {-1: "null handle", -2: "internal panic", -4: "invalid argument", -5: "decode error",
               -7: "not a live handle", -9: "file error"}
-_FORMATS = {"json": 0, "xml": 1, "csv": 2, "binary": 3}
-_EXTENSIONS = {".json": "json", ".xml": "xml", ".csv": "csv"}
+_FORMATS = {"json": 0, "xml": 1, "csv": 2, "binary": 3, "html": 4}
+_FORMAT_NAMES = tuple(_FORMATS)
+_EXTENSIONS = {".json": "json", ".xml": "xml", ".csv": "csv", ".html": "html", ".htm": "html"}
+_HTML_NS = (None, "html", "svg", "mathml")
+_HAS_HTML = hasattr(_L, "bk_html_parse")  # (a library can be built without the "html" feature)
 _KINDS = ("null", "bool", "int", "float", "bignum", "string", "bytes", "array", "object", "element", "comment",
           "cdata", "instruction", "doctype")
 _EVENTS = (None, "start_object", "end_object", "start_array", "end_array", "key", "null", "bool", "int", "float",
            "bignum", "string", "bytes", "start_element", "end_element", "comment", "cdata", "instruction",
-           "doctype", "field", "end_row")
+           "doctype", "field", "end_row", "start_html_element")
 _EVENT_IDS = {k: i for i, k in enumerate(_EVENTS) if k}
 _I64_MIN, _I64_MAX = -(2**63), 2**63 - 1
 _INT_TEXT = _re.compile(r"-?[0-9]+\Z")
@@ -65,6 +68,11 @@ class _Opts(Structure):
                 ("xml_namespaces", c_uint8), ("csv", _CsvOpts), ("indent", c_uint32), ("tabs", c_uint8),
                 ("sort_keys", c_uint8), ("ascii_only", c_uint8), ("non_finite", c_uint32),
                 ("xml_declaration", c_uint8), ("checksum", c_uint8), ("binary_positions", c_uint8)]
+
+
+class _HtmlOpts(Structure):
+    _fields_ = [("struct_size", c_size_t), ("encoding", c_uint32), ("fallback", c_uint32), ("max_errors", c_uint32),
+                ("scripting", c_uint32)]
 
 
 class _CPos(Structure):
@@ -155,6 +163,26 @@ _sig = {
     "bk_data_writer_pending": [_P, _PS],
     "bk_data_writer_take": [_P, _P, _S, _PS],
 }
+_H = POINTER(_HtmlOpts)
+if _HAS_HTML:
+    _sig.update({
+        "bk_encoding_from_label": [_B, _S, _PU],
+        "bk_html_options_default": [_H],
+        "bk_html_parse": [_B, _S, _O, _H, _P, POINTER(_P), POINTER(_P)],
+        "bk_html_load": [_B, _S, _O, _H, _P, POINTER(_P), POINTER(_P)],
+        "bk_html_parse_fragment": [_B, _S, _B, _S, _O, _H, POINTER(_P)],
+        "bk_html_set_inner": [_P, _U, _B, _S, _O, _H],
+        "bk_html_inner": [_P, _U, _P, _S, _PS],
+        "bk_html_write": [_P, _U, _O, _H, _P, _S, _PS],
+        "bk_html_save": [_P, _U, _B, _S, _O, _H],
+        "bk_html_quirks": [_P, _PU],
+        "bk_data_reader_new_html": [_O, _H, POINTER(_P)],
+        "bk_data_reader_html_report": [_P, POINTER(_P)],
+        "bk_data_query": [_P, _U, _B, _S, _PU],
+        "bk_data_query_all": [_P, _U, _B, _S, _PU, _S, _PS],
+        "bk_data_matches": [_P, _U, _B, _S],
+        "bk_data_closest": [_P, _U, _B, _S, _PU],
+    })
 for _n, _a in _sig.items():
     _fn = getattr(_L, _n)
     _fn.restype, _fn.argtypes = c_int32, _a
@@ -236,7 +264,7 @@ def _format(f):
     try:
         return _FORMATS[f]
     except KeyError:
-        raise ValueError(f"unknown data format {f!r} (json, xml, csv or binary)") from None
+        raise ValueError(f"unknown data format {f!r} (json, xml, csv, binary or html)") from None
 
 
 def _format_for(path, format):
@@ -259,6 +287,7 @@ _CSV_FLAGS = ("header", "infer", "ragged", "quote_all", "skip_blank")
 _CSV_KEYS = ("separator", "quote", "line_ending", "comment") + _CSV_FLAGS
 _READ_KEYS = frozenset(_LIMITS + _READ_FLAGS + _CSV_KEYS + ("duplicates",))
 _WRITE_KEYS = frozenset(_WRITE_FLAGS + _CSV_KEYS + ("indent", "pretty", "non_finite"))
+_HTML_KEYS = frozenset(("encoding", "fallback", "max_errors", "scripting"))
 
 
 def _flag(v, name):
@@ -322,6 +351,48 @@ def _options(kw, allowed, limits=True):
     return o
 
 
+def _encoding(v, name="encoding"):
+    """The number of the encoding that the label `v` names."""
+    b = _text_arg(v, name)
+    n = c_uint32()
+    if not _check(_L.bk_encoding_from_label(b, len(b), ctypes.byref(n))):
+        raise ValueError(f"{name}: no encoding of the web is called {v!r}")
+    return n.value
+
+
+def _number(v, name):
+    if isinstance(v, bool) or not isinstance(v, int):
+        raise TypeError(f"{name} must be an int, not {type(v).__name__}")
+    if not 0 <= v < 2**32:
+        raise ValueError(f"{name} must be 0 to {2**32 - 1}, not {v}")
+    return v
+
+
+def _need_html():
+    if not _HAS_HTML:  # pragma: no cover - only for a library built without the "html" feature
+        raise ValueError('this libbrightkiln was built without HTML (cargo feature "html")')
+
+
+def _html_options(fmt, kw, src=None, keys=_HTML_KEYS):
+    """HTML's own options, taken out of `kw` (None for another format, where they are no options)."""
+    if fmt != 4:
+        return None
+    _need_html()
+    o = _HtmlOpts()
+    _check(_L.bk_html_options_default(ctypes.byref(o)))
+    if isinstance(src, str):
+        o.encoding = 1  # what a str becomes, whatever its <meta> says
+    for k in keys.intersection(kw):
+        v = kw.pop(k)
+        if k == "scripting":
+            o.scripting = _flag(v, k)
+        elif k == "max_errors":
+            o.max_errors = _number(v, k)
+        elif v is not None and not (k == "encoding" and isinstance(src, str)):
+            setattr(o, k, _encoding(v, k))
+    return o
+
+
 _RAW = None  # options for internal binary transfer: no limits, no checksum (made on first use)
 
 
@@ -346,21 +417,27 @@ class Pairs(list):
 
 
 class Element:
-    """An XML element: `name`, `attrs` (a dict of attribute names to string values, in order) and `children` (a
-    list of strings, elements, comments, CDATA sections and instructions)."""
+    """An XML or HTML element: `name`, `attrs` (a dict of attribute names to string values, in order) and `children` (a
+    list of strings, elements, comments, CDATA sections and instructions). In HTML documents `html_namespace` is ``"html"``,
+    ``"svg"`` or ``"mathml"``; an XML element's is None, as its ``xmlns`` attributes say it."""
 
-    __slots__ = ("name", "attrs", "children")
+    __slots__ = ("name", "attrs", "children", "html_namespace")
 
-    def __init__(self, name, attrs=None, children=None):
+    def __init__(self, name, attrs=None, children=None, html_namespace=None):
+        if html_namespace not in _HTML_NS:
+            raise ValueError(f'html_namespace must be "html", "svg", "mathml" or None, not {html_namespace!r}')
+        self.html_namespace = html_namespace
         self.name = name
         self.attrs = {} if attrs is None else attrs
         self.children = [] if children is None else children
 
     def __eq__(self, o):
-        return type(o) is Element and (self.name, self.attrs, self.children) == (o.name, o.attrs, o.children)
+        return type(o) is Element and (self.name, self.attrs, self.children, self.html_namespace) == (
+            o.name, o.attrs, o.children, o.html_namespace)
 
     def __repr__(self):
-        return f"Element({self.name!r}, {self.attrs!r}, {self.children!r})"
+        ns = f", html_namespace={self.html_namespace!r}" if self.html_namespace else ""
+        return f"Element({self.name!r}, {self.attrs!r}, {self.children!r}{ns})"
 
 
 class _Leaf:
@@ -505,7 +582,7 @@ def _decode(b, pairs=False, big=_bignum):
                 n, pos = _varint(b, pos)
                 v = big(b[pos:pos + n].decode("ascii"))
                 pos += n
-            elif t == 0x0C:
+            elif t in (0x0C, 0x11, 0x12, 0x13):
                 name, pos = _sref(b, pos, table)
                 count, pos = _varint(b, pos)
                 attrs = {}
@@ -514,7 +591,7 @@ def _decode(b, pairs=False, big=_bignum):
                     n, pos = _varint(b, pos)
                     attrs[an] = b[pos:pos + n].decode("utf-8")
                     pos += n
-                e = Element(name, attrs)
+                e = Element(name, attrs, None, _HTML_NS[t - 0x10] if t > 0x10 else None)
                 stack.append([2, e, None])
                 continue
             elif t in (0x0D, 0x0E, 0x0F):
@@ -695,7 +772,8 @@ def _encode(obj):
                     work.append(v)
                     work.append(_Key(k))
             elif tx is Element:
-                out.append(0x0C)
+                ns = x.html_namespace
+                out.append(0x10 + _HTML_NS.index(ns) if ns else 0x0C)
                 out.append(0)
                 _put_text(out, x.name, "an element's name")
                 attrs = x.attrs
@@ -732,6 +810,18 @@ def _parse(fmt, data, opts, control=None):
     return h
 
 
+def _read(fmt, src, kw, control=None, report=None):
+    """The handle of `src` read in a format, with the options in `kw`."""
+    html = _html_options(fmt, kw, src)
+    opts, data = _options(kw, _READ_KEYS), _input(src)
+    if html is None:
+        return _parse(fmt, data, opts, control)
+    h = c_void_p()
+    _check(_L.bk_html_parse(data, len(data), ctypes.byref(opts), ctypes.byref(html), _ctl(control), ctypes.byref(h),
+                            report))
+    return h
+
+
 def _free(h, _L=_L):
     if h:
         _L.bk_data_doc_free(h)
@@ -745,6 +835,16 @@ def _root(h):
 
 def _write(h, node, fmt, opts, guess=256):
     return _out(_L.bk_data_write, h, node, fmt, ctypes.byref(opts), guess=guess)
+
+
+def _write_text(h, node, fmt, kw, guess=256):
+    """A node written in a format with the options in `kw`: str, or bytes for the binary form."""
+    html = _html_options(fmt, kw, keys=frozenset(("scripting",)))
+    opts = _options(kw, _WRITE_KEYS)
+    if html is None:
+        return _text_out(fmt, _write(h, node, fmt, opts, guess))
+    b = _out(_L.bk_html_write, h, node, ctypes.byref(opts), ctypes.byref(html), guess=guess)
+    return b.decode("utf-8")
 
 
 def _to_python(h, node, pairs):
@@ -766,11 +866,9 @@ def _loads(fmt, src, kw):
     pairs = kw.pop("pairs", False)
     if not isinstance(pairs, bool):
         raise TypeError(f"pairs must be True or False, not {pairs!r}")
-    opts = _options(kw, _READ_KEYS)
-    if opts.duplicates == 1 and not pairs:
+    if kw.get("duplicates") == "keep" and not pairs:
         raise ValueError("duplicates='keep' needs pairs=True (a dict cannot hold a key twice)")
-    data = _input(src)
-    h = _parse(fmt, data, opts, control)
+    h = _read(fmt, src, kw, control)
     try:
         return _to_python(h, _root(h), pairs)
     finally:
@@ -780,7 +878,7 @@ def _loads(fmt, src, kw):
 def _many(fmt, obj, kw):
     if not isinstance(obj, (list, tuple)):
         raise TypeError(f"writing several values needs a list of them, not {type(obj).__name__}")
-    w = Writer(("json", "xml", "csv", "binary")[fmt], lines=fmt == 0, multiple=fmt == 3, **kw)
+    w = Writer(_FORMAT_NAMES[fmt], lines=fmt == 0, multiple=fmt == 3, **kw)
     try:
         for v in obj:
             w.value(v)
@@ -792,10 +890,9 @@ def _many(fmt, obj, kw):
 def _dumps(fmt, obj, kw, many=False):
     if many:
         return _many(fmt, obj, kw)
-    opts = _options(kw, _WRITE_KEYS)
     h = _from_python(obj)
     try:
-        return _text_out(fmt, _write(h, _root(h), fmt, opts, guess=1024))
+        return _write_text(h, _root(h), fmt, kw, guess=1024)
     finally:
         _free(h)
 
@@ -827,6 +924,19 @@ def dumps_xml(obj, **options):
     return _dumps(1, obj, options)
 
 
+def loads_html(text, **options):
+    """Reads an HTML page as browsers do into a list of its top-level nodes: a `data.Doctype`, comments, and the ``<html>``
+    `data.Element`. Bad markup never fails, only the limits. Bytes are read in the encoding that a byte order mark,
+    ``encoding`` or the page's ``<meta>`` says, else in ``fallback`` ("utf-8"). ``scripting=True`` reads what is in a
+    ``<noscript>`` as text. To find things in a page, `data.Document.parse` it."""
+    return _loads(4, text, options)
+
+
+def dumps_html(obj, **options):
+    """Writes a `data.Element`, or a list of nodes, as HTML text. Writing options: ascii_only, scripting."""
+    return _dumps(4, obj, options)
+
+
 def loads_csv(text, **options):
     """Reads CSV into a list of rows: lists of strings, or dicts with ``header=True``. ``infer=True`` types
     numbers, bools and empty fields (as None). Other options: separator, quote, ragged, skip_blank, comment."""
@@ -852,11 +962,11 @@ def dumps_binary(obj, *, multiple=False, **options):
 
 
 def load(path, format=None, **options):
-    """Reads a file into plain objects. `format` ("json", "xml", "csv" or "binary") may be left out for .json,
-    .xml and .csv files. Takes the reading options of the matching loads_* call, and ``control``."""
+    """Reads a file into plain objects. `format` ("json", "xml", "csv", "html" or "binary") may be left out for .json,
+    .xml, .csv, .html and .htm files. Takes the reading options of the matching loads_* call, and ``control``."""
     fmt = _format_for(path, format)
     pairs = options.pop("pairs", False)
-    with Document.load(path, ("json", "xml", "csv", "binary")[fmt], **options) as doc:
+    with Document.load(path, _FORMAT_NAMES[fmt], **options) as doc:
         return doc.to_python(pairs=pairs)
 
 
@@ -865,7 +975,7 @@ def save(obj, path, format=None, **options):
     matching dumps_* call."""
     fmt = _format_for(path, format)
     with Document(obj) as doc:
-        doc.save(path, ("json", "xml", "csv", "binary")[fmt], **options)
+        doc.save(path, _FORMAT_NAMES[fmt], **options)
 
 
 # ------------------------------------------------------------------ documents
@@ -873,6 +983,56 @@ def save(obj, path, format=None, **options):
 Pos = _namedtuple("Pos", "line column offset")
 Pos.__doc__ = """Where a node or event came from: `line` and `column` (1-based, in characters; line 0 when made in
 code or read from the binary form without positions) and the byte `offset`."""
+
+
+HtmlError = _namedtuple("HtmlError", "code pos")
+HtmlError.__doc__ = """Something in a page that is not as the HTML Standard wants it: its name (`code`, such as
+``"eof-in-comment"``) and its `pos`, a `data.Pos`."""
+
+HtmlReport = _namedtuple("HtmlReport", "encoding errors decode_errors")
+HtmlReport.__doc__ = """What reading a page found beside its tree: the name of the `encoding` it was read in, its `errors` (up to
+``max_errors`` `data.HtmlError`), and how many byte sequences were not valid in the encoding (`decode_errors`)."""
+
+
+def _report(h):
+    """The report in the document `h`, which is freed."""
+    try:
+        r = _to_python(h, _root(h), False)
+    finally:
+        _free(h)
+    errors = [HtmlError(e["code"], Pos(e["line"], e["column"], e["offset"])) for e in r["errors"]]
+    return HtmlReport(r["encoding"], errors, r["decode_errors"])
+
+
+def _selector(selector):
+    """The handle of a `web.Selector`, or None and the bytes of a selector's text."""
+    _need_html()
+    h = getattr(selector, "_selector_handle", None)
+    return (h, None) if h else (None, _text_arg(selector, "selector"))
+
+
+def _query(doc, node, selector):
+    h, b = _selector(selector)
+    v = c_uint32()
+    if h:
+        _check(_L.bk_css_selector_query(h, doc._handle, node, ctypes.byref(v)))
+    else:
+        _check(_L.bk_data_query(doc._handle, node, b, len(b), ctypes.byref(v)))
+    return Node(doc, v.value) if v.value else None
+
+
+def _query_all(doc, node, selector):
+    h, b = _selector(selector)
+    n, cap = c_size_t(), 64
+    while True:
+        arr = (c_uint32 * cap)()
+        if h:
+            _check(_L.bk_css_selector_query_all(h, doc._handle, node, arr, cap, ctypes.byref(n)))
+        else:
+            _check(_L.bk_data_query_all(doc._handle, node, b, len(b), arr, cap, ctypes.byref(n)))
+        if n.value <= cap:
+            return [Node(doc, i) for i in arr[:n.value]]
+        cap = n.value
 
 
 def _cvalue(obj, keep):
@@ -947,19 +1107,44 @@ class Document:
 
     @classmethod
     def parse(cls, src, format, control=None, **options):
-        """Reads `src` (str or bytes) in `format` ("json", "xml", "csv" or "binary") with the reading options of
+        """Reads `src` (str or bytes) in `format` ("json", "xml", "csv", "html" or "binary") with the reading options of
         the matching loads_* call. With a `brightkiln.Control`, setting its cancel flag (from any thread) stops the
         call with `brightkiln.Cancelled`."""
-        return cls._own(_parse(_format(format), _input(src), _options(options, _READ_KEYS), control))
+        return cls._own(_read(_format(format), src, options, control))
+
+    @classmethod
+    def parse_html_report(cls, src, control=None, *, max_errors=100, **options):
+        """Reads an HTML page as ``Document.parse(src, "html")`` does, and gives ``(document, report)``: the
+        `data.HtmlReport` has its encoding and up to `max_errors` of its errors."""
+        r = c_void_p()
+        options["max_errors"] = max_errors
+        doc = cls._own(_read(4, src, options, control, ctypes.byref(r)))
+        return doc, _report(r)
+
+    @classmethod
+    def parse_html_fragment(cls, text, context="body", **options):
+        """Reads a piece of HTML (a str) as what is in a `context` element, as ``innerHTML`` does; the root is an array of its
+        nodes. The context matters: ``<td>`` is one in a ``"tr"``, and left out in a ``"div"``. For SVG and MathML, write
+        ``"svg g"`` or ``"math mi"``."""
+        t, c = _text_arg(text, "text"), _text_arg(context, "context")
+        html = _html_options(4, options, text)
+        opts = _options(options, _READ_KEYS)
+        h = c_void_p()
+        _check(_L.bk_html_parse_fragment(t, len(t), c, len(c), ctypes.byref(opts), ctypes.byref(html), ctypes.byref(h)))
+        return cls._own(h)
 
     @classmethod
     def load(cls, path, format=None, control=None, **options):
-        """Reads a file (`format` may be left out for .json, .xml and .csv); a missing file raises OSError.
+        """Reads a file (`format` may be left out for .json, .xml, .csv, .html and .htm); a missing file raises OSError.
         ``control`` as `Document.parse`'s."""
         fmt = _format_for(path, format)
         p = _path(path)
+        html = _html_options(fmt, options)
         opts = _options(options, _READ_KEYS)
         h = c_void_p()
+        if html is not None:
+            _check(_L.bk_html_load(p, len(p), ctypes.byref(opts), ctypes.byref(html), _ctl(control), ctypes.byref(h), None))
+            return cls._own(h)
         _check(_L.bk_data_load_ctl(fmt, p, len(p), ctypes.byref(opts), _ctl(control), ctypes.byref(h)))
         return cls._own(h)
 
@@ -994,7 +1179,7 @@ class Document:
 
     @property
     def root(self):
-        """The root `data.Node` (an array of top-level nodes for XML, an array of rows for CSV)."""
+        """The root `data.Node` (an array of top-level nodes for XML and HTML, an array of rows for CSV)."""
         if not self._h:
             return None
         return Node(self, _root(self._h))
@@ -1022,7 +1207,7 @@ class Document:
         """The document (or the subtree at `node`) written in `format`: str for text formats, bytes for binary.
         Takes the writing options of the matching dumps_* call."""
         n = _root(self._handle) if node is None else self._mine(node)
-        return _text_out(_format(format), _write(self._handle, n, _format(format), _options(options, _WRITE_KEYS)))
+        return _write_text(self._handle, n, _format(format), options)
 
     def save(self, path, format=None, node=None, **options):
         """Writes the document (or the subtree at `node`) to a file, replacing it; `format` as for
@@ -1030,7 +1215,11 @@ class Document:
         fmt = _format_for(path, format)
         n = _root(self._handle) if node is None else self._mine(node)
         p = _path(path)
+        html = _html_options(fmt, options, keys=frozenset(("scripting",)))
         opts = _options(options, _WRITE_KEYS)
+        if html is not None:
+            _check(_L.bk_html_save(self._handle, n, p, len(p), ctypes.byref(opts), ctypes.byref(html)))
+            return
         _check(_L.bk_data_save(self._handle, n, fmt, p, len(p), ctypes.byref(opts)))
 
     def to_python(self, pairs=False):
@@ -1050,6 +1239,27 @@ class Document:
         n = c_uint32()
         _check(_L.bk_data_add_copy(d._h, 0, None, 0, self._handle, _root(self._handle), ctypes.byref(n)))
         return d
+
+    @property
+    def html_quirks(self):
+        """How a browser treats this page, by its DOCTYPE: "no" (as the standards say), "limited" or "full" (as very old
+        browsers did: a page without a DOCTYPE)."""
+        if not self._h:
+            return None
+        _need_html()
+        q = c_uint32()
+        _check(_L.bk_html_quirks(self._h, ctypes.byref(q)))
+        return ("no", "limited", "full")[q.value]
+
+    def query(self, selector):
+        """The first element that a CSS selector (a str or a `web.Selector`) matches, in the document's order, or None. Works
+        on HTML and XML. DataError says what is wrong with a selector, and where. Compare what it gives with ``is None``: a
+        node with nothing in it, such as a ``<br>``, is false, as an empty list is."""
+        return _query(self, 0, selector)
+
+    def query_all(self, selector):
+        """Every element that a CSS selector matches, as a list in the document's order. See `Document.query`."""
+        return _query_all(self, 0, selector)
 
     def _mine(self, node):
         if not isinstance(node, Node):
@@ -1289,6 +1499,59 @@ class Node:
             return None
         return _out(_L.bk_data_element_attr_namespace, self._h, self.id, b, len(b), guess=n.value).decode("utf-8")
 
+    @property
+    def html_namespace(self):
+        """Which language an element of an HTML document belongs to: "html", "svg" or "mathml"; None for all other nodes."""
+        if not self.document._h or self.kind != "element":
+            return None
+        v = _CValue()
+        _check(_L.bk_data_node_get(self._h, self.id, ctypes.byref(v)))
+        return _HTML_NS[v.i]
+
+    # --- HTML and selectors
+
+    def query(self, selector):
+        """The first element under this node that a CSS selector (a str or a `web.Selector`) matches, or None. The node
+        itself is not looked at, but what it is in counts: ``body p`` finds a ``<p>`` from inside the body too."""
+        return _query(self.document, self.id, selector)
+
+    def query_all(self, selector):
+        """Every element under this node that a CSS selector matches, as a list in the document's order."""
+        return _query_all(self.document, self.id, selector)
+
+    def matches(self, selector):
+        """Whether this node is an element that a CSS selector matches."""
+        h, b = _selector(selector)
+        if h:
+            return bool(_check(_L.bk_css_selector_matches(h, self._h, self.id)))
+        return bool(_check(_L.bk_data_matches(self._h, self.id, b, len(b))))
+
+    def closest(self, selector):
+        """The nearest element that a CSS selector matches: this one, or one that it is in; None if there is none."""
+        h, b = _selector(selector)
+        if h:
+            return self._node(self._u32(lambda d, n, out: _L.bk_css_selector_closest(h, d, n, out)))
+        return self._node(self._u32(_L.bk_data_closest, b, len(b)))
+
+    @property
+    def inner_html(self):
+        """What is in an element, as HTML text. Setting it reads the text as in that place and replaces what was there."""
+        if not self.document._h:
+            return None
+        _need_html()
+        return _out(_L.bk_html_inner, self._h, self.id).decode("utf-8")
+
+    @inner_html.setter
+    def inner_html(self, text):
+        self.set_inner_html(text)
+
+    def set_inner_html(self, text, **options):
+        """Sets `Node.inner_html`, with reading options (the limits, scripting). If it fails, nothing changes."""
+        t = _text_arg(text, "text")
+        html = _html_options(4, options, text)
+        opts = _options(options, _READ_KEYS)
+        _check(_L.bk_html_set_inner(self._h, self.id, t, len(t), ctypes.byref(opts), ctypes.byref(html)))
+
     def set_attr(self, name, value):
         """Sets an element's attribute (an existing one keeps its place)."""
         nb, vb = _text_arg(name, "name"), _text_arg(value, "value")
@@ -1332,6 +1595,10 @@ class Node:
         keep = []
         v = _CValue(kind=k.value)
         if k.value == 9:
+            was = _CValue()
+            _check(_L.bk_data_node_get(src, sid, ctypes.byref(was)))
+            if was.i:
+                v.kind, v.i = 14, was.i
             _ctext(v, "name", _out(_L.bk_data_node_name, src, sid), keep)
         elif k.value not in (7, 8):
             # a scalar or XML leaf: copy it through the plain form
@@ -1417,9 +1684,12 @@ class Node:
 Event = _namedtuple("Event", "kind value name attrs quoted pos", defaults=(None, None, None, False, None))
 Event.__doc__ = """One step of a data stream. `kind` is "start_object", "end_object", "start_array", "end_array",
 "key" (value: the key), "null", "bool", "int", "float", "bignum", "string", "bytes" (value: the value),
-"start_element" (name, attrs: a list of (name, value) pairs), "end_element", "comment", "cdata", "doctype" (value:
+"start_element" (name, attrs: a list of (name, value) pairs; value: in the binary form of an HTML document "html", "svg" or
+"mathml"), "end_element", "comment", "cdata", "doctype" (value:
 the text), "instruction" (name: the target, value: the data), and for CSV read as events "field" (value: the raw
-text, quoted: whether it was quoted) and "end_row". `pos` is a `data.Pos` (end events of objects have none)."""
+text, quoted: whether it was quoted) and "end_row". HTML gives its tags, texts and comments as they were written, not a tree:
+an "end_element" has a name and may have no start, or be missing, and a "start_element" has True as its value if it ends in
+``/>``. `pos` is a `data.Pos` (end events of objects have none)."""
 
 
 class Reader:
@@ -1436,9 +1706,14 @@ class Reader:
             raise TypeError("chunk_size must be an int")
         if chunk_size < 1:
             raise ValueError(f"chunk_size must be at least 1, not {chunk_size}")
+        html = _html_options(fmt, options, source)
         opts = _options(options, _READ_KEYS)
         h = c_void_p()
-        _check(_L.bk_data_reader_new(fmt, ctypes.byref(opts), ctypes.byref(h)))
+        if html is not None:
+            _check(_L.bk_data_reader_new_html(ctypes.byref(opts), ctypes.byref(html), ctypes.byref(h)))
+        else:
+            _check(_L.bk_data_reader_new(fmt, ctypes.byref(opts), ctypes.byref(h)))
+        self._html = html is not None
         self._h = h
         self._chunk = chunk_size
         self._ended = False
@@ -1456,8 +1731,8 @@ class Reader:
 
     @classmethod
     def open(cls, path, format=None, **options):
-        """A Reader over a file (closed with the reader); `format` may be left out for .json, .xml and .csv."""
-        fmt = ("json", "xml", "csv", "binary")[_format_for(path, format)]
+        """A Reader over a file (closed with the reader); `format` may be left out as for `Document.load`."""
+        fmt = _FORMAT_NAMES[_format_for(path, format)]
         f = open(path, "rb")
         try:
             r = cls(fmt, f, **options)
@@ -1552,6 +1827,8 @@ class Reader:
                 raise StopIteration
         k = _EVENTS[ev.kind]
         pos = Pos(ev.pos.line, ev.pos.column, ev.pos.offset)
+        if k == "end_element" and self._html:
+            return Event(k, name=self._text(_L.bk_data_reader_name).decode("utf-8"), pos=pos)
         if k in ("start_object", "end_object", "start_array", "end_array", "end_element", "end_row", "null"):
             return Event(k, pos=pos)
         if k == "bool":
@@ -1560,11 +1837,12 @@ class Reader:
             return Event(k, ev.i, pos=pos)
         if k == "float":
             return Event(k, ev.f, pos=pos)
-        if k == "start_element":
+        if k in ("start_element", "start_html_element"):
+            value = _HTML_NS[ev.i] if k == "start_html_element" else (True if ev.b else None)
             name = self._text(_L.bk_data_reader_name).decode("utf-8")
             attrs = [(self._text(_L.bk_data_reader_attr_name, i).decode("utf-8"),
                       self._text(_L.bk_data_reader_attr_value, i).decode("utf-8")) for i in range(ev.attr_count)]
-            return Event(k, name=name, attrs=attrs, pos=pos)
+            return Event("start_element", value, name, attrs, pos=pos)
         raw = self._text(_L.bk_data_reader_text)
         if k == "bytes":
             return Event(k, raw, pos=pos)
@@ -1573,6 +1851,13 @@ class Reader:
         if k == "instruction":
             return Event(k, raw.decode("utf-8"), self._text(_L.bk_data_reader_name).decode("utf-8"), pos=pos)
         return Event(k, raw.decode("utf-8"), quoted=bool(ev.b) if k == "field" else False, pos=pos)
+
+    def html_report(self):
+        """What an HTML reader found so far beside its events: a `data.HtmlReport`, with errors if the reader was given
+        ``max_errors``. The encoding is None until it is settled, which takes up to 1024 bytes of the page."""
+        h = c_void_p()
+        _check(_L.bk_data_reader_html_report(self._handle, ctypes.byref(h)))
+        return _report(h)
 
     def documents(self):
         """Yields one `data.Document` per top-level value: each JSON Lines line or binary value, each top-level
@@ -1697,7 +1982,10 @@ class Writer:
         elif k == "instruction":
             self._event(k, _text_arg(v if v is not None else "", "the data"), name=event.name, pos=pos)
         elif k == "start_element":
-            self._event(k, name=event.name, attrs=event.attrs, pos=pos)
+            if v in _HTML_NS[1:]:
+                self._event("start_html_element", name=event.name, attrs=event.attrs, i=_HTML_NS.index(v), pos=pos)
+            else:
+                self._event(k, name=event.name, attrs=event.attrs, pos=pos)
         else:
             self._event(k, pos=pos)
 

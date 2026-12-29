@@ -39,7 +39,10 @@ Agreed 2026-12-27, from 8b21346:
      (`src/data/html/`, `src/data/namespace.rs`).
    - **3d** (written, to check on the Mac): CSS syntax and selectors (`src/web/css/`).
    - **3e** (written, to check on the Mac): URLs and international host names (`src/web/url/`, `src/web/idna/`).
-   - **3f**: C and Python. **3g**: docs, demo, benches, the release.
+   - **3f** (written, to check on the Mac): C (`src/ffi_html.rs`, `ffi_css.rs`, `ffi_url.rs`, HTML in `ffi_data.rs`) and Python
+     (`python/brightkiln/web.py`, HTML in `data.py`).
+   - **3g**: `docs/web.md`, tutorial chapters, a `page_lab` demo in three languages, benches, the release. The reference pages are
+     there since 3f.
    - The standards' data and test suites, fetched 2026-12-28 with `scripts/fetch_web_data.sh` on the Mac (the sandbox cannot
      reach the standards' sites): html5lib-tests c5495c539ca8, wpt 61c600e7c939, css-parsing-tests 203ce36bffd6. Stay on
      these for the whole of 0.37.
@@ -48,11 +51,6 @@ Agreed 2026-12-27, from 8b21346:
      web-platform-tests (`html/syntax/parsing`).
    - Left out of 3c, as they are a live page's and not a file's: declarative shadow roots, `<template for>`, and the copy of the
      chosen option in `<selectedcontent>` (4 of the suite's tests).
-   - For 3f: `Encoding` needs fixed numbers for C (`repr(u32)`), which it does not have yet. C and Python have to be given the
-     HTML tree too: `Format::Html`, an element's namespace (in C's events as well, where it is an ordinary start of an element
-     for now), `WriteOptions::html_scripting`, and `HtmlOptions` as a struct with its size. CSS is read there as a data document
-     (its objects come with 0.38), and `query`, `query_all`, `matches` and `closest` are methods of nodes.
-     A URL's parts go by one number each (`UrlPart`, with `Url::get` and `set`), which is also what Python's properties are.
    - Host names are of Unicode 17 like all text here. When the text tables move to 18, `scripts/gen_idna.py` takes its files too, and
      the 7 exceptions in `tests/web_url.rs` go.
 

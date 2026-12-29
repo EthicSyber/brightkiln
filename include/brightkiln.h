@@ -2918,6 +2918,12 @@
 #define BK_DATA_BINARY 3
 
 /**
+ * HTML, read and written as browsers do (in a library with the `html` feature, as it is by default). `bk_html_parse`,
+ * `bk_html_load` and `bk_html_write` take HTML's own options too.
+ */
+#define BK_DATA_HTML 4
+
+/**
  * Node kinds (`bk_data_node_kind`, `BkDataValue.kind`).
  */
 #define BK_DATA_K_NULL 0
@@ -2963,7 +2969,7 @@
 #define BK_DATA_K_OBJECT 8
 
 /**
- * An XML element: a name, attributes and children.
+ * An XML or HTML element: a name, attributes and children.
  */
 #define BK_DATA_K_ELEMENT 9
 
@@ -2986,6 +2992,32 @@
  * An XML document type declaration (its text).
  */
 #define BK_DATA_K_DOCTYPE 13
+
+/**
+ * Only going in (`bk_data_add`, `bk_data_set`): an element of an HTML document, with a `BK_HTML_NS_*` in `i`. Coming out,
+ * it is a `BK_DATA_K_ELEMENT` whose `i` says so.
+ */
+#define BK_DATA_K_HTML_ELEMENT 14
+
+/**
+ * An element of an XML document, whose namespace is in its `xmlns` attributes (`BkDataValue.i`).
+ */
+#define BK_HTML_NS_NONE 0
+
+/**
+ * An HTML document's element: one of HTML itself.
+ */
+#define BK_HTML_NS_HTML 1
+
+/**
+ * An HTML document's element: one of an SVG picture.
+ */
+#define BK_HTML_NS_SVG 2
+
+/**
+ * An HTML document's element: one of MathML.
+ */
+#define BK_HTML_NS_MATHML 3
 
 /**
  * Event kinds (`BkDataEvent.kind`).
@@ -3088,6 +3120,12 @@
 #define BK_DATA_EV_END_ROW 20
 
 /**
+ * The start of an element of an HTML document, as the binary form has them: as `BK_DATA_EV_START_ELEMENT`, with a
+ * `BK_HTML_NS_*` in `i`.
+ */
+#define BK_DATA_EV_START_HTML_ELEMENT 21
+
+/**
  * `bk_data_reader_next` / `_next_document`: everything fed so far is used up; feed more, or finish.
  */
 #define BK_DATA_NEED_MORE 0
@@ -3146,6 +3184,496 @@
  * Mapping: object entries without a matching field are an error.
  */
 #define BK_DATA_UNKNOWN_ERROR 1
+
+#if defined(BK_HTML)
+/**
+ * No encoding: in options, that nothing says which.
+ */
+#define BK_ENCODING_NONE 0
+#endif
+
+#if defined(BK_HTML)
+/**
+ * UTF-8, the one to write.
+ */
+#define BK_ENCODING_UTF8 1
+#endif
+
+#if defined(BK_HTML)
+/**
+ * IBM866.
+ */
+#define BK_ENCODING_IBM866 2
+#endif
+
+#if defined(BK_HTML)
+/**
+ * ISO-8859-2.
+ */
+#define BK_ENCODING_ISO_8859_2 3
+#endif
+
+#if defined(BK_HTML)
+/**
+ * ISO-8859-3.
+ */
+#define BK_ENCODING_ISO_8859_3 4
+#endif
+
+#if defined(BK_HTML)
+/**
+ * ISO-8859-4.
+ */
+#define BK_ENCODING_ISO_8859_4 5
+#endif
+
+#if defined(BK_HTML)
+/**
+ * ISO-8859-5.
+ */
+#define BK_ENCODING_ISO_8859_5 6
+#endif
+
+#if defined(BK_HTML)
+/**
+ * ISO-8859-6.
+ */
+#define BK_ENCODING_ISO_8859_6 7
+#endif
+
+#if defined(BK_HTML)
+/**
+ * ISO-8859-7.
+ */
+#define BK_ENCODING_ISO_8859_7 8
+#endif
+
+#if defined(BK_HTML)
+/**
+ * ISO-8859-8.
+ */
+#define BK_ENCODING_ISO_8859_8 9
+#endif
+
+#if defined(BK_HTML)
+/**
+ * ISO-8859-8-I.
+ */
+#define BK_ENCODING_ISO_8859_8_I 10
+#endif
+
+#if defined(BK_HTML)
+/**
+ * ISO-8859-10.
+ */
+#define BK_ENCODING_ISO_8859_10 11
+#endif
+
+#if defined(BK_HTML)
+/**
+ * ISO-8859-13.
+ */
+#define BK_ENCODING_ISO_8859_13 12
+#endif
+
+#if defined(BK_HTML)
+/**
+ * ISO-8859-14.
+ */
+#define BK_ENCODING_ISO_8859_14 13
+#endif
+
+#if defined(BK_HTML)
+/**
+ * ISO-8859-15.
+ */
+#define BK_ENCODING_ISO_8859_15 14
+#endif
+
+#if defined(BK_HTML)
+/**
+ * ISO-8859-16.
+ */
+#define BK_ENCODING_ISO_8859_16 15
+#endif
+
+#if defined(BK_HTML)
+/**
+ * KOI8-R.
+ */
+#define BK_ENCODING_KOI8_R 16
+#endif
+
+#if defined(BK_HTML)
+/**
+ * KOI8-U.
+ */
+#define BK_ENCODING_KOI8_U 17
+#endif
+
+#if defined(BK_HTML)
+/**
+ * macintosh.
+ */
+#define BK_ENCODING_MACINTOSH 18
+#endif
+
+#if defined(BK_HTML)
+/**
+ * windows-874.
+ */
+#define BK_ENCODING_WINDOWS_874 19
+#endif
+
+#if defined(BK_HTML)
+/**
+ * windows-1250.
+ */
+#define BK_ENCODING_WINDOWS_1250 20
+#endif
+
+#if defined(BK_HTML)
+/**
+ * windows-1251.
+ */
+#define BK_ENCODING_WINDOWS_1251 21
+#endif
+
+#if defined(BK_HTML)
+/**
+ * windows-1252: what `latin1`, `iso-8859-1` and `ascii` mean on the web.
+ */
+#define BK_ENCODING_WINDOWS_1252 22
+#endif
+
+#if defined(BK_HTML)
+/**
+ * windows-1253.
+ */
+#define BK_ENCODING_WINDOWS_1253 23
+#endif
+
+#if defined(BK_HTML)
+/**
+ * windows-1254.
+ */
+#define BK_ENCODING_WINDOWS_1254 24
+#endif
+
+#if defined(BK_HTML)
+/**
+ * windows-1255.
+ */
+#define BK_ENCODING_WINDOWS_1255 25
+#endif
+
+#if defined(BK_HTML)
+/**
+ * windows-1256.
+ */
+#define BK_ENCODING_WINDOWS_1256 26
+#endif
+
+#if defined(BK_HTML)
+/**
+ * windows-1257.
+ */
+#define BK_ENCODING_WINDOWS_1257 27
+#endif
+
+#if defined(BK_HTML)
+/**
+ * windows-1258.
+ */
+#define BK_ENCODING_WINDOWS_1258 28
+#endif
+
+#if defined(BK_HTML)
+/**
+ * x-mac-cyrillic.
+ */
+#define BK_ENCODING_X_MAC_CYRILLIC 29
+#endif
+
+#if defined(BK_HTML)
+/**
+ * GBK.
+ */
+#define BK_ENCODING_GBK 30
+#endif
+
+#if defined(BK_HTML)
+/**
+ * gb18030.
+ */
+#define BK_ENCODING_GB18030 31
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Big5.
+ */
+#define BK_ENCODING_BIG5 32
+#endif
+
+#if defined(BK_HTML)
+/**
+ * EUC-JP.
+ */
+#define BK_ENCODING_EUC_JP 33
+#endif
+
+#if defined(BK_HTML)
+/**
+ * ISO-2022-JP.
+ */
+#define BK_ENCODING_ISO_2022_JP 34
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Shift_JIS.
+ */
+#define BK_ENCODING_SHIFT_JIS 35
+#endif
+
+#if defined(BK_HTML)
+/**
+ * EUC-KR.
+ */
+#define BK_ENCODING_EUC_KR 36
+#endif
+
+#if defined(BK_HTML)
+/**
+ * replacement.
+ */
+#define BK_ENCODING_REPLACEMENT 37
+#endif
+
+#if defined(BK_HTML)
+/**
+ * UTF-16BE.
+ */
+#define BK_ENCODING_UTF16BE 38
+#endif
+
+#if defined(BK_HTML)
+/**
+ * UTF-16LE.
+ */
+#define BK_ENCODING_UTF16LE 39
+#endif
+
+#if defined(BK_HTML)
+/**
+ * x-user-defined.
+ */
+#define BK_ENCODING_X_USER_DEFINED 40
+#endif
+
+#if defined(BK_HTML)
+/**
+ * `bk_encoding_stream_new`: bytes in the encoding go in, UTF-8 text comes out.
+ */
+#define BK_ENCODING_DECODE 0
+#endif
+
+#if defined(BK_HTML)
+/**
+ * `bk_encoding_stream_new`: UTF-8 text goes in, bytes in the encoding come out.
+ */
+#define BK_ENCODING_ENCODE 1
+#endif
+
+#if defined(BK_HTML)
+/**
+ * `bk_html_quirks`: the page is shown as the standards say.
+ */
+#define BK_HTML_QUIRKS_NO 0
+#endif
+
+#if defined(BK_HTML)
+/**
+ * `bk_html_quirks`: "limited-quirks mode", where only the height of lines in tables differs.
+ */
+#define BK_HTML_QUIRKS_LIMITED 1
+#endif
+
+#if defined(BK_HTML)
+/**
+ * `bk_html_quirks`: "quirks mode", for a page without a DOCTYPE or with a very old or broken one.
+ */
+#define BK_HTML_QUIRKS_FULL 2
+#endif
+
+#if defined(BK_HTML)
+/**
+ * The parts of a URL as scripts in a page see them (`bk_url_get`, `bk_url_set`): all of it.
+ */
+#define BK_URL_HREF 0
+#endif
+
+#if defined(BK_HTML)
+/**
+ * `https://example.org:8080`, which cannot be set; `null` if there is nothing to go by.
+ */
+#define BK_URL_ORIGIN 1
+#endif
+
+#if defined(BK_HTML)
+/**
+ * `https:`, with the colon.
+ */
+#define BK_URL_PROTOCOL 2
+#endif
+
+#if defined(BK_HTML)
+/**
+ * The user name, in `%XX`.
+ */
+#define BK_URL_USERNAME 3
+#endif
+
+#if defined(BK_HTML)
+/**
+ * The password, in `%XX`.
+ */
+#define BK_URL_PASSWORD 4
+#endif
+
+#if defined(BK_HTML)
+/**
+ * `example.org:8080`.
+ */
+#define BK_URL_HOST 5
+#endif
+
+#if defined(BK_HTML)
+/**
+ * `example.org`.
+ */
+#define BK_URL_HOSTNAME 6
+#endif
+
+#if defined(BK_HTML)
+/**
+ * `8080`; empty if it is the scheme's own.
+ */
+#define BK_URL_PORT 7
+#endif
+
+#if defined(BK_HTML)
+/**
+ * `/docs/`.
+ */
+#define BK_URL_PATHNAME 8
+#endif
+
+#if defined(BK_HTML)
+/**
+ * `?q=1`, with the question mark.
+ */
+#define BK_URL_SEARCH 9
+#endif
+
+#if defined(BK_HTML)
+/**
+ * `#top`.
+ */
+#define BK_URL_HASH 10
+#endif
+
+#if defined(BK_HTML)
+/**
+ * `BkUrlInfo.host_kind`: there is no host.
+ */
+#define BK_URL_HOST_NONE 0
+#endif
+
+#if defined(BK_HTML)
+/**
+ * A domain.
+ */
+#define BK_URL_HOST_DOMAIN 1
+#endif
+
+#if defined(BK_HTML)
+/**
+ * An IPv4 address.
+ */
+#define BK_URL_HOST_IPV4 2
+#endif
+
+#if defined(BK_HTML)
+/**
+ * An IPv6 address.
+ */
+#define BK_URL_HOST_IPV6 3
+#endif
+
+#if defined(BK_HTML)
+/**
+ * The host of a scheme that browsers do not know, as it was given.
+ */
+#define BK_URL_HOST_OPAQUE 4
+#endif
+
+#if defined(BK_HTML)
+/**
+ * No name where there could be one, as in `file:///etc/hosts`.
+ */
+#define BK_URL_HOST_EMPTY 5
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Host names: no label may start or end with a hyphen or have two at its third and fourth place.
+ */
+#define BK_IDNA_CHECK_HYPHENS 1
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Host names: labels with right-to-left letters keep the rules that let them be read in one way only.
+ */
+#define BK_IDNA_CHECK_BIDI 2
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Host names: invisible joiners are only where they change how letters look.
+ */
+#define BK_IDNA_CHECK_JOINERS 4
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Host names: of ASCII only letters, digits and hyphens are good.
+ */
+#define BK_IDNA_STD3 8
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Host names, in `bk_idna_to_ascii`: labels have 1 to 63 characters, and the name at most 253.
+ */
+#define BK_IDNA_CHECK_LENGTH 16
+#endif
+
+#if defined(BK_HTML)
+/**
+ * What browsers ask of host names: `BK_IDNA_CHECK_BIDI` and `BK_IDNA_CHECK_JOINERS`.
+ */
+#define BK_IDNA_DEFAULT 6
+#endif
+
+#if defined(BK_HTML)
+/**
+ * All of the checks: names as the DNS has them.
+ */
+#define BK_IDNA_STRICT 31
+#endif
 
 /**
  * Bare DEFLATE data (`bk_deflate` / `bk_inflate`'s `format`).
@@ -4957,6 +5485,13 @@ typedef struct BkCollideGrid BkCollideGrid;
  */
 typedef struct BkControl BkControl;
 
+#if defined(BK_HTML)
+/**
+ * CSS selectors, read once to be used often. Free with `bk_css_selector_free`.
+ */
+typedef struct BkCssSelector BkCssSelector;
+#endif
+
 /**
  * A document: a tree of nodes addressed by `uint32_t` ids (from 1, never reused). Free with `bk_data_doc_free`.
  */
@@ -5026,6 +5561,13 @@ typedef struct BkEcsWorld BkEcsWorld;
  * An emitter of particles (or a view of one inside a particle set).
  */
 typedef struct BkEmitter BkEmitter;
+
+#if defined(BK_HTML)
+/**
+ * Reads or writes an encoding a piece at a time. Free with `bk_encoding_stream_free`.
+ */
+typedef struct BkEncodingStream BkEncodingStream;
+#endif
 
 /**
  * A folder watched through the system ([`FolderWatch`], shared so that a wait holds no lock).
@@ -5231,6 +5773,13 @@ typedef struct BkUiProperty BkUiProperty;
  * One row of a view while a `BkUiRowSource` fills it (only valid inside that call): set it with `bk_ui_row_*`.
  */
 typedef struct BkUiRow BkUiRow;
+
+#if defined(BK_HTML)
+/**
+ * A URL, always a whole one. Free with `bk_url_free`.
+ */
+typedef struct BkUrl BkUrl;
+#endif
 
 /**
  * An archive open for reading. Free with `bk_zip_reader_free`.
@@ -8051,7 +8600,8 @@ typedef struct {
 /**
  * One node's value. `kind` (a `BK_DATA_K_*`) says which members hold it: `b` (bool), `i` (int), `f` (float; also
  * the value of ints and bignums coming out), `text` (string, bignum digits, bytes, comment, CDATA, doctype,
- * instruction data) and `name` (element name, instruction target). Going in, `text`/`name` are `*_len` bytes
+ * instruction data) and `name` (element name, instruction target). An element's `i` is a `BK_HTML_NS_*`: 0 but in HTML
+ * documents. Going in, `text`/`name` are `*_len` bytes
  * (UTF-8 except bytes); coming out they are null and `*_len` is the length: read them with `bk_data_node_text`
  * and `bk_data_node_name`.
  */
@@ -8197,6 +8747,152 @@ typedef struct {
    */
   uint8_t from_text;
 } BkDataMapOptions;
+
+#if defined(BK_HTML)
+/**
+ * What `bk_encoding_decode` and `bk_encoding_encode` found.
+ */
+typedef struct {
+  /**
+   * The encoding that was read (a byte order mark wins over the one asked for) or written (`bk_encoding_output`): a
+   * `BK_ENCODING_*`.
+   */
+  uint32_t encoding;
+  /**
+   * 0 (room for later fields).
+   */
+  uint32_t reserved;
+  /**
+   * Decoding: how many byte sequences are not valid, each read as U+FFFD. Encoding: how many characters the encoding
+   * lacks, each written as `&#1234;`.
+   */
+  uint64_t errors;
+} BkEncodingResult;
+#endif
+
+#if defined(BK_HTML)
+/**
+ * How HTML is read, beside `BkDataOptions` (whose limits hold for it too). Fill it with `bk_html_options_default` first,
+ * `struct_size` included. `struct_size` lets later versions add fields at the end: the library reads the fields that fit
+ * in it, and gives the newer ones their defaults.
+ */
+typedef struct {
+  /**
+   * `sizeof(BkHtmlOptions)` as the caller's header has it (`bk_html_options_default` sets it).
+   */
+  size_t struct_size;
+  /**
+   * The encoding (a `BK_ENCODING_*`), where something outside the page says it, such as an HTTP `Content-Type`; only a byte
+   * order mark wins over it. `BK_ENCODING_NONE`, the default: the page is asked.
+   */
+  uint32_t encoding;
+  /**
+   * The encoding of a page that nothing says one for (`BK_ENCODING_UTF8` by default; browsers mostly take
+   * `BK_ENCODING_WINDOWS_1252`).
+   */
+  uint32_t fallback;
+  /**
+   * How many of the page's errors to report (0 by default).
+   */
+  uint32_t max_errors;
+  /**
+   * 1: read and write as a browser that runs scripts does, for which what is in a `<noscript>` is text (0 by default).
+   */
+  uint32_t scripting;
+} BkHtmlOptions;
+#endif
+
+#if defined(BK_HTML)
+/**
+ * How CSS is read, beside `BkDataOptions` (whose limits hold for it: how deeply brackets nest, but never more than 1000, the
+ * longest token, how many components, the input's size). Fill it with `bk_css_options_default` first. `struct_size` is as in
+ * `BkHtmlOptions`.
+ */
+typedef struct {
+  /**
+   * `sizeof(BkCssOptions)` as the caller's header has it (`bk_css_options_default` sets it).
+   */
+  size_t struct_size;
+  /**
+   * For `bk_css_parse`: the encoding (a `BK_ENCODING_*`), where something outside the sheet says it; only a byte order mark
+   * wins over it. `BK_ENCODING_NONE`, the default: the sheet is asked (`@charset`).
+   */
+  uint32_t encoding;
+  /**
+   * For `bk_css_parse`: the encoding of a sheet that nothing says one for (`BK_ENCODING_UTF8` by default; browsers take that
+   * of the page).
+   */
+  uint32_t fallback;
+  /**
+   * How many errors to report (0 by default).
+   */
+  uint32_t max_errors;
+  /**
+   * 0 (room for later fields).
+   */
+  uint32_t reserved;
+} BkCssOptions;
+#endif
+
+#if defined(BK_HTML)
+/**
+ * How much a selector counts for when rules disagree: ids first, then classes, then types.
+ */
+typedef struct {
+  /**
+   * Ids.
+   */
+  uint32_t ids;
+  /**
+   * Classes, attributes and pseudo-classes.
+   */
+  uint32_t classes;
+  /**
+   * Element names and pseudo-elements.
+   */
+  uint32_t types;
+} BkCssSpecificity;
+#endif
+
+#if defined(BK_HTML)
+/**
+ * What a URL is like, beside its parts.
+ */
+typedef struct {
+  /**
+   * A `BK_URL_HOST_*`.
+   */
+  uint32_t host_kind;
+  /**
+   * The host's address: 4 bytes for `BK_URL_HOST_IPV4`, 16 for `BK_URL_HOST_IPV6`, the first byte first.
+   */
+  uint8_t address[16];
+  /**
+   * The port that is written, or -1.
+   */
+  int32_t port;
+  /**
+   * The port that is written, else the scheme's own (443 for `https`), or -1.
+   */
+  int32_t port_or_default;
+  /**
+   * 1 if the scheme is one with rules of its own in browsers: `http`, `https`, `ws`, `wss`, `ftp` or `file`.
+   */
+  uint8_t is_special;
+  /**
+   * 1 if the path is one text and no list, as in `mailto:a@example.org`.
+   */
+  uint8_t is_opaque;
+  /**
+   * 1 if there is a `?`, even with nothing after it.
+   */
+  uint8_t has_query;
+  /**
+   * 1 if there is a `#`, even with nothing after it.
+   */
+  uint8_t has_fragment;
+} BkUrlInfo;
+#endif
 
 /**
  * An archive as a whole (`bk_zip_reader_info`). The comment pointer lives as long as the reader.
@@ -18382,7 +19078,8 @@ int32_t bk_data_write(const BkDataDoc *doc,
                       size_t *len);
 
 /**
- * Writes the subtree at `node` in `format` to the file at `path` (replacing it).
+ * Writes the subtree at `node` in `format` to the file at `path` (replacing it). HTML starts with a byte order mark if it
+ * has more than ASCII and does not itself say it is in UTF-8.
  */
 int32_t bk_data_save(const BkDataDoc *doc,
                      uint32_t node_id,
@@ -18679,7 +19376,9 @@ int32_t bk_data_reader_depth(const BkDataReader *reader, size_t *depth);
 /**
  * The next event: `BK_DATA_EVENT` with it in `*event`, `BK_DATA_NEED_MORE` (feed more, or finish), or
  * `BK_DATA_END`; errors in the input give `BK_ERR_DECODE` and stay (every later call gives the same error).
- * JSON, XML and the binary form give the shared events; CSV gives `BK_DATA_EV_FIELD` and `_END_ROW`.
+ * JSON, XML and the binary form give the shared events; CSV gives `BK_DATA_EV_FIELD` and `_END_ROW`. HTML gives its tags,
+ * texts and comments as they were written, not a tree: ends have a name and may have no start, or be missing; a start's `b`
+ * is 1 if it ends in `/>`, and a DOCTYPE's if it means quirks mode.
  */
 int32_t bk_data_reader_next(BkDataReader *reader,
                             BkDataEvent *event);
@@ -18969,6 +19668,732 @@ int32_t bk_ecs_world_load_data_file(BkEcsWorld *world,
                                     uint64_t *roots,
                                     size_t cap,
                                     size_t *count);
+
+#if defined(BK_HTML)
+/**
+ * The encoding that a label names (`utf8`, `latin1`, `shift-jis`...), in any case and with spaces around it: 1 with it in
+ * `*encoding`, or 0 when the Encoding Standard does not know the label.
+ */
+int32_t bk_encoding_from_label(const char *label,
+                               size_t len,
+                               uint32_t *encoding);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * The encoding that a byte order mark at the start of the input names: 1 with it in `*encoding` and the mark's length in
+ * `*mark_len`, or 0.
+ */
+int32_t bk_encoding_from_bom(const uint8_t *bytes,
+                             size_t len,
+                             uint32_t *encoding,
+                             size_t *mark_len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * The encoding that the start of an HTML page declares in a `<meta>`, as browsers find it (they look at 1024 bytes): 1 with
+ * it in `*encoding`, or 0. Reading a page does this by itself.
+ */
+int32_t bk_encoding_from_html(const uint8_t *bytes,
+                              size_t len,
+                              uint32_t *encoding);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Writes an encoding's name in the standard, such as `Shift_JIS` (up to `cap` bytes, full length to `*name_len`). The
+ * encodings are numbered from 1 with none left out.
+ */
+int32_t bk_encoding_name(uint32_t encoding,
+                         uint8_t *buf,
+                         size_t cap,
+                         size_t *name_len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Writes every label that names an encoding, in lower case and with a line end after each.
+ */
+int32_t bk_encoding_labels(uint32_t encoding, uint8_t *buf, size_t cap, size_t *labels_len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * The encoding to write where `encoding` was read: itself, but UTF-8 for UTF-16 and `BK_ENCODING_REPLACEMENT`, which are
+ * never written. Everything here that encodes goes through it.
+ */
+int32_t bk_encoding_output(uint32_t encoding,
+                           uint32_t *output);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Reads bytes in `encoding` as browsers do: the text as UTF-8 (up to `cap` bytes to `buf`, full length to `*text_len`), what is
+ * not valid as U+FFFD. A byte order mark wins over `encoding` and is left out. `result` may be null.
+ */
+int32_t bk_encoding_decode(uint32_t encoding,
+                           const uint8_t *bytes,
+                           size_t len,
+                           uint8_t *buf,
+                           size_t cap,
+                           size_t *text_len,
+                           BkEncodingResult *result);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Reads bytes that must all be valid in `encoding`; the first that are not give `BK_ERR_DECODE`, with their offset in
+ * `bk_data_error_position`. A byte order mark is no exception: it is text.
+ */
+int32_t bk_encoding_decode_strict(uint32_t encoding,
+                                  const uint8_t *bytes,
+                                  size_t len,
+                                  uint8_t *buf,
+                                  size_t cap,
+                                  size_t *text_len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Writes UTF-8 text in `encoding` (in `bk_encoding_output` of it): up to `cap` bytes to `buf`, full length to `*bytes_len`. A
+ * character that the encoding lacks becomes `&#1234;`, as in forms on the web. `result` may be null.
+ */
+int32_t bk_encoding_encode(uint32_t encoding,
+                           const char *s,
+                           size_t len,
+                           uint8_t *buf,
+                           size_t cap,
+                           size_t *bytes_len,
+                           BkEncodingResult *result);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Writes text all of which `encoding` must have; the first character that it lacks gives `BK_ERR_INVALID`, with its offset
+ * in `bk_data_error_position`.
+ */
+int32_t bk_encoding_encode_strict(uint32_t encoding,
+                                  const char *s,
+                                  size_t len,
+                                  uint8_t *buf,
+                                  size_t cap,
+                                  size_t *bytes_len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Makes a stream that reads `encoding` (`direction` `BK_ENCODING_DECODE`; a byte order mark wins over it) or writes it
+ * (`BK_ENCODING_ENCODE`). Give it input with `bk_encoding_stream_feed`, say when that is all with
+ * `bk_encoding_stream_finish`, and take what has come of it with `bk_encoding_stream_take` whenever you like: altogether the
+ * same as from `bk_encoding_decode` or `bk_encoding_encode`.
+ */
+int32_t bk_encoding_stream_new(uint32_t encoding,
+                               uint32_t direction,
+                               BkEncodingStream **out_stream);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Frees the handle (null is fine).
+ */
+int32_t bk_encoding_stream_free(BkEncodingStream *stream);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * How many encoding streams are live (for finding leaks).
+ */
+size_t bk_encoding_stream_live_handles(void);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Gives the stream `len` more bytes. Bytes to decode may be cut anywhere; text to encode only between characters.
+ */
+int32_t bk_encoding_stream_feed(BkEncodingStream *stream,
+                                const uint8_t *bytes,
+                                size_t len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Says that the input is complete. The stream can then take another input from its start; its errors go on counting.
+ */
+int32_t bk_encoding_stream_finish(BkEncodingStream *stream);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Writes how many output bytes wait to be taken to `*pending`, and to `*errors` how many errors there were so far (as
+ * `BkEncodingResult.errors`). Null pointers are skipped.
+ */
+int32_t bk_encoding_stream_info(const BkEncodingStream *stream,
+                                size_t *pending,
+                                uint64_t *errors);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Moves up to `cap` of the waiting output bytes to `buf` and writes how many were moved to `*taken`.
+ */
+int32_t bk_encoding_stream_take(BkEncodingStream *stream,
+                                uint8_t *buf,
+                                size_t cap,
+                                size_t *taken);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Fills `*opts` with the defaults: `struct_size` set, the page asked for its encoding and UTF-8 if it says none, no errors
+ * reported, no scripting.
+ */
+int32_t bk_html_options_default(BkHtmlOptions *opts);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Reads an HTML page from bytes, as browsers do: bad markup never fails, only the limits in `data` do. The new document's root
+ * is an array: the DOCTYPE, comments, and the `<html>` element.
+ *
+ * `out_report` may be null. Otherwise it gets a second document: an object with `encoding` (the name of the one the page was
+ * read in), `decode_errors` (how many byte sequences were not valid in it) and `errors`, an array of up to
+ * `html->max_errors` objects with `code`, `line`, `column` and `offset`. `data`, `html` and `control` (as for
+ * `bk_data_parse_ctl`) may be null.
+ */
+int32_t bk_html_parse(const uint8_t *bytes,
+                      size_t len,
+                      const BkDataOptions *data,
+                      const BkHtmlOptions *html,
+                      const BkControl *control,
+                      BkDataDoc **out_doc,
+                      BkDataDoc **out_report);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Reads an HTML file (`path_len` bytes of path, the system's) as `bk_html_parse` does. A file that cannot be read gives
+ * `BK_ERR_IO`.
+ */
+int32_t bk_html_load(const char *path,
+                     size_t path_len,
+                     const BkDataOptions *data,
+                     const BkHtmlOptions *html,
+                     const BkControl *control,
+                     BkDataDoc **out_doc,
+                     BkDataDoc **out_report);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Reads a piece of HTML (UTF-8) as what is in a `context` element, as a page's scripts do with `innerHTML`; the new
+ * document's root is an array of its nodes. The context matters: `<td>` is one in a `tr`, and left out in a `div`. For SVG
+ * and MathML elements, write `svg` or `math` before the name: `svg g`.
+ */
+int32_t bk_html_parse_fragment(const char *s,
+                               size_t len,
+                               const char *context,
+                               size_t context_len,
+                               const BkDataOptions *data,
+                               const BkHtmlOptions *html,
+                               BkDataDoc **out_doc);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Replaces what is in an HTML document's element with a piece of HTML (UTF-8), read as in that place. If it fails, nothing
+ * changes.
+ */
+int32_t bk_html_set_inner(BkDataDoc *doc,
+                          uint32_t elem,
+                          const char *s,
+                          size_t len,
+                          const BkDataOptions *data,
+                          const BkHtmlOptions *html);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Writes what is in an element as HTML, in UTF-8 (up to `cap` bytes, full length to `*len`).
+ */
+int32_t bk_html_inner(const BkDataDoc *doc, uint32_t elem, uint8_t *buf, size_t cap, size_t *len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Writes the subtree at `node` as HTML in UTF-8, as `bk_data_write` does with `BK_DATA_HTML`, and with HTML's own options:
+ * `html->scripting`. `data->ascii_only` counts too.
+ */
+int32_t bk_html_write(const BkDataDoc *doc,
+                      uint32_t node_id,
+                      const BkDataOptions *data,
+                      const BkHtmlOptions *html,
+                      uint8_t *buf,
+                      size_t cap,
+                      size_t *len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Writes the subtree at `node` to an HTML file, as `bk_data_save` does with `BK_DATA_HTML`, with HTML's own options.
+ */
+int32_t bk_html_save(const BkDataDoc *doc,
+                     uint32_t node_id,
+                     const char *path,
+                     size_t path_len,
+                     const BkDataOptions *data,
+                     const BkHtmlOptions *html);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Writes how a browser treats the page, by its DOCTYPE, to `*quirks`: a `BK_HTML_QUIRKS_*`.
+ */
+int32_t bk_html_quirks(const BkDataDoc *doc, uint32_t *quirks);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Makes a streaming reader of HTML with its own options, as `bk_data_reader_new` with `BK_DATA_HTML` does with the usual
+ * ones; its events are told at `bk_data_reader_next`. Free it with `bk_data_reader_free`.
+ */
+int32_t bk_data_reader_new_html(const BkDataOptions *data,
+                                const BkHtmlOptions *html,
+                                BkDataReader **out_reader);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * What an HTML reader found so far beside its events, as a new document like `bk_html_parse`'s `out_report`. `encoding` is
+ * null until it is settled, which takes up to 1024 bytes of the page.
+ */
+int32_t bk_data_reader_html_report(const BkDataReader *reader,
+                                   BkDataDoc **out_report);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Fills `*opts` with the defaults: `struct_size` set, the sheet asked for its encoding and UTF-8 if it says none, no errors
+ * reported.
+ */
+int32_t bk_css_options_default(BkCssOptions *opts);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Reads a style sheet's bytes into a new document. Bad CSS never fails, only the limits in `data` do. `data` and `css` may be
+ * null.
+ *
+ * The root is an object: `encoding` (the name of the one the sheet was read in), `rules`, and `errors`, an array of up to
+ * `css->max_errors` objects with `code`, `line`, `column` and `offset`. Every rule, declaration and component is an object
+ * with a `type`, and its node keeps its place:
+ *
+ * - `rule`: `at` (an at-rule's name, null for a style rule), `text` (what is before the block, as text), `prelude` (the same
+ *   as an array of components), `items` (the declarations and rules in its block, null if it has none)
+ * - `declaration`: `name`, `text` (the value as text, without `!important`), `important`, `value` (an array of components)
+ * - `function`: `name`, `args`; `block`: `bracket` (`(`, `[` or `{`), `items`
+ * - `number`, `percentage`, `dimension`: `value`, `text` (as it was written); a dimension has a `unit` too
+ * - `ident`, `string`, `url`, `at-keyword`, `delim`: `value`; `hash`: `value`, `id` (whether it can be an id selector)
+ * - `unicode-range`: `start`, `end`; `close` (a bracket that closes nothing): `bracket`
+ * - `whitespace`, `colon`, `semicolon`, `comma`, `cdo`, `cdc`, `bad-string`, `bad-url`: nothing more
+ */
+int32_t bk_css_parse(const uint8_t *bytes,
+                     size_t len,
+                     const BkDataOptions *data,
+                     const BkCssOptions *css,
+                     BkDataDoc **out_doc);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Reads what is in a block or in an HTML `style` attribute (UTF-8): an object with `items`, which are declarations and rules as
+ * `bk_css_parse` has them, and `errors`.
+ */
+int32_t bk_css_parse_declarations(const char *s,
+                                  size_t len,
+                                  const BkDataOptions *data,
+                                  const BkCssOptions *css,
+                                  BkDataDoc **out_doc);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Reads a value, a rule's prelude, or anything else (UTF-8) as an array of components, which are as `bk_css_parse` has them.
+ */
+int32_t bk_css_parse_components(const char *s,
+                                size_t len,
+                                const BkDataOptions *data,
+                                BkDataDoc **out_doc);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Writes any text as a CSS name, with `\` before what a name cannot have (up to `cap` bytes, full length to `*quoted_len`):
+ * for ids and classes that go into a selector.
+ */
+int32_t bk_css_quote_ident(const char *s,
+                           size_t len,
+                           uint8_t *buf,
+                           size_t cap,
+                           size_t *quoted_len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Writes any text as a CSS string in double quotes, as `bk_css_quote_ident`.
+ */
+int32_t bk_css_quote_string(const char *s,
+                            size_t len,
+                            uint8_t *buf,
+                            size_t cap,
+                            size_t *quoted_len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * The first element under `node` that the CSS selector (UTF-8) matches, in the document's order: 1 with it in `*found`, or 0.
+ * `node` 0 is the whole document, its root included; from another node, that node itself is not looked at. What is wrong with a
+ * selector gives `BK_ERR_DECODE`, with its place in `bk_data_error_position`.
+ *
+ * Works on HTML and XML. To use one selector often, or with namespaces, make a `BkCssSelector`.
+ */
+int32_t bk_data_query(const BkDataDoc *doc,
+                      uint32_t node_id,
+                      const char *selector,
+                      size_t selector_len,
+                      uint32_t *found);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Every element under `node` that the CSS selector matches, in the document's order (see `bk_data_query`): up to `cap` ids to
+ * `arr` and their number to `*count`.
+ */
+int32_t bk_data_query_all(const BkDataDoc *doc,
+                          uint32_t node_id,
+                          const char *selector,
+                          size_t selector_len,
+                          uint32_t *arr,
+                          size_t cap,
+                          size_t *count);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * 1 if the node is an element that the CSS selector matches, else 0.
+ */
+int32_t bk_data_matches(const BkDataDoc *doc,
+                        uint32_t node_id,
+                        const char *selector,
+                        size_t selector_len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * The nearest element that the CSS selector matches, `node` itself or one that it is in: 1 with it in `*found`, or 0.
+ */
+int32_t bk_data_closest(const BkDataDoc *doc,
+                        uint32_t node_id,
+                        const char *selector,
+                        size_t selector_len,
+                        uint32_t *found);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Reads CSS selectors (UTF-8): `nav a[href]`, or several with commas between. What is wrong gives `BK_ERR_DECODE`, with its
+ * place in `bk_data_error_position`.
+ *
+ * `namespaces` (`namespace_count` of them) are what prefixes such as `svg|a` stand for: a prefix (`name`) and a namespace
+ * (`value`) each; the prefix "" is for names without one. `max_length` is the longest selector in bytes (0: 10,000) and
+ * `max_depth` how deeply selectors may nest (0: 16; never more than 100).
+ */
+int32_t bk_css_selector_new(const char *s,
+                            size_t len,
+                            const BkDataAttr *namespaces,
+                            size_t namespace_count,
+                            size_t max_length,
+                            size_t max_depth,
+                            BkCssSelector **out_selector);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Frees the handle (null is fine).
+ */
+int32_t bk_css_selector_free(BkCssSelector *selector);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * How many selectors are live (for finding leaks).
+ */
+size_t bk_css_selector_live_handles(void);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Writes the selectors as text, in the standard's form (up to `cap` bytes, full length to `*len`).
+ */
+int32_t bk_css_selector_text(const BkCssSelector *selector, uint8_t *buf, size_t cap, size_t *len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * How much each of the selectors counts for, in order: up to `cap` to `arr` and their number to `*count`.
+ */
+int32_t bk_css_selector_specificities(const BkCssSelector *selector,
+                                      BkCssSpecificity *arr,
+                                      size_t cap,
+                                      size_t *count);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * `bk_data_query` with a selector that is read already.
+ */
+int32_t bk_css_selector_query(const BkCssSelector *selector,
+                              const BkDataDoc *doc,
+                              uint32_t node_id,
+                              uint32_t *found);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * `bk_data_query_all` with a selector that is read already.
+ */
+int32_t bk_css_selector_query_all(const BkCssSelector *selector,
+                                  const BkDataDoc *doc,
+                                  uint32_t node_id,
+                                  uint32_t *arr,
+                                  size_t cap,
+                                  size_t *count);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * `bk_data_matches` with a selector that is read already.
+ */
+int32_t bk_css_selector_matches(const BkCssSelector *selector,
+                                const BkDataDoc *doc,
+                                uint32_t node_id);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * `bk_data_closest` with a selector that is read already.
+ */
+int32_t bk_css_selector_closest(const BkCssSelector *selector,
+                                const BkDataDoc *doc,
+                                uint32_t node_id,
+                                uint32_t *found);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Reads a URL (UTF-8) exactly as browsers do, into a new handle. `base` (null: none) is what a relative URL such as `../a` is
+ * relative to. `encoding` is that of the page the URL is in, which its query is written in (`BK_ENCODING_NONE`: UTF-8).
+ *
+ * Text that is no URL gives `BK_ERR_DECODE`, with the byte offset in `bk_data_error_position` and the error's name in
+ * `bk_url_error_code`.
+ */
+int32_t bk_url_parse(const char *s,
+                     size_t len,
+                     const BkUrl *base,
+                     uint32_t encoding,
+                     BkUrl **out_url);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Lists what in a URL is not as the standard wants it, though most of it is repaired: 1 if it is a URL all the same, or 0. The
+ * new document is an array of up to `max_errors` objects with `code` (the standard's name), `offset` (in bytes) and
+ * `message`; when it is no URL, only the error that makes it none. The other arguments are as for `bk_url_parse`.
+ */
+int32_t bk_url_check(const char *s,
+                     size_t len,
+                     const BkUrl *base,
+                     uint32_t encoding,
+                     size_t max_errors,
+                     BkDataDoc **out_doc);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * The name of the last URL call's error on this thread, such as `host-missing` (the URL Standard's; for a part that cannot be
+ * changed there are `invalid-scheme`, `scheme-does-not-fit` and `cannot-have-this-part` too), or empty. Writes up to `cap` bytes
+ * and the full length to `*len`.
+ */
+int32_t bk_url_error_code(uint8_t *buf,
+                          size_t cap,
+                          size_t *len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Makes a copy of a URL. Free it with `bk_url_free`.
+ */
+int32_t bk_url_clone(const BkUrl *url, BkUrl **out_url);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Frees the handle (null is fine).
+ */
+int32_t bk_url_free(BkUrl *url);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * How many URLs are live (for finding leaks).
+ */
+size_t bk_url_live_handles(void);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Writes a part of the URL (a `BK_URL_*`), as a script in a page gets it: ASCII, up to `cap` bytes and the full length to
+ * `*len`.
+ */
+int32_t bk_url_get(const BkUrl *url,
+                   uint32_t part,
+                   uint8_t *buf,
+                   size_t cap,
+                   size_t *len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Changes a part of the URL (UTF-8) exactly as a script in a page does: `BK_URL_SEARCH` with or without the `?`, and empty to
+ * take a part away. Where a page's script would see nothing happen, it gives `BK_ERR_INVALID`, and why in
+ * `bk_url_error_code`.
+ */
+int32_t bk_url_set(BkUrl *url,
+                   uint32_t part,
+                   const char *s,
+                   size_t len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Fills `*info` with what kind of URL and host it is.
+ */
+int32_t bk_url_info(const BkUrl *url, BkUrlInfo *info);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Writes the URL for showing it to someone (UTF-8): with a domain in Unicode, and without user name and password, which could
+ * be taken for the host. It is not for reading again.
+ */
+int32_t bk_url_display(const BkUrl *url,
+                       uint8_t *buf,
+                       size_t cap,
+                       size_t *len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * The path's segments with their `%XX` decoded, as a new document: an array of strings, empty for an opaque path.
+ */
+int32_t bk_url_segments(const BkUrl *url,
+                        BkDataDoc **out_doc);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Reads a query (UTF-8, without its `?`) as names and values, as forms write them: a new document, an array of arrays of a
+ * name and a value.
+ */
+int32_t bk_url_params_parse(const char *s,
+                            size_t len,
+                            BkDataDoc **out_doc);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Writes names and values (`count` of them) as a query, without a `?`, as forms do: `a=1&b=x+y`. `encoding` is a page's
+ * (`BK_ENCODING_NONE`: UTF-8). Up to `cap` bytes go to `buf`, the full length to `*len`; with `bk_url_set` it becomes a URL's.
+ */
+int32_t bk_url_params_write(const BkDataAttr *pairs,
+                            size_t count,
+                            uint32_t encoding,
+                            uint8_t *buf,
+                            size_t cap,
+                            size_t *len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Writes any text (UTF-8) so that it can be one value in any part of a URL, as JavaScript's `encodeURIComponent` does: all but
+ * letters, digits and `-_.!~*'()` as `%XX`.
+ */
+int32_t bk_url_percent_encode(const char *s,
+                              size_t len,
+                              uint8_t *buf,
+                              size_t cap,
+                              size_t *encoded_len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Writes the bytes that a text with `%XX` in it stands for. A `%` with something else after it stays.
+ */
+int32_t bk_url_percent_decode(const char *s,
+                              size_t len,
+                              uint8_t *buf,
+                              size_t cap,
+                              size_t *decoded_len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Writes a host name (UTF-8) as ASCII, its parts in Punycode after `xn--` where they need it: up to `cap` bytes to `buf`, full
+ * length to `*ascii_len`. `flags` are `BK_IDNA_*` values added together, `BK_IDNA_DEFAULT` being what browsers ask. A text
+ * that is no host name gives `BK_ERR_DECODE`.
+ */
+int32_t bk_idna_to_ascii(const char *name,
+                         size_t len,
+                         uint32_t flags,
+                         uint8_t *buf,
+                         size_t cap,
+                         size_t *ascii_len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Writes a host name in Unicode (UTF-8), for showing it: 1, or 0 when something is wrong with it, which
+ * `bk_last_error_message` tells. What cannot be read is then left as it was, and it is safer to show the name that was given.
+ */
+int32_t bk_idna_to_unicode(const char *name,
+                           size_t len,
+                           uint32_t flags,
+                           uint8_t *buf,
+                           size_t cap,
+                           size_t *unicode_len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Writes text (UTF-8) in Punycode (RFC 3492), without `xn--`. Text too long for it gives `BK_ERR_INVALID`.
+ */
+int32_t bk_idna_punycode_encode(const char *s,
+                                size_t len,
+                                uint8_t *buf,
+                                size_t cap,
+                                size_t *code_len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Reads Punycode (without `xn--`) as text, in UTF-8. What is no Punycode gives `BK_ERR_DECODE`.
+ */
+int32_t bk_idna_punycode_decode(const char *s,
+                                size_t len,
+                                uint8_t *buf,
+                                size_t cap,
+                                size_t *text_len);
+#endif
 
 /**
  * The CRC-32 of `len` bytes at `data`, continuing from `crc` (0 to start). Null data counts as no bytes.

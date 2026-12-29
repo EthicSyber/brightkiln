@@ -141,6 +141,35 @@ pub enum Token {
     Close(Bracket),
 }
 
+impl Token {
+    /// What a parsed sheet calls it in C and Python.
+    pub(crate) fn kind_name(&self) -> &'static str {
+        match self {
+            Token::Ident(_) => "ident",
+            Token::Function(_) => "function",
+            Token::AtKeyword(_) => "at-keyword",
+            Token::Hash { .. } => "hash",
+            Token::String(_) => "string",
+            Token::BadString => "bad-string",
+            Token::Url(_) => "url",
+            Token::BadUrl => "bad-url",
+            Token::Delim(_) => "delim",
+            Token::Number(_) => "number",
+            Token::Percentage(_) => "percentage",
+            Token::Dimension { .. } => "dimension",
+            Token::UnicodeRange { .. } => "unicode-range",
+            Token::Whitespace => "whitespace",
+            Token::Cdo => "cdo",
+            Token::Cdc => "cdc",
+            Token::Colon => "colon",
+            Token::Semicolon => "semicolon",
+            Token::Comma => "comma",
+            Token::Open(_) => "open",
+            Token::Close(_) => "close",
+        }
+    }
+}
+
 pub(crate) fn is_space(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0C')
 }

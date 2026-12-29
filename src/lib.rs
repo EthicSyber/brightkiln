@@ -201,6 +201,18 @@ mod ffi_ecs_sync;
 pub use ffi_ecs_sync::*;
 mod ffi_data;
 pub use ffi_data::*;
+#[cfg(feature = "html")]
+mod ffi_html;
+#[cfg(feature = "html")]
+pub use ffi_html::*;
+#[cfg(feature = "html")]
+mod ffi_css;
+#[cfg(feature = "html")]
+pub use ffi_css::*;
+#[cfg(feature = "html")]
+mod ffi_url;
+#[cfg(feature = "html")]
+pub use ffi_url::*;
 mod ffi_compress;
 pub use ffi_compress::*;
 mod ffi_imaging;

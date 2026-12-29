@@ -5,10 +5,12 @@
 use crate::data::csv::{Row, Rows};
 use crate::data::{
     BinaryReader, BinaryWriter, CsvEvent, CsvOptions, CsvReader, CsvWriter, DataError, DocBuilder, Document,
-    Duplicates, ErrorKind as DataErrorKind, Event, Format as DataFormat, JsonReader, JsonWriter, Kind, Limits,
-    LineEnding, MapOptions, Node, NodeId, NonFinite, Pos, ReadOptions, Step, Unknown, Value, WriteOptions, XmlOptions,
-    XmlReader, XmlWriter,
+    Duplicates, ErrorKind as DataErrorKind, Event, Format as DataFormat, HtmlNamespace, JsonReader, JsonWriter, Kind,
+    Limits, LineEnding, MapOptions, Node, NodeId, NonFinite, Pos, ReadOptions, Step, Unknown, Value, WriteOptions,
+    XmlOptions, XmlReader, XmlWriter,
 };
+#[cfg(feature = "html")]
+use crate::data::{HtmlEvent, HtmlReader};
 use crate::ecs::{ComponentId, EntityMap, World};
 use crate::ffi_collide::{fail, invalid, list, lock, out, put, yes};
 use crate::ffi_ecs::{add, ecs, ent, find, slice, table, with, BkEcsWorld, Table};
@@ -32,6 +34,9 @@ pub const BK_DATA_XML: u32 = 1;
 pub const BK_DATA_CSV: u32 = 2;
 /// brightkiln's binary form.
 pub const BK_DATA_BINARY: u32 = 3;
+/// HTML, read and written as browsers do (in a library with the `html` feature, as it is by default). `bk_html_parse`,
+/// `bk_html_load` and `bk_html_write` take HTML's own options too.
+pub const BK_DATA_HTML: u32 = 4;
 
 /// Node kinds (`bk_data_node_kind`, `BkDataValue.kind`).
 pub const BK_DATA_K_NULL: u32 = 0;
@@ -51,7 +56,7 @@ pub const BK_DATA_K_BYTES: u32 = 6;
 pub const BK_DATA_K_ARRAY: u32 = 7;
 /// An object: key and value pairs, in order.
 pub const BK_DATA_K_OBJECT: u32 = 8;
-/// An XML element: a name, attributes and children.
+/// An XML or HTML element: a name, attributes and children.
 pub const BK_DATA_K_ELEMENT: u32 = 9;
 /// An XML comment.
 pub const BK_DATA_K_COMMENT: u32 = 10;
@@ -61,6 +66,18 @@ pub const BK_DATA_K_CDATA: u32 = 11;
 pub const BK_DATA_K_INSTRUCTION: u32 = 12;
 /// An XML document type declaration (its text).
 pub const BK_DATA_K_DOCTYPE: u32 = 13;
+/// Only going in (`bk_data_add`, `bk_data_set`): an element of an HTML document, with a `BK_HTML_NS_*` in `i`. Coming out,
+/// it is a `BK_DATA_K_ELEMENT` whose `i` says so.
+pub const BK_DATA_K_HTML_ELEMENT: u32 = 14;
+
+/// An element of an XML document, whose namespace is in its `xmlns` attributes (`BkDataValue.i`).
+pub const BK_HTML_NS_NONE: u32 = 0;
+/// An HTML document's element: one of HTML itself.
+pub const BK_HTML_NS_HTML: u32 = 1;
+/// An HTML document's element: one of an SVG picture.
+pub const BK_HTML_NS_SVG: u32 = 2;
+/// An HTML document's element: one of MathML.
+pub const BK_HTML_NS_MATHML: u32 = 3;
 
 /// Event kinds (`BkDataEvent.kind`).
 pub const BK_DATA_EV_START_OBJECT: u32 = 1;
@@ -102,6 +119,9 @@ pub const BK_DATA_EV_DOCTYPE: u32 = 18;
 pub const BK_DATA_EV_FIELD: u32 = 19;
 /// A CSV reader's end of a row.
 pub const BK_DATA_EV_END_ROW: u32 = 20;
+/// The start of an element of an HTML document, as the binary form has them: as `BK_DATA_EV_START_ELEMENT`, with a
+/// `BK_HTML_NS_*` in `i`.
+pub const BK_DATA_EV_START_HTML_ELEMENT: u32 = 21;
 
 /// `bk_data_reader_next` / `_next_document`: everything fed so far is used up; feed more, or finish.
 pub const BK_DATA_NEED_MORE: i32 = 0;
@@ -241,7 +261,8 @@ pub struct BkDataPos {
 
 /// One node's value. `kind` (a `BK_DATA_K_*`) says which members hold it: `b` (bool), `i` (int), `f` (float; also
 /// the value of ints and bignums coming out), `text` (string, bignum digits, bytes, comment, CDATA, doctype,
-/// instruction data) and `name` (element name, instruction target). Going in, `text`/`name` are `*_len` bytes
+/// instruction data) and `name` (element name, instruction target). An element's `i` is a `BK_HTML_NS_*`: 0 but in HTML
+/// documents. Going in, `text`/`name` are `*_len` bytes
 /// (UTF-8 except bytes); coming out they are null and `*_len` is the length: read them with `bk_data_node_text`
 /// and `bk_data_node_name`.
 #[repr(C)]
@@ -343,7 +364,7 @@ pub(crate) fn derr(code: i32, e: DataError) -> i32 {
 }
 
 /// An error in the input being read (a cancelled read is `BK_ERR_CANCELLED`).
-fn decode(e: DataError) -> i32 {
+pub(crate) fn decode(e: DataError) -> i32 {
     match e.kind {
         DataErrorKind::Cancelled => derr(BK_ERR_CANCELLED, e),
         _ => derr(BK_ERR_DECODE, e),
@@ -351,11 +372,11 @@ fn decode(e: DataError) -> i32 {
 }
 
 /// An error in what was asked (building, writing).
-fn bad(e: DataError) -> i32 {
+pub(crate) fn bad(e: DataError) -> i32 {
     derr(BK_ERR_INVALID, e)
 }
 
-fn drun(f: impl FnOnce() -> Result<i32, i32>) -> i32 {
+pub(crate) fn drun(f: impl FnOnce() -> Result<i32, i32>) -> i32 {
     clear_err();
     match catch_unwind(AssertUnwindSafe(f)) {
         Ok(Ok(v)) | Ok(Err(v)) => v,
@@ -365,7 +386,7 @@ fn drun(f: impl FnOnce() -> Result<i32, i32>) -> i32 {
     }
 }
 
-fn with_doc(d: *const BkDataDoc, f: impl FnOnce(&mut Document) -> Result<i32, i32>) -> i32 {
+pub(crate) fn with_doc(d: *const BkDataDoc, f: impl FnOnce(&mut Document) -> Result<i32, i32>) -> i32 {
     drun(|| {
         let h = find(&DOCS, d as usize, "document")?;
         let mut g = lock(&h);
@@ -394,21 +415,22 @@ fn with_two(a: *const BkDataDoc, b: *const BkDataDoc, f: impl FnOnce(&Document, 
     })
 }
 
-fn node(doc: &Document, n: u32) -> Result<Node<'_>, i32> {
+pub(crate) fn node(doc: &Document, n: u32) -> Result<Node<'_>, i32> {
     NodeId::from_raw(n)
         .and_then(|id| doc.node(id))
         .ok_or_else(|| invalid(format!("no node {n} in this document (removed, or never made)")))
 }
 
 fn format_arg(f: u32) -> Result<u32, i32> {
-    if f <= BK_DATA_BINARY {
-        Ok(f)
-    } else {
-        Err(invalid(format!("unknown data format {f} (BK_DATA_JSON, _XML, _CSV or _BINARY)")))
+    match f {
+        BK_DATA_JSON | BK_DATA_XML | BK_DATA_CSV | BK_DATA_BINARY => Ok(f),
+        BK_DATA_HTML if cfg!(feature = "html") => Ok(f),
+        BK_DATA_HTML => Err(invalid("this library was built without HTML (cargo feature \"html\")")),
+        _ => Err(invalid(format!("unknown data format {f} (BK_DATA_JSON, _XML, _CSV, _BINARY or _HTML)"))),
     }
 }
 
-fn flag(v: u8, what: &str) -> Result<bool, i32> {
+pub(crate) fn flag(v: u8, what: &str) -> Result<bool, i32> {
     match v {
         0 => Ok(false),
         1 => Ok(true),
@@ -508,7 +530,7 @@ fn options_c(r: &ReadOptions, w: &WriteOptions) -> BkDataOptions {
 }
 
 /// The options at `p` (null: the defaults), checked.
-fn options(p: *const BkDataOptions) -> Result<(ReadOptions, WriteOptions), i32> {
+pub(crate) fn options(p: *const BkDataOptions) -> Result<(ReadOptions, WriteOptions), i32> {
     // SAFETY: the caller promises a null or readable pointer.
     let Some(o) = (unsafe { p.as_ref() }) else { return Ok((ReadOptions::default(), WriteOptions::default())) };
     let csv = csv_rust(&o.csv)?;
@@ -557,7 +579,7 @@ fn options(p: *const BkDataOptions) -> Result<(ReadOptions, WriteOptions), i32> 
     Ok((r, w))
 }
 
-fn raw<'a>(p: *const c_char, len: usize, what: &str) -> Result<&'a [u8], i32> {
+pub(crate) fn raw<'a>(p: *const c_char, len: usize, what: &str) -> Result<&'a [u8], i32> {
     if len == 0 {
         return Ok(&[]);
     }
@@ -576,7 +598,7 @@ fn key_arg<'a>(p: *const c_char, len: usize) -> Result<Option<&'a str>, i32> {
     text(p, len, "key").map(Some)
 }
 
-fn bytes_out(b: &[u8], buf: *mut u8, cap: usize, len: *mut usize) {
+pub(crate) fn bytes_out(b: &[u8], buf: *mut u8, cap: usize, len: *mut usize) {
     if !buf.is_null() && cap > 0 {
         // SAFETY: the caller promises `cap` writable bytes at a non-null `buf`.
         unsafe { std::ptr::copy_nonoverlapping(b.as_ptr(), buf, b.len().min(cap)) };
@@ -616,11 +638,28 @@ fn node_text<'a>(n: &Node<'a>) -> Option<&'a [u8]> {
     }
 }
 
+fn html_ns_c(ns: HtmlNamespace) -> u32 {
+    match ns {
+        HtmlNamespace::Html => BK_HTML_NS_HTML,
+        HtmlNamespace::Svg => BK_HTML_NS_SVG,
+        HtmlNamespace::MathMl => BK_HTML_NS_MATHML,
+    }
+}
+
+fn html_ns_in(i: i64) -> Result<HtmlNamespace, i32> {
+    match u32::try_from(i) {
+        Ok(BK_HTML_NS_HTML) => Ok(HtmlNamespace::Html),
+        Ok(BK_HTML_NS_SVG) => Ok(HtmlNamespace::Svg),
+        Ok(BK_HTML_NS_MATHML) => Ok(HtmlNamespace::MathMl),
+        _ => Err(invalid(format!("an HTML element's i must be BK_HTML_NS_HTML, _SVG or _MATHML, not {i}"))),
+    }
+}
+
 fn value_out(n: &Node) -> BkDataValue {
     BkDataValue {
         kind: kind_c(n.kind()),
         b: u8::from(n.as_bool().unwrap_or(false)),
-        i: n.as_i64().unwrap_or(0),
+        i: n.html_namespace().map_or(n.as_i64().unwrap_or(0), |ns| i64::from(html_ns_c(ns))),
         f: n.as_f64().unwrap_or(0.0),
         text: std::ptr::null(),
         text_len: node_text(n).map_or(0, <[u8]>::len),
@@ -643,6 +682,9 @@ fn value_in(v: &BkDataValue) -> Result<Value, i32> {
         BK_DATA_K_ARRAY => Value::Array(Vec::new()),
         BK_DATA_K_OBJECT => Value::Object(Vec::new()),
         BK_DATA_K_ELEMENT => Value::Element { name: nm()?, attrs: Vec::new(), children: Vec::new() },
+        BK_DATA_K_HTML_ELEMENT => {
+            Value::HtmlElement { namespace: html_ns_in(v.i)?, name: nm()?, attrs: Vec::new(), children: Vec::new() }
+        }
         BK_DATA_K_COMMENT => Value::Comment(t()?),
         BK_DATA_K_CDATA => Value::CData(t()?),
         BK_DATA_K_INSTRUCTION => Value::Instruction { target: nm()?, data: t()? },
@@ -671,7 +713,7 @@ fn add_value(doc: &mut Document, parent: u32, key: Option<&str>, v: Value, appen
     id.map(NodeId::get).map_err(bad)
 }
 
-fn element<'a>(doc: &'a Document, n: u32) -> Result<Node<'a>, i32> {
+pub(crate) fn element<'a>(doc: &'a Document, n: u32) -> Result<Node<'a>, i32> {
     let e = node(doc, n)?;
     if e.kind() == Kind::Element {
         Ok(e)
@@ -686,7 +728,7 @@ fn attr_at<'a>(e: &Node<'a>, index: usize) -> Result<(&'a str, &'a str), i32> {
 }
 
 /// A path argument: the system's bytes (see `ffi_path`).
-fn path_in(p: *const c_char, len: usize) -> Result<PathBuf, i32> {
+pub(crate) fn path_in(p: *const c_char, len: usize) -> Result<PathBuf, i32> {
     // SAFETY: the caller promises `len` readable bytes at a non-null `p`.
     unsafe { crate::ffi_path::path_in(p, len) }.map_err(|e| {
         if e.is_null() {
@@ -697,7 +739,11 @@ fn path_in(p: *const c_char, len: usize) -> Result<PathBuf, i32> {
     })
 }
 
-fn read_file(path: *const c_char, len: usize) -> Result<Vec<u8>, i32> {
+pub(crate) fn write_file(p: &std::path::Path, bytes: &[u8]) -> Result<(), i32> {
+    std::fs::write(p, bytes).map_err(|e| fail(BK_ERR_IO, format!("could not write {}: {e}", p.display())))
+}
+
+pub(crate) fn read_file(path: *const c_char, len: usize) -> Result<Vec<u8>, i32> {
     let p = path_in(path, len)?;
     std::fs::read(&p).map_err(|e| fail(BK_ERR_IO, format!("could not read {}: {e}", p.display())))
 }
@@ -707,6 +753,8 @@ fn parse(format: u32, bytes: &[u8], o: &ReadOptions, run: &crate::Runner) -> Res
         BK_DATA_JSON => DataFormat::Json,
         BK_DATA_XML => DataFormat::Xml,
         BK_DATA_CSV => DataFormat::Csv,
+        #[cfg(feature = "html")]
+        BK_DATA_HTML => DataFormat::Html,
         _ => DataFormat::Binary,
     };
     Document::read_on(f, bytes, o, run)
@@ -718,6 +766,8 @@ fn write_to(doc: &Document, id: NodeId, format: u32, o: &WriteOptions) -> Result
         BK_DATA_JSON => doc.write_json(id, &mut v, o),
         BK_DATA_XML => doc.write_xml(id, &mut v, o),
         BK_DATA_CSV => doc.write_csv(id, &mut v, o),
+        #[cfg(feature = "html")]
+        BK_DATA_HTML => doc.write_html(id, &mut v, o),
         _ => doc.write_binary(id, &mut v, o),
     }
     .map_err(bad)?;
@@ -775,7 +825,7 @@ pub unsafe extern "C" fn bk_data_error_text(buf: *mut u8, cap: usize, len: *mut 
 pub unsafe extern "C" fn bk_data_doc_new(out_doc: *mut *mut BkDataDoc) -> i32 {
     drun(|| {
         let o = out(out_doc, "the new document")?;
-        *o = add(&DOCS, Document::new()) as *mut BkDataDoc;
+        *o = add_doc(Document::new());
         Ok(BK_OK)
     })
 }
@@ -826,7 +876,7 @@ pub unsafe extern "C" fn bk_data_parse_ctl(
         let b = raw(bytes as *const c_char, len, "input")?;
         let run = control_runner(control)?;
         let d = parse(f, b, &r, &run).map_err(decode)?;
-        *o = add(&DOCS, d) as *mut BkDataDoc;
+        *o = add_doc(d);
         Ok(BK_OK)
     })
 }
@@ -865,7 +915,7 @@ pub unsafe extern "C" fn bk_data_load_ctl(
         }
         let b = read_file(path, path_len)?;
         let d = parse(f, &b, &r, &run).map_err(decode)?;
-        *o = add(&DOCS, d) as *mut BkDataDoc;
+        *o = add_doc(d);
         Ok(BK_OK)
     })
 }
@@ -893,7 +943,8 @@ pub unsafe extern "C" fn bk_data_write(
     })
 }
 
-/// Writes the subtree at `node` in `format` to the file at `path` (replacing it).
+/// Writes the subtree at `node` in `format` to the file at `path` (replacing it). HTML starts with a byte order mark if it
+/// has more than ASCII and does not itself say it is in UTF-8.
 #[no_mangle]
 pub unsafe extern "C" fn bk_data_save(
     doc: *const BkDataDoc,
@@ -908,8 +959,12 @@ pub unsafe extern "C" fn bk_data_save(
         let (_, w) = options(opts)?;
         let p = path_in(path, path_len)?;
         let id = node(d, node_id)?.id();
-        let v = write_to(d, id, f, &w)?;
-        std::fs::write(&p, v).map_err(|e| fail(BK_ERR_IO, format!("could not write {}: {e}", p.display())))?;
+        let v = match f {
+            #[cfg(feature = "html")]
+            BK_DATA_HTML => d.html_file(id, &w).map_err(bad)?,
+            _ => write_to(d, id, f, &w)?,
+        };
+        write_file(&p, &v)?;
         Ok(BK_OK)
     })
 }
@@ -1427,6 +1482,8 @@ enum AnyReader {
     Xml(XmlReader),
     Csv(CsvReader),
     Binary(BinaryReader),
+    #[cfg(feature = "html")]
+    Html(Box<HtmlReader>),
 }
 
 /// What a reader gave: a shared event, or one of CSV's raw ones.
@@ -1434,6 +1491,8 @@ enum Got {
     Ev(Event, Pos),
     Field(String, bool, Pos),
     EndRow(Pos),
+    #[cfg(feature = "html")]
+    Html(HtmlEvent, Pos),
     NeedMore,
     End,
 }
@@ -1445,7 +1504,7 @@ enum Mode {
     Documents,
 }
 
-struct CReader {
+pub(crate) struct CReader {
     r: AnyReader,
     mode: Mode,
     build: DocBuilder,
@@ -1462,6 +1521,8 @@ impl CReader {
             BK_DATA_JSON => AnyReader::Json(JsonReader::new(o)),
             BK_DATA_XML => AnyReader::Xml(XmlReader::new(o)),
             BK_DATA_CSV => AnyReader::Csv(CsvReader::new(o)),
+            #[cfg(feature = "html")]
+            BK_DATA_HTML => AnyReader::Html(Box::new(HtmlReader::new(o))),
             _ => AnyReader::Binary(BinaryReader::new(o)),
         };
         CReader {
@@ -1482,6 +1543,8 @@ impl CReader {
             AnyReader::Xml(r) => r.feed(b),
             AnyReader::Csv(r) => r.feed(b),
             AnyReader::Binary(r) => r.feed(b),
+            #[cfg(feature = "html")]
+            AnyReader::Html(r) => r.feed(b),
         }
     }
 
@@ -1491,6 +1554,8 @@ impl CReader {
             AnyReader::Xml(r) => r.finish(),
             AnyReader::Csv(r) => r.finish(),
             AnyReader::Binary(r) => r.finish(),
+            #[cfg(feature = "html")]
+            AnyReader::Html(r) => r.finish(),
         }
     }
 
@@ -1499,6 +1564,8 @@ impl CReader {
             AnyReader::Json(r) => r.depth(),
             AnyReader::Xml(r) => r.depth(),
             AnyReader::Csv(_) => 0,
+            #[cfg(feature = "html")]
+            AnyReader::Html(_) => 0,
             AnyReader::Binary(r) => r.depth(),
         }
     }
@@ -1520,6 +1587,12 @@ impl CReader {
             AnyReader::Binary(r) => shared(r.next()?),
             AnyReader::Xml(r) => match r.next()? {
                 Step::Event(e, p) => Got::Ev(e.into_event(), p),
+                Step::NeedMore => Got::NeedMore,
+                Step::End => Got::End,
+            },
+            #[cfg(feature = "html")]
+            AnyReader::Html(r) => match r.next()? {
+                Step::Event(e, p) => Got::Html(e, p),
                 Step::NeedMore => Got::NeedMore,
                 Step::End => Got::End,
             },
@@ -1600,7 +1673,13 @@ impl CReader {
                 self.text = b;
                 BK_DATA_EV_BYTES
             }
-            Event::StartElement { name, attrs } | Event::StartHtmlElement { name, attrs, .. } => {
+            Event::StartHtmlElement { namespace, name, attrs } => {
+                c.i = i64::from(html_ns_c(namespace));
+                self.name = name;
+                self.attrs = attrs;
+                BK_DATA_EV_START_HTML_ELEMENT
+            }
+            Event::StartElement { name, attrs } => {
                 self.name = name;
                 self.attrs = attrs;
                 BK_DATA_EV_START_ELEMENT
@@ -1630,6 +1709,34 @@ impl CReader {
         c
     }
 
+    /// An HTML tag, text or the like, as the event that is nearest.
+    #[cfg(feature = "html")]
+    fn keep_html(&mut self, e: HtmlEvent, pos: Pos) -> BkDataEvent {
+        let doctype = e.doctype_text();
+        match e {
+            HtmlEvent::Start { name, attrs, self_closing } => {
+                let attrs = attrs.into_iter().map(|a| (a.name, a.value)).collect();
+                let mut c = self.keep(Event::StartElement { name, attrs }, pos);
+                c.b = u8::from(self_closing);
+                c
+            }
+            HtmlEvent::End { name } => {
+                let mut c = self.blank_event(BK_DATA_EV_END_ELEMENT, pos);
+                c.name_len = name.len();
+                self.name = name;
+                c
+            }
+            HtmlEvent::Text(t) => self.keep(Event::String(t), pos),
+            HtmlEvent::Comment(t) => self.keep(Event::Comment(t), pos),
+            HtmlEvent::Instruction { target, data } => self.keep(Event::Instruction { target, data }, pos),
+            HtmlEvent::Doctype { force_quirks, .. } => {
+                let mut c = self.keep(Event::Doctype(doctype.unwrap_or_default()), pos);
+                c.b = u8::from(force_quirks);
+                c
+            }
+        }
+    }
+
     fn blank_event(&mut self, kind: u32, pos: Pos) -> BkDataEvent {
         let mut c = self.keep(Event::Null, pos);
         c.kind = kind;
@@ -1642,6 +1749,8 @@ impl CReader {
             Got::NeedMore => (BK_DATA_NEED_MORE, None),
             Got::End => (BK_DATA_END, None),
             Got::Ev(e, p) => (BK_DATA_EVENT, Some(self.keep(e, p))),
+            #[cfg(feature = "html")]
+            Got::Html(e, p) => (BK_DATA_EVENT, Some(self.keep_html(e, p))),
             Got::Field(t, quoted, p) => {
                 let mut c = self.blank_event(BK_DATA_EV_FIELD, p);
                 self.text = t.into_bytes();
@@ -1654,6 +1763,10 @@ impl CReader {
     }
 
     fn next_document(&mut self) -> Result<(i32, Option<Document>), i32> {
+        #[cfg(feature = "html")]
+        if matches!(self.r, AnyReader::Html(_)) {
+            return Err(invalid("an HTML reader gives only events: read whole pages with bk_data_parse"));
+        }
         self.set_mode(Mode::Documents)?;
         loop {
             match self.step().map_err(decode)? {
@@ -1669,6 +1782,8 @@ impl CReader {
                         return Ok((BK_DATA_EVENT, Some(d)));
                     }
                 }
+                #[cfg(feature = "html")]
+                Got::Html(..) => {}
                 Got::Field(t, quoted, p) => self.row.push((t, quoted, p)),
                 Got::EndRow(_) => {
                     let mut d = Document::empty();
@@ -1681,7 +1796,31 @@ impl CReader {
     }
 }
 
-fn with_reader(r: *const BkDataReader, f: impl FnOnce(&mut CReader) -> Result<i32, i32>) -> i32 {
+#[cfg(feature = "html")]
+impl CReader {
+    pub(crate) fn html(&self) -> Result<&HtmlReader, i32> {
+        match &self.r {
+            AnyReader::Html(r) => Ok(r),
+            _ => Err(invalid("that is not an HTML reader")),
+        }
+    }
+}
+
+#[cfg(feature = "html")]
+pub(crate) fn add_html_reader(o: &ReadOptions) -> *mut BkDataReader {
+    add(&READERS, CReader::new(BK_DATA_HTML, o)) as *mut BkDataReader
+}
+
+#[cfg(feature = "html")]
+pub(crate) fn find_doc(d: *const BkDataDoc) -> Result<Arc<Mutex<Document>>, i32> {
+    find(&DOCS, d as usize, "document")
+}
+
+pub(crate) fn add_doc(d: Document) -> *mut BkDataDoc {
+    add(&DOCS, d) as *mut BkDataDoc
+}
+
+pub(crate) fn with_reader(r: *const BkDataReader, f: impl FnOnce(&mut CReader) -> Result<i32, i32>) -> i32 {
     drun(|| {
         let h = find(&READERS, r as usize, "reader")?;
         let mut g = lock(&h);
@@ -1752,7 +1891,9 @@ pub unsafe extern "C" fn bk_data_reader_depth(reader: *const BkDataReader, depth
 
 /// The next event: `BK_DATA_EVENT` with it in `*event`, `BK_DATA_NEED_MORE` (feed more, or finish), or
 /// `BK_DATA_END`; errors in the input give `BK_ERR_DECODE` and stay (every later call gives the same error).
-/// JSON, XML and the binary form give the shared events; CSV gives `BK_DATA_EV_FIELD` and `_END_ROW`.
+/// JSON, XML and the binary form give the shared events; CSV gives `BK_DATA_EV_FIELD` and `_END_ROW`. HTML gives its tags,
+/// texts and comments as they were written, not a tree: ends have a name and may have no start, or be missing; a start's `b`
+/// is 1 if it ends in `/>`, and a DOCTYPE's if it means quirks mode.
 #[no_mangle]
 pub unsafe extern "C" fn bk_data_reader_next(reader: *mut BkDataReader, event: *mut BkDataEvent) -> i32 {
     with_reader(reader, |r| {
@@ -1775,7 +1916,7 @@ pub unsafe extern "C" fn bk_data_reader_next_document(reader: *mut BkDataReader,
         let o = out(out_doc, "the new document")?;
         let (step, d) = r.next_document()?;
         if let Some(d) = d {
-            *o = add(&DOCS, d) as *mut BkDataDoc;
+            *o = add_doc(d);
         }
         Ok(step)
     })
@@ -1945,6 +2086,9 @@ fn new_writer(
             (BK_DATA_JSON, _) => JsonWriter::new(sink, &wo).map(AnyWriter::Json),
             (BK_DATA_XML, _) => XmlWriter::new(sink, &wo).map(AnyWriter::Xml),
             (BK_DATA_CSV, _) => CsvWriter::new(sink, &wo).map(AnyWriter::Csv),
+            (BK_DATA_HTML, _) => {
+                return Err(invalid("HTML has no streaming writer: make a document and write that"));
+            }
             (_, Flavour::Multiple) => BinaryWriter::multiple(sink, &wo).map(AnyWriter::Binary),
             _ => BinaryWriter::new(sink, &wo).map(AnyWriter::Binary),
         }
@@ -2039,13 +2183,17 @@ fn event_in(e: &BkDataEvent) -> Result<Event, i32> {
         BK_DATA_EV_BIGNUM => Event::BigNum(t()?),
         BK_DATA_EV_STRING => Event::String(t()?),
         BK_DATA_EV_BYTES => Event::Bytes(raw(e.text, e.text_len, "event's bytes")?.to_vec()),
-        BK_DATA_EV_START_ELEMENT => {
+        BK_DATA_EV_START_ELEMENT | BK_DATA_EV_START_HTML_ELEMENT => {
             let mut attrs = Vec::new();
             for a in slice(e.attrs, e.attr_count, "attribute")? {
                 let n = text(a.name, a.name_len, "attribute name")?.to_string();
                 attrs.push((n, text(a.value, a.value_len, "attribute value")?.to_string()));
             }
-            Event::StartElement { name: nm()?, attrs }
+            if e.kind == BK_DATA_EV_START_HTML_ELEMENT {
+                Event::StartHtmlElement { namespace: html_ns_in(e.i)?, name: nm()?, attrs }
+            } else {
+                Event::StartElement { name: nm()?, attrs }
+            }
         }
         BK_DATA_EV_END_ELEMENT => Event::EndElement,
         BK_DATA_EV_COMMENT => Event::Comment(t()?),
@@ -2373,6 +2521,7 @@ fn map_opts(p: *const BkDataMapOptions, default: MapOptions) -> Result<MapOption
 fn world_format(format: u32, verb: &str) -> Result<u32, i32> {
     match format_arg(format)? {
         BK_DATA_CSV => Err(bad(DataError::plain(format!("a world cannot be {verb} CSV")))),
+        BK_DATA_HTML => Err(bad(DataError::plain(format!("a world cannot be {verb} HTML")))),
         f => Ok(f),
     }
 }

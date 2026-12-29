@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds and runs the C smoke tests (tests/c/*_smoke.c) against target/release's library, as CI does:
-#   sh scripts/c_smoke.sh headless   needs `cargo build --release --no-default-features --features audio`
+#   sh scripts/c_smoke.sh headless   needs `cargo build --release --no-default-features --features audio,html`
 #   sh scripts/c_smoke.sh gpu        needs `cargo build --release --features gpu`, a GPU (software Vulkan will do) and a display
 # Every test runs even after a failure. A smoke test that neither list names is a failure too, so none is forgotten.
 cd "$(dirname "$0")/.." || exit 1
@@ -27,7 +27,8 @@ tilecollide
 ui_dialogs
 ui_menus
 ui_picker
-ui_thumbs"
+ui_thumbs
+web -DBK_HTML"
 GPU="display -DBK_WINDOW
 gpu -DBK_GPU
 gpu_display -DBK_GPU -DBK_WINDOW

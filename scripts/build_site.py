@@ -40,7 +40,8 @@ PYTHON_AREAS = {
     "actions": ("input-actions", "Input actions"), "collide": ("collision", "Collision and physics"),
     "camera": ("camera", "Camera"), "tiles": ("tile-maps", "Tile maps"), "particles": ("particles", "Particles"),
     "ui": ("user-interface", "User interface"), "ecs": ("entities", "Entities"), "data": ("data-formats", "Data formats"),
-    "compress": ("compression", "Compression"), "imaging": ("imaging", "Images and the editor"), "audio": ("sound", "Sound"),
+    "web": ("web-documents", "Web documents"), "compress": ("compression", "Compression"),
+    "imaging": ("imaging", "Images and the editor"), "audio": ("sound", "Sound"),
     "limits": ("limits", "Limits"),
 }
 # The other documents: file, address, name in the menu, how it is cut into pages, and what the lists of guides say of it.

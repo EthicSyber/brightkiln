@@ -2051,3 +2051,17 @@ module others will reuse.
 - Punycode as the RFC has it takes the square of the length, and browsers' limit of 63 characters is not the standard's. Encoder
   and decoder count with a Fenwick tree instead: the encoder how many characters are written before a place, the decoder, from
   the last character back, which place is still free.
+
+## Web documents in C and Python (0.37 3f)
+
+- Everything that is a tree comes out as a `BkDataDoc`: pages, their reports, CSS, a URL's path and query. So C and Python learn
+  one way to walk, and Python makes plain objects of them through the binary form as it does of all data.
+- `BkDataOptions` has no `struct_size` and is on programs' stacks, so HTML's own options are `BkHtmlOptions`, with one, in calls of
+  their own; `bk_data_parse` and the like read HTML with the defaults. A page's elements are ordinary elements coming out, with the
+  namespace in `BkDataValue.i`, which was 0. Going in they are a kind of their own (`BK_DATA_K_HTML_ELEMENT`), as programs of
+  before 0.37 may have left anything in an element's `i`.
+- `css/as_data.rs` makes the documents of CSS, with the places, without recursion. The components' kinds are named in the header, in
+  `web.parse_css` and in `docs/reference.md`.
+- Numbers of encodings (1 to 40, in the standard's order; 0 is none) and of a URL's parts are `repr(u32)` in Rust; the C constants
+  are written out, and a unit test in each file holds them to Rust's.
+- A `str` in Python is read as UTF-8 whatever the page's `<meta>` says.

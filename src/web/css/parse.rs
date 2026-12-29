@@ -532,7 +532,7 @@ fn style_rule(rest: &mut Components, place: Place) -> Result<(Rule, Vec<Componen
 
 impl StyleSheet {
     /// A text's components, with options.
-    pub(super) fn components(text: &str, opts: &CssOptions) -> Result<Vec<Component>, DataError> {
+    pub(crate) fn components(text: &str, opts: &CssOptions) -> Result<Vec<Component>, DataError> {
         Parser::new(text, opts)?.components()
     }
 

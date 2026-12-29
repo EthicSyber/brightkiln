@@ -200,12 +200,8 @@ impl Encoding {
         if encoding == Encoding::Utf8 {
             return Encoded { bytes: Cow::Borrowed(text.as_bytes()), encoding, errors: 0 };
         }
-        let (mut out, mut encoder, mut at, mut errors) = (Vec::with_capacity(text.len()), encoding.encoder(), 0, 0);
-        while let Some((c, n)) = encoder.encode(&text[at..], &mut out) {
-            out.extend_from_slice(format!("&#{};", u32::from(c)).as_bytes());
-            at += n;
-            errors += 1;
-        }
+        let (mut out, mut encoder) = (Vec::with_capacity(text.len()), encoding.encoder());
+        let errors = encoder.encode_all(text, &mut out);
         encoder.finish(&mut out);
         Encoded { bytes: Cow::Owned(out), encoding, errors }
     }
@@ -301,6 +297,17 @@ impl Encoder {
             }
         }
         None
+    }
+
+    /// Adds all of `text`, characters that the encoding lacks as `&#1234;`. Gives how many those are.
+    pub(crate) fn encode_all(&mut self, text: &str, out: &mut Vec<u8>) -> usize {
+        let (mut at, mut errors) = (0, 0);
+        while let Some((c, n)) = self.encode(&text[at..], out) {
+            out.extend_from_slice(format!("&#{};", u32::from(c)).as_bytes());
+            at += n;
+            errors += 1;
+        }
+        errors
     }
 
     /// Ends the text: ISO-2022-JP goes back to ASCII, other encodings add nothing. The encoder can then write another.

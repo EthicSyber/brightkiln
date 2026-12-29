@@ -219,7 +219,15 @@ impl Document {
     /// assert_eq!(errors, ["line 2, column 11: duplicate-attribute", "line 2, column 15: unexpected-end-tag"]);
     /// ```
     pub fn read_html_report(bytes: &[u8], opts: &ReadOptions) -> Result<(Document, HtmlReport), DataError> {
-        read_page(bytes, opts, &Runner::default())
+        Document::read_html_report_run(bytes, opts, &Runner::default())
+    }
+
+    pub(crate) fn read_html_report_run(
+        bytes: &[u8],
+        opts: &ReadOptions,
+        runner: &Runner,
+    ) -> Result<(Document, HtmlReport), DataError> {
+        read_page(bytes, opts, runner)
     }
 
     /// Reads an HTML page from a stream (a file, a socket). All of it is held in memory, as finding its encoding can take a

@@ -26,7 +26,7 @@
 
 ### Web documents
 
-- `brightkiln::web::encoding` (Rust; C and Python follow later in 0.37): the 40 character encodings of the WHATWG Encoding
+- `brightkiln::web::encoding`: the 40 character encodings of the WHATWG Encoding
   Standard, found by any of their 228 labels, decoded and encoded exactly as browsers do it. `Encoding::decode` never fails and
   minds byte order marks, `decode_strict` and `encode_strict` say where the first problem is, `Encoding::encode` writes missing
   characters as `&#1234;` as forms do, and `Decoder` and `Encoder` take input a piece at a time. The new `html` feature holds
@@ -43,7 +43,7 @@
   `Value::HtmlElement`, `Event::StartHtmlElement`); the binary form keeps that with three new tags, which brightkiln before
   0.37 refuses with an error, and XML is written as XHTML with its namespaces. Without `Limits::max_nodes`, a page has a limit
   that grows with its size, against small pages that would make huge trees.
-- `brightkiln::web::css` (Rust; C and Python follow later in 0.37): CSS as data, read as CSS Syntax 3 says. `StyleSheet` holds
+- `brightkiln::web::css`: CSS as data, read as CSS Syntax 3 says. `StyleSheet` holds
   rules, nested ones too, declarations and their values, each with its place in the text; all can be changed or made in code,
   and `to_string()` writes them back. Bad CSS never fails: what a browser leaves out is left out, and listed if asked for
   (`CssOptions::max_errors`). What properties mean comes with 0.38.
@@ -53,12 +53,18 @@
   `Matcher` asks one about many elements. Searches take time in step with the document, whatever the selector. What needs a
   live page (`:hover`, `:visited`, `:valid`, pseudo-elements) is read and matches nothing, and what a `<template>` holds is
   found only from inside it.
-- `brightkiln::web::url` (Rust; C and Python follow later in 0.37): URLs exactly as browsers read them. `Url::parse`, `join`
+- `brightkiln::web::url`: URLs exactly as browsers read them. `Url::parse`, `join`
   against a base, every part read and changed, `UrlParams` for a query's names and values, `to_display` for showing one, and
   `Url::get` and `set` as a page's scripts have them (`UrlPart::Pathname`). A query can be in the encoding of the page that the
   link is in, and `parse_report` lists what the standard would rather have otherwise, with its place.
 - `brightkiln::web::idna`: international host names (UTS #46, Unicode 17) to ASCII and back, as lenient as browsers or as strict
   as the DNS, and Punycode by itself. `Url` uses it by itself.
+- C and Python have all of it. Python's `data` reads and writes `"html"` (`Document.parse(page, "html")`, `loads_html`, `inner_html`,
+  `parse_html_report`, a `Reader` of tags), every `Document` and `Node` has `query`, `query_all`, `matches` and `closest`, and the
+  new module `brightkiln.web` has `Url`, `Selector`, `parse_css` (a sheet as a `data.Document`), `decode` and `encode` in the
+  web's encodings, and host names. C has `BK_DATA_HTML` in every `bk_data_*` call that takes a format, but for the streaming
+  writer, and `bk_html_*`, `bk_data_query`, `bk_css_*`, `bk_url_*`, `bk_idna_*` and `bk_encoding_*` with `-DBK_HTML`. No struct of
+  0.36 changed; an element's `BkDataValue.i`, 0 before, now tells HTML's elements from XML's.
 - Rust: `data::Value`, `data::Event` and `data::Format` have a new variant for HTML and `WriteOptions` a new field: a `match`
   or a literal that lists them all needs one more line.
 - The license line gains `BSD-3-Clause`, for the standards' tables of encodings and references; the notice is in the wheel too.

@@ -470,6 +470,12 @@ test = false
 doc = false
 
 [[bin]]
+name = "web_ffi_calls"
+path = "fuzz_targets/web_ffi_calls.rs"
+test = false
+doc = false
+
+[[bin]]
 name = "html_tree"
 path = "fuzz_targets/html_tree.rs"
 test = false

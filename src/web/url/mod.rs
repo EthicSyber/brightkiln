@@ -26,6 +26,7 @@ pub use params::UrlParams;
 pub use percent::{percent_decode, percent_encode};
 
 use super::encoding::Encoding;
+use crate::data::DataError;
 use parse::{run, without_breaks, Issues, State};
 use percent::{encode_into, Set};
 use std::fmt::{self, Write};
@@ -74,7 +75,7 @@ pub struct UrlError {
 }
 
 impl UrlError {
-    fn message(&self) -> &'static str {
+    pub(crate) fn message(&self) -> &'static str {
         match self.code {
             "domain-to-ASCII" => "the host is no good international host name",
             "domain-invalid-code-point" | "host-invalid-code-point" => "the host has a character that no host can have",
@@ -128,8 +129,10 @@ impl fmt::Display for UrlError {
 
 impl std::error::Error for UrlError {}
 
-/// The parts of a URL as scripts in a page see them (`url.pathname`), for [`Url::get`] and [`Url::set`].
+/// The parts of a URL as scripts in a page see them (`url.pathname`), for [`Url::get`] and [`Url::set`]. Their numbers
+/// (`u32::from`, and `UrlPart::try_from` back) are C's `BK_URL_*`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u32)]
 pub enum UrlPart {
     /// All of it.
     Href,
@@ -154,6 +157,22 @@ pub enum UrlPart {
     Search,
     /// `#top`; empty if there is nothing after the `#`.
     Hash,
+}
+
+impl From<UrlPart> for u32 {
+    fn from(p: UrlPart) -> u32 {
+        p as u32
+    }
+}
+
+impl TryFrom<u32> for UrlPart {
+    type Error = DataError;
+
+    fn try_from(n: u32) -> Result<UrlPart, DataError> {
+        use UrlPart::*;
+        let all = [Href, Origin, Protocol, Username, Password, Host, Hostname, Port, Pathname, Search, Hash];
+        all.get(n as usize).copied().ok_or_else(|| DataError::plain(format!("no part of a URL has the number {n}")))
+    }
 }
 
 const NO_SUCH_PART: UrlError = UrlError { code: "cannot-have-this-part", offset: 0 };

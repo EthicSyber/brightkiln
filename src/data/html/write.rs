@@ -203,11 +203,19 @@ impl Document {
     /// [`Document::load_html`] go by first.
     pub fn save_html(&self, path: impl AsRef<Path>, opts: &WriteOptions) -> Result<(), DataError> {
         let path = path.as_ref();
-        let text = self.to_html(self.root(), opts)?;
-        let head = &text.as_bytes()[..text.len().min(super::HEAD)];
-        let mark = !text.is_ascii() && Encoding::from_html(head) != Some(Encoding::Utf8);
-        let mut bytes = if mark { b"\xEF\xBB\xBF".to_vec() } else { Vec::new() };
-        bytes.extend_from_slice(text.as_bytes());
+        let bytes = self.html_file(self.root(), opts)?;
         std::fs::write(path, bytes).map_err(|e| DataError::io(format!("could not write {}: {e}", path.display())))
+    }
+
+    /// The bytes of an HTML file of a node, with a byte order mark if it takes one.
+    pub(crate) fn html_file(&self, id: NodeId, opts: &WriteOptions) -> Result<Vec<u8>, DataError> {
+        let text = self.to_html(id, opts)?;
+        let head = &text.as_bytes()[..text.len().min(super::HEAD)];
+        if text.is_ascii() || Encoding::from_html(head) == Some(Encoding::Utf8) {
+            return Ok(text.into_bytes());
+        }
+        let mut bytes = b"\xEF\xBB\xBF".to_vec();
+        bytes.extend_from_slice(text.as_bytes());
+        Ok(bytes)
     }
 }
