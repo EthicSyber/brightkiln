@@ -35,10 +35,11 @@ Agreed 2026-12-27, from 8b21346:
    - **3a** (e2c29ed, passed `test_all.sh` on the Mac 2026-12-28, CI green): encodings, `src/web/encoding/`.
    - **3b** (7658741, passed `test_all.sh` on the Mac 2026-12-28): the HTML tokenizer, character references, encoding sniffing, `HtmlReader`
      (`src/data/html/`).
-   - **3c** (pushed with 3b 2026-12-28, CI to come): tree building, fragments, the serializer, limits, the binary form
+   - **3c** (pushed with 3b 2026-12-28, CI green): tree building, fragments, the serializer, limits, the binary form
      (`src/data/html/`, `src/data/namespace.rs`).
    - **3d** (written, to check on the Mac): CSS syntax and selectors (`src/web/css/`).
-   - **3e**: URLs and IDNA. **3f**: C and Python. **3g**: docs, demo, benches, the release.
+   - **3e** (written, to check on the Mac): URLs and international host names (`src/web/url/`, `src/web/idna/`).
+   - **3f**: C and Python. **3g**: docs, demo, benches, the release.
    - The standards' data and test suites, fetched 2026-12-28 with `scripts/fetch_web_data.sh` on the Mac (the sandbox cannot
      reach the standards' sites): html5lib-tests c5495c539ca8, wpt 61c600e7c939, css-parsing-tests 203ce36bffd6. Stay on
      these for the whole of 0.37.
@@ -51,6 +52,9 @@ Agreed 2026-12-27, from 8b21346:
      HTML tree too: `Format::Html`, an element's namespace (in C's events as well, where it is an ordinary start of an element
      for now), `WriteOptions::html_scripting`, and `HtmlOptions` as a struct with its size. CSS is read there as a data document
      (its objects come with 0.38), and `query`, `query_all`, `matches` and `closest` are methods of nodes.
+     A URL's parts go by one number each (`UrlPart`, with `Url::get` and `set`), which is also what Python's properties are.
+   - Host names are of Unicode 17 like all text here. When the text tables move to 18, `scripts/gen_idna.py` takes its files too, and
+     the 7 exceptions in `tests/web_url.rs` go.
 
 ## Between 0.36 and 0.37
 

@@ -53,6 +53,12 @@
   `Matcher` asks one about many elements. Searches take time in step with the document, whatever the selector. What needs a
   live page (`:hover`, `:visited`, `:valid`, pseudo-elements) is read and matches nothing, and what a `<template>` holds is
   found only from inside it.
+- `brightkiln::web::url` (Rust; C and Python follow later in 0.37): URLs exactly as browsers read them. `Url::parse`, `join`
+  against a base, every part read and changed, `UrlParams` for a query's names and values, `to_display` for showing one, and
+  `Url::get` and `set` as a page's scripts have them (`UrlPart::Pathname`). A query can be in the encoding of the page that the
+  link is in, and `parse_report` lists what the standard would rather have otherwise, with its place.
+- `brightkiln::web::idna`: international host names (UTS #46, Unicode 17) to ASCII and back, as lenient as browsers or as strict
+  as the DNS, and Punycode by itself. `Url` uses it by itself.
 - Rust: `data::Value`, `data::Event` and `data::Format` have a new variant for HTML and `WriteOptions` a new field: a `match`
   or a literal that lists them all needs one more line.
 - The license line gains `BSD-3-Clause`, for the standards' tables of encodings and references; the notice is in the wheel too.

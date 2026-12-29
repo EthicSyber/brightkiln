@@ -2033,3 +2033,21 @@ module others will reuse.
 - Never matched, as a file has no state: `:hover`, `:focus`, `:visited`, `:target`, `:valid`, `:in-range`, `:indeterminate`,
   `:default` and the like (`STATES`). `:checked`, `:disabled`, `:required`, `:read-write`, `:placeholder-shown` and `:open` go by
   the markup.
+
+## URLs and host names (`src/web/url/`, `src/web/idna/`, 0.37 3e)
+
+- `parse.rs` is the URL Standard's basic parser, state for state and in its words, so that a change of the standard can be
+  followed. The same function changes a part (`change`, the standard's "state override"). Queries and fragments are taken whole:
+  an ISO-2022-JP encoder has to know what came before.
+- `Url` keeps its parts and not its text. The path is one string with a `/` before each segment: taking a segment away is cutting
+  it at its last `/`, and an empty list and a list of one empty segment (`` and `/`) stay apart. `opaque` tells a path that is no
+  list.
+- An error that stops the reading and one that does not are the same type (`UrlError`), by the standard's name. Errors are found
+  in the text without its tabs and line ends; their places are put back in one walk at the end.
+- An ASCII domain is let through though it is bad Punycode, as the standard says, and any other is checked as UTS #46 says, but
+  without its rules on hyphens, length and ASCII signs. `Host::to_unicode` shows a domain in Unicode only if nothing is wrong.
+- `scripts/gen_idna.py` writes `idna/tables.rs` (99 KB): a record for each character, with what it is replaced by, or, if it is
+  good, its Bidi_Class and Joining_Type, which are asked of good characters only.
+- Punycode as the RFC has it takes the square of the length, and browsers' limit of 63 characters is not the standard's. Encoder
+  and decoder count with a Fenwick tree instead: the encoder how many characters are written before a place, the decoder, from
+  the last character back, which place is still free.

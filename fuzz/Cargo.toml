@@ -464,6 +464,12 @@ test = false
 doc = false
 
 [[bin]]
+name = "parse_url"
+path = "fuzz_targets/parse_url.rs"
+test = false
+doc = false
+
+[[bin]]
 name = "html_tree"
 path = "fuzz_targets/html_tree.rs"
 test = false

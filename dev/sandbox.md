@@ -2520,6 +2520,7 @@ GitHub). None of this applies on the maintainer's Mac.
   a document that only records what is asked and what the page expects; `SHOW=1` lists the pages it took. Their tentative pages are
   left out, as they are ahead of the standard.
 - css-parsing-tests follow the CSS Syntax draft of 2021: what has changed since is listed in `tests/web_css.rs` (`CHANGED`).
+- web-platform-tests make their host names from the newest Unicode, 18 by now: 7 cases have characters that 17 lacks.
 - A fuzz target takes over 8 minutes to build after a change in the library here, so both of a piece are built with one command.
 
 ## The 0.36.1 release
