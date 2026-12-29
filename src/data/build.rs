@@ -42,6 +42,7 @@ pub struct DocBuilder {
     order: Order,
     dup: Duplicates,
     max_depth: usize,
+    html_depth: usize,
     max_nodes: usize,
     attrs_total: usize,
     failed: Option<DataError>,
@@ -57,6 +58,7 @@ impl DocBuilder {
             order: Order::new(true),
             dup: opts.duplicates,
             max_depth: opts.limits.max_depth,
+            html_depth: opts.limits.html_depth(),
             max_nodes: opts.limits.max_nodes,
             attrs_total: 0,
             failed: None,
@@ -97,8 +99,10 @@ impl DocBuilder {
         self.order.check(&ev).map_err(|e| DataError::at(pos, e.message))?;
         xml_ok(&ev).map_err(|e| DataError::at(pos, e.message))?;
         let opens = matches!(ev, Ev::StartArray | Ev::StartObject | Ev::StartElement(..));
-        if opens && self.stack.len() >= self.max_depth {
-            let max = self.max_depth;
+        // (the list of a page's top nodes is a level here, and none when HTML is read)
+        let html = matches!(event, Event::StartHtmlElement { .. });
+        let max = if html { self.html_depth } else { self.max_depth };
+        if opens && self.stack.len() >= max.saturating_add(usize::from(html)) {
             return Err(DataError::at(pos, format!("nesting is deeper than the limit of {max}")));
         }
         self.order.apply(&ev);

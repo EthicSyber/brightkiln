@@ -81,7 +81,8 @@ pub use xml::{XmlAttr, XmlEvent, XmlReader};
 /// at the place it happened.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
-    /// How deeply arrays and objects may nest (default 256).
+    /// How deeply arrays, objects and elements may nest (default 256). The elements of HTML pages, which nest deeper with every
+    /// tag that a page leaves open, have a larger default of their own: as long as this is 256, they may nest 4,096 deep.
     pub max_depth: usize,
     /// The longest string or number, in bytes of source text (default 64 MiB).
     pub max_string: usize,
@@ -91,13 +92,28 @@ pub struct Limits {
     pub max_input: u64,
 }
 
+/// The usual [`Limits::max_depth`].
+const USUAL_DEPTH: usize = 256;
+/// What that is for the elements of HTML pages.
+const HTML_DEPTH: usize = 4096;
+
 impl Default for Limits {
     fn default() -> Self {
-        Limits { max_depth: 256, max_string: 64 << 20, max_nodes: usize::MAX, max_input: u64::MAX }
+        Limits { max_depth: USUAL_DEPTH, max_string: 64 << 20, max_nodes: usize::MAX, max_input: u64::MAX }
     }
 }
 
 impl Limits {
+    /// How deeply the elements of an HTML page may nest. (C and Python fill in the usual limits before they are changed, so
+    /// one that is as usual cannot be told from one that was asked for.)
+    pub(crate) fn html_depth(&self) -> usize {
+        if self.max_depth == USUAL_DEPTH {
+            HTML_DEPTH
+        } else {
+            self.max_depth
+        }
+    }
+
     /// No limits at all, for trusted input. Reading and writing never recurse, so any depth is safe.
     pub fn none() -> Limits {
         Limits { max_depth: usize::MAX, max_string: usize::MAX, max_nodes: usize::MAX, max_input: u64::MAX }

@@ -39,6 +39,7 @@ do), which Rust and Python never do: without it a demo works, but its files can 
 | `audio/sound_demo` | an arpeggio and a beat through the default output: whether sound works here (`--silent`: no sound card needed) | Rust, C, Python |
 | `data/data_demo` | a level-data browser: JSON, CSV and XML files, streaming, broken files, a saved world | Rust, C, Python |
 | `imaging/image_lab` | every image format, operations, a pipeline and a batch run, with no window | Rust, C, Python |
+| `web/page_lab` | a web page read, searched, checked, cleaned and written: links, styles, a stream, encodings, addresses, with no window (its page: `page.html`; C needs `-DBK_HTML`) | Rust, C, Python |
 | `text/text_lab` | styles, wrapping, hit testing, a renderer of its own, Unicode, with no window | Rust, C, Python |
 | `editor/editor_lab` | the image editor's library end to end, with no window | Rust, C, Python |
 | `editor/image_editor` | the image editor app: its window, or its demo script (`image_editor.txt`) run with `--script OUT` | Rust, C, Python |

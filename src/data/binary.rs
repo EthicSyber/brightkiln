@@ -838,7 +838,12 @@ impl BinaryReader {
                 Step::Event(event, Pos::default())
             }
             Got::Value(Item::Element { space, name, pos, count }, at) => {
-                self.check_depth(at)?;
+                let limits = self.opts.limits;
+                match space {
+                    // (the list of a page's top nodes is a level here, and none when HTML is read)
+                    Some(_) => self.check_depth(at, limits.html_depth(), 1)?,
+                    None => self.check_depth(at, limits.max_depth, 0)?,
+                }
                 self.want_value = false;
                 let max = self.opts.limits.max_nodes;
                 if count >= max as u64 {
@@ -857,11 +862,11 @@ impl BinaryReader {
                 self.want_value = false;
                 match ev {
                     Event::StartArray => {
-                        self.check_depth(at)?;
+                        self.check_depth(at, self.opts.limits.max_depth, 0)?;
                         self.stack.push(Ctx::Array);
                     }
                     Event::StartObject => {
-                        self.check_depth(at)?;
+                        self.check_depth(at, self.opts.limits.max_depth, 0)?;
                         self.stack.push(Ctx::Object);
                     }
                     _ => {
@@ -876,9 +881,8 @@ impl BinaryReader {
         Ok(Some(step))
     }
 
-    fn check_depth(&self, at: u64) -> Result<(), DataError> {
-        let max = self.opts.limits.max_depth;
-        if self.stack.len() >= max {
+    fn check_depth(&self, at: u64, max: usize, more: usize) -> Result<(), DataError> {
+        if self.stack.len() >= max.saturating_add(more) {
             return Err(bad_at(at, format!("nesting is deeper than the limit of {max}")));
         }
         Ok(())

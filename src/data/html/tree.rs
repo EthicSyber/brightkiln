@@ -416,7 +416,7 @@ impl Tree {
     // The open elements
 
     pub(super) fn push(&mut self, node: u32) -> Result<(), DataError> {
-        let max = self.limits.max_depth;
+        let max = self.limits.html_depth();
         // (a fragment's root is not in its document)
         if self.stack.len() - usize::from(self.context.is_some() && !self.stack.is_empty()) >= max {
             return Err(DataError::at(self.pos, format!("nesting is deeper than the limit of {max}")));
@@ -587,7 +587,7 @@ impl Tree {
                 }
             };
             let element = matches!(data, Data::Element(_));
-            let max = self.limits.max_depth;
+            let max = self.limits.html_depth();
             if element && stack.len() > max {
                 return Err(DataError::at(pos, format!("nesting is deeper than the limit of {max}")));
             }

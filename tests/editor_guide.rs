@@ -42,7 +42,7 @@ const TUTORIALS: [&str; 3] = ["docs/tutorial.md", "docs/tutorial-rust.md", "docs
 /// A tutorial's editor chapter.
 fn tutorial_chapter(doc: &str) -> String {
     let t = read(doc);
-    let start = t.find("\n## 21. An image editor\n").expect("the tutorial has a chapter \"21. An image editor\"");
+    let start = t.find("\n## 22. An image editor\n").expect("the tutorial has a chapter \"22. An image editor\"");
     let rest = &t[start + 1..];
     let end = rest[3..].find("\n## ").map_or(rest.len(), |e| e + 4);
     rest[..end].to_string()

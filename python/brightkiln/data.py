@@ -121,6 +121,7 @@ _sig = {
     "bk_data_node_get": [_P, _U, POINTER(_CValue)],
     "bk_data_node_text": [_P, _U, _P, _S, _PS],
     "bk_data_node_name": [_P, _U, _P, _S, _PS],
+    "bk_data_node_text_content": [_P, _U, _P, _S, _PS],
     "bk_data_node_pos": [_P, _U, POINTER(_CPos)],
     "bk_data_same": [_P, _U, _P, _U],
     "bk_data_element_attr_count": [_P, _U, _PS],
@@ -1455,6 +1456,14 @@ class Node:
             return None
         fn = _L.bk_data_element_text if self.kind == "element" else _L.bk_data_node_text
         return _out(fn, self._h, self.id).decode("utf-8")
+
+    @property
+    def text_content(self):
+        """All the text in this node, as a page's ``textContent``: every string and CDATA section under it, however deep, joined.
+        What a ``<template>`` in it holds is left out."""
+        if not self.document._h:
+            return None
+        return _out(_L.bk_data_node_text_content, self._h, self.id).decode("utf-8")
 
     @property
     def attrs(self):

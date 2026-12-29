@@ -6684,7 +6684,215 @@ settings, shown in a tree with an inspector to edit values; F1 writes every docu
 a round-trip check, F2 streams a large file with a progress bar, F3 cycles through broken files showing each
 error's line and column, and F4 saves the ECS world inside a save document and loads it back.
 
-## 19. Sound and music
+## 19. Web pages
+
+Pages from the web are data too, but messier than any other: tags are left open, attributes have no quotes, the text is in
+an encoding from 1998. Browsers read them all the same, and so does brightkiln, by the same rules. `bk_html_*` has HTML as one more format of a
+`BkDataDoc`, and `bk_css_*`, `bk_url_*` and `bk_encoding_*` have the rest. This
+chapter reads a page, finds things in it, follows its links and writes it back. The [web guide](web.md) has all
+of it. Compile with `-DBK_HTML`, as the header has these calls only then.
+
+### Reading a page and finding things
+
+A page is read into the tree of the last chapter. Nothing in it is an error: what is missing is put in, as a browser does.
+Then ask for what you want with CSS selectors, the way style sheets name things:
+
+```c
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+/* All the text in an element, zero-terminated in buf. */
+static const char *text_of(const BkDataDoc *page, uint32_t node, char *buf, size_t cap) {
+  size_t len = 0;
+  bk_data_node_text_content(page, node, (uint8_t *)buf, cap - 1, &len);
+  buf[len < cap ? len : cap - 1] = 0;
+  return buf;
+}
+
+int main(void) {
+  const char *html = "<title>The Kiln Cafe</title>\n"
+                     "<h1>Today</h1>\n"
+                     "<ul id=menu>\n"
+                     "  <li class=new>Scone <b>2.50</b>\n"
+                     "  <li>Bun <b>1.75</b>\n"
+                     "  <li class=new>Tart <b>3</b>\n"
+                     "</ul>\n"
+                     "<p>Caf\xe9 au lait? <a href=/drinks>Drinks</a>";
+  BkHtmlOptions options;
+  bk_html_options_default(&options);
+  options.fallback = BK_ENCODING_WINDOWS_1252;
+  BkDataDoc *page = NULL;
+  if (bk_html_parse((const uint8_t *)html, strlen(html), NULL, &options, NULL, &page, NULL)) return 1;
+
+  char buf[200];
+  uint32_t node = 0, items[10], price = 0;
+  size_t count = 0;
+  if (bk_data_query(page, 0, S("title"), &node) != 1) return 2;
+  assert(strcmp(text_of(page, node, buf, sizeof buf), "The Kiln Cafe") == 0);
+  bk_data_query_all(page, 0, S("#menu > li"), items, 10, &count);
+  assert(count == 3);
+  double sum = 0;
+  for (size_t i = 0; i < count; i++) {
+    if (bk_data_query(page, items[i], S("b"), &price) == 1) sum += atof(text_of(page, price, buf, sizeof buf));
+  }
+  assert(sum == 7.25);
+  bk_data_query_all(page, 0, S("li.new"), items, 10, &count);
+  assert(count == 2);
+  if (bk_data_query(page, 0, S("p"), &node) != 1) return 3;
+  assert(strcmp(text_of(page, node, buf, sizeof buf), "Caf\xc3\xa9 au lait? Drinks") == 0);
+  bk_data_doc_free(page);
+  return 0;
+}
+```
+
+`bk_data_query` gives 1 and the first match, or 0; `bk_data_query_all` copies at most as many as fit and gives the full count.
+The node 0 stands for the whole page. The byte `\xe9` is an é in the encoding of old western pages, which `fallback` names
+for pages that do not say theirs; all text comes out in UTF-8. The last argument of `bk_html_parse` can take a report of what is
+wrong with a page, for people who write them.
+
+### Links
+
+An address in a page is often only a part of one: `scone.html`, `../`, `//cdn.example/x`. `bk_url_parse` makes it whole, from the
+address of the page it stands in, and `bk_url_get` gives its parts:
+
+```c
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+static int is(const BkUrl *url, uint32_t part, const char *want) {
+  char buf[200];
+  size_t len = 0;
+  bk_url_get(url, part, (uint8_t *)buf, sizeof buf, &len);
+  return len == strlen(want) && memcmp(buf, want, len) == 0;
+}
+
+int main(void) {
+  BkUrl *base = NULL, *url = NULL;
+  if (bk_url_parse(S("https://kiln.example/menu/today.html"), NULL, 0, &base)) return 1;
+  if (bk_url_parse(S("scone.html"), base, 0, &url)) return 2;
+  assert(is(url, BK_URL_HREF, "https://kiln.example/menu/scone.html"));
+  bk_url_free(url);
+
+  if (bk_url_parse(S("../drinks?hot=1#tea"), base, 0, &url)) return 3;
+  assert(is(url, BK_URL_HREF, "https://kiln.example/drinks?hot=1#tea"));
+  assert(is(url, BK_URL_HOSTNAME, "kiln.example") && is(url, BK_URL_PATHNAME, "/drinks"));
+  bk_url_set(url, BK_URL_SEARCH, S("?q=salt+%26+pepper"));
+  bk_url_set(url, BK_URL_HASH, S(""));
+  assert(is(url, BK_URL_HREF, "https://kiln.example/drinks?q=salt+%26+pepper"));
+  bk_url_free(url);
+
+  url = NULL;
+  if (bk_url_parse(S("https://[oops"), base, 0, &url) == BK_OK) return 4;
+  uint8_t why[200];
+  size_t len = bk_last_error_message(why, sizeof why);
+  printf("%.*s\n", (int)(len < sizeof why ? len : sizeof why), (const char *)why);
+  bk_url_free(base);
+  return 0;
+}
+```
+
+A page can name another base with `<base href=...>`: look for it with `bk_data_query` before you join its links.
+
+### Changing a page and writing it
+
+`bk_html_set_inner` reads a piece of HTML into an element, attributes are set by name, and a string node is text, never
+tags:
+
+```c
+#include <assert.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+  const char *html = "<h1>Today</h1><ul><li>Scone</ul><script>track()</script>", *words = "Fish & chips <hot>";
+  BkDataDoc *page = NULL;
+  uint32_t node = 0, last = 0;
+  if (bk_html_parse((const uint8_t *)html, strlen(html), NULL, NULL, NULL, &page, NULL)) return 1;
+  while (bk_data_query(page, 0, S("script"), &node) == 1) {
+    if (bk_data_remove(page, node)) return 2;
+  }
+  if (bk_data_query(page, 0, S("ul"), &node) != 1) return 3;
+  bk_data_element_set_attr(page, node, S("class"), S("menu"));
+  if (bk_html_set_inner(page, node, S("<li>Scone<li>"), NULL, NULL)) return 4;
+  if (bk_data_query(page, node, S("li:last-child"), &last) != 1) return 5;
+  BkDataValue text = {.kind = BK_DATA_K_STRING, .text = words, .text_len = strlen(words)};
+  if (bk_data_add(page, last, NULL, 0, &text, NULL)) return 6;
+  if (bk_data_query(page, 0, S("h1"), &node) != 1) return 7;
+  if (bk_html_set_inner(page, node, S("Today, <i>and only today</i>"), NULL, NULL)) return 8;
+
+  const char *want = "<html><head></head><body><h1>Today, <i>and only today</i></h1>"
+                     "<ul class=\"menu\"><li>Scone</li><li>Fish &amp; chips &lt;hot&gt;</li></ul></body></html>";
+  char buf[400];
+  size_t len = 0;
+  bk_data_root(page, &node);
+  if (bk_html_write(page, node, NULL, NULL, (uint8_t *)buf, sizeof buf, &len)) return 9;
+  assert(len == strlen(want) && memcmp(buf, want, len) == 0);
+  bk_data_doc_free(page);
+  return 0;
+}
+```
+
+Put words that come from other people in as strings, never through `bk_html_set_inner`: they could hold tags of their own.
+`bk_html_save` and `bk_html_load` do the same with files.
+
+### Style sheets
+
+`bk_css_parse` reads a style sheet into a document, whose rules and declarations are objects:
+
+```c
+#include <assert.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+  const char *css = "h1, .new { color: #c40; margin: 0 }\n@media print { nav { display: none } }";
+  BkDataDoc *sheet = NULL;
+  if (bk_css_parse((const uint8_t *)css, strlen(css), NULL, NULL, &sheet)) return 1;
+  uint32_t root = 0, rules = 0, rule = 0, node = 0;
+  char buf[100];
+  size_t len = 0;
+  bk_data_root(sheet, &root);
+  bk_data_object_find(sheet, root, S("rules"), &rules);
+  bk_data_node_child(sheet, rules, 0, &rule);
+  bk_data_object_find(sheet, rule, S("text"), &node);
+  bk_data_node_text(sheet, node, (uint8_t *)buf, sizeof buf, &len);
+  assert(len == 8 && memcmp(buf, "h1, .new", 8) == 0);
+  bk_data_object_find(sheet, rule, S("items"), &node);
+  bk_data_node_child(sheet, node, 0, &node);
+  bk_data_object_find(sheet, node, S("name"), &node);
+  bk_data_node_text(sheet, node, (uint8_t *)buf, sizeof buf, &len);
+  assert(len == 5 && memcmp(buf, "color", 5) == 0);
+  bk_data_doc_free(sheet);
+  return 0;
+}
+```
+
+### Pitfalls
+
+- `bk_data_query` gives 1, 0 or a negative code: compare with 1, not with `BK_OK`, which is what "nothing found" looks like.
+- `bk_data_element_text` is only the text directly in an element. `bk_data_node_text_content` is all of it.
+- The tree has a `<html>`, a `<head>` and a `<body>` even if the page did not, and tables get a `<tbody>`: `table > tr` finds
+  nothing.
+- Taking `<script>` out does not make a stranger's page safe: there are `onclick`, `javascript:` links and more. Keep a list of
+  what you allow, and leave out all the rest.
+
+`demos/web/page_lab.c` puts it all together: it reads the page of a small café, lists its links and style rules, takes the
+scripts out, gives it a table of contents and writes it as HTML, XML and binary.
+
+## 20. Sound and music
 
 Sound goes through a **mixer**: you load each sound into it once, and every time you play one the mixer starts a
 *voice* for it. Many voices play at once, each with its own volume, pan and pitch, and the mixer adds them up. An
@@ -7161,7 +7369,7 @@ pads. `demos/audio/sound_demo.c` plays an arpeggio and a short beat from a sound
 - A pad's `pitch_semitones` is in semitones; a voice's `pitch` is a speed (2 is an octave up).
 - AAC, ALAC, Opus and WMA files are not read; convert them to Ogg Vorbis, FLAC, MP3 or WAV. Sound is written as WAV.
 
-## 20. Images and photos
+## 21. Images and photos
 
 `BkSurface` is for drawing a game. For photos and image files of every kind there are the `bk_img_*` calls: rasters
 in any pixel format (8 or 16 bits or floats, grey, RGB, RGBA, a palette or CMYK), their metadata, every format
@@ -7311,7 +7519,7 @@ written. (`mkdir` with a mode is the Unix call; on Windows it is `_mkdir`.)
 - A `BkSurface` and a `BkImgRaster` are different things: `bk_img_raster_from_surface` and `bk_img_raster_to_surface`
   move pictures between the game side and imaging.
 
-## 21. An image editor
+## 22. An image editor
 
 brightkiln's image editor is an app in its own window: documents in tabs, a toolbox, menus, panels for the layers
 and the history, filter dialogs with previews. Opening it takes a few lines:
@@ -7699,7 +7907,7 @@ polling (sections 7 and 16). An open dialog is the same with `"mode": "open"`: i
 several. The [editor guide](editor.md#the-open-and-save-dialogs) has every part, key and option of both, and the browser
 as a panel.
 
-## 22. When something goes wrong
+## 23. When something goes wrong
 
 | You see | Why, and what to do |
 |---|---|
@@ -7720,12 +7928,14 @@ as a panel.
 | `BK_ERR_DECODE` from a `bk_data_` call | The file is not valid: `bk_data_error_position` gives the line and column (section 18). |
 | `deeper than the limit of 256` | A guard against hostile input: set `max_depth` to 0 (or a larger number) for files you trust (section 18). |
 | An XML element's first child is `"\n  "` | That is the indentation; read with `xml_whitespace` 0 (section 18). |
-| `bk_audio_output_start_default` fails | There is no sound output here; use `bk_audio_output_start_silent` instead, and the game runs without sound (section 19). |
-| A sound is not heard, or stops early | The output was freed, the program ended, the bus is muted, or the options started from zeros (section 19). |
-| A sound plays forever, or only once | `loops` 0 means until stopped; the default, 1, plays it once (section 19). |
-| `line 1, column 26: resize.long_edge: ...` | An imaging step's or format's text is wrong at that place (section 20). |
-| `bk_img_open` fails with a byte | The image file is damaged or of a kind brightkiln does not read; `bk_img_error` gives the byte (section 20). |
-| `line N: ...` from `bk_editor_run_script` | That line of the app script is wrong: a word, a widget name or a command the app does not have, or a dialog that is not open (section 21). |
+| `bk_html_parse` is not declared | Compile with `-DBK_HTML` (section 19). |
+| `bk_data_query` finds nothing in a table | The tree has a `<tbody>` that the page may not show: write `table tr`, not `table > tr` (section 19). |
+| `bk_audio_output_start_default` fails | There is no sound output here; use `bk_audio_output_start_silent` instead, and the game runs without sound (section 20). |
+| A sound is not heard, or stops early | The output was freed, the program ended, the bus is muted, or the options started from zeros (section 20). |
+| A sound plays forever, or only once | `loops` 0 means until stopped; the default, 1, plays it once (section 20). |
+| `line 1, column 26: resize.long_edge: ...` | An imaging step's or format's text is wrong at that place (section 21). |
+| `bk_img_open` fails with a byte | The image file is damaged or of a kind brightkiln does not read; `bk_img_error` gives the byte (section 21). |
+| `line N: ...` from `bk_editor_run_script` | That line of the app script is wrong: a word, a widget name or a command the app does not have, or a dialog that is not open (section 22). |
 
 ## Where next
 
@@ -7734,10 +7944,10 @@ as a panel.
 - The other guides go through one area each, with Rust, C and Python side by side: [imaging](imaging.md) (rasters, every
   format, operations, pipelines and batch runs), [the image editor](editor.md) (layered documents, their history,
   selections, painting, filters, the canvas view, the tools and the app itself), [text](text.md) (fonts, styles, rich
-  text, layouts), [audio](audio.md) (the formats, buffers, the mixer, effects, the soundboard, output and streaming)
-  and [compression](compress.md) (DEFLATE and zip archives).
+  text, layouts), [audio](audio.md) (the formats, buffers, the mixer, effects, the soundboard, output and streaming),
+  [web documents](web.md) (HTML, selectors, CSS, encodings, URLs) and [compression](compress.md) (DEFLATE and zip archives).
 - The demos in `demos/` are whole small programs, a folder for each area, with their Rust, C and Python versions side by
   side: windows and sprites, input, collision, tile maps, particles, a UI, a docked level editor, an ECS arena, data
-  files, sound, images, text and the image editor. [demos/README.md](../demos/README.md) lists them all and says how to
-  run them. The `tests/c/` folder has a small C program per area.
+  files, web pages, sound, images, text and the image editor. [demos/README.md](../demos/README.md) lists them all and says
+  how to run them. The `tests/c/` folder has a small C program per area.
 - The same tutorial is written for [Rust](tutorial-rust.md) and for [Python](tutorial.md).

@@ -8512,7 +8512,7 @@ typedef struct {
  */
 typedef struct {
   /**
-   * Nesting depth.
+   * Nesting depth: 256 by default, which for the elements of HTML pages means 4,096.
    */
   uint64_t max_depth;
   /**
@@ -19259,6 +19259,17 @@ int32_t bk_data_element_remove_attr(BkDataDoc *doc,
                                     uint32_t elem,
                                     const char *name,
                                     size_t name_len);
+
+/**
+ * Writes all the text in a node, as a page's `textContent`: every string and CDATA section under it, however deep, joined, but
+ * for what a `<template>` in it holds. A node that holds text itself gives that, and a number none. See also
+ * `bk_data_element_text`.
+ */
+int32_t bk_data_node_text_content(const BkDataDoc *doc,
+                                  uint32_t node_id,
+                                  uint8_t *buf,
+                                  size_t cap,
+                                  size_t *len);
 
 /**
  * Writes an element's own text: its string and CDATA children joined (comments and child elements skipped).

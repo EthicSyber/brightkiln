@@ -37,12 +37,15 @@ Agreed 2026-12-27, from 8b21346:
      (`src/data/html/`).
    - **3c** (pushed with 3b 2026-12-28, CI green): tree building, fragments, the serializer, limits, the binary form
      (`src/data/html/`, `src/data/namespace.rs`).
-   - **3d** (written, to check on the Mac): CSS syntax and selectors (`src/web/css/`).
-   - **3e** (written, to check on the Mac): URLs and international host names (`src/web/url/`, `src/web/idna/`).
-   - **3f** (written, to check on the Mac): C (`src/ffi_html.rs`, `ffi_css.rs`, `ffi_url.rs`, HTML in `ffi_data.rs`) and Python
+   - **3d** (724ee3b; passed `test_all.sh` on the Mac with 3e, CI green, 2026-12-29): CSS syntax and selectors (`src/web/css/`).
+   - **3e** (842e98c, passed `test_all.sh` on the Mac, CI green, 2026-12-29): URLs and international host names (`src/web/url/`, `src/web/idna/`).
+   - **3f** (passed `test_all.sh` on the Mac, pushed 2026-12-29; CI to report): C (`src/ffi_html.rs`, `ffi_css.rs`, `ffi_url.rs`, HTML in `ffi_data.rs`) and Python
      (`python/brightkiln/web.py`, HTML in `data.py`).
-   - **3g**: `docs/web.md`, tutorial chapters, a `page_lab` demo in three languages, benches, the release. The reference pages are
-     there since 3f.
+   - **3g** (written, to check on the Mac): `docs/web.md`, chapter 19 of the tutorials, the page_lab demo in three languages,
+     `tests/web_bench.rs`, and `text_content`, which the demo missed.
+   - **3g2** (written, to check on the Mac): HTML's own default depth, 4,096, chosen by the coordinator 2026-12-29 (the user can
+     still change it): `Limits::html_depth`, and selectors that ask what is around an element once.
+   - **3h**: the release, once 3d to 3g have passed on the Mac and in CI.
    - The standards' data and test suites, fetched 2026-12-28 with `scripts/fetch_web_data.sh` on the Mac (the sandbox cannot
      reach the standards' sites): html5lib-tests c5495c539ca8, wpt 61c600e7c939, css-parsing-tests 203ce36bffd6. Stay on
      these for the whole of 0.37.

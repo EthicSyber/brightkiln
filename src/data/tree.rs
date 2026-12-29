@@ -1047,7 +1047,8 @@ impl<'a> Node<'a> {
         entries.iter().filter_map(move |(k, id)| doc.node(*id).map(|n| (&**k, n)))
     }
 
-    /// The node and everything under it as a [`Value`].
+    /// The node and everything under it as a [`Value`]. [`Value::Null`] if it is nested deeper than 512 levels, as an HTML page
+    /// can be: [`Document::to_value`] tells that apart.
     pub fn to_value(&self) -> Value {
         self.doc.to_value(self.id).unwrap_or(Value::Null)
     }
@@ -1103,5 +1104,36 @@ impl<'a> Node<'a> {
             Data::Str(t) | Data::Comment(t) | Data::Cdata(t) | Data::Doctype(t) | Data::Instruction(_, t) => Some(t),
             _ => None,
         }
+    }
+
+    /// All the text in a node, as a page's `textContent`: every string and CDATA section under it, however deep, joined. What a
+    /// `<template>` in an HTML page holds is not in the page and left out, unless this is the template. A node that holds text
+    /// itself gives [`Node::text`]; numbers and the like give nothing.
+    ///
+    /// ```
+    /// use brightkiln::data::Document;
+    ///
+    /// let doc = Document::parse_xml("<p>One <b>and <i>two</i></b><!-- not this --></p>").unwrap();
+    /// assert_eq!(doc.node(doc.root()).unwrap().text_content(), "One and two");
+    /// ```
+    pub fn text_content(&self) -> String {
+        if let Some(t) = self.text() {
+            return t.to_string();
+        }
+        let mut out = String::new();
+        let mut work: Vec<Node<'a>> = self.items().collect();
+        work.reverse();
+        while let Some(n) = work.pop() {
+            match n.kind() {
+                Kind::String | Kind::CData => out.push_str(n.text().unwrap_or("")),
+                Kind::Element if n.name() == Some("template") && n.html_namespace() == Some(HtmlNamespace::Html) => {}
+                _ => {
+                    let from = work.len();
+                    work.extend(n.items());
+                    work[from..].reverse();
+                }
+            }
+        }
+        out
     }
 }

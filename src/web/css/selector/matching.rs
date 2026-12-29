@@ -111,6 +111,9 @@ struct Scope<'a> {
     outer: Option<usize>,
 }
 
+/// What is known of elements that take something from the nearest one around them that has it.
+pub(super) type Known<T> = HashMap<NodeId, Option<T>>;
+
 /// Everything known while a document is searched.
 pub(super) struct Search<'s, 'a> {
     selector: &'s Selector,
@@ -129,6 +132,12 @@ pub(super) struct Search<'s, 'a> {
     pub(super) chosen: HashMap<NodeId, Option<NodeId>>,
     pub(super) dirs: HashMap<NodeId, Option<bool>>,
     pub(super) language: Option<&'a str>,
+    /// What an element has from itself or from what it is in, for each that was on the way.
+    pub(super) langs: Known<&'a str>,
+    pub(super) ways: Known<bool>,
+    pub(super) edited: Known<bool>,
+    pub(super) barred: Known<bool>,
+    pub(super) selects: Known<El<'a>>,
 }
 
 /// A [`Selector`] on one document, which keeps what it finds out: for asking about many of its elements.
@@ -178,6 +187,11 @@ impl<'s, 'a> Matcher<'s, 'a> {
             chosen: HashMap::new(),
             dirs: HashMap::new(),
             language: None,
+            langs: Known::new(),
+            ways: Known::new(),
+            edited: Known::new(),
+            barred: Known::new(),
+            selects: Known::new(),
         };
         Matcher { search, asked: 0 }
     }

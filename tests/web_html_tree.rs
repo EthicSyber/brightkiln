@@ -4,8 +4,8 @@
 
 use brightkiln::compress::{inflate, Format};
 use brightkiln::data::{
-    BinaryReader, Document, Event, Format as As, HtmlEvent, HtmlNamespace, HtmlOptions, HtmlQuirks, HtmlReader, Kind,
-    Limits, Node, NodeId, ReadOptions, Step, Value, WriteOptions, XmlWriter,
+    BinaryReader, DocBuilder, Document, Event, Format as As, HtmlEvent, HtmlNamespace, HtmlOptions, HtmlQuirks,
+    HtmlReader, Kind, Limits, Node, NodeId, ReadOptions, Step, Value, WriteOptions, XmlWriter,
 };
 use brightkiln::web::encoding::Encoding;
 use std::fmt::Write as _;
@@ -487,6 +487,62 @@ fn nodes_know_where_they_come_from() {
     assert_eq!(doc.node(find(&doc, "b")).unwrap().html_namespace(), Some(HtmlNamespace::Html));
 }
 
+/// A page of the depth that is read without being asked for, on a stack that recursion would overflow.
+#[test]
+fn all_can_be_done_with_the_deepest_page() {
+    // (a `Value` is recursive, so its depth is limited)
+    let doc = Document::parse_html(&"<div>".repeat(4094)).unwrap();
+    assert!(doc.to_value(doc.root()).is_none());
+    std::thread::Builder::new().stack_size(128 << 10).spawn(the_deepest_page).unwrap().join().unwrap();
+}
+
+fn the_deepest_page() {
+    let page = format!("{}<b>x</b>", "<div>".repeat(4093));
+    let (read, write) = (ReadOptions::default(), WriteOptions::default());
+    let mut doc = Document::parse_html(&page).unwrap();
+    let all = doc.root();
+    let html = doc.to_html(all, &write).unwrap();
+    assert!(Document::parse_html(&html).unwrap().same(all, &doc, all));
+    assert_eq!(doc.clone().node(all).unwrap().text_content(), "x");
+
+    // The binary form, events, and XML, whose limit stays where it is
+    let bytes = doc.to_binary(all, &write).unwrap();
+    assert!(Document::read_binary(&bytes, &read).unwrap().same(all, &doc, all));
+    let mut builder = DocBuilder::new(&read);
+    let built = doc.events(all).unwrap().find_map(|(e, pos)| builder.push(e, pos).unwrap());
+    assert!(built.unwrap().same(all, &doc, all));
+    let xml = doc.to_xml(all, &write).unwrap();
+    assert!(Document::parse_xml(&xml).unwrap_err().message.ends_with("the limit of 256"));
+    assert!(Document::read_xml(xml.as_bytes(), &limited(Limits::none())).is_ok());
+
+    // Selectors, from the top and from the bottom
+    let b = find(&doc, "b");
+    let node = doc.node(b).unwrap();
+    assert!(node.matches("html div div > b:not(p b)").unwrap());
+    assert_eq!(node.closest("body").unwrap().unwrap().name(), Some("body"));
+    for (selector, count) in [
+        ("div div b", 1),
+        ("div:has(b)", 4093),
+        ("div:nth-child(1 of div):not(p div)", 4093),
+        (":lang(fr), :dir(rtl), :read-write, :disabled, :checked", 0),
+    ] {
+        assert_eq!(doc.query_all(selector).unwrap().len(), count, "{selector}");
+    }
+
+    // Changes, and what is deeper than any page that is read
+    let body = find(&doc, "body");
+    let inner = doc.inner_html(body).unwrap();
+    doc.set_inner_html(b, &inner, &read).unwrap();
+    assert_eq!(doc.query_all("div").unwrap().len(), 2 * 4093);
+    assert_eq!(doc.to_html(all, &write).unwrap().len(), html.len() + inner.len() - 1);
+    doc.normalize_text(all).unwrap();
+    let mut other = Document::new();
+    other.graft(other.root(), &doc, body).unwrap();
+    assert!(other.same(other.root(), &doc, body));
+    doc.remove(body).unwrap();
+    assert!(doc.query("div").unwrap().is_none());
+}
+
 fn limited(limits: Limits) -> ReadOptions {
     ReadOptions { limits, ..ReadOptions::default() }
 }
@@ -495,10 +551,11 @@ fn limited(limits: Limits) -> ReadOptions {
 fn limits_stop_a_tree() {
     let deep = |n: usize| "<div>".repeat(n);
     let read = |html: &str, limits| Document::read_html(html.as_bytes(), &limited(limits));
-    assert!(read(&deep(200), Limits::default()).is_ok());
-    let error = read(&deep(300), Limits::default()).unwrap_err();
-    assert!(error.message.contains("256"), "{error}");
     // html and body are two levels, and each div one
+    assert!(read(&deep(4094), Limits::default()).is_ok());
+    let error = read(&deep(4095), Limits::default()).unwrap_err();
+    assert!(error.message.ends_with("the limit of 4096"), "{error}");
+    assert!(read(&deep(300), Limits { max_depth: 255, ..Limits::default() }).is_err());
     for (n, ok) in [(8, true), (9, false)] {
         assert_eq!(read(&deep(n), Limits { max_depth: 10, ..Limits::default() }).is_ok(), ok, "{n}");
     }

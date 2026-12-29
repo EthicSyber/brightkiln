@@ -46,6 +46,11 @@ name = "text_lab"
 path = "demos/text/text_lab.rs"
 
 [[example]]
+name = "page_lab"
+path = "demos/web/page_lab.rs"
+required-features = ["html"]
+
+[[example]]
 name = "editor_lab"
 path = "demos/editor/editor_lab.rs"
 

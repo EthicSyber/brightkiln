@@ -3,7 +3,7 @@
 #![cfg(feature = "html")]
 
 use brightkiln::compress::{inflate, Format};
-use brightkiln::data::{Document, HtmlNamespace, Kind, Node, NodeId, ReadOptions, Value};
+use brightkiln::data::{Document, HtmlNamespace, Kind, Limits, Node, NodeId, ReadOptions, Value};
 use brightkiln::web::css::*;
 use std::time::{Duration, Instant};
 
@@ -737,11 +737,26 @@ fn hostile_searches_take_time_in_step_with_the_document() {
         ":not(a a b):has(:is(a a b) > a)",
         ":nth-last-child(1 of a a a) a b",
         ":lang(en)",
+        ":dir(rtl)",
         ":read-write",
     ] {
-        // (`:lang()` and the like look at all an element is in, so these are not so deep)
-        let up = selector.starts_with(":lang") || selector.starts_with(":read");
-        grows_in_step(selector, |n| (if up { nested(200 + n / 100) } else { nested(n) }, selector.to_string()));
+        grows_in_step(selector, |n| (nested(n), selector.to_string()));
+    }
+    for (selector, open, item) in [
+        ("input:disabled", "<fieldset>", "<input>"),
+        ("option:checked", "<div>", "<option>"),
+        (":lang(fr)", "<ul><li>", "<b></b>"),
+        (":dir(rtl)", "<table><tr><td>", "<b></b>"),
+        ("p:read-write", "<i>", "<p></p>"),
+    ] {
+        grows_in_step(selector, |n| {
+            let page = format!("<!doctype html>{}{}", open.repeat(n / 10), item.repeat(n));
+            (
+                Document::read_html(page.as_bytes(), &ReadOptions { limits: Limits::none(), ..Default::default() })
+                    .unwrap(),
+                selector.to_string(),
+            )
+        });
     }
     for selector in [
         "p ~ p ~ p ~ p ~ p ~ p ~ b",
@@ -774,6 +789,63 @@ fn hostile_searches_take_time_in_step_with_the_document() {
         let used: String = (0..n).map(|i| format!("<n{i}:a/>")).collect();
         (Document::parse_xml(&format!("<r{declared}>{used}</r>")).unwrap(), "|a, a:first-of-type".into())
     });
+}
+
+/// What an element has from those around it is remembered on the way: asked of one element alone, or of all in any order, the
+/// answer is the same.
+#[test]
+fn what_comes_from_around_an_element_is_the_same_however_it_is_asked() {
+    const OPEN: &[&str] = &[
+        "<div>",
+        "<div dir=rtl>",
+        "<div dir=ltr>",
+        "<div dir=auto>",
+        "<bdi>\u{5d0}",
+        "<section lang=fr>",
+        "<section lang=''>",
+        "<div contenteditable>",
+        "<div contenteditable=false>",
+        "<div contenteditable=x>",
+        "<fieldset>",
+        "<fieldset disabled>",
+        "<legend>",
+        "<select>",
+        "<select multiple>",
+        "<svg xml:lang=en><g>",
+    ];
+    const LEAF: &[&str] =
+        &["<input>", "<option>", "<option selected>", "<p></p>", "<button>a</button>", "\u{5d0}", "b"];
+    let selectors = [":lang(fr)", ":lang(en)", ":dir(rtl)", ":read-write", ":disabled", ":checked"];
+    let selectors = selectors.map(|s| Selector::parse(s).unwrap());
+    let mut seed = 7u32;
+    let mut below = |n: usize| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 12) as usize % n
+    };
+    let mut found = [0; 6];
+    for _ in 0..300 {
+        let mut page = String::from("<!doctype html>");
+        for _ in 0..30 {
+            match below(5) {
+                0 | 1 => page.push_str(OPEN[below(OPEN.len())]),
+                2 => page.push_str(["</div>", "</fieldset>", "</section>", "</legend>", "</select>"][below(5)]),
+                _ => page.push_str(LEAF[below(LEAF.len())]),
+            }
+        }
+        let doc = Document::parse_html(&page).unwrap();
+        let all = doc.query_all("*").unwrap();
+        for (s, found) in selectors.iter().zip(&mut found) {
+            let alone: Vec<bool> = all.iter().map(|e| Matcher::new(s, &doc).matches(*e)).collect();
+            let mut m = Matcher::new(s, &doc);
+            let mut backwards: Vec<bool> = all.iter().rev().map(|e| m.matches(*e)).collect();
+            backwards.reverse();
+            assert_eq!(alone, backwards, "{s}: {page}");
+            let count = alone.iter().filter(|b| **b).count();
+            assert_eq!(s.query_all(doc.node(doc.root()).unwrap()).len(), count, "{s}: {page}");
+            *found += count;
+        }
+    }
+    assert!(found.iter().all(|n| *n > 100), "{found:?}");
 }
 
 #[test]

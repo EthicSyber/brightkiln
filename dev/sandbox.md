@@ -2525,9 +2525,16 @@ GitHub). None of this applies on the maintainer's Mac.
 - 3f's `tests/ffi_web.rs` compares documents in C with Rust's by way of the binary form with places (`binary_positions`).
 - `web_ffi_calls` (3f) ran 695,711 times in 4 minutes, clean, from 130 seeds made of one call each.
 - A fuzz target takes over 8 minutes to build after a change in the library here, so both of a piece are built with one command.
-
-## The 0.36.1 release
-
+- `tests/web_bench.rs` (3g), here, for a page of 1 MB: tokens 63 MB/s, the tree 20, tags left open 8, writing 185, selectors 114 to
+  489; CSS 23 read and 117 written; decoding 220 to 519 (UTF-8 1,500), encoding 43 to 77; 20,000 URLs joined in 12 ms.
+- An `<i>` left open in every item of a page nests one level deeper each time, by the standard, so HTML has a depth of its own by
+  default (4,096, in `Limits::html_depth`). At 4,000 levels and 1 MB the slowest page made to be slow reads in 0.7 s, and no
+  search takes over 60 ms: `:lang()`, `:dir()`, `:disabled`, `:read-write` and `:checked` took up to 9 s before `Search::nearest`.
+- The Mac's `cc` is clang, which refuses what gcc takes: two strings side by side in an array (`"\xBC" "cher"`, where octal
+  `\274` needs no second string). Before a piece with C goes out, run its tests with clang as well: a folder with a link `cc`
+  to `clang`, first in `PATH`. That also found an example that printed `bk_last_error_message` with no length: it has no zero
+  at the end.
+- `tests/web_html_tree.rs` does everything with the deepest page on a stack of 128 KB, which any recursion overflows.
 - The version numbers were 0.36.1 since item 2, as the tag has to match `Cargo.toml`: a release after an rc changes only text.
 - `site/home.html` names versions as `{{release X.Y.Z}}`, which takes the name from ROADMAP.md: add the version there first.
 - A file on PyPI cannot be replaced: what is found after the approval goes into the next version.

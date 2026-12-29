@@ -202,7 +202,7 @@ pub struct BkDataCsvOptions {
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct BkDataOptions {
-    /// Nesting depth.
+    /// Nesting depth: 256 by default, which for the elements of HTML pages means 4,096.
     pub max_depth: u64,
     /// Bytes in one string, byte string or number.
     pub max_string: u64,
@@ -1287,6 +1287,24 @@ pub unsafe extern "C" fn bk_data_element_remove_attr(
         let n = text(name, name_len, "attribute name")?;
         let id = element(d, elem)?.id();
         Ok(yes(d.remove_attr(id, n).map_err(bad)?))
+    })
+}
+
+/// Writes all the text in a node, as a page's `textContent`: every string and CDATA section under it, however deep, joined, but
+/// for what a `<template>` in it holds. A node that holds text itself gives that, and a number none. See also
+/// `bk_data_element_text`.
+#[no_mangle]
+pub unsafe extern "C" fn bk_data_node_text_content(
+    doc: *const BkDataDoc,
+    node_id: u32,
+    buf: *mut u8,
+    cap: usize,
+    len: *mut usize,
+) -> i32 {
+    with_doc(doc, |d| {
+        out(len, "the length")?;
+        bytes_out(node(d, node_id)?.text_content().as_bytes(), buf, cap, len);
+        Ok(BK_OK)
     })
 }
 

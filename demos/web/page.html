@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang=en>
+<head>
+<meta charset="iso-8859-1">
+<title>The Kiln Café</title>
+<base href="/shop/">
+<style>
+body { font-family: Georgia, serif; color: #2b2320 }
+nav a:hover, nav a.here { color: #c8552b; text-decoration: none }
+.menu > li { margin: .25em 0; &.new { font-weight: bold } }
+@media (max-width: 40em) { nav { display: block } }
+#menu li:nth-child(2n) { background: rgb(250 244 236) }
+p { color red; margin: 0 0 1em }
+</style>
+<script>document.write("<p>Not run</p>")</script>
+<body onload="track('home')">
+<nav>
+  <a href="./" class=here>Home</a>
+  <a href="menu.html?tag=new&sort=price">Menu</a>
+  <a href="../about us.html">About</a>
+  <a href="//bücher.example/kilns">Books on kilns</a>
+  <a href="mailto:hello@kiln.example">Write to us</a>
+  <a href="https://[::1">Our old site</a>
+</nav>
+<h1>Coffee &amp; clay</h1>
+<p>A café beside the kiln: “the best scones in town” for £3.
+<p>Open <b>every <i>day</b> but Monday</i>.
+<h2 id=menu-title>The menu</h2>
+<ul class=menu id=menu>
+  <li>Scone, £3
+  <li class=new>Raku espresso, &pound2.50
+  <li>Glazed bun, €2
+</ul>
+<h2>This week</h2>
+<table>
+Bring an apron.
+  <tr><th>Day<th>Class
+  <tr><td>Tuesday<td>Throwing
+  <tr><td>Friday<td>Raku & cake
+</table>
+<h2 class=big id=find-us class=red>Find <em>us</em></h2>
+<svg viewBox="0 0 24 24" width=24><path d="M4 20 L12 4 L20 20 Z"/></svg>
+<p>12 Potter’s Row. <img src="map.png" alt="Map" onclick="zoom()">
+<a href="https://maps.example/?q=12 Potter’s Row" target=_blank>On a map</a>
+<!-- last changed in May -->

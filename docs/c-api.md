@@ -3705,7 +3705,8 @@ none), never reused: a removed node's id stays invalid (`BK_ERR_INVALID`).
   `bk_data_node_count`, `bk_data_object_find` (1 or 0) and `_find_all` (repeated keys). `bk_data_node_get` fills a
   `BkDataValue`: `kind`, `b`, `i`, `f` (also set for ints and bignums), and the lengths of `text` and `name`, read
   with `bk_data_node_text` (strings, bignum digits, bytes, comments, CDATA, doctypes, instruction data) and
-  `bk_data_node_name` (element names, instruction targets). `bk_data_same` compares two subtrees.
+  `bk_data_node_name` (element names, instruction targets). `bk_data_node_text_content` joins all
+  the text under a node (0.37). `bk_data_same` compares two subtrees.
 - **Elements**: `bk_data_element_attr_count`, `_attr_name(index)`, `_attr_value(index)`, `_attr(name)` and
   `_attr_pos(name)` (1 or 0), `_set_attr`, `_remove_attr`, `_text` (its strings and CDATA joined),
   `bk_data_element_namespace` and `_attr_namespace` (1 with the URI, or 0), and `bk_data_normalize_text`.

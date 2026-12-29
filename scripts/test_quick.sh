@@ -101,7 +101,7 @@ fi
 echo "$BENCHES" | while read -r file filter; do
     [ -z "$file" ] && continue
     log ""; log "== bench $file $filter"
-    cargo test --release --no-default-features --test "$file" -- --ignored --nocapture --test-threads 1 $filter \
+    cargo test --release --no-default-features --features html --test "$file" -- --ignored --nocapture --test-threads 1 $filter \
         2>/dev/null | sed 's/^test [^ ]* \.\.\. //' | grep -v '^$\|^running\|^ok$\|^test result' | tee -a "$OUT"
 done
 # the files' FNV-1a: "fnv <row name>|<hash>"

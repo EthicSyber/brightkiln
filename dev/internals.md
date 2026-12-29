@@ -422,7 +422,7 @@ module others will reuse.
   `BK_EV_RESIZED`; `draw_frame` draws without waiting for views (the screenshot path waits).
 - C (`src/ffi_editor.rs`): `bk_editor_run` exists in every build (cbindgen sees it); without the window feature it
   fails `BK_ERR_UNSUPPORTED`.
-- The guide's app chapter and the tutorial's chapter 21 are tested by `tests/editor_guide.rs` (5b2): the menus'
+- The guide's app chapter and the tutorial's chapter 22 are tested by `tests/editor_guide.rs` (5b2): the menus'
   tables are rows the test builds from the live menu bar (an item's text without its mnemonic, its command, the
   first shortcut's label on `Platform::Other` and `Mac`), so a renamed item, command or shortcut fails it
   (`BK_PRINT_MENUS=1` prints the tables to paste); every named command (`Ui::command_count`), every
@@ -2062,6 +2062,8 @@ module others will reuse.
   before 0.37 may have left anything in an element's `i`.
 - `css/as_data.rs` makes the documents of CSS, with the places, without recursion. The components' kinds are named in the header, in
   `web.parse_css` and in `docs/reference.md`.
+- The page_lab demo (3g): `demos/web/page_lab.{rs,c,py}` on `page.html`, which is windows-1252 with a `<meta>`. The same files from
+  the three: `python/tests/test_page_lab.py`, with an odd page as well (no XML of it can be written); `tests/page_lab.rs`.
 - Numbers of encodings (1 to 40, in the standard's order; 0 is none) and of a URL's parts are `repr(u32)` in Rust; the C constants
   are written out, and a unit test in each file holds them to Rust's.
 - A `str` in Python is read as UTF-8 whatever the page's `<meta>` says.

@@ -139,8 +139,13 @@ struct TextGuide;
 #[doc = include_str!("../docs/compress.md")]
 #[allow(dead_code)]
 struct CompressGuide;
-// And the Rust tutorial's. Its examples open windows and draw on the GPU, so it takes both features.
-#[cfg(all(doctest, feature = "window", feature = "gpu"))]
+// And the web documents guide's.
+#[cfg(all(doctest, feature = "html"))]
+#[doc = include_str!("../docs/web.md")]
+#[allow(dead_code)]
+struct WebGuide;
+// And the Rust tutorial's. Its examples open windows and draw on the GPU, so it takes both features, and `html`.
+#[cfg(all(doctest, feature = "window", feature = "gpu", feature = "html"))]
 #[doc = include_str!("../docs/tutorial-rust.md")]
 #[allow(dead_code)]
 struct RustTutorial;

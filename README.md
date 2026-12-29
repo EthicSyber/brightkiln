@@ -208,7 +208,7 @@ let sound = decode_file("tests/assets/audio/tone.flac").unwrap(); // the content
 println!("{} Hz, {} channel(s), {:.2} s", sound.sample_rate(), sound.channels(), sound.duration_secs());
 ```
 
-The tutorial's [Sound and music](docs/tutorial.md#19-sound-and-music) chapter walks through playing sounds and
+The tutorial's [Sound and music](docs/tutorial.md#20-sound-and-music) chapter walks through playing sounds and
 music, buses, effects and the soundboard, and `python3 demos/audio/audio_demo.py` puts them in a small game. See
 [the audio guide](docs/audio.md) for the formats, what is and is not supported, and how it is checked.
 
@@ -514,6 +514,27 @@ The same from Rust (`brightkiln::data`) and C (`bk_data_*`). Try `python3 demos/
 browser). See the [tutorial](docs/tutorial.md#18-data-formats), the [Python reference](docs/reference.md#data) and
 the [C API](docs/c-api.md#data-formats).
 
+## Web documents
+
+Web pages are data too: `brightkiln.data` reads **HTML** as browsers do, so the tree of any page, however broken, is the one
+that they make, and writes it as they do. CSS **selectors** find things in it (and in XML), and `brightkiln.web` reads **CSS**
+as data, the web's 40 text **encodings**, and **URLs** with international host names. All of it follows the standards and is
+checked with their own test suites. No layout, scripts or fetching.
+
+```python
+from brightkiln import data, web
+
+page = data.Document.parse("<title>Kiln</title><ul><li><a href=/one>One</a><li><a href='two?a=b c'>Two</a></ul>", "html")
+base = web.Url("https://kiln.example/shop/")
+links = {a.text_content: str(base.join(a.attr("href"))) for a in page.query_all("li > a[href]")}
+assert links == {"One": "https://kiln.example/one", "Two": "https://kiln.example/shop/two?a=b%20c"}
+```
+
+The same from Rust (`brightkiln::data`, `brightkiln::web`; the feature `html`, on by default) and C (`bk_html_*`, `bk_css_*`,
+`bk_url_*`, with `-DBK_HTML`). Try `python3 demos/web/page_lab.py out` (a page read, checked, cleaned and written; also in Rust
+and C). See the [web guide](docs/web.md), the [tutorial](docs/tutorial.md#19-web-pages), the [Python
+reference](docs/reference.md#web) and the [C API](docs/c-api.md#web-documents).
+
 ## Images
 
 `brightkiln.imaging` reads, changes and writes images: rasters in any pixel format (grey, RGB, RGBA, a palette or
@@ -543,7 +564,7 @@ print(batch.run().summary)                            # 1 item: 1 done
 
 The same from Rust (`brightkiln::imaging`) and C (`bk_img_*`), with the same bytes. Try
 `python3 demos/imaging/image_lab.py out` (every format, operations, a pipeline and a batch run; also in Rust and C). See
-the [imaging guide](docs/imaging.md), the [tutorial](docs/tutorial.md#20-images-and-photos), the
+the [imaging guide](docs/imaging.md), the [tutorial](docs/tutorial.md#21-images-and-photos), the
 [Python reference](docs/reference.md#imaging) and the [C API](docs/c-api.md#imaging).
 
 ## Image editor
@@ -577,7 +598,7 @@ print(report.lines, report.screenshots, report.quit)   # 7 1 True
 The same from Rust (`brightkiln::editor`, `brightkiln::imaging::doc`) and C (`bk_editor_*`, `bk_img_doc_*`). Try
 `python3 demos/editor/image_editor.py` (the window) or `python3 demos/editor/image_editor.py --script out` (a landscape
 painted by script, with screenshots; also in Rust and C), and `python3 demos/editor/editor_lab.py out` (the library, end
-to end). See the [editor guide](docs/editor.md), the [tutorial](docs/tutorial.md#21-an-image-editor), the [Python
+to end). See the [editor guide](docs/editor.md), the [tutorial](docs/tutorial.md#22-an-image-editor), the [Python
 reference](docs/reference.md#imagingdocument) and the [C API](docs/c-api.md#the-image-editor-app).
 
 ## Documentation
@@ -591,7 +612,7 @@ All of it is also a website, with search: <https://ethicsyber.github.io/brightki
   images, 4 text, 5 opening a window (and several), 6 keyboard, mouse and focus, 7 the callback loop, 8 a small
   game, 9 timers, 10 the GPU, 11 sprites and transforms, 12 input actions (and gamepads), 13 collision (and
   physics), 14 camera and tile maps, 15 particles, 16 user interface, 17 entities and systems, 18 data formats, 19
-  sound and music, 20 images and photos, 21 an image editor, 22 when something goes wrong.
+  web pages, 20 sound and music, 21 images and photos, 22 an image editor, 23 when something goes wrong.
 - [Reference](docs/reference.md): every function, class and constant of the Python package, in the tutorials' order.
 - [Keys](docs/keys.md): all 194 keys with their constants, codes and names.
 - [C API](docs/c-api.md): using the library from C and other languages, with every function described.
@@ -604,6 +625,8 @@ All of it is also a website, with search: <https://ethicsyber.github.io/brightki
 - [Text](docs/text.md): font sets, styles as CSS, rich text, layouts, hit testing, drawing (with a renderer of
   your own too), Unicode text, UI labels and text layers, and bk_sans's coverage, from Rust, C and Python side by
   side, with examples that the tests run.
+- [Web documents](docs/web.md): pages read, searched, changed and written, streams, selectors, CSS as data, the web's
+  encodings, URLs and host names, limits and safety, from Rust, C and Python, with examples that the tests run.
 - [Compression](docs/compress.md): DEFLATE in its three wrappers and zip archives read and written (ZIP64, UTF-8
   names, hostile archives refused), from Rust, C and Python side by side, with examples that the tests run.
 - [Audio](docs/audio.md): reading audio files, the `AudioBuffer`, synthesis, analysis, resampling, the mixer and its
@@ -701,6 +724,7 @@ text, text layout, styles as CSS, text layers and the text C API, draw ops, and 
 | CSS and selectors | css-parsing-tests, and web-platform-tests' pages on CSS syntax and selectors, run in Node and stored as data: 305 cases of syntax, a table of 241 selectors with what they find, 555 selectors read and written back, 301 questions about 40 pages; everything written read back; random selectors on random trees against a search that follows the definitions; the time hostile input takes | `tests/web_css.rs`, `tests/web_selectors.rs`, `scripts/gen_css_fixtures.js` |
 | URLs and host names | web-platform-tests' 987 URLs, 284 changes of parts, 2,781 host names (7 need Unicode 18, and are named) and queries in other encodings; Unicode 17's 6,389 cases of IdnaTestV2.txt, each check left out in turn; Punycode against RFC 3492's own steps; every error with its place; everything written read back; the time hostile input takes | `tests/web_url.rs`, `scripts/gen_idna.py` |
 | Web documents in C and Python | The C calls against Rust on the same suites: 3,000 pages and fragments with their errors and places, a stream cut anywhere, 300 sheets, 500 selectors, 987 URLs, 284 changes, 2,674 host names, every encoding; the suites' own answers through Python; options, handles and arguments that are wrong; nothing left alive; a C smoke test; random calls (fuzz) | `tests/ffi_web.rs`, `tests/c/web_smoke.c`, `python/tests/test_web.py` |
+| The page_lab demo | the Rust, C and Python versions write the same ten files, byte for byte, for a page as people write them and for one made odd; twice the same in Rust |
 | Unicode | every case of Unicode 17.0's `GraphemeBreakTest.txt`, `WordBreakTest.txt`, `LineBreakTest.txt` and `NormalizationTest.txt` (NFC and NFD), from Rust, C and Python; finding text against its definition tried plainly; cell widths, scripts and properties | `src/unicode/tests.rs`, `tests/ffi_text.rs`, `python/tests/test_unicode.py` |
 | Text engine | styles and their CSS (round trips, strict reading), font matching, shaping and kerning by script, lines, alignment, line boxes, decorations, hit testing (by hand and randomized invariants), drawing on both renderers, a renderer of one's own giving the same pixels; UI labels and text fields on layouts; rich text layers and 0.34's files; the same from C and Python; the guide's pictures and bk_sans's coverage; the text_lab demo in Rust, C and Python writing the same files | `src/text/*_tests.rs`, `tests/text_*.rs`, `tests/ui_text.rs`, `tests/ffi_text.rs`, `tests/ffi_ui_text.rs`, `tests/c/text_smoke.c`, `python/tests/test_text.py`, `test_ui_text.py`, `test_text_lab.py`, `tests/text_lab.rs` |
 | Miri / ASan / coverage / cargo-deny | see `.github/workflows/ci.yml` | CI |

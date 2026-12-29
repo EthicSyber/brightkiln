@@ -1,6 +1,6 @@
 //! What pseudo-classes ask of an HTML element: is it a link, can it be changed, what language is it in.
 
-use super::matching::{El, Search};
+use super::matching::{El, Known, Search};
 use super::State;
 use crate::data::{HtmlNamespace, Kind, Node, NodeId};
 
@@ -119,7 +119,7 @@ fn in_range(range: &str, tag: &str) -> bool {
     true
 }
 
-impl<'a> Search<'_, 'a> {
+impl<'s, 'a> Search<'s, 'a> {
     /// The element's name, if it is one of HTML's.
     fn html(&mut self, e: El<'a>) -> Option<&'a str> {
         self.is_html(e).then_some(e.local)
@@ -127,6 +127,34 @@ impl<'a> Search<'_, 'a> {
 
     fn up(&self, n: Node<'a>) -> Option<El<'a>> {
         n.parent().and_then(El::of)
+    }
+
+    /// What `own` finds at the element or at the nearest one around it. Each is asked once, however many are in it: a page may
+    /// be thousands of elements deep.
+    fn nearest<T: Copy>(
+        &mut self,
+        e: El<'a>,
+        known: for<'m> fn(&'m mut Search<'s, 'a>) -> &'m mut Known<T>,
+        own: fn(&mut Search<'s, 'a>, El<'a>) -> Option<T>,
+    ) -> Option<T> {
+        let mut way = Vec::new();
+        let mut at = Some(e);
+        let mut found = None;
+        while let Some(e) = at {
+            let id = e.node.id();
+            if let Some(&before) = known(self).get(&id) {
+                found = before;
+                break;
+            }
+            way.push(id);
+            found = own(self, e);
+            if found.is_some() {
+                break;
+            }
+            at = self.up(e.node);
+        }
+        known(self).extend(way.into_iter().map(|id| (id, found)));
+        found
     }
 
     pub(super) fn state(&mut self, state: State, e: El<'a>) -> bool {
@@ -204,17 +232,14 @@ impl<'a> Search<'_, 'a> {
             return own;
         }
         // In a disabled fieldset, but not in its first legend
-        let mut inner = e;
-        while let Some(outer) = self.up(inner.node) {
-            if self.html(outer) == Some("fieldset")
+        let barred = |s: &mut Search<'s, 'a>, inner: El<'a>| {
+            let outer = s.up(inner.node)?;
+            let bars = s.html(outer) == Some("fieldset")
                 && outer.node.attr("disabled").is_some()
-                && !(self.html(inner) == Some("legend") && self.first_legend(outer) == Some(inner.node.id()))
-            {
-                return true;
-            }
-            inner = outer;
-        }
-        false
+                && !(s.html(inner) == Some("legend") && s.first_legend(outer) == Some(inner.node.id()));
+            bars.then_some(true)
+        };
+        self.nearest(e, |s| &mut s.barred, barred).is_some()
     }
 
     fn first_legend(&mut self, fieldset: El<'a>) -> Option<NodeId> {
@@ -231,10 +256,7 @@ impl<'a> Search<'_, 'a> {
     /// Whether an option is, when nobody has touched the page.
     fn is_selected(&mut self, e: El<'a>) -> bool {
         let given = e.node.attr("selected").is_some();
-        let mut select = self.up(e.node);
-        while let Some(s) = select.filter(|s| self.html(*s) != Some("select")) {
-            select = self.up(s.node);
-        }
+        let select = self.nearest(e, |s| &mut s.selects, |s, e| (s.html(e) == Some("select")).then_some(e));
         let Some(select) = select.filter(|s| s.node.attr("multiple").is_none()) else { return given };
         let id = select.node.id();
         let known = self.chosen.get(&id).copied();
@@ -275,35 +297,28 @@ impl<'a> Search<'_, 'a> {
             }
             Some("textarea") => true,
             _ => {
-                let mut at = Some(e);
-                while let Some(e) = at {
-                    let edit = e.node.attr("contenteditable").filter(|_| self.is_html(e));
-                    match edit.map(str::to_ascii_lowercase).as_deref() {
-                        Some("" | "true" | "plaintext-only") => return true,
-                        Some("false") => return false,
-                        _ => at = self.up(e.node),
+                let own = |s: &mut Search<'s, 'a>, e: El<'a>| {
+                    let edit = e.node.attr("contenteditable").filter(|_| s.is_html(e))?;
+                    match edit.to_ascii_lowercase().as_str() {
+                        "" | "true" | "plaintext-only" => Some(true),
+                        "false" => Some(false),
+                        _ => None,
                     }
-                }
-                return false;
+                };
+                return self.nearest(e, |s| &mut s.edited, own).unwrap_or(false);
             }
         };
         can && n.attr("readonly").is_none() && !self.is_disabled(e)
     }
 
     pub(super) fn lang(&mut self, ranges: &[(String, bool)], e: El<'a>) -> bool {
-        let mut at = Some(e);
-        let mut found = None;
-        while let Some(e) = at {
-            let html = self.is_html(e);
+        let own = |s: &mut Search<'s, 'a>, e: El<'a>| {
+            let html = s.is_html(e);
             // (in an HTML document, `xml:lang` is nothing special on HTML's own elements)
             let xml = e.node.attr("xml:lang").filter(|_| e.node.html_namespace() != Some(HtmlNamespace::Html));
-            found = xml.or_else(|| e.node.attr("lang").filter(|_| html));
-            if found.is_some() {
-                break;
-            }
-            at = self.up(e.node);
-        }
-        let tag = found.unwrap_or_else(|| self.page_language());
+            xml.or_else(|| e.node.attr("lang").filter(|_| html))
+        };
+        let tag = self.nearest(e, |s| &mut s.langs, own).unwrap_or_else(|| self.page_language());
         ranges.iter().any(|(range, _)| in_range(range, tag))
     }
 
@@ -342,14 +357,7 @@ impl<'a> Search<'_, 'a> {
         if !rtl && !dir.eq_ignore_ascii_case("ltr") {
             return false;
         }
-        let mut at = Some(e);
-        while let Some(e) = at {
-            if let Some(found) = self.own_dir(e) {
-                return found == rtl;
-            }
-            at = self.up(e.node);
-        }
-        !rtl
+        self.nearest(e, |s| &mut s.ways, |s, e| s.own_dir(e)).unwrap_or(false) == rtl
     }
 
     /// Whether the element itself says that its text goes from the right.

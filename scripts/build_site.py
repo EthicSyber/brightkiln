@@ -50,6 +50,7 @@ GUIDES = [
     ("docs/imaging.md", "guides/imaging/", "Imaging", True, "Image files, filters, resizing, animations and batches."),
     ("docs/editor.md", "guides/image-editor/", "The image editor", True, "Layered documents, their tools, and the app."),
     ("docs/text.md", "guides/text/", "Text", True, "Fonts, styles, rich text, layouts and Unicode."),
+    ("docs/web.md", "guides/web/", "Web documents", True, "HTML, selectors, CSS, encodings and URLs, as browsers read them."),
     ("docs/compress.md", "guides/compression/", "Compression and zip", False, "DEFLATE and zip archives."),
     ("docs/keys.md", "guides/key-codes/", "Key codes", False, "Every key, with its constant, code and name."),
     ("demos/README.md", "guides/demos/", "The demos", False, "Whole small programs to run and read, in each language."),

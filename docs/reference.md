@@ -7310,7 +7310,7 @@ Text formats are given as `str` (UTF-8 bytes are accepted) and returned as `str`
 Formats are named `"json"`, `"xml"`, `"csv"`, `"binary"` and `"html"` (0.37). Options are keyword arguments; an unknown one raises
 `TypeError`, a bad value `ValueError`:
 
-- reading: `max_depth` (256), `max_string` (64 MiB), `max_nodes`, `max_input` (None for no limit), `duplicates`
+- reading: `max_depth` (256, and 4,096 for the elements of HTML pages, also where 256 is given), `max_string` (64 MiB), `max_nodes`, `max_input` (None for no limit), `duplicates`
   (`"error"`, `"keep"` or `"last"`: what a repeated object key does), `multiple` (JSON Lines, or several binary
   values: the result is a list), and for XML `xml_comments`, `xml_instructions` (keep them), `xml_cdata` (CDATA as
   its own node, else plain text), `xml_whitespace` (keep whitespace-only text), `xml_trim`, `xml_namespaces`;
@@ -7539,6 +7539,11 @@ An element's name or an instruction's target, else None.
 
 An element's own text (its strings and CDATA joined), or the text of a string, comment, CDATA, DOCTYPE or
 instruction.
+
+### data.Node.text_content
+
+All the text in the node, as a page's `textContent` (0.37): every string and CDATA section under it, however deep, joined.
+What a `<template>` in it holds is left out.
 
 ### data.Node.attrs
 
@@ -8846,7 +8851,7 @@ from brightkiln import audio
 
 Sound: buffers, files, synthesis, a mixer with buses, a limiter and effects, a soundboard, and output to the sound card.
 It is a thin layer over the C audio API, so it gives exactly the samples the Rust API gives. To start, read the
-tutorial's [Sound and music](tutorial.md#19-sound-and-music) chapter and run `python3 demos/audio/audio_demo.py`; the
+tutorial's [Sound and music](tutorial.md#20-sound-and-music) chapter and run `python3 demos/audio/audio_demo.py`; the
 [audio guide](audio.md#from-python) has the formats, more examples and how it is checked.
 
 - **Native objects.** `AudioBuffer`, `AudioStream`, `Mixer`, `Soundboard` and `AudioOutput` hold a native object. It is freed when the

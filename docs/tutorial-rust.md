@@ -5121,7 +5121,151 @@ settings, shown in a tree with an inspector to edit values; F1 writes every docu
 a round-trip check, F2 streams a large file with a progress bar, F3 cycles through broken files showing each
 error's line and column, and F4 saves the ECS world inside a save document and loads it back.
 
-## 19. Sound and music
+## 19. Web pages
+
+Pages from the web are data too, but messier than any other: tags are left open, attributes have no quotes, the text is in
+an encoding from 1998. Browsers read them all the same, and so does brightkiln, by the same rules. `data::Document` has HTML as one more format, and
+`brightkiln::web` has the rest: selectors, style sheets, encodings and URLs. This
+chapter reads a page, finds things in it, follows its links and writes it back. The [web guide](web.md) has all
+of it.
+
+### Reading a page and finding things
+
+A page is read into the tree of the last chapter. Nothing in it is an error: what is missing is put in, as a browser does.
+Then ask for what you want with CSS selectors, the way style sheets name things:
+
+```rust
+use brightkiln::data::{Document, HtmlOptions, ReadOptions};
+use brightkiln::web::encoding::Encoding;
+
+const PAGE: &[u8] = b"<title>The Kiln Cafe</title>
+<h1>Today</h1>
+<ul id=menu>
+  <li class=new>Scone <b>2.50</b>
+  <li>Bun <b>1.75</b>
+  <li class=new>Tart <b>3</b>
+</ul>
+<p>Caf\xe9 au lait? <a href=/drinks>Drinks</a>";
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let html = HtmlOptions { fallback: Encoding::Windows1252, max_errors: 100, ..Default::default() };
+    let (page, report) = Document::read_html_report(PAGE, &ReadOptions { html, ..Default::default() })?;
+    assert_eq!(page.query("title")?.unwrap().text_content(), "The Kiln Cafe");
+    let mut prices = Vec::new();
+    for li in page.query_all("#menu > li")? {
+        let name = li.at(0).and_then(|text| text.as_str()).unwrap_or("");
+        let price = li.query("b")?.map(|b| b.text_content()).unwrap_or_default();
+        prices.push((name.trim(), price.parse::<f64>()?));
+    }
+    assert_eq!(prices, [("Scone", 2.5), ("Bun", 1.75), ("Tart", 3.0)]);
+    assert_eq!(page.query_all("li.new")?.len(), 2);
+    assert_eq!(page.query("p")?.unwrap().text_content(), "Café au lait? Drinks");
+    for error in &report.errors {
+        println!("{} {}", error.pos.line, error.code); // 1 missing-doctype
+    }
+    Ok(())
+}
+```
+
+`query` gives the first match or `None`, `query_all` a list. `li.at(0)` is the item's first child, its text. The byte `\xe9` is an é
+in the encoding of old western pages, which `fallback` names for pages that do not say theirs. The report is for people
+who write pages: `Document::parse_html` is enough to read one.
+
+### Links
+
+An address in a page is often only a part of one: `scone.html`, `../`, `//cdn.example/x`. `Url` makes it whole, from the address of
+the page it stands in, and takes a URL apart:
+
+```rust
+use brightkiln::web::url::{Url, UrlParams};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let base = Url::parse("https://kiln.example/menu/today.html")?;
+    assert_eq!(base.join("scone.html")?.to_string(), "https://kiln.example/menu/scone.html");
+    assert_eq!(base.join("../drinks?hot=1#tea")?.to_string(), "https://kiln.example/drinks?hot=1#tea");
+
+    let mut url = base.join("/find?q=clay&page=2")?;
+    assert_eq!((url.scheme(), url.query()), ("https", Some("q=clay&page=2")));
+    assert_eq!(url.params().get("page"), Some("2"));
+    url.set_params(&[("q", "salt & pepper")].into_iter().collect::<UrlParams>()); // written as forms write them
+    assert_eq!(url.to_string(), "https://kiln.example/find?q=salt+%26+pepper");
+    assert_eq!(url.origin(), base.origin()); // the same site
+
+    let e = base.join("https://[oops").unwrap_err();
+    println!("{}", e.code); // IPv6-unclosed
+    Ok(())
+}
+```
+
+A page can name another base with `<base href=...>`: look for it with `page.query("base")` before you join its links.
+
+### Changing a page and writing it
+
+`set_inner_html` reads a piece of HTML into an element, attributes are set by name, and what you push as a string is text,
+never tags. As with any document, collect the ids first and then change:
+
+```rust
+use brightkiln::data::{Document, ReadOptions, WriteOptions};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut page = Document::parse_html("<h1>Today</h1><ul><li>Scone</ul><script>track()</script>")?;
+    let scripts: Vec<_> = page.query_all("script")?.iter().map(|s| s.id()).collect();
+    for script in scripts {
+        page.remove(script)?;
+    }
+    let menu = page.query("ul")?.unwrap().id();
+    page.set_attr(menu, "class", "menu")?;
+    page.set_inner_html(menu, "<li>Scone<li>", &ReadOptions::default())?;
+    let last = page.query("li:last-child")?.unwrap().id();
+    page.push(last, "Fish & chips <hot>")?;
+    let title = page.query("h1")?.unwrap().id();
+    page.set_inner_html(title, "Today, <i>and only today</i>", &ReadOptions::default())?;
+
+    assert_eq!(
+        page.to_html(page.root(), &WriteOptions::default())?,
+        "<html><head></head><body><h1>Today, <i>and only today</i></h1>\
+         <ul class=\"menu\"><li>Scone</li><li>Fish &amp; chips &lt;hot&gt;</li></ul></body></html>"
+    );
+    let file = std::env::temp_dir().join("brightkiln-tutorial-today.html");
+    page.save_html(&file, &WriteOptions::default())?;
+    let again = Document::load_html(&file, &ReadOptions::default())?;
+    assert_eq!(again.query("li:last-child")?.unwrap().text_content(), "Fish & chips <hot>");
+    Ok(())
+}
+```
+
+Put words that come from other people in as strings, never through `set_inner_html`: they could hold tags of their own.
+
+### Style sheets
+
+`StyleSheet` reads a style sheet into its rules and declarations:
+
+```rust
+use brightkiln::web::css::{components_to_string, StyleSheet};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let sheet = StyleSheet::parse("h1, .new { color: #c40; margin: 0 }\n@media print { nav { display: none } }")?;
+    let (rule, media) = (&sheet.rules[0], &sheet.rules[1]);
+    assert_eq!(components_to_string(&rule.prelude).trim(), "h1, .new");
+    let found: Vec<_> = rule.declarations().map(|d| (d.name.as_str(), components_to_string(&d.value))).collect();
+    assert_eq!(found, [("color", "#c40".to_string()), ("margin", "0".to_string())]);
+    assert!(media.is_at("media"));
+    Ok(())
+}
+```
+
+### Pitfalls
+
+- The tree has a `<html>`, a `<head>` and a `<body>` even if the page did not, and tables get a `<tbody>`: `table > tr` finds
+  nothing.
+- `query` and `query_all` borrow the document. Keep the `id()`s of what you want to change.
+- Taking `<script>` out does not make a stranger's page safe: there are `onclick`, `javascript:` links and more. Keep a list of
+  what you allow, and leave out all the rest.
+
+`cargo run --release --example page_lab -- OUT_FOLDER` puts it all together: it reads the page of a small café, lists its links and style rules, takes the
+scripts out, gives it a table of contents and writes it as HTML, XML and binary.
+
+## 20. Sound and music
 
 Sound goes through a **mixer**: you load each sound into it once, and every time you play one the mixer starts a
 *voice* for it. Many voices play at once, each with its own volume, pan and pitch, and the mixer adds them up. An
@@ -5452,7 +5596,7 @@ pads. `cargo run --release --example sound_demo` plays an arpeggio and a short b
 - A pad's `pitch_semitones` is in semitones; a voice's `pitch` is a speed (2 is an octave up).
 - AAC, ALAC, Opus and WMA files are not read; convert them to Ogg Vorbis, FLAC, MP3 or WAV. Sound is written as WAV.
 
-## 20. Images and photos
+## 21. Images and photos
 
 `Surface` is for drawing a game. For photos and image files of every kind there is `brightkiln::imaging`: rasters
 in any pixel format (8 or 16 bits or floats, grey, RGB, RGBA, a palette or CMYK), their metadata, every format
@@ -5562,7 +5706,7 @@ the rest are not written. `on_item` may store it too.
 - A `Surface` and a `Raster` are different things: `Raster::from_surface(&s)` and `raster.to_surface(&options)` move
   pictures between the game side and imaging.
 
-## 21. An image editor
+## 22. An image editor
 
 brightkiln's image editor is an app in its own window: documents in tabs, a toolbox, menus, panels for the layers
 and the history, filter dialogs with previews. Opening it takes a few lines:
@@ -5924,7 +6068,7 @@ In a window, the loop gives the UI the window's events, calls `app.frame()` and 
 several. The [editor guide](editor.md#the-open-and-save-dialogs) has every part, key and option of both, and the browser
 as a panel.
 
-## 22. When something goes wrong
+## 23. When something goes wrong
 
 | You see | Why, and what to do |
 |---|---|
@@ -5944,12 +6088,14 @@ as a panel.
 | `line 3, column 14: ...` from `data` | The file is not valid at that place; for mapped data the error's `path` names the field (`players[2].hp`) (section 18). |
 | `deeper than the limit of 256` | A guard against hostile input: read files you trust with a larger `max_depth`, or `Limits::none()` (section 18). |
 | An XML element's first child is `"\n  "` | That is the indentation; read with `whitespace: false` (section 18). |
-| An `AudioError` from `AudioOutput::start_default` | There is no sound output here; use `start_silent` instead, and the game runs without sound (section 19). |
-| A sound is not heard, or stops early | The output was dropped, the program ended, or the bus is muted (section 19). |
-| A sound plays forever, or only once | `Loop::Forever` means until stopped; the default, `Loop::Off`, plays it once (section 19). |
-| `line 1, column 26: resize.long_edge: ...` | A step's or format's text is wrong at that place (section 20). |
-| An `ImagingError` of kind `Format` | The image file is damaged or of a kind brightkiln does not read; `offset` is the byte (section 20). |
-| `line N: ...` from `run_script` | That line of the app script is wrong: a word, a widget name or a command the app does not have, or a dialog that is not open (section 21). |
+| `query` finds nothing in a table | The tree has a `<tbody>` that the page may not show: write `table tr`, not `table > tr` (section 19). |
+| A `SelectorError` | The selector is wrong at that place; put any text into one with `quote_ident` (section 19). |
+| An `AudioError` from `AudioOutput::start_default` | There is no sound output here; use `start_silent` instead, and the game runs without sound (section 20). |
+| A sound is not heard, or stops early | The output was dropped, the program ended, or the bus is muted (section 20). |
+| A sound plays forever, or only once | `Loop::Forever` means until stopped; the default, `Loop::Off`, plays it once (section 20). |
+| `line 1, column 26: resize.long_edge: ...` | A step's or format's text is wrong at that place (section 21). |
+| An `ImagingError` of kind `Format` | The image file is damaged or of a kind brightkiln does not read; `offset` is the byte (section 21). |
+| `line N: ...` from `run_script` | That line of the app script is wrong: a word, a widget name or a command the app does not have, or a dialog that is not open (section 22). |
 
 ## Where next
 
@@ -5958,10 +6104,10 @@ as a panel.
 - The guides go through one area each, with Rust, C and Python side by side: [imaging](imaging.md) (rasters, every
   format, operations, pipelines and batch runs), [the image editor](editor.md) (layered documents, their history,
   selections, painting, filters, the canvas view, the tools and the app itself), [text](text.md) (fonts, styles, rich
-  text, layouts), [audio](audio.md) (the formats, buffers, the mixer, effects, the soundboard, output and streaming)
-  and [compression](compress.md) (DEFLATE and zip archives).
+  text, layouts), [audio](audio.md) (the formats, buffers, the mixer, effects, the soundboard, output and streaming),
+  [web documents](web.md) (HTML, selectors, CSS, encodings, URLs) and [compression](compress.md) (DEFLATE and zip archives).
 - The demos in `demos/` are whole small programs, a folder for each area, with their Rust, C and Python versions side by
   side: windows and sprites, input, collision, tile maps, particles, a UI, a docked level editor, an ECS arena, data
-  files, sound, images, text and the image editor. [demos/README.md](../demos/README.md) lists them all and says how to
-  run them.
+  files, web pages, sound, images, text and the image editor. [demos/README.md](../demos/README.md) lists them all and says
+  how to run them.
 - The same tutorial is written for [C](tutorial-c.md) and for [Python](tutorial.md).

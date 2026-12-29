@@ -172,6 +172,10 @@ def test_inner_html_and_nodes():
     with pytest.raises(data.DataError):
         ul.set_inner_html("<b><b><b>", max_nodes=2)
     assert ul.inner_html == "<li>cd</li>"
+    ul.inner_html = "<li>1<b>2<!--no--></b></li><template>3</template>4"
+    assert (ul.text_content, ul.text, ul.query("template").text_content) == ("124", "4", "3")
+    assert doc.root.text_content == "124" and data.Document([1, "a", {"k": "b"}]).root.text_content == "ab"
+    ul.inner_html = "<li>cd"
     table = data.Document.parse_html_fragment("<td>x", "tr")
     assert table.root.query("td").text == "x"
     assert data.Document.parse_html_fragment("<g/>", "svg svg").query("g").html_namespace == "svg"
@@ -448,3 +452,19 @@ def test_host_names():
     assert web.punycode_encode("bücher") == "bcher-kva" and web.punycode_decode("bcher-kva") == "bücher"
     with pytest.raises(data.DataError):
         web.punycode_decode("a_")
+
+
+def test_a_deep_page():
+    html = "<div>" * 4094 + "x"                       # with html and body, as deep as pages are read
+    doc = data.Document.parse(html, "html")
+    assert doc.root.text_content == "x" and len(doc.query_all("div div")) == 4093
+    assert data.Document.parse(doc.dumps("binary"), "binary").dumps("html") == doc.dumps("html")
+    with pytest.raises(data.DataError, match="limit of 4096"):
+        data.Document.parse("<div>" + html, "html")
+    with pytest.raises(data.DataError, match="limit of 256"):
+        data.Document.parse(doc.dumps("xml"), "xml")
+    assert len(data.Document.parse("<div>" * 9000, "html", max_depth=None).query_all("div")) == 9000
+    nodes = data.loads_html(html)                     # plain objects: made, written and freed at any depth
+    assert data.dumps_html(nodes) == doc.dumps("html")
+    assert data.dumps_binary(nodes)
+    del nodes

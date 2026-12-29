@@ -350,6 +350,25 @@ fn value(kind: u32, name: &'static str, i: i64) -> BkDataValue {
     BkDataValue { kind, b: 0, i, f: 0.0, text: null(), text_len: 0, name: n, name_len: len }
 }
 
+/// HTML's own usual depth, also in options that were filled in with the defaults.
+#[test]
+fn a_page_is_read_deeper_than_other_data() {
+    let options = data_options();
+    assert_eq!(options.max_depth, 256);
+    let read = |n: usize, options: *const BkDataOptions| {
+        let html = "<div>".repeat(n);
+        Doc::from(|d| unsafe { bk_html_parse(html.as_ptr(), html.len(), options, null(), null_mut(), d, null_mut()) })
+    };
+    for o in [null(), &options as *const BkDataOptions] {
+        let doc = read(4094, o).unwrap();
+        let bytes = doc.write(doc.root(), BK_DATA_BINARY, None);
+        assert!(Doc::from(|d| unsafe { bk_data_parse(BK_DATA_BINARY, bytes.as_ptr(), bytes.len(), o, d) }).is_ok());
+        assert_eq!(read(4095, o).err(), Some(BK_ERR_DECODE));
+    }
+    assert!(read(10_000, &BkDataOptions { max_depth: 0, ..options }).is_ok());
+    assert!(read(300, &BkDataOptions { max_depth: 200, ..options }).is_err());
+}
+
 #[test]
 fn elements_of_a_page() {
     let doc = page("<!DOCTYPE html><div id=a><svg><g/></svg></div>");
@@ -364,6 +383,11 @@ fn elements_of_a_page() {
         v.i as u32
     };
     assert_eq!((space(div), space(query(&doc, 0, "g"))), (BK_HTML_NS_HTML, BK_HTML_NS_SVG));
+    let text = |n| grab_s(|b, c, l| unsafe { bk_data_node_text_content(doc.0, n, b, c, l) });
+    let (t, len) = s("1<b>2<i>3</i><!--no--></b><template>4</template>5<br>");
+    assert_eq!(unsafe { bk_html_set_inner(doc.0, div, t, len, null(), null()) }, BK_OK);
+    assert_eq!((text(div).unwrap(), text(query(&doc, 0, "template")).unwrap()), ("1235".into(), "4".into()));
+    assert_eq!((text(query(&doc, 0, "br")).unwrap(), text(999)), (String::new(), Err(BK_ERR_INVALID)));
     let (t, len) = s("<b>x</b><td>y");
     unsafe {
         assert_eq!(bk_html_set_inner(doc.0, div, t, len, null(), null()), BK_OK);

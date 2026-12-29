@@ -4026,7 +4026,123 @@ settings, shown in a tree with an inspector to edit values; F1 writes every docu
 a round-trip check, F2 streams a large file with a progress bar, F3 cycles through broken files showing each
 error's line and column, and F4 saves the ECS world inside a save document and loads it back.
 
-## 19. Sound and music
+## 19. Web pages
+
+Pages from the web are data too, but messier than any other: tags are left open, attributes have no quotes, the text is in
+an encoding from 1998. Browsers read them all the same, and so does brightkiln, by the same rules. `data.Document` has HTML as one more format, and
+`brightkiln.web` has the rest: selectors, style sheets, encodings and URLs. This
+chapter reads a page, finds things in it, follows its links and writes it back. The [web guide](web.md) has all
+of it.
+
+### Reading a page and finding things
+
+A page is read into the tree of the last chapter. Nothing in it is an error: what is missing is put in, as a browser does.
+Then ask for what you want with CSS selectors, the way style sheets name things:
+
+```python
+from brightkiln import data
+
+PAGE = b"""<title>The Kiln Cafe</title>
+<h1>Today</h1>
+<ul id=menu>
+  <li class=new>Scone <b>2.50</b>
+  <li>Bun <b>1.75</b>
+  <li class=new>Tart <b>3</b>
+</ul>
+<p>Caf\xe9 au lait? <a href=/drinks>Drinks</a>"""
+
+page, report = data.Document.parse_html_report(PAGE, fallback="windows-1252")
+assert page.query("title").text_content == "The Kiln Cafe"
+prices = {li[0].value.strip(): float(li.query("b").text_content) for li in page.query_all("#menu > li")}
+assert prices == {"Scone": 2.5, "Bun": 1.75, "Tart": 3.0}
+assert len(page.query_all("li.new")) == 2
+assert page.query("p").text_content == "Café au lait? Drinks"
+for error in report.errors:
+    print(error.pos.line, error.code)           # 1 missing-doctype
+```
+
+`query` gives the first match or `None`, `query_all` a list. `li[0]` is the item's first child, its text. The byte `\xe9` is an é in
+the encoding of old western pages, which `fallback` names for pages that do not say theirs. The report is for people who
+write pages: `Document.parse(PAGE, "html")` is enough to read one.
+
+### Links
+
+An address in a page is often only a part of one: `scone.html`, `../`, `//cdn.example/x`. `web.Url` makes it whole, from the address
+of the page it stands in, and takes a URL apart:
+
+```python
+from brightkiln import web
+
+base = web.Url("https://kiln.example/menu/today.html")
+assert str(base.join("scone.html")) == "https://kiln.example/menu/scone.html"
+assert str(base.join("../drinks?hot=1#tea")) == "https://kiln.example/drinks?hot=1#tea"
+
+url = base.join("/find?q=clay&page=2")
+assert (url.hostname, url.pathname, url.params) == ("kiln.example", "/find", [("q", "clay"), ("page", "2")])
+url.params = {"q": "salt & pepper"}             # written as forms write them
+assert str(url) == "https://kiln.example/find?q=salt+%26+pepper"
+assert url.origin == base.origin                # the same site
+
+try:
+    base.join("https://[oops")
+except web.UrlError as e:
+    print(e.code)                               # IPv6-unclosed
+```
+
+A page can name another base with `<base href=...>`: look for it with `page.query("base")` before you join its links.
+
+### Changing a page and writing it
+
+`inner_html` reads a piece of HTML into an element, attributes are set by name, and what you add as a string is text, never
+tags:
+
+```python
+from brightkiln import data
+
+page = data.Document.parse("<h1>Today</h1><ul><li>Scone</ul><script>track()</script>", "html")
+for script in page.query_all("script"):
+    script.remove()
+menu = page.query("ul")
+menu.set_attr("class", "menu")
+menu.add(data.Element("li", {}, ["Fish & chips <hot>"], "html"))
+page.query("h1").inner_html = "Today, <i>and only today</i>"
+
+assert page.dumps("html") == (
+    "<html><head></head><body><h1>Today, <i>and only today</i></h1>"
+    '<ul class="menu"><li>Scone</li><li>Fish &amp; chips &lt;hot&gt;</li></ul></body></html>')
+page.save("today.html")
+assert data.Document.load("today.html").query("li:last-child").text_content == "Fish & chips <hot>"
+```
+
+Put words that come from other people in as strings, never through `inner_html`: they could hold tags of their own.
+
+### Style sheets
+
+`web.parse_css` reads a style sheet into a document, whose rules and declarations are objects:
+
+```python
+from brightkiln import web
+
+sheet = web.parse_css("h1, .new { color: #c40; margin: 0 }\n@media print { nav { display: none } }")
+rule, media = sheet.root["rules"]
+assert rule["text"].value == "h1, .new"
+assert [(d["name"].value, d["text"].value) for d in rule["items"]] == [("color", "#c40"), ("margin", "0")]
+assert (media["at"].value, media["text"].value) == ("media", "print")
+```
+
+### Pitfalls
+
+- A node with nothing in it is false in Python, like an empty list: write `if page.query("br") is not None`.
+- `node.text` is only the text directly in an element. `node.text_content` is all of it.
+- The tree has a `<html>`, a `<head>` and a `<body>` even if the page did not, and tables get a `<tbody>`: `table > tr` finds
+  nothing.
+- Taking `<script>` out does not make a stranger's page safe: there are `onclick`, `javascript:` links and more. Keep a list of
+  what you allow, and leave out all the rest.
+
+`python3 demos/web/page_lab.py OUT_FOLDER` puts it all together: it reads the page of a small café, lists its links and style rules, takes the
+scripts out, gives it a table of contents and writes it as HTML, XML and binary.
+
+## 20. Sound and music
 
 Sound goes through a **mixer**: you load each sound into it once, and every time you play one the mixer starts a
 *voice* for it. Many voices play at once, each with its own volume, pan and pitch, and the mixer adds them up. An
@@ -4280,7 +4396,7 @@ soundboard.
 - A `Pad`'s `pitch` is in semitones; a voice's `pitch` is a speed (2 is an octave up).
 - AAC, ALAC, Opus and WMA files are not read; convert them to Ogg Vorbis, FLAC, MP3 or WAV. Sound is written as WAV.
 
-## 20. Images and photos
+## 21. Images and photos
 
 `bk.Surface` is for drawing a game. For photos and image files of every kind there is `brightkiln.imaging`: rasters
 in any pixel format (8 or 16 bits or floats, grey, RGB, RGBA, a palette or CMYK), their metadata, every format
@@ -4351,7 +4467,7 @@ written. `on_item` may return True to stop it too.
 - A `Surface` and a `Raster` are different things: `imaging.Raster.from_surface(s)` and `raster.to_surface()` move
   pictures between the game side and imaging.
 
-## 21. An image editor
+## 22. An image editor
 
 brightkiln's image editor is an app in its own window: documents in tabs, a toolbox, menus, panels for the layers
 and the history, filter dialogs with previews. Open it with the demo, a few lines of Python:
@@ -4662,7 +4778,7 @@ In a window, the loop gives the UI the window's events, calls `app.frame()` and 
 (sections 7 and 16). An open dialog is the same with `mode="open"`: its result is a list of paths, one or several. The
 [editor guide](editor.md#the-open-and-save-dialogs) has every part, key and option of both, and the browser as a panel.
 
-## 22. When something goes wrong
+## 23. When something goes wrong
 
 | You see | Why, and what to do |
 |---|---|
@@ -4684,12 +4800,14 @@ In a window, the loop gives the UI the window's events, calls `app.frame()` and 
 | `DataError: line 3, column 14: ...` | The file is not valid at that place; for mapped data `e.path` names the field (`players[2].hp`) (section 18). |
 | `DataError: ... deeper than the limit of 256` | A guard against hostile input: pass `max_depth=None` (or a larger number) for files you trust (section 18). |
 | An XML element's children start with `"\n  "` | That is the indentation; read with `xml_whitespace=False` (section 18). |
-| `BrightkilnError` from `AudioOutput.default()` | There is no sound output here; use `AudioOutput.silent()` instead, and the game runs without sound (section 19). |
-| A sound is not heard, or stops early | The output was closed or garbage collected, the program ended, or the bus is muted (section 19). |
-| A sound plays forever, or only once | `loops=0` means until stopped; the default, `loops=1`, plays it once (section 19). |
-| `DataError: line 1, column 26: resize.long_edge: ...` | An imaging setting is wrong at that place; the keyword arguments are the step's or format's keys (section 20). |
-| `imaging.FormatError: ... at byte N` | The image file is damaged or of a kind brightkiln does not read; `e.offset` is the byte (section 20). |
-| `imaging.InvalidError: line N: ...` from `editor.run_script` | That line of the app script is wrong: a word, a widget name or a command the app does not have, or a dialog that is not open (section 21). |
+| `query` finds nothing in a table | The tree has a `<tbody>` that the page may not show: write `table tr`, not `table > tr` (section 19). |
+| `SelectorError: line 1, column 3: ...` | The selector is wrong at that place; put any text into one with `web.quote_ident` (section 19). |
+| `BrightkilnError` from `AudioOutput.default()` | There is no sound output here; use `AudioOutput.silent()` instead, and the game runs without sound (section 20). |
+| A sound is not heard, or stops early | The output was closed or garbage collected, the program ended, or the bus is muted (section 20). |
+| A sound plays forever, or only once | `loops=0` means until stopped; the default, `loops=1`, plays it once (section 20). |
+| `DataError: line 1, column 26: resize.long_edge: ...` | An imaging setting is wrong at that place; the keyword arguments are the step's or format's keys (section 21). |
+| `imaging.FormatError: ... at byte N` | The image file is damaged or of a kind brightkiln does not read; `e.offset` is the byte (section 21). |
+| `imaging.InvalidError: line N: ...` from `editor.run_script` | That line of the app script is wrong: a word, a widget name or a command the app does not have, or a dialog that is not open (section 22). |
 
 ## Where next
 
@@ -4702,7 +4820,8 @@ In a window, the loop gives the UI the window's events, calls `app.frame()` and 
   filters, the canvas view, the tools and the app itself, from Rust, C and Python.
 - `docs/audio.md` is the full guide to sound: the formats, everything an `AudioBuffer` can do, the mixer, its
   effects, the soundboard, output and streaming, from Rust, C and Python.
+- `docs/web.md` is the full guide to web documents: HTML, selectors, CSS, encodings and URLs, from Rust, C and Python.
 - The demos in `demos/` are whole small programs, a folder for each area, with their Rust, C and Python versions side by
   side: windows and sprites, input, collision, tile maps, particles, a UI, a docked level editor, an ECS arena, data
-  files, sound, images, text and the image editor. [demos/README.md](../demos/README.md) lists them all and says how to
-  run them.
+  files, web pages, sound, images, text and the image editor. [demos/README.md](../demos/README.md) lists them all and says
+  how to run them.

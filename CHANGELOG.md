@@ -65,6 +65,12 @@
   web's encodings, and host names. C has `BK_DATA_HTML` in every `bk_data_*` call that takes a format, but for the streaming
   writer, and `bk_html_*`, `bk_data_query`, `bk_css_*`, `bk_url_*`, `bk_idna_*` and `bk_encoding_*` with `-DBK_HTML`. No struct of
   0.36 changed; an element's `BkDataValue.i`, 0 before, now tells HTML's elements from XML's.
+- All the text inside a node, as a page's `textContent`: `Node::text_content`, C's `bk_data_node_text_content` and Python's
+  `Node.text_content`, for XML too.
+- HTML pages may be 4,096 levels deep by default (`max_depth`; JSON and XML stay at 256), as each tag that a page leaves open can
+  make it deeper. Selectors take no longer in deep pages, `:lang()`, `:dir()` and `:disabled` included.
+- A guide, [docs/web.md](docs/web.md), a chapter on web pages in the three tutorials (19; those after it move up by one), and
+  the page_lab demo in the three languages (`demos/web/`), which write the same files.
 - Rust: `data::Value`, `data::Event` and `data::Format` have a new variant for HTML and `WriteOptions` a new field: a `match`
   or a literal that lists them all needs one more line.
 - The license line gains `BSD-3-Clause`, for the standards' tables of encodings and references; the notice is in the wheel too.
