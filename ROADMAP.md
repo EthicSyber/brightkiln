@@ -83,22 +83,17 @@ docs and a demo.
 - **0.36.1, wheels and a website** (done): `pip install brightkiln` on macOS, Windows and Linux, the GPU renderer included;
   the documentation as a website; CI on the three systems, and the faults it found; fewer dropped sound blocks; small gaps
   between the languages closed (measuring sound, saving as a save dialog says, names for grab modes and controllers).
+- **0.37.0, Web Kiln I** (done): HTML, CSS and URLs as data, and before them 1 one set of modifier bits and 2 windows on winit
+  0.30. 3 web documents: the WHATWG's 40 encodings; HTML's tokenizer and tree construction to the letter of the standard, as a
+  data format on `Document` and as a stream, with fragments, the standard serializer and limits; CSS Syntax 3 as data and Selectors
+  4 for `query` and `query_all`; URLs, and host names by UTS #46; all of it proven by html5lib-tests, web-platform-tests,
+  css-parsing-tests and Unicode's own tests, and fuzzed; C and Python; a guide, a tutorial chapter and the page_lab demo in the
+  three languages.
 
 ## Next, in order
 
 Each version is about five pieces, agreed at its start; the order can change as needs show up.
 
-- **0.37.0, Web Kiln I: HTML, CSS and URLs as data** (and, before it, windows on a newer winit): HTML parsed to the
-  WHATWG HTML Standard: the full tokenizer (processing instructions included, as the standard has them now) and every
-  tree-construction insertion mode, including the adoption agency algorithm, foster parenting, `<template>`, foreign
-  content (SVG, MathML) and fragment parsing in a context; all named character references; encoding sniffing (BOM,
-  `<meta>`, transport) with the WHATWG Encoding Standard's decoders and encoders, the CJK multi-byte ones included;
-  the standard serializer, so parse, write and parse again give the same tree but for the cases the standard itself
-  names. CSS Syntax Level 3 (tokenizer and parser) and Selectors Level 4 matching for `query` and `query_all`; the
-  WHATWG URL Standard (parsing, relative resolution, percent-encoding). HTML a data format behind an `html` feature on
-  data's `Document` and `Event`, from Rust, C and Python, the rest in `brightkiln::web`. Proven by the whole
-  html5lib-tests suite and the Web Platform Tests subsets for tree construction, encodings, selectors and URLs, used
-  as test data only; fuzz targets for each parser; limits on depth and size against hostile input.
 - **0.38.0, Web Kiln II: pages and sites from code**: elements, attributes and stylesheets as objects; CSS as objects
   (rules, the cascade, specificity, computed values for the common properties); components and templates; an
   allowlist HTML sanitizer for untrusted input; a static site builder (pages, navigation, checked links, a sitemap)

@@ -3,6 +3,9 @@
 The versions after this one are in [ROADMAP.md](../ROADMAP.md). Each piece is one chat; its CHANGELOG bullet says what
 it did.
 
+0.37 is finished: its pieces are below, and 3h is the release. Next: 0.38, Web Kiln II, which starts with a proposal and with taking
+the `BK_UI_MOD_*` names out.
+
 0.36.1 is released (v0.36.1, 8b21346). The pieces of 0.35 and 0.36 are in the CHANGELOG, grouped by area; their open points
 are below.
 
@@ -39,13 +42,16 @@ Agreed 2026-12-27, from 8b21346:
      (`src/data/html/`, `src/data/namespace.rs`).
    - **3d** (724ee3b; passed `test_all.sh` on the Mac with 3e, CI green, 2026-12-29): CSS syntax and selectors (`src/web/css/`).
    - **3e** (842e98c, passed `test_all.sh` on the Mac, CI green, 2026-12-29): URLs and international host names (`src/web/url/`, `src/web/idna/`).
-   - **3f** (passed `test_all.sh` on the Mac, pushed 2026-12-29; CI to report): C (`src/ffi_html.rs`, `ffi_css.rs`, `ffi_url.rs`, HTML in `ffi_data.rs`) and Python
+   - **3f** (b4514c1; passed `test_all.sh` on the Mac, CI green, 2026-12-29): C (`src/ffi_html.rs`, `ffi_css.rs`, `ffi_url.rs`, HTML in `ffi_data.rs`) and Python
      (`python/brightkiln/web.py`, HTML in `data.py`).
-   - **3g** (written, to check on the Mac): `docs/web.md`, chapter 19 of the tutorials, the page_lab demo in three languages,
+   - **3g** (6b76549, with 3g2; passed `test_all.sh` on the Mac 2026-12-29): `docs/web.md`, chapter 19 of the tutorials, the page_lab demo in three languages,
      `tests/web_bench.rs`, and `text_content`, which the demo missed.
-   - **3g2** (written, to check on the Mac): HTML's own default depth, 4,096, chosen by the coordinator 2026-12-29 (the user can
+   - **3g2**: HTML's own default depth, 4,096, chosen by the coordinator 2026-12-29 (the user can
      still change it): `Limits::html_depth`, and selectors that ask what is around an element once.
-   - **3h**: the release, once 3d to 3g have passed on the Mac and in CI.
+   - **3h** (written): the release: version 0.37.0, the CHANGELOG's section dated and summed up, README, ROADMAP and the home page. It
+     goes on only after `test_all.sh` and CI have passed on 3g, and the tag `v0.37.0` only after CI has passed on 3h. The tag
+     sends the wheels to TestPyPI, installs them on five systems, and waits for the maintainer's approval before PyPI. Then
+     `cargo clean` on the Mac.
    - The standards' data and test suites, fetched 2026-12-28 with `scripts/fetch_web_data.sh` on the Mac (the sandbox cannot
      reach the standards' sites): html5lib-tests c5495c539ca8, wpt 61c600e7c939, css-parsing-tests 203ce36bffd6. Stay on
      these for the whole of 0.37.

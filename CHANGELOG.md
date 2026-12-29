@@ -1,5 +1,12 @@
 # Changelog
-## 0.37.0 (unreleased)
+## 0.37.0 (2026-12-29)
+
+Web Kiln I: web documents as data. HTML is a data format beside JSON and XML, read as browsers read it, so that the tree of any
+page, however broken, is the one they make. CSS selectors find things in it, and `brightkiln::web` has CSS as data, the web's 40
+text encodings, URLs and international host names. All of it follows the standards, is checked with their own test suites, and is
+the same from Rust, C and Python. There is no layout, no scripts and nothing is fetched. Before that, one set of modifier bits
+everywhere, and windows on a newer winit. A C program has to be built again with the new header, and may have to change what is
+listed first here; Python programs need no change.
 
 ### Moving from 0.36
 
@@ -13,6 +20,8 @@
   `bk_control_*`.
 - Rust: `Mods::bits` and `Mods::from_bits` are `u32`, no longer `u8`, and `CTRL` is 2 and `SHIFT` 1, no longer 1 and 2: check
   numbers written by hand. The constants `BK_UI_MOD_*` are `BK_MOD_*`.
+- Rust: `data::Value`, `data::Event` and `data::Format` have a new variant for HTML and `WriteOptions` a new field: a `match`
+  or a literal that lists them all needs one more line.
 - Python: nothing to change.
 
 ### Input
@@ -71,8 +80,6 @@
   make it deeper. Selectors take no longer in deep pages, `:lang()`, `:dir()` and `:disabled` included.
 - A guide, [docs/web.md](docs/web.md), a chapter on web pages in the three tutorials (19; those after it move up by one), and
   the page_lab demo in the three languages (`demos/web/`), which write the same files.
-- Rust: `data::Value`, `data::Event` and `data::Format` have a new variant for HTML and `WriteOptions` a new field: a `match`
-  or a literal that lists them all needs one more line.
 - The license line gains `BSD-3-Clause`, for the standards' tables of encodings and references; the notice is in the wheel too.
 
 ### Windows

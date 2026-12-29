@@ -2535,6 +2535,13 @@ GitHub). None of this applies on the maintainer's Mac.
   to `clang`, first in `PATH`. That also found an example that printed `bk_last_error_message` with no length: it has no zero
   at the end.
 - `tests/web_html_tree.rs` does everything with the deepest page on a stack of 128 KB, which any recursion overflows.
+
+## Releases (0.36.1, 0.37.0)
+
+- The version number is in `Cargo.toml`, `Cargo.lock`, `python/brightkiln/__init__.py` and `bk_version` in `src/lib.rs` (`test_core.py`
+  and `test_wheel.py` compare them).
+- Before a release: `scripts/build_wheel.py --lib target/release/libbrightkiln.so`, the wheel in a new venv with pytest and
+  hypothesis, and `scripts/check_wheel.py` with its Python (22 s here).
 - The version numbers were 0.36.1 since item 2, as the tag has to match `Cargo.toml`: a release after an rc changes only text.
 - `site/home.html` names versions as `{{release X.Y.Z}}`, which takes the name from ROADMAP.md: add the version there first.
 - A file on PyPI cannot be replaced: what is found after the approval goes into the next version.

@@ -25,6 +25,8 @@ What is in today:
 - **Entities**: an ECS with systems, events, a transform hierarchy, prefabs, and syncs to physics, particles and
   the camera.
 - **Data**: JSON, XML, CSV and a binary form in one value tree, streamed or mapped to your own types.
+- **Web documents**: HTML read into the same tree as browsers read it, and written; CSS selectors, CSS as data, the web's text
+  encodings, URLs and international host names, all checked with the standards' own test suites.
 - **Images**: rasters in any pixel format with their metadata; PNG and APNG, JPEG, WebP, TIFF, GIF, BMP, QOI and
   PNM read and written; filters, resampling, colour adjustments, compositing, animations, pipelines and batch runs
   over folders.
@@ -37,7 +39,7 @@ What is in today:
 - **Platform services**: the system's time zones, folders watched for changes, monitors' colour profiles, and files
   dragged out of a window to other programs.
 
-Web documents, numerics, a terminal, 3D, animation, modeling, video and more come next: see the [roadmap](ROADMAP.md).
+Pages and sites from code, numerics, a terminal, 3D, animation, modeling, video and more come next: see the [roadmap](ROADMAP.md).
 
 ## Quick start
 
@@ -796,6 +798,8 @@ These tables are why Cargo.toml's license is `(MIT OR Apache-2.0) AND Unicode-3.
   spelling. CSV reads as a flat array of rows (lists, or objects with a header), with no nesting. XML DTDs are kept
   as they are, and their entities are not expanded. In Python, plain objects (`loads_*`, `dumps_*`) cost about a
   microsecond per value; use a `Document` or a `Reader` for very large files.
+- Web documents are data: nothing is laid out or fetched, no script runs, and what CSS properties mean is not known yet (0.38).
+  There is no sanitizer for pages from people you do not trust yet (0.38). Pages may be 4,096 levels deep by default.
 - Image files load into surfaces (`bk.image.load`, `bk_surface_load`, `imageio::decode`) through brightkiln's own PNG
   and JPEG codecs as 8-bit sRGB RGBA: 16-bit and 12-bit samples are rounded to 8 bits, CMYK is converted to RGB
   and a PNG tagged as linear keeps its stored values. The `imaging` API keeps all of these as they are.

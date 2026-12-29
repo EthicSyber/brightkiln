@@ -472,7 +472,7 @@ unsafe fn text_arg<'a>(p: *const c_char, len: usize) -> Option<&'a str> {
 /// The library's version as `0x00MMmmpp` (major, minor, patch).
 #[no_mangle]
 pub extern "C" fn bk_version() -> u32 {
-    0x0000_2401
+    0x0000_2500
 }
 
 // ------------------------------------------------------------------ surfaces
