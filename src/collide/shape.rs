@@ -375,7 +375,14 @@ impl Core {
 
     /// Whether `p` is inside a polygon core (edges included); false for points and segments.
     pub fn polygon_contains(&self, p: Vec2) -> bool {
+        // (a polygon that is almost a line has sides all but parallel, which do not tell where it ends; its box does)
+        let within = |of: fn(&Vec2) -> f32| {
+            let v = of(&p);
+            self.points().iter().any(|q| of(q) <= v) && self.points().iter().any(|q| of(q) >= v)
+        };
         self.n >= 3
+            && within(|q| q.x)
+            && within(|q| q.y)
             && (0..self.n).all(|i| {
                 let (a, b) = self.edge(i);
                 is_right_of(b - a, p - a)

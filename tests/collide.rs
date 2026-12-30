@@ -524,3 +524,199 @@ proptest! {
         check_grid_against_every_shape(&shapes, cell, &probe, p, from, to);
     }
 }
+
+/// Random shapes of the kinds that rounding is worst for, against the same geometry in `f64`.
+mod extreme {
+    use super::*;
+
+    type P = (f64, f64);
+
+    struct Random(u64);
+
+    impl Random {
+        fn below(&mut self, n: u64) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 11) % n
+        }
+
+        fn unit(&mut self) -> f32 {
+            self.below(1 << 24) as f32 / (1 << 24) as f32
+        }
+
+        /// Whole numbers, numbers a hair beside them, tiny and denormal ones, and any others.
+        fn coord(&mut self, most: u64) -> f32 {
+            let whole = self.below(2 * most + 1) as f32 - most as f32;
+            let sign = if self.below(2) == 0 { 1.0 } else { -1.0 };
+            match self.below(12) {
+                0..=4 => whole,
+                5 => whole + sign * [1e-7, 1.2e-5, 1e-4, 1e-3, 1e-6, 0.01][self.below(6) as usize],
+                6 => sign * f32::from_bits(1 + self.below(4) as u32),
+                7 => sign * 10f32.powi(-(self.below(44) as i32)),
+                8 => f32::from_bits(whole.to_bits() + self.below(5) as u32),
+                9 => -0.0,
+                _ => sign * self.unit() * most as f32,
+            }
+        }
+
+        fn point(&mut self, most: u64) -> Vec2 {
+            v(self.coord(most), self.coord(most))
+        }
+
+        fn size(&mut self, most: u64) -> f32 {
+            if self.below(4) == 0 {
+                0.0
+            } else {
+                self.coord(most).abs() * if most > 10 { 0.4 } else { 1.0 }
+            }
+        }
+
+        fn shape(&mut self, most: u64) -> Shape {
+            let p = self.point(most);
+            match self.below(8) {
+                0..=2 => Shape::rect(p.x, p.y, self.size(most), self.size(most)),
+                3 => Shape::circle(p, self.size(most)),
+                4 => Shape::segment(p, self.point(most)),
+                5 => Shape::segment(p, v(p.x + self.size(most), p.y - self.size(most))),
+                6 => loop {
+                    if let Ok(s) = Shape::polygon(&[self.point(most), self.point(most), self.point(most)]) {
+                        break s;
+                    }
+                },
+                _ => {
+                    let turn = if self.below(2) == 0 { 15.0 * self.below(24) as f32 } else { self.unit() * 360.0 };
+                    let radius = 1.0 + self.unit() * (most as f32 * 0.3);
+                    Shape::Polygon(Polygon::regular(p, radius, 3 + self.below(6) as usize, turn).unwrap())
+                }
+            }
+        }
+    }
+
+    fn exact(s: &Shape) -> (Vec<P>, f64) {
+        let (mut pts, r) = hull(s);
+        pts.dedup();
+        (pts.iter().map(|p| (p.x.into(), p.y.into())).collect(), r.into())
+    }
+
+    /// The gap between `a`, moved by `m`, and `b`, or minus the depth of their overlap.
+    fn gap(a: &(Vec<P>, f64), m: P, b: &(Vec<P>, f64)) -> f64 {
+        let moved: Vec<P> = a.0.iter().map(|p| (p.0 + m.0, p.1 + m.1)).collect();
+        let r = a.1 + b.1;
+        let (mut most, mut flat) = (f64::NEG_INFINITY, true);
+        for (x, y) in [(&moved, &b.0), (&b.0, &moved)] {
+            let mut along = vec![(1.0, 0.0), (0.0, 1.0)];
+            for (i, p) in x.iter().enumerate() {
+                let q = x[(i + 1) % x.len()];
+                let (dx, dy) = (q.0 - p.0, q.1 - p.1);
+                let l = dx.hypot(dy);
+                if l > 0.0 {
+                    flat = false;
+                    along.extend([(dx / l, dy / l), (dy / l, -dx / l)]);
+                }
+            }
+            for u in along.iter().flat_map(|u| [*u, (-u.0, -u.1)]) {
+                let reach =
+                    |s: &[P], k: f64| s.iter().map(|p| k * (p.0 * u.0 + p.1 * u.1)).fold(f64::NEG_INFINITY, f64::max);
+                most = most.max(-reach(y, -1.0) - reach(x, 1.0));
+            }
+        }
+        if most <= 0.0 && !flat {
+            return most - r;
+        }
+        let mut least = f64::INFINITY;
+        for (x, y) in [(&moved, &b.0), (&b.0, &moved)] {
+            for p in x {
+                for (i, s) in y.iter().enumerate() {
+                    let e = y[(i + 1) % y.len()];
+                    let (dx, dy) = (e.0 - s.0, e.1 - s.1);
+                    let l = dx * dx + dy * dy;
+                    let t = if l > 0.0 { (((p.0 - s.0) * dx + (p.1 - s.1) * dy) / l).clamp(0.0, 1.0) } else { 0.0 };
+                    least = least.min((p.0 - s.0 - dx * t).hypot(p.1 - s.1 - dy * t));
+                }
+            }
+        }
+        least - r
+    }
+
+    /// The least gap on the way from 0 to `to` of the motion.
+    fn least_gap(a: &(Vec<P>, f64), m: P, b: &(Vec<P>, f64), to: f64) -> f64 {
+        let at = |t: f64| gap(a, (m.0 * t, m.1 * t), b);
+        let (mut lo, mut hi) = (0.0, to);
+        for _ in 0..60 {
+            let (x, y) = (lo + (hi - lo) / 3.0, hi - (hi - lo) / 3.0);
+            if at(x) <= at(y) {
+                hi = y;
+            } else {
+                lo = x;
+            }
+        }
+        at((lo + hi) / 2.0).min(at(0.0)).min(at(to))
+    }
+
+    #[test]
+    fn shapes_rounding_is_worst_for() {
+        let mut r = Random(0x9E37_79B9_7F4A_7C15);
+        for round in 0..15_000 {
+            let most = if round % 2 == 0 { 4 } else { 200 };
+            let (a, b, m) = (r.shape(most), r.shape(most), r.point(most));
+            let (ea, eb, em) = (exact(&a), exact(&b), (f64::from(m.x), f64::from(m.y)));
+            let start = gap(&ea, (0.0, 0.0), &eb);
+            let what = format!("round {round}: {a:?} by {m:?} to {b:?}, {start} apart");
+
+            let contact = collide(&a, &b);
+            assert_eq!(contact.is_some(), overlaps(&a, &b), "{what}");
+            match contact {
+                Some(c) => {
+                    assert!((f64::from(c.depth) + start).abs() < 2e-3, "{c:?} {what}");
+                    let out = exact(&a.translated(-c.normal * c.depth));
+                    assert!(gap(&out, (0.0, 0.0), &eb) > -2e-3, "{c:?} {what}");
+                }
+                None => assert!(start > -1e-3, "{what}"),
+            }
+
+            match a.cast(m, &b) {
+                None => assert!(m == Vec2::ZERO || least_gap(&ea, em, &eb, 1.0) > start.min(0.0) - 4e-3, "{what}"),
+                Some(h) if !h.start_overlap => {
+                    let t = f64::from(h.t);
+                    assert!(gap(&ea, (em.0 * t, em.1 * t), &eb) < 8e-3, "early: {h:?} {what}");
+                    assert!(least_gap(&ea, em, &eb, t) > -4e-3, "late: {h:?} {what}");
+                    let away = (em.0 * t + 10.0 * f64::from(h.normal.x), em.1 * t + 10.0 * f64::from(h.normal.y));
+                    assert!(gap(&ea, away, &eb) > 9.98 && m.dot(h.normal) < 1e-3, "normal: {h:?} {what}");
+                }
+                Some(h) => assert!(h.t == 0.0 && start < 1e-3, "{h:?} {what}"),
+            }
+
+            let (from, to) = (r.point(most), r.point(most));
+            let ray = exact(&Shape::segment(from, to));
+            let what = format!("round {round}: {from:?} to {to:?}, {b:?}");
+            match b.raycast(from, to) {
+                None => assert!(gap(&ray, (0.0, 0.0), &eb) > -1e-3, "{what}"),
+                Some(h) => {
+                    let at = gap(&exact(&Shape::circle(h.point, 0.0)), (0.0, 0.0), &eb);
+                    assert!(if h.inside { at < 1e-3 } else { at.abs() < 4e-3 }, "{h:?} {at} {what}");
+                    assert!(h.normal.dot(to - from) < 1e-3, "{h:?} {what}");
+                }
+            }
+
+            let mut all = vec![b];
+            all.extend((0..r.below(5)).map(|_| r.shape(most)));
+            let cell = [4.0, 32.0, 100.0][r.below(3) as usize];
+            check_grid_against_every_shape(&all, cell, &a, from, from, to);
+            let least =
+                |s: &(Vec<P>, f64)| all.iter().map(|b| gap(s, (0.0, 0.0), &exact(b))).fold(f64::INFINITY, f64::min);
+            let before = least(&ea);
+            if before > -0.02 {
+                let mut g = SpatialGrid::new(cell).unwrap();
+                for s in &all {
+                    g.insert(*s, 0).unwrap();
+                }
+                let slid = g.move_and_slide(&a, m, &SlideOptions::default(), |_| true);
+                // Pushed out of one shape, it can end in the next: at most 4 times, each time a skin further.
+                let deep = if before > 0.0 { 0.02 } else { 0.061 };
+                let after = least(&exact(&a.translated(slid.delta)));
+                assert!(after > -deep, "{after}: {a:?} by {m:?} among {all:?}: {slid:?}");
+            }
+        }
+    }
+}

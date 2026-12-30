@@ -49,6 +49,7 @@
 //! ```
 
 mod cast;
+mod exact;
 mod grid;
 mod narrow;
 mod ray;

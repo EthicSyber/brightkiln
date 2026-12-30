@@ -4,6 +4,7 @@
 //! the incident edge clipped against the reference face gives up to two contact points. When they do not, the
 //! closest points between them decide (only shapes with a radius can still overlap then).
 
+use super::exact::{self, V};
 use super::shape::Core;
 use super::{Contact, Vec2};
 
@@ -65,7 +66,7 @@ fn min_along(c: &Core, u: Vec2) -> f32 {
 }
 
 /// The closest pair of points (on `a`, on `b`) of two cores that do not overlap.
-pub(crate) fn closest_pair(a: &Core, b: &Core) -> (Vec2, Vec2) {
+fn closest_pair(a: &Core, b: &Core) -> (Vec2, Vec2) {
     let mut best = (f32::INFINITY, a.v[0], b.v[0]);
     for &p in a.points() {
         let q = b.closest_on_boundary(p);
@@ -92,8 +93,23 @@ enum Class {
     Rounded(Vec2, Vec2),
 }
 
+/// Whether the boxes of two cores are more than `r` apart. The sides of a polygon that is almost a line are all but parallel and do not
+/// tell where it ends, so this does.
+fn apart(a: &Core, b: &Core, r: f32) -> bool {
+    let range = |c: &Core, of: fn(&Vec2) -> f32| {
+        c.points().iter().map(of).fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)))
+    };
+    [(|p: &Vec2| p.x) as fn(&Vec2) -> f32, |p| p.y].into_iter().any(|of| {
+        let ((a0, a1), (b0, b1)) = (range(a, of), range(b, of));
+        b0 - a1 > r || a0 - b1 > r
+    })
+}
+
 fn classify(a: &Core, b: &Core) -> Class {
     let r = a.r + b.r;
+    if apart(a, b, r) {
+        return Class::Apart;
+    }
     let mut best: Option<(f32, Axis, bool)> = None;
     let (ax_a, na) = axes(a);
     for ax in &ax_a[..na] {
@@ -112,7 +128,7 @@ fn classify(a: &Core, b: &Core) -> Class {
     match best {
         // The separation along an axis is never more than the distance between the cores.
         Some((sep, _, _)) if sep > r => Class::Apart,
-        Some((sep, ax, is_a)) if sep <= 0.0 => Class::Cores(sep, ax, is_a),
+        Some((sep, ax, is_a)) if sep <= 0.0 && !apart(a, b, 0.0) => Class::Cores(sep, ax, is_a),
         _ => {
             let (pa, pb) = closest_pair(a, b);
             if (pb - pa).length_squared() > r * r {
@@ -134,7 +150,14 @@ pub(crate) fn collide(a: &Core, b: &Core) -> Option<Contact> {
         Class::Rounded(pa, pb) => {
             let delta = pb - pa;
             let d = delta.length();
-            let n = delta.normalized().unwrap_or(FALLBACK_NORMAL);
+            let n = if d > 1e-3 * exact::extent(a, b) {
+                delta.normalized()
+            } else {
+                // Too close for the difference of rounded points to have a direction.
+                let still = V::new(0.0, 0.0);
+                exact::direction(a, still, b, exact::closest(a, still, b).0).map(V::to_f32)
+            };
+            let n = n.unwrap_or(FALLBACK_NORMAL);
             let point = (pa + n * a.r + pb - n * b.r) * 0.5;
             Some(Contact { normal: n, depth: (a.r + b.r) - d, points: [point, Vec2::ZERO], point_count: 1 })
         }

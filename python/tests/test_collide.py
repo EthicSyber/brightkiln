@@ -239,6 +239,8 @@ def test_grid_raycast_finds_the_first_hit(items, x0, y0, x1, y1):
 
 @settings(max_examples=40, deadline=None)
 @given(st.lists(shapes(), max_size=10), shapes(), coord, coord)
+# (0.38: the way out of shapes this close was read from rounding errors)
+@example([co.Rect(0, -1.0000100135803223, 2, 0)], co.Segment((0, -5), (-4.523797960548069e-22, 0)), 1.0, 0.0)
 def test_slides_never_end_inside_anything(items, body, mx, my):
     with co.SpatialGrid(40) as g:
         for s in items:
@@ -247,6 +249,8 @@ def test_slides_never_end_inside_anything(items, body, mx, my):
             return  # starting inside is covered by the Rust tests
         r = g.move_and_slide(body, (mx, my))
         moved = body.translated(r.delta)
+        # Pushed out of one shape, it can end in the next: at most 4 times, each time 0.01 (the skin) further.
+        most = 0.061 if any(body.overlaps(s) for s in items) else 0.02
         for s in items:
             k = moved.collide(s)
-            assert k is None or k.depth < 0.02
+            assert k is None or k.depth < most

@@ -1,10 +1,12 @@
 //! Sweeping one shape along a straight motion against another: the time of impact.
 //!
-//! Conservative advancement on the cores: the closest points of the two cores give a separating line, and the
+//! Between shapes with straight sides, the faces give the time and the normal at once ([`exact::meet`]). With a radius, it is
+//! conservative advancement on the cores: the closest points of the two cores give a separating line, and the
 //! moving shape cannot cross it before it has closed the gap along that line, so stepping by that much is always
 //! safe. Faces meet in one or two steps; corners close in geometrically. Translation only: the distance between two
 //! convex shapes along a straight motion is convex in time, so once a step stops closing the gap it never will.
 
+use super::exact::{self, V};
 use super::narrow;
 use super::shape::{Core, Shape};
 use super::Vec2;
@@ -50,65 +52,43 @@ pub(crate) fn cast_cores(a: &Core, motion: Vec2, b: &Core) -> Option<CastHit> {
         }
         return None;
     }
-    let r = a.r + b.r;
-    let mut extent = 0.0f32;
-    for p in a.points().iter().chain(b.points()) {
-        extent = extent.max(p.x.abs()).max(p.y.abs());
+    let m = V::from(motion);
+    let faces = a.edge_count() + b.edge_count() > 0;
+    let r = f64::from(a.r) + f64::from(b.r);
+    if faces && r == 0.0 {
+        let (t, n) = exact::meet(a, m, b)?;
+        let at = exact::closest(a, m.times(t), b).1;
+        return Some(hit(t, at, n, b));
     }
-    let tol = 1e-5 * (1.0 + motion.length()) + 4e-6 * (extent + r);
-    let mut t = 0.0f32;
-    // Unit vector from the moving core toward the other, from the last step that had one.
-    let mut n = Vec2::ZERO;
-    let mut moved = *a;
-    for step in 0..MAX_STEPS {
-        if step > 0 {
-            // Rounding can carry the last step a hair into the other shape: that is the contact.
-            if let Some(c) = narrow::collide(&moved, b) {
-                return Some(CastHit { t, point: c.points()[0], normal: -n, start_overlap: false });
-            }
-        }
-        let (pa, pb) = narrow::closest_pair(&moved, b);
-        let d = pb - pa;
+    let tol = 1e-5 * (1.0 + m.length()) + 4e-6 * (f64::from(exact::extent(a, b)) + r);
+    let mut t = 0.0;
+    for _ in 0..MAX_STEPS {
+        let (d, at) = exact::closest(a, m.times(t), b);
+        let Some(n) = exact::direction(a, m.times(t), b, d) else {
+            // Two points in one place.
+            return Some(hit(t, at, m.unit()?, b));
+        };
         let gap = d.length() - r;
-        // The direction between the closest points is only trusted while they are clearly apart.
-        if gap > tol || n == Vec2::ZERO {
-            if let Some(u) = d.normalized() {
-                n = u;
-            }
-        }
-        if n == Vec2::ZERO {
-            return Some(hit(t, pb, n, b.r));
-        }
-        if gap <= tol && step > 0 {
-            // Got here by closing in, so this is the contact.
-            return Some(hit(t, pb, n, b.r));
-        }
-        let closing = motion.dot(n);
+        let closing = m.dot(n);
         if closing <= 0.0 {
             return None;
         }
         if gap <= tol {
-            return Some(hit(t, pb, n, b.r));
+            return Some(hit(t, at, n, b));
         }
-        let next = t + gap / closing;
-        if next > 1.0 {
+        t += gap / closing;
+        if t > 1.0 {
             return None;
         }
-        t = next;
-        moved = translate(a, motion * t);
     }
-    Some(hit(t, narrow::closest_pair(&moved, b).1, n, b.r))
+    let (d, at) = exact::closest(a, m.times(t), b);
+    let n = exact::direction(a, m.times(t), b, d).or(m.unit())?;
+    Some(hit(t, at, n, b))
 }
 
-fn hit(t: f32, pb: Vec2, n: Vec2, rb: f32) -> CastHit {
-    let normal = if n == Vec2::ZERO { Vec2::new(0.0, -1.0) } else { -n };
-    CastHit { t, point: pb + normal * rb, normal, start_overlap: false }
-}
-
-fn translate(c: &Core, d: Vec2) -> Core {
-    let mut out = *c;
-    for p in &mut out.v[..out.n] {
-        *p += d;
-    }
-    out
+/// The hit at `t`, with `at` on the core of `b` and `n` the direction from `a` to `b`.
+fn hit(t: f64, at: V, n: V, b: &Core) -> CastHit {
+    let normal = n.times(-1.0);
+    let point = at.plus(normal.times(b.r.into())).to_f32();
+    CastHit { t: t as f32, point, normal: normal.to_f32(), start_overlap: false }
 }

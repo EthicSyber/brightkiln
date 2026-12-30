@@ -514,3 +514,26 @@ fn shapes_too_thin_for_the_products_hold_nothing_beside_them() {
         }
     }
 }
+
+/// A segment 4e-22 beside the end of another: the way between them was read from the rounding of their closest points, so the sweep
+/// met a floor in place of the end, and the slide then went through it.
+#[test]
+fn shapes_closer_than_rounding_meet_the_right_side() {
+    let wall = Shape::rect(0.0, -1.000_01, 2.0, 0.0);
+    let body = Shape::segment(v(0.0, -5.0), v(-4.523_798e-22, 0.0));
+    assert!(collide(&body, &wall).is_none());
+    let h = body.cast(v(1.0, 0.0), &wall).unwrap();
+    assert!(h.t < 1e-6 && h.normal.x == -1.0 && h.normal.y.abs() < 1e-6 && !h.start_overlap, "{h:?}");
+    assert!(body.cast(v(-1.0, 0.0), &wall).is_none());
+    let mut g = SpatialGrid::new(40.0).unwrap();
+    g.insert(wall, 0).unwrap();
+    let r = g.move_and_slide(&body, v(1.0, 0.0), &SlideOptions::default(), |_| true);
+    assert!(r.delta.length() < 0.02 && r.on_wall && !r.on_floor, "{r:?}");
+
+    // a ray through a triangle a millionth of a millionth thin, and one past its end
+    let sliver = Shape::polygon(&[v(-114.0, 0.0), v(-147.0, 0.0), v(0.0, -1e-15)]).unwrap();
+    let h = sliver.raycast(v(-93.0, 120.0), v(-120.0, -168.0)).unwrap();
+    assert!((h.point.y).abs() < 1e-4 && h.normal.y > 0.99, "{h:?}");
+    assert_eq!(sliver.raycast(v(20.0, 120.0), v(20.0, -168.0)), None);
+    assert!(!sliver.contains_point(v(20.0, 0.0)));
+}

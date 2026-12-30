@@ -2563,6 +2563,11 @@ GitHub). None of this applies on the maintainer's Mac.
 - `test_grid_agrees_with_testing_every_shape` failed on the Mac by chance (Hypothesis): `contains_point` said that a rectangle one
   denormal high held a point half a unit beside it, as a product underflowed to 0. The grid was right. `shapes_too_thin_...` in
   `src/collide/tests.rs` tries such sizes on every test of two shapes.
+- `test_slides_never_end_inside_anything` failed there by chance too, 4e-22 from a wall: the way to it was the difference of two rounded
+  points. After two such failures, a scratch program compared 2 million cases of the worst kinds (whole numbers and a hair beside, denormals,
+  triangles all but flat) with the same geometry in `f64`: 549 slides through something and some 2,000 other wrong answers. The cure was
+  to take differences in `f64` first (`src/collide/exact.rs`) and to let the box of a shape say where it ends. 16 million cases showed two
+  more, now fixed; `extreme` in `tests/collide.rs` does 15,000 of them. When a random test fails by chance, look for its whole kind at once.
 
 ## Markdown (0.38 4)
 

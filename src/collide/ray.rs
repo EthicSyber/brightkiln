@@ -1,6 +1,7 @@
 //! Casting a segment (a ray with an end) against a shape.
 
-use super::shape::Shape;
+use super::exact::{self, V};
+use super::shape::{Core, Shape};
 use super::Vec2;
 
 /// Where a cast first meets a shape. See [`Shape::raycast`].
@@ -30,24 +31,20 @@ impl Shape {
         let (t, normal) = match self {
             Shape::Circle(c) => {
                 // |from + dir t - c| = r, the smaller root (the start is outside, so it is the entry).
-                let m = from - c.center;
-                let a = dir.dot(dir);
-                let b = m.dot(dir);
-                let k = m.dot(m) - c.radius * c.radius;
-                let disc = b * b - a * k;
+                let (d, m, r) = (V::between(from, to), V::between(c.center, from), f64::from(c.radius));
+                let (a, b) = (d.dot(d), m.dot(d));
+                // How far the line passes from the center.
+                let off = (m.x * d.y - m.y * d.x) / a.sqrt();
+                let disc = (r - off) * (r + off);
                 if a <= 0.0 || disc < 0.0 || disc.is_nan() || b > 0.0 {
                     return None;
                 }
-                let t = (-b - disc.sqrt()) / a;
-                let point = from + dir * t;
-                (t, (point - c.center).normalized().or((-dir).normalized())?)
+                let t = (-b / a.sqrt() - disc.sqrt()) / a.sqrt();
+                let out = if r > 1e-9 * m.length() { m.plus(d.times(t)).unit() } else { None };
+                (t as f32, out.or(d.times(-1.0).unit())?.to_f32())
             }
             _ => {
-                // Clip the cast by each face's half-plane `u . x <= offset` (Cyrus-Beck). A segment is the meeting
-                // of four half-planes: both sides and both ends.
                 let core = self.core();
-                let mut planes = [(Vec2::ZERO, 0.0f32); 8];
-                let mut k = 0;
                 match core.n {
                     1 => {
                         // A point: hit only when the cast passes through it.
@@ -62,50 +59,11 @@ impl Shape {
                         }
                         return Some(RayHit { t, point: c, normal: (-dir).normalized()?, inside: false });
                     }
-                    2 => {
-                        let (a, b) = (core.v[0], core.v[1]);
-                        let d = (b - a).normalized()?;
-                        let n = Vec2::new(d.y, -d.x);
-                        planes[0] = (n, a.dot(n));
-                        planes[1] = (-n, -a.dot(n));
-                        planes[2] = (d, b.dot(d));
-                        planes[3] = (-d, -a.dot(d));
-                        k = 4;
-                    }
-                    n => {
-                        for i in 0..n {
-                            let (a, b) = core.edge(i);
-                            let u = Vec2::new(b.y - a.y, a.x - b.x).normalized()?;
-                            planes[k] = (u, a.dot(u));
-                            k += 1;
-                        }
+                    _ => {
+                        let (t, n) = exact::meet(&Core::new(&[from], 0.0), V::between(from, to), &core)?;
+                        (t as f32, n.times(-1.0).to_f32())
                     }
                 }
-                let (mut t_in, mut t_out) = (0.0f32, 1.0f32);
-                let mut normal = None;
-                for &(u, offset) in &planes[..k] {
-                    let denom = u.dot(dir);
-                    let num = offset - u.dot(from);
-                    if denom == 0.0 {
-                        if num < 0.0 {
-                            return None;
-                        }
-                        continue;
-                    }
-                    let t = num / denom;
-                    if denom < 0.0 {
-                        if normal.is_none() || t > t_in {
-                            t_in = t.max(t_in);
-                            normal = Some(u);
-                        }
-                    } else if t < t_out {
-                        t_out = t;
-                    }
-                }
-                if t_in > t_out || t_in.is_nan() || t_out.is_nan() {
-                    return None;
-                }
-                (t_in, normal?)
             }
         };
         if !(0.0..=1.0).contains(&t) {

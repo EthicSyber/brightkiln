@@ -26,6 +26,9 @@
 
 - `Shape::contains_point`, and `query_point` and `raycast` with it, no longer find a point in a rectangle or polygon that is only beside
   it, when the shape is thinner than about 1e-37. All other results are the same, bit for bit.
+- Sweeps, rays and contacts of shapes that all but touch (closer than about a millionth of their coordinates), or that are all but a
+  line, are right: a move could go through a wall that it started next to, as the direction to the wall was read from rounding errors.
+  They are worked out in `f64` now, so times, points and normals of other sweeps and rays can differ from 0.37's in their last digits.
 
 ### Project
 
