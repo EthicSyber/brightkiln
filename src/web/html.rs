@@ -293,6 +293,35 @@ impl Element {
     }
 }
 
+/// Adds something at the end of an element, or of a document's root array, that is there already. Gives the first node that was added, if
+/// any was. If it fails, nothing changes.
+pub(crate) fn add_child(doc: &mut Document, parent: NodeId, child: Child) -> Result<Option<NodeId>, DataError> {
+    let n = doc.node(parent).ok_or_else(|| DataError::plain("there is no such node"))?;
+    let place = match (n.kind(), n.html_namespace(), n.name()) {
+        (Kind::Array, ..) => el("div"),
+        (Kind::Element, Some(space), Some(name)) => Element::new(space, name),
+        (kind, ..) => return Err(DataError::plain(format!("nothing can be added to {}", kind.name()))),
+    };
+    let before = n.len();
+    let done = place.child(child).fill(doc, parent);
+    if done.is_err() {
+        while let Some(last) = doc.node(parent).filter(|n| n.len() > before).and_then(|n| n.at(before)) {
+            let last = last.id();
+            doc.remove(last)?;
+        }
+    }
+    done.map(|()| doc.node(parent).and_then(|n| n.at(before)).map(|n| n.id()))
+}
+
+/// The language and name of an element as it is written here: `p`, `svg circle`, `math mi`.
+pub(crate) fn split_name(name: &str) -> (HtmlNamespace, &str) {
+    match name.split_once(' ') {
+        Some(("svg", name)) => (HtmlNamespace::Svg, name),
+        Some(("math", name)) => (HtmlNamespace::MathMl, name),
+        _ => (HtmlNamespace::Html, name),
+    }
+}
+
 /// An element's name as [`Document::read_html_fragment`] takes it.
 pub(super) fn context(space: HtmlNamespace, name: &str) -> String {
     match space {

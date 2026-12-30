@@ -3675,6 +3675,97 @@
 #define BK_IDNA_STRICT 31
 #endif
 
+#if defined(BK_HTML)
+/**
+ * `bk_sanitizer_set_flags`: keep addresses that go by the page they are on, such as `/a` and `#top` (the one that is on at first).
+ */
+#define BK_SANITIZE_RELATIVE 1
+#endif
+
+#if defined(BK_HTML)
+/**
+ * `bk_sanitizer_set_flags`: keep comments.
+ */
+#define BK_SANITIZE_COMMENTS 2
+#endif
+
+#if defined(BK_HTML)
+/**
+ * `bk_sanitizer_set_flags`: keep `data-` attributes. Some script libraries run what is in theirs.
+ */
+#define BK_SANITIZE_DATA_ATTRIBUTES 4
+#endif
+
+#if defined(BK_HTML)
+/**
+ * `bk_sanitizer_set_flags`: keep what is in elements that are not on the list, such as the text of a `<font>`.
+ */
+#define BK_SANITIZE_KEEP_TEXT 8
+#endif
+
+#if defined(BK_HTML)
+/**
+ * `bk_markdown_new`: tables, rows with `|` between the cells.
+ */
+#define BK_MARKDOWN_TABLES 1
+#endif
+
+#if defined(BK_HTML)
+/**
+ * `bk_markdown_new`: `~~this~~` as text that is struck out.
+ */
+#define BK_MARKDOWN_STRIKETHROUGH 2
+#endif
+
+#if defined(BK_HTML)
+/**
+ * `bk_markdown_new`: `- [ ]` and `- [x]` as items with a box.
+ */
+#define BK_MARKDOWN_TASK_LISTS 4
+#endif
+
+#if defined(BK_HTML)
+/**
+ * `bk_markdown_new`: links of `https://a.org`, `www.a.org` and `me@a.org` where they are in the text.
+ */
+#define BK_MARKDOWN_BARE_LINKS 8
+#endif
+
+#if defined(BK_HTML)
+/**
+ * `bk_markdown_new`: headings get an `id` made from their words, as GitHub names them.
+ */
+#define BK_MARKDOWN_HEADING_IDS 16
+#endif
+
+#if defined(BK_HTML)
+/**
+ * `bk_markdown_new`: CommonMark and nothing else.
+ */
+#define BK_MARKDOWN_COMMONMARK 0
+#endif
+
+#if defined(BK_HTML)
+/**
+ * `bk_markdown_new`: CommonMark with GitHub's additions, all of the above but the headings' ids.
+ */
+#define BK_MARKDOWN_DEFAULT 15
+#endif
+
+#if defined(BK_HTML)
+/**
+ * The values of `BkSitePage`'s `in_menu`, `in_sitemap` and `in_search` beside 0 (no) and 1 (yes): yes, but not for `404.html`.
+ */
+#define BK_SITE_USUAL 2
+#endif
+
+#if defined(BK_HTML)
+/**
+ * `BkWebIcons.theme`: the browser's own colours.
+ */
+#define BK_WEB_NO_COLOR 4294967295
+#endif
+
 /**
  * Bare DEFLATE data (`bk_deflate` / `bk_inflate`'s `format`).
  */
@@ -5718,6 +5809,13 @@ typedef struct BkImgView BkImgView;
  */
 typedef struct BkLayout BkLayout;
 
+#if defined(BK_HTML)
+/**
+ * Makes HTML from Markdown. Free with `bk_markdown_free`.
+ */
+typedef struct BkMarkdown BkMarkdown;
+#endif
+
 #if defined(BK_AUDIO)
 /**
  * A mixer: sounds, voices, buses, a limiter and effects. Made with `bk_mixer_new`, or taken from an output with
@@ -5741,11 +5839,32 @@ typedef struct BkPhysicsWorld BkPhysicsWorld;
  */
 typedef struct BkRichText BkRichText;
 
+#if defined(BK_HTML)
+/**
+ * Cleans HTML from people you do not trust: it has a list of what is kept. Free with `bk_sanitizer_free`.
+ */
+typedef struct BkSanitizer BkSanitizer;
+#endif
+
+#if defined(BK_HTML)
+/**
+ * A site to be built. Free with `bk_site_free`.
+ */
+typedef struct BkSite BkSite;
+#endif
+
 #if defined(BK_AUDIO)
 /**
  * A soundboard: pads over one mixer.
  */
 typedef struct BkSoundboard BkSoundboard;
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Templates that use each other, by name. Free with `bk_templates_free`.
+ */
+typedef struct BkTemplates BkTemplates;
 #endif
 
 /**
@@ -5779,6 +5898,13 @@ typedef struct BkUiRow BkUiRow;
  * A URL, always a whole one. Free with `bk_url_free`.
  */
 typedef struct BkUrl BkUrl;
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Files that were made for a site, and what shows them on a page. Free with `bk_web_files_free`.
+ */
+typedef struct BkWebFiles BkWebFiles;
 #endif
 
 /**
@@ -8892,6 +9018,279 @@ typedef struct {
    */
   uint8_t has_fragment;
 } BkUrlInfo;
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Makes the element for a block of code (`bk_markdown_set_code_blocks`).
+ *
+ * The callbacks here and in `bk_site_set_layout` run on the thread of the call that needs them, and while they run, no handle is locked: they
+ * may use the whole library. What they change in the handle that they belong to counts from the next call on.
+ */
+typedef struct {
+  /**
+   * Handed back to every callback.
+   */
+  void *user;
+  /**
+   * Gets what is written behind the fence (`rust` and what follows it; empty if there is nothing) and the code, both UTF-8 and not ended
+   * by a zero. To take the block, make a document with what is to be there, put it in `*out_doc` and return 1: the library frees
+   * it. Return 0 for the usual `<pre>`, or a negative number to give up.
+   */
+  int32_t (*make)(void *user,
+                  const char *info,
+                  size_t info_len,
+                  const char *code,
+                  size_t code_len,
+                  BkDataDoc **out_doc);
+  /**
+   * Called once when the callback is not needed any more (may be null).
+   */
+  void (*release)(void *user);
+} BkMarkdownCode;
+#endif
+
+#if defined(BK_HTML)
+/**
+ * What a page has beside its address, title and text. Fill it with `bk_site_page_default` first, `struct_size` included. Texts are
+ * UTF-8 with their lengths; null is for "not given".
+ */
+typedef struct {
+  /**
+   * `sizeof(BkSitePage)` as the caller's header has it (`bk_site_page_default` sets it).
+   */
+  size_t struct_size;
+  /**
+   * Its name in menus, if that is not its title.
+   */
+  const char *menu_title;
+  /**
+   * The length of `menu_title` in bytes.
+   */
+  size_t menu_title_len;
+  /**
+   * What it is about, which search engines show (not given: the start of its first paragraph).
+   */
+  const char *description;
+  /**
+   * The length of `description` in bytes.
+   */
+  size_t description_len;
+  /**
+   * The file it was written in, such as `docs/clay.md`, by which links in other files name it. Links in the page's own text then start
+   * from that file.
+   */
+  const char *source;
+  /**
+   * The length of `source` in bytes.
+   */
+  size_t source_len;
+  /**
+   * The address of the page that it is under in the menu (not given: the one whose address its own starts with).
+   */
+  const char *under;
+  /**
+   * The length of `under` in bytes.
+   */
+  size_t under_len;
+  /**
+   * The day of its last change, `2026-12-30`, for the sitemap.
+   */
+  const char *changed;
+  /**
+   * The length of `changed` in bytes.
+   */
+  size_t changed_len;
+  /**
+   * Anything its layout needs to know, which is copied (may be null).
+   */
+  const BkDataDoc *data;
+  /**
+   * 1: it is under no page in the menu (`under` is not looked at).
+   */
+  uint32_t under_none;
+  /**
+   * Whether it is in the menu, and so has pages before and after it: 0, 1 or `BK_SITE_USUAL`, the default.
+   */
+  uint32_t in_menu;
+  /**
+   * Whether the sitemap has it (as `in_menu`).
+   */
+  uint32_t in_sitemap;
+  /**
+   * Whether the search index has it (as `in_menu`).
+   */
+  uint32_t in_search;
+  /**
+   * 1: it is the first page of a part, such as a book: it has no page before it, and the last one under it has none after it.
+   */
+  uint32_t starts_part;
+} BkSitePage;
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Makes the pages of a site (`bk_site_set_layout`). What holds for `BkMarkdownCode`'s callbacks holds for these.
+ */
+typedef struct {
+  /**
+   * Handed back to every callback.
+   */
+  void *user;
+  /**
+   * Makes a page from `view`, which the library frees after the call. It has what the templates of a site get:
+   *
+   * | Name | What it is |
+   * |---|---|
+   * | `site` | `name`, `url`, `lang` |
+   * | `page` | `title`, `description`, `address`, `url`, `data` |
+   * | `body` | what is in the page, as HTML (`bk_html_add_trusted`) |
+   * | `menu`, `trail` | lists of `title`, `link`, `here`, `inside` |
+   * | `previous`, `next` | `title` and `link`, or null |
+   * | `headings` | a list of `id`, `level`, `text`, `link` |
+   *
+   * Put a new document with the page (`bk_html_page`) in `*out_page` and return 1: the library frees it. Return 0 for the plain layout,
+   * or a negative number to give up.
+   */
+  int32_t (*make)(void *user, const BkDataDoc *view, BkDataDoc **out_page);
+  /**
+   * Called once when the callback is not needed any more (may be null).
+   */
+  void (*release)(void *user);
+} BkSiteLayout;
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Says where links lead that name a file no page was made from (`bk_site_set_elsewhere`).
+ */
+typedef struct {
+  /**
+   * Handed back to every callback.
+   */
+  void *user;
+  /**
+   * Gets the file, from the folder that all sources are in, and what is after the `#` (both UTF-8, not ended by a zero). Write up to
+   * `cap` bytes of the link to `buf` and its full length to `*len`, and return 1; if it did not fit, the call comes again with
+   * more room. Return 0 if it leads nowhere, or a negative number to give up.
+   */
+  int32_t (*find)(void *user,
+                  const char *file,
+                  size_t file_len,
+                  const char *place,
+                  size_t place_len,
+                  char *buf,
+                  size_t cap,
+                  size_t *len);
+  /**
+   * Called once when the callback is not needed any more (may be null).
+   */
+  void (*release)(void *user);
+} BkSiteElsewhere;
+#endif
+
+#if defined(BK_HTML)
+/**
+ * How a picture is made into files of several sizes. Fill it with `bk_web_picture_default` first, `struct_size` included.
+ */
+typedef struct {
+  /**
+   * `sizeof(BkWebPicture)` as the caller's header has it (`bk_web_picture_default` sets it).
+   */
+  size_t struct_size;
+  /**
+   * The widths in pixels (null, the default: 480, 960, 1440 and 1920). A picture is never made larger.
+   */
+  const uint32_t *widths;
+  /**
+   * How many `widths` there are.
+   */
+  size_t width_count;
+  /**
+   * How wide the page shows it, as `sizes` in HTML says it: `(max-width: 40em) 100vw, 40em` (null, the default: `100vw`).
+   */
+  const char *sizes;
+  /**
+   * The length of `sizes` in bytes.
+   */
+  size_t sizes_len;
+  /**
+   * The quality of WebP and JPEG, 1 to 100 (80 by default).
+   */
+  uint32_t quality;
+  /**
+   * 1: keep every pixel, for drawings and screenshots (0 by default).
+   */
+  uint32_t lossless;
+  /**
+   * 1, the default: browsers fetch it only when it is about to be seen. 0 is for what is at the top of a page.
+   */
+  uint32_t lazy;
+} BkWebPicture;
+#endif
+
+#if defined(BK_HTML)
+/**
+ * A picture for a sheet of sprites.
+ */
+typedef struct {
+  /**
+   * Its name, which becomes part of a CSS class: ASCII letters, digits, `-` and `_`.
+   */
+  const char *name;
+  /**
+   * The length of `name` in bytes.
+   */
+  size_t name_len;
+  /**
+   * The picture.
+   */
+  const BkImgRaster *raster;
+} BkWebSprite;
+#endif
+
+#if defined(BK_HTML)
+/**
+ * How a site's icons are made. Fill it with `bk_web_icons_default` first, `struct_size` included.
+ */
+typedef struct {
+  /**
+   * `sizeof(BkWebIcons)` as the caller's header has it (`bk_web_icons_default` sets it).
+   */
+  size_t struct_size;
+  /**
+   * The name under an icon on a home screen, where about 12 letters fit (null, the default: the site's name).
+   */
+  const char *short_name;
+  /**
+   * The length of `short_name` in bytes.
+   */
+  size_t short_name_len;
+  /**
+   * How a phone opens the site from its home screen: `browser` (null, the default), `minimal-ui`, `standalone` or `fullscreen`.
+   */
+  const char *display;
+  /**
+   * The length of `display` in bytes.
+   */
+  size_t display_len;
+  /**
+   * The same icon as an SVG picture, which new browsers show in its place (null, the default: none).
+   */
+  const char *svg;
+  /**
+   * The length of `svg` in bytes.
+   */
+  size_t svg_len;
+  /**
+   * What is behind the clear parts where phones show none, as `0xRRGGBB` (white by default).
+   */
+  uint32_t background;
+  /**
+   * The colour of the browser's own bars around the site, as `0xRRGGBB`, or `BK_WEB_NO_COLOR`, the default.
+   */
+  uint32_t theme;
+} BkWebIcons;
 #endif
 
 /**
@@ -20404,6 +20803,867 @@ int32_t bk_idna_punycode_decode(const char *s,
                                 uint8_t *buf,
                                 size_t cap,
                                 size_t *text_len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Makes a page: `<!DOCTYPE html>`, a `<head>` with the title that says it is in UTF-8 and fits a phone's screen, and an empty `<body>`.
+ * `lang` is its language, such as `de` (null: `en`). `head` and `body` get these elements' ids; both may be null. Free the
+ * document with `bk_data_doc_free`.
+ */
+int32_t bk_html_page(const char *title,
+                     size_t title_len,
+                     const char *lang,
+                     size_t lang_len,
+                     BkDataDoc **out_doc,
+                     uint32_t *head,
+                     uint32_t *body);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Adds an element at the end of what is in `parent`: `p`, or `svg circle` and `math mi` for those of SVG and MathML. It gets the attributes
+ * and, if `s` is not null, that text. Its id goes to `*out_node` (may be null).
+ *
+ * `parent` is an element, or 0 for the top of the document: then a new document (`bk_data_doc_new`) holds a part of a page. All
+ * text is escaped when the page is written. What HTML has no way to write is `BK_ERR_INVALID`, and nothing is added.
+ */
+int32_t bk_html_add(BkDataDoc *doc,
+                    uint32_t parent,
+                    const char *name,
+                    size_t name_len,
+                    const BkDataAttr *attrs,
+                    size_t attr_count,
+                    const char *s,
+                    size_t len,
+                    uint32_t *out_node);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Adds text at the end of what is in `parent` (as for `bk_html_add`).
+ */
+int32_t bk_html_add_text(BkDataDoc *doc,
+                         uint32_t parent,
+                         const char *s,
+                         size_t len,
+                         uint32_t *out_node);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Adds a comment at the end of what is in `parent` (as for `bk_html_add`).
+ */
+int32_t bk_html_add_comment(BkDataDoc *doc,
+                            uint32_t parent,
+                            const char *s,
+                            size_t len,
+                            uint32_t *out_node);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Adds ready-made HTML at the end of what is in `parent`, read as in that place. It becomes part of the page as it is, scripts and all:
+ * only for HTML that you trust (`bk_sanitizer_clean` is for other). `*out_node` (may be null) gets the first node of it, or 0.
+ */
+int32_t bk_html_add_trusted(BkDataDoc *doc,
+                            uint32_t parent,
+                            const char *s,
+                            size_t len,
+                            uint32_t *out_node);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Adds a copy of all that is in another document, such as `bk_markdown_to_document` makes, at the end of what is in `parent`.
+ * `*out_node` (may be null) gets the first node of it, or 0.
+ */
+int32_t bk_html_add_document(BkDataDoc *doc,
+                             uint32_t parent,
+                             const BkDataDoc *other,
+                             uint32_t *out_node);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Adds classes, separated by spaces, that the element does not have yet.
+ */
+int32_t bk_html_add_class(BkDataDoc *doc, uint32_t elem, const char *classes, size_t len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Takes classes, separated by spaces, away from an element.
+ */
+int32_t bk_html_remove_class(BkDataDoc *doc, uint32_t elem, const char *classes, size_t len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * 1 if the element has the class, else 0.
+ */
+int32_t bk_html_has_class(const BkDataDoc *doc, uint32_t elem, const char *class_name, size_t len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Sets a CSS property in the element's `style`. The value is one value and no more, which can end in `!important`: a text that would
+ * end the declaration is `BK_ERR_INVALID`.
+ */
+int32_t bk_html_set_style(BkDataDoc *doc,
+                          uint32_t elem,
+                          const char *property,
+                          size_t property_len,
+                          const char *value,
+                          size_t value_len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Takes a CSS property out of the element's `style`: 1 if it was there, else 0.
+ */
+int32_t bk_html_remove_style(BkDataDoc *doc,
+                             uint32_t elem,
+                             const char *property,
+                             size_t property_len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Writes the value of a CSS property in the element's own `style`, without `!important` (up to `cap` bytes, full length to `*len`): 1, or
+ * 0 if it is not there. `important` (may be null) gets 1 if it is `!important`, else 0. Style sheets are not looked at.
+ */
+int32_t bk_html_style(const BkDataDoc *doc,
+                      uint32_t elem,
+                      const char *property,
+                      size_t property_len,
+                      uint8_t *buf,
+                      size_t cap,
+                      size_t *len,
+                      uint32_t *important);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Checks that browsers read the subtree at `node`, once it is written, as the same tree: 1, or 0 with the first place that comes out
+ * otherwise written to `buf` (up to `cap` bytes, full length to `*len`), such as `p > div: browsers read this as another tree`. HTML has rules
+ * for what can be where, and text cannot say it all. `node` 0 is the whole document.
+ */
+int32_t bk_html_check(const BkDataDoc *doc,
+                      uint32_t node_id,
+                      uint8_t *buf,
+                      size_t cap,
+                      size_t *len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Writes a rule of a style sheet as CSS (up to `cap` bytes, full length to `*len`), ending in a line end: the `selectors`, then its
+ * properties with their values, then `inside`, which is the text of rules in it (may be null). A sheet is the text of its rules, one after
+ * the other. A selector or a value that would end the rule, or hold more than it should, is `BK_ERR_INVALID`.
+ */
+int32_t bk_css_rule(const char *selectors,
+                    size_t selectors_len,
+                    const BkDataAttr *properties,
+                    size_t property_count,
+                    const char *inside,
+                    size_t inside_len,
+                    uint8_t *buf,
+                    size_t cap,
+                    size_t *len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Writes an at-rule as `bk_css_rule` does: its `name` without the `@`, and its conditions (`prelude`, may be null). With no properties
+ * and `inside` null it ends in a `;`, as an `@import` does; else it has a block.
+ */
+int32_t bk_css_at_rule(const char *name,
+                       size_t name_len,
+                       const char *prelude,
+                       size_t prelude_len,
+                       const BkDataAttr *properties,
+                       size_t property_count,
+                       const char *inside,
+                       size_t inside_len,
+                       uint8_t *buf,
+                       size_t cap,
+                       size_t *len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Writes a style sheet (UTF-8) as the text for a `<style>` element, where a `</style` in one of its strings would end the element (up
+ * to `cap` bytes, full length to `*len`). The sheet is read first, so what is wrong in it is left out as browsers do.
+ */
+int32_t bk_css_style_text(const char *s,
+                          size_t s_len,
+                          uint8_t *buf,
+                          size_t cap,
+                          size_t *len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Makes a set with no templates.
+ */
+int32_t bk_templates_new(BkTemplates **out_templates);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Frees the handle (null is fine).
+ */
+int32_t bk_templates_free(BkTemplates *templates);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * How many sets of templates are live (for finding leaks).
+ */
+size_t bk_templates_live_handles(void);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Sets how templates are filled in. `schemes` are the ones that an address from a value may have, with spaces between them (null: `http
+ * https mailto`); `comments` 1 keeps the templates' comments; the limits in `data` (may be null) are for the page that is made.
+ */
+int32_t bk_templates_set_options(BkTemplates *templates,
+                                 const char *schemes,
+                                 size_t schemes_len,
+                                 uint32_t comments,
+                                 const BkDataOptions *data);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Reads a template (UTF-8) and adds it, or puts it in the place of the one with its name. It is a whole page if it starts with `<!DOCTYPE
+ * html>` or `<html`, else a part of one; for a part that goes into an element such as a `tbody` or `svg svg`, that is the `context` (null:
+ * any). Another template uses it as `<bk-name>`. What is wrong gives `BK_ERR_DECODE`, with its place in `bk_data_error_position`.
+ */
+int32_t bk_templates_add(BkTemplates *templates,
+                         const char *name,
+                         size_t name_len,
+                         const char *s,
+                         size_t len,
+                         const char *context,
+                         size_t context_len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Adds every `.html` file in a folder (`path_len` bytes of path, the system's), not in those inside it, under its name without the ending.
+ * If one cannot be read, none is added.
+ */
+int32_t bk_templates_load(BkTemplates *templates,
+                          const char *path,
+                          size_t path_len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Writes the templates' names, in order and with a line end after each (up to `cap` bytes, full length to `*len`).
+ */
+int32_t bk_templates_names(const BkTemplates *templates,
+                           uint8_t *buf,
+                           size_t cap,
+                           size_t *len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Checks that all the components that the templates use are there, with the slots that something is put in: `BK_ERR_INVALID` if not.
+ */
+int32_t bk_templates_check(const BkTemplates *templates);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Fills in the template with that name from a document's data. The new document's root is an array of what is in the page. A name that the
+ * data does not have, or a value that cannot be where it is put, is `BK_ERR_INVALID`, with its place in the template in
+ * `bk_data_error_position`.
+ */
+int32_t bk_templates_render(const BkTemplates *templates,
+                            const char *name,
+                            size_t name_len,
+                            const BkDataDoc *data,
+                            BkDataDoc **out_doc);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Makes a sanitizer with the HTML Standard's list, which has no pictures, forms or styles, or with `empty` 1 one with nothing on its list. It
+ * never keeps scripts, frames, `on...` attributes or `javascript:`.
+ */
+int32_t bk_sanitizer_new(uint32_t empty,
+                         BkSanitizer **out_sanitizer);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Frees the handle (null is fine).
+ */
+int32_t bk_sanitizer_free(BkSanitizer *sanitizer);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * How many sanitizers are live (for finding leaks).
+ */
+size_t bk_sanitizer_live_handles(void);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Keeps elements with that name (`img`, `svg image`), and these attributes on them, with spaces between them (null: none). If it keeps
+ * them already, the attributes are added. Asking for what is never kept is `BK_ERR_INVALID`, here and in the calls below, and
+ * changes nothing.
+ */
+int32_t bk_sanitizer_allow_element(BkSanitizer *sanitizer,
+                                   const char *name,
+                                   size_t name_len,
+                                   const char *attributes,
+                                   size_t attributes_len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Takes out elements with that name: with all that is in them, or with `keep_inside` 1 the element alone.
+ */
+int32_t bk_sanitizer_remove_element(BkSanitizer *sanitizer,
+                                    const char *name,
+                                    size_t name_len,
+                                    uint32_t keep_inside);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Keeps these attributes, with spaces between them, on every element. With `id` and `name`, a text can take the names that a page's scripts
+ * look for.
+ */
+int32_t bk_sanitizer_allow_attributes(BkSanitizer *sanitizer,
+                                      const char *names,
+                                      size_t len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Takes these attributes, with spaces between them, out everywhere.
+ */
+int32_t bk_sanitizer_remove_attributes(BkSanitizer *sanitizer, const char *names, size_t len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Keeps these CSS properties, with spaces between them, in `style` attributes, with values that are plain: words, numbers, colours, sums.
+ */
+int32_t bk_sanitizer_allow_styles(BkSanitizer *sanitizer,
+                                  const char *properties,
+                                  size_t len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Keeps addresses with this scheme, such as `tel` (at first `http`, `https` and `mailto`).
+ */
+int32_t bk_sanitizer_allow_scheme(BkSanitizer *sanitizer, const char *scheme, size_t len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Takes out addresses with this scheme.
+ */
+int32_t bk_sanitizer_remove_scheme(BkSanitizer *sanitizer, const char *scheme, size_t len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Gives each link this `rel`, in the place of its own: `nofollow ugc` tells search engines that the link is not yours.
+ */
+int32_t bk_sanitizer_link_rel(BkSanitizer *sanitizer,
+                              const char *rel,
+                              size_t len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Says what else is kept: `BK_SANITIZE_*` flags, in the place of those that were set.
+ */
+int32_t bk_sanitizer_set_flags(BkSanitizer *sanitizer, uint32_t flags);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Sets the limits for reading, those in `data` (null: the usual ones).
+ */
+int32_t bk_sanitizer_set_limits(BkSanitizer *sanitizer, const BkDataOptions *data);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * 1 if elements with that name are kept, else 0.
+ */
+int32_t bk_sanitizer_allows(const BkSanitizer *sanitizer, const char *name, size_t len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Cleans HTML (UTF-8) that goes into a `context` element, such as `tbody` or `svg svg` (null: a `div` or the like): up to `cap` bytes to
+ * `buf`, full length to `*clean_len`. Any text can be cleaned; only the limits are errors.
+ *
+ * `out_report` may be null. Otherwise it gets a new document: an array of the first 1,000 things that were taken out, objects with `kind`
+ * (`element` with all that was in it, `tags` without it, `attribute`, `value` for one that is on the list, or `comment`),
+ * `element`, `name` (the attribute's, or empty), `line`, `column` and `offset`.
+ */
+int32_t bk_sanitizer_clean(const BkSanitizer *sanitizer,
+                           const char *html,
+                           size_t len,
+                           const char *context,
+                           size_t context_len,
+                           uint8_t *buf,
+                           size_t cap,
+                           size_t *clean_len,
+                           BkDataDoc **out_report);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Cleans what is in an element of a page, such as its `<body>`. The element itself stays as it is.
+ */
+int32_t bk_sanitizer_clean_node(const BkSanitizer *sanitizer, BkDataDoc *doc, uint32_t elem);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Makes a reader of Markdown with `BK_MARKDOWN_*` flags.
+ */
+int32_t bk_markdown_new(uint32_t flags, BkMarkdown **out_markdown);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Frees the handle (null is fine).
+ */
+int32_t bk_markdown_free(BkMarkdown *markdown);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * How many readers of Markdown are live (for finding leaks).
+ */
+size_t bk_markdown_live_handles(void);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Lets a callback make the elements for blocks of code, to colour them (null: the usual `<pre>` again). It is copied. If this call fails, the
+ * callback is not taken and never released.
+ */
+int32_t bk_markdown_set_code_blocks(BkMarkdown *markdown,
+                                    const BkMarkdownCode *code);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Cleans all that comes out with a copy of the sanitizer (null: with none), for texts from people you do not trust.
+ */
+int32_t bk_markdown_set_sanitizer(BkMarkdown *markdown,
+                                  const BkSanitizer *sanitizer);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Sets the limits, those in `data` (null: the usual ones).
+ */
+int32_t bk_markdown_set_limits(BkMarkdown *markdown, const BkDataOptions *data);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Writes the HTML for a text (UTF-8), as goes into a `<div>` or the like (up to `cap` bytes, full length to `*html_len`). Every text is
+ * Markdown; only the limits and a callback can fail.
+ */
+int32_t bk_markdown_to_html(const BkMarkdown *markdown,
+                            const char *s,
+                            size_t len,
+                            uint8_t *buf,
+                            size_t cap,
+                            size_t *html_len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * The same as a new document, whose root is an array of what is in the text.
+ */
+int32_t bk_markdown_to_document(const BkMarkdown *markdown,
+                                const char *s,
+                                size_t len,
+                                BkDataDoc **out_doc);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Makes a site with no pages. The address is where it will be: `https://example.com/` or, in a folder of one, `https://example.com/kiln/`.
+ */
+int32_t bk_site_new(const char *address,
+                    size_t address_len,
+                    const char *name,
+                    size_t name_len,
+                    BkSite **out_site);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Frees the handle (null is fine).
+ */
+int32_t bk_site_free(BkSite *site);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * How many sites are live (for finding leaks).
+ */
+size_t bk_site_live_handles(void);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * The defaults of a page.
+ */
+int32_t bk_site_page_default(BkSitePage *page);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Adds a page at an address of the site: empty for the first, `guides/audio/`, `404.html`. What is in it is a copy of `content`, such as
+ * `bk_markdown_to_document` makes. The title is plain text; null: the text of the first `<h1>` in it. `page` has the rest (null:
+ * the defaults).
+ */
+int32_t bk_site_add_page(BkSite *site,
+                         const char *address,
+                         size_t address_len,
+                         const char *title,
+                         size_t title_len,
+                         const BkDataDoc *content,
+                         const BkSitePage *page);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Adds a file from memory: a style sheet, a script, a picture.
+ */
+int32_t bk_site_add_file(BkSite *site,
+                         const char *address,
+                         size_t address_len,
+                         const uint8_t *bytes,
+                         size_t len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Adds pictures, sprites or icons that were made (`bk_web_picture_make` and the like). For icons, every page also gets their links.
+ */
+int32_t bk_site_add_files(BkSite *site,
+                          const BkWebFiles *files);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Adds a file from disk, which is read when the site is built. The path (UTF-8) starts from the folder of `bk_site_set_folder`; it is
+ * also its name for links in pages with a `source`.
+ */
+int32_t bk_site_copy(BkSite *site,
+                     const char *path,
+                     size_t path_len,
+                     const char *address,
+                     size_t address_len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Adds all files in a folder and the folders in it, but for those whose names start with a dot. The address is empty or ends with `/`.
+ * After an error, some of the files can be in the site already.
+ */
+int32_t bk_site_copy_folder(BkSite *site,
+                            const char *path,
+                            size_t path_len,
+                            const char *address,
+                            size_t address_len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Sets the folder that the paths of `bk_site_copy` start from (at first the one the program runs in).
+ */
+int32_t bk_site_set_folder(BkSite *site,
+                           const char *path,
+                           size_t path_len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Sets the language the site is in, such as `de` (at first `en`).
+ */
+int32_t bk_site_set_lang(BkSite *site, const char *lang, size_t len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Adds a copy of all that is in a document at the end of every page's `<head>`. Its links can start with `site:`.
+ */
+int32_t bk_site_add_head(BkSite *site,
+                         const BkDataDoc *elements);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Links every page to a style sheet of the site.
+ */
+int32_t bk_site_stylesheet(BkSite *site, const char *address, size_t len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Makes each page with the template of that name, from a copy of the templates. This and `bk_site_set_layout` take each other's place.
+ */
+int32_t bk_site_set_templates(BkSite *site,
+                              const BkTemplates *templates,
+                              const char *name,
+                              size_t name_len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Lets a callback make each page (null: the plain layout again). It is copied. If this call fails, the callback is not taken and
+ * never released.
+ */
+int32_t bk_site_set_layout(BkSite *site,
+                           const BkSiteLayout *layout);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Lets a callback say where links lead that name a file no page was made from (null: they are problems, as at first). It is copied. If
+ * this call fails, the callback is not taken and never released.
+ */
+int32_t bk_site_set_elsewhere(BkSite *site,
+                              const BkSiteElsewhere *elsewhere);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Does not follow links to addresses that start with this: `reference/rust/` in the site, for pages that something else puts there, or
+ * `/shop/` beside it.
+ */
+int32_t bk_site_allow(BkSite *site,
+                      const char *start,
+                      size_t len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Sets where the search index is written (at first `search.json`; null: there is none): a JSON array with `[page's title, heading, address,
+ * text]` for each heading.
+ */
+int32_t bk_site_set_search_index(BkSite *site,
+                                 const char *address,
+                                 size_t len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Sets where the sitemap for search engines is written (at first `sitemap.xml`; null: there is none).
+ */
+int32_t bk_site_set_sitemap(BkSite *site,
+                            const char *address,
+                            size_t len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Makes every page and follows every link: 1 if nothing is wrong, else 0. `*out_report` (may be null) gets a new document, an object with
+ * `links` (how many were followed), `problems` (objects with `place`, `what`, `message`, and `kind`: `not-there`, `no-slash`, `no-place`,
+ * `leaves-site`, `bad-address`, `no-source`, `two-places`, `same-file`, `not-in-menu`, `other-tree`) and `outside` (links to other sites,
+ * which are not looked at: `place` and `link`).
+ */
+int32_t bk_site_check(const BkSite *site,
+                      BkDataDoc **out_report);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Writes one page as HTML, as it will be (up to `cap` bytes, full length to `*len`). Its links are not checked.
+ */
+int32_t bk_site_page_html(const BkSite *site,
+                          const char *address,
+                          size_t address_len,
+                          uint8_t *buf,
+                          size_t cap,
+                          size_t *len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Writes the site to a folder, which is made if there is none. With a problem that `bk_site_check` would find, it is `BK_ERR_INVALID`
+ * with all of them in `bk_last_error`, and nothing is written.
+ *
+ * Built again into the same folder, files that are the same are left alone, and those that the last build wrote and this one does not are
+ * taken away. A folder that has other things in it, and no `.brightkiln-site` from an earlier build, is refused.
+ *
+ * `*out_result` (may be null) gets a new document like `bk_site_check`'s, with `pages`, `files`, `written` and `removed` too.
+ */
+int32_t bk_site_build(const BkSite *site,
+                      const char *folder,
+                      size_t folder_len,
+                      BkDataDoc **out_result);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Opens a picture from disk (`path_len` bytes of path, the system's) as pages show it: turned as its camera says, in sRGB colours. Free it
+ * with `bk_img_raster_free`.
+ */
+int32_t bk_web_picture_open(const char *path,
+                            size_t path_len,
+                            BkImgRaster **out_raster);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * The defaults for a picture.
+ */
+int32_t bk_web_picture_default(BkWebPicture *options);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Makes a picture's files: each size as WebP, and as JPEG or PNG for older browsers. Their addresses start with `name`: `images/pot` gives
+ * `images/pot-480.webp`. `alt` says what is to be seen, for people who cannot see it (empty: it is only decoration). `options` may be null.
+ */
+int32_t bk_web_picture_make(const BkImgRaster *picture,
+                            const char *name,
+                            size_t name_len,
+                            const char *alt,
+                            size_t alt_len,
+                            const BkWebPicture *options,
+                            BkWebFiles **out_files);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Puts small pictures into one file, with a style sheet that shows each. `images/icons` gives `images/icons.webp`, `images/icons.css` and
+ * the CSS class `icons`. `scale` is how many pixels of the pictures are one of the page (1, or 2 for sharp ones on screens with small
+ * pixels); `png` 1 writes a PNG file in place of a WebP one.
+ */
+int32_t bk_web_sprites_make(const char *address,
+                            size_t address_len,
+                            const BkWebSprite *sprites,
+                            size_t count,
+                            uint32_t scale,
+                            uint32_t png,
+                            BkWebFiles **out_files);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * The defaults for a site's icons.
+ */
+int32_t bk_web_icons_default(BkWebIcons *options);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Makes the icons of a site of that name from a square picture of at least 512 pixels: `favicon.ico`, `apple-touch-icon.png`, `icon-192.png`,
+ * `icon-512.png`, `icon-maskable-512.png` and `site.webmanifest`, which belong at the start of a site. `options` may be null.
+ */
+int32_t bk_web_icons_make(const BkImgRaster *picture,
+                          const char *name,
+                          size_t name_len,
+                          const BkWebIcons *options,
+                          BkWebFiles **out_files);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Frees the handle (null is fine).
+ */
+int32_t bk_web_files_free(BkWebFiles *files);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * How many of these handles are live (for finding leaks).
+ */
+size_t bk_web_files_live_handles(void);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * How many files there are, to `*count`.
+ */
+int32_t bk_web_files_count(const BkWebFiles *files, size_t *count);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Writes a file's address in a site, such as `images/pot-480.webp` (up to `cap` bytes, full length to `*len`).
+ */
+int32_t bk_web_files_address(const BkWebFiles *files,
+                             size_t index,
+                             uint8_t *buf,
+                             size_t cap,
+                             size_t *len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Copies what is in a file (up to `cap` bytes, full length to `*len`).
+ */
+int32_t bk_web_files_bytes(const BkWebFiles *files,
+                           size_t index,
+                           uint8_t *buf,
+                           size_t cap,
+                           size_t *len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Makes a new document with what shows a picture, a `<picture>` or `<img>`, or with the links for icons, which go in a page's `<head>`. `root` is
+ * put in front of the files' addresses: `site:` on a page of a `BkSite`, else `/` or `../`. For sprites there is `bk_web_sprite_element`.
+ */
+int32_t bk_web_files_element(const BkWebFiles *files,
+                             const char *root,
+                             size_t root_len,
+                             BkDataDoc **out_doc);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Makes a new document with the element that shows a sprite. `label` says what it is or does, for people who cannot see it (empty: it is
+ * decoration, and not told).
+ */
+int32_t bk_web_sprite_element(const BkWebFiles *files,
+                              const char *name,
+                              size_t name_len,
+                              const char *label,
+                              size_t label_len,
+                              BkDataDoc **out_doc);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Where a sprite is in its sheet, in its pixels: any of `x`, `y`, `w` and `h` may be null. `index` counts as the sprites were given. The
+ * sheet's own size goes to `sheet_w` and `sheet_h` (may be null).
+ */
+int32_t bk_web_sprite_place(const BkWebFiles *files,
+                            size_t index,
+                            uint32_t *x,
+                            uint32_t *y,
+                            uint32_t *w,
+                            uint32_t *h,
+                            uint32_t *sheet_w,
+                            uint32_t *sheet_h);
 #endif
 
 /**

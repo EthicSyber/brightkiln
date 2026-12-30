@@ -38,7 +38,8 @@ def test_the_site_builds(built):
     for url in site.urls:
         text = page(out, url)
         assert text.count("<h1") == 1 and "\0" not in text, url
-        assert len(re.findall(r'aria-current="page"', text)) == (url != ""), url
+        # (in a tag: the guide on whole sites shows it in its code)
+        assert len(re.findall(r'<[^<>]* aria-current="page"', text)) == (url != ""), url
     # (the guides show templates, whose values are written the same)
     assert not re.search(r"\{\{\w+\}\}", page(out, ""))
     index = json.loads((out / "search.json").read_text(encoding="utf-8"))

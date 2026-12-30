@@ -7587,6 +7587,22 @@ Sets an attribute (an existing one keeps its place).
 
 Removes an attribute; returns whether it was there.
 
+### data.Node.add_class(classes)
+
+Adds classes, separated by spaces, that an element of a page does not have yet. `data.Node.remove_class(classes)` takes them away,
+`data.Node.has_class(name)` asks for one. (0.38)
+
+### data.Node.set_style(property, value)
+
+Sets a CSS property in an element's `style`. The value is one value and no more, which can end in `!important`; anything else is a
+`data.DataError`. `data.Node.style(property)` gives the value there (style sheets are not looked at), or None, and
+`data.Node.remove_style(property)` takes it out and says whether it was there. (0.38)
+
+### data.Node.check_html()
+
+None if browsers read this part of a page, once it is written, as the same tree; else the first place that comes out otherwise, as
+text: HTML moves a `<div>` out of a `<p>`. (0.38)
+
 ### data.Node.normalize_text()
 
 Merges adjacent text and drops empty text, through the element and everything under it.
@@ -7884,8 +7900,9 @@ tuple of 0-255 ints, written as `"#rrggbbaa"`. It cannot be instantiated.
 ## web
 
 `from brightkiln import web` (0.37): the web's encodings, CSS as data, CSS selectors, URLs and international host names, as
-browsers have them (`brightkiln::web` in Rust, `bk_encoding_*`, `bk_css_*`, `bk_url_*` and `bk_idna_*` in C). HTML itself is a
-format of [data](#data). What is wrong in a text raises `data.DataError`.
+browsers have them (`brightkiln::web` in Rust, `bk_encoding_*`, `bk_css_*`, `bk_url_*` and `bk_idna_*` in C); and what makes pages
+(0.38): [elements](#webelname-children-attrs), CSS, templates, the sanitizer, Markdown, whole sites and their pictures. HTML itself
+is a format of [data](#data). What is wrong in a text raises `data.DataError`. The [web guide](web.md) has it all with examples.
 
 ```python
 from brightkiln import data, web
@@ -7902,6 +7919,80 @@ assert (rule["text"], rule["items"][0]["text"], rule["items"][0]["important"]) =
 assert web.decode(b"caf\xe9", "latin1").text == "caf\u00e9"
 assert web.host_to_ascii("b\u00fccher.example") == "xn--bcher-kva.example"
 ```
+
+### web.el(name, *children, **attrs)
+
+An HTML element, as a `data.Element`: `web.el("a", "Red & ", web.el("b", "blue"), href="clay/", class_="wide")`. A child is a text (it is
+escaped when the page is written), a number, an element, a `data.Comment`, a `data.Document` or `data.Node`, a `web.TrustedHtml`, or a list
+of these; None, True and False are left out. In the names of attributes a `_` at the end goes and others become `-`; a dict among
+the children has attributes of any name. A value is a `str`, a number, True (the attribute alone), or None or False (no
+attribute); `class` can be a list, and `style` a dict. `data.dumps_html` writes it.
+
+- `web.svg(name, *children, **attrs)`: the same for SVG's elements.
+- `web.TrustedHtml(html)`: ready-made HTML, read as in the place it is put and kept as it is, scripts and all.
+- `web.menu_list(items)`: a menu of a site's layout as a `<ul>`.
+
+### web.page(title, *children, lang="en", description=None, stylesheets=(), css=None, scripts=(), head=())
+
+A whole page, as a `data.Document`: `.dumps("html")` writes it. The children go in its `<body>`, `head` in its `<head>`; `stylesheets`
+and `scripts` are addresses, `css` is the text of a style sheet that is put into the page.
+
+### web.css_rule(selectors, properties=None, *inside)
+
+A rule of a style sheet, as text; a sheet is its rules joined. `properties` is a dict or pairs, `inside` the texts of rules in it. No value
+or selector can get out of its place: that is a `data.DataError`. `web.css_at(name, prelude="", properties=None, *inside)` makes an
+at-rule such as `@media`, `web.css_style_text(css)` the text for a `<style>` element.
+
+### web.Templates(*, schemes=None, comments=False, **limits)
+
+Templates by name, which the [guide](web.md#making-pages-templates) describes. `add(name, text, context=None)`, `load(folder)`, `names`,
+`check()`, `render(name, data=None)` (a `data.Document`) and `render_html(name, data=None)` (a `str`), from plain objects or a
+`data.Document`; `web.Templates.live_handles()` counts.
+
+### web.Sanitizer(*, relative=True, comments=False, data_attributes=False, keep_text=False, **limits)
+
+Cleans HTML from people you do not trust, with the HTML Standard's list at first, or from `web.Sanitizer.nothing(...)` with an empty one.
+
+- `allow_element(name, *attributes)`, `remove_element(name, keep_inside=False)`, `allow_attributes(*names)`, `remove_attributes(*names)`,
+  `allow_styles(*properties)`, `allow_scheme(scheme)`, `remove_scheme(scheme)`, `link_rel(rel)`: change the list. Asking for what is
+  never kept is a `data.DataError`.
+- `clean(html, context="div")`: the clean text. `clean_report(html, context="div")`: with a list of `web.Removed` (`kind`, `element`, `attribute`,
+  `line`, `column`, `offset`). `clean_node(node)`: what is in a `data.Node`. `allows(name)`: whether an element is kept.
+
+### web.Markdown(*, tables=True, strikethrough=True, task_lists=True, bare_links=True, heading_ids=False, code_blocks=None, sanitizer=None, **limits)
+
+Markdown as HTML: `to_html(text)`, or `to_document(text)`. `web.Markdown.commonmark(...)` has GitHub's additions off. `code_blocks` is a
+function that gets what is behind the fence and the code, and returns what `web.el` takes as a child, or None for the usual; it can be
+called twice for a block. What it raises comes out of the call. `sanitizer` is a `web.Sanitizer`, of which it takes a copy.
+
+### web.Site(address, name, *, lang="en", folder=None, search_index="search.json", sitemap="sitemap.xml")
+
+A site to be built ([guide](web.md#whole-sites)).
+
+- `add(address, content, title=None, *, menu_title, description, source, under, changed, data, in_menu, in_sitemap, in_search, starts_part)`: a page.
+  `content` is what `web.el` takes; without a title it is the text of its first `<h1>`. `under=None` puts it under no page.
+- `add_file(address, content)`, `add_files(files)` (`web.WebFiles`), `copy(path, address)`, `copy_folder(path, address="")`.
+- `add_head(*elements)`, `stylesheet(address)`: in every page's `<head>`.
+- `templates(templates, name)` or `layout(function)`: what is around each page's text. The function gets a dict (`site`, `page`, `body`, `menu`,
+  `trail`, `previous`, `next`, `headings`) and returns a `web.page`, or None for the plain layout. `layout` and `elsewhere` can be decorators.
+- `elsewhere(function)`: gets a file and what is after the `#`, and returns where the link leads, or None. `allow(start)`: does not follow
+  links that start so.
+- `check()`: a `web.SiteReport` (`problems`, a list of `web.Problem` with `place`, `what`, `kind` and `message`; `outside`, a list of
+  `web.OutsideLink`; `links`). `page_html(address)`: one page. `build(folder)`: writes it all, a `web.Built` (`pages`, `files`, `written`,
+  `removed`, `outside`, `links`), or a `data.DataError` with every problem.
+
+### web.make_picture(raster, name, alt="", *, widths=None, sizes=None, quality=80, lossless=False, lazy=True)
+
+A picture's files at several widths, as `web.WebFiles`; `web.open_picture(path)` opens one as pages show it, an `imaging.Raster`.
+
+- `web.make_sprites(address, rasters, *, scale=1, png=False)`: small pictures (a dict of names to rasters) in one file, with its CSS.
+- `web.make_icons(raster, name, *, short_name=None, display=None, svg=None, background=(255, 255, 255), theme=None)`: a site's icons and its
+  manifest, from a square picture of 512 pixels or more.
+
+### web.WebFiles
+
+What these made: `files` (a list of `web.WebFile`, with `address` and `data`), `element(root="site:")` (a picture's `<picture>`),
+`links(root="site:")` (for icons), `sprite(name, label="")` (what shows one) and `sprites` (where each is). `Site.add_files` adds them.
 
 ### web.Url(text, base=None, *, encoding="utf-8")
 

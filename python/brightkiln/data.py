@@ -174,6 +174,13 @@ if _HAS_HTML:
         "bk_html_parse_fragment": [_B, _S, _B, _S, _O, _H, POINTER(_P)],
         "bk_html_set_inner": [_P, _U, _B, _S, _O, _H],
         "bk_html_inner": [_P, _U, _P, _S, _PS],
+        "bk_html_add_class": [_P, _U, _B, _S],
+        "bk_html_remove_class": [_P, _U, _B, _S],
+        "bk_html_has_class": [_P, _U, _B, _S],
+        "bk_html_set_style": [_P, _U, _B, _S, _B, _S],
+        "bk_html_remove_style": [_P, _U, _B, _S],
+        "bk_html_style": [_P, _U, _B, _S, _P, _S, _PS, _PU],
+        "bk_html_check": [_P, _U, _P, _S, _PS],
         "bk_html_write": [_P, _U, _O, _H, _P, _S, _PS],
         "bk_html_save": [_P, _U, _B, _S, _O, _H],
         "bk_html_quirks": [_P, _PU],
@@ -1570,6 +1577,56 @@ class Node:
         """Removes an element's attribute; returns whether it was there."""
         b = _text_arg(name, "name")
         return bool(_check(_L.bk_data_element_remove_attr(self._h, self.id, b, len(b))))
+
+    def add_class(self, classes):
+        """Adds classes, separated by spaces, that an element of an HTML document does not have yet."""
+        _need_html()
+        b = _text_arg(classes, "classes")
+        _check(_L.bk_html_add_class(self._h, self.id, b, len(b)))
+
+    def remove_class(self, classes):
+        """Takes classes, separated by spaces, away from an element."""
+        _need_html()
+        b = _text_arg(classes, "classes")
+        _check(_L.bk_html_remove_class(self._h, self.id, b, len(b)))
+
+    def has_class(self, name):
+        """Whether an element has the class."""
+        _need_html()
+        b = _text_arg(name, "name")
+        return bool(_check(_L.bk_html_has_class(self._h, self.id, b, len(b))))
+
+    def style(self, property):
+        """The value of a CSS property in an element's own ``style``, with ``!important`` if it is so, or None. Style sheets are not
+        looked at."""
+        _need_html()
+        b, important, there = _text_arg(property, "property"), c_uint32(), []
+
+        def call(*out):
+            there[:] = [_L.bk_html_style(self._h, self.id, b, len(b), *out, ctypes.byref(important))]
+            return there[0]
+
+        v = _out(call).decode("utf-8")
+        return v + " !important" * important.value if there[0] else None
+
+    def set_style(self, property, value):
+        """Sets a CSS property in an element's ``style``. The value is one value and no more, which can end in ``!important``: a text that
+        would end the declaration is a `data.DataError`."""
+        _need_html()
+        p, v = _text_arg(property, "property"), _text_arg(value, "value")
+        _check(_L.bk_html_set_style(self._h, self.id, p, len(p), v, len(v)))
+
+    def remove_style(self, property):
+        """Takes a CSS property out of an element's ``style``; returns whether it was there."""
+        _need_html()
+        b = _text_arg(property, "property")
+        return bool(_check(_L.bk_html_remove_style(self._h, self.id, b, len(b))))
+
+    def check_html(self):
+        """None if browsers read this node, once it is written, as the same tree; else the first place that comes out otherwise, as
+        text: ``p > div: ...``. HTML has rules for what can be where, and text cannot say it all."""
+        _need_html()
+        return _out(_L.bk_html_check, self._h, self.id).decode("utf-8") or None
 
     def normalize_text(self):
         """Merges an element's adjacent text children and drops empty ones, all the way down."""

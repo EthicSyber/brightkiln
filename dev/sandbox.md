@@ -2590,6 +2590,14 @@ GitHub). None of this applies on the maintainer's Mac.
   page's text, which can also be part of an attribute's name. It now looks at the links of the page as read.
 - `test_relative_links_resolve` leaves out blocks of code: the guide's example writes Markdown with links of its own.
 
+## C and Python for making web documents (0.38 6)
+
+- brightkiln's docs built with `web.Site` from Python and with `Site` from the scratch crate: the same 32 files, byte for byte.
+- `cc -fsanitize=address` on `tests/c/web_smoke.c` works against the release library, and finds leaks of the test's own.
+- `web_make_ffi_calls` ran 430,000 times in 8 minutes on two cores, clean, after it found that `Declaration::new` took a name with
+  U+0000, which CSS cannot write. Its build takes 9 minutes: compile the target against the C calls' types before starting it.
+- The code for making web documents, which the library has only since C calls it, is about 650 KB (`nm -CS`), of 24.8 MB.
+
 ## Releases (0.36.1, 0.37.0)
 
 - The version number is in `Cargo.toml`, `Cargo.lock`, `python/brightkiln/__init__.py` and `bk_version` in `src/lib.rs` (`test_core.py`

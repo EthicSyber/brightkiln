@@ -9,23 +9,28 @@
 
 ### Web documents
 
-- Pages made in code (Rust; C and Python follow in this version): `web::html` has elements (`el`, `svg`) and whole pages (`Page`),
+- Pages made in code: `web::html` has elements (`el`, `svg`) and whole pages (`Page`),
   and `Document` has `check_html`, which says whether browsers read a page as the tree it was made as, `add_class`, `remove_class`,
   `set_style` and `remove_style`; `web::css` makes and changes rules and declarations, whose values cannot end the rule they are in.
   `web::template` has templates: values, `bk-each`, `bk-if`, components with slots. A value stays a value: it is escaped, cannot be a
   `javascript:` address or lead a script to another site, and is refused in scripts and `on...` attributes.
-- `web::sanitize` cleans HTML from people you do not trust (Rust so far): it keeps what is on a list, the HTML Standard's at first,
+- `web::sanitize` cleans HTML from people you do not trust: it keeps what is on a list, the HTML Standard's at first,
   which can be made longer and shorter, by element, attribute, URL scheme and CSS property. Scripts, frames, `on...` attributes and
   `javascript:` cannot be put on it. What it gives is read again as browsers read it until nothing changes, and it can say what it
   took out.
-- `web::markdown` turns Markdown into HTML or a `Document` (Rust so far): CommonMark 0.31.2, all of whose examples it passes, and
+- `web::markdown` turns Markdown into HTML or a `Document`: CommonMark 0.31.2, all of whose examples it passes, and
   GitHub's tables, strikethrough, task lists and bare links. Headings can have the ids that GitHub gives them, blocks of code
   can be coloured by a function of yours, and `sanitize` cleans what others wrote. Time grows in step with the text, whatever is in it.
-- `web::site` builds whole sites (Rust so far): pages with menus, pages before and after and a list of headings, laid out plainly, by your
+- `web::site` builds whole sites: pages with menus, pages before and after and a list of headings, laid out plainly, by your
   templates or by a function; a sitemap and a search index. Every link and `#` place is followed first, in pages and style sheets, and
   nothing is written if one leads nowhere. Links can name source files, as on GitHub. `web::pictures` makes the files that pages need: a
   picture at several sizes in WebP and JPEG or PNG with its `<picture>`, sprite sheets with their CSS, and icons with `favicon.ico` and a
   manifest.
+- C and Python have all of it. C: `bk_html_page` and `bk_html_add` make pages, `bk_css_rule` rules, and `BkTemplates`, `BkSanitizer`,
+  `BkMarkdown`, `BkSite` and `BkWebFiles` are the rest, with callbacks for blocks of code, layouts and links to files that are no
+  pages. Python: `web.el`, `web.page`, `web.css_rule`, `web.Templates`, `web.Sanitizer`, `web.Markdown`, `web.Site`, `web.make_picture`,
+  `web.make_sprites` and `web.make_icons`, and `data.Node` has `add_class`, `style`, `set_style`, `check_html` and more. A site made from
+  Python is the same as one from Rust, byte for byte.
 
 ### Collisions
 

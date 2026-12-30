@@ -94,6 +94,8 @@ C_ONLY = {
     "bk_img_report_item_output_bytes",
     # Python reads a type's layout once (names, kinds, options) and finds fields by name in it
     "bk_ecs_field_index", "bk_ecs_event_field_index",
+    # Python makes pages from data.Element objects, and reads trusted HTML in its place itself
+    "bk_html_add_text", "bk_html_add_trusted",
 }
 
 

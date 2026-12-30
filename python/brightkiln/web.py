@@ -1,12 +1,15 @@
-"""Web documents (0.37): the web's encodings, CSS as data, CSS selectors, URLs and international host names, each as browsers have
-them. HTML itself is a format of `brightkiln.data`. A thin layer over the C calls ``bk_encoding_*``, ``bk_css_*``, ``bk_url_*``
-and ``bk_idna_*`` (Rust's ``brightkiln::web``).
+"""Web documents: the web's encodings, CSS as data, CSS selectors, URLs and international host names, each as browsers have them (0.37);
+and pages, style sheets, templates, clean HTML, Markdown, sites and pictures for them (0.38). HTML itself is a format of
+`brightkiln.data`. A thin layer over the C calls ``bk_encoding_*``, ``bk_css_*``, ``bk_url_*``, ``bk_idna_*``, ``bk_html_*``, ``bk_templates_*``,
+``bk_sanitizer_*``, ``bk_markdown_*``, ``bk_site_*`` and ``bk_web_*`` (Rust's ``brightkiln::web``).
 
     from brightkiln import data, web
 
     page = data.Document.parse('<nav><a href="a.html">A</a><a class=external href="//x.example">X</a></nav>', "html")
     for a in page.query_all("nav a[href]:not(.external)"):
         print(web.Url(a.attr("href"), base="https://example.com/docs/"))   # https://example.com/docs/a.html
+
+    print(web.page("Clay", web.el("h1", "Red & blue")).dumps("html"))
 
 Encodings are named by any of their labels ("utf-8", "latin1", "shift-jis"...) and come back by the standard's name. What is wrong
 in a text raises `data.DataError`, a ``ValueError``; its places are lines and columns, or bytes of the text as UTF-8.
@@ -18,6 +21,11 @@ from collections.abc import Mapping as _Mapping
 from ctypes import POINTER, Structure, c_char_p, c_int32, c_size_t, c_uint8, c_uint32, c_uint64, c_void_p
 
 from . import _L, _last_error
+from ._web_make import (  # (what makes things is in a file of its own)
+    Built, Markdown, OutsideLink, Problem, Removed, Sanitizer,
+    Site, SiteReport, Templates, TrustedHtml, WebFile, WebFiles,
+    css_at, css_rule, css_style_text, el, make_icons, make_picture,
+    make_sprites, menu_list, open_picture, page, svg,)
 from .data import (_READ_KEYS, DataError, Document, Node, _CAttr, _check, _number, _encoding, _err_text, _flag,
                    _input, _options, _Opts, _out, _query, _query_all, _root, _text_arg, _to_python, _free)
 
@@ -25,17 +33,33 @@ if not hasattr(_L, "bk_url_parse"):  # pragma: no cover - only for a library bui
     raise ImportError("this libbrightkiln was built without web documents (cargo feature \"html\")")
 
 __all__ = [
+    "Built",
     "Decoded",
     "Decoder",
     "Encoded",
     "Encoder",
+    "Markdown",
+    "OutsideLink",
+    "Problem",
+    "Removed",
+    "Sanitizer",
     "Selector",
+    "Site",
+    "SiteReport",
     "Specificity",
+    "Templates",
+    "TrustedHtml",
     "Url",
     "UrlError",
     "UrlIssue",
+    "WebFile",
+    "WebFiles",
     "check_url",
+    "css_at",
+    "css_rule",
+    "css_style_text",
     "decode",
+    "el",
     "encode",
     "encoding_from_bom",
     "encoding_from_html",
@@ -46,6 +70,12 @@ __all__ = [
     "format_query",
     "host_to_ascii",
     "host_to_unicode",
+    "make_icons",
+    "make_picture",
+    "make_sprites",
+    "menu_list",
+    "open_picture",
+    "page",
     "parse_css",
     "parse_css_components",
     "parse_css_declarations",
@@ -56,6 +86,7 @@ __all__ = [
     "punycode_encode",
     "quote_ident",
     "quote_string",
+    "svg",
 ]
 
 

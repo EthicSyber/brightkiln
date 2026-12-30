@@ -2088,6 +2088,17 @@ module others will reuse.
 - The safe part of a "maskable" icon is a circle of four fifths; the icon is made to fit into it with its corners (288 of 512 pixels).
 - Sprite sheets are packed in rows by height, at 16 widths, and the smallest is kept; places are multiples of the scale.
 
+## Making web documents from C and Python (`src/ffi_html_make.rs`, `ffi_template.rs`, `ffi_markdown.rs`, `ffi_site.rs`, `ffi_pictures.rs`, 0.38 6)
+
+- `BkDataDoc` is what all of them take and give. `web::html::add_child` adds to an element that is there, with the checks that `Element` has.
+  A call that takes a document copies it first, so that two are never locked at once.
+- Markdown readers and sites are `Arc`s in their tables. A call that runs callbacks takes the `Arc` and lets the lock go, so callbacks can use
+  the same handle; a change makes a new one, which counts from the next call on. What a `User` belongs to is released with the last `Arc`.
+- What a callback made is taken over whatever it returned (`given`), so that none is left alive.
+- Python: `_web_make.py`. An element is a `data.Element`, and `el` has the library look at what HTML has no escapes for (`<script>`, comments,
+  `<br>`), as `data.dumps_html` writes these as they are. An object holds its own callbacks (`_Held`): in a table of the module, a
+  layout that uses its own site would keep it alive for ever. What a callback raises is kept for its thread and raised by the call.
+
 ## URLs and host names (`src/web/url/`, `src/web/idna/`, 0.37 3e)
 
 - `parse.rs` is the URL Standard's basic parser, state for state and in its words, so that a change of the standard can be

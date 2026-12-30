@@ -185,7 +185,7 @@ impl<'a> PageView<'a> {
     }
 
     /// The layout of a site that has no other: a header, the menu, the text, and the headings beside it. It has no styles.
-    pub(super) fn plain(&self) -> Result<Document, DataError> {
+    pub(crate) fn plain(&self) -> Result<Document, DataError> {
         let title = match self.address().is_empty() {
             true => self.site_name().to_string(),
             false => format!("{} · {}", self.title(), self.site_name()),

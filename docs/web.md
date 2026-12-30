@@ -6,7 +6,7 @@ Pages are made too: from **elements** in code, from **templates**, and from **Ma
 whole **sites**, with their **pictures**.
 All of it is written in brightkiln, follows the standards step by step, and is held to the web's own test suites. It
 is data only: no layout, no scripts, nothing fetched. It is the same library from every language: Rust
-(`brightkiln::web`, and HTML in `brightkiln::data`), C (`bk_html_*`, `bk_css_*`, `bk_url_*` and more, with
+(`brightkiln::web`, and HTML in `brightkiln::data`), C (`bk_html_*`, `bk_css_*`, `bk_site_*`, `bk_url_*` and more, with
 `-DBK_HTML`: [C API](c-api.md#web-documents)) and Python (`brightkiln.web`: [reference](reference.md#web), and
 `brightkiln.data`: [reference](reference.md#data)).
 
@@ -31,6 +31,13 @@ In Rust it is the cargo feature `html`, on by default. Every example below is ru
 | a selector read once | `web::css::Selector` | `BkCssSelector *` | `web.Selector` |
 | a style sheet | `web::css::StyleSheet` | `bk_css_parse`, a data document | `web.parse_css`, a data document |
 | an encoding | `web::encoding::Encoding` | `BK_ENCODING_*` | its name, or any of its labels |
+| elements and pages | `web::html::el`, `Page` | `bk_html_add`, `bk_html_page` | `web.el`, `web.page` |
+| rules of CSS | `web::css::Rule` | `bk_css_rule`, `bk_css_at_rule` | `web.css_rule`, `web.css_at` |
+| templates | `web::template::Templates` | `BkTemplates *` | `web.Templates` |
+| Markdown | `web::markdown::Markdown` | `BkMarkdown *` | `web.Markdown` |
+| a site | `web::site::Site` | `BkSite *` | `web.Site` |
+| pictures for pages | `web::pictures` | `BkWebFiles *` | `web.WebFiles` |
+| cleaning HTML | `web::sanitize::Sanitizer` | `BkSanitizer *` | `web.Sanitizer` |
 | a URL | `web::url::Url` | `BkUrl *` | `web.Url` |
 | host names | `web::idna` | `bk_idna_*` | `web.host_to_ascii`, `web.host_to_unicode` |
 
@@ -108,9 +115,9 @@ int main(void) {
 - **Fragments**: the same text is read differently in different places. `<td>` means something in a `<tr>` and
   nothing in a `<div>`. A fragment is read with its context, `"tr"` or `"svg g"`; setting the inner HTML takes the
   element it is for.
-- **Namespaces**: `<svg>` and `<math>` in a page belong to other languages, which `html_namespace` tells. In Python
-  and C, elements that you make for a page have to say `"html"` themselves (`data.Element("p", {}, [], "html")`,
-  `BK_DATA_K_HTML_ELEMENT`), or read them from text.
+- **Namespaces**: `<svg>` and `<math>` in a page belong to other languages, which `html_namespace` tells. In Python and C,
+  elements for a page are made with [`web.el` and `bk_html_add`](#making-pages-elements), which say so by themselves, not with
+  `data.Element` or `bk_data_add` alone.
 - **Quirks**: `html_quirks` says whether a browser would lay the page out as very old ones did, which is what it
   does without a `<!DOCTYPE html>`.
 
@@ -272,8 +279,7 @@ assert [d["name"] for d in style["items"]] == ["color", "width"]
 
 ### Making style sheets
 
-(From Rust so far; C and Python get this and the two parts below later in 0.38.) A value is one value and no more, so
-one from a settings file cannot end the rule it is in:
+A value is one value and no more, so one from a settings file cannot end the rule it is in:
 
 ```rust
 use brightkiln::web::css::{Declaration, Rule, StyleSheet};
@@ -289,10 +295,43 @@ assert!(sheet.to_string().starts_with("h1, h2 {\n  color: black;\n  margin: 0 au
 assert!(Declaration::new("color", "red } body { display: none").is_err());
 ```
 
+```python
+from brightkiln import data, web
+
+nav = web.css_rule("nav", {"display": "none"})              # a rule is its text, and a sheet is its rules joined
+sheet = web.css_rule("h1, h2", {"color": "#c60", "margin": "0 auto"}) + web.css_at("media", "print", None, nav)
+assert sheet.startswith("h1, h2 {\n  color: #c60;\n  margin: 0 auto;\n}\n@media print {\n  nav {")
+try:
+    web.css_rule("h1", {"color": "red } body { display: none"})
+except data.DataError:
+    pass
+```
+
+```c
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+  char nav[100], print[200];
+  size_t n = 0, m = 0;
+  BkDataAttr hide[] = {{S("display"), S("none")}}, bad[] = {{S("color"), S("red } body { display: none")}};
+  if (bk_css_rule(S("nav"), hide, 1, NULL, 0, (uint8_t *)nav, sizeof nav, &n)) return 1;
+  if (bk_css_at_rule(S("media"), S("print"), NULL, 0, nav, n, (uint8_t *)print, sizeof print, &m)) return 2;
+  if (bk_css_rule(S("h1"), bad, 1, NULL, 0, NULL, 0, &n) != BK_ERR_INVALID) return 3;
+  const char *want = "@media print {\n  nav {\n    display: none;\n  }\n}\n";
+  return m == strlen(want) && memcmp(print, want, m) == 0 ? 0 : 4;
+}
+```
+
+A sheet that goes into a `<style>` is written with `to_style_text` (`css_style_text`, `bk_css_style_text`), as a `</style` in one of its
+strings would end the element. `Page` does it by itself.
+
 ## Making pages: elements
 
-`el("p")` is an element, which takes attributes, text and more elements. `Page` is a whole page, with the
-`<!DOCTYPE html>`, title, encoding and the rest that each one needs:
+`el("p")` is an element, which takes attributes, text and more elements. `Page` (`web.page`, `bk_html_page`) is a whole page, with
+the `<!DOCTYPE html>`, title, encoding and the rest that each one needs:
 
 ```rust
 use brightkiln::web::html::{el, Page};
@@ -309,13 +348,54 @@ assert!(page.to_html().unwrap().ends_with(
 ));
 ```
 
-- Text is escaped as it is written, in attributes too. `Child::trusted_html` puts in ready-made HTML as it is.
-- What cannot be written is an error at the end, from `to_document` or `to_html`: a space in a name, something in a
-  `<br>`, `</script>` in a script.
+```python
+from brightkiln import web
+from brightkiln.web import el
+
+pots = [("Salt & fire", 3), ("Clay", 0)]
+items = [el("li", name, el("em", " sold out") if left == 0 else None, class_="pot") for name, left in pots]
+page = web.page("Pots", el("h1", "Pots"), el("ul", items), lang="en", stylesheets="style.css")
+assert page.root.check_html() is None
+assert page.dumps("html").endswith(
+    '<ul><li class="pot">Salt &amp; fire</li><li class="pot">Clay<em> sold out</em></li></ul></body></html>')
+```
+
+```c
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+  BkDataDoc *page = NULL;
+  uint32_t head = 0, body = 0, list = 0;
+  if (bk_html_page(S("Pots"), S("en"), &page, &head, &body)) return 1;
+  BkDataAttr link[] = {{S("rel"), S("stylesheet")}, {S("href"), S("style.css")}}, pot[] = {{S("class"), S("pot")}};
+  if (bk_html_add(page, head, S("link"), link, 2, NULL, 0, NULL)) return 2;
+  if (bk_html_add(page, body, S("h1"), NULL, 0, S("Pots"), NULL)) return 3;
+  if (bk_html_add(page, body, S("ul"), NULL, 0, NULL, 0, &list)) return 4;
+  if (bk_html_add(page, list, S("li"), pot, 1, S("Salt & fire"), NULL)) return 5;
+
+  char text[200];
+  size_t n = 0;
+  if (bk_html_check(page, 0, (uint8_t *)text, sizeof text, &n) != 1) return 6;
+  if (bk_html_inner(page, body, (uint8_t *)text, sizeof text, &n)) return 7;
+  const char *want = "<h1>Pots</h1><ul><li class=\"pot\">Salt &amp; fire</li></ul>";
+  bk_data_doc_free(page);
+  return n == strlen(want) && memcmp(text, want, n) == 0 ? 0 : 8;
+}
+```
+
+- Text is escaped as it is written, in attributes too. `Child::trusted_html` (`web.TrustedHtml`, `bk_html_add_trusted`) puts in
+  ready-made HTML as it is.
+- What cannot be written is an error: a space in a name, something in a `<br>`, `</script>` in a script. In Rust it comes at
+  the end, from `to_document` or `to_html`; in C from the call that adds it.
+- In Python an element is a `data.Element`. `class_` is `class`, `data_id` is `data-id`, `True` is an attribute alone, `None` is none, and
+  a dict among the children has attributes of any name. `web.svg` makes SVG's elements; in C their name is `svg circle`.
 - **`check_html`** says whether browsers read a page as the tree you made. HTML moves some elements: a `<div>` in a
   `<p>` ends up after it. The error names the element.
-- The same calls change a page that was read: `add_to` puts an element into any `Document`, `add_class`,
-  `remove_class`, `set_style` and `remove_style` change one there.
+- The same calls change a page that was read: `add_to` (`Node.add`, `bk_html_add`) puts an element into any `Document`, and
+  `add_class`, `remove_class`, `set_style` and `remove_style` change one there.
 - An address in an attribute is taken as it is. From someone you do not trust it can be `javascript:`; templates look
   at that.
 
@@ -345,6 +425,45 @@ let page = site.render_html("pots", &Document::parse_json(data).unwrap()).unwrap
 assert!(page.contains("<title>Kiln: pots</title>"));
 assert!(page.contains("<td><a href=\"/pots/a/b\">&lt;Salt&gt;</a></td>"));
 assert!(page.contains("<b class=\"low\">8 €</b>"));
+```
+
+```python
+from brightkiln import web
+
+site = web.Templates()
+site.add("frame", "<!DOCTYPE html><html lang=en><head><title>{{title}}</title></head><body><bk-slot></bk-slot></body></html>")
+site.add("pots", """<bk-frame title="{{shop}}: pots">
+<ul bk-if="pots"><li bk-each="pot in pots"><a href="/pots/{{pot.id}}">{{pot.name}}</a></li></ul>
+<p bk-else>Nothing left.</p></bk-frame>""")
+site.check()
+page = site.render_html("pots", {"shop": "Kiln", "pots": [{"id": "a/b", "name": "<Salt>"}]})
+assert "<title>Kiln: pots</title>" in page and '<li><a href="/pots/a/b">&lt;Salt&gt;</a></li>' in page
+```
+
+```c
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+  BkTemplates *set = NULL;
+  BkDataDoc *data = NULL, *page = NULL;
+  uint32_t root = 0;
+  char text[200];
+  size_t n = 0;
+  const char *json = "{\"pots\": [\"<Salt>\", \"Clay\"]}";
+  if (bk_templates_new(&set)) return 1;
+  if (bk_templates_add(set, S("pots"), S("<li bk-each=\"pot in pots\">{{pot}}</li>"), NULL, 0)) return 2;
+  if (bk_data_parse(BK_DATA_JSON, (const uint8_t *)json, strlen(json), NULL, &data)) return 3;
+  if (bk_templates_render(set, S("pots"), data, &page)) return 4;
+  if (bk_data_root(page, &root) || bk_html_write(page, root, NULL, NULL, (uint8_t *)text, sizeof text, &n)) return 5;
+  bk_data_doc_free(page);
+  bk_data_doc_free(data);
+  bk_templates_free(set);
+  const char *want = "<li>&lt;Salt&gt;</li><li>Clay</li>";
+  return n == strlen(want) && memcmp(text, want, n) == 0 ? 0 : 6;
+}
 ```
 
 | Written | What it does |
@@ -397,6 +516,48 @@ let comments = Markdown::new().sanitize(Sanitizer::new());
 assert_eq!(comments.to_html("*Hi* <script>x</script><javascript:x>").unwrap(), "<p><em>Hi</em> <a>javascript:x</a></p>\n");
 ```
 
+```python
+from brightkiln import web
+from brightkiln.web import el
+
+md = web.Markdown(heading_ids=True)
+page = md.to_document("## Glazes\n\n| Name | Fired at |\n|---|--:|\n| Celadon | 1,260 °C |\n")
+assert page.query("h2#glazes").text_content == "Glazes" and page.query("td").text_content == "Celadon"
+
+coloured = web.Markdown(code_blocks=lambda info, code: el("pre", el("code", code, class_="mine")) if info == "rust" else None)
+assert coloured.to_html("```rust\nx\n```") == '<pre><code class="mine">x\n</code></pre>\n'
+
+comments = web.Markdown(sanitizer=web.Sanitizer())          # a text from anyone else is cleaned
+assert comments.to_html("*Hi* <script>x</script>") == "<p><em>Hi</em> </p>\n"
+```
+
+```c
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+  BkMarkdown *md = NULL;
+  BkSanitizer *clean = NULL;
+  char text[200];
+  size_t n = 0;
+  if (bk_markdown_new(BK_MARKDOWN_DEFAULT | BK_MARKDOWN_HEADING_IDS, &md)) return 1;
+  if (bk_markdown_to_html(md, S("## Red clay"), (uint8_t *)text, sizeof text, &n)) return 2;
+  const char *want = "<h2 id=\"red-clay\">Red clay</h2>\n";
+  if (n != strlen(want) || memcmp(text, want, n)) return 3;
+
+  if (bk_sanitizer_new(0, &clean) || bk_markdown_set_sanitizer(md, clean)) return 4;   /* a text from anyone else is cleaned */
+  if (bk_markdown_to_html(md, S("*Hi* <script>x</script>"), (uint8_t *)text, sizeof text, &n)) return 5;
+  bk_sanitizer_free(clean);                                                            /* (it has a copy) */
+  bk_markdown_free(md);
+  want = "<p><em>Hi</em> </p>\n";
+  return n == strlen(want) && memcmp(text, want, n) == 0 ? 0 : 6;
+}
+```
+
+In Python these are named arguments of `web.Markdown`, in C `BK_MARKDOWN_*` flags and `bk_markdown_set_*` calls:
+
 | Call | What it does |
 |---|---|
 | `Markdown::new()`, `commonmark()` | with GitHub's additions; without |
@@ -437,6 +598,60 @@ assert!(page.contains("For <a href=\"../clay/#red\">red clay</a>."));
 std::fs::remove_dir_all(&folder).unwrap();
 ```
 
+```python
+import tempfile
+
+from brightkiln import web
+
+site = web.Site("https://example.com/kiln/", "The Kiln")
+md = web.Markdown()
+site.add("", web.el("p", "Welcome."), "Home")
+site.add("glazes/", md.to_document("# Glazes\n\nFor [red clay](clay.md#red)."), source="docs/glazes.md")
+site.add("clay/", md.to_document("# Clay\n\n## Red\n\nGo [home](site:)."), source="docs/clay.md")
+site.add_file("style.css", "main { max-width: 40em }")
+site.stylesheet("style.css")
+
+with tempfile.TemporaryDirectory() as folder:
+    built = site.build(folder)                              # an error, and nothing written, if a link leads nowhere
+    assert (built.pages, built.files) == (3, 6)
+    assert 'For <a href="../clay/#red">red clay</a>.' in open(folder + "/glazes/index.html", encoding="utf-8").read()
+```
+
+```c
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+  BkSite *site = NULL;
+  BkMarkdown *md = NULL;
+  BkDataDoc *home = NULL, *clay = NULL;
+  if (bk_site_new(S("https://example.com/kiln/"), S("The Kiln"), &site)) return 1;
+  if (bk_markdown_new(BK_MARKDOWN_DEFAULT, &md)) return 2;
+  if (bk_markdown_to_document(md, S("# Home\n\nAll about [red clay](clay.md#red)."), &home)) return 3;
+  if (bk_markdown_to_document(md, S("# Clay\n\n## Red\n\nGo [home](site:)."), &clay)) return 4;
+  bk_markdown_free(md);
+
+  BkSitePage page;
+  bk_site_page_default(&page);
+  page.source = "docs/home.md", page.source_len = 12;
+  if (bk_site_add_page(site, NULL, 0, NULL, 0, home, &page)) return 5;                 /* its title is its heading */
+  page.source = "docs/clay.md";
+  if (bk_site_add_page(site, S("clay/"), NULL, 0, clay, &page)) return 6;
+  bk_data_doc_free(home);
+  bk_data_doc_free(clay);
+
+  char html[4096];
+  size_t n = 0;
+  if (bk_site_check(site, NULL) != 1) return 7;                                        /* every link leads somewhere */
+  if (bk_site_page_html(site, NULL, 0, (uint8_t *)html, sizeof html - 1, &n) || n >= sizeof html) return 8;
+  html[n] = 0;
+  bk_site_free(site);                                                                  /* (bk_site_build writes it to a folder) */
+  return strstr(html, "<a href=\"clay/#red\">red clay</a>") ? 0 : 9;
+}
+```
+
 A link to a page or file of the site can start from the page's own address (`../clay/#red`), from the site's (`site:clay/#red`), or, on
 a page with a `source`, from the file it was written in (`clay.md#red`), so that the same files work on GitHub. `site:` works in
 layouts too.
@@ -454,6 +669,9 @@ on a Mac or on Windows, and HTML that browsers read as something else. Links to 
 | `allow("reference/")` | does not follow links that start so |
 | `search_index`, `sitemap` | where these are written, or not at all |
 | `check`, `page_html`, `build` | the problems; one page; all of it, as files |
+
+Python has the same names, but for `add_files` in place of `icons`, `add_head` in place of `head`, and arguments of `web.Site` for `lang`,
+`folder`, `search_index` and `sitemap`. In C they are `bk_site_*`, with structs for the callbacks (`BkSiteLayout`, `BkSiteElsewhere`).
 
 Pages are in the menu in the order they are added, and `clay/red/` is under `clay/`. On a `SitePage`, `under`, `in_menu`, `menu_title` and
 `starts_part` change that; `description` and `changed` are for search engines, and `data` is for your layout. A layout gets a
@@ -473,6 +691,22 @@ site.add(SitePage::new("", "Home").child(el("h1").child("Welcome"))).unwrap();
 site.add(SitePage::new("clay/", "Clay").child(el("h1").child("Clay"))).unwrap();
 let html = site.page_html("clay/").unwrap();
 assert!(html.contains("<nav><a href=\"../\">Home</a><a href=\"./\">Clay</a></nav>"));
+```
+
+```python
+from brightkiln import web
+from brightkiln.web import el
+
+site = web.Site("https://example.com/", "The Kiln")
+
+@site.layout
+def lay_out(view):                                          # a dict with the names that a template has
+    title = f'{view["page"]["title"]} · {view["site"]["name"]}'
+    return web.page(title, el("nav", web.menu_list(view["menu"])), el("main", view["body"]), lang=view["site"]["lang"])
+
+site.add("", el("h1", "Welcome"), "Home")
+site.add("clay/", el("h1", "Clay"))
+assert '<nav><ul><li><a href="../">Home</a></li><li><a href="./" aria-current="page">Clay</a>' in site.page_html("clay/")
 ```
 
 `search.json` is what a search on the site can look through: a list of `[page's title, heading, address, text]`, one for each heading,
@@ -510,6 +744,53 @@ site.icons(&icons).unwrap();
 assert!(site.check().unwrap().problems.is_empty());
 ```
 
+```python
+from brightkiln import imaging, web
+
+photo = imaging.Raster.new(1200, 800, imaging.RGB8)         # or web.open_picture("pot.jpg")
+pot = web.make_picture(photo, "images/pot", "A red pot", widths=[600, 1200], sizes="(max-width: 40em) 100vw, 40em")
+wheel = imaging.Raster.new(24, 24, imaging.RGBA8)
+tools = web.make_sprites("images/tools", {"wheel": wheel, "knife": imaging.Raster.new(32, 12, imaging.RGBA8)})
+icons = web.make_icons(imaging.Raster.new(512, 512, imaging.RGBA8), "The Kiln", background=(255, 240, 220))
+
+site = web.Site("https://example.com/", "The Kiln")
+site.add("", [pot.element(), tools.sprite("wheel", "Potter's wheel")], "Home")
+for made in (pot, tools, icons):
+    site.add_files(made)
+site.stylesheet("images/tools.css")
+assert not site.check().problems
+```
+
+```c
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+  BkImgPixelFormat rgb = {BK_IMG_MODE_RGB, BK_IMG_DEPTH_U8, BK_IMG_SPACE_SRGB};
+  BkImgRaster *photo = NULL;
+  BkWebFiles *pot = NULL;
+  BkDataDoc *shown = NULL;
+  BkSite *site = NULL;
+  if (bk_img_raster_new(1200, 800, &rgb, &photo)) return 1;                            /* or bk_web_picture_open */
+  uint32_t widths[] = {600, 1200};
+  BkWebPicture options;
+  bk_web_picture_default(&options);
+  options.widths = widths, options.width_count = 2;
+  if (bk_web_picture_make(photo, S("images/pot"), S("A red pot"), &options, &pot)) return 2;
+  if (bk_web_files_element(pot, S("site:"), &shown)) return 3;
+  if (bk_site_new(S("https://example.com/"), S("The Kiln"), &site)) return 4;
+  if (bk_site_add_page(site, NULL, 0, S("Home"), shown, NULL) || bk_site_add_files(site, pot)) return 5;
+  int fine = bk_site_check(site, NULL);
+  bk_site_free(site);
+  bk_data_doc_free(shown);
+  bk_web_files_free(pot);
+  bk_img_raster_free(photo);
+  return fine == 1 ? 0 : 6;
+}
+```
+
 | What | Files | How it is shown |
 |---|---|---|
 | `Picture` | one picture at several widths, as WebP, and as JPEG, or PNG if it has clear parts | `element`: a `<picture>`, from which browsers take the file that fits |
@@ -541,12 +822,49 @@ assert_eq!(cleaned.html, "<p style=\"color: red\"><img src=\"/a.png\"></p>");
 assert_eq!(cleaned.removed.len(), 2);
 ```
 
+```python
+from brightkiln import web
+
+clean = web.Sanitizer()
+text = "<h2 onclick=x>Hi</h2><script>x</script><a href='javascript:x'>a</a> <img src=x onerror=x>"
+assert clean.clean(text) == "<h2>Hi</h2><a>a</a> "
+
+posts = web.Sanitizer()
+posts.allow_element("img", "src", "alt")                    # an error if it cannot be had
+posts.allow_styles("color")
+posts.remove_element("h1")
+posts.link_rel("nofollow ugc")
+html, removed = posts.clean_report("<p style='color: red; top: 0'><img src=/a.png onload=x>")
+assert html == '<p style="color: red"><img src="/a.png"></p>' and len(removed) == 2
+```
+
+```c
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+  BkSanitizer *posts = NULL;
+  char text[200];
+  size_t n = 0;
+  if (bk_sanitizer_new(0, &posts)) return 1;
+  if (bk_sanitizer_allow_element(posts, S("img"), S("src alt"))) return 2;
+  if (bk_sanitizer_allow_element(posts, S("script"), NULL, 0) != BK_ERR_INVALID) return 3;   /* never kept */
+  if (bk_sanitizer_clean(posts, S("<p onclick=x>Hi<img src=/a.png onload=x><script>x</script>"), NULL, 0,
+                         (uint8_t *)text, sizeof text, &n, NULL)) return 4;
+  bk_sanitizer_free(posts);
+  const char *want = "<p>Hi<img src=\"/a.png\"></p>";
+  return n == strlen(want) && memcmp(text, want, n) == 0 ? 0 : 5;
+}
+```
+
 It keeps what is on its list, and the list it starts with is that of the HTML Standard's own sanitizer: text, headings, lists,
 tables, links, formulas and simple SVG. No pictures, forms, comments, `class`, `id`, `style` or `data-` until you ask for them.
 
 | Call | What it does |
 |---|---|
-| `Sanitizer::nothing()` | starts with an empty list |
+| `Sanitizer::nothing()`, `bk_sanitizer_new(1, &s)` | starts with an empty list |
 | `allow_element("img", &["src"])`, `"svg image"`, `"math mi"` | keeps an element, and these attributes on it |
 | `allow_attributes(&["id"])`, `remove_attributes` | on every element |
 | `remove_element("h1")` | takes it out with all that is in it |
@@ -555,6 +873,9 @@ tables, links, formulas and simple SVG. No pictures, forms, comments, `class`, `
 | `allow_scheme("tel")`, `remove_scheme`, `relative_addresses(false)` | which addresses are kept: `http`, `https`, `mailto` and the page's own site at first |
 | `link_rel("nofollow")`, `comments(true)`, `data_attributes(true)`, `limits` | the rest |
 | `clean`, `clean_in(text, "tbody")`, `clean_report`, `clean_node` | clean a text; for another place; with a list of what went; in a `Document` |
+
+In Python, `relative`, `comments`, `data_attributes`, `keep_text` and the limits are arguments of `web.Sanitizer`, and in C all but the limits are
+`BK_SANITIZE_*` flags for `bk_sanitizer_set_flags`. There each change is checked as it is made; in Rust, `check` or cleaning does it.
 
 Never kept, and an error to ask for: scripts, style sheets, frames, `<object>`, `<base>`, `<meta>`, `<link>`, `<noscript>`, SVG's
 `<use>`, all attributes that begin with `on`, those that script libraries run (`v-`, `x-`, `@click`), and `javascript:` addresses.
@@ -695,8 +1016,7 @@ assert web.host_to_unicode("xn--bcher-kva.example") == ("bücher.example", None)
 
 ## What it does not do yet
 
-- What CSS properties mean comes later in 0.38. So do sheets, elements, templates, the sanitizer, Markdown, sites and pictures in C and
-  Python.
+- What CSS properties mean comes later in 0.38.
 - Markdown has no footnotes, no notes in boxes (`> [!NOTE]`) and no formulas: they are not in GitHub's specification.
 - Showing pages comes later, and scripts after that ([the roadmap](../ROADMAP.md)).
 - What only a live page has is left out of the tree: declarative shadow roots, and the copy of the chosen option in a

@@ -95,6 +95,10 @@ impl Declaration {
         if name.is_empty() || name == "--" {
             return Err(DataError::plain("a declaration needs a property's name"));
         }
+        // (CSS has no way to write it: reading would give another name)
+        if name.contains('\0') {
+            return Err(DataError::plain("a property's name cannot have U+0000 in it"));
+        }
         let mut value = trimmed(value)?;
         // (only the values of custom properties can have blocks)
         let custom = name.starts_with("--");

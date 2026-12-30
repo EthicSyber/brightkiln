@@ -510,3 +510,9 @@ name = "web_template"
 path = "fuzz_targets/web_template.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "web_make_ffi_calls"
+path = "fuzz_targets/web_make_ffi_calls.rs"
+test = false
+doc = false

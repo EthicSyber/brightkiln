@@ -4040,8 +4040,8 @@ int main(void) {
 
 ## Web documents
 
-HTML, the web's encodings, CSS as data, selectors, URLs and international host names (0.37), as browsers have them. These
-functions sit behind `#if defined(BK_HTML)`: compile with `-DBK_HTML`, against a library built with the `html` feature, which
+HTML, the web's encodings, CSS as data, selectors, URLs and international host names (0.37), as browsers have them; and
+[pages, templates, Markdown, sites and pictures](#web-documents-making-them) (0.38). These functions sit behind `#if defined(BK_HTML)`: compile with `-DBK_HTML`, against a library built with the `html` feature, which
 is on by default. Trees are `BkDataDoc`s, so everything under [Data formats](#data-formats) works on them, and where a call
 takes `const BkDataOptions *data` that is for the limits, null for the defaults.
 
@@ -4133,6 +4133,97 @@ int main(void) {
   bk_url_free(base);
   bk_data_doc_free(doc);
   return ok ? 0 : 6;
+}
+```
+
+## Web documents: making them
+
+Pages are `BkDataDoc`s, so what reads, searches and writes a page (above) works on these too. Texts are UTF-8 with their lengths; where a
+text may be left out, that is null and 0. The [web guide](web.md) has an example of each part, and says what templates can do.
+
+- **Pages**: `bk_html_page(title, title_len, lang, lang_len, &doc, &head, &body)` makes a whole page with an empty `<body>`.
+  `bk_html_add(doc, parent, name, name_len, attrs, attr_count, text, len, &node)` adds an element at the end of what is in
+  `parent`: `p`, or `svg circle` and `math mi`, with `BkDataAttr`s and a text (null for none). `parent` 0 is the top of a document: a new
+  one from `bk_data_doc_new` then holds a part of a page. `bk_html_add_text` and `bk_html_add_comment` add these,
+  `bk_html_add_trusted` ready-made HTML that you trust, and `bk_html_add_document` a copy of all that is in another document.
+  What HTML has no way to write is `BK_ERR_INVALID`, and nothing is added.
+- **Changes**: `bk_html_add_class`, `bk_html_remove_class` and `bk_html_has_class`; `bk_html_set_style(doc, elem, property, len, value,
+  value_len)`, `bk_html_remove_style`, and `bk_html_style(doc, elem, property, len, buf, cap, &len, &important)`, which reads the
+  element's own `style`. `bk_html_check(doc, node, buf, cap, &len)` is 1 if browsers read the page as the same tree once it is
+  written, else 0 with the first place that comes out otherwise.
+- **CSS**: `bk_css_rule(selectors, len, properties, count, inside, inside_len, buf, cap, &len)` writes a rule as text and
+  `bk_css_at_rule(name, len, prelude, prelude_len, properties, ...)` one such as `@media`; `inside` is the text of rules in it. A sheet is its
+  rules, one after the other. A selector or value that would end the rule is `BK_ERR_INVALID`. `bk_css_style_text` writes a sheet
+  as the text for a `<style>` element.
+- **Templates**: `bk_templates_new`, `bk_templates_add(set, name, len, text, len, context, context_len)` (the context is for parts that go into a
+  `tbody` or the like) and `bk_templates_load` for a folder of `.html` files; `bk_templates_render(set, name, len, data, &doc)` fills one
+  in from a document's data. `bk_templates_names`, `bk_templates_check` (are all components there?), `bk_templates_set_options` (the
+  schemes that addresses from values may have, comments, limits), `bk_templates_free`. Mistakes have their place in
+  `bk_data_error_position`.
+- **The sanitizer**: `bk_sanitizer_new(empty, &s)` starts with the HTML Standard's list, or with nothing. `bk_sanitizer_allow_element(s, name, len,
+  attributes, len)`, `bk_sanitizer_remove_element` (with `keep_inside`), `bk_sanitizer_allow_attributes`,
+  `bk_sanitizer_remove_attributes`, `bk_sanitizer_allow_styles`, `bk_sanitizer_allow_scheme`, `bk_sanitizer_remove_scheme` and
+  `bk_sanitizer_link_rel` change it (names have spaces between them), `bk_sanitizer_set_flags` takes `BK_SANITIZE_*` and `bk_sanitizer_set_limits` a
+  `BkDataOptions`. Asking for what is never kept is `BK_ERR_INVALID`, and changes nothing. `bk_sanitizer_clean(s, html, len, context, len,
+  buf, cap, &len, &report)` cleans a text, with a document of what was taken out unless `report` is null; `bk_sanitizer_clean_node`
+  cleans what is in an element. `bk_sanitizer_allows` asks about an element, `bk_sanitizer_free` frees it.
+- **Markdown**: `bk_markdown_new(flags, &md)` with `BK_MARKDOWN_DEFAULT`, `BK_MARKDOWN_COMMONMARK` or any `BK_MARKDOWN_*`;
+  `bk_markdown_to_html(md, text, len, buf, cap, &len)` and `bk_markdown_to_document(md, text, len, &doc)`;
+  `bk_markdown_set_sanitizer` (it takes a copy), `bk_markdown_set_limits`, `bk_markdown_free`. `bk_markdown_set_code_blocks` takes a
+  `BkMarkdownCode`, whose `make` gives a document for a block of code. If `bk_markdown_to_html` had too little room, the second call runs it again.
+- **Sites**: `bk_site_new(address, len, name, len, &site)`; `bk_site_add_page(site, address, len, title, len, content, page)` with a
+  `BkSitePage` (`bk_site_page_default`) or null; `bk_site_add_file`, `bk_site_add_files`, `bk_site_copy`, `bk_site_copy_folder` and
+  `bk_site_set_folder`; `bk_site_set_lang`, `bk_site_add_head`, `bk_site_stylesheet`; `bk_site_allow`, `bk_site_set_search_index` and
+  `bk_site_set_sitemap`. `bk_site_set_templates` or `bk_site_set_layout` (a `BkSiteLayout`) say what is around each page's text, and
+  `bk_site_set_elsewhere` (a `BkSiteElsewhere`) where links to files lead that are no pages. `bk_site_check(site, &report)` is 1 if
+  every link leads somewhere, `bk_site_page_html` gives one page, and `bk_site_build(site, folder, len, &result)` writes all of it.
+  `bk_site_free` frees it.
+- **Pictures**: `bk_web_picture_make(raster, name, len, alt, len, options, &files)` (`BkWebPicture`, `bk_web_picture_default`),
+  `bk_web_sprites_make(address, len, sprites, count, scale, png, &files)` (`BkWebSprite`s) and `bk_web_icons_make(raster, name, len, options,
+  &files)` (`BkWebIcons`, `bk_web_icons_default`) give a `BkWebFiles`. `bk_web_files_count`, `bk_web_files_address` and
+  `bk_web_files_bytes` give its files, `bk_web_files_element` the `<picture>` or the icons' links, `bk_web_sprite_element` what shows a
+  sprite and `bk_web_sprite_place` where it is; `bk_web_files_free` frees it. `bk_web_picture_open` opens a file as pages show it.
+- **Callbacks** run on the thread of the call that needs them, and no handle is locked meanwhile: they may use the whole library. A document that one
+  puts in its `out` argument is the library's. A negative number ends the call with an error. `release` is called once, when the library
+  needs the callback no more: another took its place, or its handle was freed.
+- **Leaks**: `bk_templates_live_handles`, `bk_sanitizer_live_handles`, `bk_markdown_live_handles`, `bk_site_live_handles` and
+  `bk_web_files_live_handles`.
+
+```c
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+/* A layout: the title and the page's text, in a page of its own. */
+static int32_t lay_out(void *user, const BkDataDoc *view, BkDataDoc **out_page) {
+  uint32_t root = 0, page = 0, title = 0, text = 0, body = 0;
+  char name[100], html[2000];
+  size_t name_len = 0, html_len = 0;
+  *(int *)user += 1;
+  if (bk_data_root(view, &root) || bk_data_object_find(view, root, S("page"), &page) != 1) return -1;
+  if (bk_data_object_find(view, page, S("title"), &title) != 1 || bk_data_object_find(view, root, S("body"), &text) != 1) return -1;
+  if (bk_data_node_text(view, title, (uint8_t *)name, sizeof name, &name_len) || name_len > sizeof name) return -1;
+  if (bk_data_node_text(view, text, (uint8_t *)html, sizeof html, &html_len) || html_len > sizeof html) return -1;
+  if (bk_html_page(name, name_len, NULL, 0, out_page, NULL, &body)) return -1;
+  return bk_html_add_trusted(*out_page, body, html, html_len, NULL) ? -1 : 1;
+}
+
+int main(void) {
+  int pages = 0;
+  BkSite *site = NULL;
+  BkDataDoc *home = NULL;
+  BkSiteLayout layout = {&pages, lay_out, NULL};
+  if (bk_site_new(S("https://example.com/"), S("Kiln"), &site) || bk_site_set_layout(site, &layout)) return 1;
+  if (bk_data_doc_new(&home) || bk_html_add(home, 0, S("p"), NULL, 0, S("Red & blue"), NULL)) return 2;
+  if (bk_site_add_page(site, NULL, 0, S("Home"), home, NULL)) return 3;
+  char html[2000];
+  size_t len = 0;
+  if (bk_site_page_html(site, NULL, 0, (uint8_t *)html, sizeof html, &len)) return 4;
+  bk_data_doc_free(home);
+  bk_site_free(site);
+  const char *end = "<title>Home</title></head><body><p>Red &amp; blue</p></body></html>";
+  return pages == 1 && len > strlen(end) && memcmp(html + len - strlen(end), end, strlen(end)) == 0 ? 0 : 5;
 }
 ```
 

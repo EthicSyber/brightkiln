@@ -18,16 +18,17 @@ The proposal was approved 2026-12-29. Base: v0.37.0. Everything is under the `ht
 2. **Building** (written): elements and style sheets as objects; templates and components. Loops and conditions are attributes (`bk-each`,
    `bk-if`), as HTML moves loose text out of a `<table>`. Values are always text; links need an allowed scheme; values in
    `<script>`, `<style>` and `on...` are refused.
-   Left for 6: `Element`, `Page`, the CSS makers and `Templates` in C and Python (a template's data is a document there too).
-3. **Sanitizer** (written; left for 6: C and Python): the HTML Standard's built-in safe default (no images, forms, `style`, `data-*`, comments), never scripts, event
+3. **Sanitizer** (written): the HTML Standard's built-in safe default (no images, forms, `style`, `data-*`, comments), never scripts, event
    handlers or `javascript:`; beyond the standard, links only relative, http, https or mailto unless a scheme is added, and the
    result read again and checked, as the standard warns of what changes when parsed twice.
-4. **Markdown** (written; left for 6: C and Python, with a callback for `code_blocks`), public: CommonMark 0.31.2, and GitHub's tables, strikethrough, task lists and bare links. CommonMark's 652 examples
+4. **Markdown** (written), public: CommonMark 0.31.2, and GitHub's tables, strikethrough, task lists and bare links. CommonMark's 652 examples
    are CC-BY-SA 4.0: never in the repository; the test fetches one fixed version, checks its hash, and skips with a message
    when offline.
-5. **Site builder and pictures** (written; left for 6: C and Python, with callbacks for `layout` and `elsewhere`): pages, navigation, checked links and anchors, sitemap, search index; `<picture>` sets, sprite
+5. **Site builder and pictures** (written): pages, navigation, checked links and anchors, sitemap, search index; `<picture>` sets, sprite
    sheets with CSS, favicons with `favicon.ico` and a manifest.
-6. **C and Python** for 2 to 5.
+6. **C and Python** for 2 to 5 (written). In C a page is a document that `bk_html_add` adds to; in Python an element is a `data.Element`.
+   Found on the way, not changed: some 20 older C calls that make something (`bk_img_meta_new`, `bk_url_clone` and others of the form
+   `*out(o)? = add(..)`) leave one handle alive when their out-pointer is null, as Rust works out the right side first. Get `out` first.
 7. **brightkiln's own site** on it, the script still in Python; the old and new sites compared page by page (addresses, anchors,
    links, text).
 8. **Reports** in HTML: golden images, fuzz runs, benches; attached to CI runs that fail.

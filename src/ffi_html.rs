@@ -182,7 +182,7 @@ pub(crate) fn sized<'a, T>(p: *const T, name: &str) -> Result<Option<&'a T>, i32
     Ok(unsafe { p.as_ref() })
 }
 
-fn switch(v: u32, what: &str) -> Result<bool, i32> {
+pub(crate) fn switch(v: u32, what: &str) -> Result<bool, i32> {
     match v {
         0 | 1 => Ok(v == 1),
         _ => Err(invalid(format!("{what} must be 0 or 1, not {v}"))),

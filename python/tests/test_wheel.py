@@ -90,7 +90,8 @@ def test_versions():
 def test_the_readmes_links_lead_somewhere_on_pypi():
     for version, ref in (("0.36.1", "v0.36.1"), ("0.36.1rc1", "v0.36.1rc1"), ("0.36.1.dev4", "main")):
         text = build_wheel.readme(version)
-        links = re.findall(r"\]\(([^()\s]+)\)", text)
+        # (what looks like a link in the examples' code is none)
+        links = re.findall(r"\]\(([^()\s]+)\)", re.sub(r"^```.*?^```$", "", text, flags=re.M | re.S))
         assert links and all(t.startswith("https://") for t in links), [t for t in links if "://" not in t]
         assert f"(https://github.com/EthicSyber/brightkiln/blob/{ref}/docs/tutorial.md#5-opening-a-window)" in text
         assert f"(https://raw.githubusercontent.com/EthicSyber/brightkiln/{ref}/assets/banner/" in text

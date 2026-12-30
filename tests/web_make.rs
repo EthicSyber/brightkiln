@@ -239,7 +239,7 @@ fn style_sheets() {
     {
         assert!(Declaration::new("color", value).is_err(), "{value:?}");
     }
-    assert!(Declaration::new("", "a").is_err() && Declaration::new("--", "a").is_err());
+    assert!(["", "--", "a\0"].iter().all(|name| Declaration::new(name, "a").is_err()));
 
     let mut sheet = parse("a { color: red !important; color: blue; b { x: y } top: 0 } @media print { c { d: e } }");
     let Some(rule) = sheet.rules.first_mut() else { panic!() };

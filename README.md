@@ -532,8 +532,20 @@ links = {a.text_content: str(base.join(a.attr("href"))) for a in page.query_all(
 assert links == {"One": "https://kiln.example/one", "Two": "https://kiln.example/shop/two?a=b%20c"}
 ```
 
+And made: elements in code, templates in which a value stays a value, Markdown, HTML from strangers cleaned, and whole sites whose links
+are all followed before anything is written:
+
+```python
+from brightkiln import web
+
+site = web.Site("https://kiln.example/", "The Kiln")
+site.add("", web.Markdown().to_document("# Welcome\n\nSee [the clay](clay.md)."), source="home.md")
+site.add("clay/", web.el("p", "Red & wet."), "Clay", source="clay.md")
+assert '<a href="clay/">the clay</a>' in site.page_html("")     # site.build("out") writes it all
+```
+
 The same from Rust (`brightkiln::data`, `brightkiln::web`; the feature `html`, on by default) and C (`bk_html_*`, `bk_css_*`,
-`bk_url_*`, with `-DBK_HTML`). Try `python3 demos/web/page_lab.py out` (a page read, checked, cleaned and written; also in Rust
+`bk_site_*`, `bk_url_*` and more, with `-DBK_HTML`). Try `python3 demos/web/page_lab.py out` (a page read, checked, cleaned and written; also in Rust
 and C). See the [web guide](docs/web.md), the [tutorial](docs/tutorial.md#19-web-pages), the [Python
 reference](docs/reference.md#web) and the [C API](docs/c-api.md#web-documents).
 
@@ -627,8 +639,8 @@ All of it is also a website, with search: <https://ethicsyber.github.io/brightki
 - [Text](docs/text.md): font sets, styles as CSS, rich text, layouts, hit testing, drawing (with a renderer of
   your own too), Unicode text, UI labels and text layers, and bk_sans's coverage, from Rust, C and Python side by
   side, with examples that the tests run.
-- [Web documents](docs/web.md): pages read, searched, changed and written, streams, selectors, CSS as data, the web's
-  encodings, URLs and host names, limits and safety, from Rust, C and Python, with examples that the tests run.
+- [Web documents](docs/web.md): pages read, searched, changed and written, streams, selectors, CSS as data; pages made in code, from
+  templates and Markdown, whole sites, pictures for them, HTML cleaned; the web's encodings, URLs and host names, limits and safety, from Rust, C and Python, with examples that the tests run.
 - [Compression](docs/compress.md): DEFLATE in its three wrappers and zip archives read and written (ZIP64, UTF-8
   names, hostile archives refused), from Rust, C and Python side by side, with examples that the tests run.
 - [Audio](docs/audio.md): reading audio files, the `AudioBuffer`, synthesis, analysis, resampling, the mixer and its
@@ -729,6 +741,7 @@ text, text layout, styles as CSS, text layers and the text C API, draw ops, and 
 | CSS and selectors | css-parsing-tests, and web-platform-tests' pages on CSS syntax and selectors, run in Node and stored as data: 305 cases of syntax, a table of 241 selectors with what they find, 555 selectors read and written back, 301 questions about 40 pages; everything written read back; random selectors on random trees against a search that follows the definitions; the time hostile input takes | `tests/web_css.rs`, `tests/web_selectors.rs`, `scripts/gen_css_fixtures.js` |
 | URLs and host names | web-platform-tests' 987 URLs, 284 changes of parts, 2,781 host names (7 need Unicode 18, and are named) and queries in other encodings; Unicode 17's 6,389 cases of IdnaTestV2.txt, each check left out in turn; Punycode against RFC 3492's own steps; every error with its place; everything written read back; the time hostile input takes | `tests/web_url.rs`, `scripts/gen_idna.py` |
 | Web documents in C and Python | The C calls against Rust on the same suites: 3,000 pages and fragments with their errors and places, a stream cut anywhere, 300 sheets, 500 selectors, 987 URLs, 284 changes, 2,674 host names, every encoding; the suites' own answers through Python; options, handles and arguments that are wrong; nothing left alive; a C smoke test; random calls (fuzz) | `tests/ffi_web.rs`, `tests/c/web_smoke.c`, `python/tests/test_web.py` |
+| Making web documents from C and Python | every call: pages, CSS, templates, the sanitizer, Markdown, sites, pictures; callbacks that answer, refuse, raise, change their own site, or run on several threads; what is wrong comes out as an error, never in the page; nothing left alive, with callbacks that hold their own site too; random calls (fuzz) | `tests/c/web_smoke.c`, `python/tests/test_web_make.py` |
 | The page_lab demo | the Rust, C and Python versions write the same ten files, byte for byte, for a page as people write them and for one made odd; twice the same in Rust |
 | Unicode | every case of Unicode 17.0's `GraphemeBreakTest.txt`, `WordBreakTest.txt`, `LineBreakTest.txt` and `NormalizationTest.txt` (NFC and NFD), from Rust, C and Python; finding text against its definition tried plainly; cell widths, scripts and properties | `src/unicode/tests.rs`, `tests/ffi_text.rs`, `python/tests/test_unicode.py` |
 | Text engine | styles and their CSS (round trips, strict reading), font matching, shaping and kerning by script, lines, alignment, line boxes, decorations, hit testing (by hand and randomized invariants), drawing on both renderers, a renderer of one's own giving the same pixels; UI labels and text fields on layouts; rich text layers and 0.34's files; the same from C and Python; the guide's pictures and bk_sans's coverage; the text_lab demo in Rust, C and Python writing the same files | `src/text/*_tests.rs`, `tests/text_*.rs`, `tests/ui_text.rs`, `tests/ffi_text.rs`, `tests/ffi_ui_text.rs`, `tests/c/text_smoke.c`, `python/tests/test_text.py`, `test_ui_text.py`, `test_text_lab.py`, `tests/text_lab.rs` |
@@ -802,7 +815,7 @@ These tables are why Cargo.toml's license is `(MIT OR Apache-2.0) AND Unicode-3.
   as they are, and their entities are not expanded. In Python, plain objects (`loads_*`, `dumps_*`) cost about a
   microsecond per value; use a `Document` or a `Reader` for very large files.
 - Web documents are data: nothing is laid out or fetched, no script runs, and what CSS properties mean is not known yet (0.38).
-  HTML from people you do not trust has to be cleaned before it is shown (`web::sanitize`, Rust only so far), and so has Markdown from them (`Markdown::sanitize`). Pages may be 4,096 levels deep by default.
+  HTML from people you do not trust has to be cleaned before it is shown (`web::sanitize`, `web.Sanitizer`), and so has Markdown from them (`Markdown::sanitize`). Pages may be 4,096 levels deep by default.
 - Image files load into surfaces (`bk.image.load`, `bk_surface_load`, `imageio::decode`) through brightkiln's own PNG
   and JPEG codecs as 8-bit sRGB RGBA: 16-bit and 12-bit samples are rounded to 8 bits, CMYK is converted to RGB
   and a PNG tagged as linear keeps its stored values. The `imaging` API keeps all of these as they are.

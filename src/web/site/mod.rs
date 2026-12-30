@@ -59,7 +59,7 @@ pub use output::Built;
 pub use view::{Heading, MenuItem, PageView};
 
 type Layout = Arc<dyn Fn(&PageView) -> Result<Document, DataError> + Send + Sync>;
-type Elsewhere = Arc<dyn Fn(&str, &str) -> Option<String> + Send + Sync>;
+pub(crate) type Elsewhere = Arc<dyn Fn(&str, &str) -> Result<Option<String>, DataError> + Send + Sync>;
 
 /// One page of a [`Site`].
 #[derive(Clone, Debug)]
@@ -209,7 +209,7 @@ pub struct Site {
     lang: String,
     pages: Vec<SitePage>,
     files: Vec<SiteFile>,
-    head: Vec<Element>,
+    head: Vec<Child>,
     layout: Option<Layout>,
     elsewhere: Option<Elsewhere>,
     allowed: Vec<String>,
@@ -335,7 +335,11 @@ impl Site {
 
     /// Adds something at the end of every page's `<head>`, whatever its layout. Its links can start with `site:`.
     pub fn head(&mut self, element: Element) {
-        self.head.push(element);
+        self.add_head(element.into());
+    }
+
+    pub(crate) fn add_head(&mut self, child: Child) {
+        self.head.push(child);
     }
 
     /// Links every page to a style sheet of the site.
@@ -408,7 +412,17 @@ impl Site {
     /// assert!(site.page_html("").unwrap().contains("href=\"https://git.example/src/lib.rs\""));
     /// ```
     pub fn elsewhere(&mut self, find: impl Fn(&str, &str) -> Option<String> + Send + Sync + 'static) {
-        self.elsewhere = Some(Arc::new(find));
+        self.elsewhere = Some(Arc::new(move |file, place| Ok(find(file, place))));
+    }
+
+    /// [`Site::elsewhere`] with a function that can fail.
+    pub(crate) fn set_elsewhere(&mut self, find: Option<Elsewhere>) {
+        self.elsewhere = find;
+    }
+
+    /// Back to the plain layout.
+    pub(crate) fn no_layout(&mut self) {
+        self.layout = None;
     }
 
     /// Does not follow links to addresses that start with this: `reference/rust/` in the site, for pages that something else puts

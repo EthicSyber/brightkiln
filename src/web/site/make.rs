@@ -8,6 +8,7 @@ use super::{address, walk, words, Content, Site, SitePage};
 use crate::data::{DataError, Document, Kind, Node, Value};
 use crate::web::address::addresses;
 use crate::web::css::{Token, Tokens};
+use crate::web::html::add_child;
 use crate::web::slug::Slugs;
 use crate::web::url::percent_decode;
 
@@ -207,7 +208,16 @@ impl<'a> Plan<'a> {
         let sourced = match &page.source {
             Some(source) => {
                 let mut doc = self.bodies[at].doc.clone();
-                rewrite(&mut doc, |link| self.source_link(at, source, link, problems))?;
+                let mut failed = None;
+                rewrite(&mut doc, |link| {
+                    self.source_link(at, source, link, problems).unwrap_or_else(|e| {
+                        failed.get_or_insert(e);
+                        None
+                    })
+                })?;
+                if let Some(e) = failed {
+                    return Err(e);
+                }
                 Some(doc)
             }
             None => None,
@@ -221,7 +231,7 @@ impl<'a> Plan<'a> {
             let head = doc.query("head")?.map(|n| n.id());
             let head = head.ok_or_else(|| DataError::plain("its layout has no <head>"))?;
             for e in &self.site.head {
-                e.add_to(&mut doc, head)?;
+                add_child(&mut doc, head, e.clone())?;
             }
         }
         rewrite(&mut doc, |link| {
@@ -252,10 +262,16 @@ impl<'a> Plan<'a> {
     }
 
     /// Where a link leads that starts from the file its page came from.
-    fn source_link(&self, at: usize, source: &str, link: &str, problems: &mut Vec<Problem>) -> Option<String> {
+    fn source_link(
+        &self,
+        at: usize,
+        source: &str,
+        link: &str,
+        problems: &mut Vec<Problem>,
+    ) -> Result<Option<String>, DataError> {
         let link = link.trim();
         if link.is_empty() || link.starts_with('/') || link.starts_with('?') || has_scheme(link) {
-            return None;
+            return Ok(None);
         }
         let (path, rest) = split(link);
         let place = rest.find('#').map_or("", |i| &rest[i + 1..]);
@@ -269,23 +285,25 @@ impl<'a> Plan<'a> {
                 let has = |i: &&usize| self.bodies[**i].ids.contains(&decoded(place));
                 // (a place that is on none is told where the link would have led)
                 let own = path.is_empty().then_some(&at);
-                let to = pages.iter().filter(|i| **i == at).chain(pages).find(has).or(own).or(pages.first())?;
-                return if *to == at && !place.is_empty() {
+                let to = pages.iter().filter(|i| **i == at).chain(pages).find(has).or(own).or(pages.first());
+                let Some(to) = to else { return Ok(None) };
+                return Ok(if *to == at && !place.is_empty() {
                     Some(rest.to_string())
                 } else {
                     site(&self.site.pages[*to].address)
-                };
+                });
             }
             if let Some(to) = self.files.get(file.as_str()) {
-                return site(to);
+                return Ok(site(to));
             }
-            if let Some(to) = self.site.elsewhere.as_ref().and_then(|find| find(file, &decoded(place))) {
-                return Some(to);
+            let find = self.site.elsewhere.as_ref();
+            if let Some(to) = find.map(|find| find(file, &decoded(place))).transpose()?.flatten() {
+                return Ok(Some(to));
             }
         }
         problems.push(Problem::new(&self.site.pages[at].address, link, ProblemKind::NoSource));
         // (one mistake is told once)
-        Some(self.site.url(""))
+        Ok(Some(self.site.url("")))
     }
 }
 

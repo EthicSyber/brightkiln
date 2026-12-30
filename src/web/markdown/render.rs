@@ -170,8 +170,9 @@ impl<'a> Writer<'a> {
             Block::Code(fence) => {
                 self.line();
                 let info = fence.as_ref().map_or("", |f| f.info.as_str());
-                if let Some(e) = self.shared.opts.code_blocks.as_ref().and_then(|make| make(info, &b.text)) {
-                    self.out.push_str(&e.to_html()?);
+                let made = self.shared.opts.code_blocks.as_ref().map(|make| make(info, &b.text)).transpose()?;
+                if let Some(html) = made.flatten() {
+                    self.out.push_str(&html);
                     self.out.push('\n');
                     return Ok(false);
                 }

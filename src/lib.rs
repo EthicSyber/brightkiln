@@ -218,6 +218,26 @@ pub use ffi_css::*;
 mod ffi_url;
 #[cfg(feature = "html")]
 pub use ffi_url::*;
+#[cfg(feature = "html")]
+mod ffi_html_make;
+#[cfg(feature = "html")]
+pub use ffi_html_make::*;
+#[cfg(feature = "html")]
+mod ffi_template;
+#[cfg(feature = "html")]
+pub use ffi_template::*;
+#[cfg(feature = "html")]
+mod ffi_markdown;
+#[cfg(feature = "html")]
+pub use ffi_markdown::*;
+#[cfg(feature = "html")]
+mod ffi_site;
+#[cfg(feature = "html")]
+pub use ffi_site::*;
+#[cfg(feature = "html")]
+mod ffi_pictures;
+#[cfg(feature = "html")]
+pub use ffi_pictures::*;
 mod ffi_compress;
 pub use ffi_compress::*;
 mod ffi_imaging;

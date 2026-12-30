@@ -51,8 +51,8 @@ use super::html::Element;
 use super::sanitize::Sanitizer;
 use crate::data::{DataError, Document, Limits, ReadOptions};
 
-/// What [`Markdown::code_blocks`] takes.
-type CodeBlocks = Arc<dyn Fn(&str, &str) -> Option<Element> + Send + Sync>;
+/// Makes the HTML for a block of code from what is behind its fence and the code, or leaves it.
+pub(crate) type CodeBlocks = Arc<dyn Fn(&str, &str) -> Result<Option<String>, DataError> + Send + Sync>;
 
 /// Makes HTML from Markdown. See the [module](self).
 #[derive(Clone)]
@@ -158,8 +158,30 @@ impl Markdown {
     /// assert_eq!(md.to_html("```c\nx\n```").unwrap(), "<pre><code class=\"language-c\">x\n</code></pre>\n");
     /// ```
     pub fn code_blocks(mut self, make: impl Fn(&str, &str) -> Option<Element> + Send + Sync + 'static) -> Markdown {
-        self.code_blocks = Some(Arc::new(make));
+        self.code_blocks = Some(Arc::new(move |info, code| make(info, code).map(|e| e.to_html()).transpose()));
         self
+    }
+
+    /// The calls of [`Markdown`] on one that is kept: which additions are read, as bits in the order of the calls above.
+    pub(crate) fn set_flags(&mut self, bits: u32) {
+        let on = |i: u32| bits & (1 << i) != 0;
+        self.tables = on(0);
+        self.strikethrough = on(1);
+        self.task_lists = on(2);
+        self.bare_links = on(3);
+        self.heading_ids = on(4);
+    }
+
+    pub(crate) fn set_code_blocks(&mut self, make: Option<CodeBlocks>) {
+        self.code_blocks = make;
+    }
+
+    pub(crate) fn set_sanitizer(&mut self, sanitizer: Option<Sanitizer>) {
+        self.sanitizer = sanitizer;
+    }
+
+    pub(crate) fn set_limits(&mut self, limits: Limits) {
+        self.limits = limits;
     }
 
     /// Cleans all that comes out: for texts from people you do not trust. A sanitizer keeps what is on its list, and the list it
