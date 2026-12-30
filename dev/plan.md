@@ -31,7 +31,8 @@ The proposal was approved 2026-12-29. Base: v0.37.0. Everything is under the `ht
    `*out(o)? = add(..)`) leave one handle alive when their out-pointer is null, as Rust works out the right side first. Get `out` first.
 7. **brightkiln's own site** on it (written), the script still in Python; the old and new sites compared page by page (addresses,
    anchors, links, text: `dev/sandbox.md` has the differences).
-8. **Reports** in HTML: golden images, fuzz runs, benches; attached to CI runs that fail.
+8. **Reports** in HTML (written): golden images, fuzz runs, benches, by `scripts/report.py`; the first two attached to CI runs that fail
+   (CI runs no benches).
 9. **The cascade** (CSS Cascade 5 with layers, `@media` against a described screen, custom properties) and computed values, in the
    three languages. Nothing else waits for it. `<a href>` onto rich text spans.
 10. **Guide, tutorial chapter, demo, benches, the release.**

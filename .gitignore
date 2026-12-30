@@ -2,6 +2,7 @@
 target/
 fuzz/artifacts/
 fuzz/corpus/
+fuzz/logs/
 
 # Byte-compiled / optimized / DLL files
 __pycache__/

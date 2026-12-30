@@ -22,7 +22,7 @@ export CARGO_PROFILE_DEV_OPT_LEVEL="${CARGO_PROFILE_DEV_OPT_LEVEL:-1}" CARGO_PRO
   CARGO_PROFILE_DEV_DEBUG_ASSERTIONS=true CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-line-tables-only}" \
   CARGO_INCREMENTAL="${CARGO_INCREMENTAL:-0}"
 bk_state=$(mktemp -d "${TMPDIR:-/tmp}/bk_test_all.XXXXXX")
-bk_start=$(date +%s)
+bk_start=$(date +%s); : > "$bk_state/started"
 # Notes how long the step now ending took, for the list of the longest at the end.
 bk_step_done() {
   [ -f "$bk_state/step" ] || return 0
@@ -92,7 +92,11 @@ bk_done() {
     bk_step_done
     printf '\nThe longest steps (seconds):\n'; sort -rn "$bk_state/times" | head -8
     printf '\ntest_all.sh OK (%s min)\n' $(( ($(date +%s) - bk_start) / 60 ))
-  else printf '\ntest_all.sh FAILED in "%s" (exit %s)\n' "$(sed -n 2p "$bk_state/step")" "$c" >&2; fi
+  else printf '\ntest_all.sh FAILED in "%s" (exit %s)\n' "$(sed -n 2p "$bk_state/step")" "$c" >&2
+    if [ -n "$(find target/golden-failures -name '*.png' -newer "$bk_state/started" 2>/dev/null)" ]; then
+      printf 'Pictures were not as expected. To see them: python3 scripts/report.py golden\n' >&2
+    fi
+  fi
   rm -rf "$bk_state"
   exit $c
 }

@@ -22,7 +22,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 FILES = {
     "the demos": ["test_demo_files.py", "test_demo_versions.py", "test_demos.py", "test_editor_lab.py", "test_image_editor.py",
                   "test_image_lab.py", "test_page_lab.py", "test_text_lab.py", "test_window_demo.py", "test_gpu_screen.py"],
-    "the docs and the scripts": ["test_docs.py", "test_site.py", "test_wheel.py"],
+    "the docs and the scripts": ["test_docs.py", "test_report.py", "test_site.py", "test_wheel.py"],
     "Rust programs to compare with": [
         "test_adjust_reference.py", "test_batch_folder_reference.py", "test_batch_reference.py", "test_color_reference.py",
         "test_composite_reference.py", "test_encode_reference.py", "test_imaging_ops_reference.py", "test_imaging_rust.py",

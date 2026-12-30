@@ -1,0 +1,56 @@
+/* What scripts/report.py's pages look like, in the website's colours. It goes into the page itself. */
+:root {
+  color-scheme: dark light;
+  --page: #1b1f29; --panel: #14171f; --line: #323a4b; --hair: #262c39; --ink: #ece8dd; --soft: #c5c9d1; --quiet: #98a1b3;
+  --less: #1d9ad0; --more: #e0732a; --even: #5b6478; --bad: #ff8f8f; --good: #7fd6a4; --check: #232938;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --page: #ffffff; --panel: #f4f6f9; --line: #d5dbe5; --hair: #e8ecf2; --ink: #20242f; --soft: #444c5e; --quiet: #5f687c;
+    --less: #0a64ad; --more: #c4500c; --even: #a5adbd; --bad: #b3261e; --good: #1d6b50; --check: #e4e8ef;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0 auto; max-width: 84rem; padding: 2rem 1.5rem 4rem; background: var(--page); color: var(--ink);
+  font: 1rem/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+h1, h2, h3 { line-height: 1.25; font-weight: 600; text-wrap: balance; }
+h1 { font-size: 1.7rem; margin: 0; }
+h2 { font-size: 1.25rem; margin: 3rem 0 .5rem; padding-top: 1.2rem; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+h3 { font-size: 1rem; margin: 1.6rem 0 .4rem; }
+p { margin: .5rem 0; max-width: 70ch; }
+.about, figcaption, .quiet { color: var(--quiet); }
+.result { font-size: 1.15rem; }
+.bad { color: var(--bad); font-weight: 600; }
+.good { color: var(--good); }
+a { color: inherit; }
+code, pre { font-family: var(--mono); font-size: .875rem; }
+pre { background: var(--panel); border: 1px solid var(--hair); border-radius: 6px; padding: .8rem 1rem; overflow-x: auto; }
+summary { cursor: pointer; }
+
+.wide { overflow-x: auto; }
+table { border-collapse: collapse; margin: 1rem 0; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: .35rem 1.2rem .35rem 0; border-bottom: 1px solid var(--hair); vertical-align: middle; }
+th { color: var(--quiet); font-weight: 500; border-bottom-color: var(--line); }
+.number { text-align: right; white-space: nowrap; }
+
+/* Pictures: on squares, so that what is see-through shows; as they are, not smoothed. */
+.pictures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 1.2rem; margin: 1rem 0; }
+.pictures figure { margin: 0; min-width: 0; }
+.pictures img { display: block; max-width: 100%; height: auto; image-rendering: pixelated; outline: 1px solid var(--line);
+  background: repeating-conic-gradient(var(--check) 0 25%, var(--page) 0 50%) 0 0 / 16px 16px; }
+.enlarged img { width: 100%; }
+
+/* How much a time changed: from the middle, to the left if it is less. */
+.change { width: 16rem; min-width: 10rem; }
+.scale { position: relative; height: .8rem; border-left: 0; }
+.scale::before { content: ""; position: absolute; left: 50%; top: -.45rem; bottom: -.45rem; width: 1px; background: var(--line); }
+.scale i { position: absolute; top: 0; bottom: 0; background: var(--even); }
+.scale .less { right: 50%; border-radius: 4px 0 0 4px; }
+.scale .more { left: 50%; border-radius: 0 4px 4px 0; }
+.scale .less.told { background: var(--less); }
+.scale .more.told { background: var(--more); }
+.key { display: inline-block; width: .8rem; height: .8rem; border-radius: 3px; margin: 0 .35rem 0 .9rem; vertical-align: -.08rem; }
+.key.less { background: var(--less); margin-left: 0; }
+.key.more { background: var(--more); }
+.key.even { background: var(--even); }

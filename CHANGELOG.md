@@ -35,6 +35,9 @@
   Markdown, templates, links, sitemap and search index are the library's, in place of the script's own. Its pages, addresses and look
   are the same. The script needs the library built first, has no `--check` any more, as every link is always followed, and takes
   about 5 seconds.
+- `scripts/report.py` makes web pages of what tests, fuzz runs and benches found: pictures beside those expected, with the
+  difference and an enlarged part; each fuzz target's result, with the place and the input that failed; two runs of benches side by
+  side. Each is one file that loads nothing. CI runs that fail have the first two attached, to open in the browser.
 
 ### Collisions
 

@@ -1,10 +1,6 @@
-# piece 0.38 7: brightkiln's own site on brightkiln.web
+# piece 0.38 8: reports in HTML for golden images, fuzz runs and benches
 features default
-lib web::template
-doc web::template
-test web_template
-test web_site
+pytest test_report.py
 pytest test_site.py
-pytest test_web_make.py
 pytest test_docs.py
 pytest test_wheel.py

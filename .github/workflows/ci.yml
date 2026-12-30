@@ -46,6 +46,18 @@ jobs:
       - if: success() || failure()
         env: { BRIGHTKILN_REQUIRE_DISPLAY: "1" }
         run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} cargo test --test window_loop
+      # A page with each picture beside the one it should be, which opens in the browser from the run's summary.
+      - name: golden-image report on failure
+        if: failure()
+        shell: bash
+        run: |
+          if [ -d target/golden-failures ]; then
+            cargo build --release --no-default-features --features html
+            "$(command -v python || command -v python3)" scripts/report.py golden --out "golden-${{ matrix.os }}.html"
+          fi
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with: { path: "golden-${{ matrix.os }}.html", archive: false, if-no-files-found: ignore }
       - name: golden-image diffs on failure
         if: failure()
         uses: actions/upload-artifact@v7
@@ -182,6 +194,16 @@ jobs:
           cargo build --features gpu --example bounce_gpu
           xvfb-run -a sh scripts/c_smoke.sh gpu   # the others; a skipped one fails
           BRIGHTKILN_REQUIRE_GPU=1 BRIGHTKILN_REQUIRE_DISPLAY=1 xvfb-run -a python -m pytest python/tests/test_gpu.py python/tests/test_gpu_window.py python/tests/test_gpu_screen.py python/tests/test_run.py python/tests/test_demos.py python/tests/test_demo_versions.py python/tests/test_keys.py python/tests/test_input.py -q
+      - name: GPU/software report on failure
+        if: failure()
+        run: |
+          if [ -d target/golden-failures ]; then
+            cargo build --release --features gpu
+            python3 scripts/report.py golden --out golden-gpu.html
+          fi
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with: { path: golden-gpu.html, archive: false, if-no-files-found: ignore }
       - name: GPU/software diffs on failure
         if: failure()
         uses: actions/upload-artifact@v7
@@ -237,16 +259,27 @@ jobs:
       - run: cargo install cargo-fuzz --locked
       - name: Fuzz this job's targets
         run: |
+          set -o pipefail
           cargo fuzz list > targets.txt
+          mkdir -p fuzz/logs
           failed=""
           for t in $(awk "NR % 12 == ${{ matrix.shard }}" targets.txt); do
             echo "::group::$t"
             mkdir -p "fuzz/corpus/$t"
             seeds=""; if [ -d "fuzz/seeds/$t" ]; then seeds="fuzz/seeds/$t"; fi
-            cargo fuzz run -O "$t" "fuzz/corpus/$t" $seeds -- -detect_leaks=0 -max_total_time="$SECONDS_EACH" || failed="$failed $t"
+            cargo fuzz run -O "$t" "fuzz/corpus/$t" $seeds -- -detect_leaks=0 -max_total_time="$SECONDS_EACH" 2>&1 \
+              | tee "fuzz/logs/$t.log" || failed="$failed $t"
             echo "::endgroup::"
           done
           if [ -n "$failed" ]; then echo "::error::fuzzing failed:$failed"; exit 1; fi
+      - name: Report on failure
+        if: failure()
+        run: |
+          cargo build --release --no-default-features --features html
+          python3 scripts/report.py fuzz --out fuzz-${{ matrix.shard }}.html
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with: { path: "fuzz-${{ matrix.shard }}.html", archive: false, if-no-files-found: ignore }
       - if: failure()
         uses: actions/upload-artifact@v7
         with:

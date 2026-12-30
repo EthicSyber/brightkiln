@@ -2610,6 +2610,16 @@ GitHub). None of this applies on the maintainer's Mac.
 - A file added with `Site.copy` is also where links to its source lead. Files of the look are added with `add_file`, so that a link to
   `assets/fonts/bk_sans.ttf` in the docs still leads to GitHub.
 
+## Reports (0.38 8)
+
+- `scripts/report.py bench` reads what benches print, which has no one form. A row's numbers are those with a decimal point (all with a
+  unit, if any has one), its name is the text before them, and a table's column is found by where it ends. A new bench that prints
+  `name  12.3 ms  45.6 MB/s`, or right-aligned columns under a heading, is read as it is. PSNR, sizes and ratios are not judged.
+- Two runs of the same build here differed by 10% and more in 49 of 200 times: close other programs, or give a larger `--noise`.
+- `target/golden-failures` keeps old failures. The report says of one whose stored picture has changed since that the two are the same.
+- CI attaches the pages with `archive: false` (upload-artifact 7), so they open in the browser; the file's name is then the artifact's
+  name, and has to differ between a matrix's jobs.
+
 ## Releases (0.36.1, 0.37.0)
 
 - The version number is in `Cargo.toml`, `Cargo.lock`, `python/brightkiln/__init__.py` and `bk_version` in `src/lib.rs` (`test_core.py`
