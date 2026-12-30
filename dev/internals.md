@@ -2059,6 +2059,19 @@ module others will reuse.
   the other differences are in `tests/web_sanitize.rs` (`OTHERWISE`).
 - `address.rs` holds what templates and the sanitizer both know of addresses and of attributes that run something.
 
+## Markdown (`src/web/markdown/`, 0.38 4)
+
+- CommonMark's own way: `block.rs` makes blocks from lines, then `inline.rs` reads the text of each, as a definition can come after
+  what uses it. `render.rs` writes HTML in the form of CommonMark's examples, so that they are compared as they are.
+- `to_document` reads that HTML as a `<div>`'s: HTML in Markdown can open here what it closes there, so there is no tree before.
+- What would take longer than its length is bounded: marks nest 100 deep (`MAX_NEST`: each line is held against every open block),
+  short rows are filled up with 100,000 cells in all (`MAX_FILLED`), references give no more than the text's length or 100,000 bytes of
+  addresses, a run of backquotes is looked up by its length, and a `<!--`, `<?` or `<![CDATA[` that nothing ends is looked for once.
+  Emphasis is an arena of nodes and is written with a stack, so its depth has no bound.
+- A paragraph of nothing but definitions stays, empty: whether a list is loose counts the gap before it.
+- Choices where the specifications say nothing or readers differ: a `]` ends a bare link if nothing in the link opens it; a `%`
+  that starts no escape is written `%25`; `[a][ ]` is a link for `[a]`, as a label needs a character.
+
 ## URLs and host names (`src/web/url/`, `src/web/idna/`, 0.37 3e)
 
 - `parse.rs` is the URL Standard's basic parser, state for state and in its words, so that a change of the standard can be

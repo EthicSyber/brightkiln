@@ -2,7 +2,7 @@
 
 brightkiln reads the web's own formats as browsers read them: **HTML** pages, however broken, **CSS** as data, CSS
 **selectors** to find things with, the web's 40 text **encodings**, and **URLs** with international **host names**.
-Pages are made too: from **elements** in code, and from **templates**.
+Pages are made too: from **elements** in code, from **templates**, and from **Markdown**.
 All of it is written in brightkiln, follows the standards step by step, and is held to the web's own test suites. It
 is data only: no layout, no scripts, nothing fetched. It is the same library from every language: Rust
 (`brightkiln::web`, and HTML in `brightkiln::data`), C (`bk_html_*`, `bk_css_*`, `bk_url_*` and more, with
@@ -370,6 +370,48 @@ error, not a gap in the page.
 Mistakes have their line: a name that is not in the data, a component that is not there, HTML with an element left open. A
 name that is missing is no error in a condition or before `or`.
 
+## Making pages: Markdown
+
+Markdown becomes HTML, or a document in which selectors find things. It is CommonMark 0.31.2, with what GitHub adds: tables,
+strikethrough, task lists and bare links.
+
+```rust
+use brightkiln::web::{html::el, markdown::Markdown, sanitize::Sanitizer};
+
+let md = Markdown::new().heading_ids(true);
+let text = "## Glazes\n\n| Name | Fired at |\n|---|--:|\n| Celadon | 1,260 °C |\n\n- [x] ~~Tested~~, see www.a.org\n";
+let page = md.to_document(text).unwrap();
+assert_eq!(page.query("h2#glazes").unwrap().unwrap().text_content(), "Glazes");
+assert_eq!(page.query("td").unwrap().unwrap().text_content(), "Celadon");
+assert_eq!(page.query("li a").unwrap().unwrap().attr("href"), Some("http://www.a.org"));
+
+// your own element for a block of code, to colour it
+let coloured = md.clone().code_blocks(|info, code| {
+    (info == "rust").then(|| el("pre").child(el("code").class("mine").child(code)))
+});
+assert_eq!(coloured.to_html("```rust\nx\n```").unwrap(), "<pre><code class=\"mine\">x\n</code></pre>\n");
+
+// a text from anyone else is cleaned
+let comments = Markdown::new().sanitize(Sanitizer::new());
+assert_eq!(comments.to_html("*Hi* <script>x</script><javascript:x>").unwrap(), "<p><em>Hi</em> <a>javascript:x</a></p>\n");
+```
+
+| Call | What it does |
+|---|---|
+| `Markdown::new()`, `commonmark()` | with GitHub's additions; without |
+| `tables`, `strikethrough`, `task_lists`, `bare_links` | turn each of them on or off |
+| `heading_ids(true)` | gives headings the `id` that GitHub would, for links to them |
+| `code_blocks(function)` | your element for a block of code, by what is written behind its fence |
+| `sanitize(sanitizer)` | cleans all that comes out |
+| `limits` | how long the text may be, and how much it may become |
+| `to_html`, `to_document` | the HTML; the same as a document |
+
+**HTML in Markdown stays as it is**, scripts and `javascript:` links too: fine in your own files. For everyone else's, add `sanitize`.
+Its list has no pictures, `class` or `id` at first, so allow them if you want pictures, languages of code and links to headings.
+
+Every text is Markdown, so there are no errors but the limits. Quotations and lists nest 100 deep; marks past that are text. The
+time it takes grows in step with the text, also for one made to be slow.
+
 ## HTML from others: the sanitizer
 
 What strangers write, a comment or a description, goes through a sanitizer before it is in a page:
@@ -546,7 +588,9 @@ assert web.host_to_unicode("xn--bcher-kva.example") == ("bücher.example", None)
 
 ## What it does not do yet
 
-- What CSS properties mean, Markdown and whole sites come later in 0.38.
+- What CSS properties mean, and whole sites, come later in 0.38. So do sheets, elements, templates, the sanitizer and Markdown in C
+  and Python.
+- Markdown has no footnotes, no notes in boxes (`> [!NOTE]`) and no formulas: they are not in GitHub's specification.
 - Showing pages comes later, and scripts after that ([the roadmap](../ROADMAP.md)).
 - What only a live page has is left out of the tree: declarative shadow roots, and the copy of the chosen option in a
   `<selectedcontent>`.
@@ -557,6 +601,7 @@ assert web.host_to_unicode("xn--bcher-kva.example") == ("bücher.example", None)
   html5lib-tests.
 - The sanitizer's list: the HTML Standard's, checked with web-platform-tests. It is stricter where the standard lets through
   what is not known to be harmful: schemes, attributes that begin with `on`.
+- Markdown: CommonMark 0.31.2, checked with all of its 652 examples, and GitHub Flavored Markdown.
 - CSS: CSS Syntax 3 and Selectors 4, checked with web-platform-tests and css-parsing-tests.
 - Host names: UTS #46 of Unicode 17, checked with all of its `IdnaTestV2.txt`; Punycode: RFC 3492.
 - The tables of encodings and character references come from the standards' own files (BSD-3-Clause; the notice is

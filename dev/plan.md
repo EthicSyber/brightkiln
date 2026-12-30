@@ -22,7 +22,7 @@ The proposal was approved 2026-12-29. Base: v0.37.0. Everything is under the `ht
 3. **Sanitizer** (written; left for 6: C and Python): the HTML Standard's built-in safe default (no images, forms, `style`, `data-*`, comments), never scripts, event
    handlers or `javascript:`; beyond the standard, links only relative, http, https or mailto unless a scheme is added, and the
    result read again and checked, as the standard warns of what changes when parsed twice.
-4. **Markdown**, public: CommonMark 0.31.2, and GitHub's tables, strikethrough, task lists and bare links. CommonMark's 652 examples
+4. **Markdown** (written; left for 6: C and Python, with a callback for `code_blocks`), public: CommonMark 0.31.2, and GitHub's tables, strikethrough, task lists and bare links. CommonMark's 652 examples
    are CC-BY-SA 4.0: never in the repository; the test fetches one fixed version, checks its hash, and skips with a message
    when offline.
 5. **Site builder and pictures**: pages, navigation, checked links and anchors, sitemap, search index; `<picture>` sets, sprite

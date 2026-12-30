@@ -17,6 +17,7 @@ use super::json::Step;
 use super::ReadOptions;
 use crate::web::encoding::{Decoder, Encoding};
 use std::fmt;
+pub(crate) use tokenizer::named_reference;
 use tokenizer::{Mode, Tokenizer};
 
 /// Whether one of HTML's own elements has no end tag, and nothing in it: `<br>`.

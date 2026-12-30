@@ -18,6 +18,9 @@
   which can be made longer and shorter, by element, attribute, URL scheme and CSS property. Scripts, frames, `on...` attributes and
   `javascript:` cannot be put on it. What it gives is read again as browsers read it until nothing changes, and it can say what it
   took out.
+- `web::markdown` turns Markdown into HTML or a `Document` (Rust so far): CommonMark 0.31.2, all of whose examples it passes, and
+  GitHub's tables, strikethrough, task lists and bare links. Headings can have the ids that GitHub gives them, blocks of code
+  can be coloured by a function of yours, and `sanitize` cleans what others wrote. Time grows in step with the text, whatever is in it.
 
 ### Collisions
 

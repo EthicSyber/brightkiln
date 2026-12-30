@@ -261,6 +261,16 @@ fn find_reference(text: &[u8], finished: bool) -> Option<Option<usize>> {
     Some(found)
 }
 
+/// What `name` stands for, such as `amp;`: only whole names, with their `;`.
+pub(crate) fn named_reference(name: &str) -> Option<(char, Option<char>)> {
+    let i = find_reference(name.as_bytes(), true)??;
+    if reference_name(i) != name.as_bytes() || !name.ends_with(';') {
+        return None;
+    }
+    let (.., first, second) = REFERENCES[i];
+    Some((char::from_u32(first)?, Some(second).filter(|s| *s != 0).and_then(|s| char::from_u32(u32::from(s)))))
+}
+
 impl Tokenizer {
     pub(super) fn new(max_string: usize, max_errors: usize) -> Tokenizer {
         Tokenizer {

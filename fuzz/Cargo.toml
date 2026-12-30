@@ -488,6 +488,12 @@ test = false
 doc = false
 
 [[bin]]
+name = "web_markdown"
+path = "fuzz_targets/web_markdown.rs"
+test = false
+doc = false
+
+[[bin]]
 name = "web_sanitize"
 path = "fuzz_targets/web_sanitize.rs"
 test = false

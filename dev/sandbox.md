@@ -2564,6 +2564,18 @@ GitHub). None of this applies on the maintainer's Mac.
   denormal high held a point half a unit beside it, as a product underflowed to 0. The grid was right. `shapes_too_thin_...` in
   `src/collide/tests.rs` tries such sizes on every test of two shapes.
 
+## Markdown (0.38 4)
+
+- `tests/web_markdown.rs` fetches CommonMark's `spec.txt` with `curl` and keeps it in the target directory (`BK_COMMONMARK_SPEC` gives
+  a path instead). It is CC-BY-SA 4.0, so never put it, or examples from it, in the repository.
+- Referees, from npm: commonmark (commonmark.js), micromark and micromark-extension-gfm. 400,000 mixes of the examples' pieces: 9
+  differ from both. Those looked at were a `<p></p>` that commonmark.js alone writes where micromark alone drops a line end, and
+  `[a][    ]`, which they do not link. The mixes found what the 652 examples do not: a list that is loose by the gap before a definition,
+  an item whose only line is a definition, tags in a picture's text, the spaces at the end of an HTML block.
+- cmark-gfm's `test/` has more: `extensions.txt`, `regression.txt`, `pathological_tests.py`. GitHub's specification is older than 0.31.2,
+  so 13 of its 672 examples differ by the core or by bare links in it, and one by the tags it filters.
+- `web_markdown` ran 274,000 times in 7 minutes on two cores, clean, from its seeds and the examples. The code is about 77 KB.
+
 ## Releases (0.36.1, 0.37.0)
 
 - The version number is in `Cargo.toml`, `Cargo.lock`, `python/brightkiln/__init__.py` and `bk_version` in `src/lib.rs` (`test_core.py`
