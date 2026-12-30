@@ -1,35 +1,35 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="{{site.lang}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{title}}</title>
-<meta name="description" content="{{description}}">
-<link rel="canonical" href="{{address}}">
+<meta bk-if="description" name="description" content="{{description}}">
+<link rel="canonical" href="{{url}}">
 <meta property="og:title" content="{{title}}">
-<meta property="og:description" content="{{description}}">
-<meta property="og:image" content="{{site}}images/icon-512.png">
-<link rel="icon" href="{{root}}images/icon-64.png">
-<link rel="preload" href="{{root}}bk_sans.ttf" as="font" type="font/ttf" crossorigin>
-<link rel="stylesheet" href="{{root}}style.css">
+<meta bk-if="description" property="og:description" content="{{description}}">
+<meta property="og:image" content="site:images/icon-512.png">
+<link rel="icon" href="site:images/icon-64.png">
+<link rel="preload" href="site:bk_sans.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="stylesheet" href="site:style.css">
 <script>
 document.documentElement.classList.add("js");
 try { const t = localStorage.getItem("theme"); if (t) document.documentElement.dataset.theme = t; } catch (e) {}
 </script>
-<script src="{{root}}site.js" defer></script>
+<script src="site:site.js" defer></script>
 </head>
 <body class="{{kind}}" data-root="{{root}}">
 <a class="skip" href="#top">Skip to the text</a>
 <header class="bar">
   <div>
   <button type="button" class="open-menu" aria-expanded="false" aria-controls="menu">Menu</button>
-  <a class="name" href="{{root}}"><img src="{{root}}images/icon-64.png" alt="" width="36" height="36">brightkiln</a>
+  <a class="name" href="site:"><img src="site:images/icon-64.png" alt="" width="36" height="36">brightkiln</a>
   <nav aria-label="Main">
-    <a href="{{root}}tutorial/python/" data-tutorial>Tutorial</a>
-    <a href="{{root}}guides/">Guides</a>
-    <a href="{{root}}reference/">Reference</a>
-    <a href="{{root}}roadmap/">Roadmap</a>
-    <a href="{{repo}}" rel="external">GitHub</a>
+    <a href="site:tutorial/python/" data-tutorial>Tutorial</a>
+    <a href="site:guides/">Guides</a>
+    <a href="site:reference/">Reference</a>
+    <a href="site:roadmap/">Roadmap</a>
+    <a href="https://github.com/EthicSyber/brightkiln" rel="external">GitHub</a>
   </nav>
   <div class="search" role="search">
     <input type="search" placeholder="Search" aria-label="Search the documentation" autocomplete="off" spellcheck="false"
@@ -40,13 +40,13 @@ try { const t = localStorage.getItem("theme"); if (t) document.documentElement.d
   <button type="button" class="theme" aria-label="Theme: system"><i>Theme: </i><span>System</span></button>
   </div>
 </header>
-{{body}}
+<template bk-html="body"></template>
 <footer>
-  <nav aria-label="Site"><a href="{{root}}tutorial/">Tutorial</a> <a href="{{root}}guides/">Guides</a>
-  <a href="{{root}}guides/demos/">Demos</a> <a href="{{root}}reference/">Reference</a> <a href="{{root}}roadmap/">Roadmap</a>
-  <a href="{{root}}changelog/">Changelog</a> <a href="{{repo}}" rel="external">GitHub</a></nav>
-  <p>brightkiln {{version}}. Free to use under the <a href="{{repo}}/blob/main/LICENSE-MIT" rel="external">MIT</a> or
-  <a href="{{repo}}/blob/main/LICENSE-APACHE" rel="external">Apache 2.0</a> licence, whichever suits you.
+  <nav aria-label="Site"><a href="site:tutorial/">Tutorial</a> <a href="site:guides/">Guides</a>
+  <a href="site:guides/demos/">Demos</a> <a href="site:reference/">Reference</a> <a href="site:roadmap/">Roadmap</a>
+  <a href="site:changelog/">Changelog</a> <a href="https://github.com/EthicSyber/brightkiln" rel="external">GitHub</a></nav>
+  <p>brightkiln {{version}}. Free to use under the <a href="https://github.com/EthicSyber/brightkiln/blob/main/LICENSE-MIT" rel="external">MIT</a> or
+  <a href="https://github.com/EthicSyber/brightkiln/blob/main/LICENSE-APACHE" rel="external">Apache 2.0</a> licence, whichever suits you.
   Copyright © 2026 EthicSyber.</p>
 </footer>
 </body>

@@ -2345,7 +2345,7 @@ GitHub). None of this applies on the maintainer's Mac.
 - The Mac's own Python is 3.9: no backslash or reused quote inside an f-string's braces. `uv run --python 3.9` checks it.
 - `build_site.py --rust` runs `cargo doc` in `target/site-doc` (30 s here): it needs the X11 packages. The site is then about 150 MB,
   nearly all of it cargo doc's.
-- Markdown traps the site showed, all wrong on GitHub too: a wrapped line that starts with `>`, `+` or `-` (a quotation or a list,
+- Markdown traps the site showed (until 0.38 they stopped the build), all wrong on GitHub too: a wrapped line that starts with `>`, `+` or `-` (a quotation or a list,
   even inside code), and `2**32` outside code (bold).
 - `Swatinem/rust-cache` saves all of `target/`, with most files that are not cargo's taken out: the second `pages` run got back a
   `target/site` without its `search.json`, which `build_site.py` refused to empty. That workflow uses no cache.
@@ -2598,6 +2598,18 @@ GitHub). None of this applies on the maintainer's Mac.
   U+0000, which CSS cannot write. Its build takes 9 minutes: compile the target against the C calls' types before starting it.
 - The code for making web documents, which the library has only since C calls it, is about 650 KB (`nm -CS`), of 24.8 MB.
 
+## brightkiln's site on `brightkiln.web` (0.38 7)
+
+- Old and new site compared with a scratch script (Python's `html.parser`: ids, links, text, code, colours, `<head>`, pictures' sizes) and in
+  Chrome (16 pages at 1440 and 390 pixels). The same 255 pages, text, code and colours, all old places, the same sitemap, and the same
+  2,195 search entries. The differences: a description that is cut ends at a word, with `…`, and pages with no paragraph have none
+  (they had their title); headings of the home page and of lists have ids; a link to the section that starts a page of the Python reference
+  keeps its `#`; links are shorter (`conventions/`, not `../../reference/python/conventions/`); search texts have no list marks.
+- `diff -r` of two builds is the quick check when the script changes. With Python 3.9: `uv run --no-project --python 3.9 python scripts/build_site.py`.
+- Building it found that templates refused a value in `<link rel="canonical" href="{{url}}">`, as if it were a style sheet.
+- A file added with `Site.copy` is also where links to its source lead. Files of the look are added with `add_file`, so that a link to
+  `assets/fonts/bk_sans.ttf` in the docs still leads to GitHub.
+
 ## Releases (0.36.1, 0.37.0)
 
 - The version number is in `Cargo.toml`, `Cargo.lock`, `python/brightkiln/__init__.py` and `bk_version` in `src/lib.rs` (`test_core.py`
@@ -2605,5 +2617,5 @@ GitHub). None of this applies on the maintainer's Mac.
 - Before a release: `scripts/build_wheel.py --lib target/release/libbrightkiln.so`, the wheel in a new venv with pytest and
   hypothesis, and `scripts/check_wheel.py` with its Python (22 s here).
 - The version numbers were 0.36.1 since item 2, as the tag has to match `Cargo.toml`: a release after an rc changes only text.
-- `site/home.html` names versions as `{{release X.Y.Z}}`, which takes the name from ROADMAP.md: add the version there first.
+- `site/home.html` names versions as `{{release["X.Y.Z"]}}`, which takes the name from ROADMAP.md: add the version there first.
 - A file on PyPI cannot be replaced: what is found after the approval goes into the next version.

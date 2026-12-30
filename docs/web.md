@@ -483,7 +483,8 @@ int main(void) {
 
 **A value stays a value.** Text is escaped. Addresses from values are on the page's own site or have a scheme you allow
 (`http`, `https`, `mailto`), a value inside an address cannot lead to another site, and scripts, style sheets and frames
-cannot come from an address that is a value unless it is on the page's own site. In a `style` a value is a plain word or number. In a
+cannot come from an address that is a value unless it is on the page's own site (a `<link rel="canonical">`, or another that loads
+nothing, can lead anywhere). In a `style` a value is a plain word or number. In a
 `<script>`, a `<style>` or an `onclick` there can be none: such a template is refused when it is read. What is refused is an
 error, not a gap in the page.
 

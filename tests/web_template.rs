@@ -473,6 +473,25 @@ fn addresses_that_are_refused() {
             .for_each(|v| refused(t, v));
         ["/x.js", "x", "../x", "?a"].iter().for_each(|v| taken(t, v));
     }
+    // A link that only says where something is can lead to another site, one that loads something cannot.
+    for rel in ["canonical", "ALTERNATE", "prev", "shortcut icon"] {
+        let t = format!("<link rel=\"{rel}\" href={{{{x}}}}>");
+        ["https://a.org/x", "//a.org/x", "/x"].iter().for_each(|v| taken(&t, v));
+        scripts.iter().for_each(|v| refused(&t, v));
+    }
+    for rel in [
+        "stylesheet",
+        "alternate stylesheet",
+        "preload",
+        "modulepreload",
+        "manifest",
+        "",
+        "canonical {{'x'}}",
+        "search\u{a0}",
+    ] {
+        let t = format!("<link rel=\"{rel}\" href={{{{x}}}}>");
+        ["https://a.org/x", "//a.org/x"].iter().for_each(|v| refused(&t, v));
+    }
     // (a value in an address stays there)
     for t in [
         "<a href=\"/{{x}}\"></a>",

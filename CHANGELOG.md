@@ -13,7 +13,7 @@
   and `Document` has `check_html`, which says whether browsers read a page as the tree it was made as, `add_class`, `remove_class`,
   `set_style` and `remove_style`; `web::css` makes and changes rules and declarations, whose values cannot end the rule they are in.
   `web::template` has templates: values, `bk-each`, `bk-if`, components with slots. A value stays a value: it is escaped, cannot be a
-  `javascript:` address or lead a script to another site, and is refused in scripts and `on...` attributes.
+  `javascript:` address or lead a script to another site (a `<link rel="canonical">`, or another that loads nothing, can lead anywhere), and is refused in scripts and `on...` attributes.
 - `web::sanitize` cleans HTML from people you do not trust: it keeps what is on a list, the HTML Standard's at first,
   which can be made longer and shorter, by element, attribute, URL scheme and CSS property. Scripts, frames, `on...` attributes and
   `javascript:` cannot be put on it. What it gives is read again as browsers read it until nothing changes, and it can say what it
@@ -31,6 +31,10 @@
   pages. Python: `web.el`, `web.page`, `web.css_rule`, `web.Templates`, `web.Sanitizer`, `web.Markdown`, `web.Site`, `web.make_picture`,
   `web.make_sprites` and `web.make_icons`, and `data.Node` has `add_class`, `style`, `set_style`, `check_html` and more. A site made from
   Python is the same as one from Rust, byte for byte.
+- brightkiln's own site is made with it: `scripts/build_site.py` keeps the lists of pages and what is special to them, and the
+  Markdown, templates, links, sitemap and search index are the library's, in place of the script's own. Its pages, addresses and look
+  are the same. The script needs the library built first, has no `--check` any more, as every link is always followed, and takes
+  about 5 seconds.
 
 ### Collisions
 

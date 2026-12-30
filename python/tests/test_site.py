@@ -1,9 +1,10 @@
-"""The website (scripts/build_site.py): it builds from the docs, with this Python and nothing installed."""
+"""The website (scripts/build_site.py): it builds from the docs, with this Python and brightkiln.web."""
+import html.parser
 import json
 import os
 import re
-import shutil
 import sys
+import urllib.parse
 
 import pytest
 
@@ -14,19 +15,22 @@ import build_site  # noqa: E402
 sys.path.pop(0)
 
 
-def markdown(text):
-    lines = text.split("\n")
-    md = build_site.Markdown(lambda line: f"h{line}", lambda t: (t, False), lambda t, words: f"<img {t}>")
-    return md.blocks(lines, 0)
+@pytest.fixture(scope="module")
+def site():
+    """The whole site but cargo doc's pages."""
+    return build_site.Site()
 
 
 @pytest.fixture(scope="module")
-def built(tmp_path_factory):
-    """The whole site but cargo doc's pages, and where it is."""
+def built(site, tmp_path_factory):
+    """The site, and where it is written."""
     out = tmp_path_factory.mktemp("site") / "site"
-    site = build_site.Site(str(out))
-    site.build()
+    site.build(str(out))
     return site, out
+
+
+def urls(out):
+    return {"" if p.parent == out else p.parent.relative_to(out).as_posix() + "/" for p in out.rglob("index.html")}
 
 
 def page(out, url):
@@ -35,7 +39,8 @@ def page(out, url):
 
 def test_the_site_builds(built):
     site, out = built
-    for url in site.urls:
+    assert urls(out) == {*site.pages, "", "tutorial/", "guides/", "reference/", "reference/rust/"}
+    for url in urls(out):
         text = page(out, url)
         assert text.count("<h1") == 1 and "\0" not in text, url
         # (in a tag: the guide on whole sites shows it in its code)
@@ -43,34 +48,64 @@ def test_the_site_builds(built):
     # (the guides show templates, whose values are written the same)
     assert not re.search(r"\{\{\w+\}\}", page(out, ""))
     index = json.loads((out / "search.json").read_text(encoding="utf-8"))
-    assert {address.split("#")[0] for _, _, address, _ in index} >= {p.url for p in site.pages}
+    assert {address.split("#")[0] for _, _, address, _ in index} >= set(site.pages)
+    assert len(index) == len({address for _, _, address, _ in index}) + sum(a == "reference/rust/" for _, _, a, _ in index) - 1
+
+
+class Reader(html.parser.HTMLParser):
+    """A page's places, and the addresses on it."""
+
+    def __init__(self, text):
+        super().__init__()
+        self.ids, self.links = [], []
+        self.feed(text)
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        self.ids += [attrs["id"]] if "id" in attrs else []
+        self.links += [attrs[k] for k in ("href", "src") if k in attrs]
+        if "data-sections" in attrs:  # the language switch: the other chapter's places
+            self.links += [f"{attrs['href']}#{a}" for a in json.loads(attrs["data-sections"]).values()]
 
 
 def test_every_link_resolves(built):
-    broken, links = build_site.check(str(built[1]))
-    assert not broken, "\n".join(broken)
-    assert links > 10000
+    """The library follows them before it writes; this reads what it wrote, with Python's own reader."""
+    out, base = built[1], urllib.parse.urlparse(build_site.ADDRESS)
+    pages = {p.relative_to(out).as_posix(): Reader(p.read_text(encoding="utf-8")) for p in out.rglob("*.html")}
+    links = {(name, x) for name, p in pages.items() for x in p.links}
+    links |= {("index.html", a) for _, _, a, _ in json.loads((out / "search.json").read_text(encoding="utf-8"))}
+    links |= {("index.html", a) for a in re.findall("<loc>(.*?)</loc>", (out / "sitemap.xml").read_text(encoding="utf-8"))}
+    followed = 0
+    for name, link in links:
+        to = urllib.parse.urlparse(urllib.parse.urljoin(build_site.ADDRESS + name, link))
+        if to.netloc != base.netloc:
+            continue
+        assert to.path.startswith(base.path), (name, link)
+        file = urllib.parse.unquote(to.path[len(base.path):])
+        file += "index.html" if not file or file.endswith("/") else ""
+        assert (out / file).is_file(), (name, link)
+        assert not to.fragment or urllib.parse.unquote(to.fragment) in pages[file].ids, (name, link)
+        followed += 1
+    assert followed > 10000
+    assert all(len(p.ids) == len(set(p.ids)) for p in pages.values())
 
 
-def test_the_check_finds_broken_links(built, tmp_path):
-    out = tmp_path / "site"
-    shutil.copytree(built[1], out)
-    wrong = {"../nowhere/": "no such page", "#nowhere": "no such anchor", "../../roadmap/#nowhere": "no such anchor",
-             "../../../other/": "outside the site", build_site.REPO + "/blob/main/nothing.md": "not in the repository",
-             build_site.REPO + "/blob/main/README.md#nowhere": "no such heading"}
-    file = out / "guides" / "audio" / "index.html"
-    text = file.read_text(encoding="utf-8")
-    file.write_text(text + "".join(f'<a href="{x}">x</a>' for x in wrong) + '<p id="top">twice</p>', encoding="utf-8")
-    broken, _ = build_site.check(str(out))
-    for link, why in wrong.items():
-        assert f"guides/audio/index.html: {link} ({why})" in broken, broken
-    assert "guides/audio/index.html: two anchors #top" in broken and len(broken) == len(wrong) + 1
+def test_links_that_lead_nowhere_stop_the_build(tmp_path):
+    site = build_site.Site()
+    assert site.check()[0] == []
+    wrong = ["missing.md", "tutorial.md#no-such-heading", "#no-such-heading", "../README.md#nowhere", "site:nowhere/", "/other/",
+             build_site.REPO + "/blob/main/nothing.md", build_site.REPO + "/tree/main/README.md"]
+    site.site.add("wrong/", [build_site.el("a", "x", href=x) for x in wrong], "Wrong", source="docs/audio.md")
+    problems, _ = site.check()
+    assert len(problems) == len(wrong) and all(p.startswith("/wrong/: ") for p in problems), problems
+    with pytest.raises(build_site.data.DataError, match="nothing is written"):
+        site.build(str(tmp_path / "site"))
+    assert not (tmp_path / "site").exists()
 
 
-def test_the_addresses_stay():
-    """Other sites link to these: a page that moves breaks their links, and 0.38's site keeps them too."""
-    site = build_site.Site("")
-    urls = {p.url for p in site.pages}
+def test_the_addresses_stay(site):
+    """Other sites link to these: a page that moves breaks their links."""
+    urls = set(site.pages)
     for language in build_site.LANGUAGES:
         chapters = [p for p in site.tutorials[language].pages if p.number]
         assert [p.number for p in chapters] == list(range(1, len(chapters) + 1))
@@ -80,70 +115,47 @@ def test_the_addresses_stay():
     assert all(re.fullmatch(r"([a-z0-9._-]+/)+", u) for u in urls), sorted(urls)
 
 
-def test_the_documents_are_all_there():
+def test_the_documents_are_all_there(site):
     paths = {f"docs/{name}" for name in os.listdir(os.path.join(ROOT, "docs")) if name.endswith(".md")}
-    assert paths <= set(build_site.Site("").docs), "a guide in docs/ is not in scripts/build_site.py's lists"
+    assert paths <= set(site.docs), "a guide in docs/ is not in scripts/build_site.py's lists"
 
 
-@pytest.mark.parametrize("text, expected", [
-    ("a `b*c*` *d* **e `f`**", "<p>a <code>b*c*</code> <em>d</em> <strong>e <code>f</code></strong></p>"),
-    ("2 * 3 * 4 <world> & `<a>`", "<p>2 * 3 * 4 &lt;world&gt; &amp; <code>&lt;a&gt;</code></p>"),
-    ("[`x` y](z.md#a)", '<p><a href="z.md#a"><code>x</code> y</a></p>'),
-    ("- a\n  b\n- c\n\nd", "<ul><li>a\nb</li>\n<li>c</li></ul>\n<p>d</p>"),
-    ("- a\n  - b", "<ul><li>a\n<ul><li>b</li></ul></li></ul>"),
-    ("3. a\n\n   b", "<ol start=3><li><p>a</p>\n<p>b</p></li></ol>"),
-])
-def test_markdown(text, expected):
-    assert markdown(text) == expected
+def dressed(site, text, up=0):
+    """Markdown as it is on the tutorial's first page."""
+    first = site.tutorials["python"].pages[0]
+    with build_site.MARKDOWN.to_document(text) as d:
+        return build_site.data.dumps_html(site.dress(first, d.to_python(), up)).strip()
 
 
-def test_plain_text_keeps_the_stars_that_are_its_own():
-    assert build_site.plain("**a** *b* `f(x, *, y)` 2 * 3 [c](d)") == "a b f(x, *, y) 2 * 3 c"
-    assert build_site.plain("f(a, *, b=1, **options)") == "f(a, *, b=1, **options)"
+def test_a_file_named_in_code_is_a_link_but_not_inside_one(site):
+    assert dressed(site, "`docs/keys.md`") == '<p><a href="keys.md"><code>docs/keys.md</code></a></p>'
+    assert dressed(site, "[`docs/keys.md`](audio.md)") == '<p><a href="audio.md"><code>docs/keys.md</code></a></p>'
+    assert dressed(site, "`dev/plan.md`") == '<p><a href="../dev/plan.md" rel="external"><code>dev/plan.md</code></a></p>'
+    assert dressed(site, "`docs/nothing.md`") == "<p><code>docs/nothing.md</code></p>"
+
+
+def test_what_the_look_needs(site):
+    table = dressed(site, "| a | n |\n|---|--:|\n| `x\\|y` | 1 |")
+    assert table.startswith('<div class="table" tabindex="0"><table>')
+    assert '<th class="number">n</th>' in table and '<td><code>x|y</code></td>' in table
+    assert dressed(site, "### A b", 1) == \
+        '<h2 id="a-b">A b<a href="#a-b" class="here" aria-label="Link to this section"></a></h2>'
+    assert dressed(site, "[a](https://b.org)") == '<p><a href="https://b.org" rel="external">a</a></p>'
     assert build_site.short("Surface.blit(src, dest=(0, 0), *, scale=None)") == "Surface.blit()"
-
-
-def test_a_table_keeps_a_bar_in_code():
-    assert "<td><code>a|b</code></td>" in markdown("| x | y |\n|---|---|\n| `a\\|b` | c |")
-
-
-@pytest.mark.parametrize("text", ["```c\nnever closed", "> a quotation", "| a | b |\n|---|---|\n| c |"])
-def test_unknown_markdown_stops_the_build(text):
-    with pytest.raises(build_site.SiteError):
-        markdown(text)
 
 
 def test_colouring_keeps_the_code():
     """Colours are only added: without them every example in the docs is as it was."""
-    import html
     for name in os.listdir(os.path.join(ROOT, "docs")):
         if name.endswith(".md"):
             text = build_site.read(f"docs/{name}")
             for language, code in re.findall(r"^```(\w+)[^\n]*\n(.*?)^```", text, re.M | re.S):
-                shown = re.sub(r"</?span[^>]*>", "", build_site.colour(code, language))
-                assert html.unescape(shown) == html.unescape(html.escape(code, quote=False)), name
-
-
-def test_links_that_lead_nowhere_stop_the_build():
-    site = build_site.Site("")
-    first = site.tutorials["python"].pages[0]
-    for target in ("missing.md", "tutorial.md#no-such-heading", "#no-such-heading"):
-        with pytest.raises(build_site.SiteError):
-            site.link(first, target)
-
-
-def test_a_file_named_in_code_is_a_link_but_not_inside_one():
-    site = build_site.Site("")
-    first = site.tutorials["python"].pages[0]
-    md = build_site.Markdown(None, lambda t: site.link(first, t), None, file=lambda path: site.file(first, path))
-    assert md.inline("`docs/keys.md`") == '<a href="../../guides/key-codes/"><code>docs/keys.md</code></a>'
-    assert md.inline("[`docs/keys.md`](audio.md)") == '<a href="../../guides/audio/"><code>docs/keys.md</code></a>'
-    assert md.inline("`docs/nothing.md`") == "<code>docs/nothing.md</code>"
+                assert build_site.text_of(build_site.colour(code, language)) == code, name
 
 
 def test_the_home_page(built):
     site, out = built
     text = page(out, "")
-    assert "<h1>Raw material, Forged from the Kiln</h1>" in text
-    assert all(site.counts().values()), site.counts()
+    assert re.search(r"<h1[^>]*>Raw material, Forged from the Kiln</h1>", text)
+    assert all(build_site.counts().values()), build_site.counts()
     assert re.findall(r'data-program="(\w+)"', text) == ["python", "rust", "c"]

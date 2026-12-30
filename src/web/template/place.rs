@@ -34,13 +34,37 @@ fn fail<T>(message: impl Into<String>) -> Result<T, DataError> {
     Err(DataError::plain(message))
 }
 
-/// What the values in an attribute go through, or why there can be none. `refresh`: the element has an `http-equiv`.
+/// Whether a `<link>` with this `rel` only says where something is: nothing there is loaded as a part of the page, but for icons.
+pub(super) fn only_names(rel: &str) -> bool {
+    const NAMES: [&str; 14] = [
+        "alternate",
+        "apple-touch-icon",
+        "author",
+        "canonical",
+        "help",
+        "icon",
+        "license",
+        "me",
+        "next",
+        "prev",
+        "search",
+        "shortcut",
+        "shortlink",
+        "tag",
+    ];
+    let mut words = rel.split_ascii_whitespace().peekable();
+    words.peek().is_some() && words.all(|w| NAMES.iter().any(|n| w.eq_ignore_ascii_case(n)))
+}
+
+/// What the values in an attribute go through, or why there can be none. `refresh`: the element has an `http-equiv`; `names`: it
+/// is a `<link>` that [only names](only_names) something.
 pub(super) fn use_of(
     space: HtmlNamespace,
     elem: &str,
     name: &str,
     parts: &[Part],
     refresh: bool,
+    names: bool,
 ) -> Result<Use, DataError> {
     let html = space == HtmlNamespace::Html;
     let (elem, name) = (elem.to_ascii_lowercase(), name.to_ascii_lowercase());
@@ -67,7 +91,8 @@ pub(super) fn use_of(
     }
     if is_address(name) {
         let code = match elem {
-            "script" | "iframe" | "frame" | "embed" | "object" | "applet" | "base" | "link" | "use" => true,
+            "script" | "iframe" | "frame" | "embed" | "object" | "applet" | "base" | "use" => true,
+            "link" => !names,
             _ => matches!(name, "manifest" | "codebase" | "classid" | "archive"),
         };
         if let Some(Part::Text(t)) = parts.first() {

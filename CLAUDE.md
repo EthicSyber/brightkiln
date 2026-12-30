@@ -34,7 +34,7 @@ A piece's prompt says what is new (goal, scope, anything that overrides these fi
 - `src/imaging/`: `Raster`, `Runner` and the codecs (`png/`, `jpeg/`, `bmp.rs`, `qoi.rs`, `tiff/`, `webp/`, `pnm.rs`),
   `file.rs` (`Format`, `decode` / `encode`), `filter/`, `resample/`, `adjust/`, `composite/`, `meta.rs`, `orient.rs`.
 - `src/web/`: web documents (feature `html`): `encoding/`, the WHATWG encodings; `html.rs`, elements and pages made in code; `template/`, templates; `sanitize.rs`, the sanitizer; `markdown/`, Markdown to HTML; `site/`, whole sites; `pictures/`, pictures, sprite sheets and icons for pages; `address.rs`, addresses in attributes; `css/`, CSS as data and made in code, and `css/selector/`, selectors on `data` documents; `url/`, URLs; `idna/`, international host names. HTML itself is in `src/data/html/`: tokens, the tree, writing. In C it is `src/ffi_html.rs`, `ffi_css.rs` and `ffi_url.rs`, and for what makes pages `ffi_html_make.rs`, `ffi_template.rs`, `ffi_markdown.rs`, `ffi_site.rs` and `ffi_pictures.rs`; in Python `data.py`, `web.py` and `_web_make.py`.
-- `site/`: the website's look, behaviour and home page (`scripts/build_site.py` builds it from `docs/`).
+- `site/`: the website's look, behaviour, home page and page template (`scripts/build_site.py` builds the site from `docs/` with `brightkiln.web`).
 - `include/`: the generated C header (`scripts/gen_header.sh`, checked by `scripts/check_header.sh`).
 - `tests/`: integration tests (`tests/support/` holds the test writers); `fuzz/`: cargo-fuzz targets;
   `python/tests/`: pytest, including the reference tests; `docs/`: the guides; `demos/<area>/`: the demos, each in Rust,

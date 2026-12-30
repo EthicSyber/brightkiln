@@ -29,8 +29,8 @@ The proposal was approved 2026-12-29. Base: v0.37.0. Everything is under the `ht
 6. **C and Python** for 2 to 5 (written). In C a page is a document that `bk_html_add` adds to; in Python an element is a `data.Element`.
    Found on the way, not changed: some 20 older C calls that make something (`bk_img_meta_new`, `bk_url_clone` and others of the form
    `*out(o)? = add(..)`) leave one handle alive when their out-pointer is null, as Rust works out the right side first. Get `out` first.
-7. **brightkiln's own site** on it, the script still in Python; the old and new sites compared page by page (addresses, anchors,
-   links, text).
+7. **brightkiln's own site** on it (written), the script still in Python; the old and new sites compared page by page (addresses,
+   anchors, links, text: `dev/sandbox.md` has the differences).
 8. **Reports** in HTML: golden images, fuzz runs, benches; attached to CI runs that fail.
 9. **The cascade** (CSS Cascade 5 with layers, `@media` against a described screen, custom properties) and computed values, in the
    three languages. Nothing else waits for it. `<a href>` onto rich text spans.
@@ -111,10 +111,10 @@ and see whether the next `test_all.sh` is faster.
 
 ### The pre-site
 
-It stands in until Web Kiln builds the real site in 0.38, which keeps the same page addresses. The address assumed is
+Since 0.38 it is built with `brightkiln.web`, at the same page addresses. The address assumed is
 `https://ethicsyber.github.io/brightkiln/`.
 
-- One Python script of our own, standard library only, building from `docs/*.md`: `scripts/build_site.py`, with `site/`
+- One Python script of our own, on `brightkiln.web`, building from `docs/*.md`: `scripts/build_site.py`, with `site/`
   holding the look, the behaviour and the home page.
 - The home page's layout follows embercell's site (<https://ethicsyber.github.io/embercell/>), the maintainer's reference for a
   clean look, in brightkiln's colours, which come from `assets/banner` and `assets/icon`: dark slate, off-white, flame blue with orange highlights, bk_sans
@@ -127,8 +127,8 @@ It stands in until Web Kiln builds the real site in 0.38, which keeps the same p
   `guides/<guide>/<section>/`; `reference/python/<area>/` (`PYTHON_AREAS` in the script), `reference/c/<section>/`,
   `reference/rust/`; `roadmap/`; `changelog/<version>/`. A heading's anchor is GitHub's. Changing a `##` heading of a tutorial,
   a guide or the C reference moves its page. A new file in `docs/` goes in the script's lists (a test says so).
-- `--check` (and `python/tests/test_site.py`) follows every link; `.github/workflows/pages.yml` builds with `--rust --check` and
-  publishes on every push to main.
+- Every link is followed before anything is written, and `python/tests/test_site.py` follows them again in what was written;
+  `.github/workflows/pages.yml` builds the library without a window or sound, then the site with `--rust`, and publishes on every push to main.
 - Left out for now, for later: pictures of the demos on the home page (`dev/sandbox.md` says how to make them).
 
 ### 0.36.1 (no breaking changes)

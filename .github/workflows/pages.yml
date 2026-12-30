@@ -1,4 +1,4 @@
-# Builds the website (scripts/build_site.py, with the Rust reference), follows its links and publishes it to GitHub Pages on
+# Builds the website (scripts/build_site.py, with the Rust reference), following its links, and publishes it to GitHub Pages on
 # every push to main. Once, before the first run: Settings > Pages > Build and deployment > Source: GitHub Actions.
 name: pages
 on:
@@ -22,9 +22,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      # (no rust-cache: it would bring back parts of the last run's target/site, and the build takes a minute or two without)
+      # (no rust-cache: it would bring back parts of the last run's target/site, and the builds take some minutes without)
       - run: sudo apt-get update && sudo apt-get install -y libx11-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
-      - run: python3 scripts/build_site.py --rust --check
+      # The site is made by brightkiln itself, which needs no window or sound for that.
+      - run: cargo build --release --no-default-features --features html
+      - run: python3 scripts/build_site.py --rust
       - uses: actions/upload-pages-artifact@v5
         with: { path: target/site }
 

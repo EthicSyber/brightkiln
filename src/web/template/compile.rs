@@ -475,6 +475,8 @@ impl<'t> Compiler<'t> {
     fn attrs(&self, n: &Node<'t>) -> Result<Vec<Attr>, DataError> {
         let space = n.html_namespace().unwrap_or(HtmlNamespace::Html);
         let refresh = n.attr("http-equiv").is_some();
+        // (a `rel` that is a value could become a style sheet's)
+        let names = n.attr("rel").is_some_and(place::only_names);
         let mut out = Vec::new();
         for (name, value) in n.attrs().filter(|(name, _)| !name.starts_with("bk-")) {
             let pos = n.attr_pos(name).unwrap_or(n.pos());
@@ -482,7 +484,7 @@ impl<'t> Compiler<'t> {
                 false => Filled::Text(value.to_string()),
                 true => {
                     let parts = expr::parts(value).map_err(|e| expr::placed(e, pos))?;
-                    let how = place::use_of(space, n.name().unwrap_or(""), name, &parts, refresh);
+                    let how = place::use_of(space, n.name().unwrap_or(""), name, &parts, refresh, names);
                     Filled::Parts(parts, how.map_err(|e| expr::placed(e, pos))?)
                 }
             };
