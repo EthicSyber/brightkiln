@@ -1,9 +1,11 @@
-# piece 0.38 4b: collisions of shapes that all but touch
+# piece 0.38 5: sites and pictures for pages (Rust)
 features default
-lib collide
-doc collide
-test collide
-test physics
-test particle_collision
-pytest test_collide.py
+lib web::
+doc web
+doc Guide
+test web_site
+test web_pictures
+test web_markdown
+test web_template
 pytest test_docs.py
+pytest test_site.py

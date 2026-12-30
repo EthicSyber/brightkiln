@@ -21,6 +21,11 @@
 - `web::markdown` turns Markdown into HTML or a `Document` (Rust so far): CommonMark 0.31.2, all of whose examples it passes, and
   GitHub's tables, strikethrough, task lists and bare links. Headings can have the ids that GitHub gives them, blocks of code
   can be coloured by a function of yours, and `sanitize` cleans what others wrote. Time grows in step with the text, whatever is in it.
+- `web::site` builds whole sites (Rust so far): pages with menus, pages before and after and a list of headings, laid out plainly, by your
+  templates or by a function; a sitemap and a search index. Every link and `#` place is followed first, in pages and style sheets, and
+  nothing is written if one leads nowhere. Links can name source files, as on GitHub. `web::pictures` makes the files that pages need: a
+  picture at several sizes in WebP and JPEG or PNG with its `<picture>`, sprite sheets with their CSS, and icons with `favicon.ico` and a
+  manifest.
 
 ### Collisions
 
@@ -34,7 +39,7 @@
 
 - Roadmap: numerics is two versions, 0.39 (arrays, linear algebra, the FFT, statistics, charts, and now NumPy's files) and 0.40
   (sparse matrices, differential equations, fitting, geometry, signal tools, automatic differentiation), so every later version
-  moves up by one. Markdown joins 0.38, and data tables the data stores (0.59).
+  moves up by one. Markdown joins 0.38, data tables the data stores (0.59), and formulas in Markdown 0.40.
 
 ## 0.37.0 (2026-12-29)
 

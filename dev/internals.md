@@ -2072,6 +2072,22 @@ module others will reuse.
 - Choices where the specifications say nothing or readers differ: a `]` ends a bare link if nothing in the link opens it; a `%`
   that starts no escape is written `%25`; `[a][ ]` is a link for `[a]`, as a label needs a character.
 
+## Sites (`src/web/site/`, 0.38 5)
+
+- `make.rs`: a `Plan` holds what is known before the first page is laid out (texts with an `id` on each heading, which page is under
+  which, what comes from which source), as links and menus need all pages. Then each page: source links become `site:` ones in its text
+  alone, the layout is put around it, `site:` becomes the way from the page, and links and ids are collected from what will be written.
+- `check.rs` reads each link with the URL Standard's reader from the page's whole address, and looks the path up.
+- `output.rs`: `.brightkiln-site` lists what a build wrote. While one is writing, it lists the old and the new files, so that a build that was
+  stopped is cleaned up by the next. Only names that are addresses of a site are ever taken from it.
+- `404.html` is shown at any address, so its links start from the server's root (`Site::way`).
+- A menu has only what is open (`PageView::menu`), so that large sites do not write every page's name on every page.
+
+## Pictures for pages (`src/web/pictures/`, 0.38 5)
+
+- The safe part of a "maskable" icon is a circle of four fifths; the icon is made to fit into it with its corners (288 of 512 pixels).
+- Sprite sheets are packed in rows by height, at 16 widths, and the smallest is kept; places are multiples of the scale.
+
 ## URLs and host names (`src/web/url/`, `src/web/idna/`, 0.37 3e)
 
 - `parse.rs` is the URL Standard's basic parser, state for state and in its words, so that a change of the standard can be

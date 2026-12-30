@@ -500,6 +500,12 @@ test = false
 doc = false
 
 [[bin]]
+name = "web_site"
+path = "fuzz_targets/web_site.rs"
+test = false
+doc = false
+
+[[bin]]
 name = "web_template"
 path = "fuzz_targets/web_template.rs"
 test = false

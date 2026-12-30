@@ -118,7 +118,9 @@ Each version is about five pieces, agreed at its start; the order can change as 
   matching, fitting data); geometry: exact orientation tests, triangulation, convex hulls and nearest-neighbour search
   (for mesh booleans, navigation meshes and terrain); signal tools: filter design, window functions and spectrograms
   (for audio and video); and automatic differentiation, exact derivatives that the optimizers use. Documented, checked
-  and offered in the three languages as Numerics I is.
+  and offered in the three languages as Numerics I is. Its guide needs equations, so Markdown learns formulas too:
+  `$x^2 + y^2$` and `$$…$$` in TeX's notation become MathML, which browsers typeset themselves. (Drawing them without a
+  browser is the maths typesetting of Type III.)
 - **0.41.0, Terminal I: terminal apps**: brightkiln's own low-level terminal layer, doing what curses and blessed do
   and more: raw mode, the alternate screen, resizing, suspend and resume, and the terminal always restored, after a
   panic, a crash signal or Ctrl+C too; keys with their modifiers (legacy sequences and modern keyboard protocols such

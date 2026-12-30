@@ -2581,6 +2581,15 @@ GitHub). None of this applies on the maintainer's Mac.
   so 13 of its 672 examples differ by the core or by bare links in it, and one by the tags it filters.
 - `web_markdown` ran 274,000 times in 7 minutes on two cores, clean, from its seeds and the examples. The code is about 77 KB.
 
+## Sites (0.38 5)
+
+- A scratch crate built brightkiln's own docs with `Site` (16 pages, sources, `elsewhere` for the repository's files): 2,836 links, no problem,
+  and a short Python script with `html.parser` and `urllib` that followed them again in the folder found none either. Pillow opens
+  `favicon.ico` with its three sizes.
+- `web_site` ran 88,000 times in 5 minutes on two cores, clean, after its own check was put right: it had looked for `href="site:` in the
+  page's text, which can also be part of an attribute's name. It now looks at the links of the page as read.
+- `test_relative_links_resolve` leaves out blocks of code: the guide's example writes Markdown with links of its own.
+
 ## Releases (0.36.1, 0.37.0)
 
 - The version number is in `Cargo.toml`, `Cargo.lock`, `python/brightkiln/__init__.py` and `bk_version` in `src/lib.rs` (`test_core.py`

@@ -25,7 +25,7 @@ The proposal was approved 2026-12-29. Base: v0.37.0. Everything is under the `ht
 4. **Markdown** (written; left for 6: C and Python, with a callback for `code_blocks`), public: CommonMark 0.31.2, and GitHub's tables, strikethrough, task lists and bare links. CommonMark's 652 examples
    are CC-BY-SA 4.0: never in the repository; the test fetches one fixed version, checks its hash, and skips with a message
    when offline.
-5. **Site builder and pictures**: pages, navigation, checked links and anchors, sitemap, search index; `<picture>` sets, sprite
+5. **Site builder and pictures** (written; left for 6: C and Python, with callbacks for `layout` and `elsewhere`): pages, navigation, checked links and anchors, sitemap, search index; `<picture>` sets, sprite
    sheets with CSS, favicons with `favicon.ico` and a manifest.
 6. **C and Python** for 2 to 5.
 7. **brightkiln's own site** on it, the script still in Python; the old and new sites compared page by page (addresses, anchors,

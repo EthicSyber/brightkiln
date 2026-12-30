@@ -1,13 +1,12 @@
 //! Blocks and their text as HTML, written as CommonMark's examples have it.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
 
 use super::block::{Align, Blocks, Kind as Block};
 use super::inline::{self, Kind, Node, Shared};
 use super::{link, Markdown};
 use crate::data::DataError;
-use crate::unicode::general_category;
+use crate::web::slug::Slugs;
 
 /// What definitions may add to any text.
 const BUDGET: usize = 100_000;
@@ -23,7 +22,7 @@ pub(super) fn html(opts: &Markdown, text: &str) -> Result<String, DataError> {
         shared: Shared { opts, refs: &blocks.refs, budget: BUDGET.max(text.len()) },
         blocks: &blocks,
         out: String::with_capacity(text.len() + text.len() / 4),
-        ids: HashMap::new(),
+        ids: Slugs::default(),
         nodes: blocks.all.len(),
     };
     out.count(0)?;
@@ -36,7 +35,7 @@ struct Writer<'a> {
     blocks: &'a Blocks<'a>,
     out: String,
     /// The headings' names, and how often each was wanted.
-    ids: HashMap<String, usize>,
+    ids: Slugs,
     nodes: usize,
 }
 
@@ -158,7 +157,7 @@ impl<'a> Writer<'a> {
                 let nodes = self.read(b.text.trim_matches([' ', '\t', '\n']))?;
                 let text = b.text.trim_matches([' ', '\t', '\n']);
                 if self.shared.opts.heading_ids {
-                    let id = self.id(&plain(text, &nodes, 0, false));
+                    let id = self.ids.give(&plain(text, &nodes, 0, false));
                     self.out.push_str(&format!("<h{level} id=\""));
                     escape(&mut self.out, &id);
                     self.out.push_str("\">");
@@ -368,28 +367,6 @@ impl<'a> Writer<'a> {
         }
         escape(&mut self.out, &words[from..]);
         words.clear();
-    }
-
-    /// The name of a heading, that no other one has.
-    fn id(&mut self, text: &str) -> String {
-        let mut base = String::new();
-        for c in text.trim().chars().flat_map(char::to_lowercase) {
-            if c == ' ' || c == '\n' {
-                base.push('-');
-            } else if c == '-' || c == '_' || c.is_alphanumeric() || general_category(c).is_mark() {
-                base.push(c);
-            }
-        }
-        let mut id = base.clone();
-        while self.ids.contains_key(&id) {
-            let n = self.ids.get_mut(&base).map_or(1, |n| {
-                *n += 1;
-                *n
-            });
-            id = format!("{base}-{n}");
-        }
-        self.ids.insert(id.clone(), 0);
-        id
     }
 }
 

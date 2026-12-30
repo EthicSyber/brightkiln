@@ -30,6 +30,8 @@ cargo +nightly fuzz run -O editor_app fuzz/corpus/editor_app fuzz/seeds/editor_a
   addresses, expressions.
 - `web_markdown` (0.38 4): a byte of settings, then the text: lists in quotations, emphasis and links, definitions, tables with bare
   links and task lists, code and HTML.
+- `web_site` (0.38 5): a byte of settings, then threes of address, source and text with a byte 1 between; a source that starts with `!`
+  makes a file.
 - `web_sanitize` (0.38 3): a byte of settings, one that picks the element around, then the text: texts that become others when they
   are read again, foreign elements, tables, addresses and styles.
 - `ora_roundtrip`: `nearly_clear_under_masks` (0.36.1), a pixel of alpha 6 whose stored colour a mask's rounding moves by 11.

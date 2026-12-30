@@ -2,7 +2,8 @@
 
 brightkiln reads the web's own formats as browsers read them: **HTML** pages, however broken, **CSS** as data, CSS
 **selectors** to find things with, the web's 40 text **encodings**, and **URLs** with international **host names**.
-Pages are made too: from **elements** in code, from **templates**, and from **Markdown**.
+Pages are made too: from **elements** in code, from **templates**, and from **Markdown**. They become
+whole **sites**, with their **pictures**.
 All of it is written in brightkiln, follows the standards step by step, and is held to the web's own test suites. It
 is data only: no layout, no scripts, nothing fetched. It is the same library from every language: Rust
 (`brightkiln::web`, and HTML in `brightkiln::data`), C (`bk_html_*`, `bk_css_*`, `bk_url_*` and more, with
@@ -412,6 +413,112 @@ Its list has no pictures, `class` or `id` at first, so allow them if you want pi
 Every text is Markdown, so there are no errors but the limits. Quotations and lists nest 100 deep; marks past that are text. The
 time it takes grows in step with the text, also for one made to be slow.
 
+## Whole sites
+
+A site is given pages and files, each with its address, and is written to a folder for any web server:
+
+```rust
+use brightkiln::web::{html::el, markdown::Markdown, site::{Site, SitePage}};
+
+let mut site = Site::new("https://example.com/kiln/", "The Kiln").unwrap();
+site.add(SitePage::new("", "Home").child(el("p").child("Welcome."))).unwrap();
+let glazes = "# Glazes\n\nFor [red clay](clay.md#red).";
+let clay = "# Clay\n\n## Red\n\nSee [glazes](glazes.md) or go [home](site:).";
+site.add(SitePage::markdown("glazes/", glazes, &Markdown::new()).unwrap().source("docs/glazes.md")).unwrap();
+site.add(SitePage::markdown("clay/", clay, &Markdown::new()).unwrap().source("docs/clay.md")).unwrap();
+site.add_file("style.css", "main { max-width: 40em }").unwrap();
+site.stylesheet("style.css");
+
+let folder = std::env::temp_dir().join(format!("bk_site_guide_{}", std::process::id()));
+let built = site.build(&folder).unwrap(); // an error, and nothing written, if a link leads nowhere
+assert_eq!((built.pages, built.files), (3, 6)); // the pages, style.css, search.json, sitemap.xml
+let page = std::fs::read_to_string(folder.join("glazes/index.html")).unwrap();
+assert!(page.contains("For <a href=\"../clay/#red\">red clay</a>."));
+std::fs::remove_dir_all(&folder).unwrap();
+```
+
+A link to a page or file of the site can start from the page's own address (`../clay/#red`), from the site's (`site:clay/#red`), or, on
+a page with a `source`, from the file it was written in (`clay.md#red`), so that the same files work on GitHub. `site:` works in
+layouts too.
+
+**Every link is followed** before anything is written: to a page, a file, and the place that a `#` names, in pages, `srcset`s and style
+sheets. `check` gives all problems, each with its page. Found as well: an `id` that is there twice, two things that would be the same file
+on a Mac or on Windows, and HTML that browsers read as something else. Links to other sites are only listed (`Report::outside`).
+
+| Call on `Site` | What it does |
+|---|---|
+| `add(page)`, `add_file(address, bytes)`, `copy(path, address)`, `copy_folder` | what is in it |
+| `stylesheet`, `icons`, `head(element)` | what is in every page's `<head>` |
+| `templates(set, "page")`, `layout(function)` | what is around each page's text, in place of the plain layout |
+| `elsewhere(function)` | where links lead to source files that are no pages, such as code on GitHub |
+| `allow("reference/")` | does not follow links that start so |
+| `search_index`, `sitemap` | where these are written, or not at all |
+| `check`, `page_html`, `build` | the problems; one page; all of it, as files |
+
+Pages are in the menu in the order they are added, and `clay/red/` is under `clay/`. On a `SitePage`, `under`, `in_menu`, `menu_title` and
+`starts_part` change that; `description` and `changed` are for search engines, and `data` is for your layout. A layout gets a
+`PageView`: the menu, the pages above, before and after, the headings, and the text. In a template, these are `menu`, `trail`,
+`previous`, `next`, `headings` and `body`, beside `site` and `page`:
+
+```rust
+use brightkiln::web::{html::el, site::{Site, SitePage}, template::Templates};
+
+let mut set = Templates::new();
+let page = r#"<!DOCTYPE html><html lang="{{site.lang}}"><head><title>{{page.title}}</title></head><body>
+<nav><a bk-each="p in menu" href="{{p.link}}">{{p.title}}</a></nav><main bk-html="body"></main></body></html>"#;
+set.add("page", page).unwrap();
+let mut site = Site::new("https://example.com/", "The Kiln").unwrap();
+site.templates(set, "page");
+site.add(SitePage::new("", "Home").child(el("h1").child("Welcome"))).unwrap();
+site.add(SitePage::new("clay/", "Clay").child(el("h1").child("Clay"))).unwrap();
+let html = site.page_html("clay/").unwrap();
+assert!(html.contains("<nav><a href=\"../\">Home</a><a href=\"./\">Clay</a></nav>"));
+```
+
+`search.json` is what a search on the site can look through: a list of `[page's title, heading, address, text]`, one for each heading,
+without code. The script that searches it is yours.
+
+Built again into the same folder, files that are the same are left alone, and those that are no longer part of the site are taken
+away. A folder with other things in it is refused.
+
+## Pictures for pages
+
+```rust
+use brightkiln::imaging::{PixelFormat, Raster};
+use brightkiln::web::pictures::{IconSet, Picture, SpriteSheet};
+use brightkiln::web::site::{Site, SitePage};
+
+let photo = Raster::new(1200, 800, PixelFormat::RGB8).unwrap(); // or pictures::open("pot.jpg")
+let pot = Picture::new("images/pot", "A red pot").widths(&[600, 1200]).sizes("(max-width: 40em) 100vw, 40em").make(&photo).unwrap();
+
+let mut sprites = SpriteSheet::new("images/tools");
+sprites.add("wheel", &Raster::new(24, 24, PixelFormat::RGBA8).unwrap()).unwrap();
+sprites.add("knife", &Raster::new(32, 12, PixelFormat::RGBA8).unwrap()).unwrap();
+let tools = sprites.make().unwrap();
+
+let logo = Raster::new(512, 512, PixelFormat::RGBA8).unwrap();
+let icons = IconSet::new("The Kiln").background([255, 240, 220]).make(&logo).unwrap();
+
+let mut site = Site::new("https://example.com/", "The Kiln").unwrap();
+let page = SitePage::new("", "Home").child(pot.element("site:")).child(tools.element("wheel", "Potter's wheel").unwrap());
+site.add(page).unwrap();
+for f in pot.files.iter().chain(&tools.files) {
+    site.add_file(&f.address, &f.bytes).unwrap();
+}
+site.stylesheet("images/tools.css");
+site.icons(&icons).unwrap();
+assert!(site.check().unwrap().problems.is_empty());
+```
+
+| What | Files | How it is shown |
+|---|---|---|
+| `Picture` | one picture at several widths, as WebP, and as JPEG, or PNG if it has clear parts | `element`: a `<picture>`, from which browsers take the file that fits |
+| `SpriteSheet` | many small pictures in one WebP file (or PNG), and a style sheet | `element(name, label)`, or the CSS class `tools-wheel` |
+| `IconSet` | `favicon.ico`, icons for phones, `site.webmanifest` | `links`, or `Site::icons` |
+
+A picture is never made larger than it is. `scale(2)` on a sheet is for pictures with twice the pixels, for sharp screens. Icons are made
+from a square picture of 512 pixels or more.
+
 ## HTML from others: the sanitizer
 
 What strangers write, a comment or a description, goes through a sanitizer before it is in a page:
@@ -588,8 +695,8 @@ assert web.host_to_unicode("xn--bcher-kva.example") == ("bücher.example", None)
 
 ## What it does not do yet
 
-- What CSS properties mean, and whole sites, come later in 0.38. So do sheets, elements, templates, the sanitizer and Markdown in C
-  and Python.
+- What CSS properties mean comes later in 0.38. So do sheets, elements, templates, the sanitizer, Markdown, sites and pictures in C and
+  Python.
 - Markdown has no footnotes, no notes in boxes (`> [!NOTE]`) and no formulas: they are not in GitHub's specification.
 - Showing pages comes later, and scripts after that ([the roadmap](../ROADMAP.md)).
 - What only a live page has is left out of the tree: declarative shadow roots, and the copy of the chosen option in a

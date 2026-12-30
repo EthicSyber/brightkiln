@@ -282,7 +282,9 @@ def test_relative_links_resolve():
     files = [os.path.join(DOCS, f) for f in doc_files()] + [os.path.join(ROOT, f) for f in OTHER_PAGES]
     broken = []
     for path in files:
-        for target in re.findall(r"\[[^\]]*\]\(([^)\s]+)\)", open(path, encoding="utf-8").read()):
+        # (what is in a block of code is no link: a program there can write Markdown of its own)
+        text = re.sub(r"^```.*?^```", "", open(path, encoding="utf-8").read(), flags=re.S | re.M)
+        for target in re.findall(r"\[[^\]]*\]\(([^)\s]+)\)", text):
             if re.match(r"^(https?:|mailto:|#)", target):
                 continue
             file_part = target.split("#")[0]
