@@ -7,7 +7,7 @@ use super::{axis_of, nth, room, runs, Array};
 
 /// A line of elements along an axis.
 #[derive(Clone, Copy)]
-pub(super) struct Line<'a, T> {
+pub(in crate::num) struct Line<'a, T> {
     data: &'a [T],
     start: usize,
     step: isize,
@@ -25,7 +25,7 @@ impl<T: Copy> Line<'_, T> {
         self.len
     }
 
-    pub(super) fn iter(&self) -> impl Iterator<Item = T> + '_ {
+    pub(in crate::num) fn iter(&self) -> impl Iterator<Item = T> + '_ {
         (0..self.len).map(|i| self.at(i))
     }
 }
@@ -101,7 +101,7 @@ fn some(n: usize, what: &str) -> Result<(), NumError> {
 
 impl<T: Element> Array<T> {
     /// What `f` gives for each line along an axis; the axis goes away.
-    pub(super) fn each_line<U: Element>(
+    pub(in crate::num) fn each_line<U: Element>(
         &self,
         axis: isize,
         mut f: impl FnMut(Line<'_, T>) -> U,

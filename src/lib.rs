@@ -53,7 +53,8 @@
 //!   multi-threaded work with thread-independent results and the PNM file family.
 //! - **Numerics.** [`num`]: `sin`, `exp`, `ln`, `pow` and their relatives, and the error, gamma and beta functions, with the
 //!   same bits on every system; arrays of numbers with any number of dimensions; NumPy's `.npy` and `.npz` files;
-//!   linear algebra, from solving equations to eigenvalues; and Fourier transforms and convolution.
+//!   linear algebra, from solving equations to eigenvalues; Fourier transforms and convolution;
+//!   and random numbers, statistics and noise.
 //! - **The system.** [`platform`]: the local time zone, asked of the operating system.
 //! - **Audio** (`audio` feature). The `audio` module: decoding many file formats, buffers, synthesis, effects, a
 //!   mixer with buses and voices, streaming and a soundboard, played through the system's sound output.

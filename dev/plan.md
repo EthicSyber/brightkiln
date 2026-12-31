@@ -22,7 +22,10 @@ follow NumPy; integer overflow is an error, with separate wrapping calls; PCG64 
    is on by default, ours is an argument that has to be given; a nearly singular matrix is an error where NumPy gives numbers.
 5. **FFT and convolution** (written), with audio's spectrum on it. For piece 8: NumPy's `norm` is not there (its scales are a multiplication), nor `fft2` (two axes of
    `fftn`); `Mode::Same` is as long as the first array, as in SciPy, and NumPy's `convolve` as the longer one; NumPy's `correlate` is `Valid` by default.
-6. **Random numbers and statistics**, seeded noise (Perlin-style and layered, 1 to 3 dimensions), running statistics.
+6. **Random numbers and statistics** (written), seeded noise (Perlin-style and layered, 1 to 3 dimensions), running statistics. For piece 8: raw draws are NumPy's,
+   but not the numbers of its distributions (other tables and ways); `Test`, `Correlation` and the like become named tuples or structs; SciPy's `chi2_contingency`
+   has Yates' correction on by default, ours is an argument; the Kolmogorov-Smirnov tests have no one-sided form, and Mann-Whitney is exact also for a large
+   second sample; `Summary::kurtosis` is the excess, as in SciPy.
 7. **Numerical methods**: roots, minimization, integration, interpolation, splines.
 8. **C and Python** for 4 to 7.
 9. **Charts**: smooth shapes in both renderers, five kinds, logarithmic axes, error bars, PNG and SVG, the UI widget, C and Python.

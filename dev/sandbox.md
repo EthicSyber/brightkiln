@@ -2705,6 +2705,16 @@ GitHub). None of this applies on the maintainer's Mac.
   transform itself takes 7, 930, 5,000 and 30,000; the rest is mostly the plan, worked out anew for each call, where NumPy keeps some.
 - `scripts/test_quick.sh` tests the tree it is in: do not change that tree while it runs. A copy (`git archive HEAD | tar x -C`, then `git init`) can be tested meanwhile.
 
+## Random numbers and statistics (0.39 6)
+
+- Chances far out are a thousand times as sensitive as their arguments: `x / scale` and `(x - mean) / sd` have to keep the digits that an `f64` drops (`Dd`), or a chance of 1e-50
+  has 12 right digits, not 15.
+- Where our results and SciPy's differ, ours were the right ones by exact fractions or its own slower ways: `f_oneway` for samples far from 0 (six digits), Kolmogorov-Smirnov over 140 numbers
+  (five digits), `linregress`'s errors for a nearly perfect line. Compare with exact values before changing ours.
+- A random check that fails for one seed says little. Repeat it with another seed and ten times the draws: a mistake grows, chance does not.
+- To find what random bytes break, loop over them with `catch_unwind` and group the messages (a small example program): quicker than proptest, which stops at the first and shrinks it.
+- ns per draw here: uniform 5, normal 10, gamma 19 to 100, binomial 25 to 770, Poisson 50 to 160. Noise: 24, 70 and 200 in one to three dimensions, for each layer.
+
 ## Releases (0.36.1, 0.37.0, 0.38.0)
 
 - The version number is in `Cargo.toml`, `Cargo.lock`, `python/brightkiln/__init__.py` and `bk_version` in `src/lib.rs` (`test_core.py`

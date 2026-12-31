@@ -227,7 +227,7 @@ fn ln_1p_less(d: Dd) -> Dd {
 }
 
 /// `ln beta(a, b)` for `a <= b`, both over 0 and under 1e300.
-fn ln_beta_dd(a: f64, b: f64) -> Dd {
+pub(super) fn ln_beta_dd(a: f64, b: f64) -> Dd {
     let (da, db) = (Dd::new(a), Dd::new(b));
     let s = two_sum(a, b);
     if b < 12.0 {
@@ -297,7 +297,7 @@ pub fn ln_beta(a: f64, b: f64) -> f64 {
 }
 
 /// `e^l` for any `l`.
-fn exp_clamped(l: Dd) -> f64 {
+pub(super) fn exp_clamped(l: Dd) -> f64 {
     if l.hi > 710.0 {
         return f64::INFINITY;
     }
@@ -311,7 +311,7 @@ fn exp_clamped(l: Dd) -> f64 {
 // ---- the incomplete gamma functions ----
 
 /// `ln(x^a e^-x / gamma(a + 1))`.
-fn ln_gamma_front(a: f64, x: f64) -> Dd {
+pub(super) fn ln_gamma_front(a: f64, x: f64) -> Dd {
     let (da, dx) = (Dd::new(a), Dd::new(x));
     if a < 12.0 {
         return ln_dd(dx).mul_f(a).sub(dx).sub(ln_gamma_dd(two_sum(a, 1.0)));
@@ -438,7 +438,7 @@ fn gamma_series(a: f64, x: f64) -> (f64, f64) {
 }
 
 /// `v * e^l`.
-fn times_exp(v: Dd, l: Dd) -> f64 {
+pub(super) fn times_exp(v: Dd, l: Dd) -> f64 {
     if l.hi < -1400.0 {
         return 0.0;
     }
@@ -519,7 +519,7 @@ fn gamma_temme(a: f64, x: f64) -> (f64, f64) {
 }
 
 /// `e^(x²) erfc(x) / 2` for `x` not negative.
-fn half_erfcx(x: Dd) -> Dd {
+pub(super) fn half_erfcx(x: Dd) -> Dd {
     let h = x.hi;
     if h < 0.5 {
         let z = h * h;
@@ -566,9 +566,9 @@ pub fn gamma_q(a: f64, x: f64) -> f64 {
 // ---- the incomplete beta function ----
 
 /// `ln(x^a y^b / beta(a, b))` with `y = 1 - x`.
-fn ln_beta_front(a: f64, b: f64, x: Dd, y: Dd) -> Dd {
+pub(super) fn ln_beta_front(a: f64, b: f64, x: Dd, y: Dd) -> Dd {
     if a.min(b) < 12.0 {
-        let l = ln_dd(x).mul_f(a).add(ln_one_less(x, y).mul_f(b));
+        let l = ln_one_less(y, x).mul_f(a).add(ln_one_less(x, y).mul_f(b));
         return l.sub(if a < b { ln_beta_dd(a, b) } else { ln_beta_dd(b, a) });
     }
     let s = two_sum(a, b);
@@ -619,7 +619,11 @@ pub fn beta_inc(a: f64, b: f64, x: f64) -> f64 {
     if a > 1e290 || b > 1e290 || a < 1e-290 || b < 1e-290 || x < 1e-290 {
         return beta_inc_edge(a, b, x);
     }
-    let (dx, dy) = (Dd::new(x), two_sum(1.0, -x));
+    beta_inc_dd(a, b, Dd::new(x), two_sum(1.0, -x))
+}
+
+/// [`beta_inc`] at `dx = 1 - dy`, for numbers that are not at the ends of the range.
+pub(super) fn beta_inc_dd(a: f64, b: f64, dx: Dd, dy: Dd) -> f64 {
     if a.min(b) > 1e8 {
         return beta_uniform(a, b, dx, dy);
     }

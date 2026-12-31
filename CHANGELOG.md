@@ -21,6 +21,11 @@
 - Fourier transforms (Rust; C and Python follow in this version), in `num::fft` with NumPy's names: of any length, large primes too, of real and complex numbers, along one
   axis or several. `convolve` and `correlate`, in any number of dimensions, take the quicker of two ways, and are exact for whole numbers. Audio's `spectrum` and
   `dominant_frequency` use them; their results may differ in the last digits.
+- Random numbers and statistics (Rust; C and Python follow in this version). `num::random` has NumPy's generator, PCG64, with the same raw draws for a seed;
+  numbers of ten distributions; shuffles and samples. `num::stats` has those distributions' densities, chances and quantiles to about 14 digits; summaries,
+  quantiles and histograms; correlation and regression; the t, chi-squared, Mann-Whitney, Wilcoxon and Kolmogorov-Smirnov tests and the analysis of variance; and
+  `Running` and `RunningQuantiles`, for numbers that come one at a time. `num::noise` is seeded gradient noise in one to three dimensions, in layers too. All
+  of it gives the same bits on every system.
 - The functions, arrays and files are in C (`bk_num_*`, `bk_array_*`, `bk_npy_*`, `bk_npz_*`) and Python (`brightkiln.num`, with NumPy's names; `numpy.asarray` and
   `num.array` go from one to the other, and NumPy is not needed).
 
