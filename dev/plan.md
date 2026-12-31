@@ -1,12 +1,29 @@
-# The current version: 0.38
+# The current version: 0.39
 
 The versions after this one are in [ROADMAP.md](../ROADMAP.md). Each piece is one chat; its CHANGELOG bullet says what
 it did.
 
-0.37's pieces are below 0.38's.
+The pieces of 0.38 and 0.37 are below 0.39's.
 
 0.36.1 is released (v0.36.1, 8b21346). The pieces of 0.35 and 0.36 are in the CHANGELOG, grouped by area; their open points
 are below.
+
+## Pieces of 0.39, Numerics I
+
+The proposal was approved 2026-12-31. Base: v0.38.0 (d249554). Everything is in `brightkiln::num`, always built, with no new dependency.
+Decided: our own basic functions, so results are the same bits everywhere; AVX2 at run time for large matrices; names and defaults
+follow NumPy; integer overflow is an error, with separate wrapping calls; PCG64 (`rng::Rng` stays); audio's spectrum moves to the new FFT.
+
+1. **Basic functions** (written): `num::math` and `num::special`, `f64` only (`f32` comes with the arrays, through these).
+2. **Arrays**: 13 element types, views, slicing, broadcasting, arithmetic, reductions, sorting.
+3. **`.npy` and `.npz`**, and C and Python for 1 to 3.
+4. **Linear algebra**, small vectors and matrices (`collide::Vec2` moves to `num` and keeps its name there), the AVX2 paths.
+5. **FFT and convolution**, with audio on them.
+6. **Random numbers and statistics**, seeded noise (Perlin-style and layered, 1 to 3 dimensions), running statistics.
+7. **Numerical methods**: roots, minimization, integration, interpolation, splines.
+8. **C and Python** for 4 to 7.
+9. **Charts**: smooth shapes in both renderers, five kinds, logarithmic axes, error bars, PNG and SVG, the UI widget, C and Python.
+10. **Guide, tutorial chapter, demo, benches with charts in their report, the release**.
 
 ## Pieces of 0.38, Web Kiln II
 

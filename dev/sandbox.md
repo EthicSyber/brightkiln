@@ -2644,6 +2644,21 @@ GitHub). None of this applies on the maintainer's Mac.
   its headings behind a quote mark.
 - `cargo test --doc -- "RustTutorial (line 5"` takes the words as separate filters and runs all 984.
 
+## The basic functions of `num` (0.39 1)
+
+- Inside `num`, never call `f64::sin`, `exp`, `ln`, `powf` and so on: they are the system's. `sqrt`, `mul_add`, `%`, `floor` and `trunc` are exact, so
+  they are fine; `mul_add` is slow where the processor has none.
+- `Dd` (`src/num/dd.rs`) carries about 32 digits. Its products are exact by Dekker's splitting on Intel and by the fused multiply-add on Arm; both
+  give the same pair while products stay from 2^-960 to 2^990. Compared here on 600,000 numbers of every kind for each function, by building with
+  `-C target-feature=+fma` and the Arm branch: no difference.
+- `tests/assets/num/checksums.txt` holds one checksum for each function. If one differs on another system, a system function got in, or a product
+  left that range. `BK_BLESS_NUM=1 cargo test --test num_functions -- --nocapture the_same_bits` prints them after a change that is meant.
+- To work on `num` alone, a small crate elsewhere with `#[path = ".../src/num/mod.rs"] pub mod num;` builds in seconds.
+- Speed here, one call: `exp` 16 ns (the system's 6), `ln` 18 (6), `sin` 23 (9), `tan` 45 (10), `atan` 38 (6), `pow` 59 (13), `gamma` 250, `gamma_p` 1,100.
+- Where a function subtracts from 1 and little is left, or a series starts beside its answer, it goes on with `Dd`: `gamma_series`,
+  `beta_fraction_dd`. The usual continued fraction of the incomplete beta function loses its digits when `x` is next to 1; DiDonato and Morris's,
+  which takes `x` and `1 - x`, does not.
+
 ## Releases (0.36.1, 0.37.0, 0.38.0)
 
 - The version number is in `Cargo.toml`, `Cargo.lock`, `python/brightkiln/__init__.py` and `bk_version` in `src/lib.rs` (`test_core.py`

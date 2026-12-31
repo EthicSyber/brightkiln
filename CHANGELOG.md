@@ -1,4 +1,13 @@
 # Changelog
+## 0.39.0 (unreleased)
+
+### Numerics
+
+- `num`, brightkiln's own numerical library, begins (Rust; C and Python follow in this version). `num::math` has `sin`, `exp`, `ln`, `pow` and their
+  relatives, 27 functions, and `num::special` the error, gamma and beta functions with the incomplete ones that statistics needs. The same
+  call gives the same bits on macOS, Windows and Linux and on every processor, which the standard library's do not promise, and the basic ones
+  are within 0.51 units in the last place of the exact value. They take about three times as long as the system's.
+
 ## 0.38.0 (2026-12-31)
 
 Web Kiln II: pages and sites from code. Elements, templates, Markdown and a sanitizer make pages; a site builder follows every link and
