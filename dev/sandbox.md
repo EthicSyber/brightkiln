@@ -2644,7 +2644,7 @@ GitHub). None of this applies on the maintainer's Mac.
   its headings behind a quote mark.
 - `cargo test --doc -- "RustTutorial (line 5"` takes the words as separate filters and runs all 984.
 
-## Releases (0.36.1, 0.37.0)
+## Releases (0.36.1, 0.37.0, 0.38.0)
 
 - The version number is in `Cargo.toml`, `Cargo.lock`, `python/brightkiln/__init__.py` and `bk_version` in `src/lib.rs` (`test_core.py`
   and `test_wheel.py` compare them).

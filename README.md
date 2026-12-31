@@ -30,7 +30,8 @@ What is in today:
   the camera.
 - **Data**: JSON, XML, CSV and a binary form in one value tree, streamed or mapped to your own types.
 - **Web documents**: HTML read into the same tree as browsers read it, and written; CSS selectors, CSS as data, the web's text
-  encodings, URLs and international host names, all checked with the standards' own test suites.
+  encodings, URLs and international host names, all checked with the standards' own test suites. Pages and whole sites made from
+  code, templates and Markdown, with every link followed, pictures and icons; a sanitizer; and what a page's styles come to.
 - **Images**: rasters in any pixel format with their metadata; PNG and APNG, JPEG, WebP, TIFF, GIF, BMP, QOI and
   PNM read and written; filters, resampling, colour adjustments, compositing, animations, pipelines and batch runs
   over folders.
@@ -43,7 +44,7 @@ What is in today:
 - **Platform services**: the system's time zones, folders watched for changes, monitors' colour profiles, and files
   dragged out of a window to other programs.
 
-Pages and sites from code, numerics, a terminal, 3D, animation, modeling, video and more come next: see the [roadmap](ROADMAP.md).
+Numerics, a terminal, 3D, animation, modeling, video and more come next: see the [roadmap](ROADMAP.md).
 
 ## Quick start
 

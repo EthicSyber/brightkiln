@@ -89,18 +89,17 @@ docs and a demo.
   4 for `query` and `query_all`; URLs, and host names by UTS #46; all of it proven by html5lib-tests, web-platform-tests,
   css-parsing-tests and Unicode's own tests, and fuzzed; C and Python; a guide, a tutorial chapter and the page_lab demo in the
   three languages.
+- **0.38.0, Web Kiln II: pages and sites from code** (done): elements, style sheets and templates with components; an allowlist
+  HTML sanitizer, on the HTML Standard's own rules; Markdown (CommonMark and GitHub's tables, strikethrough, task lists and
+  links); a site builder (menus, checked links, a sitemap, a search index) with assets made through imaging (responsive image
+  sets, sprite sheets with their CSS, icons); the cascade (origins, layers, specificity, custom properties, `@media`, computed values)
+  and a page's text as rich text with its links; brightkiln's own site built with it, with the page addresses it had; HTML reports of
+  golden-image failures, fuzz runs and benches; C and Python; a guide, a tutorial chapter and the site_lab demo in the three languages.
 
 ## Next, in order
 
 Each version is about five pieces, agreed at its start; the order can change as needs show up.
 
-- **0.38.0, Web Kiln II: pages and sites from code**: elements, attributes and stylesheets as objects; CSS as objects
-  (rules, the cascade, specificity, computed values for the common properties); components and templates; an
-  allowlist HTML sanitizer for untrusted input, on the HTML Standard's own rules; Markdown (CommonMark and GitHub's
-  tables, strikethrough, task lists and links); a static site builder (pages, navigation, checked links, a sitemap)
-  with assets made through imaging (responsive image sets, sprite sheets with their CSS, favicons). brightkiln's own
-  docs site is built from `docs/*.md` with it (`scripts/build_site.py`), with the page addresses it had, along with HTML
-  reports of golden-image failures, fuzz runs and benches.
 - **0.39.0, Numerics I: arrays and statistics**: brightkiln's own numerical library, for the rest of it to build on:
   n-dimensional arrays (integer, float and complex elements, strided views, slicing, broadcasting) and their
   arithmetic; linear algebra (matrices of any size; LU, QR, Cholesky, SVD and eigenvalues; solving and least squares),

@@ -1,5 +1,11 @@
 # Changelog
-## 0.38.0 (unreleased)
+## 0.38.0 (2026-12-31)
+
+Web Kiln II: pages and sites from code. Elements, templates, Markdown and a sanitizer make pages; a site builder follows every link and
+writes them with their menus, pictures, sprites and icons; and the cascade says what each element of a page looks like, as browsers do.
+All of it is the same from Rust, C and Python, and brightkiln's own site is made with it. There is still no layout, no scripts
+and nothing is fetched. Shapes that all but touch collide as they should. Only C programs that used the names announced as going in 0.37
+have to change.
 
 ### Moving from 0.37
 
