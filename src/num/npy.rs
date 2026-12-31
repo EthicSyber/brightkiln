@@ -74,7 +74,7 @@ fn from_descr(s: &str) -> Result<(DType, bool), NumError> {
                 Some(b'S' | b'U' | b'a' | b'T') => "text",
                 Some(b'M' | b'm') => "dates or times",
                 Some(b'V') => "records or raw bytes",
-                Some(b'f' | b'g' | b'e') => "floating-point numbers of a size not read here",
+                Some(b'e'..=b'g') => "floating-point numbers of a size not read here",
                 _ => "elements of an unknown type",
             };
             return Err(NumError::new(ErrorKind::Unsupported, format!("the .npy file holds {what} ({s:?})")));

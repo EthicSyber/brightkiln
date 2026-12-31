@@ -124,6 +124,9 @@ def test_plain_numbers_take_the_arrays_type(np):
         for v in (True, 2, 1.5, 1 + 2j):
             same(np, num.array(a) + v, a + v)
             same(np, v * num.array(a), v * a)
+    for v in (np.complex64(1 + 2j), np.complex128(1 + 2j)):  # (they have a `__float__` too)
+        assert num.array([v, 1.5]).tolist() == [1 + 2j, 1.5 + 0j] and (num.array([1.0]) + v).tolist() == [2 + 2j]
+    assert num.array([np.float32(1.5), 2]).dtype == "float64"
     assert (num.array([5], "uint8") < 300).tolist() == [True]
     assert (num.array([5], "uint8") == -1).tolist() == [False]
     assert (num.array([2**63 - 1]) < 2.0**80).tolist() == [True]

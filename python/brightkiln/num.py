@@ -22,6 +22,8 @@ import math as _math
 import operator as _operator
 from collections.abc import Mapping as _Mapping
 from ctypes import POINTER, Structure, c_char_p, c_double, c_int32, c_int64, c_size_t, c_uint8, c_uint32, c_uint64, c_void_p
+from numbers import Complex as _Complex
+from numbers import Real as _Real
 
 from . import _KINDS, BrightkilnError, _L, _last_error
 from ._paths import fspath as _fspath
@@ -235,9 +237,11 @@ def _kind_of(v):
         return 0
     if hasattr(v, "__index__"):
         return 1
+    if isinstance(v, _Complex) and not isinstance(v, _Real):
+        return 3  # (first, because NumPy's have a `__float__` that loses the imaginary part, and Python 3.9's one that raises)
     if isinstance(v, float) or hasattr(v, "__float__"):
         return 2
-    return 3 if isinstance(v, complex) or hasattr(v, "__complex__") else None
+    return 3 if hasattr(v, "__complex__") else None
 
 
 def _guess(values):
