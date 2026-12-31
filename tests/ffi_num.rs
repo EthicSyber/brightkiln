@@ -1,4 +1,4 @@
-//! The C API of `num`: random calls (`support/num_calls.rs`), and wrong handles, pointers and files.
+//! The C API of `num`: random calls (`support/num_calls.rs`, `support/num_method_calls.rs`), and wrong handles, pointers and files.
 
 use brightkiln::num::{math, special};
 use brightkiln::*;
@@ -8,9 +8,15 @@ use std::sync::Mutex;
 
 #[path = "support/num_calls.rs"]
 mod calls;
+#[path = "support/num_method_calls.rs"]
+mod method_calls;
 
 /// (the handles are counted, so one test at a time)
 static ONE: Mutex<()> = Mutex::new(());
+
+fn alive() -> [usize; 4] {
+    [bk_array_live_handles(), bk_buffer_live_handles(), bk_random_live_handles(), bk_spline_live_handles()]
+}
 
 proptest! {
     #![proptest_config(ProptestConfig { cases: 2000, ..ProptestConfig::default() })]
@@ -21,6 +27,14 @@ proptest! {
         let before = (bk_array_live_handles(), bk_buffer_live_handles());
         calls::run(&bytes);
         prop_assert_eq!((bk_array_live_handles(), bk_buffer_live_handles()), before);
+    }
+
+    #[test]
+    fn random_calls_of_the_methods(bytes in prop::collection::vec(any::<u8>(), 0..700)) {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let before = alive();
+        method_calls::run(&bytes);
+        prop_assert_eq!(alive(), before);
     }
 }
 
@@ -153,4 +167,61 @@ fn wrong_handles_and_pointers() {
         assert_eq!((bk_array_free(a), bk_array_free(a), bk_array_free(null_mut())), (BK_OK, BK_ERR_HANDLE, BK_OK));
         assert_eq!((bk_npz_free(null_mut()), bk_npz_free(a.cast())), (BK_OK, BK_ERR_HANDLE));
     }
+}
+
+/// The same for linear algebra and what else came with it: null for each pointer that is needed, and handles of another kind.
+#[test]
+fn wrong_handles_and_pointers_of_the_methods() {
+    unsafe extern "C" fn f(x: f64, _: *mut std::os::raw::c_void) -> f64 {
+        x - 0.5
+    }
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let before = alive();
+    unsafe {
+        let (mut a, mut b, mut n) = (null_mut(), null_mut(), 0.0);
+        assert_eq!(bk_array_eye(BK_DTYPE_F64, 2, &mut a), BK_OK);
+        assert_eq!(bk_linalg_solve(a, null(), &mut b), BK_ERR_NULL);
+        assert_eq!(bk_linalg_solve(a, a, null_mut()), BK_ERR_NULL);
+        assert_eq!(bk_linalg_det(a, null_mut()), BK_ERR_NULL);
+        assert_eq!(bk_linalg_svd(a, 0, null_mut(), null_mut(), null_mut()), BK_OK); // (nothing wanted)
+        assert_eq!(bk_linalg_norm(a, 99, &mut n), BK_ERR_INVALID);
+        assert_eq!(bk_fft_axis(9, a, 0, 0, &mut b), BK_ERR_INVALID);
+        assert_eq!(bk_fft_axes(BK_FFT_FORWARD, a, [2usize; 3].as_ptr(), null(), 3, &mut b), BK_ERR_INVALID);
+        assert_eq!(bk_stats_anova(null(), 2, null_mut()), BK_ERR_NULL);
+        assert_eq!(bk_stats_describe(a, null_mut()), BK_ERR_NULL);
+        assert_eq!(bk_stats_regression(a, a, 1, null_mut()), BK_ERR_NULL);
+
+        let normal = BkDistribution { kind: BK_DIST_NORMAL, a: 0.0, b: 1.0 };
+        assert_eq!(bk_dist_at(null(), BK_DIST_CDF, 0.0, &mut n), BK_ERR_NULL);
+        assert_eq!(bk_dist_at(&normal, 5, 0.0, &mut n), BK_ERR_INVALID);
+        assert_eq!(bk_dist_at(&BkDistribution { kind: 10, ..normal }, 0, 0.0, &mut n), BK_ERR_INVALID);
+        let mut g = null_mut();
+        assert_eq!(bk_random_new(1, null_mut()), BK_ERR_NULL);
+        assert_eq!(bk_random_new(1, &mut g), BK_OK);
+        assert_eq!(bk_random_fraction(null_mut(), &mut n), BK_ERR_NULL);
+        assert_eq!(bk_random_fraction(a.cast(), &mut n), BK_ERR_HANDLE);
+        assert_eq!(bk_random_draw(g, null(), &mut n), BK_ERR_NULL);
+        assert_eq!(bk_random_from_state(null(), &mut g), BK_ERR_NULL);
+        assert_eq!((bk_random_free(g), bk_random_free(g)), (BK_OK, BK_ERR_HANDLE));
+
+        let mut found = BkFound { x: 0.0, value: 0.0, calls: 0 };
+        assert_eq!(bk_root(None, null_mut(), 0.0, 1.0, &mut found), BK_ERR_NULL);
+        assert_eq!(bk_root(Some(f), null_mut(), 0.0, 1.0, null_mut()), BK_ERR_NULL);
+        assert_eq!(bk_root(Some(f), null_mut(), 0.0, 1.0, &mut found), BK_OK);
+        assert_eq!(found.x, 0.5);
+        assert_eq!(bk_quad(Some(f), null_mut(), 0.0, 1.0, 0.0, null_mut()), BK_ERR_NULL);
+        assert_eq!(bk_minimize(None, null_mut(), 0, &mut n, 1, null(), null_mut(), null_mut()), BK_ERR_NULL);
+
+        let (mut s, mut p) = (null_mut(), null_mut());
+        assert_eq!(bk_spline_monotone(a, a, &mut s), BK_ERR_INVALID);
+        assert_eq!(bk_spline_at(null(), 0, 0.0, &mut n), BK_ERR_NULL);
+        assert_eq!(bk_spline_at(a.cast(), 0, 0.0, &mut n), BK_ERR_HANDLE);
+        assert_eq!(bk_bezier_new(null(), 1, 2, &mut p), BK_ERR_NULL);
+        assert_eq!(bk_bezier_new([0.0; 8].as_ptr(), usize::MAX / 4, 2, &mut p), BK_ERR_INVALID);
+        assert_eq!(bk_bezier_new([0.0; 8].as_ptr(), 1, 4, &mut p), BK_ERR_INVALID);
+        assert_eq!(bk_bezier_length(a.cast(), &mut n), BK_ERR_HANDLE);
+        assert!(b.is_null() && s.is_null() && p.is_null());
+        assert_eq!(bk_array_free(a), BK_OK);
+    }
+    assert_eq!(alive(), before);
 }

@@ -6,21 +6,21 @@ use brightkiln::*;
 use std::os::raw::c_void;
 use std::ptr::{null, null_mut};
 
-struct Bytes<'a>(&'a [u8]);
+pub struct Bytes<'a>(pub &'a [u8]);
 
 impl<'a> Bytes<'a> {
-    fn get(&mut self) -> u8 {
+    pub fn get(&mut self) -> u8 {
         let (&b, rest) = self.0.split_first().unwrap_or((&0, &[]));
         self.0 = rest;
         b
     }
-    fn chunk(&mut self, n: usize) -> &'a [u8] {
+    pub fn chunk(&mut self, n: usize) -> &'a [u8] {
         let (a, b) = self.0.split_at(n.min(self.0.len()));
         self.0 = b;
         a
     }
     /// A small number, or now and then a hostile one.
-    fn place(&mut self) -> i64 {
+    pub fn place(&mut self) -> i64 {
         match self.get() {
             255 => i64::MAX,
             254 => i64::MIN,
@@ -28,12 +28,12 @@ impl<'a> Bytes<'a> {
             b => i64::from(b % 11) - 5,
         }
     }
-    fn places(&mut self) -> Vec<i64> {
+    pub fn places(&mut self) -> Vec<i64> {
         (0..self.get() % 5).map(|_| self.place()).collect()
     }
 }
 
-fn status(code: i32) -> i32 {
+pub fn status(code: i32) -> i32 {
     assert!((BK_ERR_CANCELLED..=1).contains(&code) && code != BK_ERR_PANIC, "{code}");
     code
 }
@@ -51,10 +51,10 @@ fn grab(f: impl Fn(*mut u8, usize, *mut usize) -> i32) -> Vec<u8> {
 }
 
 /// How large an array the program goes on with. (Three of these shapes matched can be its third power.)
-const MOST: usize = 300;
+pub const MOST: usize = 300;
 
 /// The elements of a shape, each 0 in it taken as 1: the sums along that axis are as many.
-fn size(shape: &[usize]) -> usize {
+pub fn size(shape: &[usize]) -> usize {
     shape.iter().fold(1, |n: usize, &d| n.saturating_mul(d.max(1)))
 }
 

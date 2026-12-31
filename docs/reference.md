@@ -8129,8 +8129,8 @@ Punycode without `xn--`; `web.punycode_decode(code)` reads it.
 ## num
 
 `from brightkiln import num`: numerics (0.39). Functions with the same bits on every system, arrays of numbers in any
-number of dimensions, and NumPy's files: the Python face of `brightkiln::num` (the C `bk_num_*`, `bk_array_*`,
-`bk_npy_*` and `bk_npz_*`). NumPy is not needed; what both have goes by NumPy's names and rules.
+number of dimensions, linear algebra, Fourier transforms, random numbers, statistics, searches, integrals, curves, and
+NumPy's files: the Python face of `brightkiln::num`. NumPy is not needed; what both have goes by NumPy's names and rules.
 
 ```python
 from brightkiln import num
@@ -8249,6 +8249,212 @@ numbers too. Where there is no answer, it is NaN.
 - `num.erf`, `num.erfc`, `num.gamma`, `num.ln_gamma`, `num.beta(a, b)`, `num.ln_beta(a, b)`, and the incomplete ones as
   parts of the whole: `num.gamma_p(a, x)`, `num.gamma_q(a, x)`, `num.beta_inc(a, b, x)` (three numbers).
 - `num.floor`, `num.ceil`, `num.trunc`, `num.isnan`, `num.isfinite`, `num.angle` (of complex numbers).
+
+### num.matmul(a, b), num.outer(a, b), num.trace(a)
+
+The matrix product, which `a @ b` is too (a list counts as one row in `a` and as one column in `b`); the product of each
+element of `a` with each of `b`; and the sum from the top left to the bottom right.
+
+### num.convolve(a, b, mode="full"), num.correlate(a, b, mode="full")
+
+The convolution and the correlation, in any number of dimensions: every place at which the two overlap (`"full"`), the
+middle of that, as large as `a` (`"same"`), or only where one lies wholly within the other (`"valid"`). Large ones go
+through Fourier transforms; whole numbers are exact still. (NumPy's `"same"` is as long as the longer of the two, and its
+`correlate` is `"valid"` by default.)
+
+### num.quantile(a, q, axis=None), num.median(a, axis=None)
+
+The number that the part `q` of the elements is under, of the whole array or of each line along an axis; for several `q`,
+an array with one part for each. The median is the one for 0.5.
+
+### num.histogram(a, bins=10, range=None, density=False)
+
+`(counts, edges)`: how many elements fall into each of `bins` bins, all as wide, or as many as suit the numbers
+(`"auto"`), or between the edges of a list.
+
+### num.interp(x, xp, fp), num.roots(coefficients)
+
+Values on straight lines between the points `(xp, fp)`; and all roots of a polynomial, real and complex, from its
+coefficients, the one of the highest power first.
+
+### Linear algebra: num.linalg
+
+By `numpy.linalg`'s names, for `float32`, `float64` and complex numbers (others become `float64`). A matrix too nearly
+singular for a solution to mean anything is a `NumError`, where NumPy gives numbers. Decompositions take one matrix, not a stack.
+
+```python
+from brightkiln import num
+
+a = num.array([[2.0, 1.0], [1.0, 3.0]])
+x = num.linalg.solve(a, [3.0, 5.0])
+assert num.allclose(a @ x, [3.0, 5.0])
+values, vectors = num.linalg.eigh(a)
+```
+
+- `num.linalg.solve(a, b)`, `num.linalg.inv(a)`, `num.linalg.det(a)`, and `num.linalg.slogdet(a)`: the determinant's sign and the
+  logarithm of its size, for one too large or small for a number.
+- `num.linalg.lstsq(a, b, rcond=None)`: the nearest there is to a solution, an `num.linalg.Lstsq` (`x`, `residuals`, `rank`, `S`);
+  `num.linalg.pinv(a, rcond=None)`.
+- `num.linalg.lu(a)`: an `num.linalg.Lu` (`order`, `lower`, `upper`) with `lower @ upper` the rows of `a` in that `order`.
+  `num.linalg.cholesky(a)`; `num.linalg.qr(a, mode="reduced")`, or `"complete"`.
+- `num.linalg.svd(a, full_matrices=True)`: an `num.linalg.Svd` (`U`, `S`, `Vh`); `num.linalg.svdvals(a)` only the singular values.
+- `num.linalg.eigh(a)` and `num.linalg.eigvalsh(a)` for a symmetric (Hermitian) matrix, `num.linalg.eig(a)` and
+  `num.linalg.eigvals(a)` for any other: eigenvalues, always complex for `eig`, and eigenvectors in columns.
+- `num.linalg.matrix_rank(a, rcond=None)`, `num.linalg.cond(a)`, `num.linalg.matrix_power(a, n)`, and
+  `num.linalg.norm(a, ord=None)` with `ord` `None`, `"fro"`, 1, 2 or infinity.
+
+### Fourier transforms: num.fft
+
+By `numpy.fft`'s names, of any length. `n` or `s` cuts or fills up with zeros first. There is no `norm`: the way back divides by the length.
+
+- `num.fft.fft(a, n=None, axis=-1)`, `num.fft.ifft`, and for real numbers, without the half that mirrors the other,
+  `num.fft.rfft` and `num.fft.irfft`.
+- Along several axes: `num.fft.fftn(a, s=None, axes=None)`, `num.fft.ifftn`, `num.fft.rfftn`, `num.fft.irfftn`, `num.fft.fft2`
+  and `num.fft.ifft2`.
+- `num.fft.fftfreq(n, d=1.0)` and `num.fft.rfftfreq(n, d=1.0)`: the frequency at each place.
+  `num.fft.fftshift(a, axes=None)` moves frequency 0 to the middle, and `num.fft.ifftshift` back.
+- `num.fft.fast_length(n)`: the next length from `n` up that is quick to transform.
+
+### num.random.Generator(seed=None, stream=None), num.random.default_rng(seed=None)
+
+A generator of random numbers: NumPy's PCG64, with the same raw draws and the same `random()` for a seed. The other draws are
+made in another way than NumPy's, so their numbers differ; they are the same on every system. Without a seed it is a
+new one each time. `stream` is a whole number: each gives numbers of its own for the same seed, as for threads. `size` is a
+length or a shape; `None` gives one number.
+
+```python
+from brightkiln import num
+
+rng = num.random.default_rng(42)
+heights = rng.normal(178.0, 7.0, size=1000)
+test = num.stats.ttest_1samp(heights, 178.0)
+assert test.pvalue > 0.01
+```
+
+- `Generator.random(size=None)`: from 0 up to but not including 1. `Generator.integers(low, high=None, size=None)`: whole
+  numbers from `low` up to but not including `high`, or below `low` if it stands alone. `Generator.bits()`: 64 random bits.
+- `Generator.normal(mean, std, size)`, `Generator.uniform(low, high, size)`, `Generator.exponential(scale, size)`,
+  `Generator.gamma(shape, scale, size)`, `Generator.beta(a, b, size)`, `Generator.binomial(n, p, size)`,
+  `Generator.poisson(mean, size)`, and `Generator.draw(distribution, size=None)` for any of `num.stats`.
+- `Generator.permutation(x)`: an array's rows, or the numbers below `x`, in a random order.
+  `Generator.choice(a, size=None, replace=True, p=None)`: some of them, with `p` some more often than others.
+- `Generator.state`, and `Generator.from_state(state)` for one that goes on from there. Generators can be copied and pickled.
+
+### num.random.Noise(seed, layers=1, finer=2.0, weaker=0.5)
+
+Smooth random hills in one to three dimensions (gradient noise), from -1 to 1, for landscapes and textures. Each further
+layer is `finer` times as fine and `weaker` times as strong. Call it with a place, `noise(x, y)`;
+`Noise.grid(shape, start=None, step=0.0625)` gives an array of places `step` apart. The last axis is `x`.
+
+### num.random.live_handles()
+
+How many generators and running statistics are alive, for finding leaks.
+
+### num.stats.Distribution
+
+Made by `num.stats.normal(mean, std)`, `num.stats.uniform(low, high)`, `num.stats.exponential(mean)`, `num.stats.gamma(shape, scale)`,
+`num.stats.beta(a, b)`, `num.stats.student_t(df)`, `num.stats.chi_squared(df)`, `num.stats.f(df1, df2)`, `num.stats.binomial(n, p)`
+and `num.stats.poisson(mean)`. Its functions take a number or an array.
+
+- `Distribution.pdf(x)`: the density, or the chance of a whole number. `Distribution.cdf(x)`: the chance of `x` or less.
+  `Distribution.sf(x)`: the chance of more, exact also when it is tiny.
+- `Distribution.quantile(p)` and `Distribution.quantile_above(p)`: the way back from `cdf` and `sf` (SciPy's `ppf` and `isf`).
+- `Distribution.mean`, `Distribution.var`, `Distribution.std`, `Distribution.support` (the smallest and largest number) and
+  `Distribution.discrete` (whole numbers only?).
+
+### Summaries, correlation and regression: num.stats
+
+- `num.stats.describe(a)`: a `num.stats.Summary` (`count`, `mean`, `std`, `min`, `quarter`, `median`, `three_quarters`, `max`, `skew`,
+  `kurtosis`).
+- `num.stats.covariance(a, ddof=1)` and `num.stats.correlations(a)` of a table with a row for each thing measured, as
+  `numpy.cov` and `numpy.corrcoef`.
+- `num.stats.pearsonr(x, y)` and `num.stats.spearmanr(x, y)`: a `num.stats.Correlation` (`statistic`, `pvalue`).
+- `num.stats.linregress(x, y)`: a `num.stats.LinearFit` (`slope`, `intercept`, `rvalue`, `pvalue`, `stderr`, `intercept_stderr`).
+- `num.stats.regression(x, y, constant=True)`: how much each column of `x` makes up of `y`, a `num.stats.Regression` (`coefficients`,
+  the constant first, with their `errors`, `t` and `p`; `residuals`, `residual_std`, `r_squared`, `adjusted_r_squared`, `f`, `f_p`, `df`).
+
+### Tests: num.stats
+
+By SciPy's names. Each gives a `num.stats.Test` (`statistic`, `pvalue`, `df`, NaN where there are none).
+`alternative="less"` or `"greater"` counts only differences to that side.
+
+- Means: `num.stats.ttest_1samp(a, mean)`, `num.stats.ttest_ind(a, b, equal_var=True)` (Welch's test with `False`),
+  `num.stats.ttest_rel(a, b)`, `num.stats.f_oneway(*samples)`, and `num.stats.mean_interval(a, confidence=0.95)`, the interval that has
+  the true mean with this chance.
+- Counts: `num.stats.chisquare(observed, expected=None)`, and `num.stats.chi2_contingency(counts, correction=True)`, a
+  `num.stats.TableTest` that has the `expected` counts too.
+- Ranks: `num.stats.mannwhitneyu(a, b)` and `num.stats.wilcoxon(differences)`.
+- Shapes: `num.stats.kstest(a, b)`, with `b` a distribution or another sample.
+
+### num.stats.Running(numbers=()), num.stats.RunningQuantiles(numbers=(), size=200)
+
+Statistics of numbers that come one at a time, in little memory however many come. `Running.push(numbers)` takes one or
+several, and `Running.merge(other)` all that another has had, as from another thread. `Running.count`, `Running.mean`,
+`Running.min`, `Running.max`, `Running.skew`, `Running.kurtosis`, `Running.var(ddof=0)` and `Running.std(ddof=0)` are exact but for rounding.
+
+`RunningQuantiles.quantile(q)` and `RunningQuantiles.part_under(x)` are near the true ones, nearest at both ends; a larger `size` is
+more exact. `RunningQuantiles.push`, `RunningQuantiles.merge` and `RunningQuantiles.count` are as above.
+
+### Roots and least values: num.optimize
+
+Functions here take a float, or a list of floats if there are several unknowns, and give a number. A search gives a
+`num.optimize.Found` (`x`, `value`, `calls`), or a `NumError` with the reason. An exception in the function ends the search and comes out as it is.
+
+```python
+from brightkiln import num
+
+r = num.optimize.root(lambda x: num.cos(x) - x, 0, 1)
+assert abs(r.x - 0.7390851332151607) < 1e-15
+low = num.optimize.minimize(lambda p: (p[0] - 3) ** 2 + (p[1] + 1) ** 2, [0, 0])
+assert num.allclose(low.x, [3, -1])
+```
+
+- `num.optimize.root(f, low, high)`: where `f` is 0, between two places at which its signs differ; always finds one.
+  `num.optimize.root_near(f, start)` looks for such places itself. `num.optimize.root_newton(f, slope, start)` is the
+  quickest near a root.
+- `num.optimize.root_system(f, start)`: where several functions are 0 at once; `f` gives a list of their values.
+- `num.optimize.minimize_between(f, low, high)` and `num.optimize.minimize_near(f, start)`: the least value of a function of one number.
+- `num.optimize.minimize(f, start, slope=None, method="slopes", tolerance=None, max_calls=None)`: of several numbers.
+  `slope` gives a list of slopes, and saves calls; `method="simplex"` is for functions with edges.
+
+### Integrals: num.integrate
+
+- `num.integrate.quad(f, low, high, within=None)`: the integral of a function, to about 11 digits, over infinite ranges too, as an
+  `num.integrate.Integral` (`value`, `error`, `calls`). `num.integrate.quad_2(f, low, high, sides)`: of `f(x, y)`, with `y` between
+  two numbers, or the two that `sides(x)` gives.
+- `num.integrate.trapezoid(y, x=None, dx=1.0, axis=-1)` and `num.integrate.simpson(y, x=None, dx=1.0, axis=-1)`: the area under measured
+  values; `num.integrate.running_trapezoid(y, x=None, dx=1.0)`: the area so far at each of them.
+
+### num.interpolate.Spline
+
+A smooth curve through points: `Spline.cubic(x, y, ends="smooth")` (or `"natural"`, `"periodic"`, or the slopes at the two ends),
+or `Spline.monotone(x, y)`, which never goes beyond neighbouring points. Call it with a place or an array; `Spline.slope(x)` and
+`Spline.bend(x)` are its derivatives, `Spline.area(low, high)` its integral.
+
+### num.interpolate.Bezier(points), num.interpolate.BezierPath(curves)
+
+One Bézier curve from its four points, in two or three dimensions, and curves one after the other. `Bezier.line(start, end)` is a
+straight one, `Bezier.quadratic(points)` one of three points; `BezierPath.through(points, closed=False)` goes smoothly through points.
+
+```python
+from brightkiln import num
+
+path = num.interpolate.BezierPath.through([(0, 0), (100, 50), (200, 0)])
+place = path(path.t_at(path.length / 2))       # half of the way along
+beads = path.even(20)                          # an array of 20 places, equally far apart
+```
+
+- Called with `t`, from 0 to 1, a curve gives the place there. `Bezier.velocity(t)`, `BezierPath.velocity(t)`, `Bezier.acceleration(t)`.
+- `Bezier.length`, `BezierPath.length`; `Bezier.t_at(distance)`, `BezierPath.t_at(distance)`: the `t` so far along the curve.
+- `Bezier.bounds()`, `BezierPath.bounds()`: the corners of the smallest upright box. `Bezier.nearest(point)`,
+  `BezierPath.nearest(point)`: a `num.interpolate.Nearest` (`t`, `point`, `distance`).
+- `Bezier.even(n)`, `BezierPath.even(n)`: places equally far apart. `Bezier.flat(within=0.25)`, `BezierPath.flat(within=0.25)`: points for
+  straight lines that are nowhere further off than that, for drawing.
+- `Bezier.split(t)`, `Bezier.part(start, end)`, `Bezier.reversed()`, `Bezier.points`; `BezierPath.curves`, a list of `Bezier`.
+
+### num.interpolate.live_handles()
+
+How many splines and paths are alive, for finding leaks.
 
 ### num.save(path, a), num.load(file, max_bytes=None)
 

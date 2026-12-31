@@ -328,6 +328,9 @@ PUBLIC = [
     ("imaging.View", imaging.View), ("imaging.Profile", imaging.Profile), ("imaging.Transform", imaging.Transform),
     ("imaging.Curve", imaging.Curve),
     ("Array", num.Array), ("Npz", num.Npz),
+    ("Generator", num.random.Generator), ("Noise", num.random.Noise), ("Distribution", num.stats.Distribution),
+    ("Running", num.stats.Running), ("RunningQuantiles", num.stats.RunningQuantiles), ("Spline", num.interpolate.Spline),
+    ("Bezier", num.interpolate.Bezier), ("BezierPath", num.interpolate.BezierPath),
     ("text.Style", text.Style), ("text.RichText", text.RichText), ("text.FontSet", text.FontSet),
     ("text.Layout", text.Layout),
 ]
@@ -409,6 +412,10 @@ def test_the_reference_describes_every_public_name():
                 if f"compress.{n}" not in reference]
     missing += [f"num.{n}" for n, f in vars(num).items() if not n.startswith("_") and getattr(f, "__module__", "") == num.__name__
                 and f"num.{n}" not in reference]
+    for part in ("linalg", "fft", "random", "stats", "optimize", "integrate", "interpolate"):
+        module = getattr(num, part)
+        missing += [f"num.{part}.{n}" for n, f in vars(module).items() if not n.startswith("_")
+                    and getattr(f, "__module__", "") == module.__name__ and f"num.{part}.{n}" not in reference]
     # imaging: every exported name (classes, records, functions, presets) and PixelFormat's own properties
     missing += [f"imaging.{n}" for n in imaging.__all__ if f"imaging.{n}" not in reference]
     missing += [f"browse.{n}" for n in browse.__all__ if f"browse.{n}" not in reference]

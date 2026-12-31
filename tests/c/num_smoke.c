@@ -1,4 +1,5 @@
-/* Numerics' C API smoke test: the basic functions, arrays made, sliced, changed and counted with, and NumPy's files. */
+/* Numerics' C API smoke test: the basic functions, arrays made, sliced, changed and counted with, NumPy's files,
+ * linear algebra, transforms, random numbers, statistics, searches, integrals and curves. */
 #include "brightkiln.h"
 #include <math.h>
 #include <stdio.h>
@@ -23,6 +24,85 @@
             exit(1);                                                                               \
         }                                                                                          \
     } while (0)
+
+static int near(double a, double b) { return fabs(a - b) <= 1e-12 * (1 + fabs(b)); }
+
+/* x^2 less the number that `user` points to */
+static double square_less(double x, void *user) { return x * x - *(const double *)user; }
+
+/* a valley whose lowest place is (3, -1) */
+static double valley(const double *x, size_t n, double *slope, void *user) {
+    (void)user;
+    if (n != 2) return 0;
+    const double a = x[0] - 3, b = x[1] + 1;
+    if (slope) {
+        slope[0] = 2 * a;
+        slope[1] = 8 * b;
+    }
+    return a * a + 4 * b * b;
+}
+
+/* linear algebra, transforms, random numbers, statistics, and functions of the program's own */
+static void methods(void) {
+    const size_t square[2] = {2, 2}, two = 2, five = 5;
+    const double m[4] = {2, 1, 1, 3}, v[2] = {3, 5}, places[5] = {0, 1, 2, 3, 4}, values[5] = {1, 3, 2, 5, 4};
+    BkArray *a = NULL, *b = NULL, *x = NULL, *q = NULL, *r = NULL, *wave = NULL, *at = NULL, *y = NULL;
+    CHECK(bk_array_new(BK_DTYPE_F64, square, 2, m, &a));
+    CHECK(bk_array_new(BK_DTYPE_F64, &two, 1, v, &b));
+    CHECK(bk_linalg_solve(a, b, &x));
+    double got[5];
+    CHECK(bk_array_read(x, got, 2 * sizeof *got));
+    EXPECT(near(got[0], 0.8) && near(got[1], 1.4));
+    CHECK(bk_linalg_qr(a, 0, &q, &r));
+    CHECK(bk_linalg_cond(a, &got[0]));
+    EXPECT(near(got[0], (5 + sqrt(5)) / (5 - sqrt(5))));
+    CHECK(bk_array_new(BK_DTYPE_F64, &five, 1, places, &at));
+    CHECK(bk_array_new(BK_DTYPE_F64, &five, 1, values, &y));
+    CHECK(bk_fft_axis(BK_FFT_REAL, y, 0, 0, &wave));
+    double sums[6];
+    CHECK(bk_array_read(wave, sums, sizeof sums));
+    EXPECT(sums[0] == 15 && sums[1] == 0);
+
+    BkGenerator *g = NULL;
+    const BkDistribution normal = {BK_DIST_NORMAL, 0, 1};
+    CHECK(bk_random_new(42, &g));
+    CHECK(bk_random_fraction(g, &got[0]));
+    EXPECT(got[0] == 0.7739560485559633); /* as NumPy's default_rng(42) */
+    CHECK(bk_dist_at(&normal, BK_DIST_QUANTILE, 0.975, &got[0]));
+    EXPECT(near(got[0], 1.959963984540054));
+    BkLinearFit fit;
+    CHECK(bk_stats_linear_fit(at, y, &fit));
+    EXPECT(near(fit.slope, 0.8) && near(fit.intercept, 1.4) && near(fit.r, 0.8));
+
+    double c = 2;
+    BkFound root;
+    CHECK(bk_root(square_less, &c, 0, 2, &root));
+    EXPECT(near(root.x, sqrt(2)) && root.calls > 2);
+    EXPECT(bk_root(square_less, &c, 2, 3, &root) == BK_ERR_INVALID);
+    double place[2] = {0, 0}, least = 9;
+    CHECK(bk_minimize(valley, NULL, 1, place, 2, NULL, &least, NULL));
+    EXPECT(fabs(place[0] - 3) < 1e-7 && fabs(place[1] + 1) < 1e-7 && least < 1e-13);
+    BkIntegral area;
+    CHECK(bk_quad(square_less, &c, 0, 3, 0, &area));
+    EXPECT(near(area.value, 3));
+
+    BkSpline *spline = NULL;
+    CHECK(bk_spline_cubic(at, y, BK_SPLINE_NATURAL, 0, 0, &spline));
+    CHECK(bk_spline_at(spline, 0, 2, &got[0]));
+    EXPECT(got[0] == 2);
+    const double four[8] = {0, 0, 0, 1, 1, 1, 1, 0};
+    BkBezierPath *path = NULL;
+    CHECK(bk_bezier_new(four, 1, 2, &path));
+    CHECK(bk_bezier_length(path, &got[0]));
+    EXPECT(near(got[0], 2));
+
+    BkArray *all[] = {a, b, x, q, r, wave, at, y};
+    for (size_t i = 0; i < sizeof all / sizeof *all; i++) CHECK(bk_array_free(all[i]));
+    CHECK(bk_random_free(g));
+    CHECK(bk_spline_free(spline));
+    CHECK(bk_bezier_free(path));
+    EXPECT(bk_random_live_handles() == 0 && bk_spline_live_handles() == 0);
+}
 
 int main(void) {
     EXPECT(bk_num_sin(0.0) == 0.0 && bk_num_gamma(5.0) == 24.0 && isnan(bk_num_ln(-1.0)));
@@ -89,6 +169,7 @@ int main(void) {
     BkArray *all[] = {table, means, off, column, nine, small, sum, back, read};
     for (size_t i = 0; i < sizeof all / sizeof *all; i++) CHECK(bk_array_free(all[i]));
     EXPECT(bk_array_live_handles() == 0 && bk_npz_live_handles() == 0);
+    methods();
     puts("numerics C smoke test ok");
     return 0;
 }

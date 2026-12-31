@@ -2732,6 +2732,16 @@ GitHub). None of this applies on the maintainer's Mac.
 - Light bodies ended inside tiled walls when a fast, heavy one squeezed them: the solver had not converged, and position pushes went on into the wall. Rough
   scenes (8 times the usual speeds, walls of tiles) show such faults in thousands of scenes a minute with only `collide` in a crate of its own.
 
+## Numerics in C and Python, and a search that stood still (0.39 8)
+
+- `root` stopped a number early among the smallest numbers: `(b / 2 - a / 2) * 2` rounds there. Halfway between two bit patterns is `min + (max - min) / 2`: `a / 2 + b / 2` is the
+  lower one if both are odd, and the search stood still. `any_numbers` found the first after hundreds of runs, and hid the second behind an error, which it takes for an answer: test a
+  search also with functions whose root is known, at places of every size, and count the calls.
+- A C function that calls back: the Python side keeps an exception, answers NaN from then on without asking again, and raises it after the call. A callback without a result (`bk_root_system`,
+  `bk_quad_2`'s sides) has to write the NaN itself.
+- NumPy's `cov` has a row for each thing measured, and so has ours.
+- `tests/support/num_method_calls.rs` drives the calls of piece 8 from bytes; the fuzz target `num_ffi_calls` picks one of the two programs by its first byte.
+
 ## Releases (0.36.1, 0.37.0, 0.38.0)
 
 - The version number is in `Cargo.toml`, `Cargo.lock`, `python/brightkiln/__init__.py` and `bk_version` in `src/lib.rs` (`test_core.py`

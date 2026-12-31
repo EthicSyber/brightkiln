@@ -29,7 +29,8 @@ follow NumPy; integer overflow is an error, with separate wrapping calls; PCG64 
 7. **Numerical methods** (written): roots, minimization, integration, interpolation, splines, Bézier curves. For piece 8: the names of SciPy and NumPy are `brentq`, `newton`, `fsolve`,
    `minimize_scalar`, `minimize`, `quad`, `simpson`, `CubicSpline`, `PchipInterpolator`, `np.roots`, `np.interp` and `np.trapezoid`; a spline gets a handle, a Bézier curve can stay plain numbers;
    a function in C needs a pointer for its own data, and an exception in a Python function has to end the search and come out as itself (NaN ends it already).
-8. **C and Python** for 4 to 7.
+8. **C and Python** for 4 to 7 (written). Python has NumPy's and SciPy's names where the result is the same kind of thing (`linalg`, `fft`, tests), else ours
+   (`optimize`, `interpolate`, distributions).
 9. **Charts**: smooth shapes in both renderers, five kinds, logarithmic axes, error bars, PNG and SVG, the UI widget, C and Python.
 10. **Guide, tutorial chapter, demo, benches with charts in their report, the release**.
 

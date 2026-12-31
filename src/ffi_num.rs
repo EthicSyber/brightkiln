@@ -1,4 +1,6 @@
 //! The C API of `num` (0.39): the basic functions (`bk_num_*`), arrays of numbers (`bk_array_*`) and NumPy's files (`bk_npy_*`, `bk_npz_*`).
+//! Linear algebra and Fourier transforms are in `ffi_num_linalg.rs`, chance and statistics in `ffi_num_stats.rs`, and what calls functions of the
+//! program's own, with curves, in `ffi_num_methods.rs`.
 #![allow(clippy::missing_safety_doc)]
 
 use crate::compress::zip::ZipLimits;
@@ -261,7 +263,7 @@ pub struct BkSlice {
     pub step: i64,
 }
 
-static ARRAYS: Mutex<Option<Table<AnyArray>>> = Mutex::new(None);
+pub(crate) static ARRAYS: Mutex<Option<Table<AnyArray>>> = Mutex::new(None);
 static NPZS: Mutex<Option<Table<Npz>>> = Mutex::new(None);
 
 const DTYPES: [DType; 13] = [
@@ -355,7 +357,7 @@ const UNARY: [Unary; 41] = [
 ];
 
 /// Runs the body of a call: errors are codes, with the message kept, and so is a panic.
-fn nrun(f: impl FnOnce() -> Result<i32, i32>) -> i32 {
+pub(crate) fn nrun(f: impl FnOnce() -> Result<i32, i32>) -> i32 {
     match catch_unwind(AssertUnwindSafe(f)) {
         Ok(Ok(v)) | Ok(Err(v)) => v,
         Err(_) => {
@@ -365,14 +367,14 @@ fn nrun(f: impl FnOnce() -> Result<i32, i32>) -> i32 {
 }
 
 /// The array of a handle. (A copy, which costs next to nothing and leaves nothing locked.)
-fn array(a: *const BkArray) -> Result<AnyArray, i32> {
+pub(crate) fn array(a: *const BkArray) -> Result<AnyArray, i32> {
     let h = find(&ARRAYS, a as usize, "array")?;
     let a = lock(&h).clone();
     Ok(a)
 }
 
 /// Makes an array and gives its handle.
-fn give(o: *mut *mut BkArray, f: impl FnOnce() -> Result<AnyArray, i32>) -> i32 {
+pub(crate) fn give(o: *mut *mut BkArray, f: impl FnOnce() -> Result<AnyArray, i32>) -> i32 {
     nrun(|| {
         let o = out(o, "the new array")?;
         *o = add(&ARRAYS, f()?) as *mut BkArray;
@@ -385,11 +387,11 @@ fn dtype(n: u32) -> Result<DType, i32> {
 }
 
 /// A number for the library; one that does not fit an `isize` is out of every range, as it is.
-fn size(v: i64) -> isize {
+pub(crate) fn size(v: i64) -> isize {
     isize::try_from(v).unwrap_or(if v < 0 { isize::MIN } else { isize::MAX })
 }
 
-fn arrays(p: *const *const BkArray, n: usize) -> Result<Vec<AnyArray>, i32> {
+pub(crate) fn arrays(p: *const *const BkArray, n: usize) -> Result<Vec<AnyArray>, i32> {
     slice(p, n, "list of arrays")?.iter().map(|&a| array(a)).collect()
 }
 
@@ -410,7 +412,7 @@ fn one(p: *const c_void, dtype: DType, what: &str) -> Result<AnyArray, i32> {
 const BIG: bool = cfg!(target_endian = "big");
 
 /// `n` numbers for a shape or a list of places.
-fn sizes(p: *const i64, n: usize, what: &str) -> Result<Vec<isize>, i32> {
+pub(crate) fn sizes(p: *const i64, n: usize, what: &str) -> Result<Vec<isize>, i32> {
     Ok(slice(p, n, what)?.iter().map(|&v| size(v)).collect())
 }
 

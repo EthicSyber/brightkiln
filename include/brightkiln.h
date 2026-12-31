@@ -5906,6 +5906,181 @@
  */
 #define BK_SLICE_OPEN INT64_MIN
 
+/**
+ * `bk_linalg_norm`'s `which`: the square root of the sum of all squares, for an array of any shape.
+ */
+#define BK_NORM_LENGTH 0
+
+/**
+ * The largest sum of the sizes in a column.
+ */
+#define BK_NORM_COLUMNS 1
+
+/**
+ * The largest sum of the sizes in a row.
+ */
+#define BK_NORM_ROWS 2
+
+/**
+ * The largest singular value.
+ */
+#define BK_NORM_STRETCH 3
+
+/**
+ * `kind` of `bk_fft_axis` and `bk_fft_axes`: the Fourier transform.
+ */
+#define BK_FFT_FORWARD 0
+
+/**
+ * The way back from `BK_FFT_FORWARD`.
+ */
+#define BK_FFT_BACK 1
+
+/**
+ * The transform of real numbers, without the half that mirrors the other.
+ */
+#define BK_FFT_REAL 2
+
+/**
+ * The way back from `BK_FFT_REAL`, to real numbers.
+ */
+#define BK_FFT_REAL_BACK 3
+
+/**
+ * `mode` of `bk_array_convolve` and `bk_array_correlate`: every place at which the two overlap.
+ */
+#define BK_CONVOLVE_FULL 0
+
+/**
+ * The middle of that, as large as the first array.
+ */
+#define BK_CONVOLVE_SAME 1
+
+/**
+ * Only where one array lies wholly within the other.
+ */
+#define BK_CONVOLVE_VALID 2
+
+/**
+ * `BkSearch.how`: by the slope, and what its changes tell of the bends (BFGS).
+ */
+#define BK_MINIMIZE_SLOPES 0
+
+/**
+ * With a figure of one more corner than there are unknowns, which moves downhill and shrinks (Nelder and Mead); for functions with edges.
+ */
+#define BK_MINIMIZE_SIMPLEX 1
+
+/**
+ * `ends` of `bk_spline_cubic`: the first two pieces are one curve, and so are the last two.
+ */
+#define BK_SPLINE_SMOOTH 0
+
+/**
+ * No bend at the ends.
+ */
+#define BK_SPLINE_NATURAL 1
+
+/**
+ * With the two slopes that are given.
+ */
+#define BK_SPLINE_SLOPES 2
+
+/**
+ * It begins again after the last point.
+ */
+#define BK_SPLINE_PERIODIC 3
+
+/**
+ * `BkDistribution.kind`: the normal distribution; `a` is its mean and `b` its standard deviation.
+ */
+#define BK_DIST_NORMAL 0
+
+/**
+ * Every number from `a` to `b`, each as likely as the others.
+ */
+#define BK_DIST_UNIFORM 1
+
+/**
+ * The time until something happens that can happen at any moment: `a` on average.
+ */
+#define BK_DIST_EXPONENTIAL 2
+
+/**
+ * The gamma distribution; `a` is its shape and `b` its scale.
+ */
+#define BK_DIST_GAMMA 3
+
+/**
+ * The beta distribution of `a` and `b`, of numbers from 0 to 1.
+ */
+#define BK_DIST_BETA 4
+
+/**
+ * Student's t distribution with `a` degrees of freedom.
+ */
+#define BK_DIST_STUDENT_T 5
+
+/**
+ * The chi-squared distribution with `a` degrees of freedom.
+ */
+#define BK_DIST_CHI_SQUARED 6
+
+/**
+ * The F distribution with `a` and `b` degrees of freedom.
+ */
+#define BK_DIST_F 7
+
+/**
+ * How many of `a` tries, a whole number up to 2⁵³, succeed if each does with the chance `b`.
+ */
+#define BK_DIST_BINOMIAL 8
+
+/**
+ * How often something happens in a time in which it does so `a` times on average.
+ */
+#define BK_DIST_POISSON 9
+
+/**
+ * What `bk_dist_at` and `bk_dist_array` give for an `x`: the density, or for whole numbers only the chance of `x` itself.
+ */
+#define BK_DIST_PDF 0
+
+/**
+ * The chance of a number that is `x` or less.
+ */
+#define BK_DIST_CDF 1
+
+/**
+ * The chance of a number over `x`, with its digits when that is small.
+ */
+#define BK_DIST_SF 2
+
+/**
+ * The number that `BK_DIST_CDF` gives `x` for, or the smallest whole number that it gives `x` or more for.
+ */
+#define BK_DIST_QUANTILE 3
+
+/**
+ * The number that `BK_DIST_SF` gives `x` for.
+ */
+#define BK_DIST_QUANTILE_ABOVE 4
+
+/**
+ * `side` of a test, which differences count: those to either side.
+ */
+#define BK_SIDE_BOTH 0
+
+/**
+ * Only that the first is less.
+ */
+#define BK_SIDE_LESS 1
+
+/**
+ * Only that the first is greater.
+ */
+#define BK_SIDE_GREATER 2
+
 #if defined(BK_WINDOW)
 /**
  * Event kinds (`InputEvent::kind`): the window was asked to close.
@@ -6081,6 +6256,11 @@ typedef struct BkAudioStream BkAudioStream;
 #endif
 
 /**
+ * Bézier curves one after the other, on a plane or in space. Free with `bk_bezier_free`.
+ */
+typedef struct BkBezierPath BkBezierPath;
+
+/**
  * A 2D camera.
  */
 typedef struct BkCamera BkCamera;
@@ -6209,6 +6389,11 @@ typedef struct BkFontSet BkFontSet;
  * A set of gamepads: the system's (where the platform has a backend) and the program's virtual pads.
  */
 typedef struct BkGamepads BkGamepads;
+
+/**
+ * A generator of random numbers, NumPy's PCG64. Free with `bk_random_free`.
+ */
+typedef struct BkGenerator BkGenerator;
 
 /**
  * An animation: a canvas size, frames (each a raster at a place on the canvas, with a delay, disposal and
@@ -6379,6 +6564,16 @@ typedef struct BkPhysicsWorld BkPhysicsWorld;
  */
 typedef struct BkRichText BkRichText;
 
+/**
+ * Statistics of numbers that come one at a time. Free with `bk_running_free`.
+ */
+typedef struct BkRunning BkRunning;
+
+/**
+ * About the quantiles of numbers that come one at a time. Free with `bk_running_quantiles_free`.
+ */
+typedef struct BkRunningQuantiles BkRunningQuantiles;
+
 #if defined(BK_HTML)
 /**
  * Cleans HTML from people you do not trust: it has a list of what is kept. Free with `bk_sanitizer_free`.
@@ -6399,6 +6594,11 @@ typedef struct BkSite BkSite;
  */
 typedef struct BkSoundboard BkSoundboard;
 #endif
+
+/**
+ * A curve through points. Free with `bk_spline_free`.
+ */
+typedef struct BkSpline BkSpline;
 
 #if defined(BK_HTML)
 /**
@@ -12110,6 +12310,367 @@ typedef struct {
    */
   int64_t step;
 } BkSlice;
+
+/**
+ * A function of one number. `user` is what was given beside it. One that gives NaN ends the search or the integral with an error, which is also the way to
+ * break one off.
+ */
+typedef double (*BkFunction)(double x, void *user);
+
+/**
+ * A place that a search of one unknown found.
+ */
+typedef struct {
+  /**
+   * The place.
+   */
+  double x;
+  /**
+   * What the function gives there.
+   */
+  double value;
+  /**
+   * How often the function was asked.
+   */
+  size_t calls;
+} BkFound;
+
+/**
+ * A function of one number that also writes its slope there.
+ */
+typedef double (*BkFunctionSlope)(double x, double *slope, void *user);
+
+/**
+ * Writes the values of `n` functions of `n` numbers.
+ */
+typedef void (*BkFunctionSystem)(const double *x, size_t n, double *values, void *user);
+
+/**
+ * A function of `n` numbers. If `slope` is not null, it also writes there how much it changes with each of them.
+ */
+typedef double (*BkFunctionN)(const double *x, size_t n, double *slope, void *user);
+
+/**
+ * How `bk_minimize` looks. All zeros is the usual way.
+ */
+typedef struct {
+  /**
+   * A `BK_MINIMIZE_*`.
+   */
+  uint32_t how;
+  /**
+   * It ends when it expects to get no lower than by this part of the value; 0 stands for 1e-14.
+   */
+  double tolerance;
+  /**
+   * After so many calls of the function it gives up; 0 stands for 5,000 for each unknown.
+   */
+  size_t most_calls;
+} BkSearch;
+
+/**
+ * An integral.
+ */
+typedef struct {
+  /**
+   * The integral.
+   */
+  double value;
+  /**
+   * About how far off it can be.
+   */
+  double error;
+  /**
+   * How often the function was asked.
+   */
+  size_t calls;
+} BkIntegral;
+
+/**
+ * A function of two numbers.
+ */
+typedef double (*BkFunction2)(double x, double y, void *user);
+
+/**
+ * Writes between which two numbers `y` goes at an `x` (`bk_quad_2`).
+ */
+typedef void (*BkFunctionSides)(double x, double *low, double *high, void *user);
+
+/**
+ * The place on a path that is nearest to a point (`bk_bezier_nearest`).
+ */
+typedef struct {
+  /**
+   * How far along the path, as `bk_bezier_at` takes it.
+   */
+  double t;
+  /**
+   * The place; the third number is 0 on a plane.
+   */
+  double point[3];
+  /**
+   * How far it is from the point.
+   */
+  double distance;
+} BkNearest;
+
+/**
+ * A distribution of random numbers. One that cannot be, such as a normal one with a negative standard deviation, is `BK_ERR_INVALID` where it is used.
+ */
+typedef struct {
+  /**
+   * A `BK_DIST_*`.
+   */
+  uint32_t kind;
+  /**
+   * The first number that it needs, as its `BK_DIST_*` says.
+   */
+  double a;
+  /**
+   * The second, or anything.
+   */
+  double b;
+} BkDistribution;
+
+/**
+ * Smooth noise of one seed (`bk_noise_at`, `bk_noise_grid`), the same on every system.
+ */
+typedef struct {
+  /**
+   * The seed.
+   */
+  uint64_t seed;
+  /**
+   * How many layers there are, each finer and weaker than the one before: 1 to 32.
+   */
+  uint32_t layers;
+  /**
+   * How many times as fine, from 1 to 16; 0 stands for 2. Not used for one layer.
+   */
+  double finer;
+  /**
+   * How many times as strong, over 0 and up to 1; 0 stands for 0.5.
+   */
+  double weaker;
+} BkNoise;
+
+/**
+ * What a distribution is like (`bk_dist_info`).
+ */
+typedef struct {
+  /**
+   * The mean; NaN if it has none.
+   */
+  double mean;
+  /**
+   * The variance; infinite or NaN if it has none.
+   */
+  double var;
+  /**
+   * The smallest number it can have.
+   */
+  double low;
+  /**
+   * The largest.
+   */
+  double high;
+  /**
+   * Not 0 if it has whole numbers only.
+   */
+  int32_t discrete;
+} BkDistributionInfo;
+
+/**
+ * A summary of numbers (`bk_stats_describe`).
+ */
+typedef struct {
+  /**
+   * How many numbers there are.
+   */
+  size_t count;
+  /**
+   * Their mean.
+   */
+  double mean;
+  /**
+   * The standard deviation of what they are a sample of; NaN for one number.
+   */
+  double std;
+  /**
+   * The smallest.
+   */
+  double min;
+  /**
+   * A quarter of them is under this.
+   */
+  double quarter;
+  /**
+   * Half of them.
+   */
+  double median;
+  /**
+   * Three quarters.
+   */
+  double three_quarters;
+  /**
+   * The largest.
+   */
+  double max;
+  /**
+   * How much further they reach to the right of the mean than to the left. NaN if they are all the same.
+   */
+  double skew;
+  /**
+   * How much of the spread comes from few numbers far out: 0 for a normal distribution.
+   */
+  double kurtosis;
+} BkSummary;
+
+/**
+ * How two lists go together (`bk_stats_pearson`, `bk_stats_spearman`).
+ */
+typedef struct {
+  /**
+   * From -1 over 0 to 1. NaN if one of them is always the same.
+   */
+  double r;
+  /**
+   * The chance of an `r` as far from 0 or further if they had nothing to do with one another.
+   */
+  double p;
+} BkCorrelation;
+
+/**
+ * A straight line through points (`bk_stats_linear_fit`).
+ */
+typedef struct {
+  /**
+   * How much `y` grows for each 1 of `x`.
+   */
+  double slope;
+  /**
+   * `y` where `x` is 0.
+   */
+  double intercept;
+  /**
+   * Pearson's correlation.
+   */
+  double r;
+  /**
+   * The chance of so steep a slope if `y` had nothing to do with `x`.
+   */
+  double p;
+  /**
+   * The standard error of the slope.
+   */
+  double slope_error;
+  /**
+   * The standard error of the intercept.
+   */
+  double intercept_error;
+} BkLinearFit;
+
+/**
+ * A linear regression with several columns (`bk_stats_regression`). The arrays are new ones, each to be freed with `bk_array_free`.
+ */
+typedef struct {
+  /**
+   * How much of each column makes up `y`: first the constant, if there is one.
+   */
+  BkArray *coefficients;
+  /**
+   * Their standard errors.
+   */
+  BkArray *errors;
+  /**
+   * Each over its standard error.
+   */
+  BkArray *t;
+  /**
+   * The chance of a coefficient so far from 0 if its column had nothing to do with `y`.
+   */
+  BkArray *p;
+  /**
+   * What is left of each `y`.
+   */
+  BkArray *residuals;
+  /**
+   * The standard deviation of the residuals.
+   */
+  double residual_std;
+  /**
+   * The part of `y`'s variance (of its squares, without a constant) that is explained.
+   */
+  double r_squared;
+  /**
+   * The same, corrected for the number of columns.
+   */
+  double adjusted_r_squared;
+  /**
+   * How much more the columns explain than chance would.
+   */
+  double f;
+  /**
+   * The chance of so large an `f` if no column had anything to do with `y`.
+   */
+  double f_p;
+  /**
+   * The rows less the coefficients.
+   */
+  size_t df;
+} BkRegression;
+
+/**
+ * The result of a test.
+ */
+typedef struct {
+  /**
+   * The number that the test is about: a t, F, chi-squared or the like.
+   */
+  double statistic;
+  /**
+   * The chance of such a statistic, or one further out, if there were no difference.
+   */
+  double p;
+  /**
+   * The degrees of freedom, where the test has them; the first of two.
+   */
+  double df;
+} BkTest;
+
+/**
+ * What a `BkRunning` has seen so far (`bk_running_info`).
+ */
+typedef struct {
+  /**
+   * How many numbers there were.
+   */
+  uint64_t count;
+  /**
+   * Their mean; NaN for none.
+   */
+  double mean;
+  /**
+   * Their variance; NaN for as many numbers as `ddof` or fewer.
+   */
+  double var;
+  /**
+   * The smallest; infinite for none.
+   */
+  double min;
+  /**
+   * The largest; minus infinite for none.
+   */
+  double max;
+  /**
+   * As in `BkSummary`.
+   */
+  double skew;
+  /**
+   * As in `BkSummary`.
+   */
+  double kurtosis;
+} BkRunningInfo;
 
 
 
@@ -28593,6 +29154,808 @@ int32_t bk_npz_save(const char *path,
                     const BkArray *const *list,
                     size_t n,
                     int32_t compressed);
+
+/**
+ * The matrix product: each row of `a` times each column of `b`, summed up. A list counts as one row in `a` and as one column in `b`, and that axis is
+ * not in the result; two lists give one number. With more than two axes the last two are matrices, and the others are matched as in `bk_array_binary`.
+ */
+int32_t bk_array_matmul(const BkArray *a,
+                        const BkArray *b,
+                        BkArray **out_array);
+
+/**
+ * The product of each element of `a` with each of `b`: a table with a row for each element of `a`.
+ */
+int32_t bk_array_outer(const BkArray *a, const BkArray *b, BkArray **out_array);
+
+/**
+ * The sum of the numbers from the top left to the bottom right of a matrix, as an array of no dimensions.
+ */
+int32_t bk_array_trace(const BkArray *a,
+                       BkArray **out_array);
+
+/**
+ * A square matrix times itself, `n` times over; for an `n` of 0 ones on the diagonal.
+ */
+int32_t bk_array_matrix_power(const BkArray *a, uint32_t n, BkArray **out_array);
+
+/**
+ * The solution of `A x = b`, for a list `b` or for each column of a matrix. A matrix that is singular, or so nearly that its last digits decide what the
+ * solution is, is `BK_ERR_INVALID`; `bk_linalg_lstsq` solves those too, in its way. As in all of `bk_linalg_*`, whole numbers and booleans count as
+ * `BK_DTYPE_F64`, and the result has the type of the numbers.
+ */
+int32_t bk_linalg_solve(const BkArray *a,
+                        const BkArray *b,
+                        BkArray **out_x);
+
+/**
+ * The inverse of a square matrix; `BK_ERR_INVALID` if it has none.
+ */
+int32_t bk_linalg_inv(const BkArray *a, BkArray **out_array);
+
+/**
+ * The determinant of a square matrix, as an array of no dimensions: infinite if it is too large for the type, and 0 if it is too small.
+ */
+int32_t bk_linalg_det(const BkArray *a,
+                      BkArray **out_array);
+
+/**
+ * The determinant as its sign, an array of no dimensions (for complex numbers, a number at distance 1 from 0), and the natural logarithm of its size, which
+ * stay in range for matrices of any size. For a determinant of 0 they are 0 and minus infinity.
+ */
+int32_t bk_linalg_ln_det(const BkArray *a,
+                         BkArray **out_sign,
+                         double *out_ln);
+
+/**
+ * Takes a square matrix apart into triangles: row `i` of `L U` is row `order[i]` of `a`. `L` has ones on its diagonal; `order` is a list of `BK_DTYPE_I64`.
+ * This works for singular matrices too. Here, as wherever a call makes several arrays, a null pointer is one that is not wanted.
+ */
+int32_t bk_linalg_lu(const BkArray *a,
+                     BkArray **out_order,
+                     BkArray **out_lower,
+                     BkArray **out_upper);
+
+/**
+ * The lower triangle `L` in `A = L Lᴴ`, for a symmetric (or Hermitian) matrix whose eigenvalues are all above 0; `BK_ERR_INVALID` if they are not. Reads
+ * only the lower triangle.
+ */
+int32_t bk_linalg_cholesky(const BkArray *a,
+                           BkArray **out_array);
+
+/**
+ * `A = Q R`: `Q` with columns of length 1 at right angles to each other, and `R` an upper triangle. `Q` has as many columns as the smaller side of
+ * the matrix, or with `full` not 0 as many as it has rows.
+ */
+int32_t bk_linalg_qr(const BkArray *a,
+                     int32_t full,
+                     BkArray **out_q,
+                     BkArray **out_r);
+
+/**
+ * The singular value decomposition of any matrix, `A = U S Vᴴ`: `s` is the list of singular values, largest first. With `full` not 0, `U` and `Vᴴ` are
+ * square; else they have a column and a row for each singular value.
+ */
+int32_t bk_linalg_svd(const BkArray *a,
+                      int32_t full,
+                      BkArray **out_u,
+                      BkArray **out_s,
+                      BkArray **out_vt);
+
+/**
+ * The singular values alone, largest first, which takes less time.
+ */
+int32_t bk_linalg_svdvals(const BkArray *a, BkArray **out_array);
+
+/**
+ * How many rows (or columns) of a matrix are independent of each other: how many singular values are above `cut` times the largest. A null `cut` is NumPy's
+ * choice: the type's precision times the longer side.
+ */
+int32_t bk_linalg_rank(const BkArray *a,
+                       const double *cut,
+                       size_t *out_rank);
+
+/**
+ * The condition number: the largest singular value divided by the smallest, infinite for a singular matrix.
+ */
+int32_t bk_linalg_cond(const BkArray *a,
+                       double *out_cond);
+
+/**
+ * The `x` for which `A x` is nearest to `b` (least squares); if more than one is, the shortest. For a list `b` or for each column of a matrix. `residuals`
+ * has the sum of the squares of what is left for each column, `s` the singular values of the matrix, and `*out_rank` says how many of them were taken as
+ * more than 0. `cut` is as in `bk_linalg_rank`.
+ */
+int32_t bk_linalg_lstsq(const BkArray *a,
+                        const BkArray *b,
+                        const double *cut,
+                        BkArray **out_x,
+                        BkArray **out_residuals,
+                        BkArray **out_s,
+                        size_t *out_rank);
+
+/**
+ * The pseudo-inverse of any matrix (Moore and Penrose's). `cut` is as in `bk_linalg_rank`.
+ */
+int32_t bk_linalg_pinv(const BkArray *a, const double *cut, BkArray **out_array);
+
+/**
+ * The eigenvalues of a symmetric (or Hermitian) matrix, smallest first, and a column of length 1 for each in `vectors`, at right angles to each
+ * other. Reads only the lower triangle.
+ */
+int32_t bk_linalg_eigh(const BkArray *a,
+                       BkArray **out_values,
+                       BkArray **out_vectors);
+
+/**
+ * The eigenvalues alone of a symmetric (or Hermitian) matrix, smallest first.
+ */
+int32_t bk_linalg_eigvalsh(const BkArray *a, BkArray **out_array);
+
+/**
+ * The eigenvalues of any square matrix, in no order, and a column of length 1 for each in `vectors`. Both are complex numbers, those of real matrices too.
+ */
+int32_t bk_linalg_eig(const BkArray *a,
+                      BkArray **out_values,
+                      BkArray **out_vectors);
+
+/**
+ * The eigenvalues alone of any square matrix, in no order.
+ */
+int32_t bk_linalg_eigvals(const BkArray *a, BkArray **out_array);
+
+/**
+ * The size of an array: `which` is a `BK_NORM_*`; all but `BK_NORM_LENGTH` are for matrices.
+ */
+int32_t bk_linalg_norm(const BkArray *a, uint32_t which, double *out_norm);
+
+/**
+ * A Fourier transform along an axis; `kind` is a `BK_FFT_*`. The transform's result `k` is `sum(x[j] * exp(-2 pi i j k / n))`; the way back has the other sign
+ * and divides by `n`. Of each line the first `n` numbers are taken, or zeros are added at its end; 0: as many as there are, or for
+ * `BK_FFT_REAL_BACK`, where `n` is the length of the result, `2 (m - 1)`. `BK_DTYPE_F32` and `_C64` stay that exact, and all other types are worked out
+ * with `BK_DTYPE_F64`.
+ */
+int32_t bk_fft_axis(uint32_t kind,
+                    const BkArray *a,
+                    size_t n,
+                    int64_t axis,
+                    BkArray **out_array);
+
+/**
+ * A Fourier transform along `n_axes` axes, one after the other. `axes` null: all of them, or the last `n_axes` if there is a `shape`. `shape` has the
+ * length for each axis, as `n` in `bk_fft_axis`; null: the array's own.
+ */
+int32_t bk_fft_axes(uint32_t kind,
+                    const BkArray *a,
+                    const size_t *shape,
+                    const int64_t *axes,
+                    size_t n_axes,
+                    BkArray **out_array);
+
+/**
+ * The frequency of each result of a transform of `n` samples that are `spacing` apart: from 0 up, then the negative ones from the lowest up. With `real`
+ * not 0, those of `BK_FFT_REAL`, which has no negative ones.
+ */
+int32_t bk_fft_freq(size_t n,
+                    double spacing,
+                    int32_t real,
+                    BkArray **out_array);
+
+/**
+ * Puts the frequency 0, which a transform has first, in the middle of `n_axes` axes (null: of all). With `back` not 0, the way back from that.
+ */
+int32_t bk_fft_shift(const BkArray *a,
+                     const int64_t *axes,
+                     size_t n_axes,
+                     int32_t back,
+                     BkArray **out_array);
+
+/**
+ * A length of `n` or a little more that transforms quickly.
+ */
+size_t bk_fft_fast_length(size_t n);
+
+/**
+ * The convolution of two arrays with as many axes: result `k` is the sum of `a[j] * b[k - j]`. `mode` is a `BK_CONVOLVE_*`. Large ones go through
+ * Fourier transforms, which is still exact for whole numbers. A whole number that does not fit its type is `BK_ERR_LIMIT`.
+ */
+int32_t bk_array_convolve(const BkArray *a,
+                          const BkArray *b,
+                          uint32_t mode,
+                          BkArray **out_array);
+
+/**
+ * How alike two arrays are at each place of `b` along `a`: result `k` is the sum of `a[j + k] * b[j]` (for complex numbers, with `b`'s conjugates), from the
+ * first `k` at which they overlap. The rest is as in `bk_array_convolve`.
+ */
+int32_t bk_array_correlate(const BkArray *a,
+                           const BkArray *b,
+                           uint32_t mode,
+                           BkArray **out_array);
+
+/**
+ * Finds a place where `f` is 0 between `low` and `high`, where its signs have to differ, as exactly as a `double` can say it.
+ */
+int32_t bk_root(BkFunction f,
+                void *user,
+                double low,
+                double high,
+                BkFound *out_root);
+
+/**
+ * Finds a place where `f` is 0, starting at `start`: looks further and further out to both sides until the sign changes. It does not see a root at which the function
+ * only touches 0.
+ */
+int32_t bk_root_near(BkFunction f,
+                     void *user,
+                     double start,
+                     BkFound *out_root);
+
+/**
+ * Finds a place where a function is 0 by Newton's method, from its value and its slope.
+ */
+int32_t bk_root_newton(BkFunctionSlope f, void *user, double start, BkFound *out_root);
+
+/**
+ * Finds a place where `n` functions of `n` numbers are all 0, starting at the one in `x`, which it writes the place to if it finds one. `values` (null is fine) gets what the
+ * functions give there, and `out_calls` (null is fine) how often they were asked.
+ */
+int32_t bk_root_system(BkFunctionSystem f,
+                       void *user,
+                       double *x,
+                       size_t n,
+                       double *values,
+                       size_t *out_calls);
+
+/**
+ * All the roots of a polynomial, real and complex (`BK_DTYPE_C128`), from its coefficients, the one of the highest power first.
+ */
+int32_t bk_root_polynomial(const BkArray *coefficients,
+                           BkArray **out_roots);
+
+/**
+ * Finds the least value of `f` between two places, to about seven digits of the place. If there are several hollows, it finds the bottom of one of them.
+ */
+int32_t bk_minimize_between(BkFunction f,
+                            void *user,
+                            double low,
+                            double high,
+                            BkFound *out_least);
+
+/**
+ * Finds a place where `f` is less than around it, starting at `start`: goes down until it goes up again.
+ */
+int32_t bk_minimize_near(BkFunction f,
+                         void *user,
+                         double start,
+                         BkFound *out_least);
+
+/**
+ * Finds a place where a function of `n` numbers is less than around it, starting at the one in `x`, which it writes the place to if it finds one. With `with_slope` not 0, `f`
+ * is always asked for its slope too, which makes for fewer calls and more digits, and `how` has to be `BK_MINIMIZE_SLOPES`; else its `slope` is always null.
+ * `search` null is the usual way. `out_value` and `out_calls` (null is fine) get the least value, and how often `f` was asked.
+ */
+int32_t bk_minimize(BkFunctionN f,
+                    void *user,
+                    int32_t with_slope,
+                    double *x,
+                    size_t n,
+                    const BkSearch *search,
+                    double *out_value,
+                    size_t *out_calls);
+
+/**
+ * The integral of `f` from `low` to `high`, either of which can be infinite, to about 11 digits, or to `within` of the function's size, from 1e-14 to 0.1 (0: the
+ * usual 11 digits). The function can be infinite at the ends, where it is not asked.
+ */
+int32_t bk_quad(BkFunction f,
+                void *user,
+                double low,
+                double high,
+                double within,
+                BkIntegral *out_integral);
+
+/**
+ * The integral of `f(x, y)` over a region: `x` from `low` to `high`, and for each `x`, `y` between the two numbers that `sides` writes. Both functions get `user`.
+ */
+int32_t bk_quad_2(BkFunction2 f,
+                  BkFunctionSides sides,
+                  void *user,
+                  double low,
+                  double high,
+                  BkIntegral *out_integral);
+
+/**
+ * The area under values `y` measured at the places `x`, with straight lines between them, for each line of `y` along an axis.
+ */
+int32_t bk_integrate_trapezoid(const BkArray *y,
+                               const BkArray *x,
+                               int64_t axis,
+                               BkArray **out_array);
+
+/**
+ * The same with parabolas through three values at a time (Simpson's rule), which is far more exact for smooth curves.
+ */
+int32_t bk_integrate_simpson(const BkArray *y,
+                             const BkArray *x,
+                             int64_t axis,
+                             BkArray **out_array);
+
+/**
+ * The area under the straight lines between values, from the first place up to each one: 0, and then more and more.
+ */
+int32_t bk_integrate_running(const BkArray *y,
+                             const BkArray *x,
+                             BkArray **out_array);
+
+/**
+ * Values at the places `at`, on straight lines between the values `y` at the places `x`, which have to grow. Before the first place and after the last it is the value there.
+ */
+int32_t bk_interp(const BkArray *at,
+                  const BkArray *x,
+                  const BkArray *y,
+                  BkArray **out_array);
+
+/**
+ * Makes the cubic spline through values `y` at places `x`, which have to grow: neither the curve nor its slope nor its bend jumps. `ends` is a `BK_SPLINE_*`; the two slopes are
+ * for `BK_SPLINE_SLOPES` only.
+ */
+int32_t bk_spline_cubic(const BkArray *x,
+                        const BkArray *y,
+                        uint32_t ends,
+                        double first_slope,
+                        double last_slope,
+                        BkSpline **out_spline);
+
+/**
+ * Makes a smooth curve that never goes beyond the values of neighbouring points.
+ */
+int32_t bk_spline_monotone(const BkArray *x, const BkArray *y, BkSpline **out_spline);
+
+/**
+ * The curve at `x` (`derivative` 0), its slope there (1) or its bend (2). Beyond its points it goes on with its last piece; a periodic one goes round.
+ */
+int32_t bk_spline_at(const BkSpline *s,
+                     uint32_t derivative,
+                     double x,
+                     double *out_value);
+
+/**
+ * The same for each element of an array.
+ */
+int32_t bk_spline_array(const BkSpline *s,
+                        uint32_t derivative,
+                        const BkArray *x,
+                        BkArray **out_array);
+
+/**
+ * The area under the curve from `low` to `high`.
+ */
+int32_t bk_spline_area(const BkSpline *s, double low, double high, double *out_area);
+
+/**
+ * Frees the handle (null is fine).
+ */
+int32_t bk_spline_free(BkSpline *s);
+
+/**
+ * How many splines and Bézier paths are live together (for finding leaks).
+ */
+size_t bk_spline_live_handles(void);
+
+/**
+ * The place at `t`, from 0 to 1, of the one curve with four points of `dims` numbers each (2 or 3), with its velocity and its acceleration there: how much the place and the velocity
+ * change for each 1 of `t`. Each gets `dims` numbers; null: not wanted.
+ */
+int32_t bk_bezier_curve(const double *four,
+                        size_t dims,
+                        double t,
+                        double *out_point,
+                        double *out_velocity,
+                        double *out_acceleration);
+
+/**
+ * The part of a curve from one `t` to another, as four points again; backwards if the second is less. `out_four` can be `four`.
+ */
+int32_t bk_bezier_part(const double *four,
+                       size_t dims,
+                       double from,
+                       double to,
+                       double *out_four);
+
+/**
+ * Makes a path of `n` curves, each of four points with `dims` numbers each (2 or 3), one after the other. Each has to begin exactly where the last one ends.
+ */
+int32_t bk_bezier_new(const double *curves,
+                      size_t n,
+                      size_t dims,
+                      BkBezierPath **out_path);
+
+/**
+ * Makes a smooth path through `n` points of `dims` numbers each (2 or 3), or, with `closed` not 0, a ring back to the first.
+ */
+int32_t bk_bezier_through(const double *all,
+                          size_t n,
+                          size_t dims,
+                          int32_t closed,
+                          BkBezierPath **out_path);
+
+/**
+ * Frees the handle (null is fine).
+ */
+int32_t bk_bezier_free(BkBezierPath *p);
+
+/**
+ * The place at `t`, from 0 at the beginning to 1 at the end, and how much it changes there for each 1 of `t`; each curve has an equal part of that. Both get as many numbers as
+ * the path has dimensions; null: not wanted.
+ */
+int32_t bk_bezier_at(const BkBezierPath *p,
+                     double t,
+                     double *out_point,
+                     double *out_velocity);
+
+/**
+ * How long the path is.
+ */
+int32_t bk_bezier_length(const BkBezierPath *p, double *out_length);
+
+/**
+ * The `t` at which it is `distance` long from its beginning: for something that moves along it at an even speed.
+ */
+int32_t bk_bezier_t_at(const BkBezierPath *p,
+                       double distance,
+                       double *out_t);
+
+/**
+ * The corners of the smallest upright box around it: the least and the greatest of each coordinate.
+ */
+int32_t bk_bezier_bounds(const BkBezierPath *p, double *out_low, double *out_high);
+
+/**
+ * The place on the path that is nearest to a point with as many numbers as the path has dimensions.
+ */
+int32_t bk_bezier_nearest(const BkBezierPath *p, const double *to, BkNearest *out_nearest);
+
+/**
+ * `n` places on the path, equally far apart along it, a row for each: with both ends if the ends differ, and round a ring with one distance from the last to the first.
+ */
+int32_t bk_bezier_even(const BkBezierPath *p,
+                       size_t n,
+                       BkArray **out_array);
+
+/**
+ * Points on the path, a row for each, so that straight lines between them are nowhere further from it than `within`: for drawing it.
+ */
+int32_t bk_bezier_flat(const BkBezierPath *p,
+                       double within,
+                       BkArray **out_array);
+
+/**
+ * The curves of the path, as an array with an axis of curves, one of their four points and one of the points' numbers.
+ */
+int32_t bk_bezier_curves(const BkBezierPath *p,
+                         BkArray **out_array);
+
+/**
+ * Makes a generator from a seed: with the same seed, the same numbers on every system, and the same raw ones as NumPy's `default_rng(seed)`.
+ */
+int32_t bk_random_new(uint64_t seed,
+                      BkGenerator **out_generator);
+
+/**
+ * Makes one of many generators from one seed, each with numbers of its own: one for each thread, say.
+ */
+int32_t bk_random_stream(uint64_t seed,
+                         uint32_t index,
+                         BkGenerator **out_generator);
+
+/**
+ * Makes the generator that `bk_random_state` gave these four numbers of.
+ */
+int32_t bk_random_from_state(const uint64_t *state, BkGenerator **out_generator);
+
+/**
+ * Writes four numbers that say where the generator is.
+ */
+int32_t bk_random_state(const BkGenerator *g, uint64_t *out_state);
+
+/**
+ * Frees the handle (null is fine).
+ */
+int32_t bk_random_free(BkGenerator *g);
+
+/**
+ * How many generators, `BkRunning` and `BkRunningQuantiles` are live together (for finding leaks).
+ */
+size_t bk_random_live_handles(void);
+
+/**
+ * The next 64 random bits.
+ */
+int32_t bk_random_bits(BkGenerator *g, uint64_t *out_bits);
+
+/**
+ * A number from 0 up to but not including 1.
+ */
+int32_t bk_random_fraction(BkGenerator *g, double *out_value);
+
+/**
+ * A whole number under `n`, each as likely as the others; 0 for an `n` of 0.
+ */
+int32_t bk_random_below(BkGenerator *g, uint64_t n, uint64_t *out_value);
+
+/**
+ * A number of a distribution.
+ */
+int32_t bk_random_draw(BkGenerator *g, const BkDistribution *from, double *out_value);
+
+/**
+ * An array of numbers of a distribution.
+ */
+int32_t bk_random_array(BkGenerator *g,
+                        const size_t *shape,
+                        size_t ndim,
+                        const BkDistribution *from,
+                        BkArray **out_array);
+
+/**
+ * An array of whole numbers (`BK_DTYPE_I64`) from `low` up to but not including `high`.
+ */
+int32_t bk_random_integers(BkGenerator *g,
+                           const size_t *shape,
+                           size_t ndim,
+                           int64_t low,
+                           int64_t high,
+                           BkArray **out_array);
+
+/**
+ * `k` different places of `n` (a list of `BK_DTYPE_I64`), in random order: with `bk_array_take`, a sample of an array, none twice. All `n` make a shuffle.
+ */
+int32_t bk_random_sample(BkGenerator *g,
+                         size_t n,
+                         size_t k,
+                         BkArray **out_places);
+
+/**
+ * `k` places, each drawn anew, with chances in proportion to a list of `weights`.
+ */
+int32_t bk_random_weighted(BkGenerator *g, const BkArray *weights, size_t k, BkArray **out_places);
+
+/**
+ * The noise at a place in `n` dimensions, 1 to 3: a number from -1 to 1 that changes smoothly with the place, and is 0 at whole places for one layer.
+ */
+int32_t bk_noise_at(const BkNoise *of,
+                    const double *place,
+                    size_t n,
+                    double *out_value);
+
+/**
+ * An array of noise in 1 to 3 dimensions: the first element is at the place `from`, and each next one `step` further along its axis. The last axis is the `x` of
+ * `bk_noise_at`, the one before it `y`, and `from`, with `ndim` numbers (null: all 0), has the axes' order.
+ */
+int32_t bk_noise_grid(const BkNoise *of,
+                      const size_t *shape,
+                      size_t ndim,
+                      const double *from,
+                      double step,
+                      BkArray **out_array);
+
+/**
+ * A number about a distribution at `x`; `what` is `BK_DIST_PDF` to `BK_DIST_QUANTILE_ABOVE`.
+ */
+int32_t bk_dist_at(const BkDistribution *d, uint32_t what, double x, double *out_value);
+
+/**
+ * The same for each element of an array.
+ */
+int32_t bk_dist_array(const BkDistribution *d,
+                      uint32_t what,
+                      const BkArray *x,
+                      BkArray **out_array);
+
+/**
+ * Says what a distribution is like.
+ */
+int32_t bk_dist_info(const BkDistribution *d, BkDistributionInfo *out_info);
+
+/**
+ * The number that the part `q` of the elements, from 0 to 1, is under, of the whole array (`axis` null), as an array of no dimensions, or of each line along an
+ * axis: 0.5 is the median. Between two elements it is taken in proportion. NaN if an element is; `BK_ERR_INVALID` for no elements.
+ */
+int32_t bk_stats_quantile(const BkArray *a,
+                          double q,
+                          const int64_t *axis,
+                          BkArray **out_array);
+
+/**
+ * A summary of an array's elements.
+ */
+int32_t bk_stats_describe(const BkArray *a, BkSummary *out_summary);
+
+/**
+ * Counts how many elements fall into each of a row of bins. With `edges` not null, a list, these are the bins' edges. Else there are `bins` of them, all as
+ * wide (0: as many as suit the numbers), over the two numbers of `range`, or, if that is null, from the smallest number to the largest; a `range` needs
+ * a number of bins. A number at an edge is in the bin that begins there, and the last bin has its end too. `counts` is of `BK_DTYPE_I64`; there is one edge
+ * more than there are bins.
+ */
+int32_t bk_stats_histogram(const BkArray *a,
+                           const BkArray *edges,
+                           size_t bins,
+                           const double *range,
+                           BkArray **out_counts,
+                           BkArray **out_edges);
+
+/**
+ * The covariances of the rows of a table, which has a row for each thing measured and a column for each time: a square table. `ddof` is 1 for a sample, else 0.
+ */
+int32_t bk_stats_covariance(const BkArray *a,
+                            size_t ddof,
+                            BkArray **out_array);
+
+/**
+ * Pearson's correlations of the rows of such a table.
+ */
+int32_t bk_stats_correlations(const BkArray *a, BkArray **out_array);
+
+/**
+ * Pearson's correlation: how near the points (x, y) are to a straight line.
+ */
+int32_t bk_stats_pearson(const BkArray *x, const BkArray *y, BkCorrelation *out_result);
+
+/**
+ * Spearman's correlation, of the ranks: how surely one grows as the other does, on a line or not.
+ */
+int32_t bk_stats_spearman(const BkArray *x, const BkArray *y, BkCorrelation *out_result);
+
+/**
+ * The straight line that is nearest to points: the least sum of squares of the distances up and down.
+ */
+int32_t bk_stats_linear_fit(const BkArray *x,
+                            const BkArray *y,
+                            BkLinearFit *out_fit);
+
+/**
+ * How much each column of a table `x` makes up of the list `y`, which has a number for each row; with `constant` not 0, a constant too.
+ */
+int32_t bk_stats_regression(const BkArray *x,
+                            const BkArray *y,
+                            int32_t constant,
+                            BkRegression *out_regression);
+
+/**
+ * Student's t test of whether numbers are a sample of something with a certain mean. `side` is a `BK_SIDE_*`.
+ */
+int32_t bk_stats_t_test(const BkArray *a,
+                        double mean,
+                        uint32_t side,
+                        BkTest *out_test);
+
+/**
+ * Whether two samples are of things with the same mean: Student's test with `same_variance` not 0, else Welch's.
+ */
+int32_t bk_stats_t_test_two(const BkArray *a,
+                            const BkArray *b,
+                            int32_t same_variance,
+                            uint32_t side,
+                            BkTest *out_test);
+
+/**
+ * Whether pairs of numbers, such as before and after, differ on average.
+ */
+int32_t bk_stats_t_test_pairs(const BkArray *a, const BkArray *b, uint32_t side, BkTest *out_test);
+
+/**
+ * The interval that has the mean of what numbers are a sample of with the chance `confidence`, such as 0.95.
+ */
+int32_t bk_stats_mean_interval(const BkArray *a,
+                               double confidence,
+                               double *out_low,
+                               double *out_high);
+
+/**
+ * Whether counts are as expected (`expected` null: all the same), by chi squared.
+ */
+int32_t bk_stats_chi_squared_test(const BkArray *observed,
+                                  const BkArray *expected,
+                                  BkTest *out_test);
+
+/**
+ * Whether the rows and columns of a table of counts have to do with each other, by chi squared. With `corrected` not 0, Yates' correction for a table of 2 by 2.
+ * `out_expected` (null is fine) gets how many would be expected in each place if they had not.
+ */
+int32_t bk_stats_chi_squared_table(const BkArray *counts,
+                                   int32_t corrected,
+                                   BkTest *out_test,
+                                   BkArray **out_expected);
+
+/**
+ * Whether `n` samples are of things with the same mean (the one-way analysis of variance).
+ */
+int32_t bk_stats_anova(const BkArray *const *samples, size_t n, BkTest *out_test);
+
+/**
+ * Whether numbers of one sample are mostly larger than those of another, by their ranks (Mann and Whitney's U).
+ */
+int32_t bk_stats_mann_whitney(const BkArray *a,
+                              const BkArray *b,
+                              uint32_t side,
+                              BkTest *out_test);
+
+/**
+ * Whether the differences of pairs are mostly on one side of 0, by their ranks (Wilcoxon's signed-rank test).
+ */
+int32_t bk_stats_wilcoxon(const BkArray *differences,
+                          uint32_t side,
+                          BkTest *out_test);
+
+/**
+ * Whether numbers are of a distribution (Kolmogorov and Smirnov's test).
+ */
+int32_t bk_stats_ks_test(const BkArray *a, const BkDistribution *d, BkTest *out_test);
+
+/**
+ * Whether two samples are of the same distribution.
+ */
+int32_t bk_stats_ks_test_two(const BkArray *a, const BkArray *b, BkTest *out_test);
+
+/**
+ * Makes statistics of no numbers yet: count, mean, variance and extremes in little memory, however many come.
+ */
+int32_t bk_running_new(BkRunning **out_running);
+
+/**
+ * Takes `n` more numbers.
+ */
+int32_t bk_running_push(BkRunning *r, const double *numbers, size_t n);
+
+/**
+ * Takes all the numbers that `other` has had.
+ */
+int32_t bk_running_merge(BkRunning *r, const BkRunning *other);
+
+/**
+ * Says what they are so far. `ddof` is for the variance: 1 for a sample, else 0.
+ */
+int32_t bk_running_info(const BkRunning *r, uint64_t ddof, BkRunningInfo *out_info);
+
+/**
+ * Frees the handle (null is fine).
+ */
+int32_t bk_running_free(BkRunning *r);
+
+/**
+ * Makes quantiles of no numbers yet. `size`, from 20 to 10,000 (0: 200), says how exact: twice as large is twice as exact or more, and takes twice the memory.
+ */
+int32_t bk_running_quantiles_new(size_t size,
+                                 BkRunningQuantiles **out_quantiles);
+
+/**
+ * Takes `n` more numbers. After a NaN, all quantiles are NaN.
+ */
+int32_t bk_running_quantiles_push(BkRunningQuantiles *r, const double *numbers, size_t n);
+
+/**
+ * Takes all that `other` has had.
+ */
+int32_t bk_running_quantiles_merge(BkRunningQuantiles *r, const BkRunningQuantiles *other);
+
+/**
+ * About the number that the part `q` of them, from 0 to 1, is under; NaN for no numbers, or another `q`. `out_count` (null is fine) gets how many there were.
+ */
+int32_t bk_running_quantiles_at(const BkRunningQuantiles *r,
+                                double q,
+                                double *out_value,
+                                uint64_t *out_count);
+
+/**
+ * About which part of the numbers is at `x` or less; NaN for no numbers.
+ */
+int32_t bk_running_quantiles_part_under(const BkRunningQuantiles *r, double x, double *out_part);
+
+/**
+ * Frees the handle (null is fine).
+ */
+int32_t bk_running_quantiles_free(BkRunningQuantiles *r);
 
 #if defined(BK_WINDOW)
 /**

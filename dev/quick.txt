@@ -1,17 +1,12 @@
-# piece 0.39 7b: physics, light bodies squeezed into walls
+# piece 0.39 8: numerics in C and Python
 features default
-doc collide::
-lib collide::
-lib ecs::
-test physics
-test collide
-test ecs
-test control
-test particle_collision
-test ffi_ecs
-test ffi_world_data
-c physics_smoke.c
-pytest test_physics.py
-pytest test_ecs.py
+doc num::
+lib num::
+test ffi_num
+test num_methods
+c num_smoke.c
+pytest test_num.py
+pytest test_num_methods.py
 pytest test_docs.py
 pytest test_site.py
+pytest test_wheel.py

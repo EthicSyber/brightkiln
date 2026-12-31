@@ -1,6 +1,6 @@
 """Numerics (0.39): the basic functions, with the same bits on every system, arrays of numbers in any number of dimensions, and NumPy's
-files. A thin layer over the C calls ``bk_num_*``, ``bk_array_*``, ``bk_npy_*`` and ``bk_npz_*`` (Rust's ``brightkiln::num``); NumPy is not
-needed, and what both have goes by NumPy's names and rules.
+files; and in `num.linalg`, `num.fft`, `num.random`, `num.stats`, `num.optimize`, `num.integrate` and `num.interpolate` what their names say. A thin
+layer over the C calls (Rust's ``brightkiln::num``); NumPy is not needed, and what both have goes by NumPy's names and rules.
 
     from brightkiln import num
 
@@ -48,8 +48,14 @@ class _A:
         return c_void_p(a._h.value)
 
 
+def _sign(calls):
+    """Says what the calls take; all give a status."""
+    for n, a in calls.items():
+        getattr(_L, n).restype, getattr(_L, n).argtypes = c_int32, a
+
+
 _BYTES = [POINTER(POINTER(c_uint8)), _PS]
-for _n, _a in {
+_sign({
     "bk_array_new": [_U, _PS, _S, _P, _PP],
     "bk_array_full": [_U, _PS, _S, _P, _PP],
     "bk_array_arange": [_U, _P, _P, _P, _PP],
@@ -101,8 +107,16 @@ for _n, _a in {
     "bk_npz_free": [_P],
     "bk_npz_write": [POINTER(c_char_p), _PP, _S, c_int32, *_BYTES],
     "bk_npz_save": [_B, _S, POINTER(c_char_p), _PP, _S, c_int32],
-}.items():
-    getattr(_L, _n).restype, getattr(_L, _n).argtypes = c_int32, _a
+    "bk_array_matmul": [_A, _A, _PP],
+    "bk_array_outer": [_A, _A, _PP],
+    "bk_array_trace": [_A, _PP],
+    "bk_array_convolve": [_A, _A, _U, _PP],
+    "bk_array_correlate": [_A, _A, _U, _PP],
+    "bk_stats_quantile": [_A, _D, _PI, _PP],
+    "bk_stats_histogram": [_A, _P, _S, POINTER(c_double), _PP, _PP],
+    "bk_root_polynomial": [_A, _PP],
+    "bk_interp": [_A, _A, _A, _PP],
+})
 for _n in ("bk_array_live_handles", "bk_npz_live_handles"):
     getattr(_L, _n).restype, getattr(_L, _n).argtypes = c_size_t, []
 
@@ -204,6 +218,13 @@ def _new(fn, *args):
     h = c_void_p()
     _check(fn(*args, ctypes.byref(h)))
     return Array._of(h)
+
+
+def _several(n, fn, *args, after=()):
+    """The `n` arrays that a C call makes, whose places for them come after `args` and before `after`."""
+    h = [c_void_p() for _ in range(n)]
+    _check(fn(*args, *map(ctypes.byref, h), *after))
+    return [Array._of(v) for v in h]
 
 
 def _pack(values, dtype):
@@ -735,6 +756,13 @@ class Array:
     __and__, __rand__ = _operator_of("and"), _operator_of("and", True)
     __or__, __ror__ = _operator_of("or"), _operator_of("or", True)
     __xor__, __rxor__ = _operator_of("xor"), _operator_of("xor", True)
+
+    def __matmul__(self, other):
+        return matmul(self, other)
+
+    def __rmatmul__(self, other):
+        return matmul(other, self)
+
     __eq__, __ne__ = _operator_of("equal"), _operator_of("not_equal")
     __lt__, __le__ = _operator_of("less"), _operator_of("less_equal")
     __gt__, __ge__ = _operator_of("greater"), _operator_of("greater_equal")
@@ -1110,4 +1138,108 @@ def npz_bytes(arrays, compressed=False):
     return _take(_L.bk_npz_write, *args, bool(compressed))
 
 
-del _n, _a
+# ------------------------------------------------------------------ products, statistics and curves by NumPy's names
+
+def matmul(a, b):
+    """The matrix product, which ``a @ b`` is too: each row of `a` times each column of `b`, summed up. A list counts as one row in `a` and as one column in `b`, and two lists give one
+    number. With more than two axes the last two are matrices, and the others are matched as in any operation."""
+    a = _operand(a)
+    r = _new(_L.bk_array_matmul, a, _operand(b))
+    return r if r.shape else r.item()
+
+
+def outer(a, b):
+    """The product of each element of `a` with each of `b`: a table with a row for each element of `a`."""
+    return _new(_L.bk_array_outer, _operand(a), _operand(b))
+
+
+def trace(a):
+    """The sum of the numbers from the top left to the bottom right of a matrix."""
+    return _new(_L.bk_array_trace, _operand(a)).item()
+
+
+def _overlap(fn, a, b, mode):
+    if mode not in ("full", "same", "valid"):
+        raise ValueError(f"mode must be 'full', 'same' or 'valid', not {mode!r}")
+    return _new(fn, _operand(a), _operand(b), ("full", "same", "valid").index(mode))
+
+
+def convolve(a, b, mode="full"):
+    """The convolution of two arrays with as many axes: result `k` is the sum of ``a[j] * b[k - j]``. ``"full"`` is every place at which they overlap, ``"same"`` the middle of that, as
+    large as `a`, and ``"valid"`` only where one lies wholly within the other. Large ones go through Fourier transforms, and whole numbers are exact still."""
+    return _overlap(_L.bk_array_convolve, a, b, mode)
+
+
+def correlate(a, b, mode="full"):
+    """How alike two arrays are at each place of `b` along `a`: result `k` is the sum of ``a[j + k] * b[j]`` (for complex numbers, with `b`'s conjugates), from the first `k` at which they
+    overlap. `mode` is as in `convolve`; NumPy's own is ``"valid"`` at first."""
+    return _overlap(_L.bk_array_correlate, a, b, mode)
+
+
+def quantile(a, q, axis=None):
+    """The number that the part `q` of the elements, from 0 to 1, is under, of the whole array or of each line along an axis; in proportion between two elements. For several `q`, an
+    array with one part for each. NaN if an element is."""
+    a = _operand(a)
+    if not isinstance(q, (int, float)):
+        q = _operand(q)
+        if q.ndim:
+            parts = [quantile(a, float(p), axis) for p in q.flatten()]
+            if not parts:
+                raise ValueError("no quantiles are asked for")
+            r = array(parts)
+            return r.reshape(q.shape + r.shape[1:])
+        q = float(q)
+    r = _new(_L.bk_stats_quantile, a, q, _axis(axis))
+    return r.item() if axis is None else r
+
+
+def median(a, axis=None):
+    """The number in the middle: as many elements are under it as over it."""
+    return quantile(a, 0.5, axis)
+
+
+def histogram(a, bins=10, range=None, density=False):
+    """Counts how many elements fall into each of a row of bins: ``(counts, edges)``. `bins` is how many there are, all as wide, ``"auto"`` for as many as suit the numbers, or a list of the edges.
+    `range`, two numbers, is where they begin and end; else that is the smallest and the largest element. A number at an edge is in the bin that begins there, and the last bin has
+    its end too. With ``density=True`` the counts are divided so that the bars' areas add up to 1."""
+    a, edges, count = _operand(a), None, 0
+    if isinstance(bins, str):
+        if bins != "auto":
+            raise ValueError(f"bins must be a number, 'auto' or a list of edges, not {bins!r}")
+        if range is not None:
+            raise ValueError("a range needs a number of bins")
+    elif hasattr(bins, "__index__"):
+        count = _index(bins, "bins")
+        if count < 1:
+            raise ValueError(f"bins must be 1 or more, not {count}")
+    else:
+        edges = _operand(bins)
+    if range is not None:
+        low, high = range
+        range = (c_double * 2)(low, high)
+    counts, edges = _several(2, _L.bk_stats_histogram, a, None if edges is None else edges._h, count, range)
+    if density:
+        counts = counts / counts.sum() / (edges[1:] - edges[:-1])
+    return counts, edges
+
+
+def roots(coefficients):
+    """All the roots of a polynomial, real and complex, from its coefficients, the one of the highest power first: ``roots([1, -3, 2])`` is 1 and 2, as complex numbers."""
+    return _new(_L.bk_root_polynomial, _operand(coefficients))
+
+
+def interp(x, xp, fp):
+    """Values at the places `x`, on straight lines between the values `fp` at the places `xp`, which have to grow. Before the first place and after the last it is the value there."""
+    r = _new(_L.bk_interp, _operand(x), _operand(xp), _operand(fp))
+    return r if isinstance(x, Array) or r.shape else r.item()
+
+
+del _n
+
+from . import _num_fft as fft  # noqa: E402 (they need what is above)
+from . import _num_integrate as integrate  # noqa: E402
+from . import _num_interpolate as interpolate  # noqa: E402
+from . import _num_linalg as linalg  # noqa: E402
+from . import _num_optimize as optimize  # noqa: E402
+from . import _num_random as random  # noqa: E402
+from . import _num_stats as stats  # noqa: E402

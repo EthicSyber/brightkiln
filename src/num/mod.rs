@@ -43,7 +43,7 @@ pub mod stats;
 mod tables;
 
 pub use any::AnyArray;
-pub(crate) use any::{Binary, Reduction, Unary};
+pub(crate) use any::{common, Binary, Reduction, Unary};
 pub use array::{Array, Operand, Slice};
 pub use element::{Bits, Complex, DType, Element, Field, Float, Integer, Number, Real};
 pub use small::{Mat2, Mat3, Mat4, Vec2, Vec3, Vec4};

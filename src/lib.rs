@@ -324,6 +324,12 @@ mod ffi_window;
 pub use ffi_window::*;
 mod ffi_num;
 pub use ffi_num::*;
+mod ffi_num_linalg;
+pub use ffi_num_linalg::*;
+mod ffi_num_methods;
+pub use ffi_num_methods::*;
+mod ffi_num_stats;
+pub use ffi_num_stats::*;
 
 #[cfg(feature = "window")]
 mod display;

@@ -4313,6 +4313,61 @@ int main(void) {
   `BK_SLICE_OPEN`), `bk_array_take` (places along an axis), `bk_array_select` (where a mask is true),
   `bk_array_choose` (from one array or another by a mask) and `bk_array_places` (where the elements are not 0).
 
+**Linear algebra.** `bk_array_matmul`, `bk_array_outer`, `bk_array_trace` and `bk_array_matrix_power`; `bk_linalg_solve`, `_inv`,
+`_det`, `_ln_det`, `_lstsq`, `_pinv`, `_rank`, `_cond`, `_norm` (`BK_NORM_*`), and the decompositions `_lu`, `_cholesky`, `_qr`, `_svd`,
+`_svdvals`, `_eigh`, `_eigvalsh`, `_eig` and `_eigvals`. A result that is not wanted gets a null pointer. Types other than `f32`,
+`f64` and complex numbers become `f64`. A matrix too nearly singular is `BK_ERR_INVALID`.
+
+**Transforms.** `bk_fft_axis` (one axis) and `bk_fft_axes` (several) with `BK_FFT_FORWARD`, `_BACK`, `_REAL` and `_REAL_BACK`;
+`bk_fft_freq`, `bk_fft_shift` and `bk_fft_fast_length`. `bk_array_convolve` and `bk_array_correlate` take `BK_CONVOLVE_FULL`, `_SAME` or
+`_VALID`.
+
+**Random numbers.** A `BkGenerator` from `bk_random_new`, `bk_random_stream` or `bk_random_from_state` gives single draws (`bk_random_bits`,
+`_fraction`, `_below`, `_draw`) or arrays (`_array`, `_integers`, `_sample`, `_weighted`); free it with `bk_random_free`. `bk_random_state` has all that `bk_random_from_state` needs to go on from there. Give each thread
+its own, by `bk_random_stream` with another `index`. A `BkDistribution` is a struct: a `BK_DIST_*` and its two numbers;
+`bk_dist_at`, `bk_dist_array` and `bk_dist_info` tell its density, chances, quantiles, mean and variance. `bk_noise_at` and `bk_noise_grid` make
+noise from a `BkNoise`.
+
+**Statistics.** `bk_stats_quantile`, `_describe`, `_histogram`, `_covariance`, `_correlations`, `_pearson`, `_spearman`, `_linear_fit`,
+`_regression` (free the five arrays in its `BkRegression`), and the tests, each of which fills a `BkTest`: `_t_test`, `_t_test_two`,
+`_t_test_pairs`, `_mean_interval`, `_chi_squared_test`, `_chi_squared_table`, `_anova`, `_mann_whitney`, `_wilcoxon`, `_ks_test` and
+`_ks_test_two`, one-sided with `BK_SIDE_LESS` or `BK_SIDE_GREATER`. For numbers that come one at a time there are `BkRunning`
+(`bk_running_new`, `_push`, `_merge`, `_info`, `_free`) and `BkRunningQuantiles` (`bk_running_quantiles_new`, `_push`, `_merge`, `_at`,
+`_part_under`, `_free`).
+
+**Your functions.** Searches and integrals call a function of yours with `user`, a pointer that you pass along with it:
+
+```c
+#include <math.h>
+#include <stdio.h>
+#include "brightkiln.h"
+
+/* x^2 less the number that user points to */
+static double less(double x, void *user) { return x * x - *(const double *)user; }
+
+int main(void) {
+  double two = 2;
+  BkFound found;
+  int32_t ok = bk_root(less, &two, 0, 2, &found);
+  if (ok < 0) return 1;
+  printf("%.15f after %zu calls\n", found.x, found.calls); /* the root of 2 */
+  return fabs(found.x - sqrt(2)) < 1e-15 ? 0 : 1;
+}
+```
+
+- `bk_root` (between two places with different signs), `bk_root_near`, `bk_root_newton`, `bk_root_system` and
+  `bk_root_polynomial`; `bk_minimize_between`, `bk_minimize_near` and `bk_minimize` (several unknowns, with a `BkSearch` or null);
+  `bk_quad` and `bk_quad_2`. The place `x` of `bk_root_system` and `bk_minimize` is the start before, and the result after.
+- The function runs on the thread that made the call, which holds no lock: it may call the library. To end early, return
+  NaN: the call fails with `BK_ERR_INVALID`. It must not jump out of the call (`longjmp`, a C++ exception).
+- Measured values: `bk_integrate_trapezoid`, `_simpson`, `_running`, and `bk_interp`.
+
+**Curves.** A `BkSpline` from `bk_spline_cubic` (`BK_SPLINE_SMOOTH`, `_NATURAL`, `_SLOPES`, `_PERIODIC`) or `bk_spline_monotone`
+answers `bk_spline_at`, `_array` (0 the value, 1 the slope, 2 the bend) and `_area`. One Bézier curve is eight or twelve numbers:
+`bk_bezier_curve` and `bk_bezier_part`. A `BkBezierPath` from `bk_bezier_new` or `bk_bezier_through` answers `_at`, `_length`, `_t_at`, `_bounds`,
+`_nearest`, `_even`, `_flat` and `_curves`. `bk_random_live_handles` counts generators and running statistics,
+`bk_spline_live_handles` splines and paths; they are freed with `bk_spline_free` and `bk_bezier_free`.
+
 **NumPy's files.** `bk_npy_read` (bytes) and `bk_npy_load` (a path) read an `.npy` file of any of the 13 types, in either
 byte order and either order of axes; `bk_npy_write` gives the same bytes as NumPy 2 (free them with `bk_buffer_free`), and
 `bk_npy_save` writes them to a path. Files with Python objects or records are `BK_ERR_UNSUPPORTED`: nothing in a file is
