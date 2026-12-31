@@ -2757,6 +2757,16 @@ GitHub). None of this applies on the maintainer's Mac.
 - `tests/api_conventions.rs` was in no `quick.txt`, and piece 8 went out with two calls it refuses (8c). A piece that changes the C API lists `test api_conventions`.
 - The GPU tests need a Vulkan driver in the sandbox: `apt-get install mesa-vulkan-drivers`, then `BRIGHTKILN_REQUIRE_GPU=1`.
 
+## The numerics guide, demo and benches (0.39 10a)
+
+- `tests/num_bench.rs` in release takes 4 to 8 minutes to build here and 9 seconds to run. Two runs of the same program differ by up to
+  twice for rows under 5 ms while other builds run: compare on a quiet machine.
+- A demo in three languages: try the C one with `-O2 -mfma -ffp-contract=fast` too. That is what clang does by itself on ARM, and x86 hides it.
+- `test_all.sh` on a busy machine found a test that counted on two threads each getting a picture of eight small ones
+  (`tests/ffi_imaging_batch.rs`): one thread did all of them. A test of what threads share must make the first wait for the second.
+- A new chapter before "When something goes wrong" moves that one up: its table names sections by number (three tutorials), as did 0.38's,
+  where the numbers from 20 on were left one too low (corrected in 10a).
+
 ## Releases (0.36.1, 0.37.0, 0.38.0)
 
 - The version number is in `Cargo.toml`, `Cargo.lock`, `python/brightkiln/__init__.py` and `bk_version` in `src/lib.rs` (`test_core.py`

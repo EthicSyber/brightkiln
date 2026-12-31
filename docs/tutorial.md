@@ -4918,7 +4918,127 @@ In a window, the loop gives the UI the window's events, calls `app.frame()` and 
 (sections 7 and 16). An open dialog is the same with `mode="open"`: its result is a list of paths, one or several. The
 [editor guide](editor.md#the-open-and-save-dialogs) has every part, key and option of both, and the browser as a panel.
 
-## 24. When something goes wrong
+## 24. Numbers and charts
+
+Games and tools gather numbers: scores, times, readings, prices. `brightkiln.num` works them out, with arrays, statistics and much
+more, and draws charts of what it finds. It gives the same bits on every system. The [numerics guide](numerics.md) has all of it; those who know NumPy will find its names.
+
+### A table of lap times
+
+A racing game has kept the times of three players over six laps. An array holds them as a table, a row for each player, and
+works on all of it at once. `axis=1` goes along the rows, `axis=0` down the columns:
+
+```python
+from brightkiln import num
+
+times = num.array([[61.2, 60.4, 59.1, 58.7, 57.9, 57.5],       # Ana, in seconds
+                   [59.8, 60.1, 59.5, 60.3, 59.7, 60.0],       # Ben
+                   [60.9, 58.8, 58.9, 57.2, 57.6, 56.1]])      # Cleo
+assert times.shape == (3, 6)
+assert times.min(axis=1).tolist() == [57.5, 59.5, 56.1]        # each player's best lap
+assert times.argmin(axis=0).tolist() == [1, 2, 2, 2, 2, 2]     # who was the quickest in each lap
+
+gained = times[:, 0] - times[:, -1]                            # the first lap less the last
+assert num.allclose(gained, [3.7, -0.2, 4.8])
+quick = times < 58                                             # true or false for each lap
+assert quick.sum(axis=1).tolist() == [2, 0, 3]                 # true counts as 1
+
+num.save("times.npy", times)                                   # NumPy and many other tools read this file
+assert num.load("times.npy").same(times)
+```
+
+Rows are picked first, then columns, and a place below 0 counts from the end, so `times[:, -1]` is the last lap of every player.
+Taking a part copies no numbers, but a change to the part never shows in the table.
+
+### Is it more than chance?
+
+Ana seems to get quicker. A regression puts the straight line through the laps that is nearest to them, and says how often chance
+alone would make a line as steep (`pvalue`). A t test asks the same of two players:
+
+```python
+from brightkiln import num
+
+laps = [1, 2, 3, 4, 5, 6]
+ana = [61.2, 60.4, 59.1, 58.7, 57.9, 57.5]
+ben = [59.8, 60.1, 59.5, 60.3, 59.7, 60.0]
+cleo = [60.9, 58.8, 58.9, 57.2, 57.6, 56.1]
+
+fit = num.stats.linregress(laps, ana)
+assert round(fit.slope, 2) == -0.75 and fit.pvalue < 0.001     # three quarters of a second a lap, and no accident
+under = (55 - fit.intercept) / fit.slope                       # when the line gets to 55 seconds
+assert 8 < under < 10
+
+test = num.stats.ttest_ind(ben, cleo, equal_var=False)
+assert 0.05 < test.pvalue < 0.1                                # Cleo's mean is lower; six laps do not prove it
+low, high = num.stats.mean_interval([b - c for b, c in zip(ben, cleo)])
+assert low < 0 < high                                          # by how much: it may still be nothing
+```
+
+A small p speaks against chance, and 0.05 is where many people draw the line. A larger one does not show that two things are the same:
+here it says to drive more laps.
+
+### A chart
+
+A chart takes lists or arrays. `save` writes an SVG file, which stays sharp at any size, or with a name in `.png` a picture:
+
+```python
+from brightkiln import num
+
+laps = [1, 2, 3, 4, 5, 6]
+ana = [61.2, 60.4, 59.1, 58.7, 57.9, 57.5]
+cleo = [60.9, 58.8, 58.9, 57.2, 57.6, 56.1]
+fit = num.stats.linregress(laps, ana)
+
+chart = num.Chart("Lap times", xlabel="lap", ylabel="seconds")
+chart.line(laps, ana, label="Ana", marker="circle")
+chart.line(laps, cleo, label="Cleo", marker="square", yerr=0.3)       # with how exact the times are
+chart.line([1, 6], [fit.intercept + fit.slope * x for x in (1, 6)], label="Ana's trend", dashed=True)
+chart.save("laps.svg")
+chart.save("laps.png")
+picture = chart.to_surface()                                          # or to draw with, like any image
+assert picture.get_size() == (800, 500)
+```
+
+The axes choose their own range and steps, and the legend comes by itself with two named lines. There are bars, histograms
+and heat maps too; `chart.set_theme("dark")` suits a dark screen.
+
+### A chart in the game
+
+In a [user interface](#16-user-interface) a chart is a widget, which can tell what is under the pointer. Here it is drawn to a
+surface; in a window it works the same:
+
+```python
+import brightkiln as bk
+from brightkiln import num, ui
+
+chart = num.Chart("Ana", theme="dark")
+chart.line([1, 2, 3, 4, 5, 6], [61.2, 60.4, 59.1, 58.7, 57.9, 57.5], marker="circle")
+
+menu = ui.Ui(640, 400)
+box = menu.add_chart(menu.root, chart)
+menu.set_size(box, ui.Size.fill(), ui.Size.fill())
+screen = bk.Surface((640, 400))
+menu.draw(screen)
+
+lap, seconds = menu.chart_at(box, 320, 200)                    # the numbers at a pixel, as for the mouse
+assert 1 < lap < 6 and 57 < seconds < 62
+assert menu.chart_at(box, 0, 0) is None                        # not over the data
+
+chart.line([1, 6], [59, 59], dashed=True)
+menu.set_chart(box, chart)                                     # the widget shows the new one from here on
+```
+
+### Pitfalls
+
+- Whole numbers and floats differ: an array of `int`s refuses a fraction, and a sum that does not fit is a `num.NumError`, never a wrong number.
+- Arrays are matched from the last axis. To take one number for each player from a table of theirs, turn it into a column first: `times - times.mean(axis=1).reshape(-1, 1)`.
+- A chart that a widget shows is a copy. After a change to yours, show it again.
+- A loop over an array in Python is slow. `times * 2` and `num.exp(times)` do the whole array in one call.
+
+`python3 demos/num/firing_lab.py OUT_FOLDER` puts it all together: twelve hours of a kiln's
+thermometers, from the readings to what was wrong with one of them, when the kiln may be opened, and five charts.
+
+## 25. When something goes wrong
 
 | You see | Why, and what to do |
 |---|---|
@@ -4942,12 +5062,12 @@ In a window, the loop gives the UI the window's events, calls `app.frame()` and 
 | An XML element's children start with `"\n  "` | That is the indentation; read with `xml_whitespace=False` (section 18). |
 | `query` finds nothing in a table | The tree has a `<tbody>` that the page may not show: write `table tr`, not `table > tr` (section 19). |
 | `SelectorError: line 1, column 3: ...` | The selector is wrong at that place; put any text into one with `web.quote_ident` (section 19). |
-| `BrightkilnError` from `AudioOutput.default()` | There is no sound output here; use `AudioOutput.silent()` instead, and the game runs without sound (section 20). |
-| A sound is not heard, or stops early | The output was closed or garbage collected, the program ended, or the bus is muted (section 20). |
-| A sound plays forever, or only once | `loops=0` means until stopped; the default, `loops=1`, plays it once (section 20). |
-| `DataError: line 1, column 26: resize.long_edge: ...` | An imaging setting is wrong at that place; the keyword arguments are the step's or format's keys (section 21). |
-| `imaging.FormatError: ... at byte N` | The image file is damaged or of a kind brightkiln does not read; `e.offset` is the byte (section 21). |
-| `imaging.InvalidError: line N: ...` from `editor.run_script` | That line of the app script is wrong: a word, a widget name or a command the app does not have, or a dialog that is not open (section 22). |
+| `BrightkilnError` from `AudioOutput.default()` | There is no sound output here; use `AudioOutput.silent()` instead, and the game runs without sound (section 21). |
+| A sound is not heard, or stops early | The output was closed or garbage collected, the program ended, or the bus is muted (section 21). |
+| A sound plays forever, or only once | `loops=0` means until stopped; the default, `loops=1`, plays it once (section 21). |
+| `DataError: line 1, column 26: resize.long_edge: ...` | An imaging setting is wrong at that place; the keyword arguments are the step's or format's keys (section 22). |
+| `imaging.FormatError: ... at byte N` | The image file is damaged or of a kind brightkiln does not read; `e.offset` is the byte (section 22). |
+| `imaging.InvalidError: line N: ...` from `editor.run_script` | That line of the app script is wrong: a word, a widget name or a command the app does not have, or a dialog that is not open (section 23). |
 
 ## Where next
 
@@ -4961,7 +5081,8 @@ In a window, the loop gives the UI the window's events, calls `app.frame()` and 
 - `docs/audio.md` is the full guide to sound: the formats, everything an `AudioBuffer` can do, the mixer, its
   effects, the soundboard, output and streaming, from Rust, C and Python.
 - `docs/web.md` is the full guide to web documents: HTML, selectors, CSS, encodings and URLs, from Rust, C and Python.
+- `docs/numerics.md` is the full guide to numbers and charts, from Rust, C and Python.
 - The demos in `demos/` are whole small programs, a folder for each area, with their Rust, C and Python versions side by
   side: windows and sprites, input, collision, tile maps, particles, a UI, a docked level editor, an ECS arena, data
-  files, web pages, sound, images, text and the image editor. [demos/README.md](../demos/README.md) lists them all and says
+  files, web pages, sound, images, text, the image editor and numbers with charts. [demos/README.md](../demos/README.md) lists them all and says
   how to run them.

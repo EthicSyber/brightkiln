@@ -4245,7 +4245,8 @@ int main(void) {
 ## Numerics
 
 brightkiln's own numerical library (`brightkiln::num`, 0.39), always built: functions with the same bits on every
-system, arrays of numbers in any number of dimensions, and NumPy's files.
+system, arrays of numbers in any number of dimensions, linear algebra, statistics and more, charts, and NumPy's files. The
+[numerics guide](numerics.md) has an example of each part.
 
 **Functions** of `double`s, which take and give plain values: NaN goes through, and where there is no answer the
 answer is NaN. `bk_num_exp`, `bk_num_exp2`, `bk_num_exp10`, `bk_num_exp_m1` (`exp(x) - 1`), `bk_num_ln`,

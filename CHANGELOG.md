@@ -37,6 +37,9 @@
 - All of this is in C (about 240 calls) and Python (`brightkiln.num`, with NumPy's names; `numpy.asarray` and
   `num.array` go from one to the other, and NumPy is not needed). Searches and integrals take
   a C or Python function; an exception in one ends the search and comes out as it is.
+- The [numerics guide](docs/numerics.md) shows each part from Rust, C and Python, and the tutorials have a chapter on it, 24, "Numbers and
+  charts" (what to do when something goes wrong is now 25). The firing_lab demo, the same in three languages, works through a kiln's log and
+  draws five charts. `scripts/report.py bench` shows times as charts, made with `num.Chart`.
 
 ### Collisions
 

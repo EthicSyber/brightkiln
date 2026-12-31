@@ -1,0 +1,178 @@
+//! Speed of the numerics (`brightkiln::num`): `cargo test --release --no-default-features --test num_bench -- --ignored --nocapture`.
+//! Each row gives the best of 5 runs and an FNV-1a of what it gave, the same on every system. `scripts/report.py bench` makes charts of it.
+
+use brightkiln::num::chart::{Chart, Series};
+use brightkiln::num::fft::{self, Mode};
+use brightkiln::num::interpolate::{BezierPath, Spline};
+use brightkiln::num::noise::Noise;
+use brightkiln::num::random::Generator;
+use brightkiln::num::stats::{self, Bins, Distribution, RunningQuantiles};
+use brightkiln::num::{integrate, linalg, math, npy, optimize, special, Array};
+use std::hint::black_box;
+use std::time::Instant;
+
+fn fnv(bytes: impl IntoIterator<Item = u8>) -> u64 {
+    bytes.into_iter().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+}
+
+fn hash(a: &Array<f64>) -> u64 {
+    fnv(a.iter().flat_map(|x| x.to_bits().to_le_bytes()))
+}
+
+fn row(name: &str, mut f: impl FnMut() -> u64) {
+    let (mut best, mut hash) = (f64::MAX, 0);
+    for _ in 0..5 {
+        let t = Instant::now();
+        hash = black_box(f());
+        best = best.min(t.elapsed().as_secs_f64());
+    }
+    println!("{name:<34} {:>10.3} ms  fnv {hash:016x}", best * 1e3);
+}
+
+/// Numbers from -1 to 1.
+fn numbers(shape: &[usize]) -> Array<f64> {
+    Generator::new(39).array(shape, &Distribution::uniform(-1.0, 1.0).unwrap()).unwrap()
+}
+
+#[test]
+#[ignore = "a benchmark"]
+fn functions() {
+    println!("A million numbers");
+    let x = numbers(&[1_000_000]);
+    let each = |name: &str, f: fn(f64) -> f64| row(name, || hash(&x.map(f).unwrap()));
+    each("copy", |v| v);
+    each("sin", |v| math::sin(100.0 * v));
+    each("exp", |v| math::exp(20.0 * v));
+    each("ln", |v| math::ln(v.abs()));
+    each("pow", |v| math::pow(v.abs(), 1.7));
+    each("atan", |v| math::atan(5.0 * v));
+    each("erf", |v| special::erf(3.0 * v));
+    each("ln gamma", |v| special::ln_gamma(10.0 * v.abs() + 0.1));
+}
+
+#[test]
+#[ignore = "a benchmark"]
+fn arrays() {
+    println!("A table of 1,000 by 1,000 numbers");
+    let (a, b) = (numbers(&[1000, 1000]), numbers(&[1000]));
+    row("add a row to each", || hash(&a.add(&b).unwrap()));
+    row("add the transposed", || hash(&a.add(a.transpose()).unwrap()));
+    row("sum", || a.sum().unwrap().to_bits());
+    row("mean of each column", || hash(&a.mean_axis(0).unwrap()));
+    row("mean of each row", || hash(&a.mean_axis(1).unwrap()));
+    row("standard deviation", || a.std(0).unwrap().to_bits());
+    row("choose by a mask", || hash(&a.less(0.0).unwrap().choose(0.0, &a).unwrap()));
+    row("sort each row", || hash(&a.sort(1).unwrap()));
+    row("sort all", || hash(&a.flatten().unwrap().sort(0).unwrap()));
+    row("npy written and read", || hash(&npy::read(&npy::write(a.clone()).unwrap()).unwrap().cast().unwrap()));
+}
+
+#[test]
+#[ignore = "a benchmark"]
+fn matrices() {
+    println!("Matrices");
+    let (big, a) = (numbers(&[600, 600]), numbers(&[200, 200]));
+    let b = numbers(&[200]);
+    let own = a.matmul(&a.transpose()).unwrap();
+    row("product, 600 by 600", || hash(&big.matmul(&big).unwrap()));
+    row("solve, 600 by 600", || hash(&linalg::solve(&big, &numbers(&[600])).unwrap()));
+    row("product, 200 by 200", || hash(&a.matmul(&a).unwrap()));
+    row("solve, 200 by 200", || hash(&linalg::solve(&a, &b).unwrap()));
+    row("inverse, 200 by 200", || hash(&linalg::inv(&a).unwrap()));
+    row("Cholesky, 200 by 200", || hash(&linalg::cholesky(&own).unwrap()));
+    row("QR, 200 by 200", || hash(&linalg::qr(&a, false).unwrap().1));
+    row("singular values, 200 by 200", || hash(&linalg::svdvals(&a).unwrap()));
+    row("SVD, 200 by 200", || hash(&linalg::svd(&a, false).unwrap().s));
+    row("symmetric eigen, 200 by 200", || hash(&linalg::eigh(&own).unwrap().0));
+    row("eigenvalues, 200 by 200", || hash(&linalg::eigvals(&a).unwrap().magnitude().unwrap()));
+}
+
+#[test]
+#[ignore = "a benchmark"]
+fn transforms() {
+    println!("Transforms and convolutions");
+    for (name, n) in [("real, 2^20", 1 << 20), ("real, 1,000,000", 1_000_000), ("real, 999,983 (a prime)", 999_983)] {
+        let a = numbers(&[n]);
+        row(name, || hash(&fft::rfft(&a, None, 0).unwrap().magnitude().unwrap()));
+    }
+    let picture = numbers(&[512, 512]);
+    row("real, 512 by 512", || hash(&fft::rfftn(&picture, None, None).unwrap().magnitude().unwrap()));
+    let (long, short) = (numbers(&[200_000]), numbers(&[5_000]));
+    row("convolve 200,000 with 5,000", || hash(&fft::convolve(&long, &short, Mode::Same).unwrap()));
+    let few = numbers(&[15]);
+    row("convolve 200,000 with 15", || hash(&fft::convolve(&long, &few, Mode::Same).unwrap()));
+}
+
+#[test]
+#[ignore = "a benchmark"]
+fn random_and_statistics() {
+    println!("Random numbers and statistics, of 100,000 each");
+    let many = [100_000];
+    for (name, d) in [
+        ("draw uniform", Distribution::uniform(0.0, 1.0)),
+        ("draw normal", Distribution::normal(0.0, 1.0)),
+        ("draw gamma", Distribution::gamma(2.5, 1.0)),
+        ("draw binomial", Distribution::binomial(100, 0.3)),
+        ("draw poisson", Distribution::poisson(20.0)),
+    ] {
+        let d = d.unwrap();
+        row(name, || hash(&Generator::new(7).array(&many, &d).unwrap()));
+    }
+    let hills = Noise::new(3).layered(4).unwrap();
+    row("noise, 4 layers", || hash(&hills.grid(&[250, 400], &[0.0, 0.0], 0.05).unwrap()));
+    let x = numbers(&many);
+    let y = x.add(Generator::new(40).array(&many, &Distribution::normal(0.0, 1.0).unwrap()).unwrap()).unwrap();
+    row("describe", || stats::describe(&x).unwrap().skew.to_bits());
+    row("histogram", || hash(&stats::histogram(&x, &Bins::Auto).unwrap().density().unwrap()));
+    row("linear fit", || stats::linear_fit(&x, &y).unwrap().intercept.to_bits());
+    row("Spearman", || stats::spearman(&x, &y).unwrap().r.to_bits());
+    row("Kolmogorov-Smirnov", || {
+        stats::ks_test(&x, &Distribution::uniform(-1.0, 1.0).unwrap()).unwrap().statistic.to_bits()
+    });
+    row("running quantiles", || {
+        let mut r = RunningQuantiles::new();
+        x.iter().for_each(|v| r.push(v));
+        r.quantile(0.5).to_bits()
+    });
+    let t = Distribution::student_t(7.0).unwrap();
+    row("quantiles of Student's t, 1,000", || {
+        hash(&Array::linspace(0.001, 0.999, 1000).unwrap().map(|p| t.quantile(p)).unwrap())
+    });
+}
+
+#[test]
+#[ignore = "a benchmark"]
+fn methods_and_charts() {
+    println!("Methods, curves and charts");
+    row("1,000 roots", || {
+        fnv((0..1000).flat_map(|i| {
+            optimize::root(|x| math::cos(x) - x * f64::from(i) / 500.0, -1.0, 2.0).unwrap().x.to_le_bytes()
+        }))
+    });
+    row("1,000 integrals", || {
+        fnv((1..=1000)
+            .flat_map(|i| integrate::quad(|x| math::exp(-x * x / f64::from(i)), 0.0, 9.0).unwrap().value.to_le_bytes()))
+    });
+    let banana = |p: &[f64]| (1.0 - p[0]) * (1.0 - p[0]) + 100.0 * (p[1] - p[0] * p[0]) * (p[1] - p[0] * p[0]);
+    row("minimum of Rosenbrock's valley", || {
+        fnv(optimize::minimize(banana, &[-1.2, 1.0], &optimize::Search::default()).unwrap().x[0].to_le_bytes())
+    });
+    let (x, y) = (Array::linspace(0.0, 1.0, 10_000).unwrap(), numbers(&[10_000]));
+    let at = numbers(&[100_000]).abs().unwrap();
+    row("spline through 10,000 points", || Spline::monotone(&x, &y).unwrap().at(0.3).to_bits());
+    let s = Spline::monotone(&x, &y).unwrap();
+    row("spline at 100,000 places", || hash(&s.array(&at).unwrap()));
+    let points: Vec<[f64; 2]> = (0..100).map(|i| [f64::from(i), math::sin(f64::from(i))]).collect();
+    row("1,000 places along a path", || {
+        let path = BezierPath::through(&points, false).unwrap();
+        fnv(path.even(1000).unwrap().iter().flat_map(|p| p[1].to_le_bytes()))
+    });
+    let (px, py) = (x.to_vec(), y.to_vec());
+    let mut line = Chart::new();
+    line.add(Series::line(&px, &py)).unwrap();
+    let mut heat = Chart::new();
+    heat.add(Series::heat_map(&numbers(&[200, 200]))).unwrap();
+    row("line of 10,000 points as SVG", || fnv(line.to_svg().into_bytes()));
+    row("line of 10,000 points, drawn", || fnv(line.to_surface(1.0).unwrap().as_bytes().iter().copied()));
+    row("heat map of 200 by 200, drawn", || fnv(heat.to_surface(1.0).unwrap().as_bytes().iter().copied()));
+}

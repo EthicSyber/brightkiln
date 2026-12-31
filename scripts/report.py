@@ -22,7 +22,7 @@ import sys
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(ROOT, "python"))
 try:
-    from brightkiln import imaging, web
+    from brightkiln import imaging, num, web
     from brightkiln.web import el
 except (ImportError, OSError) as e:
     sys.exit(f"report.py needs the library, `cargo build --release`: {e}")
@@ -358,16 +358,48 @@ def change(value, before, noise):
     return words, bar, told
 
 
+MILLISECONDS = {"s": 1e3, "ms": 1, "µs": 1e-3, "ns": 1e-6, "ns/call": 1e-6}
+
+
+def times_chart(runs, dark):
+    """A dot for each time, in milliseconds on a logarithmic scale, the rows one below the other: `runs` has (label, {name: time})."""
+    names = list(dict.fromkeys(name for _, times in runs for name in times))
+    chart = num.Chart(ylabel="milliseconds", yscale="log", theme="dark" if dark else "light", size=(800, 70 + 24 * len(names)))
+    chart.set_sideways().set_names("x", names)
+    if dark:
+        chart.set_background((27, 31, 41))  # (the page's own, in site/report.css)
+    for (label, times), marker in zip(runs, ("circle", "diamond")):
+        rows = [(i, times[n]) for i, n in enumerate(names) if n in times]
+        chart.scatter([i for i, _ in rows], [t for _, t in rows], label=label, marker=marker)
+    return "data:image/svg+xml;base64," + base64.b64encode(chart.to_svg().encode()).decode("ascii")
+
+
+def times(rows):
+    """The first time in each row that has one, by the row's name."""
+    found = ((r.name, next((v * MILLISECONDS[u] for c, v, u in r.values if u in MILLISECONDS and v > 0), None)) for r in rows)
+    return {name[:40]: t for name, t in found if t and name}
+
+
+def charts(runs):
+    """The rows of one heading as a chart, for the page's light and dark looks; nothing if they are few or not times."""
+    runs = [(label, times(rows)) for label, rows in runs]
+    if not 3 <= len(runs[-1][1]) <= 100:
+        return None
+    return el("picture", el("source", srcset=times_chart(runs, True), media="(prefers-color-scheme: dark)"),
+              el("img", src=times_chart(runs, False), alt="The times below as a chart, on a logarithmic scale", class_="chart"))
+
+
 def bench(options):
     texts = [rows(read(p)) for p in options.runs]
     if not any(texts):
         return None
     if len(texts) == 1:
-        groups = {}
+        groups, found = {}, {}
         for (name, heading, _), row in texts[0].items():
+            found.setdefault((name, heading), []).append(row)
             groups.setdefault((name, heading), []).append(
                 [row.name, ", ".join(f"{c} {v:,.10g} {u}".strip() for c, v, u in row.values), row.mark or ""])
-        parts = [[el("h2", " · ".join(filter(None, g)) or "Bench"), table(["Row", "Measured", "Check"], r)] for g, r in groups.items()]
+        parts = [[el("h2", " · ".join(filter(None, g)) or "Bench"), charts([("", found[g])]), table(["Row", "Measured", "Check"], r)] for g, r in groups.items()]
         return page(f"{several(len(texts[0]), 'bench row')}", "What one run of benches printed.", parts)
     old, new = texts
     groups, counts, other, slow = {}, {-1: 0, 0: 0, 1: 0}, [], []
@@ -397,7 +429,8 @@ def bench(options):
         parts += [el("h2", "Slower, the most first" + (f": 20 of {len(slow)}" if len(slow) > 20 else "")),
                   table(["Where", "Change"], [s[1:] for s in slow[:20]])]
     for (name, heading), lines in groups.items():
-        parts += [el("h2", " · ".join(filter(None, (name, heading))) or "Bench"),
+        both = [(label, [r for place, r in run.items() if place[:2] == (name, heading)]) for label, run in (("before", old), ("after", new))]
+        parts += [el("h2", " · ".join(filter(None, (name, heading))) or "Bench"), charts(both),
                   table(["Row", "", "Before", "After", "Change", ""], lines, (2, 3))]
     if gone:
         parts += [el("h2", "Only in the first run"), el("ul", [el("li", x) for x in gone])]

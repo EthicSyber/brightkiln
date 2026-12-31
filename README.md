@@ -554,6 +554,29 @@ The same from Rust (`brightkiln::data`, `brightkiln::web`; the feature `html`, o
 `python3 demos/web/site_lab.py out` (a small website built, and what it looks like; both also in Rust and C). See the [web guide](docs/web.md), the tutorial ([reading pages](docs/tutorial.md#19-web-pages), [making a website](docs/tutorial.md#20-making-a-website)), the [Python
 reference](docs/reference.md#web) and the [C API](docs/c-api.md#web-documents).
 
+## Numbers and charts
+
+`brightkiln.num` works with numbers: arrays in any number of dimensions, linear algebra, Fourier transforms, random numbers,
+statistics, roots and integrals of your functions, smooth curves, and NumPy's `.npy` files. Python has NumPy's names, and NumPy is
+not needed. The same call gives the same bits on every system. Whole numbers never overflow quietly. And it draws charts, as
+SVG, as PNG, on a surface or the GPU, or in a UI:
+
+```python
+from brightkiln import num
+
+laps = num.array([[61.2, 60.4, 59.1, 58.7, 57.9], [59.8, 60.1, 59.5, 60.3, 59.7]])
+fit = num.stats.linregress(num.arange(5), laps[0])      # -0.83 seconds a lap, p = 0.002
+
+chart = num.Chart("Lap times", xlabel="lap", ylabel="seconds")
+chart.line(laps[0], label="Ana", marker="circle")
+chart.line(laps[1], label="Ben", marker="square", yerr=0.3)
+chart.save("laps.svg")
+```
+
+The same from Rust (`brightkiln::num`) and C (`bk_array_*`, `bk_stats_*`, `bk_chart_*` and more). Try `python3 demos/num/firing_lab.py out`
+(twelve hours of a kiln's thermometers, from readings to five charts; also in Rust and C). See the [numerics guide](docs/numerics.md), the
+[tutorial](docs/tutorial.md#24-numbers-and-charts), the [Python reference](docs/reference.md#num) and the [C API](docs/c-api.md#numerics).
+
 ## Images
 
 `brightkiln.imaging` reads, changes and writes images: rasters in any pixel format (grey, RGB, RGBA, a palette or
@@ -646,6 +669,8 @@ All of it is also a website, with search: <https://ethicsyber.github.io/brightki
   side, with examples that the tests run.
 - [Web documents](docs/web.md): pages read, searched, changed and written, streams, selectors, CSS as data; pages made in code, from
   templates and Markdown, whole sites, pictures for them, HTML cleaned; the web's encodings, URLs and host names, limits and safety, from Rust, C and Python, with examples that the tests run.
+- [Numerics](docs/numerics.md): functions, arrays, files, linear algebra, transforms, random numbers, statistics, searches, integrals, curves
+  and charts, from Rust, C and Python side by side, with examples that the tests run.
 - [Compression](docs/compress.md): DEFLATE in its three wrappers and zip archives read and written (ZIP64, UTF-8
   names, hostile archives refused), from Rust, C and Python side by side, with examples that the tests run.
 - [Audio](docs/audio.md): reading audio files, the `AudioBuffer`, synthesis, analysis, resampling, the mixer and its
@@ -757,6 +782,7 @@ text, text layout, styles as CSS, text layers and the text C API, draw ops, and 
 | Making web documents from C and Python | every call: pages, CSS, templates, the sanitizer, Markdown, sites, pictures; callbacks that answer, refuse, raise, change their own site, or run on several threads; what is wrong comes out as an error, never in the page; nothing left alive, with callbacks that hold their own site too; random calls (fuzz) | `tests/c/web_smoke.c`, `python/tests/test_web_make.py` |
 | The page_lab demo | the Rust, C and Python versions write the same ten files, byte for byte, for a page as people write them and for one made odd; twice the same in Rust |
 | The site_lab demo | the Rust, C and Python versions write the same 22 files, byte for byte: a site with its pictures and icons, and what its pages look like; twice the same in Rust |
+| The firing_lab demo | the Rust, C and Python versions write the same eight files, byte for byte: readings that NumPy opens, five charts and a summary; what was put into the made-up log is found again | `tests/firing_lab.rs`, `python/tests/test_firing_lab.py` |
 | Unicode | every case of Unicode 17.0's `GraphemeBreakTest.txt`, `WordBreakTest.txt`, `LineBreakTest.txt` and `NormalizationTest.txt` (NFC and NFD), from Rust, C and Python; finding text against its definition tried plainly; cell widths, scripts and properties | `src/unicode/tests.rs`, `tests/ffi_text.rs`, `python/tests/test_unicode.py` |
 | Text engine | styles and their CSS (round trips, strict reading), font matching, shaping and kerning by script, lines, alignment, line boxes, decorations, hit testing (by hand and randomized invariants), drawing on both renderers, a renderer of one's own giving the same pixels; UI labels and text fields on layouts; rich text layers and 0.34's files; the same from C and Python; the guide's pictures and bk_sans's coverage; the text_lab demo in Rust, C and Python writing the same files | `src/text/*_tests.rs`, `tests/text_*.rs`, `tests/ui_text.rs`, `tests/ffi_text.rs`, `tests/ffi_ui_text.rs`, `tests/c/text_smoke.c`, `python/tests/test_text.py`, `test_ui_text.py`, `test_text_lab.py`, `tests/text_lab.rs` |
 | Miri / ASan / coverage / cargo-deny | see `.github/workflows/ci.yml` | CI |

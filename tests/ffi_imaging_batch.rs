@@ -441,8 +441,15 @@ unsafe extern "C" fn invert_step(
     out: *mut BkImgImage,
 ) -> i32 {
     let c = unsafe { &*(user as *const Calls) };
-    c.n.fetch_add(1, Ordering::SeqCst);
+    let first = c.n.fetch_add(1, Ordering::SeqCst) == 0;
     c.threads.lock().unwrap().insert(std::thread::current().id());
+    if first && !c.fail {
+        // on a busy machine one thread could do all the pictures before another starts: the first waits for a second
+        let since = std::time::Instant::now();
+        while c.threads.lock().unwrap().len() < 2 && since.elapsed().as_secs() < 20 {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
     if c.fail {
         let msg = "nope";
         unsafe { bk_img_set_error(BK_IMG_E_FORMAT, msg.as_ptr() as *const c_char, msg.len()) };

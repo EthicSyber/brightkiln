@@ -8133,7 +8133,200 @@ polling (sections 7 and 16). An open dialog is the same with `"mode": "open"`: i
 several. The [editor guide](editor.md#the-open-and-save-dialogs) has every part, key and option of both, and the browser
 as a panel.
 
-## 24. When something goes wrong
+## 24. Numbers and charts
+
+Games and tools gather numbers: scores, times, readings, prices. The numerics part (`bk_array_*`, `bk_stats_*`, `bk_chart_*`) works them out, with arrays, statistics and much
+more, and draws charts of what it finds. It gives the same bits on every system. The [numerics guide](numerics.md) has all of it.
+
+### A table of lap times
+
+A racing game has kept the times of three players over six laps. An array holds them as a table, a row for each player, and
+works on all of it at once. Axis 1 goes along the rows, axis 0 down the columns:
+
+```c
+#include <stdio.h>
+#include "brightkiln.h"
+
+int main(void) {
+  const double seconds[3][6] = {{61.2, 60.4, 59.1, 58.7, 57.9, 57.5},   /* Ana */
+                                {59.8, 60.1, 59.5, 60.3, 59.7, 60.0},   /* Ben */
+                                {60.9, 58.8, 58.9, 57.2, 57.6, 56.1}};  /* Cleo */
+  const size_t shape[2] = {3, 6};
+  const int64_t players = 0, laps = 1;
+  BkArray *times = NULL, *best = NULL, *who = NULL, *last = NULL;
+  if (bk_array_new(BK_DTYPE_F64, shape, 2, seconds, &times)) return 1;
+
+  double quickest[3], ends[3];
+  int64_t winner[6];
+  if (bk_array_reduce(BK_ARRAY_MIN, times, &laps, 0, &best)) return 1;        /* each player's best lap */
+  if (bk_array_reduce(BK_ARRAY_ARGMIN, times, &players, 0, &who)) return 1;   /* who was the quickest in each lap */
+  const BkSlice column[2] = {{BK_SLICE_ALL, 0, 0, 0}, {BK_SLICE_AT, -1, 0, 0}};
+  if (bk_array_slice(times, column, 2, &last)) return 1;                      /* the last lap of each player */
+  bk_array_read(best, quickest, sizeof quickest);
+  bk_array_read(who, winner, sizeof winner);
+  bk_array_read(last, ends, sizeof ends);
+  printf("Cleo's best lap: %g s, the last one: %g s\n", quickest[2], ends[2]);
+
+  int32_t saved = bk_npy_save(times, "times.npy", 9);   /* NumPy and many other tools read this file */
+  bk_array_free(last);
+  bk_array_free(who);
+  bk_array_free(best);
+  bk_array_free(times);
+  return saved == 0 && quickest[2] == 56.1 && ends[2] == 56.1 && winner[0] == 1 && winner[5] == 2 ? 0 : 1;
+}
+```
+
+There is a `BkSlice` for each axis, and a place below 0 counts from the end, so `{BK_SLICE_AT, -1, 0, 0}` is the last lap of every player.
+Taking a part copies no numbers, but a change to the part never shows in the table. Every array that a call gives you is yours to free.
+
+### Is it more than chance?
+
+Ana seems to get quicker. A regression puts the straight line through the laps that is nearest to them, and says how often chance
+alone would make a line as steep (`p`). A t test asks the same of two players:
+
+```c
+#include <stdio.h>
+#include "brightkiln.h"
+
+static BkArray *list(const double *numbers) {
+  const size_t six = 6;
+  BkArray *a = NULL;
+  bk_array_new(BK_DTYPE_F64, &six, 1, numbers, &a);
+  return a;
+}
+
+int main(void) {
+  const double numbers[4][6] = {{1, 2, 3, 4, 5, 6},
+                                {61.2, 60.4, 59.1, 58.7, 57.9, 57.5},
+                                {59.8, 60.1, 59.5, 60.3, 59.7, 60.0},
+                                {60.9, 58.8, 58.9, 57.2, 57.6, 56.1}};
+  BkArray *laps = list(numbers[0]), *ana = list(numbers[1]), *ben = list(numbers[2]), *cleo = list(numbers[3]);
+  BkArray *apart = NULL;
+  BkLinearFit fit;
+  BkTest test;
+  double low, high;
+  if (bk_stats_linear_fit(laps, ana, &fit)) return 1;
+  double under = (55 - fit.intercept) / fit.slope;                /* when the line gets to 55 seconds */
+  printf("%.2f s a lap (p = %.5f); under 55 s after lap %.1f\n", fit.slope, fit.p, under);
+
+  if (bk_stats_t_test_two(ben, cleo, 0, BK_SIDE_BOTH, &test)) return 1;
+  if (bk_array_binary(BK_ARRAY_SUB, ben, cleo, &apart)) return 1;
+  if (bk_stats_mean_interval(apart, 0.95, &low, &high)) return 1; /* by how much: it may still be nothing */
+  printf("Ben and Cleo: p = %.3f, from %.1f to %.1f s apart\n", test.p, low, high);
+
+  BkArray *all[] = {laps, ana, ben, cleo, apart};
+  for (int i = 0; i < 5; i++) bk_array_free(all[i]);
+  return fit.p < 0.001 && 8 < under && under < 10 && 0.05 < test.p && test.p < 0.1 && low < 0 && 0 < high ? 0 : 1;
+}
+```
+
+A small p speaks against chance, and 0.05 is where many people draw the line. A larger one does not show that two things are the same:
+here Cleo's mean is lower, and the test says to drive more laps.
+
+### A chart
+
+A chart takes one `BkChartSeries` after another. `bk_chart_save` writes an SVG file, which stays sharp at any size, or with a name in `.png` a
+picture:
+
+```c
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+static BkChartSeries line(const double *x, const double *y, size_t n, const char *label) {
+  BkChartSeries s;
+  bk_chart_series_defaults(&s);                         /* always first: it sets all that you leave out */
+  s.kind = BK_CHART_LINE;
+  s.x = x, s.y = y, s.n = n;
+  s.label = label, s.label_len = strlen(label);
+  return s;
+}
+
+int main(void) {
+  const double laps[] = {1, 2, 3, 4, 5, 6}, ends[] = {1, 6}, trend[] = {61.0, 57.3};
+  const double ana[] = {61.2, 60.4, 59.1, 58.7, 57.9, 57.5}, cleo[] = {60.9, 58.8, 58.9, 57.2, 57.6, 56.1};
+  const double exact[] = {0.3, 0.3, 0.3, 0.3, 0.3, 0.3};  /* how exact the times are */
+  BkChart *chart = NULL;
+  if (bk_chart_new(&chart)) return 1;
+  bk_chart_set_title(chart, S("Lap times"));
+  bk_chart_set_label(chart, BK_CHART_AXIS_X, S("lap"));
+  bk_chart_set_label(chart, BK_CHART_AXIS_Y, S("seconds"));
+
+  BkChartSeries s = line(laps, ana, 6, "Ana");
+  s.marker = BK_CHART_MARKER_CIRCLE;
+  int32_t code = bk_chart_add(chart, &s);                 /* the numbers are copied */
+  s = line(laps, cleo, 6, "Cleo");
+  s.marker = BK_CHART_MARKER_SQUARE;
+  s.y_error = exact;
+  if (!code) code = bk_chart_add(chart, &s);
+  s = line(ends, trend, 2, "Ana's trend");
+  s.dashed = 1;
+  if (!code) code = bk_chart_add(chart, &s);
+
+  if (!code) code = bk_chart_save(chart, S("laps.svg"));
+  if (!code) code = bk_chart_save(chart, S("laps.png"));
+  bk_chart_free(chart);
+  return code ? 1 : 0;
+}
+```
+
+The axes choose their own range and steps, and the legend comes by itself with two named lines. There are bars, histograms
+and heat maps too; `bk_chart_set_theme(chart, BK_CHART_THEME_DARK)` suits a dark screen.
+
+### A chart in the game
+
+In a [user interface](#16-user-interface) a chart is a widget, which can tell what is under the pointer. Here it is drawn to a
+surface; in a window it works the same:
+
+```c
+#include <stdio.h>
+#include "brightkiln.h"
+
+int main(void) {
+  const double laps[] = {1, 2, 3, 4, 5, 6}, ana[] = {61.2, 60.4, 59.1, 58.7, 57.9, 57.5};
+  BkChart *chart = NULL;
+  BkChartSeries s;
+  if (bk_chart_new(&chart) || bk_chart_series_defaults(&s)) return 1;
+  bk_chart_set_title(chart, "Ana", 3);
+  bk_chart_set_theme(chart, BK_CHART_THEME_DARK);
+  s.x = laps, s.y = ana, s.n = 6;
+  s.marker = BK_CHART_MARKER_CIRCLE;
+  if (bk_chart_add(chart, &s)) return 1;
+
+  BkUi *menu = NULL;
+  BkSurface *screen = NULL;
+  uint32_t box = 0;
+  if (bk_ui_new(640, 400, &menu) || bk_ui_add_chart(menu, BK_UI_ROOT, chart, &box)) return 1;
+  bk_ui_set_size(menu, box, (BkUiSize){BK_UI_SIZE_FILL, 1}, (BkUiSize){BK_UI_SIZE_FILL, 1});
+  if (bk_surface_new(640, 400, &screen)) return 1;
+  bk_ui_draw(menu, screen);
+
+  double lap = 0, seconds = 0, x, y;
+  int over = bk_ui_chart_at(menu, box, 320, 200, &lap, &seconds); /* the numbers at a pixel, as for the mouse */
+  int outside = bk_ui_chart_at(menu, box, 0, 0, &x, &y);          /* 0: not over the data */
+  printf("lap %.1f, %.1f s\n", lap, seconds);
+
+  bk_chart_set_title(chart, "Ana, today", 10);
+  int32_t code = bk_ui_set_chart(menu, box, chart);               /* the widget shows the new one from here on */
+  bk_surface_free(screen);
+  bk_ui_free(menu);
+  bk_chart_free(chart);
+  return !code && over == 1 && outside == 0 && 1 < lap && lap < 6 && 57 < seconds && seconds < 62 ? 0 : 1;
+}
+```
+
+### Pitfalls
+
+- Whole numbers and floats differ: an array of `BK_DTYPE_I64` holds no fractions (`bk_array_cast` changes the type), and a sum that does not fit is `BK_ERR_LIMIT`, never a wrong number.
+- Arrays are matched from the last axis. To take one number for each player from a table of theirs, turn it into a column first with `bk_array_reshape`.
+- A chart that a widget shows is a copy. After a change to yours, show it again.
+- `bk_array_read` wants the size of your memory in bytes, and counts and places are `int64_t`, not `double`.
+
+`demos/num/firing_lab.c` puts it all together: twelve hours of a kiln's
+thermometers, from the readings to what was wrong with one of them, when the kiln may be opened, and five charts.
+
+## 25. When something goes wrong
 
 | You see | Why, and what to do |
 |---|---|
@@ -8156,12 +8349,12 @@ as a panel.
 | An XML element's first child is `"\n  "` | That is the indentation; read with `xml_whitespace` 0 (section 18). |
 | `bk_html_parse` is not declared | Compile with `-DBK_HTML` (section 19). |
 | `bk_data_query` finds nothing in a table | The tree has a `<tbody>` that the page may not show: write `table tr`, not `table > tr` (section 19). |
-| `bk_audio_output_start_default` fails | There is no sound output here; use `bk_audio_output_start_silent` instead, and the game runs without sound (section 20). |
-| A sound is not heard, or stops early | The output was freed, the program ended, the bus is muted, or the options started from zeros (section 20). |
-| A sound plays forever, or only once | `loops` 0 means until stopped; the default, 1, plays it once (section 20). |
-| `line 1, column 26: resize.long_edge: ...` | An imaging step's or format's text is wrong at that place (section 21). |
-| `bk_img_open` fails with a byte | The image file is damaged or of a kind brightkiln does not read; `bk_img_error` gives the byte (section 21). |
-| `line N: ...` from `bk_editor_run_script` | That line of the app script is wrong: a word, a widget name or a command the app does not have, or a dialog that is not open (section 22). |
+| `bk_audio_output_start_default` fails | There is no sound output here; use `bk_audio_output_start_silent` instead, and the game runs without sound (section 21). |
+| A sound is not heard, or stops early | The output was freed, the program ended, the bus is muted, or the options started from zeros (section 21). |
+| A sound plays forever, or only once | `loops` 0 means until stopped; the default, 1, plays it once (section 21). |
+| `line 1, column 26: resize.long_edge: ...` | An imaging step's or format's text is wrong at that place (section 22). |
+| `bk_img_open` fails with a byte | The image file is damaged or of a kind brightkiln does not read; `bk_img_error` gives the byte (section 22). |
+| `line N: ...` from `bk_editor_run_script` | That line of the app script is wrong: a word, a widget name or a command the app does not have, or a dialog that is not open (section 23). |
 
 ## Where next
 
@@ -8171,9 +8364,10 @@ as a panel.
   format, operations, pipelines and batch runs), [the image editor](editor.md) (layered documents, their history,
   selections, painting, filters, the canvas view, the tools and the app itself), [text](text.md) (fonts, styles, rich
   text, layouts), [audio](audio.md) (the formats, buffers, the mixer, effects, the soundboard, output and streaming),
-  [web documents](web.md) (HTML, selectors, CSS, encodings, URLs) and [compression](compress.md) (DEFLATE and zip archives).
+  [web documents](web.md) (HTML, selectors, CSS, encodings, URLs), [numerics](numerics.md) (arrays, linear algebra, statistics,
+  curves and charts) and [compression](compress.md) (DEFLATE and zip archives).
 - The demos in `demos/` are whole small programs, a folder for each area, with their Rust, C and Python versions side by
   side: windows and sprites, input, collision, tile maps, particles, a UI, a docked level editor, an ECS arena, data
-  files, web pages, sound, images, text and the image editor. [demos/README.md](../demos/README.md) lists them all and says
+  files, web pages, sound, images, text, the image editor and numbers with charts. [demos/README.md](../demos/README.md) lists them all and says
   how to run them. The `tests/c/` folder has a small C program per area.
 - The same tutorial is written for [Rust](tutorial-rust.md) and for [Python](tutorial.md).

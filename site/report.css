@@ -41,6 +41,9 @@ th { color: var(--quiet); font-weight: 500; border-bottom-color: var(--line); }
   background: repeating-conic-gradient(var(--check) 0 25%, var(--page) 0 50%) 0 0 / 16px 16px; }
 .enlarged img { width: 100%; }
 
+/* A chart of the times under one heading. */
+.chart { display: block; max-width: 100%; height: auto; margin: 1rem 0; }
+
 /* How much a time changed: from the middle, to the left if it is less. */
 .change { width: 16rem; min-width: 10rem; }
 .scale { position: relative; height: .8rem; border-left: 0; }

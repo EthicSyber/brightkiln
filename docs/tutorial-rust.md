@@ -6223,7 +6223,144 @@ In a window, the loop gives the UI the window's events, calls `app.frame()` and 
 several. The [editor guide](editor.md#the-open-and-save-dialogs) has every part, key and option of both, and the browser
 as a panel.
 
-## 24. When something goes wrong
+## 24. Numbers and charts
+
+Games and tools gather numbers: scores, times, readings, prices. `brightkiln::num` works them out, with arrays, statistics and much
+more, and draws charts of what it finds. It gives the same bits on every system. The [numerics guide](numerics.md) has all of it.
+
+### A table of lap times
+
+A racing game has kept the times of three players over six laps. An array holds them as a table, a row for each player, and
+works on all of it at once. Axis 1 goes along the rows, axis 0 down the columns:
+
+```rust
+use brightkiln::num::{npy, Array, Slice};
+
+let times = Array::new(
+    &[3, 6],
+    vec![
+        61.2, 60.4, 59.1, 58.7, 57.9, 57.5, // Ana, in seconds
+        59.8, 60.1, 59.5, 60.3, 59.7, 60.0, // Ben
+        60.9, 58.8, 58.9, 57.2, 57.6, 56.1, // Cleo
+    ],
+)
+.unwrap();
+assert_eq!(times.min_axis(1).unwrap().to_vec(), [57.5, 59.5, 56.1]); // each player's best lap
+assert_eq!(times.argmin_axis(0).unwrap().to_vec(), [1, 2, 2, 2, 2, 2]); // who was the quickest in each lap
+
+let first = times.slice(&[Slice::All, Slice::At(0)]).unwrap();
+let last = times.slice(&[Slice::All, Slice::At(-1)]).unwrap();
+let gained = first.sub(&last).unwrap(); // the first lap less the last
+let want = Array::new(&[3], vec![3.7, -0.2, 4.8]).unwrap();
+assert!(gained.close(&want, 0.0, 1e-9).unwrap().all());
+let quick = times.less(58.0).unwrap(); // true or false for each lap
+assert_eq!(quick.count_true_axis(1).unwrap().to_vec(), [2, 0, 3]);
+
+let bytes = npy::write(times.clone()).unwrap(); // `npy::save` writes a file, which NumPy and many other tools read
+assert_eq!(npy::read(&bytes).unwrap().cast::<f64>().unwrap().to_vec(), times.to_vec());
+```
+
+There is a `Slice` for each axis, and a place below 0 counts from the end, so `At(-1)` is the last lap of every player.
+Taking a part copies no numbers, but a change to the part never shows in the table.
+
+### Is it more than chance?
+
+Ana seems to get quicker. A regression puts the straight line through the laps that is nearest to them, and says how often chance
+alone would make a line as steep (`p`). A t test asks the same of two players:
+
+```rust
+use brightkiln::num::{stats, Array};
+
+let list = |v: [f64; 6]| Array::new(&[6], v.to_vec()).unwrap();
+let laps = list([1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+let ana = list([61.2, 60.4, 59.1, 58.7, 57.9, 57.5]);
+let ben = list([59.8, 60.1, 59.5, 60.3, 59.7, 60.0]);
+let cleo = list([60.9, 58.8, 58.9, 57.2, 57.6, 56.1]);
+
+let fit = stats::linear_fit(&laps, &ana).unwrap();
+assert!((fit.slope + 0.75).abs() < 0.01 && fit.p < 0.001); // three quarters of a second a lap, and no accident
+let under = (55.0 - fit.intercept) / fit.slope; // when the line gets to 55 seconds
+assert!(8.0 < under && under < 10.0);
+
+let test = stats::t_test_two(&ben, &cleo, false, stats::Side::Both).unwrap();
+assert!(0.05 < test.p && test.p < 0.1); // Cleo's mean is lower; six laps do not prove it
+let (low, high) = stats::mean_interval(&ben.sub(&cleo).unwrap(), 0.95).unwrap();
+assert!(low < 0.0 && 0.0 < high); // by how much: it may still be nothing
+```
+
+A small p speaks against chance, and 0.05 is where many people draw the line. A larger one does not show that two things are the same:
+here it says to drive more laps.
+
+### A chart
+
+A `Chart` takes one `Series` after another. `save` writes an SVG file, which stays sharp at any size, or with a name in `.png` a picture:
+
+```rust
+use brightkiln::num::chart::{Axis, Chart, Marker, Series};
+use brightkiln::num::{stats, Array};
+
+let laps = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+let ana = [61.2, 60.4, 59.1, 58.7, 57.9, 57.5];
+let cleo = [60.9, 58.8, 58.9, 57.2, 57.6, 56.1];
+let list = |v: [f64; 6]| Array::new(&[6], v.to_vec()).unwrap();
+let fit = stats::linear_fit(&list(laps), &list(ana)).unwrap();
+
+let mut chart = Chart::new();
+chart.set_title("Lap times").set_label(Axis::X, "lap").set_label(Axis::Y, "seconds");
+chart.add(Series::line(&laps, &ana).label("Ana").marker(Marker::Circle)).unwrap();
+let exact = [0.3; 6]; // how exact the times are
+chart.add(Series::line(&laps, &cleo).label("Cleo").marker(Marker::Square).y_error(&exact)).unwrap();
+chart.add(Series::line(&[1.0, 6.0], &[fit.at(1.0), fit.at(6.0)]).label("Ana's trend").dashed()).unwrap();
+let folder = std::env::temp_dir();
+chart.save(folder.join("laps.svg")).unwrap();
+chart.save(folder.join("laps.png")).unwrap();
+let picture = chart.to_surface(1.0).unwrap(); // or to draw with, like any image
+assert_eq!((picture.width(), picture.height()), (800, 500));
+```
+
+The axes choose their own range and steps, and the legend comes by itself with two named lines. There are bars, histograms
+and heat maps too; `chart.set_theme(Theme::Dark)` suits a dark screen.
+
+### A chart in the game
+
+In a [user interface](#16-user-interface) a chart is a widget, which can tell what is under the pointer. Here it is drawn to a
+surface; in a window it works the same:
+
+```rust
+use brightkiln::num::chart::{Chart, Marker, Series, Theme};
+use brightkiln::ui::{Size, Ui};
+use brightkiln::Surface;
+
+let mut chart = Chart::new();
+chart.set_title("Ana").set_theme(Theme::Dark);
+let (laps, ana) = ([1.0, 2.0, 3.0, 4.0, 5.0, 6.0], [61.2, 60.4, 59.1, 58.7, 57.9, 57.5]);
+chart.add(Series::line(&laps, &ana).marker(Marker::Circle)).unwrap();
+
+let mut menu = Ui::new(640, 400);
+let show = menu.add_chart(menu.root(), &chart).unwrap();
+menu.set_size(show, Size::Fill(1.0), Size::Fill(1.0)).unwrap();
+let mut screen = Surface::new(640, 400);
+menu.draw(&mut screen);
+
+let [lap, seconds] = menu.chart_at(show, 320, 200).unwrap(); // the numbers at a pixel, as for the mouse
+assert!(1.0 < lap && lap < 6.0 && 57.0 < seconds && seconds < 62.0);
+assert_eq!(menu.chart_at(show, 0, 0), None); // not over the data
+
+chart.add(Series::line(&[1.0, 6.0], &[59.0, 59.0]).dashed()).unwrap();
+menu.set_chart(show, &chart).unwrap(); // the widget shows the new one from here on
+```
+
+### Pitfalls
+
+- Whole numbers and floats differ: an `Array<i64>` holds no fractions (`cast` changes the type), and a sum that does not fit is a `NumError`, never a wrong number.
+- Arrays are matched from the last axis. To take one number for each player from a table of theirs, turn it into a column first: `means.reshape(&[-1, 1])`.
+- A chart that a widget shows is a copy. After a change to yours, show it again.
+- `&a + &b` panics when the shapes do not match, where `a.add(&b)` gives an error. Use the second for numbers from outside.
+
+`cargo run --example firing_lab -- OUT_FOLDER` puts it all together: twelve hours of a kiln's
+thermometers, from the readings to what was wrong with one of them, when the kiln may be opened, and five charts.
+
+## 25. When something goes wrong
 
 | You see | Why, and what to do |
 |---|---|
@@ -6245,12 +6382,12 @@ as a panel.
 | An XML element's first child is `"\n  "` | That is the indentation; read with `whitespace: false` (section 18). |
 | `query` finds nothing in a table | The tree has a `<tbody>` that the page may not show: write `table tr`, not `table > tr` (section 19). |
 | A `SelectorError` | The selector is wrong at that place; put any text into one with `quote_ident` (section 19). |
-| An `AudioError` from `AudioOutput::start_default` | There is no sound output here; use `start_silent` instead, and the game runs without sound (section 20). |
-| A sound is not heard, or stops early | The output was dropped, the program ended, or the bus is muted (section 20). |
-| A sound plays forever, or only once | `Loop::Forever` means until stopped; the default, `Loop::Off`, plays it once (section 20). |
-| `line 1, column 26: resize.long_edge: ...` | A step's or format's text is wrong at that place (section 21). |
-| An `ImagingError` of kind `Format` | The image file is damaged or of a kind brightkiln does not read; `offset` is the byte (section 21). |
-| `line N: ...` from `run_script` | That line of the app script is wrong: a word, a widget name or a command the app does not have, or a dialog that is not open (section 22). |
+| An `AudioError` from `AudioOutput::start_default` | There is no sound output here; use `start_silent` instead, and the game runs without sound (section 21). |
+| A sound is not heard, or stops early | The output was dropped, the program ended, or the bus is muted (section 21). |
+| A sound plays forever, or only once | `Loop::Forever` means until stopped; the default, `Loop::Off`, plays it once (section 21). |
+| `line 1, column 26: resize.long_edge: ...` | A step's or format's text is wrong at that place (section 22). |
+| An `ImagingError` of kind `Format` | The image file is damaged or of a kind brightkiln does not read; `offset` is the byte (section 22). |
+| `line N: ...` from `run_script` | That line of the app script is wrong: a word, a widget name or a command the app does not have, or a dialog that is not open (section 23). |
 
 ## Where next
 
@@ -6260,9 +6397,10 @@ as a panel.
   format, operations, pipelines and batch runs), [the image editor](editor.md) (layered documents, their history,
   selections, painting, filters, the canvas view, the tools and the app itself), [text](text.md) (fonts, styles, rich
   text, layouts), [audio](audio.md) (the formats, buffers, the mixer, effects, the soundboard, output and streaming),
-  [web documents](web.md) (HTML, selectors, CSS, encodings, URLs) and [compression](compress.md) (DEFLATE and zip archives).
+  [web documents](web.md) (HTML, selectors, CSS, encodings, URLs), [numerics](numerics.md) (arrays, linear algebra, statistics,
+  curves and charts) and [compression](compress.md) (DEFLATE and zip archives).
 - The demos in `demos/` are whole small programs, a folder for each area, with their Rust, C and Python versions side by
   side: windows and sprites, input, collision, tile maps, particles, a UI, a docked level editor, an ECS arena, data
-  files, web pages, sound, images, text and the image editor. [demos/README.md](../demos/README.md) lists them all and says
+  files, web pages, sound, images, text, the image editor and numbers with charts. [demos/README.md](../demos/README.md) lists them all and says
   how to run them.
 - The same tutorial is written for [C](tutorial-c.md) and for [Python](tutorial.md).

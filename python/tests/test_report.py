@@ -30,8 +30,8 @@ def run(tmp_path, *arguments):
     assert page.root.check_html() is None
     # one file that loads nothing and runs nothing
     assert not page.query_all("script, link, iframe, object, embed, form")
-    for x in page.query_all("[src]"):
-        assert x.attr("src").startswith("data:image/png;base64,")
+    for x in page.query_all("[src], [srcset]"):
+        assert (x.attr("src") or x.attr("srcset")).startswith(("data:image/png;base64,", "data:image/svg+xml;base64,"))
     for x in page.query_all("a[href]"):
         assert x.attr("href").startswith("#")
     assert "url(" not in text and "@import" not in text
@@ -177,6 +177,12 @@ def test_benches_side_by_side(tmp_path):
     widths = {re.search(r"[\d.]+", i.attr("style")).group() for i in page.query_all("i.told.more")}
     assert "25.0" in widths and max(map(float, widths)) <= 50
     assert "4.1 MB/s" in words(run(tmp_path, "bench", tmp_path / "b.txt"), "table")[0]
+    # a chart of the four times under the first heading, for each of the page's looks; none for one time, or for rates and ratios
+    light, dark = page.query_all("img.chart"), page.query_all("picture source")
+    assert len(light) == len(dark) == 1
+    svg = base64.b64decode(light[0].attr("src").split(",")[1]).decode()
+    assert all(f">{t}</text>" in svg for t in ("html_tokens", "gone", "fresh", "before", "after", "milliseconds"))
+    assert "level 1" not in svg and light[0].attr("src") != dark[0].attr("srcset")
 
 
 def test_nothing_to_report(tmp_path):

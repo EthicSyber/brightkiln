@@ -132,7 +132,7 @@ def test_the_c_api_docs_name_every_function():
 
 
 # The guides that show Rust, C and Python side by side: a section with an example has one in each language.
-GUIDES = ["audio.md", "compress.md", "editor.md", "imaging.md", "text.md"]
+GUIDES = ["audio.md", "compress.md", "editor.md", "imaging.md", "numerics.md", "text.md"]
 # Sections that do not, and why. An entry no longer needed fails the test, so the list only says what is true.
 NOT_IN_EVERY_LANGUAGE = {
     ("audio.md", "MP3 notes"): "about two of the test files; decoding is the same from C and Python",

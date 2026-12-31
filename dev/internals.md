@@ -2153,6 +2153,9 @@ module others will reuse.
   the three: `python/tests/test_page_lab.py`, with an odd page as well (no XML of it can be written); `tests/page_lab.rs`.
 - The site_lab demo (0.38 10a): `demos/web/site_lab.{rs,c,py}` on the sources in `demos/web/cafe/`; `.hours` in its style sheet is too pale
   on purpose. `python/tests/test_site_lab.py` compares the three, `tests/site_lab.rs` runs it twice.
+- The firing_lab demo (0.39 10a): `demos/num/firing_lab.{rs,c,py}` make up a kiln's log from a seed, then use only the readings. The same
+  bits in all three need every number to take the same steps: sums go through arrays, and where C adds a product itself, the product
+  has a `volatile` line of its own, as clang and gcc may join the two (`python/tests/test_firing_lab.py`, `tests/firing_lab.rs`).
 - Numbers of encodings (1 to 40, in the standard's order; 0 is none) and of a URL's parts are `repr(u32)` in Rust; the C constants
   are written out, and a unit test in each file holds them to Rust's.
 - A `str` in Python is read as UTF-8 whatever the page's `<meta>` says.

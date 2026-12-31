@@ -8152,7 +8152,8 @@ Punycode without `xn--`; `web.punycode_decode(code)` reads it.
 
 `from brightkiln import num`: numerics (0.39). Functions with the same bits on every system, arrays of numbers in any
 number of dimensions, linear algebra, Fourier transforms, random numbers, statistics, searches, integrals, curves, and
-NumPy's files: the Python face of `brightkiln::num`. NumPy is not needed; what both have goes by NumPy's names and rules.
+NumPy's files: the Python face of `brightkiln::num`. NumPy is not needed; what both have goes by NumPy's names and rules. The
+[numerics guide](numerics.md) has it all with examples.
 
 ```python
 from brightkiln import num
