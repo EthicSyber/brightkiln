@@ -444,7 +444,11 @@ pub struct AppliedDeclaration {
 impl Styles {
     /// An element's style. `None` for what is no element, and for what is in a `<template>`.
     pub fn get(&self, node: Node) -> Option<&ComputedStyle> {
-        self.of.get(&node.id()).map(|s| &s.0)
+        self.by_id(node.id())
+    }
+
+    pub(crate) fn by_id(&self, id: NodeId) -> Option<&ComputedStyle> {
+        self.of.get(&id).map(|s| &s.0)
     }
 
     /// How many elements have a style.
@@ -475,7 +479,11 @@ impl Styles {
     /// assert_eq!(all.len(), 3); // (the last is HTML's own)
     /// ```
     pub fn declarations(&self, node: Node, property: &str) -> Vec<AppliedDeclaration> {
-        let Some((style, m)) = self.of.get(&node.id()) else { return Vec::new() };
+        self.declarations_by_id(node.id(), property)
+    }
+
+    pub(crate) fn declarations_by_id(&self, id: NodeId, property: &str) -> Vec<AppliedDeclaration> {
+        let Some((style, m)) = self.of.get(&id) else { return Vec::new() };
         let lower = property.to_ascii_lowercase();
         let name = if property.starts_with("--") { property } else { props::real_name(&lower) };
         let own = |id: Id| style.physical(id);

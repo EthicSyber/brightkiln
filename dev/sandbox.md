@@ -2629,6 +2629,8 @@ GitHub). None of this applies on the maintainer's Mac.
 - Chrome's own habits, not copied: ratios in `@media` read leniently, no `match-parent`, its own form-control fonts and borders, tables
   that scroll. The script leaves these out.
 - A fuzz target built with the cascade in the library took over 15 minutes here, on one core with 8 GB in use: start it early.
+- `web_cascade_ffi_calls` (9b) ran 474,000 times in 8 minutes on two cores, clean. C and Python add about 0.9 MB to the library
+  (24.7 to 25.6 MB here), as before them nothing in it used the cascade.
 
 ## Releases (0.36.1, 0.37.0)
 

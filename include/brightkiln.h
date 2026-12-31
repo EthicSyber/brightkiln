@@ -3754,6 +3754,27 @@
 
 #if defined(BK_HTML)
 /**
+ * `bk_css_cascade_add`: a sheet of the browser's own.
+ */
+#define BK_CSS_ORIGIN_BROWSER 0
+#endif
+
+#if defined(BK_HTML)
+/**
+ * `bk_css_cascade_add`: what the person reading wants for every page.
+ */
+#define BK_CSS_ORIGIN_USER 1
+#endif
+
+#if defined(BK_HTML)
+/**
+ * `bk_css_cascade_add`: a sheet of the page.
+ */
+#define BK_CSS_ORIGIN_AUTHOR 2
+#endif
+
+#if defined(BK_HTML)
+/**
  * The values of `BkSitePage`'s `in_menu`, `in_sitemap` and `in_search` beside 0 (no) and 1 (yes): yes, but not for `404.html`.
  */
 #define BK_SITE_USUAL 2
@@ -5578,9 +5599,23 @@ typedef struct BkControl BkControl;
 
 #if defined(BK_HTML)
 /**
+ * Style sheets in the order they count in, for a screen or paper. Free with `bk_css_cascade_free`.
+ */
+typedef struct BkCssCascade BkCssCascade;
+#endif
+
+#if defined(BK_HTML)
+/**
  * CSS selectors, read once to be used often. Free with `bk_css_selector_free`.
  */
 typedef struct BkCssSelector BkCssSelector;
+#endif
+
+#if defined(BK_HTML)
+/**
+ * The styles of a document's elements. Free with `bk_css_styles_free`.
+ */
+typedef struct BkCssStyles BkCssStyles;
 #endif
 
 /**
@@ -9048,6 +9083,70 @@ typedef struct {
    */
   void (*release)(void *user);
 } BkMarkdownCode;
+#endif
+
+#if defined(BK_HTML)
+/**
+ * The screen or paper that `@media` is about. Fill it with `bk_css_media_default` first. `struct_size` is as in `BkHtmlOptions`.
+ */
+typedef struct {
+  /**
+   * `sizeof(BkCssMedia)` as the caller's header has it (`bk_css_media_default` sets it).
+   */
+  size_t struct_size;
+  /**
+   * The width of the window or the page in CSS pixels, of which 96 are an inch on paper (1280).
+   */
+  double width;
+  /**
+   * Its height (720).
+   */
+  double height;
+  /**
+   * How many of the screen's dots there are for a CSS pixel, along one side (1).
+   */
+  double scale;
+  /**
+   * Other features, each a name and a value: `prefers-color-scheme` and `dark`, `hover` and `none`. Those left out are as on a
+   * desktop computer in its light colours, or on paper.
+   */
+  const BkDataAttr *features;
+  /**
+   * How many there are (0).
+   */
+  size_t feature_count;
+  /**
+   * 1 for paper: `print` and not `screen` (0).
+   */
+  uint32_t print;
+  /**
+   * 0 (room for later fields).
+   */
+  uint32_t reserved;
+} BkCssMedia;
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Finds the style sheets that a page or an `@import` asks for (`bk_css_cascade_add`, `bk_css_cascade_add_page`). It is used only until the call
+ * that it is given to returns, on that thread, and no handle is locked while it runs.
+ */
+typedef struct {
+  /**
+   * Handed back to `read`.
+   */
+  void *user;
+  /**
+   * Gets a sheet's address (UTF-8, not ended by a zero), made whole by the address of what asks for it. If there is one, puts its
+   * bytes in `*out_css` and `*out_len` and returns 1: they are copied, and must stay until `read` is called again or the
+   * call it is for returns. Returns 0 if there is none, or a negative number to give up.
+   */
+  int32_t (*read)(void *user,
+                  const char *address,
+                  size_t address_len,
+                  const uint8_t **out_css,
+                  size_t *out_len);
+} BkCssFiles;
 #endif
 
 #if defined(BK_HTML)
@@ -21300,6 +21399,221 @@ int32_t bk_markdown_to_document(const BkMarkdown *markdown,
                                 const char *s,
                                 size_t len,
                                 BkDataDoc **out_doc);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Fills `*media` with a desktop computer's screen: 1280 by 720, a dot for each pixel, light colours, a mouse.
+ */
+int32_t bk_css_media_default(BkCssMedia *media);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * 1 if media queries, as they are after `@media` (UTF-8), are true for `media` (null: the default), else 0. One that cannot be read is
+ * not true, as in browsers. A feature or value in `media` that there is not gives `BK_ERR_INVALID`.
+ */
+int32_t bk_css_media_matches(const BkCssMedia *media,
+                             const char *query,
+                             size_t len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Makes a cascade for a screen or paper (null: the default). With `browser` 1 it has HTML's own style sheet and minds HTML's old
+ * attributes, as browsers do; with 0 it has nothing.
+ */
+int32_t bk_css_cascade_new(const BkCssMedia *media,
+                           uint32_t browser,
+                           BkCssCascade **out_cascade);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Frees the handle (null is fine).
+ */
+int32_t bk_css_cascade_free(BkCssCascade *cascade);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * How many cascades are live (for finding leaks).
+ */
+size_t bk_css_cascade_live_handles(void);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Adds a style sheet (its bytes, as for `bk_css_parse`) after those that are there. Bad CSS never fails.
+ *
+ * `origin` is a `BK_CSS_ORIGIN_*`. `media` are media queries as in a `<link>`'s `media` attribute (null: none): if they are not true, the
+ * sheet is left out. `address` is the sheet's own (null: none). `files` finds what its `@import`s ask for (null: they are left
+ * out); sheets that ask for each other in a circle are left out, and so are those after a thousand.
+ */
+int32_t bk_css_cascade_add(BkCssCascade *cascade,
+                           const uint8_t *css,
+                           size_t css_len,
+                           uint32_t origin,
+                           const char *media,
+                           size_t media_len,
+                           const char *address,
+                           size_t address_len,
+                           const BkCssFiles *files);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Adds the sheets of an HTML page, in its order: what is in its `<style>`s, and those its `<link rel=stylesheet>`s ask `files` for (null: they
+ * are left out). `address` is the page's own (null: none).
+ */
+int32_t bk_css_cascade_add_page(BkCssCascade *cascade,
+                                const BkDataDoc *doc,
+                                const char *address,
+                                size_t address_len,
+                                const BkCssFiles *files);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Works out the styles of all of a document's elements, but those in a `<template>`. They are for the document as it is now, and know nodes by
+ * their ids: when it changes, ask again.
+ */
+int32_t bk_css_cascade_styles(const BkCssCascade *cascade,
+                              const BkDataDoc *doc,
+                              BkCssStyles **out_styles);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Frees the handle (null is fine).
+ */
+int32_t bk_css_styles_free(BkCssStyles *styles);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * How many styles are live (for finding leaks).
+ */
+size_t bk_css_styles_live_handles(void);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * How many elements have a style.
+ */
+int32_t bk_css_styles_count(const BkCssStyles *styles, size_t *count);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * 1 if the node has a style, else 0: it is no element, or in a `<template>`. All other calls give `BK_ERR_INVALID` for such a node.
+ */
+int32_t bk_css_styles_has(const BkCssStyles *styles,
+                          uint32_t node_id);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * A property's value as CSS, computed and written as `getComputedStyle()` does in browsers (up to `cap` bytes, full length to `*len`): 1, or
+ * 0 for a property that is not known here and a custom one without a value. Shorthands can be asked for too, but `background`; one
+ * that no single value can say is empty.
+ */
+int32_t bk_css_styles_get(const BkCssStyles *styles,
+                          uint32_t node_id,
+                          const char *name,
+                          size_t name_len,
+                          uint8_t *buf,
+                          size_t cap,
+                          size_t *len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * A length in pixels: 1 with it in `*px`, or 0 for what is no length, such as `auto`. If there is a percentage in it, it is of `*whole`, and
+ * with `whole` null there is no answer then.
+ */
+int32_t bk_css_styles_px(const BkCssStyles *styles,
+                         uint32_t node_id,
+                         const char *name,
+                         size_t name_len,
+                         const double *whole,
+                         double *px);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * A plain number, such as `opacity`, `font-weight`, `flex-grow`, and `line-height` where it is one: 1 with it in `*number`, or 0.
+ */
+int32_t bk_css_styles_number(const BkCssStyles *styles,
+                             uint32_t node_id,
+                             const char *name,
+                             size_t name_len,
+                             double *number);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * A colour in sRGB, with `currentcolor` looked up: 1 with red, green, blue and alpha, 0 to 1, in `rgba` (room for 4), or 0.
+ */
+int32_t bk_css_styles_color(const BkCssStyles *styles,
+                            uint32_t node_id,
+                            const char *name,
+                            size_t name_len,
+                            float *rgba);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * What the style says of text, as CSS that the text engine reads (up to `cap` bytes, full length to `*len`): for
+ * `bk_rich_text_new`, `bk_rich_text_push_span` and the like.
+ */
+int32_t bk_css_styles_text_style(const BkCssStyles *styles,
+                                 uint32_t node_id,
+                                 uint8_t *buf,
+                                 size_t cap,
+                                 size_t *len);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * All of an element's values as a new document: an object with the text of each property that is computed (no shorthands), and then of
+ * its custom properties.
+ */
+int32_t bk_css_styles_values(const BkCssStyles *styles,
+                             uint32_t node_id,
+                             BkDataDoc **out_doc);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * The declarations that set a property of an element, or one of a shorthand's, as a new document: an array from the strongest to the weakest,
+ * so the first is the one that counts, unless its value is `revert` or `revert-layer`. HTML's old attributes are not among them.
+ *
+ * Each is an object: `name` (as it was written: `margin` also where `margin-top` was asked for), `value`, `important`, `selector` (its rule's; null
+ * for the `style` attribute), `specificity` (an array of 3: ids, classes, types), `origin` (a `BK_CSS_ORIGIN_*`), `layer`
+ * (`base.buttons`; null for none), `sheet` (its number, from 0, in the order in which they were read; null for the `style` attribute and
+ * the browser's own), and `line`, `column` and `offset` in its sheet or attribute.
+ */
+int32_t bk_css_styles_declarations(const BkCssStyles *styles,
+                                   uint32_t node_id,
+                                   const char *name,
+                                   size_t name_len,
+                                   BkDataDoc **out_doc);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * The text of an element and all in it (node 0: of the whole document), with its styles, as new rich text for the text engine. `doc` is the document
+ * that the styles are of. What is not shown is left out, blocks start lines of their own, and each `<a href>` is a span with a tag.
+ *
+ * `out_links` (null: not wanted) gets a new document, an array with an object for each link: its `href`, and the `node` of its
+ * `<a>`. A span's tag is its link's place there, counted from 1.
+ */
+int32_t bk_css_styles_rich_text(const BkCssStyles *styles,
+                                const BkDataDoc *doc,
+                                uint32_t node_id,
+                                BkRichText **out_rich,
+                                BkDataDoc **out_links);
 #endif
 
 #if defined(BK_HTML)

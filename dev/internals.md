@@ -2049,6 +2049,8 @@ module others will reuse.
   attributes, which sit between the browser's sheet and the author's.
 - Nothing is laid out, so values are those Chrome gives for elements that are not: percentages stay, `auto` stays. Fonts are
   unknown: `ex` and `ch` are half an `em`, a `normal` line is 1.2 of the size.
+- In C (`src/ffi_cascade.rs`), a call with a callback for sheets works on a copy with nothing locked, and puts it back if nobody changed the
+  cascade meanwhile. Copies are cheap: the rules are shared until one changes. Styles know nodes by their ids, not the document.
 - `rich.rs` collapses spaces by `white-space` over element borders and puts a line break between blocks.
 
 ## Pages made in code (`src/web/html.rs`, `src/web/template/`, 0.38 2)

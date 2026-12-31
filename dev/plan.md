@@ -34,8 +34,8 @@ The proposal was approved 2026-12-29. Base: v0.37.0. Everything is under the `ht
 8. **Reports** in HTML (written): golden images, fuzz runs, benches, by `scripts/report.py`; the first two attached to CI runs that fail
    (CI runs no benches).
 9. **The cascade** (CSS Cascade 5 with layers, `@media` against a described screen, custom properties) and computed values:
-   9a in Rust (written), with `<a href>` onto rich text spans; 9b in C and Python: `BkCascade` and `BkStyles` in a new `src/ffi_*.rs`,
-   `web.Media`, `web.Cascade` and `web.Styles`. Nothing else waits for it.
+   9a in Rust (written), with `<a href>` onto rich text spans; 9b in C and Python (written): `src/ffi_cascade.rs`,
+   `python/brightkiln/_web_cascade.py`. Nothing else waits for it.
 10. **Guide, tutorial chapter, demo, benches, the release.**
 
 Left out: layout, scripts, fetching, `@scope`, `@container`, a web server in the library, a public code colourer.

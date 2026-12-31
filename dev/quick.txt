@@ -1,11 +1,13 @@
-# piece 0.38 9a: the cascade in Rust, PyPI links in the README and on the website
+# piece 0.38 9b: the cascade in C and Python
 features default
 lib web::css
-doc web::css
-test web_cascade
-test web_css
-test web_selectors
-test web_site
+test ffi_cascade
+test ffi_web
+test api_conventions
+c web_smoke.c -DBK_HTML
+pytest test_web_cascade.py
+pytest test_web.py
+pytest test_web_make.py
 pytest test_docs.py
 pytest test_site.py
 pytest test_wheel.py

@@ -231,6 +231,10 @@ mod ffi_markdown;
 #[cfg(feature = "html")]
 pub use ffi_markdown::*;
 #[cfg(feature = "html")]
+mod ffi_cascade;
+#[cfg(feature = "html")]
+pub use ffi_cascade::*;
+#[cfg(feature = "html")]
 mod ffi_site;
 #[cfg(feature = "html")]
 pub use ffi_site::*;

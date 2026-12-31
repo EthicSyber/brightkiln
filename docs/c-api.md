@@ -4155,6 +4155,18 @@ text may be left out, that is null and 0. The [web guide](web.md) has an example
   `bk_css_at_rule(name, len, prelude, prelude_len, properties, ...)` one such as `@media`; `inside` is the text of rules in it. A sheet is its
   rules, one after the other. A selector or value that would end the rule is `BK_ERR_INVALID`. `bk_css_style_text` writes a sheet
   as the text for a `<style>` element.
+- **What elements look like**: `bk_css_cascade_new(media, browser, &c)` makes a list of style sheets for a `BkCssMedia` (`bk_css_media_default`, then the
+  size, `scale`, `print` and other `features` by name; null is a desktop computer's screen); with `browser` 1 it has HTML's own sheet.
+  `bk_css_cascade_add(c, css, len, BK_CSS_ORIGIN_AUTHOR, media, len, address, len, files)` adds a sheet and `bk_css_cascade_add_page(c, doc,
+  address, len, files)` those of a page. `files` is a `BkCssFiles`, whose `read` gives the bytes of a sheet that an `@import` or a `<link>`
+  asks for, or null. `bk_css_cascade_styles(c, doc, &styles)` works out the styles of the document as it is now; free both with
+  `bk_css_cascade_free` and `bk_css_styles_free`. `bk_css_media_matches` asks a media query alone.
+- **An element's style**: `bk_css_styles_get(styles, node, name, len, buf, cap, &len)` gives a value as CSS, `bk_css_styles_px` a length
+  in pixels (a percentage is of `*whole`), `bk_css_styles_number` a number and `bk_css_styles_color` four floats: 1, or 0 for what is
+  none. `bk_css_styles_values` gives all of them and `bk_css_styles_declarations` the declarations that set a property, the strongest
+  first, each as a document. `bk_css_styles_has` says whether a node has a style, `bk_css_styles_count` how many have. `bk_css_styles_text_style`
+  gives what the text engine needs, and `bk_css_styles_rich_text(styles, doc, node, &rich, &links)` a page's text as a `BkRichText`
+  with its links as tags. `bk_css_cascade_live_handles` and `bk_css_styles_live_handles` count.
 - **Templates**: `bk_templates_new`, `bk_templates_add(set, name, len, text, len, context, context_len)` (the context is for parts that go into a
   `tbody` or the like) and `bk_templates_load` for a folder of `.html` files; `bk_templates_render(set, name, len, data, &doc)` fills one
   in from a document's data. `bk_templates_names`, `bk_templates_check` (are all components there?), `bk_templates_set_options` (the

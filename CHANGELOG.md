@@ -41,6 +41,8 @@
   `@property`, animations, pseudo-elements, colours made from other colours, and layout, so sizes in `%` stay as they are.
 - `Styles::rich_text` makes the text of a page into rich text, with each `<a href>` a tag on its spans and a list of where
   the links lead.
+- The cascade in C and Python: `BkCssMedia`, `BkCssCascade` and `BkCssStyles`, `web.Media`, `web.Cascade` and `web.Styles`, with a callback for the
+  sheets that `@import` and `<link>` ask for. `web.ComputedStyle` is a mapping of names to values. This adds about 0.9 MB to the library.
 - brightkiln's own site is made with it: `scripts/build_site.py` keeps the lists of pages and what is special to them, and the
   Markdown, templates, links, sitemap and search index are the library's, in place of the script's own. Its pages, addresses and look
   are the same. The script needs the library built first, has no `--check` any more, as every link is always followed, and takes

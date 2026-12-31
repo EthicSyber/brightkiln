@@ -30,6 +30,7 @@ In Rust it is the cargo feature `html`, on by default. Every example below is ru
 | finding | `query`, `query_all`, `matches`, `closest` | `bk_data_query`, `_query_all`, `_matches`, `_closest` | the same as in Rust |
 | a selector read once | `web::css::Selector` | `BkCssSelector *` | `web.Selector` |
 | a style sheet | `web::css::StyleSheet` | `bk_css_parse`, a data document | `web.parse_css`, a data document |
+| what each element looks like | `web::css::Cascade`, `Styles` | `BkCssCascade *`, `BkCssStyles *` | `web.Cascade`, `web.Styles` |
 | an encoding | `web::encoding::Encoding` | `BK_ENCODING_*` | its name, or any of its labels |
 | elements and pages | `web::html::el`, `Page` | `bk_html_add`, `bk_html_page` | `web.el`, `web.page` |
 | rules of CSS | `web::css::Rule` | `bk_css_rule`, `bk_css_at_rule` | `web.css_rule`, `web.css_at` |

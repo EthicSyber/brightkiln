@@ -38,6 +38,8 @@ cargo +nightly fuzz run -O editor_app fuzz/corpus/editor_app fuzz/seeds/editor_a
   are read again, foreign elements, tables, addresses and styles.
 - `web_cascade` (0.38 9a): a byte of settings, then a style sheet, and a page after a byte 0: layers, nested rules, `var()`, `calc()`,
   `@media` and old attributes.
+- `web_cascade_ffi_calls` (0.38 9b): C calls, each a byte for the call, one for which of a kind and a text with its length in front, then
+  what the call needs: pages, screens, sheets with a callback, values, rich text.
 - `ora_roundtrip`: `nearly_clear_under_masks` (0.36.1), a pixel of alpha 6 whose stored colour a mask's rounding moves by 11.
 - `probe_image`: `huge_gif_screen` (0.36.1), 52 bytes that ask for 244 million pixels.
 - `text_layout`: span headers (a first byte giving the span count, 13 bytes each) and mixed text: Latin with

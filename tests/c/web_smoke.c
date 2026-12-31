@@ -1,6 +1,6 @@
 /* Web documents' C API smoke test: a page read, searched, changed and written; its report; a stream of it; encodings; CSS as
  * data; selectors read once; URLs and host names; pages, style sheets and templates made; HTML cleaned; Markdown; a site with its
- * callbacks; pictures for pages. All through the public header. */
+ * callbacks; pictures for pages; what each element of a page looks like. All through the public header. */
 #include "brightkiln.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -508,6 +508,84 @@ static void pictures(void) {
     EXPECT(bk_web_files_live_handles() == 0);
 }
 
+static int32_t read_sheet(void *user, const char *address, size_t len, const uint8_t **out_css, size_t *out_len) {
+    const char *sheet = "p { top: 2px; left: 2px }";
+    ++*(int *)user;
+    if (len != 5 || memcmp(address, "b.css", 5) != 0) return 0;
+    *out_css = (const uint8_t *)sheet, *out_len = strlen(sheet);
+    return 1;
+}
+
+static void cascade(void) {
+    const char *page = "<style>p { color: #ff8000; margin: 1em 5% } @media (width < 700px) { p { opacity: .5 } }</style>"
+                       "<p>See <a href=/guide><b>the guide</b></a>";
+    BkDataDoc *doc = NULL, *made = NULL;
+    CHECK(bk_html_parse((const uint8_t *)page, strlen(page), NULL, NULL, NULL, &doc, NULL));
+    uint32_t p = 0, node = 0;
+    EXPECT(bk_data_query(doc, 0, TEXT("p"), &p) == 1);
+
+    BkCssMedia media;
+    CHECK(bk_css_media_default(&media));
+    BkDataAttr dark = { TEXT("prefers-color-scheme"), TEXT("dark") };
+    media.width = 390, media.height = 844, media.scale = 3;
+    media.features = &dark, media.feature_count = 1;
+    EXPECT(bk_css_media_matches(&media, TEXT("(width < 600px) and (prefers-color-scheme: dark)")) == 1);
+    EXPECT(bk_css_media_matches(NULL, TEXT("(width < 600px)")) == 0);
+
+    BkCssCascade *sheets = NULL;
+    BkCssStyles *styles = NULL;
+    int asked = 0;
+    BkCssFiles files = { &asked, read_sheet };
+    const char *own = "@import 'b.css'; p { top: 1px }";
+    CHECK(bk_css_cascade_new(&media, 1, &sheets));
+    CHECK(bk_css_cascade_add_page(sheets, doc, NULL, 0, NULL));
+    CHECK(bk_css_cascade_add(sheets, (const uint8_t *)own, strlen(own), BK_CSS_ORIGIN_AUTHOR, NULL, 0, NULL, 0, &files));
+    EXPECT(asked == 1);
+    CHECK(bk_css_cascade_styles(sheets, doc, &styles));
+    CHECK(bk_css_cascade_free(sheets));
+
+    size_t count = 0;
+    CHECK(bk_css_styles_count(styles, &count));
+    EXPECT(count == 7 && bk_css_styles_has(styles, p) == 1);
+    EXPECT(bk_css_styles_get(styles, p, TEXT("color"), BUF) == 1);
+    EXPECT(is("rgb(255, 128, 0)"));
+    EXPECT(bk_css_styles_get(styles, p, TEXT("left"), BUF) == 1);
+    EXPECT(is("2px"));
+    EXPECT(bk_css_styles_get(styles, p, TEXT("colour"), BUF) == 0);
+    double number = 0, whole = 390;
+    float rgba[4];
+    EXPECT(bk_css_styles_px(styles, p, TEXT("margin-left"), NULL, &number) == 0);
+    EXPECT(bk_css_styles_px(styles, p, TEXT("margin-left"), &whole, &number) == 1 && number == 19.5);
+    EXPECT(bk_css_styles_number(styles, p, TEXT("opacity"), &number) == 1 && number == 0.5);
+    EXPECT(bk_css_styles_color(styles, p, TEXT("color"), rgba) == 1 && rgba[0] == 1 && rgba[2] == 0);
+    CHECK(bk_css_styles_text_style(styles, p, BUF));
+    EXPECT(n > 20 && n < sizeof buf);
+    CHECK(bk_css_styles_values(styles, p, &made));
+    CHECK(bk_data_root(made, &node));
+    EXPECT(bk_data_object_find(made, node, TEXT("display"), &node) == 1);
+    CHECK(bk_data_doc_free(made));
+    CHECK(bk_css_styles_declarations(styles, p, TEXT("top"), &made));
+    CHECK(bk_data_root(made, &node));
+    CHECK(bk_data_node_len(made, node, &count));
+    EXPECT(count == 2);
+    CHECK(bk_data_doc_free(made));
+
+    BkRichText *rich = NULL;
+    CHECK(bk_css_styles_rich_text(styles, doc, 0, &rich, &made));
+    CHECK(bk_rich_text_text(rich, BUF));
+    EXPECT(is("See the guide"));
+    CHECK(bk_data_root(made, &node));
+    CHECK(bk_data_node_child(made, node, 0, &node));
+    EXPECT(bk_data_object_find(made, node, TEXT("href"), &node) == 1);
+    CHECK(bk_data_node_text(made, node, BUF));
+    EXPECT(is("/guide"));
+    CHECK(bk_rich_text_free(rich));
+    CHECK(bk_data_doc_free(made));
+    CHECK(bk_css_styles_free(styles));
+    CHECK(bk_data_doc_free(doc));
+    EXPECT(bk_css_styles_live_handles() == 0 && bk_css_cascade_live_handles() == 0);
+}
+
 int main(void) {
     html();
     encodings();
@@ -519,6 +597,7 @@ int main(void) {
     markdown();
     sites();
     pictures();
+    cascade();
     EXPECT(bk_data_doc_live_handles() == 0 && bk_data_reader_live_handles() == 0 && bk_url_live_handles() == 0);
     EXPECT(bk_css_selector_live_handles() == 0 && bk_encoding_stream_live_handles() == 0);
     puts("web smoke ok");

@@ -7943,6 +7943,41 @@ A rule of a style sheet, as text; a sheet is its rules joined. `properties` is a
 or selector can get out of its place: that is a `data.DataError`. `web.css_at(name, prelude="", properties=None, *inside)` makes an
 at-rule such as `@media`, `web.css_style_text(css)` the text for a `<style>` element.
 
+### web.Media(width=1280, height=720, *, scale=1, print=False, **features)
+
+The screen or paper that `@media` is about, in CSS pixels. Other features are named as in CSS with `_` for `-`: `hover="none"`,
+`prefers_color_scheme="dark"`; one that there is not is a `ValueError`. `width`, `height`, `scale`, `print` and `features` read them back.
+`matches(query)` says whether media queries are true there.
+
+### web.Cascade(media=None, *, browser=True)
+
+Style sheets in the order they count in, as a browser has them before it looks at a page. With `browser=False` it has no style sheet of HTML's own
+and does not mind HTML's old attributes.
+
+- `add(css, *, origin="author", media="", address="", files=None)`: a sheet, a `str` or a file's bytes. `origin` is `"author"`,
+  `"user"` or `"browser"`. `files` finds what `@import` asks for: a dict or a function from an address to a sheet or None. What it
+  raises comes out of the call, and nothing is added then.
+- `add_page(page, address="", files=None)`: what is in a page's `<style>`s, and the sheets it links to, from `files`.
+- `styles(document)`: a `web.Styles`, for the document as it is now.
+
+### web.Styles
+
+What each element of a `document` looks like: `styles[node]` is a `web.ComputedStyle`, a `KeyError` for what is no element or in a
+`<template>`; `get(node, default=None)`, `node in styles` and `len(styles)`. `rich_text(node=None)` gives the text of an element, or of all of the
+document, as a `web.RichPage`: `text`, a `text.RichText`, and `links`, a list of `web.TextLink` (`href`, `node`). A link's text is in a
+span whose tag is its place in that list from 1, and `link(tag)` finds it.
+
+### web.ComputedStyle
+
+An element's values as `getComputedStyle()` has them in browsers for what is not laid out: a mapping of property names to CSS text.
+Shorthands can be asked for but are not listed; `background` is not known.
+
+- `px(name, whole=None)`: a length in pixels, a percentage being of `whole`. `number(name)`: a plain number. `color(name="color")`: red, green, blue
+  and alpha, 0 to 1. Each is None for what is none.
+- `custom_properties()`: a dict. `text_style()`: what it says of text, a `text.Style`.
+- `declarations(name)`: the declarations that set a property, the strongest first: a list of `web.AppliedDeclaration` (`name`, `value`,
+  `important`, `selector`, `specificity`, `origin`, `layer`, `sheet`, `line`, `column`, `offset`).
+
 ### web.Templates(*, schemes=None, comments=False, **limits)
 
 Templates by name, which the [guide](web.md#making-pages-templates) describes. `add(name, text, context=None)`, `load(folder)`, `names`,

@@ -506,6 +506,12 @@ test = false
 doc = false
 
 [[bin]]
+name = "web_cascade_ffi_calls"
+path = "fuzz_targets/web_cascade_ffi_calls.rs"
+test = false
+doc = false
+
+[[bin]]
 name = "web_site"
 path = "fuzz_targets/web_site.rs"
 test = false

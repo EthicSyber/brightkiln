@@ -1,5 +1,5 @@
 """Web documents: the web's encodings, CSS as data, CSS selectors, URLs and international host names, each as browsers have them (0.37);
-and pages, style sheets, templates, clean HTML, Markdown, sites and pictures for them (0.38). HTML itself is a format of
+pages, style sheets, templates, clean HTML, Markdown, sites and pictures for them, and what each element of a page looks like (0.38). HTML itself is a format of
 `brightkiln.data`. A thin layer over the C calls ``bk_encoding_*``, ``bk_css_*``, ``bk_url_*``, ``bk_idna_*``, ``bk_html_*``, ``bk_templates_*``,
 ``bk_sanitizer_*``, ``bk_markdown_*``, ``bk_site_*`` and ``bk_web_*`` (Rust's ``brightkiln::web``).
 
@@ -21,7 +21,9 @@ from collections.abc import Mapping as _Mapping
 from ctypes import POINTER, Structure, c_char_p, c_int32, c_size_t, c_uint8, c_uint32, c_uint64, c_void_p
 
 from . import _L, _last_error
-from ._web_make import (  # (what makes things is in a file of its own)
+from ._web_cascade import (  # (each a file of its own)
+    AppliedDeclaration, Cascade, ComputedStyle, Media, RichPage, Styles, TextLink,)
+from ._web_make import (
     Built, Markdown, OutsideLink, Problem, Removed, Sanitizer,
     Site, SiteReport, Templates, TrustedHtml, WebFile, WebFiles,
     css_at, css_rule, css_style_text, el, make_icons, make_picture,
@@ -33,21 +35,28 @@ if not hasattr(_L, "bk_url_parse"):  # pragma: no cover - only for a library bui
     raise ImportError("this libbrightkiln was built without web documents (cargo feature \"html\")")
 
 __all__ = [
+    "AppliedDeclaration",
     "Built",
+    "Cascade",
+    "ComputedStyle",
     "Decoded",
     "Decoder",
     "Encoded",
     "Encoder",
     "Markdown",
+    "Media",
     "OutsideLink",
     "Problem",
     "Removed",
+    "RichPage",
     "Sanitizer",
     "Selector",
     "Site",
     "SiteReport",
     "Specificity",
+    "Styles",
     "Templates",
+    "TextLink",
     "TrustedHtml",
     "Url",
     "UrlError",
