@@ -96,6 +96,8 @@ C_ONLY = {
     "bk_ecs_field_index", "bk_ecs_event_field_index",
     # Python makes pages from data.Element objects, and reads trusted HTML in its place itself
     "bk_html_add_text", "bk_html_add_trusted",
+    # Python's Generator.integers takes any range, not only one from 0
+    "bk_random_below",
 }
 
 
@@ -130,7 +132,7 @@ for name, where in sorted(pubcrate.items()):
 # Calls that may return a value rather than a status: they cannot fail on a valid handle (0.36's audit).
 VALUE_CALLS = {
     "bk_adler32", "bk_audio_detect_format", "bk_audio_midi_frequency", "bk_crc32", "bk_display_cursor",
-    "bk_display_window_id", "bk_font_builtin_data", "bk_gpu_canvas_height", "bk_gpu_canvas_width",
+    "bk_display_window_id", "bk_fft_fast_length", "bk_font_builtin_data", "bk_gpu_canvas_height", "bk_gpu_canvas_width",
     "bk_gpu_image_height", "bk_gpu_image_width", "bk_gpu_window_cursor", "bk_gpu_window_id", "bk_img_step_count",
     "bk_img_view_live_threads", "bk_img_warning_count", "bk_key_count", "bk_last_error_message",
     "bk_surface_height", "bk_surface_pixels", "bk_surface_width", "bk_timers_count", "bk_timers_next_due",
