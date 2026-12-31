@@ -546,3 +546,9 @@ name = "num_npy"
 path = "fuzz_targets/num_npy.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "num_linalg"
+path = "fuzz_targets/num_linalg.rs"
+test = false
+doc = false

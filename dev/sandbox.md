@@ -2684,6 +2684,19 @@ GitHub). None of this applies on the maintainer's Mac.
 - The small crate of the section "The basic functions of `num`" no longer builds alone, as `npy.rs` needs `crate::compress`: depend on the whole crate with
   `--no-default-features`.
 
+## Linear algebra (0.39 4)
+
+- One Rust source for every processor: `fast` in `src/num/linalg/product.rs` calls a closure from a function compiled for AVX2, into which the compiler inlines it. No
+  fused multiplication (`mul_add`) anywhere in `num`: it rounds in another way.
+- The same bits can be checked here for ARM and for processors without AVX2: `apt-get update && apt-get install qemu-user gcc-aarch64-linux-gnu`, `rustup target add
+  aarch64-unknown-linux-gnu`, the linker and the runner (`qemu-aarch64 -L /usr/aarch64-linux-gnu`) in `CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_*`; and
+  `qemu-x86_64 -cpu Nehalem` on a test's program. `num_functions`, `num_array` and `num_linalg` pass on both.
+- A small crate that builds `num` in 20 s again: `#[path]` to `error.rs`, `num`, `compress` and `rng.rs`, with `Runner` copied less its two calls for rasters.
+- Balancing can make eigenvectors worse (random small matrices found it): `eig` multiplies out, and goes without if what is left is too large. LU is not scaled as a
+  whole, because small numbers beside large ones would be lost.
+- 500 x 500 here, ms (NumPy 2.6 in brackets): `inv` 26 (9), `qr` 41 (15), `eigh` 105 to 120 (25), `svd` 250 to 340 (57), `eig` 390 to 480 (198). A product of 1000 x 1000: 87 on
+  one thread, 40 on four, 200 without AVX2 (NumPy 30).
+
 ## Releases (0.36.1, 0.37.0, 0.38.0)
 
 - The version number is in `Cargo.toml`, `Cargo.lock`, `python/brightkiln/__init__.py` and `bk_version` in `src/lib.rs` (`test_core.py`

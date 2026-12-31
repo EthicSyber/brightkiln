@@ -1,13 +1,11 @@
-# piece 0.39 3: NumPy's files, and C and Python for 1 to 3
+# piece 0.39 4: linear algebra (Rust)
 features default
 doc num::
-test num_functions
+lib num::
+lib collide::
+test num_linalg
 test num_array
-test num_npy
-test ffi_num
-test api_conventions
-c num_smoke.c
-pytest test_num.py
+test num_functions
 pytest test_docs.py
 pytest test_site.py
 pytest test_wheel.py

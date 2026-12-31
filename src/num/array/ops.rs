@@ -33,7 +33,7 @@ impl<T: Element> Operand<T> for Array<T> {
 }
 
 /// The shape that two shapes go into.
-pub(super) fn both(a: &[usize], b: &[usize]) -> Result<Vec<usize>, NumError> {
+pub(in super::super) fn both(a: &[usize], b: &[usize]) -> Result<Vec<usize>, NumError> {
     let n = a.len().max(b.len());
     let at = |s: &[usize], i: usize| (i + s.len()).checked_sub(n).map_or(1, |i| s[i]);
     (0..n)
@@ -47,7 +47,7 @@ pub(super) fn both(a: &[usize], b: &[usize]) -> Result<Vec<usize>, NumError> {
 }
 
 /// What went wrong with whole numbers, as an error.
-pub(super) fn fine<T: Element>(t: Trouble, what: &str) -> Result<(), NumError> {
+pub(in super::super) fn fine<T: Element>(t: Trouble, what: &str) -> Result<(), NumError> {
     let (ty, [overflow, zero, negative]) = (T::dtype(), t.all());
     if zero {
         return Err(NumError::invalid(format!("{what}: a whole number ({ty}) divided by 0")));

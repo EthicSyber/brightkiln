@@ -1,6 +1,7 @@
 //! What an array can hold: booleans, whole numbers, floating-point numbers and complex numbers.
 
-use super::math;
+use super::linalg::product::{self, Job};
+use super::{math, NumError};
 use std::cmp::Ordering;
 use std::fmt;
 use std::ops::{Add, Div, Mul, Neg, Sub};
@@ -442,6 +443,12 @@ pub trait Number: Element {
     /// The sum of `n` numbers.
     #[doc(hidden)]
     fn sum_of(n: usize, get: impl Fn(usize) -> Self, t: &mut Trouble) -> Self::Sum;
+    /// A product of two matrices added to `out`.
+    #[doc(hidden)]
+    fn product(job: &Job<Self>, out: &mut [Self], t: &mut Trouble) -> Result<(), NumError> {
+        product::rows(job, out, t);
+        Ok(())
+    }
 }
 
 /// Numbers in an order: all but `bool` and complex numbers.
@@ -684,7 +691,7 @@ pub(super) fn pairwise(n: usize, get: &impl Fn(usize) -> f64) -> f64 {
 }
 
 macro_rules! float {
-    ($($t:ident $d:ident $c:ident),*) => {$(
+    ($($t:ident $d:ident $c:ident $n:literal),*) => {$(
         impl Element for $t {
             fn dtype() -> DType {
                 DType::$d
@@ -714,6 +721,9 @@ macro_rules! float {
             #[inline(always)]
             fn sum_of(n: usize, get: impl Fn(usize) -> $t, _: &mut Trouble) -> $t {
                 pairwise(n, &|i| get(i).into()) as $t
+            }
+            fn product(job: &Job<$t>, out: &mut [$t], _: &mut Trouble) -> Result<(), NumError> {
+                product::tiles::<$t, $n>(job, out)
             }
         }
         impl Real for $t {
@@ -796,8 +806,11 @@ macro_rules! float {
             fn sum_of(n: usize, get: impl Fn(usize) -> Self, _: &mut Trouble) -> Self {
                 Complex::new(pairwise(n, &|i| get(i).re.into()) as $t, pairwise(n, &|i| get(i).im.into()) as $t)
             }
+            fn product(job: &Job<Self>, out: &mut [Self], _: &mut Trouble) -> Result<(), NumError> {
+                product::complex::<$t, $n>(job, out)
+            }
         }
         impl Field for Complex<$t> {}
     )*};
 }
-float!(f32 F32 C64, f64 F64 C128);
+float!(f32 F32 C64 16, f64 F64 C128 8);

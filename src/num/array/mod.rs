@@ -2,7 +2,7 @@
 
 mod make;
 mod maths;
-mod ops;
+pub(super) mod ops;
 mod reduce;
 mod show;
 mod slice;
@@ -267,7 +267,7 @@ impl<T: Element> Array<T> {
     }
 
     /// The elements in order, as a slice: these, or a copy.
-    fn ordered(&self) -> Result<std::borrow::Cow<'_, [T]>, NumError> {
+    pub(super) fn ordered(&self) -> Result<std::borrow::Cow<'_, [T]>, NumError> {
         Ok(match self.as_slice() {
             Some(s) => s.into(),
             None => self.try_vec()?.into(),

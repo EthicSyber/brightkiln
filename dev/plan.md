@@ -18,7 +18,8 @@ follow NumPy; integer overflow is an error, with separate wrapping calls; PCG64 
 2. **Arrays** (written): 13 element types, slicing, broadcasting, arithmetic, reductions, sorting. Slices are copied when one side is
    changed (Claude's choice, not the user's: NumPy's change the array they come from); Python must do the same in 3.
 3. **`.npy` and `.npz`**, and C and Python for 1 to 3 (written). Python uses NumPy's names, Rust and C ours (`ln`, `running_sum`).
-4. **Linear algebra**, small vectors and matrices (`collide::Vec2` moves to `num` and keeps its name there), the AVX2 paths.
+4. **Linear algebra** (written), small vectors and matrices, the AVX2 path. Matrices only: no stacks of them but in `matmul`. For piece 8: NumPy's `full_matrices`
+   is on by default, ours is an argument that has to be given; a nearly singular matrix is an error where NumPy gives numbers.
 5. **FFT and convolution**, with audio on them.
 6. **Random numbers and statistics**, seeded noise (Perlin-style and layered, 1 to 3 dimensions), running statistics.
 7. **Numerical methods**: roots, minimization, integration, interpolation, splines.

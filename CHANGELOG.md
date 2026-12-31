@@ -14,7 +14,11 @@
   Nothing panics, and sums do not depend on how an array lies in memory.
 - NumPy's files: `num::npy` reads and writes `.npy` and `.npz` files of every type that arrays hold, in either byte order, with the bytes
   NumPy writes; nothing in a file is ever run. `num::AnyArray` is an array whose type is known only at run time.
-- All of it from C (`bk_num_*`, `bk_array_*`, `bk_npy_*`, `bk_npz_*`) and Python (`brightkiln.num`, with NumPy's names; `numpy.asarray` and
+- Linear algebra (Rust; C and Python follow in this version): `Array::matmul`, and in `num::linalg` equations solved, least squares, inverses, determinants, the LU, Cholesky, QR and
+  singular value decompositions, eigenvalues of symmetric and other matrices, rank, pseudo-inverse, condition number and norms, for real and complex numbers.
+  A matrix too nearly singular for a solution to mean anything is an error. Large products use AVX2 where the processor has it, and all its cores; results are the same bits
+  with and without. `Vec3`, `Vec4` and `Mat2` to `Mat4` are small vectors and matrices for geometry, beside `Vec2`, which moved to `num` and keeps its name in `collide`.
+- The functions, arrays and files are in C (`bk_num_*`, `bk_array_*`, `bk_npy_*`, `bk_npz_*`) and Python (`brightkiln.num`, with NumPy's names; `numpy.asarray` and
   `num.array` go from one to the other, and NumPy is not needed).
 
 ## 0.38.0 (2026-12-31)
