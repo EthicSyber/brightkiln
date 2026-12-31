@@ -1,8 +1,13 @@
-# piece 0.39 2: arrays (Rust)
+# piece 0.39 3: NumPy's files, and C and Python for 1 to 3
 features default
 doc num::
 test num_functions
 test num_array
+test num_npy
+test ffi_num
+test api_conventions
+c num_smoke.c
+pytest test_num.py
 pytest test_docs.py
 pytest test_site.py
 pytest test_wheel.py

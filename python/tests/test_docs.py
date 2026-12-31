@@ -23,7 +23,7 @@ import sys
 import pytest
 
 import brightkiln as bk
-from brightkiln import actions, audio, browse, camera, collide, compress, data, ecs, editor, gamepad, gpu, imaging, particles, platform, text, tiles, ui, unicode, web
+from brightkiln import actions, audio, browse, camera, collide, compress, data, ecs, editor, gamepad, gpu, imaging, num, particles, platform, text, tiles, ui, unicode, web
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 DOCS = os.path.join(ROOT, "docs")
@@ -327,6 +327,7 @@ PUBLIC = [
     ("imaging.Document", imaging.Document), ("imaging.Layer", imaging.Layer), ("imaging.Renderer", imaging.Renderer),
     ("imaging.View", imaging.View), ("imaging.Profile", imaging.Profile), ("imaging.Transform", imaging.Transform),
     ("imaging.Curve", imaging.Curve),
+    ("Array", num.Array), ("Npz", num.Npz),
     ("text.Style", text.Style), ("text.RichText", text.RichText), ("text.FontSet", text.FontSet),
     ("text.Layout", text.Layout),
 ]
@@ -406,6 +407,8 @@ def test_the_reference_describes_every_public_name():
                           and f.__module__ == compress.__name__]
     missing += [f"compress.{n}" for n in compress_functions + ["CompressError", "ZipEntry", "ZipReader", "ZipWriter"]
                 if f"compress.{n}" not in reference]
+    missing += [f"num.{n}" for n, f in vars(num).items() if not n.startswith("_") and getattr(f, "__module__", "") == num.__name__
+                and f"num.{n}" not in reference]
     # imaging: every exported name (classes, records, functions, presets) and PixelFormat's own properties
     missing += [f"imaging.{n}" for n in imaging.__all__ if f"imaging.{n}" not in reference]
     missing += [f"browse.{n}" for n in browse.__all__ if f"browse.{n}" not in reference]

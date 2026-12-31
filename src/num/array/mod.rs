@@ -62,7 +62,7 @@ pub struct Array<T: Element> {
 }
 
 /// How many elements a shape has, if that and their bytes can be counted.
-fn count(shape: &[usize], size: usize) -> Result<usize, NumError> {
+pub(super) fn count(shape: &[usize], size: usize) -> Result<usize, NumError> {
     if shape.len() > MAX_NDIM {
         return Err(NumError::new(ErrorKind::Limit, format!("{} dimensions are more than {MAX_NDIM}", shape.len())));
     }
@@ -80,7 +80,7 @@ fn count(shape: &[usize], size: usize) -> Result<usize, NumError> {
 }
 
 /// Room for `n` elements, or an error if there is not that much memory.
-fn room<T>(n: usize) -> Result<Vec<T>, NumError> {
+pub(super) fn room<T>(n: usize) -> Result<Vec<T>, NumError> {
     let mut v = Vec::new();
     v.try_reserve_exact(n)
         .map_err(|_| NumError::new(ErrorKind::Limit, format!("there is no memory for {n} elements")))?;
@@ -99,7 +99,7 @@ fn in_order(shape: &[usize]) -> Vec<isize> {
 }
 
 /// An axis from 0, of `ndim`.
-fn axis_of(axis: isize, ndim: usize) -> Result<usize, NumError> {
+pub(super) fn axis_of(axis: isize, ndim: usize) -> Result<usize, NumError> {
     let n = ndim as isize;
     if (-n..n).contains(&axis) {
         return Ok(axis.rem_euclid(n) as usize);

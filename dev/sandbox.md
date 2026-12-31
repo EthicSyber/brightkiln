@@ -2672,6 +2672,18 @@ GitHub). None of this applies on the maintainer's Mac.
 - A million elements here (NumPy 2.6 in brackets), ms: `f64` sum of two arrays 0.6 (0.8), checked `i32` 0.4 (0.3, unchecked), `sum` 0.4 (0.3), `sum` over
   axis 0 1.1 (0.3), `sin` 36 (9), sorting columns about 40 (9). `cargo test --release --test num_array -- --ignored --nocapture`.
 
+## NumPy's files, C and Python for arrays (0.39 3)
+
+- `AnyArray` (`src/num/any.rs`) does everything C and Python need; `ffi_num.rs` only checks pointers and numbers. A new operation is a case in
+  `Binary`, `Unary` or `Reduction` there, a constant in `ffi_num.rs`, and a line in `num.py`.
+- In `num.py` pass the `Array` itself to a C call, never `a._h`: a temporary array would be freed before the call. Its `argtypes` entry `_A`
+  takes the handle out while the call holds the array.
+- `tests/support/num_calls.rs` drives the C API from bytes for `tests/ffi_num.rs` and the fuzz target `num_ffi_calls`.
+  About 111,000 programs in 90 seconds on four cores, clean, and 1.5 million files for `num_npy` in 60. The programs keep away from shapes with a 0
+  beside a huge number: their sums ask the system for that much memory, which AddressSanitizer reports and a Mac might even give.
+- The small crate of the section "The basic functions of `num`" no longer builds alone, as `npy.rs` needs `crate::compress`: depend on the whole crate with
+  `--no-default-features`.
+
 ## Releases (0.36.1, 0.37.0, 0.38.0)
 
 - The version number is in `Cargo.toml`, `Cargo.lock`, `python/brightkiln/__init__.py` and `bk_version` in `src/lib.rs` (`test_core.py`

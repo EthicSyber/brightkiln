@@ -241,6 +241,10 @@ mod sealed {
         fn from_wide_clamped(w: Wide) -> Self;
         /// How it is shown in an array: the shortest digits that give the number back, very large and small ones with an exponent.
         fn text(self) -> String;
+        /// The value from its bytes, as many as it takes, the last first if `swap`.
+        fn from_bytes(bytes: &[u8], swap: bool) -> Self;
+        /// Puts its bytes at the end, the lowest first.
+        fn put_bytes(self, out: &mut Vec<u8>);
     }
 
     impl Sealed for bool {
@@ -262,6 +266,14 @@ mod sealed {
         }
         fn text(self) -> String {
             self.to_string()
+        }
+        #[inline(always)]
+        fn from_bytes(bytes: &[u8], _: bool) -> bool {
+            bytes.first().is_some_and(|&b| b != 0)
+        }
+        #[inline(always)]
+        fn put_bytes(self, out: &mut Vec<u8>) {
+            out.push(self.into());
         }
     }
 
@@ -295,6 +307,15 @@ mod sealed {
                 fn text(self) -> String {
                     self.to_string()
                 }
+                #[inline(always)]
+                fn from_bytes(bytes: &[u8], swap: bool) -> $t {
+                    let b = bytes.first_chunk().copied().unwrap_or_default();
+                    if swap { <$t>::from_be_bytes(b) } else { <$t>::from_le_bytes(b) }
+                }
+                #[inline(always)]
+                fn put_bytes(self, out: &mut Vec<u8>) {
+                    out.extend_from_slice(&self.to_le_bytes());
+                }
             }
         )*};
     }
@@ -324,6 +345,15 @@ mod sealed {
                 fn text(self) -> String {
                     format!("{self:?}")
                 }
+                #[inline(always)]
+                fn from_bytes(bytes: &[u8], swap: bool) -> $t {
+                    let b = bytes.first_chunk().copied().unwrap_or_default();
+                    if swap { <$t>::from_be_bytes(b) } else { <$t>::from_le_bytes(b) }
+                }
+                #[inline(always)]
+                fn put_bytes(self, out: &mut Vec<u8>) {
+                    out.extend_from_slice(&self.to_le_bytes());
+                }
             }
             impl Sealed for Complex<$t> {
                 #[inline(always)]
@@ -345,6 +375,16 @@ mod sealed {
                 fn text(self) -> String {
                     let im = self.im.text();
                     format!("{}{}{im}i", self.re.text(), if im.starts_with('-') { "" } else { "+" })
+                }
+                #[inline(always)]
+                fn from_bytes(bytes: &[u8], swap: bool) -> Self {
+                    let (re, im) = bytes.split_at(bytes.len().min(size_of::<$t>()));
+                    Complex::new(<$t>::from_bytes(re, swap), <$t>::from_bytes(im, swap))
+                }
+                #[inline(always)]
+                fn put_bytes(self, out: &mut Vec<u8>) {
+                    self.re.put_bytes(out);
+                    self.im.put_bytes(out);
                 }
             }
         )*};

@@ -534,3 +534,15 @@ name = "num_array"
 path = "fuzz_targets/num_array.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "num_ffi_calls"
+path = "fuzz_targets/num_ffi_calls.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "num_npy"
+path = "fuzz_targets/num_npy.rs"
+test = false
+doc = false

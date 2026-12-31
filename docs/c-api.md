@@ -45,7 +45,7 @@ documents](#web-documents) want `-DBK_HTML`.
   `bk_timers_live_handles`), windows (`bk_display_live_handles`, `bk_gpu_window_live_handles`), GPU contexts,
   canvases and images (`bk_gpu_context_live_handles`, `bk_gpu_canvas_live_handles`, `bk_gpu_image_live_handles`),
   byte buffers the library handed out (`bk_buffer_live_handles`), and every other area's objects (audio, gamepads,
-  actions, collision, cameras, tiles, particles, the UI, the ECS, data, compress and zip, imaging). A window's
+  actions, collision, cameras, tiles, particles, the UI, the ECS, data, compress and zip, imaging, arrays). A window's
   surface or canvas is a handle the window owns: `bk_surface_free` and `bk_gpu_canvas_free` refuse it
   (`BK_ERR_INVALID`), and it goes when its window is closed. Each call looks its handles up and, for most kinds,
   locks the object for the call: a few nanoseconds that matter only for the tiniest calls (`bk_surface_set_pixel`
@@ -4239,6 +4239,89 @@ int main(void) {
 }
 ```
 
+## Numerics
+
+brightkiln's own numerical library (`brightkiln::num`, 0.39), always built: functions with the same bits on every
+system, arrays of numbers in any number of dimensions, and NumPy's files.
+
+**Functions** of `double`s, which take and give plain values: NaN goes through, and where there is no answer the
+answer is NaN. `bk_num_exp`, `bk_num_exp2`, `bk_num_exp10`, `bk_num_exp_m1` (`exp(x) - 1`), `bk_num_ln`,
+`bk_num_log2`, `bk_num_log10`, `bk_num_ln_1p` (`ln(1 + x)`), `bk_num_pow`, `bk_num_cbrt`, `bk_num_hypot`; of angles in
+radians `bk_num_sin`, `bk_num_cos`, `bk_num_tan`, and in half turns `bk_num_sin_pi`, `bk_num_cos_pi`; back to angles
+`bk_num_asin`, `bk_num_acos`, `bk_num_atan`, `bk_num_atan2(y, x)`; `bk_num_sinh`, `bk_num_cosh`, `bk_num_tanh`,
+`bk_num_asinh`, `bk_num_acosh`, `bk_num_atanh`; and for statistics `bk_num_erf`, `bk_num_erfc`, `bk_num_gamma`,
+`bk_num_ln_gamma`, `bk_num_beta`, `bk_num_ln_beta`, and the incomplete ones as parts of the whole, `bk_num_gamma_p`,
+`bk_num_gamma_q` and `bk_num_beta_inc`.
+
+**Arrays.** A `BkArray` holds numbers of one type, a `BK_DTYPE_*`: `_BOOL`, `_I8` to `_I64`, `_U8` to `_U64`, `_F32`,
+`_F64`, and the complex `_C64` and `_C128`, in up to 64 dimensions. Every call that makes one gives it through its last
+argument, to be freed with `bk_array_free`; `bk_array_live_handles` counts those not freed.
+
+```c
+#include "brightkiln.h"
+#include <stdio.h>
+
+int main(void) {
+  /* two rows of three; each less the mean of its column */
+  const double numbers[6] = {1, 2, 3, 4, 5, 9};
+  const size_t shape[2] = {2, 3};
+  const int64_t down = 0;
+  BkArray *table = NULL, *means = NULL, *off = NULL, *last = NULL;
+  int32_t ok = bk_array_new(BK_DTYPE_F64, shape, 2, numbers, &table);
+  if (ok >= 0) ok = bk_array_reduce(BK_ARRAY_MEAN, table, &down, 0, &means);
+  if (ok >= 0) ok = bk_array_binary(BK_ARRAY_SUB, table, means, &off);
+
+  /* the last column of that: every row, and place -1 */
+  const BkSlice column[2] = {{BK_SLICE_ALL, 0, 0, 0}, {BK_SLICE_AT, -1, 0, 0}};
+  if (ok >= 0) ok = bk_array_slice(off, column, 2, &last);
+  double got[2] = {0, 0};
+  if (ok >= 0) ok = bk_array_read(last, got, sizeof got);
+  printf("%g %g\n", got[0], got[1]); /* -3 3 */
+
+  bk_array_free(last);
+  bk_array_free(off);
+  bk_array_free(means);
+  bk_array_free(table);
+  return ok >= 0 && got[0] == -3 && got[1] == 3 ? 0 : 1;
+}
+```
+
+- **An array is a value.** `bk_array_clone` and the calls that pick or turn (`bk_array_slice`, `bk_array_permute` and
+  so on) copy no numbers, but a later change to one array never shows in another. Two calls change an array:
+  `bk_array_assign` a part of it, and `bk_array_assign_where` where a mask is true.
+- **Shapes are matched as NumPy does**, from the last axis: an axis of length 1, or one that is not there, is repeated.
+  Shapes that do not match are `BK_ERR_INVALID`. An `axis` below 0 counts from the last.
+- **Whole numbers never go wrong quietly.** One that does not fit its type is `BK_ERR_LIMIT`, a division by 0
+  `BK_ERR_INVALID`; `BK_ARRAY_WRAPPING_ADD`, `_WRAPPING_SUB` and `_WRAPPING_MUL` wrap. Arrays of two types are worked on
+  in the type NumPy would take.
+- **Making them:** `bk_array_new` from elements in memory (or zeros, for a null pointer), `bk_array_full` (one value),
+  `bk_array_arange`, `bk_array_linspace`, `bk_array_eye`, and `bk_array_cast` into another type (`clamp` for the nearest
+  number that fits, in place of an error).
+- **Reading them:** `bk_array_info` (`BkArrayInfo`: type, shape, number of elements, size of one), `bk_array_read` (all
+  elements in order, into your memory), `bk_array_text` (as text, long ones shortened), `bk_array_same`.
+- **Counting:** `bk_array_binary` with a `BK_ARRAY_*` below 100 (`_ADD` to `_POW`, `_MINIMUM`, `_MAXIMUM`, comparisons,
+  `_AND`, `_OR`, `_XOR`, and the functions of two numbers), `bk_array_unary` with one from 100 (`_NEG`, `_ABS`, `_NOT`,
+  roundings, `_SQRT` and the functions of one number), `bk_array_reduce` with one from 200 (`_SUM`, `_PRODUCT`, `_MEAN`,
+  `_VAR`, `_STD`, `_MIN`, `_MAX`, `_ARGMIN`, `_ARGMAX`, `_ANY`, `_ALL`, `_COUNT`; a null `axis` is the whole array),
+  `bk_array_running` (sums or products so far), and `bk_array_close` (equal but for rounding).
+- **Sorting:** `bk_array_sort` and `bk_array_argsort` along an axis (NaN last, equal ones in their order),
+  `bk_array_unique` with how often each is there, and `bk_array_search_sorted`.
+- **Shapes:** `bk_array_reshape`, `bk_array_permute`, `bk_array_swap_axes`, `bk_array_flip`, `bk_array_roll`,
+  `bk_array_insert_axis`, `bk_array_remove_axis`, `bk_array_broadcast_to`, `bk_array_diagonal`, `bk_array_concat` and
+  `bk_array_stack`.
+- **Parts:** `bk_array_slice` with one `BkSlice` an axis (`BK_SLICE_ALL`, `_AT`, `_RANGE`, `_NEW`, `_REST`; ends may be
+  `BK_SLICE_OPEN`), `bk_array_take` (places along an axis), `bk_array_select` (where a mask is true),
+  `bk_array_choose` (from one array or another by a mask) and `bk_array_places` (where the elements are not 0).
+
+**NumPy's files.** `bk_npy_read` (bytes) and `bk_npy_load` (a path) read an `.npy` file of any of the 13 types, in either
+byte order and either order of axes; `bk_npy_write` gives the same bytes as NumPy 2 (free them with `bk_buffer_free`), and
+`bk_npy_save` writes them to a path. Files with Python objects or records are `BK_ERR_UNSUPPORTED`: nothing in a file is
+ever run. An `.npz` file, arrays by name in a zip archive, opens with `bk_npz_open` or `bk_npz_from_bytes` (`max_bytes`
+limits what is unpacked) as a `BkNpz`: `bk_npz_count`, `bk_npz_name`, `bk_npz_read`, freed with `bk_npz_free` and counted
+by `bk_npz_live_handles`. `bk_npz_write` and `bk_npz_save` make one, stored or compressed.
+
+`tests/c/num_smoke.c` shows most of it.
+
 ## Compression and zip archives
 
 The compress calls reach `brightkiln::compress`: DEFLATE in the raw, zlib and gzip wrappers, CRC-32 and Adler-32,
@@ -4731,6 +4814,8 @@ These are compiled and run by the test suite on every change:
 - `tests/c/compress_smoke.c`: compression and zip archives: DEFLATE in three wrappers and the checksums, an archive
   with a stored mimetype first, options, a directory and a comment, read back, a raw copy renamed, a damaged CRC
   with its kind, a safe path.
+- `tests/c/num_smoke.c`: numerics: a few functions, arrays made, reduced, sliced, assigned to and wrapped, and `.npy` and
+  `.npz` files written and read back.
 - `tests/c/data_smoke.c`: data formats: parsing and navigating, building and writing, an error's position, a
   streaming reader fed a byte at a time, one document per CSV row, a streaming writer, and a component to data and
   back.

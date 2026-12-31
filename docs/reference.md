@@ -23,6 +23,7 @@ Contents, in the tutorial's order:
 - Entities: [ecs](#ecs)
 - Data formats: [data](#data)
 - Web documents: [web](#web)
+- Numerics: [num](#num)
 - Compression and zip archives: [compress](#compress)
 - Images: [imaging](#imaging)
 - Sound: [audio](#audio), [AudioBuffer](#audiobuffer), [Mixer](#mixer), [Effects](#effects),
@@ -47,7 +48,7 @@ import brightkiln as bk
 - **Targets.** Wherever a function takes a *target* it accepts a `Surface` or a `gpu.Canvas`.
 - **Errors.** Problems reported by the native library raise `BrightkilnError` (a `RuntimeError`), with the
   library's explanation in the message. Each module's own errors subclass it (`imaging.ImagingError`,
-  `data.DataError`, `compress.CompressError`, `text.TextError`, `ecs.WorldTextError`, `audio.AudioError`,
+  `data.DataError`, `compress.CompressError`, `num.NumError`, `text.TextError`, `ecs.WorldTextError`, `audio.AudioError`,
   `WindowError`, `InputError`); those about bad input are also `ValueError`s. `audio.AudioError`, `WindowError`
   and `InputError` carry `kind` (`"invalid"`, `"io"`, `"decode"`, `"unsupported"`, `"limit"`, `"device"`,
   `"display"`, `"cancelled"`, ...) and `code` (the C status).
@@ -8124,6 +8125,146 @@ and `check_length`. `web.host_to_unicode(name, *, strict=False, ...)` gives `(te
 ### web.punycode_encode(text)
 
 Punycode without `xn--`; `web.punycode_decode(code)` reads it.
+
+## num
+
+`from brightkiln import num`: numerics (0.39). Functions with the same bits on every system, arrays of numbers in any
+number of dimensions, and NumPy's files: the Python face of `brightkiln::num` (the C `bk_num_*`, `bk_array_*`,
+`bk_npy_*` and `bk_npz_*`). NumPy is not needed; what both have goes by NumPy's names and rules.
+
+```python
+from brightkiln import num
+
+table = num.array([[1.0, 2.0, 3.0], [4.0, 5.0, 9.0]])
+off = table - table.mean(axis=0)               # each row less the mean of the columns
+assert off[:, -1].tolist() == [-3.0, 3.0]
+off[off < 0] = 0
+num.save("off.npy", off)                       # numpy.load reads it too
+assert num.load("off.npy").same(off)
+```
+
+Three things differ from NumPy:
+
+- **An array is a value.** `b = a[0]` copies no numbers, but a change to `b` never shows in `a`; `a[0] = b` puts it back.
+- **Whole numbers never go wrong quietly.** One that does not fit its type, or a division by 0, is a `num.NumError`.
+  `num.wrapping_add` and its like wrap.
+- **A float does not go into an array of whole numbers** unless asked: `Array.astype` cuts it off.
+
+Types go by NumPy's names: `"bool"`, `"int8"` to `"int64"`, `"uint8"` to `"uint64"`, `"float32"`, `"float64"`,
+`"complex64"`, `"complex128"`; `bool`, `int`, `float`, `complex` and NumPy's own types are taken too. Wherever a function
+takes an array it takes numbers and lists as well. An `axis` below 0 counts from the last.
+
+### num.NumError
+
+What cannot be worked out, or a file that cannot be read: a `BrightkilnError` and a `ValueError`. `kind` is `"invalid"`
+(shapes that do not match, a place that is not there, a division of whole numbers by 0), `"limit"` (a whole number that
+does not fit, or no memory), `"decode"` (a damaged file), `"unsupported"` (a file with things that are not read) or `"io"`.
+
+### num.array(data, dtype=None)
+
+An `Array` from a number, lists in lists, another array, or anything with the buffer protocol (NumPy's arrays, `bytes`,
+`array.array`). Without `dtype`, booleans give `"bool"`, whole numbers `"int64"`, floats `"float64"`, complex numbers
+`"complex128"`, and a buffer its own type.
+
+### num.zeros(shape, dtype="float64"), num.ones(shape, dtype="float64"), num.full(shape, value, dtype=None)
+
+Arrays of one value. `shape` is a length or several.
+
+### num.eye(n, dtype="float64")
+
+A square table with ones from the top left to the bottom right.
+
+### num.arange(start, stop=None, step=1, dtype=None), num.linspace(start, stop, n=50, dtype="float64")
+
+The numbers from `start` up to but not including `stop`, `step` apart; or `n` numbers evenly apart, both ends included.
+
+### num.Array
+
+Made by the functions above. `+ - * / // % **`, comparisons, `& | ^ ~` and `abs` go element by element, and match
+shapes as NumPy does. `a[1]`, `a[:, -1]`, `a[::2, None]` and `a[..., 0]` are parts, `a[a > 0]` the elements where a mask is
+true, and `a[[2, 0]]` rows by their places; all can be assigned to but the last. A part with no axes left is a Python
+number. `len`, `in` and `for` go along the first axis, `str` shortens long arrays, and `numpy.asarray(a)` copies one to NumPy.
+
+- `Array.dtype`, `Array.shape`, `Array.ndim`, `Array.size`: the type by its name, the length of each axis, how many axes
+  and how many elements.
+- `Array.T`: the axes in the opposite order. `Array.real`, `Array.imag`: the parts of complex numbers.
+- `Array.tolist()`: Python numbers, lists in lists. `Array.item()`: the one element there is. `Array.tobytes()`: the
+  elements' bytes in order.
+- `Array.copy()`, `Array.same(other)`: the same type, shape and elements?
+- `Array.astype(dtype, clamp=False)`: the same numbers in another type, fractions cut off. One that does not fit is a
+  `NumError`, or with `clamp=True` the nearest that does (NaN: 0).
+- `Array.reshape(*shape)` (one length can be -1: it is worked out), `Array.flatten()`, `Array.transpose(*axes)`,
+  `Array.swapaxes(a, b)`, `Array.squeeze(axis=None)`.
+- `Array.take(places, axis=0)`: parts by their places. `Array.diagonal(k=0)`: `k` columns to the right.
+- Of the whole array or along an `axis`: `Array.sum`, `Array.prod`, `Array.mean`, `Array.min`, `Array.max`,
+  `Array.argmin`, `Array.argmax`, `Array.any`, `Array.all`, and `Array.var(axis=None, ddof=0)` and
+  `Array.std(axis=None, ddof=0)`, which divide by the number of elements less `ddof`. NaN goes through all of them.
+- `Array.cumsum(axis=None)`, `Array.cumprod(axis=None)`: the sums and products so far.
+- `Array.round()` (halfway between two, the even one), `Array.clip(low=None, high=None)`, `Array.conj()`.
+- `Array.live_handles()`: how many arrays are alive, for finding leaks.
+
+### num.concat(arrays, axis=0), num.stack(arrays, axis=0)
+
+Arrays one after the other along an axis, or side by side along a new one.
+
+### num.flip(a, axis=0), num.roll(a, by, axis=0), num.expand_dims(a, axis), num.broadcast_to(a, shape)
+
+The elements in the opposite order; moved on, those that leave coming in at the other end; with a new axis of length 1;
+or repeated to fill a larger shape.
+
+### num.sort(a, axis=-1), num.argsort(a, axis=-1)
+
+The elements along an axis in order, or the places they come from. NaN comes last, and equal ones keep their order.
+
+### num.unique(a, counts=False), num.searchsorted(a, values, side="left")
+
+The different elements in order, with `counts=True` also how often each is there; and where `values` go into a sorted
+list, before their equals or after them (`side="right"`).
+
+### num.where(mask, yes, no), num.nonzero(a), num.count_nonzero(a, axis=None)
+
+One or the other by a mask; the places that are not 0, a row for each (NumPy's `argwhere`); and how many there are.
+
+### num.isclose(a, b, rtol=1e-05, atol=1e-08), num.allclose(a, b, rtol=1e-05, atol=1e-08)
+
+Where, or whether everywhere, `a` is within `atol + rtol * abs(b)` of `b`.
+
+### num.minimum(a, b), num.maximum(a, b)
+
+The smaller or larger of each two; NaN if one is.
+
+### num.wrapping_add(a, b), num.wrapping_sub(a, b), num.wrapping_mul(a, b)
+
+Sums, differences and products of whole numbers, wrapped around where they do not fit.
+
+### Functions of numbers and arrays
+
+Each takes a number and gives a `float`, or takes an array and gives one. `num.sqrt`, `num.exp` and `num.log` take complex
+numbers too. Where there is no answer, it is NaN.
+
+- `num.sqrt`, `num.cbrt`, `num.hypot`, `num.pow`, `num.exp`, `num.exp2`, `num.exp10`, `num.expm1` (`exp(x) - 1`), `num.log`, `num.log2`, `num.log10`,
+  `num.log1p` (`log(1 + x)`).
+- `num.sin`, `num.cos`, `num.tan`, `num.asin`, `num.acos`, `num.atan`, `num.atan2(y, x)`; `num.sin_pi` and `num.cos_pi` of half turns, exact
+  at whole numbers; `num.sinh`, `num.cosh`, `num.tanh`, `num.asinh`, `num.acosh`, `num.atanh`.
+- `num.erf`, `num.erfc`, `num.gamma`, `num.ln_gamma`, `num.beta(a, b)`, `num.ln_beta(a, b)`, and the incomplete ones as
+  parts of the whole: `num.gamma_p(a, x)`, `num.gamma_q(a, x)`, `num.beta_inc(a, b, x)` (three numbers).
+- `num.floor`, `num.ceil`, `num.trunc`, `num.isnan`, `num.isfinite`, `num.angle` (of complex numbers).
+
+### num.save(path, a), num.load(file, max_bytes=None)
+
+An `.npy` file written, with the bytes NumPy 2 would write, and an `.npy` or `.npz` file read, from a path or from
+`bytes`. Which of the two it is says the file, not its name. Nothing in a file is ever run: files with Python objects are a
+`NumError`. `max_bytes` limits what an `.npz` file unpacks to.
+
+### num.Npz
+
+An `.npz` file open for reading, a mapping of names to arrays, each read when it is asked for: `npz["x"]`, `list(npz)`,
+`with num.load(path) as npz`. `Npz.keys()`, `Npz.values()`,
+`Npz.items()` and `Npz.get(name, default=None)` are a dictionary's. `Npz.close()` closes it, and `Npz.live_handles()` counts the open ones.
+
+### num.save_npz(path, arrays, compressed=False), num.npz_bytes(arrays, compressed=False), num.npy_bytes(a)
+
+An `.npz` file from a mapping of names to arrays, and either kind of file as `bytes`.
 
 ## compress
 

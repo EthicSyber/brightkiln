@@ -5411,6 +5411,501 @@
  */
 #define BK_GRAB_LOCKED 2
 
+/**
+ * The types of an array's elements (`BkArrayInfo.dtype`): a `bool`, one byte, 0 or 1.
+ */
+#define BK_DTYPE_BOOL 0
+
+/**
+ * `int8_t`.
+ */
+#define BK_DTYPE_I8 1
+
+/**
+ * `int16_t`.
+ */
+#define BK_DTYPE_I16 2
+
+/**
+ * `int32_t`.
+ */
+#define BK_DTYPE_I32 3
+
+/**
+ * `int64_t`.
+ */
+#define BK_DTYPE_I64 4
+
+/**
+ * `uint8_t`.
+ */
+#define BK_DTYPE_U8 5
+
+/**
+ * `uint16_t`.
+ */
+#define BK_DTYPE_U16 6
+
+/**
+ * `uint32_t`.
+ */
+#define BK_DTYPE_U32 7
+
+/**
+ * `uint64_t`.
+ */
+#define BK_DTYPE_U64 8
+
+/**
+ * `float`.
+ */
+#define BK_DTYPE_F32 9
+
+/**
+ * `double`.
+ */
+#define BK_DTYPE_F64 10
+
+/**
+ * A complex number: two `float`s, the real part first.
+ */
+#define BK_DTYPE_C64 11
+
+/**
+ * A complex number: two `double`s.
+ */
+#define BK_DTYPE_C128 12
+
+/**
+ * What `bk_array_binary` does: the sums. A whole number that does not fit its type is `BK_ERR_LIMIT`, here and in the next six.
+ */
+#define BK_ARRAY_ADD 0
+
+/**
+ * The differences.
+ */
+#define BK_ARRAY_SUB 1
+
+/**
+ * The products.
+ */
+#define BK_ARRAY_MUL 2
+
+/**
+ * The quotients; of whole numbers in `BK_DTYPE_F64`.
+ */
+#define BK_ARRAY_DIV 3
+
+/**
+ * The quotients rounded down.
+ */
+#define BK_ARRAY_FLOOR_DIV 4
+
+/**
+ * The remainders of that, with the divisor's sign.
+ */
+#define BK_ARRAY_REM 5
+
+/**
+ * The powers.
+ */
+#define BK_ARRAY_POW 6
+
+/**
+ * The smaller of each two; NaN if one is.
+ */
+#define BK_ARRAY_MINIMUM 7
+
+/**
+ * The larger of each two.
+ */
+#define BK_ARRAY_MAXIMUM 8
+
+/**
+ * Where the two are equal (booleans, as from the next five).
+ */
+#define BK_ARRAY_EQUAL 9
+
+/**
+ * Where they are not.
+ */
+#define BK_ARRAY_NOT_EQUAL 10
+
+/**
+ * Where the first is less.
+ */
+#define BK_ARRAY_LESS 11
+
+/**
+ * Where it is less or equal.
+ */
+#define BK_ARRAY_LESS_EQUAL 12
+
+/**
+ * Where it is greater.
+ */
+#define BK_ARRAY_GREATER 13
+
+/**
+ * Where it is greater or equal.
+ */
+#define BK_ARRAY_GREATER_EQUAL 14
+
+/**
+ * Both, of booleans or bit by bit.
+ */
+#define BK_ARRAY_AND 15
+
+/**
+ * Either or both.
+ */
+#define BK_ARRAY_OR 16
+
+/**
+ * One but not both.
+ */
+#define BK_ARRAY_XOR 17
+
+/**
+ * The sums of whole numbers, wrapped around where they do not fit.
+ */
+#define BK_ARRAY_WRAPPING_ADD 18
+
+/**
+ * The differences, wrapped around.
+ */
+#define BK_ARRAY_WRAPPING_SUB 19
+
+/**
+ * The products, wrapped around.
+ */
+#define BK_ARRAY_WRAPPING_MUL 20
+
+/**
+ * `bk_num_hypot` of each two.
+ */
+#define BK_ARRAY_HYPOT 21
+
+/**
+ * `bk_num_atan2` of each two.
+ */
+#define BK_ARRAY_ATAN2 22
+
+/**
+ * `bk_num_beta` of each two.
+ */
+#define BK_ARRAY_BETA 23
+
+/**
+ * `bk_num_ln_beta` of each two.
+ */
+#define BK_ARRAY_LN_BETA 24
+
+/**
+ * `bk_num_gamma_p` of each two.
+ */
+#define BK_ARRAY_GAMMA_P 25
+
+/**
+ * `bk_num_gamma_q` of each two.
+ */
+#define BK_ARRAY_GAMMA_Q 26
+
+/**
+ * What `bk_array_unary` makes of each element: the numbers with their signs changed.
+ */
+#define BK_ARRAY_NEG 100
+
+/**
+ * Their distances from 0.
+ */
+#define BK_ARRAY_ABS 101
+
+/**
+ * The opposite of booleans, or of each bit.
+ */
+#define BK_ARRAY_NOT 102
+
+/**
+ * Where the numbers are NaN.
+ */
+#define BK_ARRAY_IS_NAN 103
+
+/**
+ * Where they are neither infinite nor NaN.
+ */
+#define BK_ARRAY_IS_FINITE 104
+
+/**
+ * The real parts.
+ */
+#define BK_ARRAY_RE 105
+
+/**
+ * The imaginary parts.
+ */
+#define BK_ARRAY_IM 106
+
+/**
+ * The angles of complex numbers.
+ */
+#define BK_ARRAY_ANGLE 107
+
+/**
+ * The conjugates.
+ */
+#define BK_ARRAY_CONJ 108
+
+/**
+ * Rounded down; whole numbers stay as they are, here and in the next three.
+ */
+#define BK_ARRAY_FLOOR 109
+
+/**
+ * Rounded up.
+ */
+#define BK_ARRAY_CEIL 110
+
+/**
+ * Without their fractions.
+ */
+#define BK_ARRAY_TRUNC 111
+
+/**
+ * The nearest whole numbers; halfway between two, the even one.
+ */
+#define BK_ARRAY_ROUND 112
+
+/**
+ * The square roots. This and what follows gives `BK_DTYPE_F64` for whole numbers and booleans; `_SQRT`, `_EXP` and `_LN` take complex numbers too.
+ */
+#define BK_ARRAY_SQRT 113
+
+/**
+ * `bk_num_exp` of each.
+ */
+#define BK_ARRAY_EXP 114
+
+/**
+ * `bk_num_exp2` of each.
+ */
+#define BK_ARRAY_EXP2 115
+
+/**
+ * `bk_num_exp10` of each.
+ */
+#define BK_ARRAY_EXP10 116
+
+/**
+ * `bk_num_exp_m1` of each.
+ */
+#define BK_ARRAY_EXP_M1 117
+
+/**
+ * `bk_num_ln` of each.
+ */
+#define BK_ARRAY_LN 118
+
+/**
+ * `bk_num_log2` of each.
+ */
+#define BK_ARRAY_LOG2 119
+
+/**
+ * `bk_num_log10` of each.
+ */
+#define BK_ARRAY_LOG10 120
+
+/**
+ * `bk_num_ln_1p` of each.
+ */
+#define BK_ARRAY_LN_1P 121
+
+/**
+ * `bk_num_cbrt` of each.
+ */
+#define BK_ARRAY_CBRT 122
+
+/**
+ * `bk_num_sin` of each.
+ */
+#define BK_ARRAY_SIN 123
+
+/**
+ * `bk_num_cos` of each.
+ */
+#define BK_ARRAY_COS 124
+
+/**
+ * `bk_num_tan` of each.
+ */
+#define BK_ARRAY_TAN 125
+
+/**
+ * `bk_num_sin_pi` of each.
+ */
+#define BK_ARRAY_SIN_PI 126
+
+/**
+ * `bk_num_cos_pi` of each.
+ */
+#define BK_ARRAY_COS_PI 127
+
+/**
+ * `bk_num_atan` of each.
+ */
+#define BK_ARRAY_ATAN 128
+
+/**
+ * `bk_num_asin` of each.
+ */
+#define BK_ARRAY_ASIN 129
+
+/**
+ * `bk_num_acos` of each.
+ */
+#define BK_ARRAY_ACOS 130
+
+/**
+ * `bk_num_sinh` of each.
+ */
+#define BK_ARRAY_SINH 131
+
+/**
+ * `bk_num_cosh` of each.
+ */
+#define BK_ARRAY_COSH 132
+
+/**
+ * `bk_num_tanh` of each.
+ */
+#define BK_ARRAY_TANH 133
+
+/**
+ * `bk_num_asinh` of each.
+ */
+#define BK_ARRAY_ASINH 134
+
+/**
+ * `bk_num_acosh` of each.
+ */
+#define BK_ARRAY_ACOSH 135
+
+/**
+ * `bk_num_atanh` of each.
+ */
+#define BK_ARRAY_ATANH 136
+
+/**
+ * `bk_num_erf` of each.
+ */
+#define BK_ARRAY_ERF 137
+
+/**
+ * `bk_num_erfc` of each.
+ */
+#define BK_ARRAY_ERFC 138
+
+/**
+ * `bk_num_gamma` of each.
+ */
+#define BK_ARRAY_GAMMA 139
+
+/**
+ * `bk_num_ln_gamma` of each.
+ */
+#define BK_ARRAY_LN_GAMMA 140
+
+/**
+ * What `bk_array_reduce` works out: the sum. Small whole numbers are added up as `BK_DTYPE_I64` or `_U64`.
+ */
+#define BK_ARRAY_SUM 200
+
+/**
+ * The product, likewise.
+ */
+#define BK_ARRAY_PRODUCT 201
+
+/**
+ * The mean.
+ */
+#define BK_ARRAY_MEAN 202
+
+/**
+ * The variance: divided by the number of elements less `ddof`.
+ */
+#define BK_ARRAY_VAR 203
+
+/**
+ * The standard deviation, the square root of that.
+ */
+#define BK_ARRAY_STD 204
+
+/**
+ * The smallest; NaN if there is one.
+ */
+#define BK_ARRAY_MIN 205
+
+/**
+ * The largest.
+ */
+#define BK_ARRAY_MAX 206
+
+/**
+ * Where the first of the smallest is (`BK_DTYPE_I64`).
+ */
+#define BK_ARRAY_ARGMIN 207
+
+/**
+ * Where the first of the largest is.
+ */
+#define BK_ARRAY_ARGMAX 208
+
+/**
+ * Is one of them true (not 0)?
+ */
+#define BK_ARRAY_ANY 209
+
+/**
+ * Are all true?
+ */
+#define BK_ARRAY_ALL 210
+
+/**
+ * How many are true.
+ */
+#define BK_ARRAY_COUNT 211
+
+/**
+ * `BkSlice.kind`: the whole axis.
+ */
+#define BK_SLICE_ALL 0
+
+/**
+ * One place, `from`; the axis goes away.
+ */
+#define BK_SLICE_AT 1
+
+/**
+ * The places from `from` up to but not including `to`, `step` apart.
+ */
+#define BK_SLICE_RANGE 2
+
+/**
+ * No axis of the array: a new one of length 1.
+ */
+#define BK_SLICE_NEW 3
+
+/**
+ * As many whole axes as it takes to get to the end; at most once.
+ */
+#define BK_SLICE_REST 4
+
+/**
+ * `BkSlice.from` and `to`: the end that the step starts from or leads to.
+ */
+#define BK_SLICE_OPEN INT64_MIN
+
 #if defined(BK_WINDOW)
 /**
  * Event kinds (`InputEvent::kind`): the window was asked to close.
@@ -5556,6 +6051,11 @@ typedef struct BkAnimation BkAnimation;
  * A set of named actions and the input state behind them.
  */
 typedef struct BkActions BkActions;
+
+/**
+ * An array of numbers in any number of dimensions. Free with `bk_array_free`.
+ */
+typedef struct BkArray BkArray;
 
 #if defined(BK_AUDIO)
 /**
@@ -5858,6 +6358,11 @@ typedef struct BkMarkdown BkMarkdown;
  */
 typedef struct BkMixer BkMixer;
 #endif
+
+/**
+ * An `.npz` file open for reading. Free with `bk_npz_free`.
+ */
+typedef struct BkNpz BkNpz;
 
 /**
  * A set of emitters, updated and drawn together.
@@ -11557,6 +12062,54 @@ typedef struct {
   void (*release)(void *user);
 } BkDisplayFrameFn;
 #endif
+
+/**
+ * What an array is like (`bk_array_info`).
+ */
+typedef struct {
+  /**
+   * A `BK_DTYPE_*`.
+   */
+  uint32_t dtype;
+  /**
+   * The number of axes, at most 64; 0 for one number.
+   */
+  uint32_t ndim;
+  /**
+   * The number of elements.
+   */
+  size_t len;
+  /**
+   * How many bytes one element takes.
+   */
+  size_t element_size;
+  /**
+   * The length of each axis, `ndim` of them; the rest are 0.
+   */
+  size_t shape[64];
+} BkArrayInfo;
+
+/**
+ * What to take along one axis (`bk_array_slice`, `bk_array_assign`). Negative places count from the end. All zeros is the whole axis.
+ */
+typedef struct {
+  /**
+   * A `BK_SLICE_*`.
+   */
+  uint32_t kind;
+  /**
+   * The place, or the first one; or `BK_SLICE_OPEN`.
+   */
+  int64_t from;
+  /**
+   * The place to stop before, or `BK_SLICE_OPEN`.
+   */
+  int64_t to;
+  /**
+   * How far on each time; not 0.
+   */
+  int64_t step;
+} BkSlice;
 
 
 
@@ -27504,6 +28057,542 @@ int32_t bk_display_has_on_frame(const BkDisplay *d);
  */
 int32_t bk_display_close(BkDisplay *d);
 #endif
+
+/**
+ * `e` to the power `x`. As all of `bk_num_*`, it gives the same bits on every system.
+ */
+double bk_num_exp(double x);
+
+/**
+ * 2 to the power `x`; exact for whole numbers.
+ */
+double bk_num_exp2(double x);
+
+/**
+ * 10 to the power `x`; exact for whole numbers from 0 to 22, and the nearest `f64` for others.
+ */
+double bk_num_exp10(double x);
+
+/**
+ * `e^x - 1`, exact to the last digit for small `x` too, where `exp(x) - 1.0` loses digits.
+ */
+double bk_num_exp_m1(double x);
+
+/**
+ * The natural logarithm (to base `e`).
+ */
+double bk_num_ln(double x);
+
+/**
+ * The logarithm to base 2; exact for powers of 2.
+ */
+double bk_num_log2(double x);
+
+/**
+ * The logarithm to base 10; exact for powers of 10.
+ */
+double bk_num_log10(double x);
+
+/**
+ * `ln(1 + x)`, exact to the last digit for small `x` too, where `ln(1.0 + x)` loses digits.
+ */
+double bk_num_ln_1p(double x);
+
+/**
+ * `x` to the power `y`.
+ */
+double bk_num_pow(double x, double y);
+
+/**
+ * The cube root, of negative numbers too.
+ */
+double bk_num_cbrt(double x);
+
+/**
+ * The square root of `x² + y²`: the length of (x, y), without overflowing on the way.
+ */
+double bk_num_hypot(double x, double y);
+
+/**
+ * The sine of an angle in radians. Exact to the last digit however large the angle is.
+ */
+double bk_num_sin(double x);
+
+/**
+ * The cosine of an angle in radians. Exact to the last digit however large the angle is.
+ */
+double bk_num_cos(double x);
+
+/**
+ * The tangent of an angle in radians.
+ */
+double bk_num_tan(double x);
+
+/**
+ * The sine of `x` half turns, `sin(pi * x)`: exactly 0 at whole numbers, and exactly 1 or -1 halfway between.
+ */
+double bk_num_sin_pi(double x);
+
+/**
+ * The cosine of `x` half turns, `cos(pi * x)`: exactly 1 or -1 at whole numbers, and exactly 0 halfway between.
+ */
+double bk_num_cos_pi(double x);
+
+/**
+ * The angle of the point (x, y) from the positive x axis, from -pi to pi, whatever the signs.
+ */
+double bk_num_atan2(double y, double x);
+
+/**
+ * The angle whose tangent is `x`, from -pi/2 to pi/2.
+ */
+double bk_num_atan(double x);
+
+/**
+ * The angle whose sine is `x`, from -pi/2 to pi/2; NaN if |x| is over 1.
+ */
+double bk_num_asin(double x);
+
+/**
+ * The angle whose cosine is `x`, from 0 to pi; NaN if |x| is over 1.
+ */
+double bk_num_acos(double x);
+
+/**
+ * The hyperbolic sine.
+ */
+double bk_num_sinh(double x);
+
+/**
+ * The hyperbolic cosine.
+ */
+double bk_num_cosh(double x);
+
+/**
+ * The hyperbolic tangent.
+ */
+double bk_num_tanh(double x);
+
+/**
+ * The number whose hyperbolic sine is `x`.
+ */
+double bk_num_asinh(double x);
+
+/**
+ * The number, not negative, whose hyperbolic cosine is `x`; NaN if `x` is under 1.
+ */
+double bk_num_acosh(double x);
+
+/**
+ * The number whose hyperbolic tangent is `x`; NaN if |x| is over 1.
+ */
+double bk_num_atanh(double x);
+
+/**
+ * The error function: `2 / sqrt(pi)` times the integral of `e^(-t²)` from 0 to `x`. The part of a normal distribution within `x`
+ * standard deviations of its mean is `erf(x / sqrt(2))`.
+ */
+double bk_num_erf(double x);
+
+/**
+ * `1 - erf(x)`, with all its digits for large `x` too, where it is small.
+ */
+double bk_num_erfc(double x);
+
+/**
+ * The gamma function, the factorial for all numbers: `gamma(n + 1)` is `n!`, exactly as far as an `f64` can hold it (to 22!), and
+ * the nearest `f64` after that. NaN for negative whole numbers, infinite over 171.6.
+ */
+double bk_num_gamma(double x);
+
+/**
+ * The natural logarithm of `|gamma(x)|`, which stays a number where `bk_num_gamma` is too large. Infinite at 0 and at negative whole
+ * numbers.
+ */
+double bk_num_ln_gamma(double x);
+
+/**
+ * The beta function, `gamma(a) gamma(b) / gamma(a + b)`, for `a` and `b` over 0 (NaN for others).
+ */
+double bk_num_beta(double a, double b);
+
+/**
+ * The natural logarithm of `bk_num_beta`, which stays a number where that is too small.
+ */
+double bk_num_ln_beta(double a, double b);
+
+/**
+ * The lower incomplete gamma function, as a part of the whole: the integral of `t^(a-1) e^-t` from 0 to `x`, over `gamma(a)`. It
+ * goes from 0 to 1, and is the chance that a chi-squared number with `2a` degrees of freedom is under `2x`. NaN if `a` or `x` is
+ * negative.
+ */
+double bk_num_gamma_p(double a,
+                      double x);
+
+/**
+ * `1 - gamma_p(a, x)`, with its digits when it is small.
+ */
+double bk_num_gamma_q(double a, double x);
+
+/**
+ * The incomplete beta function, as a part of the whole: the integral of `t^(a-1) (1-t)^(b-1)` from 0 to `x`, over `beta(a, b)`. It
+ * goes from 0 to 1 as `x` does. Student's t, F and the binomial distribution are made of it. NaN if `a` or `b` is not over 0, or `x`
+ * not from 0 to 1.
+ */
+double bk_num_beta_inc(double a,
+                       double b,
+                       double x);
+
+/**
+ * Makes an array of a type (`BK_DTYPE_*`) and shape from its elements in order, the last axis running fastest, which are copied; null: zeros. A
+ * shape of 0 axes is one number. Free it with `bk_array_free`.
+ */
+int32_t bk_array_new(uint32_t element_type,
+                     const size_t *shape,
+                     size_t ndim,
+                     const void *data,
+                     BkArray **out_array);
+
+/**
+ * Makes an array with one value everywhere; `value` points to a number of the array's type.
+ */
+int32_t bk_array_full(uint32_t element_type,
+                      const size_t *shape,
+                      size_t ndim,
+                      const void *value,
+                      BkArray **out_array);
+
+/**
+ * Makes a list of the numbers from `start` up to but not including `stop`, `step` apart; all three point to a number of its type.
+ */
+int32_t bk_array_arange(uint32_t element_type,
+                        const void *start,
+                        const void *stop,
+                        const void *step,
+                        BkArray **out_array);
+
+/**
+ * Makes a list of `n` numbers evenly apart from `start` to `stop`, both included, of `BK_DTYPE_F32` or `_F64`.
+ */
+int32_t bk_array_linspace(uint32_t element_type,
+                          double start,
+                          double stop,
+                          size_t n,
+                          BkArray **out_array);
+
+/**
+ * Makes a square table with ones from the top left to the bottom right and zeros elsewhere.
+ */
+int32_t bk_array_eye(uint32_t element_type, size_t n, BkArray **out_array);
+
+/**
+ * Makes a copy, which shares memory with the array until one of the two is changed.
+ */
+int32_t bk_array_clone(const BkArray *a, BkArray **out_array);
+
+/**
+ * The same numbers in another type. A fraction going into a whole number is cut off. A number that does not fit is `BK_ERR_INVALID`, or, with `clamp` not 0,
+ * becomes the nearest that does (NaN: 0).
+ */
+int32_t bk_array_cast(const BkArray *a,
+                      uint32_t element_type,
+                      int32_t clamp,
+                      BkArray **out_array);
+
+/**
+ * Frees the handle (null is fine).
+ */
+int32_t bk_array_free(BkArray *a);
+
+/**
+ * How many arrays are live (for finding leaks).
+ */
+size_t bk_array_live_handles(void);
+
+/**
+ * Says what an array is like.
+ */
+int32_t bk_array_info(const BkArray *a, BkArrayInfo *out_info);
+
+/**
+ * Copies the elements in order into `data`, which has `size` bytes: `len * element_size`, or the call is `BK_ERR_INVALID`.
+ */
+int32_t bk_array_read(const BkArray *a,
+                      void *data,
+                      size_t size);
+
+/**
+ * The array as text, as NumPy shows arrays: rows in brackets, and only the ends of long axes. Writes up to `cap` bytes and the full length to `*len`.
+ */
+int32_t bk_array_text(const BkArray *a,
+                      uint8_t *buf,
+                      size_t cap,
+                      size_t *len);
+
+/**
+ * 1 if two arrays have the same type, shape and elements (NaN is equal to nothing), else 0.
+ */
+int32_t bk_array_same(const BkArray *a, const BkArray *b);
+
+/**
+ * Works out `op` (`BK_ARRAY_ADD` to `BK_ARRAY_GAMMA_Q`) for the elements of two arrays, pair by pair. Shapes are matched from the last axis,
+ * and an axis of length 1 stands for any length. The two are first brought into one type that has the numbers of both, by NumPy's table.
+ */
+int32_t bk_array_binary(uint32_t op,
+                        const BkArray *a,
+                        const BkArray *b,
+                        BkArray **out_array);
+
+/**
+ * Works out `op` (`BK_ARRAY_NEG` to `BK_ARRAY_LN_GAMMA`) for each element.
+ */
+int32_t bk_array_unary(uint32_t op, const BkArray *a, BkArray **out_array);
+
+/**
+ * Works out `op` (`BK_ARRAY_SUM` to `BK_ARRAY_COUNT`) of the whole array (`axis` null), as an array of no dimensions, or of each line along
+ * an axis (negative: from the last). `ddof` is for `BK_ARRAY_VAR` and `_STD` only: 0, or 1 for a sample.
+ */
+int32_t bk_array_reduce(uint32_t op,
+                        const BkArray *a,
+                        const int64_t *axis,
+                        size_t ddof,
+                        BkArray **out_array);
+
+/**
+ * The sums so far along an axis, or, with `product` not 0, the products.
+ */
+int32_t bk_array_running(const BkArray *a, int32_t product, int64_t axis, BkArray **out_array);
+
+/**
+ * The elements of each line along an axis in order; NaN comes last.
+ */
+int32_t bk_array_sort(const BkArray *a, int64_t axis, BkArray **out_array);
+
+/**
+ * The places (`BK_DTYPE_I64`) that the elements along an axis come from when they are sorted; equal ones keep their order.
+ */
+int32_t bk_array_argsort(const BkArray *a,
+                         int64_t axis,
+                         BkArray **out_array);
+
+/**
+ * The different elements in order, and (`out_counts` may be null) how often each is there.
+ */
+int32_t bk_array_unique(const BkArray *a, BkArray **out_values, BkArray **out_counts);
+
+/**
+ * For each of `values`, where it goes into this sorted list to keep it sorted: before its equals, or, with `after` not 0, after them.
+ */
+int32_t bk_array_search_sorted(const BkArray *a,
+                               const BkArray *values,
+                               int32_t after,
+                               BkArray **out_array);
+
+/**
+ * Where the elements of two arrays are within `absolute + relative * |b|` of each other.
+ */
+int32_t bk_array_close(const BkArray *a,
+                       const BkArray *b,
+                       double relative,
+                       double absolute,
+                       BkArray **out_array);
+
+/**
+ * The same elements in another shape. One length can be -1: it is worked out from the others.
+ */
+int32_t bk_array_reshape(const BkArray *a, const int64_t *shape, size_t ndim, BkArray **out_array);
+
+/**
+ * The axes in another order, `axes[0]` first; null: the opposite order, so that rows become columns.
+ */
+int32_t bk_array_permute(const BkArray *a,
+                         const int64_t *axes,
+                         size_t n,
+                         BkArray **out_array);
+
+/**
+ * Two axes changed over.
+ */
+int32_t bk_array_swap_axes(const BkArray *a, int64_t first, int64_t second, BkArray **out_array);
+
+/**
+ * The elements along an axis in the opposite order.
+ */
+int32_t bk_array_flip(const BkArray *a, int64_t axis, BkArray **out_array);
+
+/**
+ * The elements moved on by `by` places along an axis; those that leave at one end come in at the other.
+ */
+int32_t bk_array_roll(const BkArray *a,
+                      int64_t by,
+                      int64_t axis,
+                      BkArray **out_array);
+
+/**
+ * A new axis of length 1 before `axis` (-1: at the end).
+ */
+int32_t bk_array_insert_axis(const BkArray *a, int64_t axis, BkArray **out_array);
+
+/**
+ * An axis of length 1 taken out; `axis` null: all of them.
+ */
+int32_t bk_array_remove_axis(const BkArray *a, const int64_t *axis, BkArray **out_array);
+
+/**
+ * The array repeated to fill a larger shape.
+ */
+int32_t bk_array_broadcast_to(const BkArray *a,
+                              const size_t *shape,
+                              size_t ndim,
+                              BkArray **out_array);
+
+/**
+ * The numbers from the top left to the bottom right of a table, `k` columns to the right.
+ */
+int32_t bk_array_diagonal(const BkArray *a, int64_t k, BkArray **out_array);
+
+/**
+ * `n` arrays one after the other along an axis, in the type that has the numbers of all.
+ */
+int32_t bk_array_concat(const BkArray *const *list, size_t n, int64_t axis, BkArray **out_array);
+
+/**
+ * `n` arrays of one shape side by side along a new axis.
+ */
+int32_t bk_array_stack(const BkArray *const *list, size_t n, int64_t axis, BkArray **out_array);
+
+/**
+ * A part of the array: a slice for each axis; axes at the end that are not named are taken whole. It shares memory with the array until one of
+ * the two is changed: a change to one never shows in the other. `bk_array_assign` changes a part of an array.
+ */
+int32_t bk_array_slice(const BkArray *a,
+                       const BkSlice *at,
+                       size_t n,
+                       BkArray **out_array);
+
+/**
+ * Changes a part of the array, named as for `bk_array_slice`, to `values`, whose shape goes into the part's. Whole numbers can go among
+ * floating-point ones, but not the other way round, and a number that does not fit is `BK_ERR_INVALID`.
+ */
+int32_t bk_array_assign(BkArray *a,
+                        const BkSlice *at,
+                        size_t n,
+                        const BkArray *values);
+
+/**
+ * The parts at some places along an axis (a list of whole numbers), in that order.
+ */
+int32_t bk_array_take(const BkArray *a, const BkArray *places, int64_t axis, BkArray **out_array);
+
+/**
+ * The elements where a mask (`BK_DTYPE_BOOL`) of the same shape is true, as a list.
+ */
+int32_t bk_array_select(const BkArray *a, const BkArray *mask, BkArray **out_array);
+
+/**
+ * Changes the elements where a mask of the same shape is true to one value, an array with one element.
+ */
+int32_t bk_array_assign_where(BkArray *a,
+                              const BkArray *mask,
+                              const BkArray *value);
+
+/**
+ * `yes` where the mask is true, `no` elsewhere; the three shapes are matched as in `bk_array_binary`.
+ */
+int32_t bk_array_choose(const BkArray *mask,
+                        const BkArray *if_true,
+                        const BkArray *if_false,
+                        BkArray **out_array);
+
+/**
+ * The places that are true (not 0), in order: a row for each and a column for each axis.
+ */
+int32_t bk_array_places(const BkArray *a, BkArray **out_array);
+
+/**
+ * Reads the bytes of an `.npy` file. Files with Python objects, text or records are `BK_ERR_UNSUPPORTED`.
+ */
+int32_t bk_npy_read(const uint8_t *data,
+                    size_t len,
+                    BkArray **out_array);
+
+/**
+ * Reads the `.npy` file at `path` (the system's bytes).
+ */
+int32_t bk_npy_load(const char *path, size_t path_len, BkArray **out_array);
+
+/**
+ * The bytes of an `.npy` file with this array, to release with `bk_buffer_free`.
+ */
+int32_t bk_npy_write(const BkArray *a, uint8_t **out_data, size_t *out_len);
+
+/**
+ * Writes an `.npy` file, over any that is there.
+ */
+int32_t bk_npy_save(const BkArray *a, const char *path, size_t path_len);
+
+/**
+ * Opens the `.npz` file at `path`: an archive of arrays by name, each read when it is asked for. `max_bytes` is the most that all
+ * reads may give together (0: 4 GiB, and 1 GiB for one array), as a small archive can hold a very large array.
+ */
+int32_t bk_npz_open(const char *path,
+                    size_t path_len,
+                    uint64_t max_bytes,
+                    BkNpz **out_npz);
+
+/**
+ * Opens the bytes of an `.npz` file, which are copied.
+ */
+int32_t bk_npz_from_bytes(const uint8_t *data, size_t len, uint64_t max_bytes, BkNpz **out_npz);
+
+/**
+ * How many arrays there are.
+ */
+int32_t bk_npz_count(const BkNpz *npz, size_t *out_count);
+
+/**
+ * The name of an array, by its place from 0. Writes up to `cap` bytes and the full length to `*len`.
+ */
+int32_t bk_npz_name(const BkNpz *npz,
+                    size_t index,
+                    uint8_t *buf,
+                    size_t cap,
+                    size_t *len);
+
+/**
+ * Reads an array by its name.
+ */
+int32_t bk_npz_read(BkNpz *npz, const char *name, size_t name_len, BkArray **out_array);
+
+/**
+ * Frees the handle (null is fine).
+ */
+int32_t bk_npz_free(BkNpz *npz);
+
+/**
+ * How many `.npz` files are open (for finding leaks).
+ */
+size_t bk_npz_live_handles(void);
+
+/**
+ * The bytes of an `.npz` file with `n` arrays under their names (zero-terminated UTF-8, without `.npy`), to release with `bk_buffer_free`.
+ */
+int32_t bk_npz_write(const char *const *names,
+                     const BkArray *const *list,
+                     size_t n,
+                     int32_t compressed,
+                     uint8_t **out_data,
+                     size_t *out_len);
+
+/**
+ * Writes an `.npz` file, over any that is there.
+ */
+int32_t bk_npz_save(const char *path,
+                    size_t path_len,
+                    const char *const *names,
+                    const BkArray *const *list,
+                    size_t n,
+                    int32_t compressed);
 
 #if defined(BK_WINDOW)
 /**

@@ -135,7 +135,7 @@ VALUE_CALLS = {
     "bk_img_view_live_threads", "bk_img_warning_count", "bk_key_count", "bk_last_error_message",
     "bk_surface_height", "bk_surface_pixels", "bk_surface_width", "bk_timers_count", "bk_timers_next_due",
     "bk_timers_now", "bk_timers_poll", "bk_version", "bk_window_options",
-}
+} | {n for n in funcs if n.startswith("bk_num_")}  # (functions of numbers: NaN is their answer where there is none)
 # `_new` calls whose objects another call frees (documented with the call).
 NO_FREE = {"bk_gpu_window_image"}  # freed with bk_gpu_image_free
 

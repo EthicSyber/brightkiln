@@ -20,6 +20,7 @@ imaging_batch
 imaging_browse
 imaging_doc
 imaging_ops
+num
 physics
 platform
 text

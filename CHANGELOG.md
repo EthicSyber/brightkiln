@@ -3,7 +3,7 @@
 
 ### Numerics
 
-- `num`, brightkiln's own numerical library, begins (Rust; C and Python follow in this version). `num::math` has `sin`, `exp`, `ln`, `pow` and their
+- `num`, brightkiln's own numerical library, begins (from Rust, C and Python). `num::math` has `sin`, `exp`, `ln`, `pow` and their
   relatives, 27 functions, and `num::special` the error, gamma and beta functions with the incomplete ones that statistics needs. The same
   call gives the same bits on macOS, Windows and Linux and on every processor, which the standard library's do not promise, and the basic ones
   are within 0.51 units in the last place of the exact value. They take about three times as long as the system's.
@@ -12,6 +12,10 @@
   searching, by NumPy's rules, with two differences. Arrays are values: slices share memory until one of the two is changed, so a
   change never shows in another array. And a whole number that overflows is an error, never a wrong result; `wrapping_add` and its like wrap.
   Nothing panics, and sums do not depend on how an array lies in memory.
+- NumPy's files: `num::npy` reads and writes `.npy` and `.npz` files of every type that arrays hold, in either byte order, with the bytes
+  NumPy writes; nothing in a file is ever run. `num::AnyArray` is an array whose type is known only at run time.
+- All of it from C (`bk_num_*`, `bk_array_*`, `bk_npy_*`, `bk_npz_*`) and Python (`brightkiln.num`, with NumPy's names; `numpy.asarray` and
+  `num.array` go from one to the other, and NumPy is not needed).
 
 ## 0.38.0 (2026-12-31)
 
