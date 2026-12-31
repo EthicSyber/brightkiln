@@ -15,7 +15,8 @@ Decided: our own basic functions, so results are the same bits everywhere; AVX2 
 follow NumPy; integer overflow is an error, with separate wrapping calls; PCG64 (`rng::Rng` stays); audio's spectrum moves to the new FFT.
 
 1. **Basic functions** (written): `num::math` and `num::special`, `f64` only (`f32` comes with the arrays, through these).
-2. **Arrays**: 13 element types, views, slicing, broadcasting, arithmetic, reductions, sorting.
+2. **Arrays** (written): 13 element types, slicing, broadcasting, arithmetic, reductions, sorting. Slices are copied when one side is
+   changed (Claude's choice, not the user's: NumPy's change the array they come from); Python must do the same in 3.
 3. **`.npy` and `.npz`**, and C and Python for 1 to 3.
 4. **Linear algebra**, small vectors and matrices (`collide::Vec2` moves to `num` and keeps its name there), the AVX2 paths.
 5. **FFT and convolution**, with audio on them.

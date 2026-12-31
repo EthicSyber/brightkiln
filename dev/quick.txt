@@ -1,7 +1,8 @@
-# piece 0.39 1: the basic functions, with the same bits on every system (Rust)
+# piece 0.39 2: arrays (Rust)
 features default
 doc num::
 test num_functions
+test num_array
 pytest test_docs.py
 pytest test_site.py
 pytest test_wheel.py

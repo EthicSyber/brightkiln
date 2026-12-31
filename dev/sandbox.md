@@ -2659,6 +2659,19 @@ GitHub). None of this applies on the maintainer's Mac.
   `beta_fraction_dd`. The usual continued fraction of the incomplete beta function loses its digits when `x` is next to 1; DiDonato and Morris's,
   which takes `x` and `1 - x`, does not.
 
+## Arrays (0.39 2)
+
+- `runs` in `src/num/array/mod.rs` is the one loop under everything: it goes through up to three arrays of one shape, a run at a time, joining axes
+  that lie one after the other. An array with a 0 in its shape can have any strides: never multiply those without `wrapping_mul`, and leave early.
+- `count` is asked before anything is allocated or repeated. No axis is longer than `isize::MAX`.
+- Checked arithmetic goes through a buffer of 256 elements (`Array::checked`), and what went wrong is one byte (`Trouble`). With three `bool`s, or
+  straight into the `Vec`, the compiler does one element at a time: 2.7 ms for a million `i32` instead of 0.4.
+- A line is always summed in the same order (`pairwise`), whatever its stride; that is what makes sums the same for every layout.
+- `tests/support/num_model.rs` runs programs from bytes for both `tests/num_array.rs` and the fuzz target `num_array`: 206,695 programs in 45
+  seconds, clean. The target builds in under a minute against the small crate of the section above, with cargo-fuzz's flags given by hand.
+- A million elements here (NumPy 2.6 in brackets), ms: `f64` sum of two arrays 0.6 (0.8), checked `i32` 0.4 (0.3, unchecked), `sum` 0.4 (0.3), `sum` over
+  axis 0 1.1 (0.3), `sin` 36 (9), sorting columns about 40 (9). `cargo test --release --test num_array -- --ignored --nocapture`.
+
 ## Releases (0.36.1, 0.37.0, 0.38.0)
 
 - The version number is in `Cargo.toml`, `Cargo.lock`, `python/brightkiln/__init__.py` and `bk_version` in `src/lib.rs` (`test_core.py`

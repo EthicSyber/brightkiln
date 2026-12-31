@@ -7,6 +7,11 @@
   relatives, 27 functions, and `num::special` the error, gamma and beta functions with the incomplete ones that statistics needs. The same
   call gives the same bits on macOS, Windows and Linux and on every processor, which the standard library's do not promise, and the basic ones
   are within 0.51 units in the last place of the exact value. They take about three times as long as the system's.
+- `num::Array` holds numbers in any number of dimensions: booleans, whole numbers of 8 to 64 bits, `f32`, `f64` and complex numbers. It has
+  slices, new shapes, broadcasting, arithmetic, comparisons, masks, the functions above, sums, means and extremes of the whole or along an axis, sorting and
+  searching, by NumPy's rules, with two differences. Arrays are values: slices share memory until one of the two is changed, so a
+  change never shows in another array. And a whole number that overflows is an error, never a wrong result; `wrapping_add` and its like wrap.
+  Nothing panics, and sums do not depend on how an array lies in memory.
 
 ## 0.38.0 (2026-12-31)
 
