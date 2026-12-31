@@ -455,6 +455,47 @@ fn slide_slopes_and_options() {
     assert_eq!(r.delta.x, 0.0);
 }
 
+/// Characters walk over a tiled floor under gravity. Rounding once had a circle a hair above the floor hit it again and again, so it stayed where it was in half of
+/// the frames, and a box that came down at a shallow angle caught on the next tile.
+#[test]
+fn slide_walks_over_tiles_without_sticking() {
+    for far in [0.0f32, 100.0, 1000.0, 3000.0] {
+        let mut g = SpatialGrid::new(32.0).unwrap();
+        for i in -5..30 {
+            g.insert(Shape::rect(far + i as f32 * 16.0, far, 16.0, 16.0), 0).unwrap();
+        }
+        for k in 0..40u8 {
+            let (r, step) = (3.0 + f32::from(k) * 0.271, 0.5 + f32::from(k % 7) * 0.43);
+            let mut body = if k % 2 == 0 {
+                Shape::circle(v(far, far - r - 2.0), r)
+            } else {
+                Shape::rect(far, far - r - 2.0, r * 0.6, r)
+            };
+            let mut fall = 0.0;
+            for frame in 0..100 {
+                fall += 0.2;
+                let o = g.move_and_slide(&body, v(step, fall), &SlideOptions::default(), |_| true);
+                body = body.translated(o.delta);
+                if o.on_floor {
+                    fall = 0.0;
+                }
+                assert!((o.delta.x - step).abs() < 0.05 * step, "{k} at {far}, frame {frame}: {body:?} {o:?}");
+                // (to fall just as far as the floor is to touch it)
+                let deep = g.contact_dyn(&body, &mut |_| true).iter().any(|(_, c)| c.depth > 1e-3);
+                assert!(!o.on_wall && !deep, "{k} at {far}, frame {frame}: {body:?} {o:?}");
+            }
+        }
+    }
+    // from any height within the skin, or a hair in the floor
+    let g = room();
+    for i in 0..600 {
+        let (r, gap) = (4.0 + (i % 97) as f32 * 0.171, (i % 61) as f32 * 2e-4 - 3e-4);
+        let m = v(5.0 + (i % 7) as f32, 0.27 * (i % 5) as f32);
+        let r = g.move_and_slide(&Shape::circle(v(-90.0, -r - gap), r), m, &SlideOptions::default(), |_| true);
+        assert!((r.delta.x - m.x).abs() < 0.01, "{i}: {r:?}");
+    }
+}
+
 #[test]
 fn slide_pushes_out_first() {
     let g = room();

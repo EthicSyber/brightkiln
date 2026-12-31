@@ -1,5 +1,6 @@
 //! Move-and-slide for characters: sweep a shape through a [`SpatialGrid`], stop at what it meets, and slide along it.
 
+use super::cast::CastHit;
 use super::grid::{ShapeId, SpatialGrid};
 use super::shape::Shape;
 use super::Vec2;
@@ -12,7 +13,8 @@ pub struct SlideOptions {
     pub up: Vec2,
     /// The most sweeps in one move: each hit uses one, sliding along what was hit. Default 4; at least 1.
     pub max_iterations: u32,
-    /// How far the shape stops short of what it hits, so the next move starts clear. Default 0.01.
+    /// How far along its motion the shape stops short of what it hits (at a shallow angle, at least half as far above it), so the next move starts clear.
+    /// Default 0.01.
     pub skin: f32,
     /// The steepest slope, in degrees from flat, that counts as floor (anything flatter facing down counts as
     /// ceiling the same way). Default 45.
@@ -24,6 +26,11 @@ impl Default for SlideOptions {
         SlideOptions { up: Vec2::new(0.0, -1.0), max_iterations: 4, skin: 0.01, floor_max_angle: 45.0 }
     }
 }
+
+/// Motion that goes into a surface by no more than this part of its length goes along it.
+const ALONG: f32 = 1e-6;
+/// What is left of a motion after a slide goes into another surface if it does so by more than this part of its length.
+const WEDGED: f32 = 1e-4;
 
 /// One thing a slide ran into.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -159,7 +166,10 @@ impl SpatialGrid {
             if dist <= 0.0 || !dist.is_finite() {
                 break;
             }
-            let Some((id, h)) = self.cast_dyn(&cur, remaining, filter) else {
+            // Motion along a surface does not hit it, though a shape a hair above it seems to, through rounding: shapes are convex, so
+            // it can go no further in than this either way.
+            let hits = |h: &CastHit| remaining.dot(h.normal) < -ALONG * dist;
+            let Some((id, h)) = self.cast_counting(&cur, remaining, filter, &hits) else {
                 delta += remaining;
                 break;
             };
@@ -169,14 +179,25 @@ impl SpatialGrid {
             cur = cur.translated(step);
             delta += step;
             record(&mut out, SlideHit { id, normal: h.normal, point: h.point });
+            // Met at a shallow angle, `skin` along the motion is next to nothing above the surface: rounding would then have the shape
+            // in it, and stop it at the next tile of a floor.
+            let above = (h.t * dist - travel) * -dir.dot(h.normal);
+            if above < 0.5 * skin {
+                let out_of = h.normal * (0.5 * skin - above);
+                if self.cast_dyn(&cur, out_of * 2.0, filter).is_none() {
+                    cur = cur.translated(out_of);
+                    delta += out_of;
+                }
+            }
             // Slide: what is left of the motion, less the part going into the surface.
             let mut left = remaining - step;
             let into = left.dot(h.normal);
             if into < 0.0 {
                 left -= h.normal * into;
             }
-            // Wedged between two surfaces facing each other: stop.
-            if out.hits.iter().any(|o| left.dot(o.normal) < -1e-6 * dist) {
+            // Wedged between two surfaces facing each other: stop. (Not between two places on one shape, or two tiles of one floor, whose
+            // normals differ by rounding.)
+            if out.hits.iter().any(|o| o.id != id && left.dot(o.normal) < -WEDGED * dist) {
                 break;
             }
             remaining = left;

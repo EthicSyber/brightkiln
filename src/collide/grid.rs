@@ -497,6 +497,17 @@ impl SpatialGrid {
         motion: Vec2,
         filter: &mut dyn FnMut(ShapeId) -> bool,
     ) -> Option<(ShapeId, CastHit)> {
+        self.cast_counting(shape, motion, filter, &|_| true)
+    }
+
+    /// The first hit of those that count.
+    pub(crate) fn cast_counting(
+        &self,
+        shape: &Shape,
+        motion: Vec2,
+        filter: &mut dyn FnMut(ShapeId) -> bool,
+        counts: &dyn Fn(&CastHit) -> bool,
+    ) -> Option<(ShapeId, CastHit)> {
         if !motion.is_finite() || !finite_shape(shape) {
             return None;
         }
@@ -507,7 +518,7 @@ impl SpatialGrid {
             if !filter(id) {
                 continue;
             }
-            if let Some(h) = shape.cast(motion, &self.entries[&id].shape) {
+            if let Some(h) = shape.cast(motion, &self.entries[&id].shape).filter(counts) {
                 // Ids come in order, so a later equal t keeps the smaller id.
                 if best.is_none_or(|(_, b)| h.t < b.t) {
                     best = Some((id, h));

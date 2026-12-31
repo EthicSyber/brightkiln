@@ -412,7 +412,8 @@ proptest! {
         for (id, s) in g.iter() {
             prop_assert!(depth_at(&moved, s) <= tol, "ended inside {:?}: {:?}", id, collide(&moved, s));
         }
-        prop_assert!(r.delta.length() <= m.length() * 1.0001 + 1e-3);
+        // (each hit at a shallow angle can lift it by half the skin)
+        prop_assert!(r.delta.length() <= m.length() * 1.0001 + 1e-3 + 0.5 * o.skin * r.hits.len() as f32);
         prop_assert!(r.hits.len() <= iterations as usize);
         prop_assert_eq!(r.on_floor, r.floor_normal.is_some());
         prop_assert_eq!(&g.move_and_slide(&body, m, &o, |_| true), &r);

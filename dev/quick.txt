@@ -1,12 +1,14 @@
-# piece 0.39 8: numerics in C and Python
+# piece 0.39 8b: characters that stuck to floors
 features default
-doc num::
-lib num::
-test ffi_num
-test num_methods
-c num_smoke.c
-pytest test_num.py
-pytest test_num_methods.py
+doc collide::
+lib collide::
+lib tile_collide::
+test collide
+test control
+test physics
+test ffi_world_data
+pytest test_collide.py
+pytest test_tiles.py
+pytest test_physics.py
 pytest test_docs.py
 pytest test_site.py
-pytest test_wheel.py

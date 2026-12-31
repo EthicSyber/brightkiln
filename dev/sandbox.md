@@ -2742,6 +2742,12 @@ GitHub). None of this applies on the maintainer's Mac.
 - NumPy's `cov` has a row for each thing measured, and so has ours.
 - `tests/support/num_method_calls.rs` drives the calls of piece 8 from bytes; the fuzz target `num_ffi_calls` picks one of the two programs by its first byte.
 
+## Characters that stuck to the floor (0.39 8b)
+
+- `Shape::cast` reports a hit within a tolerance (4e-6 of the coordinates), also for motion along the surface if rounding gives it a direction of 1e-15 into it. `move_and_slide` then took all
+  its steps on the spot. It now leaves out hits that the motion goes into by less than 1e-6 of its length: shapes are convex, so it cannot go in deeper.
+- `skin` along the motion is nothing above the floor at a shallow angle. Test characters frame by frame on tiles with gravity, and far from the origin: single moves showed 10%, walks 18% to 62%.
+
 ## Releases (0.36.1, 0.37.0, 0.38.0)
 
 - The version number is in `Cargo.toml`, `Cargo.lock`, `python/brightkiln/__init__.py` and `bk_version` in `src/lib.rs` (`test_core.py`

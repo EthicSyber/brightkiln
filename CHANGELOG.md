@@ -37,6 +37,8 @@
 ### Collisions
 
 - Fast round bodies in a `World` no longer freeze where they are, or glide over a floor without friction, while they keep their speed.
+- `move_and_slide`: round characters no longer stop, for a frame or for good, while they walk on a floor, and boxes no longer catch on the edge between two
+  floor tiles. A shape that meets a surface at a shallow angle now keeps at least half the `skin` above it, so results differ in the last hundredths there.
 - A light body in a `World` that a fast, heavy one squeezes against a wall or floor is no longer driven into it, where it could stay stuck in the seam
   between two tiles.
 
