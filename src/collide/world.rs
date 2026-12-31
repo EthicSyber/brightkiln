@@ -153,8 +153,24 @@ const POSITION_PASSES: u32 = 3;
 /// A dynamic body moving further in one step than this fraction of its smaller side is swept against static bodies,
 /// so it stops at the first one it would hit instead of sinking deep into it (or through a corner between two).
 const SWEEP_FRACTION: f32 = 0.25;
+/// A gap to a static body of no more than this part of the smaller side counts as touching when a move is swept: a round shape stops
+/// a hair before what it hits, and coordinates are rounded.
+const HAIR: f32 = 1e-3;
 /// How many static bodies one swept move may hit (sliding along each) before it stops.
 const SWEEP_PASSES: u32 = 3;
+
+/// What a swept move meets first.
+struct SweepHit {
+    on: BodyId,
+    /// The fraction of the move up to there.
+    t: f32,
+    /// Its surface's normal, facing the mover.
+    normal: Vec2,
+    /// The restitution of the two.
+    restitution: f32,
+    /// The mover's smaller side.
+    size: f32,
+}
 
 /// The area of a shape (0 for a segment).
 pub fn shape_area(shape: &Shape) -> f32 {
@@ -671,9 +687,8 @@ impl World {
     }
 
     /// For a dynamic body about to move by `motion`: if the move is long for its size and it would hit a static
-    /// body it does not already touch, the fraction of the move to the first such hit, that body's surface normal
-    /// (facing the mover) and the restitution of the pair. Ties go to the lower id.
-    fn sweep(&self, id: BodyId, motion: Vec2) -> Option<(f32, Vec2, f32)> {
+    /// body it does not already touch and that is not among `rests_on`, the first such hit. Ties go to the lower id.
+    fn sweep(&self, id: BodyId, motion: Vec2, rests_on: &[BodyId]) -> Option<SweepHit> {
         let shape = self.grid.get(id)?;
         let bb = shape.aabb();
         let size = bb.width().min(bb.height());
@@ -684,10 +699,15 @@ impl World {
         let mover = &self.bodies[&id];
         let mut near = self.grid.query_aabb(&bb.union(&shape.translated(motion).aabb()));
         near.sort();
-        let mut best: Option<(f32, Vec2, f32)> = None;
+        let mut best: Option<SweepHit> = None;
         for other in near {
             let Some(o) = self.bodies.get(&other) else { continue };
-            if other == id || o.kind != BodyKind::Static || o.sensor || !self.grid.layers_match(id, other) {
+            if other == id
+                || o.kind != BodyKind::Static
+                || o.sensor
+                || !self.grid.layers_match(id, other)
+                || rests_on.contains(&other)
+            {
                 continue;
             }
             let Some(os) = self.grid.get(other) else { continue };
@@ -699,8 +719,11 @@ impl World {
                 continue;
             }
             match best {
-                Some((t, _, _)) if t <= hit.t => {}
-                _ => best = Some((hit.t, hit.normal, mover.restitution.max(o.restitution))),
+                Some(SweepHit { t, .. }) if t <= hit.t => {}
+                _ => {
+                    let restitution = mover.restitution.max(o.restitution);
+                    best = Some(SweepHit { on: other, t: hit.t, normal: hit.normal, restitution, size });
+                }
             }
         }
         best
@@ -827,11 +850,23 @@ impl World {
                 continue;
             }
             // Up to SWEEP_PASSES hits; after each the rest of the move slides along the surface hit.
-            for _ in 0..SWEEP_PASSES {
-                let Some((t, n, e)) = self.sweep(id, rest) else {
+            let (mut hits, mut rests_on) = (0, Vec::new());
+            while hits < SWEEP_PASSES {
+                let Some(SweepHit { on, t, normal: n, restitution: e, size }) = self.sweep(id, rest, &rests_on) else {
                     self.grid.translate(id, rest);
                     break;
                 };
+                let into = -rest.dot(n);
+                if into <= SWEEP_FRACTION * size && into * t <= HAIR * size {
+                    // All but touching it from the start: the move goes on along it, and into it by no more than a resting body may be, so that
+                    // the contact solver has it from the next step on. Stopped here at each step, a round body would glide without
+                    // friction, or stay where it is for all its speed.
+                    rest += n * (into - SLOP).max(0.0);
+                    rests_on.push(on);
+                    continue;
+                }
+                hits += 1;
+                rests_on.clear();
                 self.grid.translate(id, rest * t);
                 let b = self.bodies.get_mut(&id).expect("listed body");
                 let vn = b.velocity.dot(n);

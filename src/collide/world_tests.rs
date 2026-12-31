@@ -417,3 +417,30 @@ fn fast_bodies_still_slide_along_a_floor_they_hover_on() {
     let p = w.position(id).unwrap();
     assert!((p.x - 450.0).abs() < 10.0 && (p.y - 396.0).abs() < 1.0, "{p:?}");
 }
+
+#[test]
+fn fast_round_bodies_neither_freeze_nor_glide_without_friction() {
+    // The swept move stops a hair before the floor, where nothing touches yet. Left there step after step, the ball
+    // kept its speed for ever: in one place, or without friction.
+    for i in 0..400u16 {
+        let i = f32::from(i);
+        let (radius, speed) = (4.0 + 0.0171 * i, 240.0 + 1.7 * i);
+        let mut w = World::new(48.0).unwrap();
+        w.add(&BodyDef::new(BodyKind::Static, Shape::rect(-5000.0, 200.0, 10_000.0, 40.0))).unwrap();
+        let mut d = BodyDef::new(BodyKind::Dynamic, Shape::circle(v(0.0, 150.0 - 0.37 * i), radius));
+        d.velocity = v(-speed, 0.0);
+        d.friction = 0.6;
+        let id = w.add(&d).unwrap();
+        let mut landed = false;
+        for _ in 0..240 {
+            let before = w.position(id).unwrap();
+            w.step_once();
+            let (p, u) = (w.position(id).unwrap(), w.velocity(id).unwrap());
+            assert!((p.x - before.x - u.x * w.fixed_step()).abs() < 0.01, "{i}: at {p:?} with {u:?}, after {before:?}");
+            landed |= p.y > 199.0 - radius;
+        }
+        // friction of sqrt(0.6 * 0.5) stops it from 920 a second in less than 2 seconds
+        let (p, u) = (w.position(id).unwrap(), w.velocity(id).unwrap());
+        assert!(landed && u.length() < 1.0 && (p.y + radius - 200.0).abs() < 0.1, "{i}: at {p:?} with {u:?}");
+    }
+}

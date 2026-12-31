@@ -32,7 +32,7 @@ fn spec() -> impl Strategy<Value = (Vec2, u8, f32, Vec2, f32, f32)> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 48, ..ProptestConfig::default() })]
+    #![proptest_config(ProptestConfig { cases: 128, ..ProptestConfig::default() })]
 
     #[test]
     fn free_bodies_conserve_momentum(bodies in proptest::collection::vec(spec(), 2..10)) {
