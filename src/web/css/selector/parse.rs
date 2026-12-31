@@ -128,6 +128,11 @@ pub(super) fn text(text: &str, opts: &SelectorOptions) -> Read<Selector> {
 }
 
 pub(super) fn components(list: &[Component], opts: &SelectorOptions) -> Read<Selector> {
+    components_length(list, opts)?;
+    read(list, None, opts)
+}
+
+fn components_length(list: &[Component], opts: &SelectorOptions) -> Read<()> {
     // (how long it is as text may not be known, but no component is shorter than a byte)
     let mut left = opts.max_length;
     let mut stack = vec![list.iter()];
@@ -152,13 +157,48 @@ pub(super) fn components(list: &[Component], opts: &SelectorOptions) -> Read<Sel
             DataError::at(c.pos, format!("the selector is longer than the limit of {} bytes", opts.max_length))
         })?;
     }
-    read(list, None, opts)
+    Ok(())
+}
+
+const TOP: Context = Context { depth: 0, elements: true, has: true, compound: false, after: None };
+
+/// The selectors of a rule in a rule: one that starts with a combinator, or has no `&`, has one put before it.
+pub(super) fn nested(list: &[Component], opts: &SelectorOptions) -> Read<Selector> {
+    components_length(list, opts)?;
+    let mut r = Reader { opts, source: None, sets: 0, scoped: true };
+    let set = r.number();
+    let mut args = Vec::new();
+    for part in commas(list) {
+        let pos = part.first().map_or(Pos::default(), |c| c.pos);
+        let mut complex = r.complex(part, pos, TOP, true)?;
+        if combinator(trim(part)).is_some() || !has_nesting(part) {
+            let first = Compound { kind: None, simples: vec![Simple::Nesting] };
+            complex.parts.insert(0, (Combinator::Descendant, first));
+        }
+        args.push(Ok(complex));
+    }
+    Ok(Selector { list: List { args, set }, sets: r.sets, scoped: true })
+}
+
+/// Whether there is an `&` anywhere in it.
+fn has_nesting(list: &[Component]) -> bool {
+    let mut stack = vec![list.iter()];
+    while let Some(rest) = stack.last_mut() {
+        match rest.next().map(|c| &c.kind) {
+            Some(ComponentKind::Token(Token::Delim('&'))) => return true,
+            Some(ComponentKind::Token(_)) => {}
+            Some(ComponentKind::Function { args: items, .. } | ComponentKind::Block { items, .. }) => {
+                stack.push(items.iter())
+            }
+            None => _ = stack.pop(),
+        }
+    }
+    false
 }
 
 fn read(list: &[Component], source: Option<&str>, opts: &SelectorOptions) -> Read<Selector> {
     let mut r = Reader { opts, source, sets: 0, scoped: false };
-    let top = Context { depth: 0, elements: true, has: true, compound: false, after: None };
-    let list = r.list(list, Pos::default(), top)?;
+    let list = r.list(list, Pos::default(), TOP)?;
     Ok(Selector { list, sets: r.sets, scoped: r.scoped })
 }
 

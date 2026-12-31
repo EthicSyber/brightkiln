@@ -2034,6 +2034,23 @@ module others will reuse.
   `:default` and the like (`STATES`). `:checked`, `:disabled`, `:required`, `:read-write`, `:placeholder-shown` and `:open` go by
   the markup.
 
+## The cascade (`src/web/css/cascade/`, 0.38 9a)
+
+- `rules.rs` flattens a sheet once: each rule's selectors (nested ones joined by `&`), its layer, and its declarations already read by
+  property. `Seen` (names, classes and ids in the page) drops selectors that cannot match before any matching.
+- `compute.rs` goes over the page in document order, a parent before its children. A property's declarations are sorted by `Rank`
+  (origin and importance, layer, attribute, specificity, order); `revert` and `revert-layer` go down that list. Then `settle` applies
+  what one value does to another (`display` in a flex box, `float`, `currentcolor`).
+- `var()` is replaced when a value is needed, and a fallback counts only if it is used. Circles are found on the way. `Budget` bounds
+  the text that variables make (4 million characters kept, 50 million read), so doubling chains end as invalid values.
+- `props.rs` has a row per property: its grammar, first value and whether it is inherited. `known.txt` lists the properties that
+  `@supports` says yes to, which are more. `shorthand.rs` reads shorthands and writes them back from the longhands.
+- `html.css` is the HTML Standard's rendering section, `quirks.css` what is added in quirks mode, `hints.css` and `hints.rs` the old
+  attributes, which sit between the browser's sheet and the author's.
+- Nothing is laid out, so values are those Chrome gives for elements that are not: percentages stay, `auto` stays. Fonts are
+  unknown: `ex` and `ch` are half an `em`, a `normal` line is 1.2 of the size.
+- `rich.rs` collapses spaces by `white-space` over element borders and puts a line break between blocks.
+
 ## Pages made in code (`src/web/html.rs`, `src/web/template/`, 0.38 2)
 
 - An `Element` is a plain nested value (so at most 512 deep) that becomes a `Document`; the first mistake waits in it until then.

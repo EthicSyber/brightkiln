@@ -1,5 +1,9 @@
 ![brightkiln: Game & Media Crafting Engine](assets/banner/brightkiln-banner.png)
 
+[![CI](https://github.com/EthicSyber/brightkiln/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/EthicSyber/brightkiln/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/brightkiln?label=PyPI)](https://pypi.org/project/brightkiln/)
+[![Website](https://img.shields.io/badge/website-docs_and_tutorials-e8590c)](https://ethicsyber.github.io/brightkiln/)
+
 brightkiln is meant to be a kiln: one library for 2D and 3D games of every scale, the tools to make them (scene
 editors, a modeling and animation app, image and video editors) and media processing (images, video, audio, data),
 grown one core piece at a time. The core is written in Rust, in-house, and everything it does is reachable from

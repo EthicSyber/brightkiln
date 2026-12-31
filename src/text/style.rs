@@ -658,6 +658,13 @@ pub struct Span {
     pub tag: u64,
 }
 
+#[cfg(feature = "html")]
+impl Span {
+    pub(crate) fn new(range: Range<usize>, style: Style, tag: u64) -> Span {
+        Span { range, style, tag }
+    }
+}
+
 /// A tagged span found by hit testing ([`RichText::tagged_span_at`], [`Layout::span_at`](super::Layout::span_at)):
 /// its tag and the whole of its range.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -716,6 +723,12 @@ impl RichText {
     /// Text with a root style and no spans.
     pub fn new(text: &str, root: Style) -> RichText {
         RichText { text: text.to_string(), root, spans: Vec::new() }
+    }
+
+    /// Text with spans that are known to nest, those around others first.
+    #[cfg(feature = "html")]
+    pub(crate) fn from_parts(text: String, root: Style, spans: Vec<Span>) -> RichText {
+        RichText { text, root, spans }
     }
 
     /// Text with the root's style alone, its fields unset (CSS's initial values).

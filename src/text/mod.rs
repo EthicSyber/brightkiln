@@ -144,7 +144,7 @@
 //! and each glyph is drawn at that quarter, so spacing follows the font's advances to a quarter pixel. Each line's
 //! baseline is a whole pixel.
 
-mod css;
+pub(crate) mod css;
 pub(crate) mod flat;
 #[doc(hidden)]
 pub use flat::{check_same_look, flatten};

@@ -8,7 +8,7 @@ use super::style::{
 use std::fmt::Write;
 
 /// CSS's named colours (CSS Color 4), sorted by name.
-const NAMED: [(&str, u32); 148] = [
+pub(crate) const NAMED: [(&str, u32); 148] = [
     ("aliceblue", 0xf0f8ff),
     ("antiquewhite", 0xfaebd7),
     ("aqua", 0x00ffff),

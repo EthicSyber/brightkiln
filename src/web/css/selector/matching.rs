@@ -100,7 +100,7 @@ impl<'s> Program<'s> {
 }
 
 /// Elements of a document, by number.
-type Found = Rc<Vec<u64>>;
+pub(crate) type Found = Rc<Vec<u64>>;
 
 /// Places from the start and from the end, both from 1, or 0 for what is not counted.
 type Place = (u32, u32);
@@ -122,6 +122,8 @@ pub(super) struct Search<'s, 'a> {
     pub(super) scope: Option<NodeId>,
     root: Option<NodeId>,
     quirks: Option<bool>,
+    /// What `&` is, where that is not `:scope`.
+    nesting: Option<Found>,
     sets: Vec<Option<Found>>,
     /// By what is counted (0: all, 1: those of the same type, from 2: a list) and element.
     places: HashMap<(usize, NodeId), Place>,
@@ -180,6 +182,7 @@ impl<'s, 'a> Matcher<'s, 'a> {
             scope: None,
             root,
             quirks: None,
+            nesting: None,
             sets: vec![None; selector.sets],
             places: HashMap::new(),
             scopes: Vec::new(),
@@ -240,7 +243,50 @@ impl<'s, 'a> Matcher<'s, 'a> {
             None if matches!(node.kind(), Kind::Array | Kind::Object) => program.level(),
             None => return,
         };
-        self.search.walk(&program, node, level, false, found);
+        self.search.walk(&program, node, level, false, &mut |n, _| found(n));
+    }
+
+    /// Every element of the document that matches, where `&` is what `nesting` has. Gives `each` the elements, and the numbers of
+    /// the selectors of the list that match each.
+    pub(crate) fn whole(&mut self, nesting: Option<Found>, each: &mut dyn FnMut(Node<'a>, usize)) -> Found {
+        self.search.nesting = nesting;
+        let mut all = self.search.all();
+        let doc = self.search.doc;
+        let list = &self.search.selector.list;
+        let p = Program::new(list);
+        // Which selector each compound ends.
+        let mut ends = vec![0; p.compounds.len()];
+        let mut at = 0;
+        for (n, c) in list.args.iter().flatten().enumerate() {
+            at += c.parts.len();
+            ends[at - 1] = n;
+        }
+        let Some(top) = doc.node(doc.root()) else { return Rc::new(all) };
+        let mut hit = |n: Node<'a>, bits: &Bits| {
+            set(&mut all, n.id().get() as usize);
+            for (i, (b, e)) in bits.iter().zip(&p.end).enumerate() {
+                let mut left = b & e;
+                while left != 0 {
+                    each(n, ends[i * 64 + left.trailing_zeros() as usize]);
+                    left &= left - 1;
+                }
+            }
+            true
+        };
+        let mut level = p.level();
+        if let Some(e) = El::of(top) {
+            let mut bits = vec![0; p.words];
+            if self.search.step(&p, &mut level, e, &mut bits) {
+                hit(top, &bits);
+            }
+            let before = std::mem::replace(&mut level, p.level());
+            child_level(&before, &bits, &mut level);
+            if self.search.is_template(e) {
+                return Rc::new(all);
+            }
+        }
+        self.search.walk(&p, top, level, false, &mut hit);
+        Rc::new(all)
     }
 
     /// See [`Selector::matches`].
@@ -349,7 +395,7 @@ impl<'s, 'a> Search<'s, 'a> {
         top: Node<'a>,
         level: Vec<u64>,
         templates: bool,
-        found: &mut dyn FnMut(Node<'a>) -> bool,
+        found: &mut dyn FnMut(Node<'a>, &Bits) -> bool,
     ) {
         let size = level.len();
         let mut levels = level;
@@ -363,7 +409,7 @@ impl<'s, 'a> Search<'s, 'a> {
             };
             let Some(e) = El::of(n) else { continue };
             let at = levels.len() - size;
-            if self.step(p, &mut levels[at..], e, &mut bits) && !found(n) {
+            if self.step(p, &mut levels[at..], e, &mut bits) && !found(n, &bits) {
                 return;
             }
             let template = self.is_template(e);
@@ -436,7 +482,7 @@ impl<'s, 'a> Search<'s, 'a> {
                             child_level(&before, &bits, &mut level);
                         }
                     }
-                    self.walk(&p, top, level, true, &mut hit);
+                    self.walk(&p, top, level, true, &mut |n, _| hit(n));
                 }
                 let all = Rc::new(all);
                 self.sets[list.set] = Some(all.clone());
@@ -576,7 +622,10 @@ impl<'s, 'a> Search<'s, 'a> {
             Simple::Lang(ranges) => self.lang(ranges, e),
             Simple::Dir(dir) => self.dir(dir, e),
             Simple::Heading(levels) => self.heading_level(e).is_some_and(|l| levels.contains(&l)),
-            Simple::Nesting => self.state(State::Scope, e),
+            Simple::Nesting => match &self.nesting {
+                Some(found) => has(found, e.node.id().get() as usize),
+                None => self.state(State::Scope, e),
+            },
             Simple::Never { .. } => false,
         }
     }

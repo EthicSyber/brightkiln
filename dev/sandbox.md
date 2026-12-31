@@ -2620,6 +2620,16 @@ GitHub). None of this applies on the maintainer's Mac.
 - CI attaches the pages with `archive: false` (upload-artifact 7), so they open in the browser; the file's name is then the artifact's
   name, and has to differ between a matrix's jobs.
 
+## The cascade (0.38 9a)
+
+- `scripts/gen_cascade_fixtures.py` makes `tests/assets/web/css_cascade.json.gz` in 3.5 minutes with Chrome and Playwright. It runs
+  web-platform-tests' pages, keeps the page as it is at each `getComputedStyle`, and asks for the values again with the root
+  hidden, as Chrome answers with laid-out sizes otherwise. The file is Chrome 159's.
+- `OTHERS` in `tests/web_cascade.rs` counts by page the values that differ, with the reason. A page that is right now fails the test too.
+- Chrome's own habits, not copied: ratios in `@media` read leniently, no `match-parent`, its own form-control fonts and borders, tables
+  that scroll. The script leaves these out.
+- A fuzz target built with the cascade in the library took over 15 minutes here, on one core with 8 GB in use: start it early.
+
 ## Releases (0.36.1, 0.37.0)
 
 - The version number is in `Cargo.toml`, `Cargo.lock`, `python/brightkiln/__init__.py` and `bk_version` in `src/lib.rs` (`test_core.py`

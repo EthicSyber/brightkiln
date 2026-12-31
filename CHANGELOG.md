@@ -31,6 +31,16 @@
   pages. Python: `web.el`, `web.page`, `web.css_rule`, `web.Templates`, `web.Sanitizer`, `web.Markdown`, `web.Site`, `web.make_picture`,
   `web.make_sprites` and `web.make_icons`, and `data.Node` has `add_class`, `style`, `set_style`, `check_html` and more. A site made from
   Python is the same as one from Rust, byte for byte.
+- `web::css::Cascade` says what each element of a page looks like, as browsers do: sheets from the browser, the user and the
+  author, `<style>`, `style` attributes and the old attributes such as `bgcolor`, in the order of CSS Cascade 5 (`!important`,
+  layers, specificity), with `@import`, `@supports`, nested rules, inheritance, custom properties with `var()`, `calc()` and its
+  functions, and `@media` against a `Media` you describe: a screen, paper, dark or light. `ComputedStyle` gives the values of text,
+  colours, boxes, borders, `display`, `position` and flex boxes, as CSS or as numbers and colours, and as the text engine's
+  `Style`. `Styles::declarations` lists every declaration for a property, the one that won first, with its rule and place. It is
+  checked with 50,000 values that Chrome gives for web-platform-tests and random pages. Left out: `@container`, `@scope`,
+  `@property`, animations, pseudo-elements, colours made from other colours, and layout, so sizes in `%` stay as they are.
+- `Styles::rich_text` makes the text of a page into rich text, with each `<a href>` a tag on its spans and a list of where
+  the links lead.
 - brightkiln's own site is made with it: `scripts/build_site.py` keeps the lists of pages and what is special to them, and the
   Markdown, templates, links, sitemap and search index are the library's, in place of the script's own. Its pages, addresses and look
   are the same. The script needs the library built first, has no `--check` any more, as every link is always followed, and takes
@@ -49,6 +59,7 @@
 
 ### Project
 
+- The README has badges for CI and PyPI and a button to the website, and the website has links to PyPI.
 - Roadmap: numerics is two versions, 0.39 (arrays, linear algebra, the FFT, statistics, charts, and now NumPy's files) and 0.40
   (sparse matrices, differential equations, fitting, geometry, signal tools, automatic differentiation), so every later version
   moves up by one. Markdown joins 0.38, data tables the data stores (0.59), and formulas in Markdown 0.40.

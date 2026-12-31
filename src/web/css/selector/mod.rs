@@ -112,7 +112,34 @@ impl Selector {
     /// assert_eq!(s.specificities(), want);
     /// ```
     pub fn specificities(&self) -> Vec<Specificity> {
-        self.list.args.iter().flatten().map(Complex::specificity).collect()
+        self.specificities_in(Specificity::default())
+    }
+
+    /// The same where `&` counts for what the rule around does: the most of what its selectors count for.
+    pub(crate) fn specificities_in(&self, parent: Specificity) -> Vec<Specificity> {
+        self.list.args.iter().flatten().map(|c| c.specificity(parent)).collect()
+    }
+
+    /// Whether a document with these names in it can have something that matches. `true` may be wrong, `false` is not.
+    pub(super) fn can_match(&self, seen: &super::cascade::Seen) -> bool {
+        let there = |set: &std::collections::HashSet<String>, name: &str| set.contains(&name.to_ascii_lowercase());
+        self.list.args.iter().flatten().any(|c| {
+            c.parts.iter().all(|(_, c)| {
+                let name = c.kind.as_ref().and_then(|k| k.name.as_ref());
+                name.is_none_or(|n| seen.names.contains(&n.lower))
+                    && c.simples.iter().all(|s| match s {
+                        Simple::Id(id) => there(&seen.ids, id),
+                        Simple::Class(name) => there(&seen.classes, name),
+                        Simple::Never { .. } => false,
+                        _ => true,
+                    })
+            })
+        })
+    }
+
+    /// Selectors of a rule in a rule: those that do not say where `&` is are in it. See [`Selector::from_components`].
+    pub(crate) fn nested(list: &[Component], opts: &SelectorOptions) -> Result<Selector, DataError> {
+        parse::nested(list, opts)
     }
 
     /// The first element under `node` that matches, in the document's order. `node` itself is not looked at, but what it is in
@@ -420,21 +447,21 @@ impl Specificity {
 }
 
 impl List {
-    fn specificity(&self) -> Specificity {
-        self.args.iter().flatten().map(Complex::specificity).max().unwrap_or_default()
+    fn specificity(&self, parent: Specificity) -> Specificity {
+        self.args.iter().flatten().map(|c| c.specificity(parent)).max().unwrap_or_default()
     }
 }
 
 impl Complex {
-    fn specificity(&self) -> Specificity {
+    fn specificity(&self, parent: Specificity) -> Specificity {
         let mut sum = Specificity::default();
-        self.parts.iter().for_each(|(_, c)| sum.add(c.specificity()));
+        self.parts.iter().for_each(|(_, c)| sum.add(c.specificity(parent)));
         sum
     }
 }
 
 impl Compound {
-    fn specificity(&self) -> Specificity {
+    fn specificity(&self, parent: Specificity) -> Specificity {
         let mut sum = Specificity::default();
         sum.types += u32::from(self.kind.as_ref().is_some_and(|k| k.name.is_some()));
         for s in &self.simples {
@@ -443,18 +470,19 @@ impl Compound {
                 Simple::Id(_) => sum.ids += 1,
                 Simple::Class(_) | Simple::Attr(_) | Simple::State(_) | Simple::Only(_) => sum.add(class),
                 Simple::Lang(_) | Simple::Dir(_) | Simple::Heading(_) => sum.add(class),
-                Simple::Is(_, false) | Simple::Nesting => {}
-                Simple::Is(list, true) | Simple::Not(list) | Simple::Has(list) => sum.add(list.specificity()),
+                Simple::Is(_, false) => {}
+                Simple::Nesting => sum.add(parent),
+                Simple::Is(list, true) | Simple::Not(list) | Simple::Has(list) => sum.add(list.specificity(parent)),
                 Simple::Nth { of, .. } => {
                     sum.add(class);
                     if let Of::List(list) = of {
-                        sum.add(list.specificity());
+                        sum.add(list.specificity(parent));
                     }
                 }
                 Simple::Never { element, args, .. } => {
                     sum.add(if *element { Specificity { types: 1, ..Specificity::default() } } else { class });
                     if let NeverArgs::Selector(c) = args {
-                        sum.add(c.specificity());
+                        sum.add(c.specificity(parent));
                     }
                 }
             }

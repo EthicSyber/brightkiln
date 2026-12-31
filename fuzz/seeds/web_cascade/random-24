@@ -1,0 +1,2 @@
+.x + .y {--d:hsl(200,40%,60%,.3);border-start-start-radius:4px}
+span.x, .z.z h1 {--c:rgb(1,2 3);background-color:lch(60% 30 200);line-height:150%; @media not (color){width:mod(18px, 5px);font:unset;user-select:none!IMPORTANT}}
