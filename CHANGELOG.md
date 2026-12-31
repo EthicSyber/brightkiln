@@ -30,7 +30,11 @@
   least values of functions of one number or many, with or without their slopes. `num::integrate`: integrals of functions, over infinite ranges and up to places
   where they are infinite, and of measured values. `num::interpolate`: straight lines, cubic splines, splines that never go beyond their points, and Bézier curves and paths:
   their length, nearest place, bounds, and equal steps along them. A search that finds nothing is an error with the reason.
-- All of this is in C (about 200 calls) and Python (`brightkiln.num`, with NumPy's names; `numpy.asarray` and
+- Charts, in `num::chart`: lines, scatter plots, bars, histograms and heat maps, on linear or logarithmic axes, with error bars, a
+  legend, and a light or dark theme with colours that stay apart for colour-blind readers. A chart is saved as SVG or PNG, drawn on a surface or a GPU
+  canvas, or shown in a UI by a new widget, which also says what numbers are under the pointer. `Surface::fill_path` and `Canvas::fill_path`
+  (`draw.smooth_line` and others in Python) draw shapes with smooth edges.
+- All of this is in C (about 240 calls) and Python (`brightkiln.num`, with NumPy's names; `numpy.asarray` and
   `num.array` go from one to the other, and NumPy is not needed). Searches and integrals take
   a C or Python function; an exception in one ends the search and comes out as it is.
 

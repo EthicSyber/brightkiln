@@ -570,3 +570,9 @@ name = "num_methods"
 path = "fuzz_targets/num_methods.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "chart_calls"
+path = "fuzz_targets/chart_calls.rs"
+test = false
+doc = false

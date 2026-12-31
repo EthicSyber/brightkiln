@@ -2132,6 +2132,11 @@
 #define BK_UI_KIND_FIND_BAR 28
 
 /**
+ * A chart (`bk_ui_add_chart`; 0.39).
+ */
+#define BK_UI_KIND_CHART 29
+
+/**
  * `BkUiEvent.kind`: a button was clicked (or pressed through the keyboard or the accept action).
  */
 #define BK_UI_EVENT_CLICKED 0
@@ -5907,6 +5912,106 @@
 #define BK_SLICE_OPEN INT64_MIN
 
 /**
+ * `BkChartSeries.kind`: a line through points.
+ */
+#define BK_CHART_LINE 0
+
+/**
+ * A marker at each point.
+ */
+#define BK_CHART_SCATTER 1
+
+/**
+ * A bar at each x.
+ */
+#define BK_CHART_BARS 2
+
+/**
+ * Bars from edge to edge: `x` holds `n + 1` edges for `n` heights in `y`.
+ */
+#define BK_CHART_HISTOGRAM 3
+
+/**
+ * A matrix as colours: `y` holds `rows * cols` numbers, row by row.
+ */
+#define BK_CHART_HEAT_MAP 4
+
+/**
+ * The axis along the bottom.
+ */
+#define BK_CHART_AXIS_X 0
+
+/**
+ * The axis at the side.
+ */
+#define BK_CHART_AXIS_Y 1
+
+/**
+ * The colours of a heat map.
+ */
+#define BK_CHART_AXIS_COLOR 2
+
+/**
+ * `bk_chart_set_scale`: numbers as far from each other lie as far apart.
+ */
+#define BK_CHART_SCALE_LINEAR 0
+
+/**
+ * Each power of ten takes as much room as the next; 0 and less have no place.
+ */
+#define BK_CHART_SCALE_LOG 1
+
+/**
+ * `BkChartSeries.marker`: none on a line; in a scatter plot, the next shape.
+ */
+#define BK_CHART_MARKER_DEFAULT 0
+
+/**
+ * A disc.
+ */
+#define BK_CHART_MARKER_CIRCLE 1
+
+/**
+ * A square.
+ */
+#define BK_CHART_MARKER_SQUARE 2
+
+/**
+ * A triangle that points up.
+ */
+#define BK_CHART_MARKER_TRIANGLE 3
+
+/**
+ * A square on its corner.
+ */
+#define BK_CHART_MARKER_DIAMOND 4
+
+/**
+ * `bk_chart_set_theme`: dark text on white.
+ */
+#define BK_CHART_THEME_LIGHT 0
+
+/**
+ * Light text on nearly black.
+ */
+#define BK_CHART_THEME_DARK 1
+
+/**
+ * `bk_chart_set_legend`: the names of the series show if there are two or more.
+ */
+#define BK_CHART_LEGEND_AUTO 0
+
+/**
+ * They never show.
+ */
+#define BK_CHART_LEGEND_OFF 1
+
+/**
+ * They show also for one series.
+ */
+#define BK_CHART_LEGEND_ON 2
+
+/**
  * `bk_linalg_norm`'s `which`: the square root of the sum of all squares, for an array of any shape.
  */
 #define BK_NORM_LENGTH 0
@@ -6264,6 +6369,11 @@ typedef struct BkBezierPath BkBezierPath;
  * A 2D camera.
  */
 typedef struct BkCamera BkCamera;
+
+/**
+ * A chart. Free with `bk_chart_free`.
+ */
+typedef struct BkChart BkChart;
 
 /**
  * A spatial grid of shapes.
@@ -12310,6 +12420,106 @@ typedef struct {
    */
   int64_t step;
 } BkSlice;
+
+/**
+ * Numbers to show in a chart, and how. Fill it with `bk_chart_series_defaults` first, then set what you need; `bk_chart_add` copies the numbers.
+ */
+typedef struct {
+  /**
+   * `sizeof(BkChartSeries)` as the caller's header has it (`bk_chart_series_defaults` sets it).
+   */
+  size_t struct_size;
+  /**
+   * A `BK_CHART_LINE`, `_SCATTER`, `_BARS`, `_HISTOGRAM` or `_HEAT_MAP`.
+   */
+  uint32_t kind;
+  /**
+   * The colour as `0xRRGGBBAA`; 0 for the next of eight.
+   */
+  uint32_t color;
+  /**
+   * The numbers for x (null in a heat map).
+   */
+  const double *x;
+  /**
+   * The numbers for y, the heights, or the cells.
+   */
+  const double *y;
+  /**
+   * How many numbers `y` has (not used in a heat map).
+   */
+  size_t n;
+  /**
+   * The rows of a heat map.
+   */
+  size_t rows;
+  /**
+   * Its columns.
+   */
+  size_t cols;
+  /**
+   * The name in the legend (`label_len` bytes of UTF-8).
+   */
+  const char *label;
+  /**
+   * See `label`.
+   */
+  size_t label_len;
+  /**
+   * The width of a line, the size of markers or the width of bars, in pixels; 0 for the usual one.
+   */
+  double width;
+  /**
+   * A `BK_CHART_MARKER_*`.
+   */
+  uint32_t marker;
+  /**
+   * Not 0 to draw a line in dashes.
+   */
+  uint32_t dashed;
+  /**
+   * How far error bars reach above each point (`n` numbers), or null for none.
+   */
+  const double *y_error;
+  /**
+   * How far they reach below it, if that differs; else null.
+   */
+  const double *y_error_below;
+  /**
+   * Error bars along x, to larger numbers.
+   */
+  const double *x_error;
+  /**
+   * And to smaller ones, if that differs.
+   */
+  const double *x_error_below;
+  /**
+   * Not 0 if `extent` says where a heat map lies; else its cells lie around the numbers of their columns and rows, the first row at the top.
+   */
+  uint32_t has_extent;
+  /**
+   * Where the first column begins and the last ends along x, then the same for the rows along y.
+   */
+  double extent[4];
+} BkChartSeries;
+
+/**
+ * Where the numbers of a chart lie (`bk_chart_layout`).
+ */
+typedef struct {
+  /**
+   * The left, top, right and bottom edge of the box that the data is drawn in, in pixels from the chart's top left corner.
+   */
+  double plot[4];
+  /**
+   * The ends of the x axis.
+   */
+  double x_range[2];
+  /**
+   * The ends of the y axis.
+   */
+  double y_range[2];
+} BkChartLayout;
 
 /**
  * A function of one number. `user` is what was given beside it. One that gives NaN ends the search or the integral with an error, which is also the way to
@@ -29154,6 +29364,281 @@ int32_t bk_npz_save(const char *path,
                     const BkArray *const *list,
                     size_t n,
                     int32_t compressed);
+
+/**
+ * Makes an empty chart, 800 by 500 pixels.
+ */
+int32_t bk_chart_new(BkChart **out_chart);
+
+/**
+ * A copy of a chart; the numbers are shared.
+ */
+int32_t bk_chart_clone(const BkChart *chart, BkChart **out_chart);
+
+/**
+ * Frees a chart. Null is `BK_OK`; a handle that is not live is `BK_ERR_HANDLE`.
+ */
+int32_t bk_chart_free(BkChart *chart);
+
+/**
+ * How many charts are live.
+ */
+size_t bk_chart_live_handles(void);
+
+/**
+ * Fills `series` with the defaults: a line without numbers, `struct_size` set.
+ */
+int32_t bk_chart_series_defaults(BkChartSeries *series);
+
+/**
+ * Adds numbers to show. Heat maps are drawn first, then bars, then lines and markers in the order they were added.
+ */
+int32_t bk_chart_add(BkChart *chart,
+                     const BkChartSeries *series);
+
+/**
+ * Takes all series out; the rest stays.
+ */
+int32_t bk_chart_clear(BkChart *chart);
+
+/**
+ * How many series a chart has.
+ */
+int32_t bk_chart_count(const BkChart *chart, size_t *out_count);
+
+/**
+ * Sets the text over the chart (`len` bytes of UTF-8; none for 0).
+ */
+int32_t bk_chart_set_title(BkChart *chart, const char *title, size_t len);
+
+/**
+ * Sets the text beside an axis (a `BK_CHART_AXIS_*`): what its numbers are, and their unit.
+ */
+int32_t bk_chart_set_label(BkChart *chart, uint32_t axis, const char *label, size_t len);
+
+/**
+ * Makes an axis linear or logarithmic (a `BK_CHART_SCALE_*`).
+ */
+int32_t bk_chart_set_scale(BkChart *chart, uint32_t axis, uint32_t scale);
+
+/**
+ * Sets the ends of an axis, the lower one first; NaN for one that follows the numbers.
+ */
+int32_t bk_chart_set_range(BkChart *chart, uint32_t axis, double low, double high);
+
+/**
+ * Sets names along an axis instead of numbers, the first at 0, the next at 1 and so on: `n` texts of UTF-8 that end with a zero byte (0 for numbers
+ * again).
+ */
+int32_t bk_chart_set_names(BkChart *chart,
+                           uint32_t axis,
+                           const char *const *names,
+                           size_t n);
+
+/**
+ * Sets the number in the middle of a heat map's colours: what is less is blue, what is more is red. NaN for one colour, darker for more.
+ */
+int32_t bk_chart_set_middle(BkChart *chart,
+                            double middle);
+
+/**
+ * Sets the colours, a `BK_CHART_THEME_*`.
+ */
+int32_t bk_chart_set_theme(BkChart *chart, uint32_t theme);
+
+/**
+ * Sets the colour behind the chart, `*rgba` as `0xRRGGBBAA`, or null for the theme's.
+ */
+int32_t bk_chart_set_background(BkChart *chart, const uint32_t *rgba);
+
+/**
+ * Sets when the names of the series show, a `BK_CHART_LEGEND_*`.
+ */
+int32_t bk_chart_set_legend(BkChart *chart, uint32_t legend);
+
+/**
+ * Whether to draw lines across the chart at the numbers of its axes (not 0: yes, as from the start).
+ */
+int32_t bk_chart_set_grid(BkChart *chart,
+                          int32_t shown);
+
+/**
+ * Whether to lay the chart on its side: x at the side and y along the bottom, which leaves room for the names of bars.
+ */
+int32_t bk_chart_set_sideways(BkChart *chart,
+                              int32_t on);
+
+/**
+ * Sets the size of pictures of the chart, in pixels: 1 to 16,384 each way.
+ */
+int32_t bk_chart_set_size(BkChart *chart, uint32_t w, uint32_t h);
+
+/**
+ * The size of pictures of the chart.
+ */
+int32_t bk_chart_size(const BkChart *chart, uint32_t *out_w, uint32_t *out_h);
+
+/**
+ * Sets the fonts for the chart's texts: those that the set has now. Null for the built-in font.
+ */
+int32_t bk_chart_set_fonts(BkChart *chart, const BkFontSet *fonts);
+
+/**
+ * Where numbers lie in a chart that is `w` by `h` pixels large.
+ */
+int32_t bk_chart_layout(const BkChart *chart, double w, double h, BkChartLayout *out_layout);
+
+/**
+ * Where a point is in a chart of `w` by `h` pixels, also outside the plot; `BK_ERR_INVALID` for one without a place.
+ */
+int32_t bk_chart_position(const BkChart *chart,
+                          double w,
+                          double h,
+                          double x,
+                          double y,
+                          double *out_px,
+                          double *out_py);
+
+/**
+ * The numbers of x and y at a pixel of a chart of `w` by `h` pixels.
+ */
+int32_t bk_chart_numbers(const BkChart *chart,
+                         double w,
+                         double h,
+                         double px,
+                         double py,
+                         double *out_x,
+                         double *out_y);
+
+/**
+ * Draws a chart on a surface, into the box of `w` by `h` pixels at (`x`, `y`), with `scale` pixels for each of its own (1, or 2 on displays with
+ * twice the pixels).
+ */
+int32_t bk_chart_draw(const BkChart *chart,
+                      BkSurface *surface,
+                      int32_t x,
+                      int32_t y,
+                      int32_t w,
+                      int32_t h,
+                      double scale);
+
+/**
+ * A chart as a new surface of its size times `scale` (above 0, at most 16), to free with `bk_surface_free`.
+ */
+int32_t bk_chart_to_surface(const BkChart *chart,
+                            double scale,
+                            BkSurface **out_surface);
+
+/**
+ * A chart as the bytes of a PNG file, to release with `bk_buffer_free`; `scale` as for `bk_chart_to_surface`.
+ */
+int32_t bk_chart_to_png(const BkChart *chart,
+                        double scale,
+                        uint8_t **out_data,
+                        size_t *out_len);
+
+/**
+ * A chart as the bytes of an SVG file, to release with `bk_buffer_free`.
+ */
+int32_t bk_chart_to_svg(const BkChart *chart, uint8_t **out_data, size_t *out_len);
+
+/**
+ * Saves a chart, as SVG if the path ends in `.svg`, and as PNG of twice its size in pixels if it ends in `.png`; `BK_ERR_UNSUPPORTED` for others.
+ */
+int32_t bk_chart_save(const BkChart *chart,
+                      const char *path,
+                      size_t path_len);
+
+/**
+ * Adds a widget that shows a chart, as it is now, and gives its id. It is as large as the chart unless told otherwise, draws it for the size it gets,
+ * and lets clicks through.
+ */
+int32_t bk_ui_add_chart(BkUi *ui,
+                        uint32_t parent,
+                        const BkChart *chart,
+                        uint32_t *id);
+
+/**
+ * Changes the chart that a chart widget shows (a widget keeps the chart as it was when it was given).
+ */
+int32_t bk_ui_set_chart(BkUi *ui,
+                        uint32_t id,
+                        const BkChart *chart);
+
+/**
+ * The numbers of x and y at a pixel of the UI: 1, or 0 (and nothing written) outside the box that a chart widget draws its data in.
+ */
+int32_t bk_ui_chart_at(BkUi *ui,
+                       uint32_t id,
+                       int32_t x,
+                       int32_t y,
+                       double *out_x,
+                       double *out_y);
+
+/**
+ * Fills a polygon with smooth edges: `n` points at `points`, as `x, y` pairs in pixels, where whole numbers are the corners of pixels. Where it goes
+ * around itself twice it is filled too. `BK_ERR_INVALID` for a coordinate that is not finite or past 2²⁴.
+ */
+int32_t bk_draw_smooth_polygon(BkSurface *s,
+                               const float *points,
+                               size_t n,
+                               uint32_t rgba);
+
+/**
+ * Draws a smooth line through `n` points, `width` pixels wide (at most 4,096), with round ends and corners; `closed` (not 0) joins the last to the
+ * first.
+ */
+int32_t bk_draw_smooth_line(BkSurface *s,
+                            const float *points,
+                            size_t n,
+                            int32_t closed,
+                            float width,
+                            uint32_t rgba);
+
+/**
+ * Fills the ellipse in the box of `w` by `h` pixels at (`x`, `y`), with a smooth edge.
+ */
+int32_t bk_draw_smooth_ellipse(BkSurface *s, float x, float y, float w, float h, uint32_t rgba);
+
+#if defined(BK_GPU)
+/**
+ * `bk_draw_smooth_polygon` on a GPU canvas.
+ */
+int32_t bk_gpu_smooth_polygon(BkGpuCanvas *c, const float *points, size_t n, uint32_t rgba);
+#endif
+
+#if defined(BK_GPU)
+/**
+ * `bk_draw_smooth_line` on a GPU canvas.
+ */
+int32_t bk_gpu_smooth_line(BkGpuCanvas *c,
+                           const float *points,
+                           size_t n,
+                           int32_t closed,
+                           float width,
+                           uint32_t rgba);
+#endif
+
+#if defined(BK_GPU)
+/**
+ * `bk_draw_smooth_ellipse` on a GPU canvas.
+ */
+int32_t bk_gpu_smooth_ellipse(BkGpuCanvas *c, float x, float y, float w, float h, uint32_t rgba);
+#endif
+
+#if defined(BK_GPU)
+/**
+ * `bk_chart_draw` on a GPU canvas: the same pixels, sent to the GPU as one image. To show a chart in every frame, make a surface of it once
+ * (`bk_chart_to_surface`) and an image of that, or use the UI's widget.
+ */
+int32_t bk_gpu_chart_draw(const BkChart *chart,
+                          BkGpuCanvas *canvas,
+                          int32_t x,
+                          int32_t y,
+                          int32_t w,
+                          int32_t h,
+                          double scale);
+#endif
 
 /**
  * The matrix product: each row of `a` times each column of `b`, summed up. A list counts as one row in `a` and as one column in `b`, and that axis is

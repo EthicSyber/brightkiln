@@ -323,7 +323,9 @@ mod ffi_window;
 #[cfg(feature = "window")]
 pub use ffi_window::*;
 mod ffi_num;
+mod ffi_num_chart;
 pub use ffi_num::*;
+pub use ffi_num_chart::*;
 mod ffi_num_linalg;
 pub use ffi_num_linalg::*;
 mod ffi_num_methods;

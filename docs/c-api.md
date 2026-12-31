@@ -308,6 +308,9 @@ translucent colours over what is there, and returns `BK_OK` or `BK_ERR_NULL`.
   x1, y1, rgba)` (one pixel wide) and `bk_draw_line_thick(s, x0, y0, x1, y1, width, rgba)` (a filled quad; a width of 1
   or less draws `bk_draw_line`), and `bk_draw_polygon(s, pts, n, rgba)`, filled by the even-odd rule, `pts` holding `n`
   (x, y) pairs (`2 * n` values).
+- **Smooth shapes** (0.39), with coordinates between pixels: `bk_draw_smooth_polygon(s, points, n, rgba)` (the nonzero rule),
+  `bk_draw_smooth_line(s, points, n, closed, width, rgba)` (round ends and corners) and
+  `bk_draw_smooth_ellipse(s, x, y, w, h, rgba)`; on a GPU canvas `bk_gpu_smooth_polygon`, `bk_gpu_smooth_line` and `bk_gpu_smooth_ellipse`.
 - **Copying:** `bk_blit(dst, src, x, y)` draws `src` onto `dst` with its top-left at (x, y), blended and clipped
   (`BK_ERR_INVALID` if `dst` and `src` are the same surface). `bk_surface_blit_ex` adds scaling, rotation, flips and
   more (see [Sprites and clipping](#sprites-and-clipping)).
@@ -4367,6 +4370,47 @@ answers `bk_spline_at`, `_array` (0 the value, 1 the slope, 2 the bend) and `_ar
 `bk_bezier_curve` and `bk_bezier_part`. A `BkBezierPath` from `bk_bezier_new` or `bk_bezier_through` answers `_at`, `_length`, `_t_at`, `_bounds`,
 `_nearest`, `_even`, `_flat` and `_curves`. `bk_random_live_handles` counts generators and running statistics,
 `bk_spline_live_handles` splines and paths; they are freed with `bk_spline_free` and `bk_bezier_free`.
+
+**Charts.** A `BkChart` holds numbers and how they are to look:
+
+```c
+#include <stdio.h>
+#include "brightkiln.h"
+
+int main(void) {
+  double runs[] = {1, 2, 3, 4}, speed[] = {3.1, 4.0, 3.6, 4.4}, error[] = {0.2, 0.3, 0.1, 0.2};
+  BkChart *chart = NULL;
+  if (bk_chart_new(&chart)) return 1;
+  bk_chart_set_title(chart, "Speed by run", 12);
+  bk_chart_set_label(chart, BK_CHART_AXIS_Y, "m/s", 3);
+  BkChartSeries s;
+  bk_chart_series_defaults(&s);
+  s.kind = BK_CHART_LINE;
+  s.x = runs, s.y = speed, s.n = 4;
+  s.y_error = error;
+  s.marker = BK_CHART_MARKER_CIRCLE;
+  int32_t code = bk_chart_add(chart, &s); /* the numbers are copied */
+  uint8_t *svg = NULL;
+  size_t len = 0;
+  if (!code) code = bk_chart_to_svg(chart, &svg, &len); /* bk_chart_save(chart, "speed.svg", 9) writes a file */
+  if (!code) printf("%zu bytes of SVG\n", len);
+  bk_buffer_free(svg, len);
+  bk_chart_free(chart);
+  return code ? 1 : 0;
+}
+```
+
+- `bk_chart_add` takes a `BkChartSeries` (filled first by `bk_chart_series_defaults`) of a kind: `BK_CHART_LINE`, `_SCATTER`, `_BARS`, `_HISTOGRAM`
+  (`n + 1` edges in `x`) or `_HEAT_MAP` (`rows` by `cols` cells in `y`). `bk_chart_clear` takes all of them out and `bk_chart_count` counts them.
+- Axes: `bk_chart_set_label`, `bk_chart_set_scale` (`BK_CHART_SCALE_LOG`), `bk_chart_set_range` (NaN for an end that follows the numbers),
+  `bk_chart_set_names` (names instead of numbers) and `bk_chart_set_grid`.
+- Looks: `bk_chart_set_title`, `bk_chart_set_theme`, `bk_chart_set_background` (null for the theme's), `bk_chart_set_legend`, `bk_chart_set_sideways`,
+  `bk_chart_set_middle` (two colours in heat maps), `bk_chart_set_fonts` (a `BkFontSet`, as it is then) and `bk_chart_set_size`, which `bk_chart_size` reads.
+- Out: `bk_chart_save` (`.svg` or `.png`), `bk_chart_to_svg` and `bk_chart_to_png` (bytes for `bk_buffer_free`), `bk_chart_to_surface`, `bk_chart_draw` (into a
+  rectangle of a surface) and `bk_gpu_chart_draw` (of a GPU canvas).
+- `bk_chart_layout` says where the data lies at a size, `bk_chart_position` where a point is, and `bk_chart_numbers` what is at a pixel.
+- In a UI: `bk_ui_add_chart`, `bk_ui_set_chart`, and `bk_ui_chart_at` for the numbers under the pointer (1, or 0 outside the data).
+- `bk_chart_clone` makes a chart of its own; `bk_chart_free` frees one, and `bk_chart_live_handles` counts them.
 
 **NumPy's files.** `bk_npy_read` (bytes) and `bk_npy_load` (a path) read an `.npy` file of any of the 13 types, in either
 byte order and either order of axes; `bk_npy_write` gives the same bytes as NumPy 2 (free them with `bk_buffer_free`), and

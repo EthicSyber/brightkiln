@@ -49,6 +49,19 @@ pub struct Rect {
     pub h: i32,
 }
 
+/// The part of `r` inside the edges `(x0, y0, x1, y1)`.
+pub(crate) fn cut(r: Rect, (x0, y0, x1, y1): (i64, i64, i64, i64)) -> Option<Rect> {
+    let (l, t) = (i64::from(r.x).max(x0), i64::from(r.y).max(y0));
+    let (w, h) = ((i64::from(r.x) + i64::from(r.w)).min(x1) - l, (i64::from(r.y) + i64::from(r.h)).min(y1) - t);
+    // inside the edges of a surface, so every number fits
+    (w > 0 && h > 0).then_some(Rect { x: l as i32, y: t as i32, w: w as i32, h: h as i32 })
+}
+
+/// The alpha a pixel gets of `c` when a path covers `cov` of it: the same in both renderers.
+pub(crate) fn path_alpha(cov: f32, c: Color) -> u8 {
+    crate::sprite::mul255((cov.clamp(0.0, 1.0) * 255.0).round() as u32, u32::from(c.a)) as u8
+}
+
 /// An RGBA image in memory that the software renderer draws on, with a clip rectangle.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Surface {
@@ -295,6 +308,44 @@ impl Surface {
     pub fn polygon(&mut self, pts: &[(i32, i32)], c: Color) {
         let f: Vec<(f64, f64)> = pts.iter().map(|&(x, y)| (x as f64, y as f64)).collect();
         self.polygon_f(&f, c);
+    }
+
+    /// Fills a [`Path`](crate::imaging::path::Path) (lines, Bézier curves, ellipses) with smooth edges: a pixel at the edge gets as much of `c` as
+    /// the path covers of it. Pixel (x, y) is the square from (x, y) to (x + 1, y + 1). A path with an [error](crate::imaging::path::Path::check)
+    /// draws nothing. For a smooth line, fill what [`Path::stroked`](crate::imaging::path::Path::stroked) gives. (0.39)
+    ///
+    /// ```
+    /// use brightkiln::imaging::path::{Cap, LineStyle, Path};
+    /// use brightkiln::{Color, Surface};
+    ///
+    /// let (white, blue) = (Color::new(255, 255, 255, 255), Color::new(0, 0, 255, 255));
+    /// let mut s = Surface::new(40, 40);
+    /// s.fill(white);
+    /// let mut disc = Path::new();
+    /// disc.ellipse(4.5, 4.5, 20.0, 20.0);
+    /// s.fill_path(&disc, blue);
+    /// let mut line = Path::new();
+    /// line.move_to(5.0, 35.0);
+    /// line.line_to(35.0, 30.0);
+    /// let mut style = LineStyle::new(2.5);
+    /// style.cap = Cap::Round;
+    /// s.fill_path(&line.stroked(&style), blue);
+    /// assert_eq!(s.get(14, 14), Some(blue));
+    /// let edge = s.get(4, 14).unwrap(); // half covered
+    /// assert!(edge.r > 100 && edge.r < 150 && edge.b == 255);
+    /// ```
+    pub fn fill_path(&mut self, path: &crate::imaging::path::Path, c: Color) {
+        let Some(r) = path.bounds().and_then(|b| cut(b, self.clip_i64())) else { return };
+        if c.a == 0 {
+            return;
+        }
+        // A path that costs too much to draw is left out, as one with an error is.
+        let _ = crate::imaging::path::rows(path, r, true, |y, cov| {
+            for (x, a) in cov.iter().map(|&v| path_alpha(v, c)).enumerate().filter(|&(_, a)| a > 0) {
+                self.set_i64(i64::from(r.x) + x as i64, i64::from(r.y) + y as i64, Color::new(c.r, c.g, c.b, a));
+            }
+            Ok(())
+        });
     }
 
     fn polygon_f(&mut self, pts: &[(f64, f64)], c: Color) {

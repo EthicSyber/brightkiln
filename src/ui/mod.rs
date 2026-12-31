@@ -353,6 +353,7 @@
 //! ```
 
 mod anim;
+mod chart;
 mod cursor;
 mod dialogs;
 mod dock;
@@ -607,6 +608,8 @@ pub enum WidgetKind {
     Thumbnails,
     /// Fields and buttons that find and replace text in a text field ([`Ui::add_find_bar`]; 0.36).
     FindBar,
+    /// A [`Chart`](crate::num::chart::Chart) ([`Ui::add_chart`]; 0.39).
+    Chart,
 }
 
 impl WidgetKind {
@@ -865,6 +868,7 @@ enum Content {
     Dialog(Box<dialogs::DialogState>),
     ColorPicker(Box<picker::PickerState>),
     FindBar(Box<find_bar::FindBar>),
+    Chart(Box<chart::ChartState>),
 }
 
 impl Content {
@@ -896,6 +900,7 @@ impl Content {
             Content::Dialog(_) => WidgetKind::Dialog,
             Content::ColorPicker(_) => WidgetKind::ColorPicker,
             Content::FindBar(_) => WidgetKind::FindBar,
+            Content::Chart(_) => WidgetKind::Chart,
         }
     }
 }
@@ -1079,6 +1084,8 @@ pub struct Ui {
     owned_free: std::collections::BTreeSet<u32>,
     find_bars: std::collections::BTreeSet<WidgetId>,
     pickers: std::collections::BTreeSet<WidgetId>,
+    /// Chart widgets.
+    charts: std::collections::BTreeSet<WidgetId>,
     picker_focus: Option<WidgetId>, // the picker field that had focus when last checked
     recent_colors: Vec<[u16; 4]>,   // 16-bit codes, newest first
     recent_gen: u64,
@@ -1157,6 +1164,7 @@ impl Ui {
             owned_free: std::collections::BTreeSet::new(),
             find_bars: std::collections::BTreeSet::new(),
             pickers: std::collections::BTreeSet::new(),
+            charts: std::collections::BTreeSet::new(),
             picker_focus: None,
             recent_colors: Vec::new(),
             recent_gen: 0,
@@ -1357,6 +1365,7 @@ impl Ui {
             self.menus_forget(w);
             self.dialogs_forget(w);
             self.pickers_forget(w);
+            self.charts.remove(&w);
             self.find_bars_forget(w);
             for slot in [&mut self.hovered, &mut self.capture, &mut self.focus] {
                 if *slot == Some(w) {
@@ -1717,6 +1726,9 @@ impl Ui {
             // The UI's own images follow their widgets' new sizes.
             if !self.pickers.is_empty() {
                 self.pickers_paint();
+            }
+            if !self.charts.is_empty() {
+                self.charts_paint();
             }
         }
     }

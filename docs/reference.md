@@ -278,6 +278,14 @@ radius. A negative radius draws nothing.
 concave and self-intersecting shapes work; fewer than 3 points draws nothing. With `width > 0` only the
 outline is drawn, as lines of that width.
 
+### draw.smooth_polygon(surf, color, points), draw.smooth_line(surf, color, points, width=1.0, closed=False), draw.smooth_ellipse(surf, color, rect)
+
+The same kinds of shapes with smooth edges (0.39), on a `Surface` or a `gpu.Canvas`. Points and sizes may lie between pixels: a pixel that a shape covers half gets half
+the colour. The polygon is filled by the nonzero rule: where it overlaps itself it is filled once. The line has round
+ends and corners, and `closed` joins its last point to the first; it is up to 4,096 pixels wide.
+
+- `draw.smooth_polygon`, `draw.smooth_line`, `draw.smooth_ellipse`
+
 ## image
 
 Loading and saving pictures.
@@ -4296,6 +4304,12 @@ Add an image widget showing registered image `image` (from `register_image`); re
 the image asks for no room and stretches to what it is given (an image redrawn at its own `rect` is safe); along
 other axes it asks for its image's size.
 
+### Ui.add_chart(parent, chart)
+
+Add a widget that shows a [`num.Chart`](#numcharttitle--xlabel-ylabel-xscalelinear-yscalelinear-size800-500-themelight), drawn for the size that the layout gives it, with all the pixels of a sharp
+display; returns its id. Unless told otherwise it is as large as the chart's own size. It keeps the chart as it was then:
+show a change with `Ui.set_chart`. (0.39)
+
 ### Ui.add_checkbox(parent, text, checked=False)
 
 Add a checkbox with the label `text`; returns its id.
@@ -4505,6 +4519,14 @@ Replace registered image `image`'s pixels with a copy of `surface`'s (any size).
 ### Ui.set_image(widget, image)
 
 Show registered image `image` in an image widget or viewport.
+
+### Ui.set_chart(widget, chart)
+
+Show another `num.Chart`, or the same one after a change, in a chart widget.
+
+### Ui.chart_at(widget, x, y)
+
+The numbers `(x, y)` that a chart widget shows at a pixel of the UI, such as the pointer's; None outside the box that its data is drawn in.
 
 ### Ui.set_tint(widget, tint)
 
@@ -8455,6 +8477,67 @@ beads = path.even(20)                          # an array of 20 places, equally 
 ### num.interpolate.live_handles()
 
 How many splines and paths are alive, for finding leaks.
+
+### num.Chart(title="", *, xlabel="", ylabel="", xscale="linear", yscale="linear", size=(800, 500), theme="light")
+
+A chart of numbers. Each kind of numbers is added with a call, then the chart is saved, drawn or shown in a UI.
+
+```python
+from brightkiln import num
+
+runs = num.array([[3.1, 2.9, 3.4], [4.0, 4.4, 4.1], [3.6, 3.7, 3.2]])
+chart = num.Chart("Speed by run", xlabel="run", ylabel="m/s")
+chart.line(runs.mean(axis=1), label="mean", marker="circle", yerr=runs.std(axis=1))
+chart.line(runs.max(axis=1), label="best", dashed=True)
+svg = chart.to_svg()                # chart.save("speed.svg") writes it to a file, and .png a picture
+at = chart.layout()
+x, y = at.position(1, 4)            # where run 1 with 4 m/s is, in pixels
+assert at.plot[0] < x < at.plot[2] and "best" in svg
+```
+
+Numbers may be lists, arrays or NumPy's arrays. Those that are not finite are left out (a line has a gap there), and so is what is
+0 or less on a logarithmic axis. The calls that add take the same options where they make sense: `label`, the name in the
+legend; `color`, instead of the next of eight that are easy to tell apart; `width` in pixels, of the line, the markers or the
+bars; `marker`, one of `"circle"`, `"square"`, `"triangle"` and `"diamond"`; `dashed`; and `yerr` and `xerr`, how far error bars reach:
+a number for all, a list with one for each point, or a pair `(below, above)` of these. Every call that changes the chart gives the chart
+back. `len(chart)` is how many series it has. A notebook shows a chart by itself.
+
+- `Chart.line(x, y=None, ...)`: a line through points; with one list, that is `y`, and `x` counts from 0.
+- `Chart.scatter(x, y, ...)`: a marker at each point.
+- `Chart.bar(x, height, ...)`: bars; `x` holds where they stand, or their names. Several calls give bars side by side.
+- `Chart.histogram(a, bins=10, range=None, density=False, ...)`: the numbers in `a`, counted as by `num.histogram`.
+- `Chart.heat_map(values, extent=None)`: a matrix as colours, its first row at the top. `extent`, `(x0, x1, y0, y1)`, says where
+  the first column begins and the last ends, then the same for the rows; the y axis then goes up.
+- `Chart.clear()`: takes out what was added. `Chart.copy()`: a chart of its own, which shares the numbers.
+
+### Chart.set_title(text) and the rest of a chart's looks
+
+- `Chart.set_label(axis, text)`, for `"x"`, `"y"` or `"color"` (the scale beside a heat map); `Chart.set_scale(axis, scale)`, `"linear"` or
+  `"log"`; `Chart.set_range(axis, low=None, high=None)`, None for an end that follows the numbers; `Chart.set_names(axis, names)`, names at 0,
+  1, 2 and so on instead of numbers.
+- `Chart.set_middle(middle)`: heat maps get two colours, blue below that number and red above it; None for one, darker for more.
+- `Chart.set_theme(theme)`, `"light"` or `"dark"`; `Chart.set_background(color)`, also a see-through one, None for the theme's.
+- `Chart.set_legend(shown)`: None, as from the start, shows it for two or more named series. `Chart.set_grid(shown)`.
+- `Chart.set_sideways(on=True)`: x goes down the side and y along the bottom, which leaves room for the names of bars.
+- `Chart.set_size(size)` and `Chart.size`: the size of pictures, 1 to 16,384 pixels each way.
+- `Chart.set_fonts(fonts)`: a `text.FontSet` for scripts that the built-in font has no letters for. In SVG, texts are text, in the reader's own font.
+
+### Chart.save(path), Chart.to_svg(), Chart.to_png(scale=2.0), Chart.to_surface(scale=1.0)
+
+The chart as a file (`.svg`, or `.png` with twice its size in pixels), as SVG text, as the bytes of a PNG file, and as a new `Surface`; `scale` is
+how many pixels one of the chart's own takes, up to 16.
+
+### Chart.draw(target, rect=None, scale=1.0)
+
+Draws the chart on a `Surface` or a `gpu.Canvas`, into a rectangle or all of it. To show one in every frame, draw it once
+with `Chart.to_surface`, or use [`Ui.add_chart`](#uiadd_chartparent-chart).
+
+### Chart.layout(size=None)
+
+Where the numbers lie when the chart has a size (its own, if None), as a `num.ChartLayout`, which later changes to the chart do not
+touch: `ChartLayout.plot`, the edges `(left, top, right, bottom)` of the box that the data is drawn in; `ChartLayout.x_range` and
+`ChartLayout.y_range`; `ChartLayout.position(x, y)`, the pixels of a point, None for one without a place; and
+`ChartLayout.numbers(px, py)`, the way back.
 
 ### num.save(path, a), num.load(file, max_bytes=None)
 

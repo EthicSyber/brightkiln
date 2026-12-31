@@ -650,6 +650,46 @@ impl Canvas {
         self.fill_polygon_f(&f, c);
     }
 
+    /// Fills a [`Path`](crate::imaging::path::Path) with smooth edges, as [`Surface::fill_path`] does (the same coverage, worked out on the
+    /// processor; blended by the GPU). (0.39)
+    pub fn fill_path(&mut self, path: &crate::imaging::path::Path, c: Color) {
+        let Some(r) = path.bounds().and_then(|b| crate::surface::cut(b, self.clip)) else { return };
+        if c.a == 0 {
+            return;
+        }
+        // Runs of pixels as covered as each other become rectangles; where there would be too many, all of it becomes
+        // one image.
+        let (w, most) = (r.w as usize, (r.w as usize * r.h as usize / 16).max(256));
+        let mut alphas = Vec::with_capacity(w * r.h as usize);
+        if crate::imaging::path::rows(path, r, true, |_, cov| {
+            alphas.extend(cov.iter().map(|&v| crate::surface::path_alpha(v, c)));
+            Ok(())
+        })
+        .is_err()
+        {
+            return;
+        }
+        let mut runs = Vec::new();
+        for (y, row) in alphas.chunks_exact(w).enumerate() {
+            let mut x = 0;
+            for run in row.chunk_by(|a, b| a == b) {
+                if run[0] > 0 {
+                    runs.push((x, y, run.len(), run[0]));
+                }
+                x += run.len();
+            }
+            if runs.len() > most {
+                let solid = Color::new(c.r, c.g, c.b, 255);
+                self.blit_coverage(&alphas, w, i64::from(r.x), i64::from(r.y), solid);
+                return;
+            }
+        }
+        for (x, y, n, a) in runs {
+            let (x, y) = (i64::from(r.x) + x as i64, i64::from(r.y) + y as i64);
+            self.rect64(x, y, n as i64, 1, Color::new(c.r, c.g, c.b, a));
+        }
+    }
+
     fn fill_polygon_f(&mut self, pts: &[(f64, f64)], c: Color) {
         let spans = polygon_spans(pts, self.h as i64);
         self.spans(spans, c);

@@ -189,6 +189,10 @@ fn measure(ui: &mut Ui, id: WidgetId) {
             let s = ui.image(*img).map_or([0.0; 2], |s| [s.width() as f32, s.height() as f32]);
             [0, 1].map(|a| if matches!(n.props.size[a], Size::Fill(_)) { 0.0 } else { s[a] })
         }
+        Content::Chart(c) => {
+            let (w, h) = c.chart.size();
+            [0, 1].map(|a| if matches!(n.props.size[a], Size::Fill(_)) { 0.0 } else { [w, h][a] as f32 })
+        }
         Content::Checkbox(t, _) => {
             let px = n.style.unwrap_or(ui.theme.checkbox).text_px;
             let (w, h) = ui.fonts[n.font.0 as usize - 1].measure(t, px * ui.scale);

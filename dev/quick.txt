@@ -1,3 +1,19 @@
-# piece 0.39 8c: two calls the C check did not know
+# piece 0.39 9: charts
+features default
+doc num::chart
+doc surface::
+doc ui::
+lib num::
+test charts
+test ffi_num
 test api_conventions
+test golden
+test ui
+c num_smoke.c
+pytest test_num_chart.py
+pytest test_num.py
+pytest test_num_methods.py
+pytest test_ui.py
 pytest test_docs.py
+pytest test_site.py
+pytest test_wheel.py

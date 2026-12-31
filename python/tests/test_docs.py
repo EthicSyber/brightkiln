@@ -327,7 +327,7 @@ PUBLIC = [
     ("imaging.Document", imaging.Document), ("imaging.Layer", imaging.Layer), ("imaging.Renderer", imaging.Renderer),
     ("imaging.View", imaging.View), ("imaging.Profile", imaging.Profile), ("imaging.Transform", imaging.Transform),
     ("imaging.Curve", imaging.Curve),
-    ("Array", num.Array), ("Npz", num.Npz),
+    ("Array", num.Array), ("Npz", num.Npz), ("Chart", num.Chart), ("ChartLayout", num.ChartLayout),
     ("Generator", num.random.Generator), ("Noise", num.random.Noise), ("Distribution", num.stats.Distribution),
     ("Running", num.stats.Running), ("RunningQuantiles", num.stats.RunningQuantiles), ("Spline", num.interpolate.Spline),
     ("Bezier", num.interpolate.Bezier), ("BezierPath", num.interpolate.BezierPath),

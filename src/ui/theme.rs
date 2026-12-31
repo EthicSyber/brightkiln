@@ -497,7 +497,7 @@ impl Theme {
         match kind {
             WidgetKind::Label => &self.label,
             WidgetKind::Button => &self.button,
-            WidgetKind::Image => &self.image,
+            WidgetKind::Image | WidgetKind::Chart => &self.image,
             WidgetKind::Checkbox => &self.checkbox,
             WidgetKind::Slider => &self.slider,
             WidgetKind::TextInput | WidgetKind::TextArea => &self.text_input,

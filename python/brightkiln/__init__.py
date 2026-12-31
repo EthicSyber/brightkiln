@@ -58,6 +58,9 @@ _sig = {
     "bk_draw_circle": (c_int32, [_P] + [c_int32] * 3 + [c_uint32]),
     "bk_draw_circle_outline": (c_int32, [_P] + [c_int32] * 3 + [c_uint32]),
     "bk_draw_polygon": (c_int32, [_P, POINTER(c_int32), c_size_t, c_uint32]),
+    "bk_draw_smooth_polygon": (c_int32, [_P, POINTER(c_float), c_size_t, c_uint32]),
+    "bk_draw_smooth_line": (c_int32, [_P, POINTER(c_float), c_size_t, c_int32, c_float, c_uint32]),
+    "bk_draw_smooth_ellipse": (c_int32, [_P, c_float, c_float, c_float, c_float, c_uint32]),
     "bk_blit": (c_int32, [_P, _P, c_int32, c_int32]),
     "bk_surface_blit_ex": (c_int32, [_P, _P, c_float, c_float, c_void_p]),
     "bk_surface_set_clip": (c_int32, [_P, c_int32, c_int32, c_int32, c_int32]),
@@ -537,6 +540,15 @@ class Surface:
     def _polygon(self, flat, n, c):
         _check(_L.bk_draw_polygon(self._handle, flat, n, c))
 
+    def _smooth_polygon(self, flat, n, c):
+        _check(_L.bk_draw_smooth_polygon(self._handle, flat, n, c))
+
+    def _smooth_line(self, flat, n, closed, width, c):
+        _check(_L.bk_draw_smooth_line(self._handle, flat, n, closed, width, c))
+
+    def _smooth_ellipse(self, x, y, w, h, c):
+        _check(_L.bk_draw_smooth_ellipse(self._handle, x, y, w, h, c))
+
     def _font_draw(self, font, text, x, y, px, c):
         _check(_L.bk_font_draw(font._h, self._handle, text, len(text), x, y, px, c))
 
@@ -645,6 +657,12 @@ class Surface:
         return ctypes.string_at(_L.bk_surface_pixels(self._handle), n) if n else b""
 
 
+def _floats(points):
+    """Points as C takes them, and how many."""
+    pts = [(float(x), float(y)) for x, y in points]
+    return (c_float * (2 * len(pts)))(*[v for p in pts for v in p]), len(pts)
+
+
 def _target(t):
     if not hasattr(t, "_polygon"):
         raise TypeError("draw target must be a Surface or a gpu.Canvas")
@@ -709,6 +727,28 @@ class draw:
         else:
             for i, a in enumerate(pts):
                 draw.line(t, color, a, pts[(i + 1) % len(pts)], wd)
+
+    @staticmethod
+    def smooth_polygon(surf, color, points):
+        """Fill the shape with the corners `points`, pairs of numbers that may lie between pixels, with smooth edges. Parts that overlap are filled once, holes only where the
+        corners go around them the other way (the nonzero rule)."""
+        t = _target(surf)
+        flat, n = _floats(points)
+        t._smooth_polygon(flat, n, _rgba(color))
+
+    @staticmethod
+    def smooth_line(surf, color, points, width=1.0, closed=False):
+        """Draw a line through `points`, pairs of numbers that may lie between pixels, with smooth edges and round ends and corners; `closed` joins the last point to the
+        first. `width` is up to 4,096 pixels."""
+        t = _target(surf)
+        flat, n = _floats(points)
+        t._smooth_line(flat, n, bool(closed), width, _rgba(color))
+
+    @staticmethod
+    def smooth_ellipse(surf, color, rect):
+        """Fill the ellipse in the rectangle ``(x, y, width, height)``, numbers that may lie between pixels, with smooth edges."""
+        x, y, w, h = rect
+        _target(surf)._smooth_ellipse(x, y, w, h, _rgba(color))
 
 
 class image:

@@ -24,7 +24,7 @@ Headless use (no window), e.g. to render to an image::
 import atexit
 import ctypes
 import weakref
-from ctypes import POINTER, c_char_p, c_int32, c_size_t, c_uint32, c_void_p
+from ctypes import POINTER, c_char_p, c_float, c_int32, c_size_t, c_uint32, c_void_p
 
 from . import (
     timer,
@@ -84,6 +84,9 @@ _sig = {
     "bk_gpu_fill_circle": (c_int32, [_P] + [c_int32] * 3 + [c_uint32]),
     "bk_gpu_circle_outline": (c_int32, [_P] + [c_int32] * 3 + [c_uint32]),
     "bk_gpu_fill_polygon": (c_int32, [_P, POINTER(c_int32), c_size_t, c_uint32]),
+    "bk_gpu_smooth_polygon": (c_int32, [_P, POINTER(c_float), c_size_t, c_uint32]),
+    "bk_gpu_smooth_line": (c_int32, [_P, POINTER(c_float), c_size_t, c_int32, c_float, c_uint32]),
+    "bk_gpu_smooth_ellipse": (c_int32, [_P, c_float, c_float, c_float, c_float, c_uint32]),
     "bk_gpu_font_draw": (c_int32, [_P, _P, c_char_p, c_size_t, c_int32, c_int32, ctypes.c_float, c_uint32]),
     "bk_gpu_image_new": (c_int32, [_P, _P, POINTER(_P)]),
     "bk_gpu_image_free": (c_int32, [_P]),
@@ -386,6 +389,15 @@ class Canvas:
 
     def _polygon(self, flat, n, c):
         _check(_L.bk_gpu_fill_polygon(self._handle, flat, n, c))
+
+    def _smooth_polygon(self, flat, n, c):
+        _check(_L.bk_gpu_smooth_polygon(self._handle, flat, n, c))
+
+    def _smooth_line(self, flat, n, closed, width, c):
+        _check(_L.bk_gpu_smooth_line(self._handle, flat, n, closed, width, c))
+
+    def _smooth_ellipse(self, x, y, w, h, c):
+        _check(_L.bk_gpu_smooth_ellipse(self._handle, x, y, w, h, c))
 
     def _font_draw(self, font, text, x, y, px, c):
         _check(_L.bk_gpu_font_draw(self._handle, font._h, text, len(text), x, y, px, c))

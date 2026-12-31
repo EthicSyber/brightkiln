@@ -274,6 +274,7 @@ pub(super) fn build(ui: &mut Ui) {
                     );
                 }
                 Content::Image(image, tint) => image_cmd(ui, &mut cmds, id, image, tint),
+                Content::Chart(c) => image_cmd(ui, &mut cmds, id, c.image, crate::sprite::WHITE),
                 Content::Viewport(image) => image_cmd(ui, &mut cmds, id, image, crate::sprite::WHITE),
                 Content::Checkbox(text, checked) => {
                     let cb = content_box(ui, id);

@@ -55,7 +55,7 @@ ANCHORS = ("top_left", "top", "top_right", "left", "center", "right", "bottom_le
 KINDS = ("row", "column", "grid", "anchor_box", "label", "button", "image", "checkbox", "slider", "text_input",
          "viewport", "split", "tabs", "scroll", "dock", "float", "list", "tree", "table", "text_area", "inspector",
          "menu_bar", "menu", "menu_item", "menu_separator", "dialog", "color_picker", "thumbnails",
-         "find_bar")
+         "find_bar", "chart")
 EVENT_KINDS = ("clicked", "changed", "submitted", "back", "scrolled", "reordered", "docked", "expanded", "collapsed",
                "toggled", "sorted", "column_resized", "edited", "anim_done", "command", "menu_opened", "menu_closed",
                "dialog_closed", "dialog_response", "thumbnail_wanted", "row_moved", "complete",
@@ -217,6 +217,9 @@ _sig = {
     "bk_ui_add_label": [_P, _W] + _TEXT + [POINTER(_W)],
     "bk_ui_add_button": [_P, _W] + _TEXT + [POINTER(_W)],
     "bk_ui_add_image": [_P, _W, c_uint32, POINTER(_W)],
+    "bk_ui_add_chart": [_P, _W, c_void_p, POINTER(_W)],
+    "bk_ui_set_chart": [_P, _W, c_void_p],
+    "bk_ui_chart_at": [_P, _W, c_int32, c_int32, POINTER(c_double), POINTER(c_double)],
     "bk_ui_add_checkbox": [_P, _W] + _TEXT + [c_int32, POINTER(_W)],
     "bk_ui_add_slider": [_P, _W, c_float, c_float, c_float, POINTER(_W)],
     "bk_ui_add_text_input": [_P, _W] + _TEXT + [POINTER(_W)],
@@ -671,6 +674,14 @@ def _u32(v, name):
     if not 0 <= v <= _U32_MAX:
         raise ValueError(f"{name} must be from 0 to {_U32_MAX}, not {v}")
     return v
+
+
+def _chart(c):
+    from .num import Chart
+
+    if not isinstance(c, Chart):
+        raise TypeError(f"chart must be a num.Chart, not {type(c).__name__}")
+    return c._h
 
 
 def _num(v, name):
@@ -1730,6 +1741,11 @@ class Ui:
         """Add an image widget showing registered image `image` (from `register_image`); returns its id."""
         return self._add(_L.bk_ui_add_image, parent, _id(image, "image"))
 
+    def add_chart(self, parent, chart):
+        """Add a widget that shows a `num.Chart`, drawn anew at whatever size the layout gives it (`set_size`); returns its id. It keeps the chart as it is now: after a change,
+        `set_chart` shows the new state."""
+        return self._add(_L.bk_ui_add_chart, parent, _chart(chart))
+
     def add_checkbox(self, parent, text, checked=False):
         """Add a checkbox with the label `text`; returns its id."""
         t = _text(text)
@@ -1968,6 +1984,16 @@ class Ui:
     def set_image(self, widget, image):
         """Show registered image `image` in an image widget or viewport."""
         _check(_L.bk_ui_set_image(self._handle, _id(widget), _id(image, "image")))
+
+    def set_chart(self, widget, chart):
+        """Show another `num.Chart`, or the same one after a change, in a chart widget."""
+        _check(_L.bk_ui_set_chart(self._handle, _id(widget), _chart(chart)))
+
+    def chart_at(self, widget, x, y):
+        """The numbers ``(x, y)`` that a chart widget shows at a pixel of the UI, such as the pointer's; None outside the box that the data is drawn in."""
+        a, b = c_double(), c_double()
+        inside = _check(_L.bk_ui_chart_at(self._handle, _id(widget), x, y, ctypes.byref(a), ctypes.byref(b)))
+        return (a.value, b.value) if inside else None
 
     def set_tint(self, widget, tint):
         """Multiply an image widget's colours by `tint`."""

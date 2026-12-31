@@ -104,6 +104,47 @@ static void methods(void) {
     EXPECT(bk_random_live_handles() == 0 && bk_spline_live_handles() == 0);
 }
 
+/* a chart, its layout, and smooth shapes */
+static void charts(void) {
+    const double x[] = {1, 10, 100}, y[] = {3, 5, 4}, off[] = {1, 1, 1};
+    BkChart *chart = NULL;
+    BkChartSeries s;
+    CHECK(bk_chart_new(&chart));
+    CHECK(bk_chart_series_defaults(&s));
+    EXPECT(s.struct_size == sizeof s);
+    s.kind = BK_CHART_LINE;
+    s.x = x, s.y = y, s.n = 3, s.y_error = off;
+    s.label = "speed", s.label_len = 5;
+    CHECK(bk_chart_add(chart, &s));
+    CHECK(bk_chart_set_scale(chart, BK_CHART_AXIS_X, BK_CHART_SCALE_LOG));
+    CHECK(bk_chart_set_range(chart, BK_CHART_AXIS_X, 1, 100));
+    CHECK(bk_chart_set_legend(chart, BK_CHART_LEGEND_ON));
+    CHECK(bk_chart_set_theme(chart, BK_CHART_THEME_DARK));
+    BkChartLayout at;
+    double px = 0, py = 0;
+    CHECK(bk_chart_layout(chart, 800, 500, &at));
+    CHECK(bk_chart_position(chart, 800, 500, 10, 4, &px, &py));
+    EXPECT(fabs(px - (at.plot[0] + at.plot[2]) / 2) < 1e-9 && py > at.plot[1] && py < at.plot[3]);
+    uint8_t *svg = NULL;
+    size_t len = 0;
+    CHECK(bk_chart_to_svg(chart, &svg, &len));
+    EXPECT(len > 1000 && memcmp(svg, "<svg ", 5) == 0);
+    CHECK(bk_buffer_free(svg, len));
+    BkSurface *picture = NULL;
+    uint32_t pixel = 0;
+    CHECK(bk_chart_to_surface(chart, 0.5, &picture));
+    EXPECT(bk_surface_width(picture) == 400 && bk_surface_height(picture) == 250);
+    const float box[] = {10, 10, 20.5f, 10, 20.5f, 20, 10, 20};
+    CHECK(bk_draw_smooth_polygon(picture, box, 4, 0xff0000ffu));
+    CHECK(bk_draw_smooth_line(picture, box, 4, 1, 2.5f, 0xff0000ffu));
+    CHECK(bk_draw_smooth_ellipse(picture, 40, 40, 9.5f, 9.5f, 0x00ff00ffu));
+    CHECK(bk_surface_get_pixel(picture, 15, 15, &pixel));
+    EXPECT(pixel == 0xff0000ffu);
+    CHECK(bk_surface_free(picture));
+    CHECK(bk_chart_free(chart));
+    EXPECT(bk_chart_live_handles() == 0);
+}
+
 int main(void) {
     EXPECT(bk_num_sin(0.0) == 0.0 && bk_num_gamma(5.0) == 24.0 && isnan(bk_num_ln(-1.0)));
 
@@ -170,6 +211,7 @@ int main(void) {
     for (size_t i = 0; i < sizeof all / sizeof *all; i++) CHECK(bk_array_free(all[i]));
     EXPECT(bk_array_live_handles() == 0 && bk_npz_live_handles() == 0);
     methods();
+    charts();
     puts("numerics C smoke test ok");
     return 0;
 }

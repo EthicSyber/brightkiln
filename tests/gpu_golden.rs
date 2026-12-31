@@ -3,6 +3,9 @@
 //! skip, when no adapter exists.
 #![cfg(feature = "gpu")]
 
+#[path = "support/chart_scene.rs"]
+mod chart_scene;
+
 #[path = "support/ui_scene.rs"]
 mod ui_scene;
 
@@ -1324,4 +1327,59 @@ fn layouts_match_software() {
     ui.draw_canvas(&mut canvas);
     ui.draw(&mut sw);
     assert_close("layout_ui", &canvas.read_pixels().unwrap(), &sw, 2);
+}
+
+/// Smooth shapes (0.39): small ones go to the GPU as runs of pixels, busy ones as one image.
+#[test]
+fn smooth_paths_match_software() {
+    use brightkiln::imaging::path::{Cap, LineStyle, Path};
+    let ctx = gpu!();
+    let mut disc = Path::new();
+    disc.ellipse(20.3, 10.7, 60.0, 45.5);
+    disc.ellipse(-30.0, 60.0, 80.0, 90.0); // over the edge
+    let mut wave = Path::new();
+    wave.move_to(5.0, 100.0);
+    (1..40).for_each(|i| wave.line_to(5.0 + 4.0 * i as f32, if i % 2 == 0 { 100.0 } else { 20.0 }));
+    let mut style = LineStyle::new(1.3);
+    style.cap = Cap::Round;
+    let wave = wave.stroked(&style);
+    for color in [Color::new(220, 60, 40, 255), Color::new(20, 200, 90, 120), Color::new(1, 2, 3, 0)] {
+        for clip in [None, Some(Rect { x: 30, y: 15, w: 70, h: 60 })] {
+            let mut canvas = Canvas::new(&ctx, 180, 120).unwrap();
+            let mut sw = Surface::new(180, 120);
+            canvas.clear(BG);
+            sw.fill(BG);
+            canvas.set_clip(clip);
+            sw.set_clip(clip);
+            for path in [&disc, &wave, &Path::new()] {
+                canvas.fill_path(path, color);
+                sw.fill_path(path, color);
+            }
+            assert_close("smooth_paths", &canvas.read_pixels().unwrap(), &sw, 2);
+        }
+    }
+}
+
+#[test]
+fn charts_match_software() {
+    let ctx = gpu!();
+    for (name, chart) in chart_scene::charts() {
+        for r in [Rect { x: 0, y: 0, w: 360, h: 240 }, Rect { x: -50, y: 40, w: 300, h: 260 }] {
+            let mut canvas = Canvas::new(&ctx, 360, 240).unwrap();
+            let mut sw = Surface::new(360, 240);
+            canvas.clear(BG);
+            sw.fill(BG);
+            chart.draw_gpu(&mut canvas, r, 1.0).unwrap();
+            chart.draw(&mut sw, r, 1.0);
+            assert_close(name, &canvas.read_pixels().unwrap(), &sw, 2);
+        }
+        // and in a UI
+        let mut ui = brightkiln::ui::Ui::new(360, 240);
+        ui.add_chart(ui.root(), &chart).unwrap();
+        let mut canvas = Canvas::new(&ctx, 360, 240).unwrap();
+        let mut sw = Surface::new(360, 240);
+        ui.draw_canvas(&mut canvas);
+        ui.draw(&mut sw);
+        assert_close(name, &canvas.read_pixels().unwrap(), &sw, 2);
+    }
 }

@@ -1236,6 +1236,7 @@ def interp(x, xp, fp):
 
 del _n
 
+from ._num_chart import Chart, ChartLayout  # noqa: E402
 from . import _num_fft as fft  # noqa: E402 (they need what is above)
 from . import _num_integrate as integrate  # noqa: E402
 from . import _num_interpolate as interpolate  # noqa: E402

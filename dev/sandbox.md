@@ -2748,6 +2748,15 @@ GitHub). None of this applies on the maintainer's Mac.
   its steps on the spot. It now leaves out hits that the motion goes into by less than 1e-6 of its length: shapes are convex, so it cannot go in deeper.
 - `skin` along the motion is nothing above the floor at a shallow angle. Test characters frame by frame on tiles with gravity, and far from the origin: single moves showed 10%, walks 18% to 62%.
 
+## Charts (0.39 9)
+
+- `plan.rs` makes a list of marks for a size, and both `draw.rs` and `svg.rs` draw that list, so a PNG and an SVG differ only in the font. Look at a change
+  in both: `chart.save("a.png")`, and the SVG with `google-chrome --headless=new --screenshot=a.png --window-size=800,500 file:///a.svg`.
+- Everything that decides where a mark goes uses `num`'s own functions, never the system's `ln` and `powf`, so the layout is the same on every system.
+- Colours were checked for colour-blind readers with numbers, not by eye (lightness, chroma, and the distance between neighbours as three kinds of colour-blind readers see them).
+- `tests/api_conventions.rs` was in no `quick.txt`, and piece 8 went out with two calls it refuses (8c). A piece that changes the C API lists `test api_conventions`.
+- The GPU tests need a Vulkan driver in the sandbox: `apt-get install mesa-vulkan-drivers`, then `BRIGHTKILN_REQUIRE_GPU=1`.
+
 ## Releases (0.36.1, 0.37.0, 0.38.0)
 
 - The version number is in `Cargo.toml`, `Cargo.lock`, `python/brightkiln/__init__.py` and `bk_version` in `src/lib.rs` (`test_core.py`
