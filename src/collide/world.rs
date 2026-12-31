@@ -215,7 +215,7 @@ fn ok_value(v: f32) -> bool {
 ///    quarter of its smaller side in the step is swept against static bodies it is not touching yet: at the first
 ///    it would hit it loses its speed into that body (or bounces, as a contact would) and slides along it for the
 ///    rest of the move (up to three hits), so it cannot pass through thin walls or be driven deep into the seam
-///    between two;
+///    between two; speed that is still left into one it touches, squeezed by a heavier body, is taken the same way;
 /// 5. pushes overlapping pairs apart a little (a fraction of the depth past a small slop), without adding velocity.
 ///
 /// Static bodies never move on their own. Kinematic bodies move by their velocity (or where you put them), push
@@ -687,7 +687,7 @@ impl World {
     }
 
     /// For a dynamic body about to move by `motion`: if the move is long for its size and it would hit a static
-    /// body it does not already touch and that is not among `rests_on`, the first such hit. Ties go to the lower id.
+    /// body that is not among `rests_on`, or go deep into one it touches, the first such hit. Ties go to the lower id.
     fn sweep(&self, id: BodyId, motion: Vec2, rests_on: &[BodyId]) -> Option<SweepHit> {
         let shape = self.grid.get(id)?;
         let bb = shape.aabb();
@@ -711,22 +711,60 @@ impl World {
                 continue;
             }
             let Some(os) = self.grid.get(other) else { continue };
-            if collide(shape, os).is_some() {
-                continue; // already touching: the contact solver deals with it
-            }
-            let Some(hit) = shape.cast(motion, os) else { continue };
-            if hit.start_overlap || hit.t.is_nan() || hit.t < 0.0 {
-                continue;
-            }
-            match best {
-                Some(SweepHit { t, .. }) if t <= hit.t => {}
-                _ => {
-                    let restitution = mover.restitution.max(o.restitution);
-                    best = Some(SweepHit { on: other, t: hit.t, normal: hit.normal, restitution, size });
+            // The lower id first, as the contact solver has it; the normal is to face the mover.
+            let touching =
+                if id < other { collide(shape, os).map(|c| -c.normal) } else { collide(os, shape).map(|c| c.normal) };
+            let (t, normal, restitution) = if let Some(normal) = touching {
+                // Already touching: the contact solver has dealt with it, but its passes may not have been enough for a light body
+                // between this one and a heavy one. What would still drive it deep into this one is stopped here.
+                if -motion.dot(normal) > SWEEP_FRACTION * size {
+                    (0.0, normal, 0.0)
+                } else {
+                    continue;
                 }
+            } else {
+                let Some(hit) = shape.cast(motion, os) else { continue };
+                if hit.start_overlap || hit.t.is_nan() || hit.t < 0.0 {
+                    continue;
+                }
+                (hit.t, hit.normal, mover.restitution.max(o.restitution))
+            };
+            match best {
+                Some(SweepHit { t: first, .. }) if first <= t => {}
+                _ => best = Some(SweepHit { on: other, t, normal, restitution, size }),
             }
         }
         best
+    }
+
+    /// Moves a dynamic body out of another by `motion`, but not on into a static body that it is a quarter of its smaller side deep
+    /// in, or would then be: from there it could come out on the wrong side, or stay in the seam between two.
+    fn push(&mut self, id: BodyId, motion: Vec2) {
+        let Some(shape) = self.grid.get(id) else { return };
+        let bb = shape.aabb();
+        let deepest = SWEEP_FRACTION * bb.width().min(bb.height());
+        // The passes of one step together cannot do that with less.
+        if motion.length() * POSITION_PASSES as f32 <= deepest {
+            self.grid.translate(id, motion);
+            return;
+        }
+        let motion = motion * self.sweep(id, motion, &[]).map_or(1.0, |hit| hit.t);
+        let moved = shape.translated(motion);
+        let mut near = self.grid.query_aabb(&moved.aabb());
+        near.sort();
+        let mut back = Vec2::ZERO;
+        for other in near {
+            let Some(o) = self.bodies.get(&other) else { continue };
+            if other == id || o.kind != BodyKind::Static || o.sensor || !self.grid.layers_match(id, other) {
+                continue;
+            }
+            let Some(c) = self.grid.get(other).and_then(|os| collide(&moved, os)) else { continue };
+            let into = (motion + back).dot(c.normal);
+            if c.depth > deepest && into > 0.0 {
+                back -= c.normal * (c.depth - deepest).min(into);
+            }
+        }
+        self.grid.translate(id, motion + back);
     }
 
     fn substep(&mut self) {
@@ -896,10 +934,10 @@ impl World {
                 }
                 let share = fix / (c.ia + c.ib);
                 if c.ia > 0.0 {
-                    self.grid.translate(a, -k.normal * (share * c.ia));
+                    self.push(a, -k.normal * (share * c.ia));
                 }
                 if c.ib > 0.0 {
-                    self.grid.translate(b, k.normal * (share * c.ib));
+                    self.push(b, k.normal * (share * c.ib));
                 }
                 moved = true;
             }

@@ -1,13 +1,17 @@
-# piece 0.39 7: numerical methods (Rust)
+# piece 0.39 7b: physics, light bodies squeezed into walls
 features default
-doc num::
-lib num::
+doc collide::
 lib collide::
-test num_methods
+lib ecs::
 test physics
-test num_linalg
-test num_stats
-pytest test_num.py
+test collide
+test ecs
+test control
+test particle_collision
+test ffi_ecs
+test ffi_world_data
+c physics_smoke.c
+pytest test_physics.py
+pytest test_ecs.py
 pytest test_docs.py
 pytest test_site.py
-pytest test_wheel.py

@@ -36,6 +36,8 @@
 ### Collisions
 
 - Fast round bodies in a `World` no longer freeze where they are, or glide over a floor without friction, while they keep their speed.
+- A light body in a `World` that a fast, heavy one squeezes against a wall or floor is no longer driven into it, where it could stay stuck in the seam
+  between two tiles.
 
 ## 0.38.0 (2026-12-31)
 

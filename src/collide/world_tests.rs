@@ -444,3 +444,35 @@ fn fast_round_bodies_neither_freeze_nor_glide_without_friction() {
         assert!(landed && u.length() < 1.0 && (p.y + radius - 200.0).abs() < 0.1, "{i}: at {p:?} with {u:?}");
     }
 }
+
+#[test]
+fn a_light_body_squeezed_by_a_fast_heavy_one_stays_out_of_a_tiled_floor() {
+    // The solver's passes are not enough for a light body between a floor and a heavy one: what was left of its speed
+    // drove it into the floor it touched, and at the seam between two tiles nothing pushed it out again.
+    for i in 0..600u16 {
+        let i = f32::from(i);
+        let mut w = World::new(48.0).unwrap();
+        for k in 0..12u8 {
+            let x = -240.0 + 40.0 * f32::from(k);
+            w.add(&BodyDef::new(BodyKind::Static, Shape::rect(x, 200.0, 40.0, 40.0))).unwrap();
+        }
+        let (size, x) = (4.0 + (i * 0.37) % 4.0, (i * 1.31) % 12.0 - 6.0);
+        let center = v(x, 199.9 - size);
+        let shape = match i as u16 % 3 {
+            0 => Shape::circle(center, size),
+            1 => Shape::Rect(Aabb::from_center(center, v(size * 2.0, size * 2.0))),
+            _ => Shape::Polygon(Polygon::regular(center, size, 5, 0.0).unwrap()),
+        };
+        let light = w.add(&BodyDef::new(BodyKind::Dynamic, shape)).unwrap();
+        let mut d = BodyDef::new(BodyKind::Dynamic, Shape::circle(v(x * 0.5, 120.0), 20.0));
+        d.velocity = v(0.0, 800.0 + 2.5 * i);
+        let heavy = w.add(&d).unwrap();
+        for step in 0..240 {
+            w.step_once();
+            for id in [light, heavy] {
+                let p = w.position(id).unwrap();
+                assert!(p.y < 200.0, "{i}: at {p:?} in step {step}");
+            }
+        }
+    }
+}

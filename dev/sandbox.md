@@ -2728,6 +2728,9 @@ GitHub). None of this applies on the maintainer's Mac.
 - A random test of the physics failed in CI, about 1 run in 10: a circle stopped by the sweep a hair above the floor never touched it, so the contact solver
   never had it. A bug seen once in CI: run that test with 10,000 cases or more, on the old code first, and compare old and new scene by scene.
   Seeds in `*.proptest-regressions` give other inputs with another version of proptest, so pin the input in a fixed test too.
+- Clippy: lint with the Mac's Rust as well as CI's. A newer version can drop a lint that the older one has (`manual_is_multiple_of`: 1.99.1, not 1.101).
+- Light bodies ended inside tiled walls when a fast, heavy one squeezed them: the solver had not converged, and position pushes went on into the wall. Rough
+  scenes (8 times the usual speeds, walls of tiles) show such faults in thousands of scenes a minute with only `collide` in a crate of its own.
 
 ## Releases (0.36.1, 0.37.0, 0.38.0)
 
