@@ -99,6 +99,25 @@ impl<'s> Program<'s> {
     }
 }
 
+/// Room for what is known of the elements that others are in, to use again for the next selector.
+#[derive(Default)]
+pub(crate) struct Rows {
+    /// For each element, where in `bits` the rows for its children are, or 0.
+    at: Vec<u32>,
+    /// The elements that have one.
+    used: Vec<usize>,
+    /// First the rows for the topmost element.
+    bits: Vec<u64>,
+}
+
+impl Rows {
+    /// The rows for what is in an element, or at the top.
+    fn of(&self, parent: Option<usize>, size: usize) -> &[u64] {
+        let from = parent.map_or(0, |i| self.at[i] as usize * size);
+        &self.bits[from..from + size]
+    }
+}
+
 /// Elements of a document, by number.
 pub(crate) type Found = Rc<Vec<u64>>;
 
@@ -247,8 +266,15 @@ impl<'s, 'a> Matcher<'s, 'a> {
     }
 
     /// Every element of the document that matches, where `&` is what `nesting` has. Gives `each` the elements, and the numbers of
-    /// the selectors of the list that match each.
-    pub(crate) fn whole(&mut self, nesting: Option<Found>, each: &mut dyn FnMut(Node<'a>, usize)) -> Found {
+    /// the selectors of the list that match each. If only `some` can match, they are given by their numbers, with all elements in order
+    /// and the number of the one that each is in.
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn whole(
+        &mut self,
+        nesting: Option<Found>,
+        some: Option<(&[u32], &[(Node<'a>, Option<usize>)], &mut Rows)>,
+        each: &mut dyn FnMut(Node<'a>, usize),
+    ) -> Found {
         self.search.nesting = nesting;
         let mut all = self.search.all();
         let doc = self.search.doc;
@@ -273,6 +299,10 @@ impl<'s, 'a> Matcher<'s, 'a> {
             }
             true
         };
+        if let Some((some, elements, rows)) = some.filter(|_| !p.siblings) {
+            self.search.among(&p, some, elements, rows, &mut hit);
+            return Rc::new(all);
+        }
         let mut level = p.level();
         if let Some(e) = El::of(top) {
             let mut bits = vec![0; p.words];
@@ -423,6 +453,53 @@ impl<'s, 'a> Search<'s, 'a> {
             }
             stack.push(n.items());
         }
+    }
+
+    /// Matches some elements, and those that they are in, each once: see [`Matcher::whole`]. `p` does not ask about siblings.
+    fn among(
+        &mut self,
+        p: &Program<'s>,
+        some: &[u32],
+        elements: &[(Node<'a>, Option<usize>)],
+        rows: &mut Rows,
+        found: &mut dyn FnMut(Node<'a>, &Bits) -> bool,
+    ) {
+        let size = 4 * p.words;
+        let mut bits = vec![0; p.words];
+        let mut level = p.level();
+        let alone = p.compounds.iter().zip(0..).all(|(_, i)| has(&p.start, i));
+        rows.at.resize(elements.len(), 0);
+        rows.bits.clear();
+        rows.bits.resize(size, 0);
+        let mut way = Vec::new();
+        for &n in some {
+            let Some(&(node, parent)) = elements.get(n as usize) else { continue };
+            let parent = parent.filter(|_| !alone);
+            let mut at = parent;
+            while let Some(i) = at.filter(|i| rows.at[*i] == 0) {
+                way.push(i);
+                at = elements[i].1;
+            }
+            while let Some(i) = way.pop() {
+                let (node, parent) = elements[i];
+                level.copy_from_slice(rows.of(parent, size));
+                bits.fill(0);
+                if let Some(e) = El::of(node) {
+                    self.step(p, &mut level, e, &mut bits);
+                }
+                // (`step` changes only what is about siblings)
+                let from = rows.bits.len();
+                rows.bits.resize(from + size, 0);
+                child_level(&level, &bits, &mut rows.bits[from..]);
+                rows.at[i] = (from / size) as u32;
+                rows.used.push(i);
+            }
+            level.copy_from_slice(rows.of(parent, size));
+            if El::of(node).is_some_and(|e| self.step(p, &mut level, e, &mut bits)) {
+                found(node, &bits);
+            }
+        }
+        rows.used.drain(..).for_each(|i| rows.at[i] = 0);
     }
 
     /// Matches the elements that `node` is in, from the outermost, and `node`. Gives `each` them, their bits, and the rows they

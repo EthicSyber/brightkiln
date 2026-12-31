@@ -36,7 +36,9 @@ The proposal was approved 2026-12-29. Base: v0.37.0. Everything is under the `ht
 9. **The cascade** (CSS Cascade 5 with layers, `@media` against a described screen, custom properties) and computed values:
    9a in Rust (written), with `<a href>` onto rich text spans; 9b in C and Python (written): `src/ffi_cascade.rs`,
    `python/brightkiln/_web_cascade.py`. Nothing else waits for it.
-10. **Guide, tutorial chapter, demo, benches, the release.**
+10. **Guide, tutorial chapter, demo, benches, the release**: 10a (written) is all but the release: the guide's cascade section, chapter
+   20 of the tutorials, `demos/web/site_lab`, new rows in `tests/web_bench.rs`, and the cascade 5 times as fast on a large page. 10b is
+   the release, after `test_all.sh` and CI pass on 10a.
 
 Left out: layout, scripts, fetching, `@scope`, `@container`, a web server in the library, a public code colourer.
 

@@ -43,6 +43,9 @@
   the links lead.
 - The cascade in C and Python: `BkCssMedia`, `BkCssCascade` and `BkCssStyles`, `web.Media`, `web.Cascade` and `web.Styles`, with a callback for the
   sheets that `@import` and `<link>` ask for. `web.ComputedStyle` is a mapping of names to values. This adds about 0.9 MB to the library.
+- The [web guide](docs/web.md) covers all of it, with examples in Rust, C and Python, and the tutorials have a new chapter,
+  "Making a website" (20; those after it moved up by one). The site_lab demo builds a small café's site and works out how its
+  pages look on a screen, a phone in the dark and paper; its three versions write the same files, byte for byte.
 - brightkiln's own site is made with it: `scripts/build_site.py` keeps the lists of pages and what is special to them, and the
   Markdown, templates, links, sitemap and search index are the library's, in place of the script's own. Its pages, addresses and look
   are the same. The script needs the library built first, has no `--check` any more, as every link is always followed, and takes

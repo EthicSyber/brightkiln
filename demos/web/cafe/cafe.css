@@ -1,0 +1,25 @@
+:root { --paper: #fffaf2; --ink: #33261d; --clay: #a3441f; --gap: 1rem }
+body { margin: 0 auto; padding: var(--gap); max-width: 44rem; font: 1.125em/1.5 Georgia, serif; background: var(--paper); color: var(--ink) }
+h1, h2 { line-height: 1.2; color: var(--clay) }
+h1 { font-size: 2.25em }
+a { color: var(--clay) }
+nav { display: flex; gap: var(--gap); border-bottom: 2px solid }
+nav a { padding: .25em 0; text-decoration: none }
+nav .here { font-weight: bold }
+td:last-child { text-align: right }
+article { margin: var(--gap) 0; padding: 0 var(--gap); background: #f3e6d3 }
+img { width: 100%; height: auto }
+/* too pale, for the demo to find */
+.hours { color: #c9ac8d }
+@media (width < 600px) {
+  h1 { font-size: 1.75em }
+  nav { flex-wrap: wrap }
+}
+@media (prefers-color-scheme: dark) {
+  :root { --paper: #1d1612; --ink: #f0e2d0; --clay: #f09a6c }
+  article { background: #33261d }
+}
+@media print {
+  nav, footer { display: none }
+  body { --paper: white; --ink: black; font-size: 11pt }
+}

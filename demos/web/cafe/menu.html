@@ -1,0 +1,12 @@
+<h1>Menu</h1>
+<section bk-each="part in parts">
+<h2>{{part.name}}</h2>
+<table>
+<thead><tr><th>What</th><th>€</th></tr></thead>
+<tbody>
+<tr bk-each="item in part.items"><td>{{item.name}}
+<span bk-if="item.new" class="tags tags-new" role="img" aria-label="New"></span>
+<span bk-if="item.hot" class="tags tags-hot" role="img" aria-label="Hot"></span></td><td>{{item.price}}</td></tr>
+</tbody>
+</table>
+</section>

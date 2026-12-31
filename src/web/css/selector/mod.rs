@@ -6,10 +6,12 @@ mod parse;
 mod write;
 
 pub use matching::Matcher;
+pub(crate) use matching::Rows;
 
 use super::anb::Nth;
 use super::parse::Component;
 use crate::data::{DataError, Document, Node};
+use std::borrow::Cow;
 
 /// The deepest that selectors may nest, whatever [`SelectorOptions::max_depth`] says.
 const DEEPEST: usize = 100;
@@ -122,11 +124,11 @@ impl Selector {
 
     /// Whether a document with these names in it can have something that matches. `true` may be wrong, `false` is not.
     pub(super) fn can_match(&self, seen: &super::cascade::Seen) -> bool {
-        let there = |set: &std::collections::HashSet<String>, name: &str| set.contains(&name.to_ascii_lowercase());
+        let there = |set: &super::cascade::Index, name: &str| set.contains_key(&name.to_ascii_lowercase());
         self.list.args.iter().flatten().any(|c| {
             c.parts.iter().all(|(_, c)| {
                 let name = c.kind.as_ref().and_then(|k| k.name.as_ref());
-                name.is_none_or(|n| seen.names.contains(&n.lower))
+                name.is_none_or(|n| seen.names.contains_key(&n.lower))
                     && c.simples.iter().all(|s| match s {
                         Simple::Id(id) => there(&seen.ids, id),
                         Simple::Class(name) => there(&seen.classes, name),
@@ -135,6 +137,12 @@ impl Selector {
                     })
             })
         })
+    }
+
+    /// The elements that have a name, an id, a class or an attribute that what matches must have, by their numbers in order. `None` if
+    /// all may match.
+    pub(super) fn candidates<'a>(&self, seen: &'a super::cascade::Seen) -> Option<Cow<'a, [u32]>> {
+        self.list.candidates(seen)
     }
 
     /// Selectors of a rule in a rule: those that do not say where `&` is are in it. See [`Selector::from_components`].
@@ -283,6 +291,52 @@ struct Compound {
     /// The element's name, if there is one.
     kind: Option<TypeName>,
     simples: Vec<Simple>,
+}
+
+impl List {
+    fn candidates<'a>(&self, seen: &'a super::cascade::Seen) -> Option<Cow<'a, [u32]>> {
+        let of = |c: &Complex| c.parts.last()?.1.candidates(seen);
+        one_or_more(self.args.iter().flatten().map(of))
+    }
+}
+
+/// All of the elements in lists of them, or `None` if one is.
+fn one_or_more<'a>(mut lists: impl Iterator<Item = Option<Cow<'a, [u32]>>>) -> Option<Cow<'a, [u32]>> {
+    let Some(first) = lists.next() else { return Some(Cow::Borrowed(&[])) };
+    let mut all = first?;
+    for more in lists {
+        let more = more?;
+        if all.is_empty() {
+            all = more;
+        } else if !more.is_empty() {
+            all.to_mut().extend_from_slice(&more);
+        }
+    }
+    if let Cow::Owned(all) = &mut all {
+        all.sort_unstable();
+        all.dedup();
+    }
+    Some(all)
+}
+
+impl Compound {
+    /// The fewest elements that have one of the names, ids, classes and attributes in it. `None` if it has none.
+    fn candidates<'a>(&self, seen: &'a super::cascade::Seen) -> Option<Cow<'a, [u32]>> {
+        let of = |set: &'a super::cascade::Index, name: &str| set.get(name).map_or(&[][..], |l| l.as_slice());
+        let names = |names: &[&str]| one_or_more(names.iter().map(|n| Some(Cow::Borrowed(of(&seen.names, n)))));
+        let kind = self.kind.as_ref().and_then(|k| k.name.as_ref()).map(|n| Cow::Borrowed(of(&seen.names, &n.lower)));
+        let more = self.simples.iter().filter_map(|s| match s {
+            Simple::Id(id) => Some(Cow::Borrowed(of(&seen.ids, &id.to_ascii_lowercase()))),
+            Simple::Class(name) => Some(Cow::Borrowed(of(&seen.classes, &name.to_ascii_lowercase()))),
+            Simple::Attr(a) => Some(Cow::Borrowed(of(&seen.attrs, &a.name.lower))),
+            Simple::Is(list, _) => list.candidates(seen),
+            Simple::Heading(_) => names(&["h1", "h2", "h3", "h4", "h5", "h6"]),
+            Simple::State(State::Link | State::AnyLink) => names(&["a", "area"]),
+            Simple::Never { .. } => Some(Cow::Borrowed(&[][..])),
+            _ => None,
+        });
+        kind.into_iter().chain(more).min_by_key(|l| l.len())
+    }
 }
 
 /// The namespace a name is in.

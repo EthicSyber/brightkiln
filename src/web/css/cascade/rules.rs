@@ -145,6 +145,8 @@ struct Layer {
 #[derive(Clone, Debug)]
 pub(super) struct Rules {
     pub(super) selects: Vec<Select>,
+    /// Which of them have a text, and are in the same one: equal ones are matched once.
+    known: HashMap<(Option<usize>, String), usize>,
     pub(super) blocks: Vec<Block>,
     layers: Vec<Layer>,
     pub(super) sheets: usize,
@@ -177,6 +179,7 @@ impl Rules {
         let top = Layer { name: None, parent: None, children: Vec::new(), named: HashMap::new(), rank: 0 };
         Rules {
             selects: Vec::new(),
+            known: HashMap::new(),
             blocks: Vec::new(),
             layers: vec![top.clone(), top.clone(), top],
             sheets: 0,
@@ -401,11 +404,17 @@ impl Rules {
                 None => Selector::from_components(&r.prelude, &opts),
             };
             let (Ok(selector), Some(block)) = (read, r.block) else { return };
-            let around = place.select.and_then(|p| self.selects.get(p));
-            let most = around.and_then(|p| p.counts.iter().max().copied()).unwrap_or_default();
-            let counts = selector.specificities_in(most);
-            self.selects.push(Select { selector, parent: place.select, counts });
-            let select = Some(self.selects.len() - 1);
+            let key = (place.select, selector.to_string());
+            let known = self.known.get(&key).copied();
+            let known = known.filter(|i| self.selects.get(*i).is_some_and(|s| s.selector == selector));
+            let select = known.or_else(|| {
+                let around = place.select.and_then(|p| self.selects.get(p));
+                let most = around.and_then(|p| p.counts.iter().max().copied()).unwrap_or_default();
+                let counts = selector.specificities_in(most);
+                self.selects.push(Select { selector, parent: place.select, counts });
+                self.known.insert(key, self.selects.len() - 1);
+                Some(self.selects.len() - 1)
+            });
             return self.items(block.items, Place { select, ..deeper }, media);
         };
         let inside = match at.to_ascii_lowercase().as_str() {

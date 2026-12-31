@@ -8977,7 +8977,7 @@ from brightkiln import audio
 
 Sound: buffers, files, synthesis, a mixer with buses, a limiter and effects, a soundboard, and output to the sound card.
 It is a thin layer over the C audio API, so it gives exactly the samples the Rust API gives. To start, read the
-tutorial's [Sound and music](tutorial.md#20-sound-and-music) chapter and run `python3 demos/audio/audio_demo.py`; the
+tutorial's [Sound and music](tutorial.md#21-sound-and-music) chapter and run `python3 demos/audio/audio_demo.py`; the
 [audio guide](audio.md#from-python) has the formats, more examples and how it is checked.
 
 - **Native objects.** `AudioBuffer`, `AudioStream`, `Mixer`, `Soundboard` and `AudioOutput` hold a native object. It is freed when the

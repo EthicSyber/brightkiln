@@ -51,6 +51,11 @@ path = "demos/web/page_lab.rs"
 required-features = ["html"]
 
 [[example]]
+name = "site_lab"
+path = "demos/web/site_lab.rs"
+required-features = ["html"]
+
+[[example]]
 name = "editor_lab"
 path = "demos/editor/editor_lab.rs"
 

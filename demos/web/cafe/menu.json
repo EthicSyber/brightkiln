@@ -1,0 +1,11 @@
+{"parts": [
+  {"name": "Warm", "items": [
+    {"name": "Coffee", "price": "2.80", "new": false, "hot": true},
+    {"name": "Tea & biscuit", "price": "3.10", "new": false, "hot": true},
+    {"name": "Soup <of the day>", "price": "5.50", "new": true, "hot": true}
+  ]},
+  {"name": "Sweet", "items": [
+    {"name": "Scone", "price": "2.50", "new": false, "hot": false},
+    {"name": "Plum tart", "price": "3.00", "new": true, "hot": false}
+  ]}
+]}

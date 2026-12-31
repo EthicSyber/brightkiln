@@ -2632,6 +2632,18 @@ GitHub). None of this applies on the maintainer's Mac.
 - `web_cascade_ffi_calls` (9b) ran 474,000 times in 8 minutes on two cores, clean. C and Python add about 0.9 MB to the library
   (24.7 to 25.6 MB here), as before them nothing in it used the cascade.
 
+## The guide, the demo and the benches (0.38 10a)
+
+- `tests/web_bench.rs`, here, for a page of 1 MB with 57,600 elements (the machine half as fast as when 0.37's rows were noted): all styles
+  with 150 rules that match much 459 ms (2,375 before 10a), with 1 MB of rules that match nothing 324 ms (745), the page's text
+  84, the sanitizer 297, Markdown to HTML 46 and to a document 255, templates 208, a site of 200 pages checked 361.
+- Nearly all of the cascade's time went into matching, not into values: only 20 different styles came out of 57,600 elements. The slow
+  ones were HTML's own rules for attributes, such as `[hidden]`, each of which went over the whole page.
+- `rules_match_what_their_selectors_find` in `tests/web_cascade.rs` holds the shortcut to `Selector::matches` on odd pages.
+- In a Rust example in the docs, a line that starts with `# ` is hidden and `##` becomes `#`, in strings too: Markdown in one needs
+  its headings behind a quote mark.
+- `cargo test --doc -- "RustTutorial (line 5"` takes the words as separate filters and runs all 984.
+
 ## Releases (0.36.1, 0.37.0)
 
 - The version number is in `Cargo.toml`, `Cargo.lock`, `python/brightkiln/__init__.py` and `bk_version` in `src/lib.rs` (`test_core.py`

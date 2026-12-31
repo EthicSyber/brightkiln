@@ -6892,7 +6892,233 @@ int main(void) {
 `demos/web/page_lab.c` puts it all together: it reads the page of a small café, lists its links and style rules, takes the
 scripts out, gives it a table of contents and writes it as HTML, XML and binary.
 
-## 20. Sound and music
+## 20. Making a website
+
+The last chapter read pages. This one makes them: texts in Markdown become pages, templates put a menu around each, what
+strangers write is cleaned, and the whole is written as a folder that any web server can show. At the end the program looks at its
+own pages the way a browser would. The [web guide](web.md) has all of it. Compile with `-DBK_HTML`.
+
+### A site from Markdown
+
+A `BkSite` has an address, a name, and pages. A page's text can be anything from the last chapter; most are written in Markdown:
+
+```c
+#include <assert.h>
+#include <stdlib.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+/* Adds a page written in Markdown. */
+static int add(BkSite *site, const BkMarkdown *markdown, const char *address, const char *text, const char *source) {
+  BkDataDoc *doc = NULL;
+  BkSitePage page;
+  bk_site_page_default(&page);
+  page.source = source, page.source_len = strlen(source);
+  if (bk_markdown_to_document(markdown, S(text), &doc)) return 0;
+  int fine = bk_site_add_page(site, S(address), NULL, 0, doc, &page) == BK_OK;   /* its title is its heading */
+  bk_data_doc_free(doc);
+  return fine;
+}
+
+int main(void) {
+  BkMarkdown *markdown = NULL;
+  BkSite *site = NULL;
+  if (bk_markdown_new(BK_MARKDOWN_DEFAULT | BK_MARKDOWN_HEADING_IDS, &markdown)) return 1;
+  if (bk_site_new(S("https://kiln.example/"), S("The Kiln"), &site)) return 2;
+  if (!add(site, markdown, "", "# Welcome\n\nWe make pots. See [what they cost](prices.md#pots).", "home.md")) return 3;
+  if (!add(site, markdown, "prices/",
+           "# Prices\n\n## Pots\n\n| Pot | EUR |\n|---|--:|\n| Small | 12 |\n| Large | 30 |\n\n[Home](home.md)", "prices.md")) return 4;
+  bk_markdown_free(markdown);
+
+  BkDataDoc *built = NULL;
+  BkDataValue pages;
+  uint32_t root = 0, node = 0;
+  if (bk_site_build(site, S("kiln-site"), &built)) return 5;       /* the folder is made */
+  bk_data_root(built, &root);
+  bk_data_object_find(built, root, S("pages"), &node);
+  bk_data_node_get(built, node, &pages);
+  assert(pages.i == 2);
+  bk_data_doc_free(built);
+
+  static char html[20000];
+  size_t len = 0;
+  if (bk_site_page_html(site, NULL, 0, (uint8_t *)html, sizeof html - 1, &len) || len >= sizeof html) return 6;
+  assert(strstr(html, "<a href=\"prices/#pots\">what they cost</a>"));
+  bk_site_free(site);
+  return 0;
+}
+```
+
+Links are written as you see them in your files: to `prices.md`, and to the part of it under a heading (`#pots`), which is a heading's
+text in small letters with `-` for spaces. The site knows which page was made from which file. Every link is followed first,
+and if one leads nowhere, `bk_site_build` gives `BK_ERR_INVALID` and `bk_last_error_message` names it and its page: a site with a broken link is never written.
+
+Build again, and only files that changed are written. Beside the pages there are a `sitemap.xml` for search engines and a `search.json`
+for a search of your own.
+
+### Your own look: a template and a style sheet
+
+A template is a page with holes. `{{...}}` is filled with a text, `bk-each` repeats an element, `bk-if` leaves it out, and `bk-html` takes
+HTML that was made already, here the page's own text:
+
+```c
+#include <assert.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+static const char *FRAME =
+  "<!DOCTYPE html>\n"
+  "<html lang=\"en\"><head><title>{{page.title}} - {{site.name}}</title></head><body>\n"
+  "<nav><a bk-each=\"p in menu\" href=\"{{p.link}}\" class=\"{{p.here and 'here'}}\">{{p.title}}</a></nav>\n"
+  "<main bk-html=\"body\"></main></body></html>";
+static const char *LOOK =
+  "body { font-size: 18px; color: #33261d; background: #fffaf2 }\n"
+  "nav .here { font-weight: bold }\n"
+  "@media (prefers-color-scheme: dark) { body { color: #f0e2d0; background: #1d1612 } }";
+
+int main(void) {
+  BkTemplates *templates = NULL;
+  BkSite *site = NULL;
+  BkDataDoc *text = NULL;
+  uint32_t root = 0;
+  if (bk_templates_new(&templates) || bk_templates_add(templates, S("page"), S(FRAME), NULL, 0)) return 1;
+  if (bk_site_new(S("https://kiln.example/"), S("The Kiln"), &site)) return 2;
+  if (bk_site_set_templates(site, templates, S("page"))) return 3;
+  bk_templates_free(templates);                                    /* (the site has a copy) */
+  if (bk_site_add_file(site, S("look.css"), (const uint8_t *)LOOK, strlen(LOOK))) return 4;
+  bk_site_stylesheet(site, S("look.css"));                         /* every page gets a link to it */
+
+  const char *pages[][2] = {{"", "Welcome"}, {"prices/", "Prices & sizes"}};
+  for (int i = 0; i < 2; i++) {
+    if (bk_html_parse_fragment(S(""), S("div"), NULL, NULL, &text)) return 5;
+    bk_data_root(text, &root);
+    if (bk_html_add(text, root, S("h1"), NULL, 0, S(pages[i][1]), NULL)) return 6;
+    if (bk_site_add_page(site, S(pages[i][0]), NULL, 0, text, NULL)) return 7;
+    bk_data_doc_free(text);
+  }
+
+  static char html[20000];
+  size_t len = 0;
+  if (bk_site_page_html(site, S("prices/"), (uint8_t *)html, sizeof html - 1, &len) || len >= sizeof html) return 8;
+  assert(strstr(html, "<title>Prices &amp; sizes - The Kiln</title>"));
+  assert(strstr(html, "<a href=\"../\">Welcome</a><a href=\"./\" class=\"here\">Prices &amp; sizes</a>"));
+  assert(strstr(html, "<link rel=\"stylesheet\" href=\"../look.css\">"));
+  bk_site_free(site);
+  return 0;
+}
+```
+
+A value in a hole is always text: a title with `<` in it is shown, not run. `site`, `page`, `menu` and `body` are what every page of a site
+has; the guide lists the rest. The same templates work without a site (`bk_templates_render`), for a table of prices from a JSON file, say.
+
+### What strangers write
+
+A guest book takes text from anyone, and some of them would like your page to run their script. A sanitizer keeps what is on its list,
+such as `<b>` and links, and nothing else:
+
+```c
+#include <assert.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+  BkMarkdown *guests = NULL;
+  BkSanitizer *sanitizer = NULL;
+  if (bk_markdown_new(BK_MARKDOWN_DEFAULT, &guests) || bk_sanitizer_new(0, &sanitizer)) return 1;
+  if (bk_markdown_set_sanitizer(guests, sanitizer)) return 2;
+  bk_sanitizer_free(sanitizer);                                    /* (it has a copy) */
+
+  const char *said = "Lovely **pots**! <script>steal()</script> [Win](javascript:steal()) or [see](https://pots.example/)";
+  const char *want = "<p>Lovely <strong>pots</strong>!  <a>Win</a> or <a href=\"https://pots.example/\">see</a></p>\n";
+  char html[400];
+  size_t len = 0;
+  if (bk_markdown_to_html(guests, S(said), (uint8_t *)html, sizeof html, &len)) return 3;
+  assert(len == strlen(want) && memcmp(html, want, len) == 0);
+  bk_markdown_free(guests);
+  return 0;
+}
+```
+
+What comes out is safe inside an element such as a `<div>` or an `<article>`. Clean it where you show it, and keep what was written: then a
+better list helps old entries too.
+
+### What it looks like
+
+Will it be readable on a phone in the dark? A `BkCssCascade` works out what each element's style comes to, with the rules of browsers, for
+the screen you describe:
+
+```c
+#include <assert.h>
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+static const char *PAGE =
+  "<style>"
+  "body { font-size: 18px; color: #33261d; background: #fffaf2 }\n"
+  "nav .here { font-weight: bold }\n"
+  "@media (prefers-color-scheme: dark) { body { color: #f0e2d0; background: #1d1612 } }"
+  "</style><nav><a class=here>Home</a></nav><p>Hi, <a href=/x>you</a>";
+
+int main(void) {
+  BkDataDoc *page = NULL;
+  uint32_t text = 0, here = 0;
+  if (bk_html_parse((const uint8_t *)PAGE, strlen(PAGE), NULL, NULL, NULL, &page, NULL)) return 1;
+  if (bk_data_query(page, 0, S("p"), &text) != 1 || bk_data_query(page, 0, S(".here"), &here) != 1) return 2;
+
+  const char *colors[] = {"rgb(51, 38, 29)", "rgb(240, 226, 208)"};
+  BkDataAttr dark = {S("prefers-color-scheme"), S("dark")};
+  for (int phone = 0; phone < 2; phone++) {
+    BkCssMedia media;
+    bk_css_media_default(&media);
+    if (phone) media.width = 390, media.height = 844, media.features = &dark, media.feature_count = 1;
+    BkCssCascade *cascade = NULL;
+    BkCssStyles *styles = NULL;
+    if (bk_css_cascade_new(&media, 1, &cascade) || bk_css_cascade_add_page(cascade, page, NULL, 0, NULL)) return 3;
+    if (bk_css_cascade_styles(cascade, page, &styles)) return 4;
+
+    char color[100];
+    size_t len = 0;
+    double size = 0, weight = 0;
+    if (bk_css_styles_get(styles, text, S("color"), (uint8_t *)color, sizeof color, &len) != 1) return 5;
+    assert(len == strlen(colors[phone]) && memcmp(color, colors[phone], len) == 0);
+    if (bk_css_styles_px(styles, text, S("font-size"), NULL, &size) != 1 || size != 18) return 6;
+    if (bk_css_styles_number(styles, here, S("font-weight"), &weight) != 1 || weight != 700) return 7;
+
+    BkRichText *words = NULL;                                      /* for the window of your own program, links and all */
+    if (bk_css_styles_rich_text(styles, page, text, &words, NULL)) return 8;
+    if (bk_rich_text_text(words, (uint8_t *)color, sizeof color, &len)) return 9;
+    assert(len == 7 && memcmp(color, "Hi, you", 7) == 0);
+    bk_rich_text_free(words);
+    bk_css_styles_free(styles);
+    bk_css_cascade_free(cascade);
+  }
+  bk_data_doc_free(page);
+  return 0;
+}
+```
+
+`bk_css_styles_declarations` says which rule a value comes from, with its line. A page that is a file of the site has its style sheets
+beside it: `bk_css_cascade_add_page` takes a `BkCssFiles`, whose callback finds them.
+
+### Pitfalls
+
+- Ready-made HTML goes into a page only through `bk-html` or `bk_html_add_trusted`. Any other text is escaped, so `<b>` shows as `<b>`.
+- A folder with other files in it is refused by the build, so that it cannot delete them. Give the site a folder of its own.
+- The styles are those of the page as it was when you asked. Ask again after a change.
+- `width: 50%` stays `50%`: how wide things are in the end is layout, which brightkiln does not do for pages yet.
+
+`demos/web/site_lab.c` puts it all together: it builds the site of a small café, with pictures, icons
+and a guest book, and finds the one text on it that is too pale to read.
+
+## 21. Sound and music
 
 Sound goes through a **mixer**: you load each sound into it once, and every time you play one the mixer starts a
 *voice* for it. Many voices play at once, each with its own volume, pan and pitch, and the mixer adds them up. An
@@ -7369,7 +7595,7 @@ pads. `demos/audio/sound_demo.c` plays an arpeggio and a short beat from a sound
 - A pad's `pitch_semitones` is in semitones; a voice's `pitch` is a speed (2 is an octave up).
 - AAC, ALAC, Opus and WMA files are not read; convert them to Ogg Vorbis, FLAC, MP3 or WAV. Sound is written as WAV.
 
-## 21. Images and photos
+## 22. Images and photos
 
 `BkSurface` is for drawing a game. For photos and image files of every kind there are the `bk_img_*` calls: rasters
 in any pixel format (8 or 16 bits or floats, grey, RGB, RGBA, a palette or CMYK), their metadata, every format
@@ -7519,7 +7745,7 @@ written. (`mkdir` with a mode is the Unix call; on Windows it is `_mkdir`.)
 - A `BkSurface` and a `BkImgRaster` are different things: `bk_img_raster_from_surface` and `bk_img_raster_to_surface`
   move pictures between the game side and imaging.
 
-## 22. An image editor
+## 23. An image editor
 
 brightkiln's image editor is an app in its own window: documents in tabs, a toolbox, menus, panels for the layers
 and the history, filter dialogs with previews. Opening it takes a few lines:
@@ -7907,7 +8133,7 @@ polling (sections 7 and 16). An open dialog is the same with `"mode": "open"`: i
 several. The [editor guide](editor.md#the-open-and-save-dialogs) has every part, key and option of both, and the browser
 as a panel.
 
-## 23. When something goes wrong
+## 24. When something goes wrong
 
 | You see | Why, and what to do |
 |---|---|

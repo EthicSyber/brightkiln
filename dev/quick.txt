@@ -1,13 +1,17 @@
-# piece 0.38 9b: the cascade in C and Python
+# piece 0.38 10a: guide, tutorial chapter, site_lab demo, a faster cascade
 features default
 lib web::css
+doc web
+test web_cascade
+test web_selectors
 test ffi_cascade
-test ffi_web
+test site_lab
+test page_lab
 test api_conventions
 c web_smoke.c -DBK_HTML
 pytest test_web_cascade.py
-pytest test_web.py
-pytest test_web_make.py
+pytest test_site_lab.py
+pytest test_demo_files.py
 pytest test_docs.py
 pytest test_site.py
 pytest test_wheel.py

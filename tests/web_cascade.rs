@@ -357,3 +357,98 @@ fn hostile_sheets_take_no_time() {
     assert!(asked <= 1000, "{asked}");
     assert!(start.elapsed().as_secs() < 60, "{:?}", start.elapsed());
 }
+
+/// A rule is only asked about the elements that its names, classes and attributes leave. What it matches must be what the selector
+/// finds alone.
+#[test]
+fn rules_match_what_their_selectors_find() {
+    let html = "<!DOCTYPE html><div class='A b' id=One><p class=a>x<b HREF=1>y</b><p dir=rtl><a href=1>l</a><a>n</a></div>\
+        <template class=a><p class=a>t</p></template><h1>1</h1><section class='b c'><h3 hidden>2</h3>\
+        <ul><li class=a><ul><li>i</ul><li></ul></section><svg viewBox='0 0 1 1'><a xlink:href=1 class=a><g/></a><foreignObject><p>f\
+        </svg><a:b class=c>odd</a:b><map><area href=2></map>";
+    let quirks = &html[15..];
+    let xml = "<r xmlns:q='urn:q' xmlns:h='http://www.w3.org/1999/xhtml'><q:p class='a' q:one='1'><b id='One'/></q:p>\
+        <h:h1 class='b'>t</h:h1><h:a href='1'><P one='2'/></h:a><p class='A'><q:b/></p></r>";
+    let last = [
+        "p",
+        "P",
+        "b",
+        "a",
+        "li",
+        "h1",
+        "a\\:b",
+        ".a",
+        ".A",
+        "#One",
+        "#one",
+        "[href]",
+        "[HREF]",
+        "[class~=b]",
+        "[*|one]",
+        "[*|href]",
+        ":link",
+        ":any-link",
+        ":heading",
+        ":heading(3)",
+        ":is(p, .b)",
+        ":is(:is(li, .a), [hidden])",
+        ":where(h1, :root)",
+        ":is(section > h3, a)",
+        ":not(p)",
+        ":not(.a)",
+        "*",
+        "p.a",
+        "b[href]",
+        ":is()",
+        ":hover",
+        "p:hover",
+        "[viewbox]",
+        ":is(p, :first-child)",
+        ":nth-child(1 of .a)",
+        ":has(a)",
+        "p::before",
+        "foreignObject",
+    ];
+    let before = [
+        "",
+        "div ",
+        "div > ",
+        "body > ",
+        ".b ",
+        "ul li ",
+        "ul > li > ",
+        "ul ul > ",
+        "p + ",
+        "p ~ ",
+        ".b > ul ",
+        ":root > ",
+        "svg ",
+    ];
+    let xml = Document::parse_xml(xml).unwrap();
+    for doc in [Document::parse_html(html).unwrap(), Document::parse_html(quirks).unwrap(), xml] {
+        let mut lists: Vec<String> = before.iter().flat_map(|b| last.iter().map(move |l| format!("{b}{l}"))).collect();
+        lists.extend(
+            (0..200)
+                .map(|i| format!("{}, {}", lists[i * 37 % lists.len()], lists[i * 101 % lists.len()]))
+                .collect::<Vec<_>>(),
+        );
+        for list in lists {
+            let Ok(selector) = Selector::parse(&list) else { continue };
+            // The first rule has the selector alone, the second as `&`.
+            let mut cascade = Cascade::bare(Media::default());
+            cascade.add(
+                StyleSheet::parse(&format!("{list} {{ width: 7px; & {{ height: 8px }} }} {list} {{ z-index: 9 }}"))
+                    .unwrap(),
+            );
+            let styles = cascade.styles(&doc);
+            let found: Vec<_> = doc.query_all("*").unwrap().into_iter().filter(|n| styles.get(*n).is_some()).collect();
+            assert!(found.len() > 5);
+            for n in found {
+                let style = styles.get(n).unwrap();
+                let has = ["width", "height", "z-index"].map(|p| style.get(p).unwrap()) == ["7px", "8px", "9"];
+                let none = ["width", "height", "z-index"].map(|p| style.get(p).unwrap()) == ["auto"; 3];
+                assert!(has != none && has == selector.matches(n), "{list} on {:?}", n.name());
+            }
+        }
+    }
+}

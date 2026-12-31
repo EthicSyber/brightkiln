@@ -5265,7 +5265,162 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 `cargo run --release --example page_lab -- OUT_FOLDER` puts it all together: it reads the page of a small café, lists its links and style rules, takes the
 scripts out, gives it a table of contents and writes it as HTML, XML and binary.
 
-## 20. Sound and music
+## 20. Making a website
+
+The last chapter read pages. This one makes them: texts in Markdown become pages, templates put a menu around each, what
+strangers write is cleaned, and the whole is written as a folder that any web server can show. At the end the program looks at its
+own pages the way a browser would. The [web guide](web.md) has all of it.
+
+### A site from Markdown
+
+A `web::site::Site` has an address, a name, and pages. A page's text can be anything from the last chapter; most are written in Markdown:
+
+```rust
+use brightkiln::web::markdown::Markdown;
+use brightkiln::web::site::{Site, SitePage};
+
+const HOME: &str = "# Welcome\n\nWe make pots. See [what they cost](prices.md#pots).";
+const PRICES: &str = concat!(
+    "# Prices\n\n## Pots\n\n",
+    "| Pot | € |\n|---|--:|\n| Small | 12 |\n| Large | 30 |\n\n",
+    "[Home](home.md)"
+);
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let markdown = Markdown::new().heading_ids(true);
+    let mut site = Site::new("https://kiln.example/", "The Kiln")?;
+    site.add(SitePage::markdown("", HOME, &markdown)?.source("home.md"))?;
+    site.add(SitePage::markdown("prices/", PRICES, &markdown)?.source("prices.md"))?;
+
+    let folder = std::env::temp_dir().join(format!("brightkiln-tutorial-site-{}", std::process::id()));
+    let built = site.build(&folder)?;
+    assert_eq!((built.pages, built.report.links), (2, 11));
+    let home = std::fs::read_to_string(folder.join("index.html"))?;
+    assert!(home.contains("<a href=\"prices/#pots\">what they cost</a>"));
+    std::fs::remove_dir_all(&folder)?;
+    Ok(())
+}
+```
+
+Links are written as you see them in your files: to `prices.md`, and to the part of it under a heading (`#pots`), which is a heading's
+text in small letters with `-` for spaces. The site knows which page was made from which file. Every link is followed first,
+and if one leads nowhere, `build` gives an error that names it and its page: a site with a broken link is never written.
+
+Build again, and only files that changed are written. Beside the pages there are a `sitemap.xml` for search engines and a `search.json`
+for a search of your own.
+
+### Your own look: a template and a style sheet
+
+A template is a page with holes. `{{...}}` is filled with a text, `bk-each` repeats an element, `bk-if` leaves it out, and `bk-html` takes
+HTML that was made already, here the page's own text:
+
+```rust
+use brightkiln::web::html::el;
+use brightkiln::web::site::{Site, SitePage};
+use brightkiln::web::template::Templates;
+
+const FRAME: &str = r##"<!DOCTYPE html>
+<html lang="en"><head><title>{{page.title}} - {{site.name}}</title></head><body>
+<nav><a bk-each="p in menu" href="{{p.link}}" class="{{p.here and 'here'}}">{{p.title}}</a></nav>
+<main bk-html="body"></main></body></html>"##;
+const LOOK: &str = "body { font-size: 18px; color: #33261d; background: #fffaf2 }
+nav .here { font-weight: bold }
+@media (prefers-color-scheme: dark) { body { color: #f0e2d0; background: #1d1612 } }";
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut templates = Templates::new();
+    templates.add("page", FRAME)?;
+
+    let mut site = Site::new("https://kiln.example/", "The Kiln")?;
+    site.templates(templates, "page");
+    site.add_file("look.css", LOOK)?;
+    site.stylesheet("look.css"); // every page gets a link to it
+    site.add(SitePage::new("", "Welcome").child(el("h1").child("Welcome")))?;
+    site.add(SitePage::new("prices/", "Prices & sizes").child(el("h1").child("Prices & sizes")))?;
+
+    let page = site.page_html("prices/")?;
+    assert!(page.contains("<title>Prices &amp; sizes - The Kiln</title>"));
+    assert!(page.contains("<a href=\"../\">Welcome</a><a href=\"./\" class=\"here\">Prices &amp; sizes</a>"));
+    assert!(page.contains("<link rel=\"stylesheet\" href=\"../look.css\">"));
+    Ok(())
+}
+```
+
+A value in a hole is always text: a title with `<` in it is shown, not run. `site`, `page`, `menu` and `body` are what every page of a site
+has; the guide lists the rest. The same templates work without a site (`templates.render_html(name, &data)`), for a table of prices from a JSON file, say.
+
+### What strangers write
+
+A guest book takes text from anyone, and some of them would like your page to run their script. A sanitizer keeps what is on its list,
+such as `<b>` and links, and nothing else:
+
+```rust
+use brightkiln::web::{markdown::Markdown, sanitize::Sanitizer};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let guests = Markdown::new().sanitize(Sanitizer::new());
+    let said = "Lovely **pots**! <script>steal()</script> [Win](javascript:steal()) or [see](https://pots.example/)";
+    assert_eq!(
+        guests.to_html(said)?,
+        "<p>Lovely <strong>pots</strong>!  <a>Win</a> or <a href=\"https://pots.example/\">see</a></p>\n"
+    );
+    Ok(())
+}
+```
+
+What comes out is safe inside an element such as a `<div>` or an `<article>`. Clean it where you show it, and keep what was written: then a
+better list helps old entries too.
+
+### What it looks like
+
+Will it be readable on a phone in the dark? A `Cascade` works out what each element's style comes to, with the rules of browsers, for
+the screen you describe:
+
+```rust
+use brightkiln::data::Document;
+use brightkiln::web::css::{Cascade, Media};
+
+const LOOK: &str = "body { font-size: 18px; color: #33261d; background: #fffaf2 }
+nav .here { font-weight: bold }
+@media (prefers-color-scheme: dark) { body { color: #f0e2d0; background: #1d1612 } }";
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let html = format!("<style>{LOOK}</style><nav><a class=here>Home</a></nav><p>Hi, <a href=/x>you</a>");
+    let page = Document::parse_html(&html)?;
+    let (text, here) = (page.query("p")?.unwrap(), page.query(".here")?.unwrap());
+    let mut phone = Media::screen(390.0, 844.0);
+    phone.set("prefers-color-scheme", "dark")?;
+    for (media, color) in [(Media::screen(1280.0, 720.0), "rgb(51, 38, 29)"), (phone, "rgb(240, 226, 208)")] {
+        let mut cascade = Cascade::new(media);
+        cascade.add_page(&page, "", &mut |_| None);
+        let styles = cascade.styles(&page);
+        let style = styles.get(text).unwrap();
+        assert_eq!(style.get("color").as_deref(), Some(color));
+        assert_eq!(style.px("font-size", None), Some(18.0));
+        assert_eq!(styles.get(here).unwrap().number("font-weight"), Some(700.0));
+
+        let why = &styles.declarations(page.query("body")?.unwrap(), "font-size")[0]; // which rule says so (the <p> inherits it)
+        assert_eq!((why.selector.as_deref(), why.pos.line), (Some("body"), 1));
+        let words = styles.rich_text(text); // for the window of your own program, links and all
+        assert_eq!((words.text.text(), words.links[0].href.as_str()), ("Hi, you", "/x"));
+    }
+    Ok(())
+}
+```
+
+A page that is a file of the site has its style sheets beside it: the function that `add_page` takes finds them.
+
+### Pitfalls
+
+- Ready-made HTML goes into a page only through `bk-html` or `Child::trusted_html`. Any other text is escaped, so `<b>` shows as `<b>`.
+- A folder with other files in it is refused by the build, so that it cannot delete them. Give the site a folder of its own.
+- The styles are those of the page as it was when you asked. Ask again after a change.
+- `width: 50%` stays `50%`: how wide things are in the end is layout, which brightkiln does not do for pages yet.
+
+`cargo run --release --example site_lab -- OUT_FOLDER` puts it all together: it builds the site of a small café, with pictures, icons
+and a guest book, and finds the one text on it that is too pale to read.
+
+## 21. Sound and music
 
 Sound goes through a **mixer**: you load each sound into it once, and every time you play one the mixer starts a
 *voice* for it. Many voices play at once, each with its own volume, pan and pitch, and the mixer adds them up. An
@@ -5596,7 +5751,7 @@ pads. `cargo run --release --example sound_demo` plays an arpeggio and a short b
 - A pad's `pitch_semitones` is in semitones; a voice's `pitch` is a speed (2 is an octave up).
 - AAC, ALAC, Opus and WMA files are not read; convert them to Ogg Vorbis, FLAC, MP3 or WAV. Sound is written as WAV.
 
-## 21. Images and photos
+## 22. Images and photos
 
 `Surface` is for drawing a game. For photos and image files of every kind there is `brightkiln::imaging`: rasters
 in any pixel format (8 or 16 bits or floats, grey, RGB, RGBA, a palette or CMYK), their metadata, every format
@@ -5706,7 +5861,7 @@ the rest are not written. `on_item` may store it too.
 - A `Surface` and a `Raster` are different things: `Raster::from_surface(&s)` and `raster.to_surface(&options)` move
   pictures between the game side and imaging.
 
-## 22. An image editor
+## 23. An image editor
 
 brightkiln's image editor is an app in its own window: documents in tabs, a toolbox, menus, panels for the layers
 and the history, filter dialogs with previews. Opening it takes a few lines:
@@ -6068,7 +6223,7 @@ In a window, the loop gives the UI the window's events, calls `app.frame()` and 
 several. The [editor guide](editor.md#the-open-and-save-dialogs) has every part, key and option of both, and the browser
 as a panel.
 
-## 23. When something goes wrong
+## 24. When something goes wrong
 
 | You see | Why, and what to do |
 |---|---|

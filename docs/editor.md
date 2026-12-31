@@ -3433,7 +3433,7 @@ script and a test all drive it the same way. `editor::run` opens it in a window;
 ([Rust](../demos/editor/image_editor.rs), [C](../demos/editor/image_editor.c),
 [Python](../demos/editor/image_editor.py)) does both: with no arguments (or files to open) it opens the window, and with
 `--script OUT` it runs [`demos/editor/image_editor.txt`](../demos/editor/image_editor.txt), which paints a small
-landscape the way a user would. The [tutorial](tutorial.md#22-an-image-editor) builds that landscape step by step.
+landscape the way a user would. The [tutorial](tutorial.md#23-an-image-editor) builds that landscape step by step.
 
 ### The window
 

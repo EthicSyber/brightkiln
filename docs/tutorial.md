@@ -4,7 +4,7 @@ This walks you from your first picture to a small game, then shows how to open w
 fullscreen, sharp on high-DPI screens), how to draw on the GPU, how to animate, turn and scale sprites, how to read
 input through actions, how to make things collide, how to scroll a camera over a tile map, how to make particle
 effects, how to build a user interface, how to keep a game in an entity world, how to read and write data files
-(JSON, XML, CSV and a binary form), how to play sound and music, and how to work with photos and image files. The
+(JSON, XML, CSV and a binary form), web pages and whole websites, how to play sound and music, and how to work with photos and image files. The
 same tutorial exists for [Rust](tutorial-rust.md) and for [C](tutorial-c.md), with the same chapters.
 
 Every example is a complete program: copy it into a file and run it. They are all run by the test suite
@@ -4142,7 +4142,147 @@ assert (media["at"].value, media["text"].value) == ("media", "print")
 `python3 demos/web/page_lab.py OUT_FOLDER` puts it all together: it reads the page of a small café, lists its links and style rules, takes the
 scripts out, gives it a table of contents and writes it as HTML, XML and binary.
 
-## 20. Sound and music
+## 20. Making a website
+
+The last chapter read pages. This one makes them: texts in Markdown become pages, templates put a menu around each, what
+strangers write is cleaned, and the whole is written as a folder that any web server can show. At the end the program looks at its
+own pages the way a browser would. The [web guide](web.md) has all of it.
+
+### A site from Markdown
+
+A `web.Site` has an address, a name, and pages. A page's text can be anything from the last chapter; most are written in Markdown:
+
+```python
+import tempfile
+
+from brightkiln import web
+
+HOME = """# Welcome
+
+We make pots. See [what they cost](prices.md#pots)."""
+PRICES = """# Prices
+
+## Pots
+
+| Pot | € |
+|---|--:|
+| Small | 12 |
+| Large | 30 |
+
+[Home](home.md)"""
+
+markdown = web.Markdown(heading_ids=True)
+site = web.Site("https://kiln.example/", "The Kiln")
+site.add("", markdown.to_document(HOME), source="home.md")
+site.add("prices/", markdown.to_document(PRICES), source="prices.md")
+
+with tempfile.TemporaryDirectory() as folder:
+    built = site.build(folder)
+    assert (built.pages, built.links) == (2, 11)
+    with open(folder + "/index.html", encoding="utf-8") as f:
+        assert '<a href="prices/#pots">what they cost</a>' in f.read()
+```
+
+Links are written as you see them in your files: to `prices.md`, and to the part of it under a heading (`#pots`), which is a heading's
+text in small letters with `-` for spaces. The site knows which page was made from which file. Every link is followed first,
+and if one leads nowhere, `build` raises a `data.DataError` that names it and its page: a site with a broken link is never written.
+
+Build again, and only files that changed are written. Beside the pages there are a `sitemap.xml` for search engines and a `search.json`
+for a search of your own.
+
+### Your own look: a template and a style sheet
+
+A template is a page with holes. `{{...}}` is filled with a text, `bk-each` repeats an element, `bk-if` leaves it out, and `bk-html` takes
+HTML that was made already, here the page's own text:
+
+```python
+from brightkiln import web
+
+FRAME = """<!DOCTYPE html>
+<html lang="en"><head><title>{{page.title}} - {{site.name}}</title></head><body>
+<nav><a bk-each="p in menu" href="{{p.link}}" class="{{p.here and 'here'}}">{{p.title}}</a></nav>
+<main bk-html="body"></main></body></html>"""
+LOOK = """body { font-size: 18px; color: #33261d; background: #fffaf2 }
+nav .here { font-weight: bold }
+@media (prefers-color-scheme: dark) { body { color: #f0e2d0; background: #1d1612 } }"""
+
+templates = web.Templates()
+templates.add("page", FRAME)
+
+site = web.Site("https://kiln.example/", "The Kiln")
+site.templates(templates, "page")
+site.add_file("look.css", LOOK)
+site.stylesheet("look.css")                     # every page gets a link to it
+site.add("", web.el("h1", "Welcome"))
+site.add("prices/", web.el("h1", "Prices & sizes"))
+
+page = site.page_html("prices/")
+assert "<title>Prices &amp; sizes - The Kiln</title>" in page
+assert '<nav><a href="../">Welcome</a><a href="./" class="here">Prices &amp; sizes</a></nav>' in page
+assert '<link rel="stylesheet" href="../look.css">' in page
+```
+
+A value in a hole is always text: a title with `<` in it is shown, not run. `site`, `page`, `menu` and `body` are what every page of a site
+has; the guide lists the rest. The same templates work without a site (`templates.render_html(name, data)`), for a table of prices from a JSON file, say.
+
+### What strangers write
+
+A guest book takes text from anyone, and some of them would like your page to run their script. A sanitizer keeps what is on its list,
+such as `<b>` and links, and nothing else:
+
+```python
+from brightkiln import web
+
+guests = web.Markdown(sanitizer=web.Sanitizer())
+said = "Lovely **pots**! <script>steal()</script> [Win](javascript:steal()) or [see](https://pots.example/)"
+assert guests.to_html(said) == (
+    '<p>Lovely <strong>pots</strong>!  <a>Win</a> or <a href="https://pots.example/">see</a></p>\n')
+```
+
+What comes out is safe inside an element such as a `<div>` or an `<article>`. Clean it where you show it, and keep what was written: then a
+better list helps old entries too.
+
+### What it looks like
+
+Will it be readable on a phone in the dark? A `Cascade` works out what each element's style comes to, with the rules of browsers, for
+the screen you describe:
+
+```python
+from brightkiln import data, web
+
+LOOK = """body { font-size: 18px; color: #33261d; background: #fffaf2 }
+nav .here { font-weight: bold }
+@media (prefers-color-scheme: dark) { body { color: #f0e2d0; background: #1d1612 } }"""
+page = data.Document.parse("<style>" + LOOK + "</style><nav><a class=here>Home</a></nav><p>Hi, <a href=/x>you</a>", "html")
+
+for media, color in ((web.Media(1280, 720), "rgb(51, 38, 29)"),
+                     (web.Media(390, 844, prefers_color_scheme="dark"), "rgb(240, 226, 208)")):
+    cascade = web.Cascade(media)
+    cascade.add_page(page)
+    styles = cascade.styles(page)
+    text = styles[page.query("p")]
+    assert text["color"] == color and text.px("font-size") == 18
+    assert styles[page.query(".here")].number("font-weight") == 700
+
+why = styles[page.query("body")].declarations("font-size")[0]       # which rule says so (the <p> inherits it)
+assert (why.selector, why.line) == ("body", 1)
+words = styles.rich_text(page.query("p"))       # for the window of your own program, links and all
+assert words.text.text == "Hi, you" and words.links[0].href == "/x"
+```
+
+A page that is a file of the site has its style sheets beside it: `add_page` takes a function that finds them.
+
+### Pitfalls
+
+- Ready-made HTML goes into a page only through `bk-html` or `web.TrustedHtml`. Any other text is escaped, so `<b>` shows as `<b>`.
+- A folder with other files in it is refused by the build, so that it cannot delete them. Give the site a folder of its own.
+- The styles are those of the page as it was when you asked. Ask again after a change.
+- `width: 50%` stays `50%`: how wide things are in the end is layout, which brightkiln does not do for pages yet.
+
+`python3 demos/web/site_lab.py OUT_FOLDER` puts it all together: it builds the site of a small café, with pictures, icons
+and a guest book, and finds the one text on it that is too pale to read.
+
+## 21. Sound and music
 
 Sound goes through a **mixer**: you load each sound into it once, and every time you play one the mixer starts a
 *voice* for it. Many voices play at once, each with its own volume, pan and pitch, and the mixer adds them up. An
@@ -4396,7 +4536,7 @@ soundboard.
 - A `Pad`'s `pitch` is in semitones; a voice's `pitch` is a speed (2 is an octave up).
 - AAC, ALAC, Opus and WMA files are not read; convert them to Ogg Vorbis, FLAC, MP3 or WAV. Sound is written as WAV.
 
-## 21. Images and photos
+## 22. Images and photos
 
 `bk.Surface` is for drawing a game. For photos and image files of every kind there is `brightkiln.imaging`: rasters
 in any pixel format (8 or 16 bits or floats, grey, RGB, RGBA, a palette or CMYK), their metadata, every format
@@ -4467,7 +4607,7 @@ written. `on_item` may return True to stop it too.
 - A `Surface` and a `Raster` are different things: `imaging.Raster.from_surface(s)` and `raster.to_surface()` move
   pictures between the game side and imaging.
 
-## 22. An image editor
+## 23. An image editor
 
 brightkiln's image editor is an app in its own window: documents in tabs, a toolbox, menus, panels for the layers
 and the history, filter dialogs with previews. Open it with the demo, a few lines of Python:
@@ -4778,7 +4918,7 @@ In a window, the loop gives the UI the window's events, calls `app.frame()` and 
 (sections 7 and 16). An open dialog is the same with `mode="open"`: its result is a list of paths, one or several. The
 [editor guide](editor.md#the-open-and-save-dialogs) has every part, key and option of both, and the browser as a panel.
 
-## 23. When something goes wrong
+## 24. When something goes wrong
 
 | You see | Why, and what to do |
 |---|---|

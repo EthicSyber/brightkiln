@@ -5,9 +5,13 @@
 #![cfg(feature = "html")]
 
 use brightkiln::data::{Document, HtmlEvent, HtmlReader, NodeId, ReadOptions, Step, WriteOptions};
-use brightkiln::web::css::{Selector, StyleSheet};
+use brightkiln::web::css::{Cascade, Media, Selector, StyleSheet};
 use brightkiln::web::encoding::Encoding;
 use brightkiln::web::idna::{to_ascii, IdnaOptions};
+use brightkiln::web::markdown::Markdown;
+use brightkiln::web::sanitize::Sanitizer;
+use brightkiln::web::site::{Site, SitePage};
+use brightkiln::web::template::Templates;
 use brightkiln::web::url::Url;
 use std::fmt::Write;
 use std::time::Instant;
@@ -124,6 +128,80 @@ fn web_bench() {
     row("css_parse", css.len(), || StyleSheet::parse(&css).unwrap().rules.len() as u64);
     let sheet = StyleSheet::parse(&css).unwrap();
     row("css_write", css.len(), || fnv(sheet.to_string().bytes()));
+
+    // what each element looks like: a page with 200 rules for it, then the sheet above, of which nothing is on the page
+    let rules = text(1 << 14, |s, i| {
+        let class = ["item", "sale", "new", "note"][i % 4];
+        writeln!(
+            s,
+            ".{class} > p, h2:nth-child({}) a {{ color: #{:06x}; margin: {}px auto; --v: calc(1em + {i}px); padding: var(--v) }}",
+            i % 7 + 1,
+            i * 7919 % 0x100_0000,
+            i % 20
+        )
+        .unwrap();
+    });
+    for (name, css) in [("cascade_styles", &rules), ("cascade_other_rules", &css)] {
+        row(name, n, || {
+            let mut cascade = Cascade::new(Media::default());
+            cascade.add(StyleSheet::parse(css).unwrap());
+            let styles = cascade.styles(&doc);
+            let links = doc.query_all("a, td").unwrap();
+            fnv(links.iter().flat_map(|a| styles.get(*a).unwrap().get("color").unwrap().into_bytes()))
+        });
+    }
+    let styles = Cascade::new(Media::default()).styles(&doc);
+    row("cascade_rich_text", n, || {
+        let page = styles.rich_text(root);
+        fnv(page.text.text().bytes()) ^ page.links.len() as u64
+    });
+
+    row("sanitize", n, || fnv(Sanitizer::new().clean(&html).unwrap().bytes()));
+    let md = text(1 << 20, |s, i| {
+        write!(
+            s,
+            "## Kiln no. {i}\n\nFired at **{} °C**, *glazed* in `blue` & [white](../glazes.md#n{i}).\nSee www.kiln.example/{i} too.\n\n\
+             - one\n- two\n  1. three\n\n> A quotation\n\n| Height | Width |\n|--:|---|\n| {} | {} |\n\n```rust\nlet x = {i};\n```\n\n",
+            900 + i % 400,
+            i % 90,
+            i % 70
+        )
+        .unwrap();
+    });
+    let reader = Markdown::new().heading_ids(true);
+    row("markdown_html", md.len(), || fnv(reader.to_html(&md).unwrap().bytes()));
+    row("markdown_document", md.len(), || reader.to_document(&md).unwrap().query_all("h2").unwrap().len() as u64);
+
+    let mut set = Templates::new();
+    set.add("price", "<b class=\"{{low and 'low'}}\">{{amount}} €</b>").unwrap();
+    let list = "<ul><li bk-each=\"p in pots\"><a href=\"/pots/{{p.id}}?n={{loop.index}}\">{{p.name}}</a> \
+                <bk-price amount=\"{{p.price}}\" low=\"{{p.price < 20}}\"></bk-price><i bk-if=\"p.sold\">Sold</i></li></ul>";
+    set.add("pots", list).unwrap();
+    let pots = text(1 << 20, |s, i| {
+        let start = if i == 0 { "" } else { ",\n" };
+        write!(s, "{start}{{\"id\": {i}, \"name\": \"Pot <{i}>\", \"price\": {}, \"sold\": {}}}", i % 50, i % 3 == 0)
+            .unwrap();
+    });
+    let data = Document::parse_json(&format!("{{\"pots\": [{pots}]}}")).unwrap();
+    row("template_render", pots.len(), || fnv(set.render_html("pots", &data).unwrap().bytes()));
+
+    // 200 pages that link to each other, with a menu of all on each
+    let mut site = Site::new("https://kiln.example/", "The Kiln").unwrap();
+    let mut bytes = 0;
+    for i in 0..200 {
+        let text = format!(
+            "# Page {i}\n\nSee [the next](p{}.md#more).\n\n## More\n\n{}",
+            (i + 1) % 200,
+            "Red clay. ".repeat(200)
+        );
+        bytes += text.len();
+        let page = SitePage::markdown(&format!("p{i}/"), &text, &reader).unwrap().source(&format!("p{i}.md"));
+        site.add(page).unwrap();
+    }
+    row("site_check (200 pages)", bytes, || site.check().unwrap().links as u64);
+    row("site_pages (20 of them)", bytes / 10, || {
+        fnv((0..20).flat_map(|i| site.page_html(&format!("p{i}/")).unwrap().into_bytes()))
+    });
 
     let words = "Русский текст, 日本語の文章、漢字と한국어, café & <b>. ";
     for (label, text) in [

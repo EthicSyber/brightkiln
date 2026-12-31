@@ -39,10 +39,11 @@ fn app_chapter() -> String {
 /// The tutorial in Python, Rust and C.
 const TUTORIALS: [&str; 3] = ["docs/tutorial.md", "docs/tutorial-rust.md", "docs/tutorial-c.md"];
 
-/// A tutorial's editor chapter.
+/// A tutorial's editor chapter, whatever its number is.
 fn tutorial_chapter(doc: &str) -> String {
     let t = read(doc);
-    let start = t.find("\n## 22. An image editor\n").expect("the tutorial has a chapter \"22. An image editor\"");
+    let title = t.find(". An image editor\n").expect("the tutorial has a chapter \"An image editor\"");
+    let start = t[..title].rfind("\n## ").expect("the chapter's title is a heading");
     let rest = &t[start + 1..];
     let end = rest[3..].find("\n## ").map_or(rest.len(), |e| e + 4);
     rest[..end].to_string()

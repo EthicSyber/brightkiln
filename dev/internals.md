@@ -422,7 +422,7 @@ module others will reuse.
   `BK_EV_RESIZED`; `draw_frame` draws without waiting for views (the screenshot path waits).
 - C (`src/ffi_editor.rs`): `bk_editor_run` exists in every build (cbindgen sees it); without the window feature it
   fails `BK_ERR_UNSUPPORTED`.
-- The guide's app chapter and the tutorial's chapter 22 are tested by `tests/editor_guide.rs` (5b2): the menus'
+- The guide's app chapter and the tutorial's chapter 23 are tested by `tests/editor_guide.rs` (5b2): the menus'
   tables are rows the test builds from the live menu bar (an item's text without its mnemonic, its command, the
   first shortcut's label on `Platform::Other` and `Mac`), so a renamed item, command or shortcut fails it
   (`BK_PRINT_MENUS=1` prints the tables to paste); every named command (`Ui::command_count`), every
@@ -2037,7 +2037,9 @@ module others will reuse.
 ## The cascade (`src/web/css/cascade/`, 0.38 9a)
 
 - `rules.rs` flattens a sheet once: each rule's selectors (nested ones joined by `&`), its layer, and its declarations already read by
-  property. `Seen` (names, classes and ids in the page) drops selectors that cannot match before any matching.
+  property. Rules with equal selectors share them, so each is matched once. `Seen` lists the page's elements by name, class, id and
+  attribute: `Selector::candidates` takes from it those that a selector's last part can be, and `Search::among` asks only them and what they
+  are in. A selector with `+` or `~`, or one like `*` that leaves all, still goes over the whole page.
 - `compute.rs` goes over the page in document order, a parent before its children. A property's declarations are sorted by `Rank`
   (origin and importance, layer, attribute, specificity, order); `revert` and `revert-layer` go down that list. Then `settle` applies
   what one value does to another (`display` in a flex box, `float`, `currentcolor`).
@@ -2051,6 +2053,7 @@ module others will reuse.
   unknown: `ex` and `ch` are half an `em`, a `normal` line is 1.2 of the size.
 - In C (`src/ffi_cascade.rs`), a call with a callback for sheets works on a copy with nothing locked, and puts it back if nobody changed the
   cascade meanwhile. Copies are cheap: the rules are shared until one changes. Styles know nodes by their ids, not the document.
+- Elements under the same parent's values with the same rules share theirs (`alike`), if they have no `style` or old attributes.
 - `rich.rs` collapses spaces by `white-space` over element borders and puts a line break between blocks.
 
 ## Pages made in code (`src/web/html.rs`, `src/web/template/`, 0.38 2)
@@ -2148,6 +2151,8 @@ module others will reuse.
   `web.parse_css` and in `docs/reference.md`.
 - The page_lab demo (3g): `demos/web/page_lab.{rs,c,py}` on `page.html`, which is windows-1252 with a `<meta>`. The same files from
   the three: `python/tests/test_page_lab.py`, with an odd page as well (no XML of it can be written); `tests/page_lab.rs`.
+- The site_lab demo (0.38 10a): `demos/web/site_lab.{rs,c,py}` on the sources in `demos/web/cafe/`; `.hours` in its style sheet is too pale
+  on purpose. `python/tests/test_site_lab.py` compares the three, `tests/site_lab.rs` runs it twice.
 - Numbers of encodings (1 to 40, in the standard's order; 0 is none) and of a URL's parts are `repr(u32)` in Rust; the C constants
   are written out, and a unit test in each file holds them to Rust's.
 - A `str` in Python is read as UTF-8 whatever the page's `<meta>` says.

@@ -3,7 +3,7 @@
 brightkiln reads the web's own formats as browsers read them: **HTML** pages, however broken, **CSS** as data, CSS
 **selectors** to find things with, the web's 40 text **encodings**, and **URLs** with international **host names**.
 Pages are made too: from **elements** in code, from **templates**, and from **Markdown**. They become
-whole **sites**, with their **pictures**.
+whole **sites**, with their **pictures**. A page's styles are worked out as browsers do, up to layout.
 All of it is written in brightkiln, follows the standards step by step, and is held to the web's own test suites. It
 is data only: no layout, no scripts, nothing fetched. It is the same library from every language: Rust
 (`brightkiln::web`, and HTML in `brightkiln::data`), C (`bk_html_*`, `bk_css_*`, `bk_site_*`, `bk_url_*` and more, with
@@ -12,7 +12,9 @@ is data only: no layout, no scripts, nothing fetched. It is the same library fro
 
 The page_lab demo ([Rust](../demos/web/page_lab.rs), [C](../demos/web/page_lab.c),
 [Python](../demos/web/page_lab.py)) does a whole job with it: it reads a page as people write them, lists its links
-and style rules, cleans it and writes it back.
+and style rules, cleans it and writes it back. The site_lab demo ([Rust](../demos/web/site_lab.rs),
+[C](../demos/web/site_lab.c), [Python](../demos/web/site_lab.py)) goes the other way: it builds a small café's site from
+Markdown, templates and pictures, and then works out how its pages look on a screen, a phone and paper.
 
 In Rust it is the cargo feature `html`, on by default. Every example below is run by the test suite.
 
@@ -243,8 +245,8 @@ assert page.query("#" + web.quote_ident("2nd item")) is None      # any text as 
 ## CSS as data
 
 A style sheet is read into its rules, their selectors and declarations, and each value's parts. What a browser would
-leave out is left out, and listed as an error if you ask for that. What properties mean, and which exist, is not
-known here yet.
+leave out is left out, and listed as an error if you ask for that. What properties mean
+is the job of [the cascade](#what-a-pages-styles-come-to-the-cascade).
 
 In Rust a sheet is a `StyleSheet`, which can be changed and written with `to_string`. In C and Python it is a data
 document, whose objects have a `type` (listed in the [reference](reference.md#webparse_csssrc-options)):
@@ -328,6 +330,138 @@ int main(void) {
 
 A sheet that goes into a `<style>` is written with `to_style_text` (`css_style_text`, `bk_css_style_text`), as a `</style` in one of its
 strings would end the element. `Page` does it by itself.
+
+## What a page's styles come to: the cascade
+
+A `Cascade` takes a page's style sheets and says what each element's properties come out as: which rule wins, what is
+inherited, what `var()`, `calc()` and `em` are in the end. The answers are those of a browser's `getComputedStyle()`:
+
+```rust
+use brightkiln::data::Document;
+use brightkiln::web::css::{Cascade, Media, StyleSheet};
+
+let page = Document::parse_html(
+    "<style>:root { --clay: #b5532d } .note { color: var(--clay); font-size: 1.25em }
+     @media (width < 600px) { .note { font-size: 1em } }</style>
+     <p class=note style='width: calc(50% - 10px)'>See the <a href=/guide>guide</a>.",
+)
+.unwrap();
+let mut cascade = Cascade::new(Media::screen(1024.0, 768.0));
+cascade.add_page(&page, "https://kiln.example/", &mut |_address| None); // finds the sheets of `<link>` and `@import`
+cascade.add(StyleSheet::parse("a { text-decoration: none }").unwrap());
+
+let styles = cascade.styles(&page);
+let note = page.query(".note").unwrap().unwrap();
+let style = styles.get(note).unwrap();
+assert_eq!(style.get("color").as_deref(), Some("rgb(181, 83, 45)"));
+assert_eq!(style.px("font-size", None), Some(20.0));
+assert_eq!(style.px("width", Some(300.0)), Some(140.0)); // a percentage needs to know of what
+
+// Which rule was it?
+let why = styles.declarations(note, "font-size");
+assert_eq!((why[0].selector.as_deref(), why[0].value.as_str()), (Some(".note"), "1.25em"));
+```
+
+```python
+from brightkiln import data, web
+
+page = data.Document.parse("""<style>:root { --clay: #b5532d } .note { color: var(--clay); font-size: 1.25em }
+@media (width < 600px) { .note { font-size: 1em } }</style>
+<p class=note style='width: calc(50% - 10px)'>See the <a href=/guide>guide</a>.""", "html")
+cascade = web.Cascade(web.Media(1024, 768))
+cascade.add_page(page, "https://kiln.example/", files=lambda address: None)     # finds the sheets of link and @import
+cascade.add("a { text-decoration: none }")
+
+styles = cascade.styles(page)
+style = styles[page.query(".note")]
+assert style["color"] == "rgb(181, 83, 45)" and style.px("font-size") == 20
+assert style.px("width", 300) == 140                        # a percentage needs to know of what
+
+why = style.declarations("font-size")                       # which rule was it?
+assert why[0].selector == ".note" and why[0].value == "1.25em"
+
+phone = web.Cascade(web.Media(390, 844, scale=3, hover="none"))
+phone.add_page(page)
+assert phone.styles(page)[page.query(".note")].px("font-size") == 16
+```
+
+```c
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+  const char *html = "<style>:root { --clay: #b5532d } .note { color: var(--clay); font-size: 1.25em }</style>"
+                     "<p class=note style='width: calc(50% - 10px)'>Hi</p>";
+  BkDataDoc *page = NULL;
+  BkCssCascade *cascade = NULL;
+  BkCssStyles *styles = NULL;
+  BkCssMedia media;
+  uint32_t note = 0;
+  uint8_t color[64];
+  size_t n = 0;
+  double size = 0, width = 0, whole = 300;
+  if (bk_html_parse((const uint8_t *)html, strlen(html), NULL, NULL, NULL, &page, NULL)) return 1;
+  bk_css_media_default(&media);
+  media.width = 1024;
+  if (bk_css_cascade_new(&media, 1, &cascade)) return 2;   /* 1: with HTML's own style sheet */
+  if (bk_css_cascade_add_page(cascade, page, NULL, 0, NULL)) return 3;
+  if (bk_css_cascade_styles(cascade, page, &styles)) return 4;
+  if (bk_data_query(page, 0, S(".note"), &note) != 1) return 5;
+  if (bk_css_styles_get(styles, note, S("color"), color, sizeof color, &n) != 1) return 6;
+  if (n != 16 || memcmp(color, "rgb(181, 83, 45)", n) != 0) return 7;
+  if (bk_css_styles_px(styles, note, S("font-size"), NULL, &size) != 1 || size != 20) return 8;
+  if (bk_css_styles_px(styles, note, S("width"), &whole, &width) != 1 || width != 140) return 9;
+  bk_css_styles_free(styles);
+  bk_css_cascade_free(cascade);
+  bk_data_doc_free(page);
+  return 0;
+}
+```
+
+It is for tools that need to know how a page is meant to look: finding text that is too pale for its background, putting a
+page's styles into its elements for an e-mail, showing its text in your own window.
+
+- **Sheets.** `add_page` reads what is in the page. For a `<link>` or an `@import` it calls your function with the whole address;
+  nothing is fetched. `add` puts one more sheet after them, and `add_with` (in Python `origin=`, `media=`, `address=`) says whose
+  it is: the page's, the user's or the browser's. HTML's own sheet and its old attributes, such as `bgcolor`, count unless you
+  start with `Cascade::bare` (Python: `browser=False`).
+- **Screens.** `@media` asks the `Media`: a size, dots to a pixel, paper or screen, and features such as `prefers-color-scheme`.
+  `Media::matches` answers a query alone.
+- **Values.** `get` gives CSS as browsers write it, `px` a length, `number` a plain number, `color` a colour, and
+  `custom_properties` the `--names`. `declarations` lists all that set a property, the strongest first, each with its rule, layer and
+  line.
+- **What was not worked out.** There is no layout, so a `width` of `50%` stays `50%` and `auto` stays `auto`. A page in no
+  window has nothing hovered or focused. `@container`, `@scope`, animations and what is in `::before` are left out.
+- **When the page changes**, ask for its styles again. They are for the page as it was.
+
+### A page's text, with its links
+
+`rich_text` gives an element's text as a page shows it, with its styles, for the [text engine](text.md) and for rich labels.
+Each link is a tagged span, so a click finds where it leads:
+
+```rust
+use brightkiln::data::Document;
+use brightkiln::web::css::{Cascade, Media};
+
+let page = Document::parse_html("<h1>Kiln</h1> <p>See  the <a href=/guide><b>guide</b></a>.").unwrap();
+let rich = Cascade::new(Media::default()).styles(&page).rich_text(page.node(page.root()).unwrap());
+assert_eq!(rich.text.text(), "Kiln\n\nSee the guide.");
+assert_eq!(rich.link(1).unwrap().href, "/guide"); // 1 is the tag of its span
+```
+
+```python
+from brightkiln import data, web
+
+page = data.Document.parse("<h1>Kiln</h1> <p>See  the <a href=/guide><b>guide</b></a>.", "html")
+rich = web.Cascade().styles(page).rich_text()
+assert rich.text.text == "Kiln\n\nSee the guide."
+assert rich.link(1).href == "/guide"                        # 1 is the tag of its span
+```
+
+In C it is `bk_css_styles_rich_text`, which gives a `BkRichText` and a document with the links. What is not shown is left out, and
+blocks start lines of their own. Margins, pictures and list markers are layout, which comes later.
 
 ## Making pages: elements
 
@@ -678,7 +812,8 @@ Python has the same names, but for `add_files` in place of `icons`, `add_head` i
 Pages are in the menu in the order they are added, and `clay/red/` is under `clay/`. On a `SitePage`, `under`, `in_menu`, `menu_title` and
 `starts_part` change that; `description` and `changed` are for search engines, and `data` is for your layout. A layout gets a
 `PageView`: the menu, the pages above, before and after, the headings, and the text. In a template, these are `menu`, `trail`,
-`previous`, `next`, `headings` and `body`, beside `site` and `page`:
+`previous`, `next`, `headings` and `body`, beside `site` and `page`. The pages before and after are those of one part, a page at the top of the
+menu with all that is under it:
 
 ```rust
 use brightkiln::web::{html::el, site::{Site, SitePage}, template::Templates};
@@ -1018,7 +1153,7 @@ assert web.host_to_unicode("xn--bcher-kva.example") == ("bücher.example", None)
 
 ## What it does not do yet
 
-- What CSS properties mean comes later in 0.38.
+- There is no layout: no element has a place or a size, but those that its styles name.
 - Markdown has no footnotes, no notes in boxes (`> [!NOTE]`) and no formulas: they are not in GitHub's specification.
 - Showing pages comes later, and scripts after that ([the roadmap](../ROADMAP.md)).
 - What only a live page has is left out of the tree: declarative shadow roots, and the copy of the chosen option in a
@@ -1032,6 +1167,8 @@ assert web.host_to_unicode("xn--bcher-kva.example") == ("bücher.example", None)
   what is not known to be harmful: schemes, attributes that begin with `on`.
 - Markdown: CommonMark 0.31.2, checked with all of its 652 examples, and GitHub Flavored Markdown.
 - CSS: CSS Syntax 3 and Selectors 4, checked with web-platform-tests and css-parsing-tests.
+- The cascade: CSS Cascade 5 with the modules of each property, checked with some 50,000 values that Chrome gave for
+  web-platform-tests' pages and for random ones. HTML's own style sheet is the HTML Standard's.
 - Host names: UTS #46 of Unicode 17, checked with all of its `IdnaTestV2.txt`; Punycode: RFC 3492.
 - The tables of encodings and character references come from the standards' own files (BSD-3-Clause; the notice is
   in the package).

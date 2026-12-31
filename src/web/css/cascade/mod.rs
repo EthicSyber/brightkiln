@@ -16,7 +16,7 @@ pub use media::Media;
 pub use rich::{RichPage, TextLink};
 
 use super::parse::{CssOptions, StyleSheet};
-use super::selector::{Matcher, Specificity};
+use super::selector::{Matcher, Rows, Specificity};
 use crate::data::{Document, HtmlNamespace, HtmlQuirks, Kind, Node, NodeId, Pos};
 use crate::text::{
     DecorationLine, DecorationStyle, DecorationThickness, FontSize, FontStyle, FontWeight, Length, LineHeight, Rgba,
@@ -28,7 +28,7 @@ use compute::{ids, number_of, Applied, Home, Rank, Values, What};
 use math::Unit;
 use props::{Id, Val, PROPS};
 use rules::{Added, Decl, Rules, Sets};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, OnceLock};
 
@@ -236,12 +236,32 @@ fn address(url: &str, base: &str) -> String {
     }
 }
 
-/// The names in a document, to leave out rules that can match nothing in it.
+/// Elements by a name, each by its number in the document's order.
+pub(super) type Index = HashMap<String, Vec<u32>>;
+
+/// The names in a document, in small letters, with the elements that have them: a rule is only asked about those it can match.
 #[derive(Default)]
 pub(super) struct Seen {
-    pub(super) names: HashSet<String>,
-    pub(super) ids: HashSet<String>,
-    pub(super) classes: HashSet<String>,
+    pub(super) names: Index,
+    pub(super) ids: Index,
+    pub(super) classes: Index,
+    /// Those with a prefix are here without it too.
+    pub(super) attrs: Index,
+}
+
+fn see(set: &mut Index, name: &str, element: usize) {
+    // (most names are there already, and in small letters)
+    let list = if name.bytes().any(|b| b.is_ascii_uppercase()) {
+        set.entry(name.to_ascii_lowercase()).or_default()
+    } else if let Some(list) = set.get_mut(name) {
+        list
+    } else {
+        set.entry(name.to_string()).or_default()
+    };
+    let element = element as u32;
+    if list.last() != Some(&element) {
+        list.push(element);
+    }
 }
 
 /// What applies to an element.
@@ -276,13 +296,25 @@ fn styles(cascade: &Cascade, doc: &Document) -> Styles {
         let mut around = parent;
         match n.kind() {
             Kind::Element => {
-                around = Some(elements.len());
+                let own = elements.len();
+                around = Some(own);
                 elements.push((n, parent));
                 let name = n.name().unwrap_or("");
-                seen.names.insert(name.rsplit(':').next().unwrap_or(name).to_ascii_lowercase());
-                seen.ids.extend(n.attr("id").map(str::to_ascii_lowercase));
-                let classes = n.attr("class").unwrap_or("").split_ascii_whitespace();
-                seen.classes.extend(classes.map(str::to_ascii_lowercase));
+                // (as the selectors see it: only in XML is there a prefix)
+                let prefix = name.split_once(':').filter(|_| n.html_namespace().is_none());
+                see(&mut seen.names, prefix.map_or(name, |p| p.1), own);
+                if let Some(id) = n.attr("id") {
+                    see(&mut seen.ids, id, own);
+                }
+                for class in n.attr("class").unwrap_or("").split_ascii_whitespace() {
+                    see(&mut seen.classes, class, own);
+                }
+                for (name, _) in n.attrs() {
+                    see(&mut seen.attrs, name, own);
+                    if let Some((_, local)) = name.rsplit_once(':') {
+                        see(&mut seen.attrs, local, own);
+                    }
+                }
                 if name == "template" && n.html_namespace() == Some(HtmlNamespace::Html) {
                     continue;
                 }
@@ -303,6 +335,7 @@ fn styles(cascade: &Cascade, doc: &Document) -> Styles {
     let mut asked = vec![false; rules.selects.len()];
     rules.selects.iter().filter_map(|s| s.parent).for_each(|p| asked[p] = true);
     let mut sets = vec![None; rules.selects.len()];
+    let mut rows = Rows::default();
     for (i, s) in rules.selects.iter().enumerate() {
         let nesting = match s.parent {
             Some(p) => match &sets[p] {
@@ -315,7 +348,9 @@ fn styles(cascade: &Cascade, doc: &Document) -> Styles {
             continue;
         }
         let mut hits: Vec<(NodeId, Specificity)> = Vec::new();
-        let set = Matcher::new(&s.selector, doc).whole(nesting, &mut |n, which| {
+        let some = s.selector.candidates(&seen);
+        let some = some.as_ref().map(|l| (&**l, elements.as_slice(), &mut rows));
+        let set = Matcher::new(&s.selector, doc).whole(nesting, some, &mut |n, which| {
             let counts = s.counts.get(which).copied().unwrap_or_default();
             match hits.last_mut() {
                 Some(last) if last.0 == n.id() => last.1 = last.1.max(counts),

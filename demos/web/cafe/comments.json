@@ -1,0 +1,6 @@
+{"entries": [
+  {"name": "Ada", "text": "The **plum tart**! I came *twice*."},
+  {"name": "Bo <script>", "text": "Nice <script>steal()</script>place <img src=x onerror=steal()> to sit."},
+  {"name": "Cy", "text": "Cheap pots [here](javascript:steal()) and [there](https://pots.example/?a=1&b=2)"},
+  {"name": "Dee", "text": "> Quiet\n\nNot quite, but `good`.</div></main>"}
+]}

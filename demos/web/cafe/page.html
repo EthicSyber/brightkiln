@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="{{site.lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>{{page.title}} · {{site.name}}</title>
+<meta name="description" content="{{page.description}}">
+</head>
+<body>
+<nav aria-label="Pages"><a bk-each="p in menu" href="{{p.link}}" class="{{p.here and 'here'}}">{{p.title}}</a></nav>
+<main bk-html="body"></main>
+<footer>
+<p class="hours">Open every day but Monday, 8 to 17.</p>
+</footer>
+</body>
+</html>

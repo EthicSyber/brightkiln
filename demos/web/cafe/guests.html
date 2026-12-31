@@ -1,0 +1,7 @@
+<h1>Guest book</h1>
+<article bk-each="entry in entries">
+<h2>{{entry.name}}</h2>
+<div bk-html="entry.html"></div>
+</article>
+<p bk-if="entries">{{entries.length}} guests wrote something.</p>
+<p bk-else>Nobody wrote anything yet.</p>
