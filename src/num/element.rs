@@ -58,6 +58,15 @@ impl DType {
         }
     }
 
+    pub(super) fn is_complex(self) -> bool {
+        matches!(self, DType::C64 | DType::C128)
+    }
+
+    /// Is it one of the eight types of whole numbers?
+    pub(super) fn is_integer(self) -> bool {
+        !matches!(self, DType::Bool | DType::F32 | DType::F64 | DType::C64 | DType::C128)
+    }
+
     /// How many bytes one element takes.
     pub fn size(self) -> usize {
         match self {

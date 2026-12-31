@@ -18,6 +18,9 @@
   singular value decompositions, eigenvalues of symmetric and other matrices, rank, pseudo-inverse, condition number and norms, for real and complex numbers.
   A matrix too nearly singular for a solution to mean anything is an error. Large products use AVX2 where the processor has it, and all its cores; results are the same bits
   with and without. `Vec3`, `Vec4` and `Mat2` to `Mat4` are small vectors and matrices for geometry, beside `Vec2`, which moved to `num` and keeps its name in `collide`.
+- Fourier transforms (Rust; C and Python follow in this version), in `num::fft` with NumPy's names: of any length, large primes too, of real and complex numbers, along one
+  axis or several. `convolve` and `correlate`, in any number of dimensions, take the quicker of two ways, and are exact for whole numbers. Audio's `spectrum` and
+  `dominant_frequency` use them; their results may differ in the last digits.
 - The functions, arrays and files are in C (`bk_num_*`, `bk_array_*`, `bk_npy_*`, `bk_npz_*`) and Python (`brightkiln.num`, with NumPy's names; `numpy.asarray` and
   `num.array` go from one to the other, and NumPy is not needed).
 

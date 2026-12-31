@@ -726,6 +726,45 @@ pub fn cos_pi(x: f64) -> f64 {
     sin_turned(q + 1, r).f() + 0.0 // (never -0.0)
 }
 
+/// The `n` parts of a full turn, clockwise as numbers on the unit circle: `exp(-2 pi i k / n)`, each correct to the last digit or nearly so.
+/// Two short tables, in double precision, are multiplied for each.
+pub(super) struct Turns {
+    /// The bits of `k` that the first table is for.
+    bits: u32,
+    fine: Vec<(Dd, Dd)>,
+    coarse: Vec<(Dd, Dd)>,
+}
+
+impl Turns {
+    /// For `k` up to and with `last`, which is below `n`.
+    pub(super) fn new(n: usize, last: usize) -> Result<Turns, super::NumError> {
+        let bits = (usize::BITS - last.leading_zeros()).div_ceil(2);
+        let angle = |k: usize| {
+            // the nearest quarter turn, and what is left: (4 k - q n) / 4 n turns, which is 2 / 4 n of half a turn for each
+            let q = (8 * k as u128 / n as u128).div_ceil(2);
+            let rest = 4 * k as i128 - (q * n as u128) as i128;
+            let r = t::PI.mul_f(rest as f64).div(Dd::new(2.0 * n as f64));
+            let q = q as u32 & 3;
+            (sin_turned(q + 1, r), -sin_turned(q, r))
+        };
+        let table = |len: usize, step: usize| {
+            let mut v = super::array::room(len)?;
+            v.extend((0..len).map(|k| angle(k * step)));
+            Ok::<_, super::NumError>(v)
+        };
+        Ok(Turns { bits, fine: table(1 << bits, 1)?, coarse: table((last >> bits) + 1, 1 << bits)? })
+    }
+
+    /// `k` is not above `last`.
+    #[inline]
+    pub(super) fn at(&self, k: usize) -> super::Complex<f64> {
+        let ((a, b), (c, d)) = (self.coarse[k >> self.bits], self.fine[k & ((1 << self.bits) - 1)]);
+        // (an exact quarter turn comes out as 0 and a last digit of the double precision)
+        let part = |x: Dd| if x.f().abs() < 1e-18 { 0.0 } else { x.f() };
+        super::Complex::new(part(a.mul(c).sub(b.mul(d))), part(a.mul(d).add(b.mul(c))))
+    }
+}
+
 // ---- the inverse functions ----
 
 /// The angle whose tangent is `y / x`, for `0 <= y <= x`, with `x` from 0.9 to 4 or so.

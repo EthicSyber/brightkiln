@@ -46,7 +46,7 @@ const ALONE: usize = 2_000_000;
 
 /// Calls `f` as it is compiled for AVX2 if the processor has that.
 #[inline(always)]
-pub(super) fn fast<R>(plain: bool, f: impl FnOnce() -> R) -> R {
+pub(in super::super) fn fast<R>(plain: bool, f: impl FnOnce() -> R) -> R {
     #[cfg(target_arch = "x86_64")]
     {
         #[target_feature(enable = "avx2")]

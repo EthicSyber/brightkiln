@@ -1,11 +1,15 @@
-# piece 0.39 4: linear algebra (Rust)
+# piece 0.39 5: Fourier transforms and convolution, with fixes to pieces 1 to 5
 features default
 doc num::
 lib num::
-lib collide::
+lib audio::analysis
+lib audio::synth
+test num_fft
 test num_linalg
-test num_array
 test num_functions
+test num_npy
+pytest test_num.py
+pytest test_audio.py
 pytest test_docs.py
 pytest test_site.py
 pytest test_wheel.py

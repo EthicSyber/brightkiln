@@ -2697,6 +2697,14 @@ GitHub). None of this applies on the maintainer's Mac.
 - 500 x 500 here, ms (NumPy 2.6 in brackets): `inv` 26 (9), `qr` 41 (15), `eigh` 105 to 120 (25), `svd` 250 to 340 (57), `eig` 390 to 480 (198). A product of 1000 x 1000: 87 on
   one thread, 40 on four, 200 without AVX2 (NumPy 30).
 
+## Fourier transforms (0.39 5)
+
+- Compiled for AVX2 the transforms were no quicker here, and powers of 2 slower: the compiler takes the lanes apart. So they are plain Rust, and `fast` is for
+  products and for `convolve` alone. (`fast` compiles a large closure for AVX2 only if the compiler puts it into the function, which it did not here.)
+- Measured beside another build, us (NumPy 2.6 in brackets): 1024 numbers 24 (13), 65,536: 1,900 (1,200), 65,537, a prime: 11,400 (8,100), 1,048,576: 56,000 (32,000). The
+  transform itself takes 7, 930, 5,000 and 30,000; the rest is mostly the plan, worked out anew for each call, where NumPy keeps some.
+- `scripts/test_quick.sh` tests the tree it is in: do not change that tree while it runs. A copy (`git archive HEAD | tar x -C`, then `git init`) can be tested meanwhile.
+
 ## Releases (0.36.1, 0.37.0, 0.38.0)
 
 - The version number is in `Cargo.toml`, `Cargo.lock`, `python/brightkiln/__init__.py` and `bk_version` in `src/lib.rs` (`test_core.py`

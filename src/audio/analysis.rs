@@ -5,48 +5,11 @@
 //! (`buffer.to_channels(1)`).
 
 use super::AudioBuffer;
+use crate::num::{fft::rfft, Array};
 use std::f64::consts::PI;
 
 /// The largest FFT size accepted.
 pub const BK_AUDIO_MAX_FFT_SIZE: usize = 1 << 20;
-
-/// In-place radix-2 FFT. `re` and `im` must have the same power-of-two length.
-fn fft(re: &mut [f64], im: &mut [f64]) {
-    let n = re.len();
-    let mut j = 0;
-    for i in 1..n {
-        let mut bit = n >> 1;
-        while j & bit != 0 {
-            j ^= bit;
-            bit >>= 1;
-        }
-        j ^= bit;
-        if i < j {
-            re.swap(i, j);
-            im.swap(i, j);
-        }
-    }
-    // the twiddle factors, computed directly (not by repeated multiplication, which drifts for big transforms)
-    let twiddle: Vec<(f64, f64)> =
-        (0..n / 2).map(|k| (-2.0 * PI * k as f64 / n as f64).sin_cos()).map(|(s, c)| (c, s)).collect();
-    let mut len = 2;
-    while len <= n {
-        let stride = n / len;
-        for start in (0..n).step_by(len) {
-            for k in 0..len / 2 {
-                let (cr, ci) = twiddle[k * stride];
-                let (a, b) = (start + k, start + k + len / 2);
-                let tr = re[b] * cr - im[b] * ci;
-                let ti = re[b] * ci + im[b] * cr;
-                re[b] = re[a] - tr;
-                im[b] = im[a] - ti;
-                re[a] += tr;
-                im[a] += ti;
-            }
-        }
-        len <<= 1;
-    }
-}
 
 fn hann(n: usize, size: usize) -> f64 {
     0.5 - 0.5 * (2.0 * PI * n as f64 / size as f64).cos()
@@ -66,11 +29,10 @@ pub(crate) fn check_size(size: usize) -> Result<(), super::AudioError> {
 /// to 2^20.
 pub fn spectrum(samples: &[f32], size: usize) -> Result<Vec<f32>, super::AudioError> {
     check_size(size)?;
-    let mut re: Vec<f64> = (0..size).map(|i| samples.get(i).map_or(0.0, |&s| s as f64) * hann(i, size)).collect();
-    let mut im = vec![0.0; size];
-    fft(&mut re, &mut im);
+    let windowed: Vec<f64> = (0..size).map(|i| samples.get(i).map_or(0.0, |&s| s as f64) * hann(i, size)).collect();
+    let half = rfft(&Array::from(windowed), None, 0).map_err(|e| super::AudioError::new(e.kind, e.message))?;
     let window_sum: f64 = (0..size).map(|i| hann(i, size)).sum();
-    Ok((0..=size / 2).map(|k| (2.0 * (re[k] * re[k] + im[k] * im[k]).sqrt() / window_sum) as f32).collect())
+    Ok(half.iter().map(|x| (2.0 * (x.re * x.re + x.im * x.im).sqrt() / window_sum) as f32).collect())
 }
 
 /// The strength of one channel's component at `freq_hz` (a Hann-windowed single-frequency transform, so any frequency can be
@@ -137,19 +99,19 @@ mod tests {
     }
 
     #[test]
-    fn the_fft_matches_a_slow_direct_transform() {
-        let x: Vec<f64> = (0..64).map(|i| ((i * 7 % 13) as f64 - 6.0) / 6.0).collect();
-        let mut re = x.clone();
-        let mut im = vec![0.0; 64];
-        fft(&mut re, &mut im);
-        for k in 0..64 {
-            let (mut dr, mut di) = (0.0, 0.0);
-            for (n, v) in x.iter().enumerate() {
-                let a = -2.0 * PI * (k * n) as f64 / 64.0;
-                dr += v * a.cos();
-                di += v * a.sin();
+    fn the_spectrum_matches_a_slow_direct_transform() {
+        let x: Vec<f32> = (0..64).map(|i| ((i * 7 % 13) as f32 - 6.0) / 6.0).collect();
+        let got = spectrum(&x, 64).unwrap();
+        let sum: f64 = (0..64).map(|n| hann(n, 64)).sum();
+        for (k, got) in got.iter().enumerate() {
+            let (mut re, mut im) = (0.0, 0.0);
+            for (n, &v) in x.iter().enumerate() {
+                let (sin, cos) = (-2.0 * PI * (k * n) as f64 / 64.0).sin_cos();
+                re += v as f64 * hann(n, 64) * cos;
+                im += v as f64 * hann(n, 64) * sin;
             }
-            assert!((re[k] - dr).abs() < 1e-9 && (im[k] - di).abs() < 1e-9, "bin {k}");
+            let want = 2.0 * (re * re + im * im).sqrt() / sum;
+            assert!((*got as f64 - want).abs() < 1e-7, "bin {k}");
         }
     }
 

@@ -96,14 +96,14 @@ pub(super) const EPS: f64 = f64::EPSILON;
 
 /// `x` times 2 to the power `e`, for any `e` that two finite numbers can be apart.
 #[inline(always)]
-pub(super) fn shift(x: f64, e: i32) -> f64 {
+pub(in super::super) fn shift(x: f64, e: i32) -> f64 {
     let pow = |e: i32| f64::from_bits(((1023 + e.clamp(-1022, 1023)) as u64) << 52);
     let (a, b) = (e / 2, e - e / 2);
     x * pow(a) * pow(b)
 }
 
 /// The power of 2 in a number above 0: `2^e <= x < 2^(e + 1)`.
-pub(super) fn exponent(x: f64) -> i32 {
+pub(in super::super) fn exponent(x: f64) -> i32 {
     let field = |x: f64| ((x.to_bits() >> 52) & 0x7FF) as i32 - 1023;
     if x < f64::MIN_POSITIVE {
         field(x * (1u64 << 60) as f64) - 60

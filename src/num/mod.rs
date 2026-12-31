@@ -2,6 +2,7 @@
 //!
 //! - [`Array`]: numbers in any number of dimensions, with their arithmetic, sums and sorting; [`AnyArray`], one whose type is known only at run time.
 //! - [`linalg`]: solving equations, factorizations, eigenvalues and singular values. [`Vec2`] to [`Vec4`] and [`Mat2`] to [`Mat4`]: small vectors and matrices for geometry.
+//! - [`fft`]: Fourier transforms, convolution and correlation.
 //! - [`npy`]: arrays from and to NumPy's files.
 //! - [`math`]: `sin`, `exp`, `ln`, `pow` and their relatives.
 //! - [`special`]: the error function, the gamma and beta functions, and the incomplete ones that statistics needs.
@@ -23,6 +24,7 @@ mod any;
 mod array;
 mod dd;
 mod element;
+pub mod fft;
 pub mod linalg;
 pub mod math;
 pub mod npy;

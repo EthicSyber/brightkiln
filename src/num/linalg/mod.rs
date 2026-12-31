@@ -41,8 +41,10 @@ use super::array::{count, room};
 use super::element::{Complex, Element, Field, Float, Number, Trouble};
 use super::{Array, NumError};
 use eig::Triangular;
-use mat::{shift, square, Mat, Work};
-use product::{How, Job};
+pub(super) use mat::{exponent, shift};
+use mat::{square, Mat, Work};
+use product::Job;
+pub(super) use product::{fast, How};
 use std::mem::size_of;
 
 /// The numbers that linear algebra works with: `f32`, `f64`, and [`Complex`] numbers of either.
@@ -50,7 +52,12 @@ pub trait Linear: Field {
     /// The type of lengths and sizes: `f32` or `f64`.
     type Real: Float;
     /// The type of eigenvalues: the complex numbers of that precision.
-    type Complex: Linear;
+    type Complex: Linear<Real = Self::Real, Complex = Self::Complex>;
+    #[doc(hidden)]
+    const REAL: bool;
+    /// As a complex number.
+    #[doc(hidden)]
+    fn parts(self) -> Complex<f64>;
     #[doc(hidden)]
     type Work: Triangular;
     #[doc(hidden)]
@@ -69,6 +76,11 @@ macro_rules! linear {
             type Real = $t;
             type Complex = Complex<$t>;
             type Work = f64;
+            const REAL: bool = true;
+            #[inline(always)]
+            fn parts(self) -> Complex<f64> {
+                Complex::new(self.into(), 0.0)
+            }
             const EPS: f64 = $t::EPSILON as f64;
             #[inline(always)]
             fn up(self) -> f64 {
@@ -86,6 +98,11 @@ macro_rules! linear {
             type Real = $t;
             type Complex = Complex<$t>;
             type Work = Complex<f64>;
+            const REAL: bool = false;
+            #[inline(always)]
+            fn parts(self) -> Complex<f64> {
+                self.up()
+            }
             const EPS: f64 = $t::EPSILON as f64;
             #[inline(always)]
             fn up(self) -> Complex<f64> {

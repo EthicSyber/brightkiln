@@ -552,3 +552,9 @@ name = "num_linalg"
 path = "fuzz_targets/num_linalg.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "num_fft"
+path = "fuzz_targets/num_fft.rs"
+test = false
+doc = false
