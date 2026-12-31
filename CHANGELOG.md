@@ -26,8 +26,16 @@
   quantiles and histograms; correlation and regression; the t, chi-squared, Mann-Whitney, Wilcoxon and Kolmogorov-Smirnov tests and the analysis of variance; and
   `Running` and `RunningQuantiles`, for numbers that come one at a time. `num::noise` is seeded gradient noise in one to three dimensions, in layers too. All
   of it gives the same bits on every system.
+- Numerical methods (Rust; C and Python follow in this version). `num::optimize`: the roots of functions, of all polynomials and of several equations at once, and the
+  least values of functions of one number or many, with or without their slopes. `num::integrate`: integrals of functions, over infinite ranges and up to places
+  where they are infinite, and of measured values. `num::interpolate`: straight lines, cubic splines, splines that never go beyond their points, and Bézier curves and paths:
+  their length, nearest place, bounds, and equal steps along them. A search that finds nothing is an error with the reason.
 - The functions, arrays and files are in C (`bk_num_*`, `bk_array_*`, `bk_npy_*`, `bk_npz_*`) and Python (`brightkiln.num`, with NumPy's names; `numpy.asarray` and
   `num.array` go from one to the other, and NumPy is not needed).
+
+### Collisions
+
+- Fast round bodies in a `World` no longer freeze where they are, or glide over a floor without friction, while they keep their speed.
 
 ## 0.38.0 (2026-12-31)
 

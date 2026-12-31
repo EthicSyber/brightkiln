@@ -564,3 +564,9 @@ name = "num_stats"
 path = "fuzz_targets/num_stats.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "num_methods"
+path = "fuzz_targets/num_methods.rs"
+test = false
+doc = false

@@ -2715,6 +2715,20 @@ GitHub). None of this applies on the maintainer's Mac.
 - To find what random bytes break, loop over them with `catch_unwind` and group the messages (a small example program): quicker than proptest, which stops at the first and shrinks it.
 - ns per draw here: uniform 5, normal 10, gamma 19 to 100, binomial 25 to 770, Poisson 50 to 160. Noise: 24, 70 and 200 in one to three dimensions, for each layer.
 
+## Numerical methods, and what the Mac and CI found in pieces 3 and 5 (0.39 7)
+
+- Linux refuses an allocation larger than its memory, macOS hands it out and kills the program when it is filled. So check a size, and reserve the room for the result, before anything is worked out: `fft` filled 16 GB
+  of tables for a length that it refused later. To see it here: preload a `malloc` that answers large requests with `mmap(..., MAP_NORESERVE)`, run each test by itself, and stop at 2.5 GB.
+- CI has the newest Rust, whose clippy knows more than the Mac's: `rustup toolchain install <newest> -c clippy`, then `cargo +<newest> clippy` for each of CI's setups, also with `--target` for Windows and macOS.
+- CI's oldest Python is 3.9 (`uv python install 3.9`): its `complex` has a `__float__` that raises. Run `test_num.py` on it.
+- Two release builds of the whole library at once are all that 16 GB of memory allow (`lto`); `test_all.sh` needs some 45 GB of disk with debug information, much less with `CARGO_PROFILE_DEV_DEBUG=0`.
+- An adaptive integral stops too early if only one of two equal halves has found the peak: fold them together. Near an infinite end, count from that end, not towards it, or the last places have no digits.
+- The roots of a polynomial whose coefficients are far apart in size: cut it at the corners of Newton's polygon, solve each part by itself, and polish with the whole.
+- A cubic piece is best kept by its part from 0 to 1: with its own powers of the distance, wide ones underflow.
+- A random test of the physics failed in CI, about 1 run in 10: a circle stopped by the sweep a hair above the floor never touched it, so the contact solver
+  never had it. A bug seen once in CI: run that test with 10,000 cases or more, on the old code first, and compare old and new scene by scene.
+  Seeds in `*.proptest-regressions` give other inputs with another version of proptest, so pin the input in a fixed test too.
+
 ## Releases (0.36.1, 0.37.0, 0.38.0)
 
 - The version number is in `Cargo.toml`, `Cargo.lock`, `python/brightkiln/__init__.py` and `bk_version` in `src/lib.rs` (`test_core.py`

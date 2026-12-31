@@ -1,10 +1,13 @@
-# piece 0.39 6: random numbers, statistics and noise (Rust)
+# piece 0.39 7: numerical methods (Rust)
 features default
 doc num::
 lib num::
+lib collide::
+test num_methods
+test physics
+test num_linalg
 test num_stats
-test num_functions
-test num_array
+pytest test_num.py
 pytest test_docs.py
 pytest test_site.py
 pytest test_wheel.py

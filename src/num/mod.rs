@@ -7,6 +7,7 @@
 //! - [`math`]: `sin`, `exp`, `ln`, `pow` and their relatives.
 //! - [`special`]: the error function, the gamma and beta functions, and the incomplete ones that statistics needs.
 //! - [`stats`]: distributions, summaries, tests and regression. [`random`]: numbers from a seed. [`noise`]: smooth random patterns.
+//! - [`optimize`]: where functions are 0, and where they are least. [`integrate`]: areas under them. [`interpolate`]: curves through points, and Bézier curves.
 //!
 //! **The same bits everywhere.** The same call gives the same result on macOS, Windows and Linux, on every processor and with
 //! every version of Rust. The standard library's `sin`, `exp` and `ln` do not promise that: they are the system's, and
@@ -26,10 +27,13 @@ mod array;
 mod dd;
 mod element;
 pub mod fft;
+pub mod integrate;
+pub mod interpolate;
 pub mod linalg;
 pub mod math;
 pub mod noise;
 pub mod npy;
+pub mod optimize;
 pub mod random;
 mod small;
 pub mod special;

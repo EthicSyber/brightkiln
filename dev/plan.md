@@ -26,7 +26,9 @@ follow NumPy; integer overflow is an error, with separate wrapping calls; PCG64 
    but not the numbers of its distributions (other tables and ways); `Test`, `Correlation` and the like become named tuples or structs; SciPy's `chi2_contingency`
    has Yates' correction on by default, ours is an argument; the Kolmogorov-Smirnov tests have no one-sided form, and Mann-Whitney is exact also for a large
    second sample; `Summary::kurtosis` is the excess, as in SciPy.
-7. **Numerical methods**: roots, minimization, integration, interpolation, splines.
+7. **Numerical methods** (written): roots, minimization, integration, interpolation, splines, Bézier curves. For piece 8: the names of SciPy and NumPy are `brentq`, `newton`, `fsolve`,
+   `minimize_scalar`, `minimize`, `quad`, `simpson`, `CubicSpline`, `PchipInterpolator`, `np.roots`, `np.interp` and `np.trapezoid`; a spline gets a handle, a Bézier curve can stay plain numbers;
+   a function in C needs a pointer for its own data, and an exception in a Python function has to end the search and come out as itself (NaN ends it already).
 8. **C and Python** for 4 to 7.
 9. **Charts**: smooth shapes in both renderers, five kinds, logarithmic axes, error bars, PNG and SVG, the UI widget, C and Python.
 10. **Guide, tutorial chapter, demo, benches with charts in their report, the release**.
