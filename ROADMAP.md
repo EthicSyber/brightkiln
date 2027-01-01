@@ -110,9 +110,10 @@ Each version is about five pieces, agreed at its start; the order can change as 
 - **0.40.0, Numerics II: solvers, geometry and signals**: what later versions build on. Sparse matrices and their
   solvers (for UV unwrapping, mesh smoothing and large physics scenes); solvers for ordinary differential equations
   (simulation, springs, motion); nonlinear least squares and optimization within limits (inverse kinematics, camera
-  matching, fitting data); geometry: exact orientation tests, triangulation, convex hulls and nearest-neighbour search
-  (for mesh booleans, navigation meshes and terrain); signal tools: filter design, window functions and spectrograms
-  (for audio and video); and automatic differentiation, exact derivatives that the optimizers use. Documented, checked
+  matching, fitting data); geometry: exact orientation tests, triangulation, convex hulls, nearest-neighbour search,
+  combining and resizing outlines, surfaces from scattered points, contour lines and evenly scattered points
+  (for mesh booleans, navigation meshes and terrain); signal tools: filter design, window functions, spectrograms, smoothing
+  and tracking (for audio, video and motion); and automatic differentiation, exact derivatives that the optimizers use. Documented, checked
   and offered in the three languages as Numerics I is. Its guide needs equations, so Markdown learns formulas too:
   `$x^2 + y^2$` and `$$…$$` in TeX's notation become MathML, which browsers typeset themselves. (Drawing them without a
   browser is the maths typesetting of Type III.)

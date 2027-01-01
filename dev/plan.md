@@ -1,12 +1,33 @@
-# The current version: 0.39
+# The current version: 0.40
 
 The versions after this one are in [ROADMAP.md](../ROADMAP.md). Each piece is one chat; its CHANGELOG bullet says what
 it did.
 
-The pieces of 0.38 and 0.37 are below 0.39's.
+The pieces of 0.39, 0.38 and 0.37 are below 0.40's.
 
 0.36.1 is released (v0.36.1, 8b21346). The pieces of 0.35 and 0.36 are in the CHANGELOG, grouped by area; their open points
 are below.
+
+## Pieces of 0.40, Numerics II
+
+The proposal was approved 2027-01-01, with five additions (the last parts of 7, 8 and 10, and 9). Base: v0.39.0 (9e46ca4). Everything is in `brightkiln::num`, always built, with no new
+dependency, but for the formulas, which are in `web::Markdown`. Decided: the same bits everywhere, as in 0.39; formulas are off by default, and a fixed list of TeX; hulls in
+3D but no tetrahedra; audio's filters stay as they are; no linear programming, global search or clustering (a later version).
+
+1. **Sparse matrices** (written): `num::sparse`, with the step-by-step solvers and SciPy's files. For piece 6: `Sparse` needs a form whose type is known only at run time, as
+   `AnyArray` is; SciPy's names are `cg`, `gmres`, `bicgstab`, `lsqr`, `kron`, `block_array`, `save_npz`, `load_npz`; SciPy counts `gmres`'s `maxiter` in rounds, we in steps.
+2. **Sparse Cholesky and LU**, with an ordering that keeps them sparse.
+3. **Automatic differentiation**: for a few unknowns or thousands. Known slopes for every function of `num::math`.
+4. **Fitting, and optimization within limits**: NIST's certified problems are in lmfit/lmfit-py on GitHub, folder `NIST_STRD`.
+5. **Differential equations**: ordinary, stiff, and an energy-keeping one for motion; events; values between steps.
+6. **C and Python** for 1 to 5; then `test_all.sh` on the Mac.
+7. **Exact orientation and circle tests, convex hulls (2D, 3D), nearest neighbours**; evenly scattered random points.
+8. **Triangulation** of points and outlines with holes, Voronoi cells; surfaces from scattered points; contour lines and a contour chart.
+9. **Combining outlines** (join, subtract, overlap), and growing or shrinking them.
+10. **Signals**: windows, filter design, filtering, spectrograms and back, power spectra, peaks; smoothing (Savitzky-Golay) and tracking (Kalman).
+11. **C and Python** for 7 to 10.
+12. **Formulas in Markdown** as MathML, in all three languages.
+13. **Guide with formulas, tutorial chapter, demo, benches, the release.**
 
 ## Pieces of 0.39, Numerics I
 

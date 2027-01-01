@@ -186,8 +186,11 @@ impl<'a> Header<'a> {
     }
 }
 
-/// Reads the bytes of an `.npy` file. Bytes after the array are left alone, as NumPy does.
-pub fn read(bytes: &[u8]) -> Result<AnyArray, NumError> {
+/// What the header of an `.npy` file says: the type's short name, whether the first axis runs fastest, and the shape.
+type Said<'a> = (&'a str, bool, Vec<usize>);
+
+/// What the header of an `.npy` file says, and the bytes after it.
+fn open(bytes: &[u8]) -> Result<(Said<'_>, &[u8]), NumError> {
     let rest = bytes.strip_prefix(b"\x93NUMPY").ok_or_else(|| bad("it does not start as one"))?;
     let (&[version, _], rest) = rest.split_first_chunk().ok_or_else(|| bad("it ends early"))?;
     let (len, rest) = match version {
@@ -198,7 +201,12 @@ pub fn read(bytes: &[u8]) -> Result<AnyArray, NumError> {
     .ok_or_else(|| bad("it ends early"))?;
     let (header, data) = rest.split_at_checked(len).ok_or_else(|| bad("it ends within its header"))?;
     let header = std::str::from_utf8(header).map_err(|_| bad("its header is not text"))?;
-    let (descr, fortran, mut shape) = Header { text: header }.dictionary()?;
+    Ok((Header { text: header }.dictionary()?, data))
+}
+
+/// Reads the bytes of an `.npy` file. Bytes after the array are left alone, as NumPy does.
+pub fn read(bytes: &[u8]) -> Result<AnyArray, NumError> {
+    let ((descr, fortran, mut shape), data) = open(bytes)?;
     let (dtype, swap) = from_descr(descr)?;
     if !fortran {
         return AnyArray::from_bytes(dtype, &shape, data, swap);
@@ -208,16 +216,37 @@ pub fn read(bytes: &[u8]) -> Result<AnyArray, NumError> {
     Ok(AnyArray::from_bytes(dtype, &shape, data, swap)?.transpose())
 }
 
-/// The bytes of an `.npy` file with this array.
-pub fn write(array: impl Into<AnyArray>) -> Result<Vec<u8>, NumError> {
-    let array = array.into();
-    let shape = match array.shape() {
+/// Reads an `.npy` file that holds one short word, such as the name of a layout in SciPy's files of sparse matrices.
+fn read_word(bytes: &[u8]) -> Result<String, NumError> {
+    let ((descr, _, shape), data) = open(bytes)?;
+    // (characters of one byte, or of four in either order)
+    let (wide, swap) = match descr.as_bytes() {
+        [b'|' | b'<' | b'>' | b'=', b'S', ..] => (1, false),
+        [b'<' | b'=', b'U', ..] => (4, false),
+        [b'>', b'U', ..] => (4, true),
+        _ => return Err(bad(format!("a word was expected, not {descr:?}"))),
+    };
+    let long = descr[2..].parse().ok().filter(|n| (1..=64).contains(n) && shape.is_empty());
+    let text = long.and_then(|n: usize| data.get(..n * wide)).ok_or_else(|| bad("it does not hold one short word"))?;
+    let of = |c: &[u8]| match *c {
+        [a, b, c, d] if swap => u32::from_be_bytes([a, b, c, d]),
+        [a, b, c, d] => u32::from_le_bytes([a, b, c, d]),
+        _ => u32::from(c[0]),
+    };
+    // (filled up with zeros)
+    let letters = text.chunks_exact(wide).map(of).take_while(|&c| c != 0);
+    letters.map(|c| char::from_u32(c).ok_or_else(|| bad("a letter in it is none"))).collect()
+}
+
+/// The start of an `.npy` file, up to the numbers.
+fn header(descr: &str, shape: &[usize]) -> Vec<u8> {
+    let text = match shape {
         [n] => format!("({n},)"),
         s => format!("({})", s.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")),
     };
-    let mut header = format!("{{'descr': '{}', 'fortran_order': False, 'shape': {shape}, }}", descr(array.dtype()));
+    let mut header = format!("{{'descr': '{descr}', 'fortran_order': False, 'shape': {text}, }}");
     // (NumPy leaves room for the first length to grow to 21 digits, and fills up to a multiple of 64 bytes)
-    if let Some(n) = array.shape().first() {
+    if let Some(n) = shape.first() {
         header.push_str(&" ".repeat(21 - n.to_string().len().min(21)));
     }
     let fill = 64 - (10 + header.len() + 1) % 64;
@@ -227,8 +256,22 @@ pub fn write(array: impl Into<AnyArray>) -> Result<Vec<u8>, NumError> {
     // (64 dimensions of 20 digits are far from the 65,535 bytes that this version has room for)
     out.extend_from_slice(&(header.len() as u16).to_le_bytes());
     out.extend_from_slice(header.as_bytes());
+    out
+}
+
+/// The bytes of an `.npy` file with this array.
+pub fn write(array: impl Into<AnyArray>) -> Result<Vec<u8>, NumError> {
+    let array = array.into();
+    let mut out = header(descr(array.dtype()), array.shape());
     array.put_bytes(&mut out)?;
     Ok(out)
+}
+
+/// The bytes of an `.npy` file with one word of plain letters.
+pub(super) fn write_word(word: &str) -> Vec<u8> {
+    let mut out = header(&format!("|S{}", word.len()), &[]);
+    out.extend_from_slice(word.as_bytes());
+    out
 }
 
 /// Reads an `.npy` file.
@@ -313,22 +356,41 @@ impl Npz {
 
     /// Reads an array.
     pub fn read(&mut self, name: &str) -> Result<AnyArray, NumError> {
+        read(&self.bytes(name)?)
+    }
+
+    /// Reads an array that holds one word.
+    pub(super) fn read_word(&mut self, name: &str) -> Result<String, NumError> {
+        read_word(&self.bytes(name)?)
+    }
+
+    fn bytes(&mut self, name: &str) -> Result<Vec<u8>, NumError> {
         if !self.names.iter().any(|n| n == name) {
             return Err(NumError::invalid(format!("there is no array {name:?} in the .npz file")));
         }
-        read(&self.zip.read_name(&format!("{name}.npy")).map_err(zip)?)
+        self.zip.read_name(&format!("{name}.npy")).map_err(zip)
     }
 }
 
 /// The bytes of an `.npz` file with these arrays under their names, compressed or not.
 pub fn write_npz(arrays: &[(&str, &AnyArray)], compressed: bool) -> Result<Vec<u8>, NumError> {
-    let options = if compressed { EntryOptions::default() } else { EntryOptions::stored() };
-    let mut out = ZipWriter::new(Cursor::new(Vec::new()));
-    for (i, (name, array)) in arrays.iter().enumerate() {
+    for (i, (name, _)) in arrays.iter().enumerate() {
         if name.is_empty() || arrays[..i].iter().any(|(n, _)| n == name) {
             return Err(NumError::invalid(format!("the name {name:?} is empty or there twice")));
         }
-        out.add(&format!("{name}.npy"), &write(*array)?, &options).map_err(zip)?;
+    }
+    archive(arrays.iter().map(|(name, array)| (*name, write(*array))), compressed)
+}
+
+/// An `.npz` file of `.npy` files, each made when its turn comes.
+pub(super) fn archive<'a>(
+    files: impl Iterator<Item = (&'a str, Result<Vec<u8>, NumError>)>,
+    compressed: bool,
+) -> Result<Vec<u8>, NumError> {
+    let options = if compressed { EntryOptions::default() } else { EntryOptions::stored() };
+    let mut out = ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, file) in files {
+        out.add(&format!("{name}.npy"), &file?, &options).map_err(zip)?;
     }
     Ok(out.finish().map_err(zip)?.into_inner())
 }

@@ -1,4 +1,14 @@
 # Changelog
+## 0.40.0 (unreleased)
+
+### Numerics
+
+- `num::sparse`: matrices that are nearly all 0, of which only the other numbers are kept (Rust; C and Python follow in this version). They are
+  made from triplets, diagonals, blocks or full matrices, added, scaled and multiplied, with each other and with arrays, and read from and written to SciPy's `.npz`
+  files. `conjugate_gradients`, `gmres` and `bicgstab` solve equations with them step by step, and `least_squares` those with more or fewer equations than unknowns,
+  with the diagonal or incomplete factors as a help. 90,000 equations of a grid take about half a second, where a full matrix would take 65 GB. What a solver says it reached is
+  worked out anew from the equations, and an answer that is not near enough is an error.
+
 ## 0.39.0 (2027-01-01)
 
 Numerics I: arrays and statistics. brightkiln has a numerical library of its own, from the sine up: arrays in any number of dimensions,

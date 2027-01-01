@@ -431,6 +431,10 @@ impl Trouble {
     pub(super) fn negative(&mut self) {
         self.0 |= 4;
     }
+    /// What went wrong in either.
+    pub(super) fn and(self, o: Trouble) -> Trouble {
+        Trouble(self.0 | o.0)
+    }
     /// An overflow, a division by 0, a negative power.
     pub(super) fn all(self) -> [bool; 3] {
         [self.0 & 1 != 0, self.0 & 2 != 0, self.0 & 4 != 0]

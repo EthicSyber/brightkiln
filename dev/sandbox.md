@@ -2781,6 +2781,17 @@ GitHub). None of this applies on the maintainer's Mac.
   `never_leaves_sharp_corners` tries those. A test of walls should aim at where they meet.
 - The collision tests work in `f32`: at 500 units from the origin they are off by up to about 6e-5, so "closer than" such a distance cannot be asked.
 
+## Sparse matrices (0.40 1)
+
+- A solver with its own idea of what is left can be wrong about it: `rounds` in `src/num/sparse/iterate.rs` works it out anew from the equations, goes on from there, and gives up after rounds
+  that get no nearer. So a test need not ask whether an answer is right, only whether there is one.
+- `bicgstab` gave up on a grid of 300 x 300 with wind, and never on one of 100 x 100: it lost what it began with (`r0`) on the way. It now begins anew in place when `r0` and what is left are
+  within 1e-12 of right angles. Measured on eight kinds of grid: 1e-16 took up to 1.8 times as many steps, 1e-8 and 1e-5 up to 6 times. Test solvers on large problems too.
+- A test with a singular matrix needs a right side that contradicts it: for one that does not, `gmres` finds an answer, rightly.
+- Fuzzing `num` against the whole library takes over 12 minutes and 11 GB to build. A small crate named `brightkiln` with links to `src/num`, `src/compress`, `src/error.rs` and `src/rng.rs`
+  (without `num::chart`), and `Runner` with `ImagingError` in an `imaging` module of its own, builds the same targets in 90 seconds.
+- The repository is public: `git clone --depth 1 -b <tag>` works without signing in. A release build of one test with `CARGO_PROFILE_RELEASE_LTO=false` takes 2.5 minutes on four cores.
+
 ## Releases (0.36.1, 0.37.0, 0.38.0, 0.39.0)
 
 - The version number is in `Cargo.toml`, `Cargo.lock`, `python/brightkiln/__init__.py` and `bk_version` in `src/lib.rs` (`test_core.py`
