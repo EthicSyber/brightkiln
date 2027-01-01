@@ -39,7 +39,7 @@
 //! assert!(fountain.particles().iter().all(|p| p.pos.y <= 200.0)); // none below the emitter yet
 //! ```
 
-use crate::collide::{QueryFilter, SpatialGrid, Vec2, ALL_LAYERS};
+use crate::collide::{collide, QueryFilter, RayHit, Shape, ShapeId, SpatialGrid, Vec2, ALL_LAYERS};
 use crate::rng::Rng;
 use crate::sprite::sin_cos_deg;
 use crate::Color;
@@ -175,8 +175,10 @@ pub enum Space {
 /// - `Bounce`: the particle's velocity is split along the surface normal; the part into the surface is reversed and
 ///   scaled by [`EmitterConfig::restitution`], the part along it is scaled by `1 - friction`. It is put back a hair
 ///   off the surface (1/64 unit plus about a millionth of its distance from the origin, so it starts the next cast
-///   outside), and goes on for the rest of the step with its new velocity. At most 4 hits are followed in one step;
-///   after the 4th the particle stays where it last hit until the next step.
+///   outside; where that would be at or in another shape, as in a corner, a little back the way it came), and goes on
+///   for the rest of the step with its new velocity. A move that ends within a sixteenth of that hair of a surface is a
+///   hit too. At most 4 hits are followed in one step; after the 4th the particle stays where it last hit until the
+///   next step.
 ///
 /// A particle whose cast starts inside a shape (born inside, or carried into one by a [`Space::Local`] emitter's move,
 /// which is not swept) dies with `Die`, and with `Bounce` moves freely for that step, so it can get out. Hits are
@@ -1044,6 +1046,50 @@ fn step(p: &mut Particle, cfg: &EmitterConfig, h: f32, grid: Option<&SpatialGrid
     alive
 }
 
+/// Where a particle goes that came from `start` and hit a shape at `hit` with another one close by: there a hair off the
+/// first (`off`) can be on the other or behind it. So `off` only if the way there is free and it touches nothing, else the
+/// last place on its way, which is free, that is not too close to any shape to tell its sides apart.
+fn in_corner(grid: &SpatialGrid, filter: &QueryFilter, start: Vec2, hit: Vec2, off: Vec2, skin: f32) -> Vec2 {
+    let clear = |at: Vec2| !grid.any_near(at, 0.25 * skin, filter, None);
+    if clear(off) && grid.raycast_with(start, off, filter).is_none() {
+        return off;
+    }
+    let (dx, dy) = (f64::from(start.x) - f64::from(hit.x), f64::from(start.y) - f64::from(hit.y));
+    let length = (dx * dx + dy * dy).sqrt();
+    for back in [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0] {
+        let t = back * f64::from(skin) / length;
+        if t < 1.0 {
+            let at = Vec2::new((f64::from(hit.x) + dx * t) as f32, (f64::from(hit.y) + dy * t) as f32);
+            if clear(at) {
+                return at;
+            }
+        }
+    }
+    start
+}
+
+/// A move from `start` that is free but ends at `to` right at a surface, closer than rounding can tell on which side: a
+/// hit there. Else the next step would take the particle to be inside. `alone`: the cast to `to` saw no shape at all.
+fn touch(grid: &SpatialGrid, filter: &QueryFilter, start: Vec2, to: Vec2, alone: bool) -> Option<(ShapeId, RayHit)> {
+    let distance = skin(to) / 16.0;
+    if alone && grid.in_one_cell(to, distance) {
+        return None; // the usual case, in the open
+    }
+    let at = Shape::circle(to, distance);
+    grid.find_near(to, distance, filter, |id, shape| {
+        let n = collide(shape, &at)?.normal;
+        // The side the particle comes from, also when `to` is a hair beyond a wall with no thickness.
+        let from = (start.x - to.x) * n.x + (start.y - to.y) * n.y;
+        let normal = if from < 0.0 { Vec2::new(-n.x, -n.y) } else { n };
+        Some((id, RayHit { t: 1.0, point: to, normal, inside: false }))
+    })
+}
+
+/// How far off a surface near `at` a particle is put back.
+fn skin(at: Vec2) -> f32 {
+    SKIN + (at.x.abs() + at.y.abs()) * SKIN_SCALE
+}
+
 /// Move a particle by its velocity for `h` seconds through `grid`, dying or bouncing as `cfg.collision` says.
 fn sweep(p: &mut Particle, cfg: &EmitterConfig, h: f32, grid: &SpatialGrid, hits: &mut u64) -> bool {
     let filter = QueryFilter::new().with_mask(cfg.collision_mask);
@@ -1051,7 +1097,15 @@ fn sweep(p: &mut Particle, cfg: &EmitterConfig, h: f32, grid: &SpatialGrid, hits
     let mut left = h;
     for _ in 0..MAX_HITS {
         let to = Vec2::new(p.pos.x + p.vel.x * left, p.pos.y + p.vel.y * left);
-        let Some((_, hit)) = grid.raycast_with(p.pos, to, &filter) else {
+        let mut alone = true;
+        let mut found = grid.raycast_filtered(p.pos, to, |id| {
+            alone = false;
+            grid.accepts(&filter, id)
+        });
+        if found.is_none() && !die {
+            found = touch(grid, &filter, p.pos, to, alone);
+        }
+        let Some((id, hit)) = found else {
             p.pos = to;
             return true;
         };
@@ -1066,13 +1120,24 @@ fn sweep(p: &mut Particle, cfg: &EmitterConfig, h: f32, grid: &SpatialGrid, hits
         }
         let n = hit.normal;
         let vn = p.vel.x * n.x + p.vel.y * n.y;
-        let (tx, ty) = (p.vel.x - vn * n.x, p.vel.y - vn * n.y);
-        let keep = 1.0 - cfg.friction;
-        let back = vn * cfg.restitution;
-        p.vel = Vec2::new(tx * keep - back * n.x, ty * keep - back * n.y);
-        let skin = SKIN + (hit.point.x.abs() + hit.point.y.abs()) * SKIN_SCALE;
-        p.pos = Vec2::new(hit.point.x + n.x * skin, hit.point.y + n.y * skin);
+        // Away from it only at the end of a move along a surface: then it is put back off it, no more.
+        if vn <= 0.0 {
+            let (tx, ty) = (p.vel.x - vn * n.x, p.vel.y - vn * n.y);
+            let keep = 1.0 - cfg.friction;
+            let back = vn * cfg.restitution;
+            p.vel = Vec2::new(tx * keep - back * n.x, ty * keep - back * n.y);
+        }
+        let skin = skin(hit.point);
+        let off = Vec2::new(hit.point.x + n.x * skin, hit.point.y + n.y * skin);
+        p.pos = if grid.any_near(hit.point, 1.5 * skin, &filter, Some(id)) {
+            in_corner(grid, &filter, p.pos, hit.point, off, skin)
+        } else {
+            off
+        };
         left *= 1.0 - hit.t;
+        if left <= 0.0 {
+            return true;
+        }
     }
     true
 }

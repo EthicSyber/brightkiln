@@ -1,7 +1,11 @@
-# piece 0.39 10b, the release: version 0.39.0, the changelog, README, roadmap, home page and notes
-features gpu
-c abi_smoke.c
-pytest test_core.py
-pytest test_wheel.py
+# piece 0.39 10d: particles stay inside corners
+lib particles::
+lib collide::
+test particle_collision
+test particles
+test particle_presets
+test ffi_particles
+test collide
+pytest test_particles.py
+pytest test_collide.py
 pytest test_docs.py
-pytest test_site.py

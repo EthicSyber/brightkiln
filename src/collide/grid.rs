@@ -365,6 +365,52 @@ impl SpatialGrid {
         out
     }
 
+    /// What `f` gives for a shape that `filter` accepts and that comes within `distance` of `p`: its first `Some`. A
+    /// shape in more than one cell may be seen more than once.
+    pub(crate) fn find_near<T>(
+        &self,
+        p: Vec2,
+        distance: f32,
+        filter: &QueryFilter,
+        mut f: impl FnMut(ShapeId, &Shape) -> Option<T>,
+    ) -> Option<T> {
+        let around = Shape::circle(p, distance);
+        let area = broad(&around.aabb());
+        let mut near = |id: &ShapeId| {
+            let e = &self.entries[id];
+            let hit = e.broad.overlaps(&area) && self.accepts(filter, *id) && overlaps(&around, &e.shape);
+            if hit {
+                f(*id, &e.shape)
+            } else {
+                None
+            }
+        };
+        let Some(r) = self.range(&area) else { return self.entries.keys().find_map(near) };
+        self.oversized.iter().find_map(&mut near).or_else(|| {
+            let mut cells = (r.y0..=r.y1).flat_map(|y| (r.x0..=r.x1).map(move |x| (x, y)));
+            cells.find_map(|c| self.cells.get(&c)?.iter().find_map(&mut near))
+        })
+    }
+
+    /// Whether everything within `distance` of `p` is in one cell of the grid: then a cast to `p` that hits nothing has
+    /// looked at every shape that close to it.
+    #[inline]
+    pub(crate) fn in_one_cell(&self, p: Vec2, distance: f32) -> bool {
+        // Twice the padding of `broad`, as this is rounded differently. Done for every particle in the open, so without
+        // `floor`, which is a call on many machines: both ends go the same way towards 0.
+        let m = distance + 2.0 * BROAD_PAD * (1.0 + p.x.abs().max(p.y.abs()) + distance);
+        let one = |x: f32| {
+            let (low, high) = ((x - m) / self.cell, (x + m) / self.cell);
+            low as i32 == high as i32 && (low > 0.0) == (high > 0.0)
+        };
+        one(p.x) && one(p.y)
+    }
+
+    /// Whether a shape `filter` accepts, other than `but`, comes within `distance` of `p`.
+    pub(crate) fn any_near(&self, p: Vec2, distance: f32, filter: &QueryFilter, but: Option<ShapeId>) -> bool {
+        self.find_near(p, distance, filter, |id, _| (Some(id) != but).then_some(())).is_some()
+    }
+
     /// Every pair of shapes that overlap (touching counts) and whose [layers](Self::set_layers) match, each as
     /// (smaller id, larger id), sorted.
     pub fn pairs(&self) -> Vec<(ShapeId, ShapeId)> {

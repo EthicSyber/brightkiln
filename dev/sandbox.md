@@ -2774,7 +2774,14 @@ GitHub). None of this applies on the maintainer's Mac.
 - Wine with the `-gnu` target runs the tests, but has MinGW's `pow`, and an optimized build knows the power: both hid this fault.
 - `no_function_of_the_system_is_used` in `tests/num_functions.rs` now looks for such calls in `src/num`.
 
-## Releases (0.36.1, 0.37.0, 0.38.0, 0.39.0)
+## Particles that left through corners (0.39 10d)
+
+- CI's `never_tunnels` found it by chance, once in many thousand runs: a bounce off one wall put the particle on the other, where the next
+  cast began inside, and a particle inside moves freely. In triangles with sharp corners 31% of random scenes leaked, so
+  `never_leaves_sharp_corners` tries those. A test of walls should aim at where they meet.
+- The collision tests work in `f32`: at 500 units from the origin they are off by up to about 6e-5, so "closer than" such a distance cannot be asked.
+
+## Releases (0.36.1, 0.37.0, 0.38.0)
 
 - The version number is in `Cargo.toml`, `Cargo.lock`, `python/brightkiln/__init__.py` and `bk_version` in `src/lib.rs` (`test_core.py`
   and `test_wheel.py` compare them).

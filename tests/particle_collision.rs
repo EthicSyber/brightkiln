@@ -257,6 +257,65 @@ fn sets_collide_and_one_shots_end() {
     assert_eq!(set.particle_count(), 0);
 }
 
+/// A step that ends exactly in the corner of two walls: off one of them is on the other, or behind it in an acute corner.
+/// The particle was then taken to be inside, and left.
+#[test]
+fn corners_hold_particles() {
+    let v = Vec2::new;
+    let walls = [
+        // a wall and a segment at a right angle, as CI found it; an acute corner of two segments; one of two triangles
+        (
+            vec![Shape::rect(-110.0, -100.0, 10.0, 200.0), Shape::segment(v(-100.0, -100.0), v(100.0, -100.0))],
+            v(1.0, 1.0),
+        ),
+        (
+            vec![
+                Shape::segment(v(-100.0, -100.0), v(100.0, -100.0)),
+                Shape::segment(v(-100.0, -100.0), v(100.0, -60.0)),
+            ],
+            v(1.0, 0.1),
+        ),
+        (
+            vec![
+                Shape::polygon(&[v(-100.0, -100.0), v(100.0, -100.0), v(0.0, -140.0)]).unwrap(),
+                Shape::polygon(&[v(-100.0, -100.0), v(0.0, 0.0), v(100.0, -60.0)]).unwrap(),
+            ],
+            v(1.0, 0.1),
+        ),
+    ];
+    for (shapes, way) in walls {
+        for order in [[0, 1], [1, 0]] {
+            let mut g = SpatialGrid::new(24.0).unwrap();
+            for i in order {
+                g.insert(shapes[i], 0).unwrap();
+            }
+            for off in [0.0f32, 1e-5, 1e-4, 1e-3, 0.01, 0.02] {
+                let from = v(-100.0 + 40.0 * way.x, -100.0 + 40.0 * way.y);
+                let to = v(-100.0, -100.0 + off);
+                let mut cfg = falling(Collision::Bounce);
+                cfg.gravity = Vec2::ZERO;
+                (cfg.rate, cfg.burst, cfg.spread, cfg.restitution) = (0.0, 1, 0.0, 0.7);
+                cfg.direction = (to.y - from.y).atan2(to.x - from.x).to_degrees();
+                cfg.life = (100.0, 100.0);
+                cfg.speed = (9000.0, 9000.0);
+                let mut e = Emitter::new(cfg, 1).unwrap();
+                e.set_position(from).unwrap();
+                e.start();
+                for _ in 0..50 {
+                    let was: Vec<Vec2> = e.particles().iter().map(|p| p.pos).collect();
+                    e.update_colliding(DT, &g);
+                    for (p, was) in e.particles().iter().zip(was) {
+                        assert!(g.query_point(p.pos).is_empty(), "{off}: {was:?} to {p:?}");
+                        // behind the corner, or out through a wall near it
+                        assert!(p.pos.x > -100.0, "{off}: {was:?} to {p:?}");
+                    }
+                }
+                assert!(e.hits() > 0);
+            }
+        }
+    }
+}
+
 fn snapshot(e: &Emitter) -> Vec<[u32; 4]> {
     e.particles().iter().map(|p| [p.pos.x.to_bits(), p.pos.y.to_bits(), p.vel.x.to_bits(), p.vel.y.to_bits()]).collect()
 }
@@ -298,6 +357,44 @@ proptest! {
             e.update_colliding(DT, &g);
             for p in e.particles() {
                 prop_assert!(p.pos.x > -100.0 && p.pos.x < 100.0 && p.pos.y > -100.0 && p.pos.y < 100.0, "{:?}", p);
+            }
+        }
+    }
+
+    /// Nor out of a triangle of segments, however sharp its corners.
+    #[test]
+    fn never_leaves_sharp_corners(
+        (turn, sharp, size) in (0.0f32..360.0, 2.0f32..80.0, 50.0f32..300.0),
+        middle in (-500.0f32..500.0, -500.0f32..500.0),
+        (speed, restitution, friction) in (0.0f32..100000.0, 0.0f32..=1.0, 0.0f32..=1.0),
+        seed: u32,
+    ) {
+        let m = Vec2::new(middle.0, middle.1);
+        let at = |degrees: f32, far: f32| {
+            let (sin, cos) = (turn + degrees).to_radians().sin_cos();
+            m + Vec2::new(cos, sin) * far
+        };
+        let c = [at(0.0, size), at(180.0 - sharp, 40.0), at(180.0 + sharp, 40.0)];
+        let mut g = SpatialGrid::new(24.0).unwrap();
+        for i in 0..3 {
+            g.insert(Shape::segment(c[i], c[(i + 1) % 3]), 0).unwrap();
+        }
+        // Which side of each wall a point is on.
+        let sides = |p: Vec2| [0, 1, 2].map(|i| {
+            let (a, b) = (c[i], c[(i + 1) % 3]);
+            let d = |p: f32, q: f32| f64::from(p) - f64::from(q);
+            d(b.x, a.x) * d(p.y, a.y) > d(b.y, a.y) * d(p.x, a.x)
+        });
+        let mut cfg = falling(Collision::Bounce);
+        (cfg.rate, cfg.spread, cfg.speed) = (600.0, 360.0, (speed * 0.5, speed));
+        (cfg.restitution, cfg.friction) = (restitution, friction);
+        let mut e = Emitter::new(cfg, seed).unwrap();
+        e.set_position(m).unwrap();
+        e.start();
+        for _ in 0..40 {
+            e.update_colliding(DT, &g);
+            for p in e.particles() {
+                prop_assert_eq!(sides(p.pos), sides(m), "{:?}", p);
             }
         }
     }

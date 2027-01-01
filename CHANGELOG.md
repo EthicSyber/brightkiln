@@ -1,16 +1,5 @@
 # Changelog
-## 0.39.0 (2027-01-01)
-
-Numerics I: arrays and statistics. brightkiln has a numerical library of its own, from the sine up: arrays in any number of dimensions,
-linear algebra, Fourier transforms, random numbers, statistics, roots and integrals, curves, NumPy's files, and charts. It gives the
-same bits on every system and needs nothing installed, and it is the same from Rust, C and Python, where it goes by NumPy's names. Bodies and characters
-no longer stick, glide or sink where they touch a floor or a wall. Nothing has to be changed in programs that used 0.38.
-
-### Moving from 0.38
-
-- Rust, C, Python: nothing to change. `collide::Vec2` now lives in `num`, and has both names.
-- Results that differ a little: positions in the last hundredths of a unit where characters and bodies touch something, and the last digits of audio's
-  `spectrum` and `dominant_frequency`.
+## 0.39.0 (unreleased)
 
 ### Numerics
 
@@ -59,6 +48,8 @@ no longer stick, glide or sink where they touch a floor or a wall. Nothing has t
   floor tiles. A shape that meets a surface at a shallow angle now keeps at least half the `skin` above it, so results differ in the last hundredths there.
 - A light body in a `World` that a fast, heavy one squeezes against a wall or floor is no longer driven into it, where it could stay stuck in the seam
   between two tiles.
+- Particles that bounce no longer get out through a wall when they hit the very corner where it meets another, most often a sharp one. Ones that
+  bounce take about a fifth longer to update.
 
 ## 0.38.0 (2026-12-31)
 

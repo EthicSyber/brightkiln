@@ -3734,7 +3734,8 @@ through the grid, so however fast it goes it cannot pass through a wall, even a 
 on the way (the smaller id on a tie) is the one it hits. With `"die"` it is removed there. With `"bounce"` its velocity
 is split along the surface normal: the part into the surface is reversed and scaled by `restitution`, the part along it
 scaled by `1 - friction`; it is put back a hair off the surface (1/64 unit, plus about a millionth of its distance from
-the origin) and carries on for the rest of the step. At most 4 hits are followed per particle per step (after the 4th
+the origin), or in a corner, where that would be at or in another shape, a little back the way it came, and carries on for
+the rest of the step. At most 4 hits are followed per particle per step (after the 4th
 it waits at the last one until the next step), so the cost is one grid raycast per moving particle per step, plus one
 per bounce.
 
