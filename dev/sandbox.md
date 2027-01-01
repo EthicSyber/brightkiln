@@ -2781,7 +2781,7 @@ GitHub). None of this applies on the maintainer's Mac.
   `never_leaves_sharp_corners` tries those. A test of walls should aim at where they meet.
 - The collision tests work in `f32`: at 500 units from the origin they are off by up to about 6e-5, so "closer than" such a distance cannot be asked.
 
-## Releases (0.36.1, 0.37.0, 0.38.0)
+## Releases (0.36.1, 0.37.0, 0.38.0, 0.39.0)
 
 - The version number is in `Cargo.toml`, `Cargo.lock`, `python/brightkiln/__init__.py` and `bk_version` in `src/lib.rs` (`test_core.py`
   and `test_wheel.py` compare them).

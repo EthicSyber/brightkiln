@@ -1,5 +1,16 @@
 # Changelog
-## 0.39.0 (unreleased)
+## 0.39.0 (2027-01-01)
+
+Numerics I: arrays and statistics. brightkiln has a numerical library of its own, from the sine up: arrays in any number of dimensions,
+linear algebra, Fourier transforms, random numbers, statistics, roots and integrals, curves, NumPy's files, and charts. It gives the
+same bits on every system and needs nothing installed, and it is the same from Rust, C and Python, where it goes by NumPy's names. Bodies and characters
+no longer stick, glide or sink where they touch a floor or a wall. Nothing has to be changed in programs that used 0.38.
+
+### Moving from 0.38
+
+- Rust, C, Python: nothing to change. `collide::Vec2` now lives in `num`, and has both names.
+- Results that differ a little: positions in the last hundredths of a unit where characters and bodies touch something, and the last digits of audio's
+  `spectrum` and `dominant_frequency`.
 
 ### Numerics
 
