@@ -11,6 +11,8 @@
 - `sparse::solve` solves equations with sparse matrices at once, and `sparse::cholesky` and `sparse::lu` keep what it took, for one right side after another. Rows and columns are put in an order that
   keeps the triangles sparse: 360,000 equations of a grid take 1.5 to 3 seconds. Units that differ by many powers of ten are evened out first, and a matrix so nearly singular that its solution means nothing is
   an error.
+- `num::autodiff`: exact slopes of functions written as ordinary code for any `Scalar`. `slope`, `gradient`, `jacobian` and `hessian` are right to about as many digits as the function is, and a gradient takes the time of a few
+  calls, for a few unknowns or thousands. `optimize::minimize_exact` and `root_system_exact` search with them.
 
 ## 0.39.0 (2027-01-01)
 

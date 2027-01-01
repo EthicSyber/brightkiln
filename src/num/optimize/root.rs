@@ -1,6 +1,7 @@
 //! Where functions are 0.
 
 use super::super::array::room;
+use super::super::autodiff::{self, Dual};
 use super::super::dd::scalb;
 use super::super::linalg;
 use super::super::{Array, Complex, NumError, Real};
@@ -406,19 +407,97 @@ pub struct SystemRoot {
 /// ```
 pub fn root_system(mut f: impl FnMut(&[f64], &mut [f64]), start: &[f64]) -> Result<SystemRoot, NumError> {
     let n = start.len();
+    let mut calls = 0;
+    let at = |x: &[f64], y: &[f64], slopes: Option<&mut [f64]>| {
+        let mut at = |x: &[f64]| {
+            calls += 1;
+            let mut y = vec![0.0; n];
+            f(x, &mut y);
+            y
+        };
+        let Some(slopes) = slopes else { return Ok((at(x), calls)) };
+        for j in 0..n {
+            let mut by = 1.5e-8 * x[j].abs().max(1e-3);
+            let mut column = None;
+            for by_sign in [1.0, -1.0] {
+                let mut p = x.to_vec();
+                p[j] += by * by_sign;
+                by = p[j] - x[j]; // (what it is after rounding)
+                let v = at(&p);
+                if v.iter().all(|v| v.is_finite()) {
+                    column = Some(v);
+                    break;
+                }
+                by = by.abs();
+            }
+            let Some(v) = column else {
+                return Err(gave_up(format!("the functions are not finite around {x:?}")));
+            };
+            (0..n).for_each(|i| slopes[i * n + j] = (v[i] - y[i]) / by);
+        }
+        Ok((Vec::new(), calls))
+    };
+    system(at, start)
+}
+
+/// [`root_system`] with exact slopes that work themselves out ([`autodiff`]), for functions written for [`Dual`]s or any [`Scalar`](autodiff::Scalar): fewer calls, and
+/// it gets there where small differences drown in rounding.
+///
+/// ```
+/// use brightkiln::num::{autodiff::Scalar, optimize::root_system_exact};
+/// let r = root_system_exact(|p, out| {
+///     out[0] = p[0].exp() - p[1];
+///     out[1] = p[0] * p[1] - 1.0;
+/// }, &[1.0, 1.0])?;
+/// assert!((r.x[0] - 0.5671432904097838).abs() < 1e-15);
+/// # Ok::<(), brightkiln::num::NumError>(())
+/// ```
+pub fn root_system_exact(mut f: impl FnMut(&[Dual<8>], &mut [Dual<8>]), start: &[f64]) -> Result<SystemRoot, NumError> {
+    let n = start.len();
+    let mut calls = 0;
+    let mut last: Option<(Vec<f64>, Array<f64>)> = None;
+    let at = |x: &[f64], _: &[f64], slopes: Option<&mut [f64]>| {
+        if let Some(slopes) = slopes {
+            // (those of the last place that was asked for, mostly)
+            let all = match last.take() {
+                Some((p, s)) if p == x => s,
+                _ => {
+                    let counted = |p: &[Dual<8>], out: &mut [Dual<8>]| {
+                        calls += 1;
+                        f(p, out);
+                    };
+                    autodiff::jacobian(counted, x, n)?.1
+                }
+            };
+            slopes.iter_mut().zip(all.iter()).for_each(|(to, s)| *to = s);
+            if slopes.iter().any(|s| !s.is_finite()) {
+                return Err(gave_up(format!("the slopes of the functions are not finite at {x:?}")));
+            }
+            return Ok((Vec::new(), calls));
+        }
+        let counted = |p: &[Dual<8>], out: &mut [Dual<8>]| {
+            calls += 1;
+            f(p, out);
+        };
+        let (y, s) = autodiff::jacobian(counted, x, n)?;
+        last = Some((x.to_vec(), s));
+        Ok((y, calls))
+    };
+    system(at, start)
+}
+
+/// The search of both. `at` gives the functions' values at a place and how many calls there were; or, if it is given room for them, writes the slopes there, where the values are known.
+fn system(
+    mut at: impl FnMut(&[f64], &[f64], Option<&mut [f64]>) -> Result<(Vec<f64>, usize), NumError>,
+    start: &[f64],
+) -> Result<SystemRoot, NumError> {
+    let n = start.len();
     if n == 0 || start.iter().any(|x| !x.is_finite()) {
         return Err(NumError::invalid(format!("a search from {start:?}")));
     }
-    let mut calls = 0;
-    let mut at = |x: &[f64]| {
-        calls += 1;
-        let mut y = vec![0.0; n];
-        f(x, &mut y);
-        (y, calls)
-    };
     let size = |y: &[f64]| y.iter().fold(0.0f64, |s, y| super::super::math::hypot(s, *y));
     let mut x = start.to_vec();
-    let (mut y, mut count) = at(&x);
+    let (mut y, mut count) = at(&x, &[], None)?;
     if y.iter().any(|y| !y.is_finite()) {
         return Err(NumError::invalid(format!("the functions are {y:?} at the start")));
     }
@@ -431,26 +510,7 @@ pub fn root_system(mut f: impl FnMut(&[f64], &mut [f64]), start: &[f64]) -> Resu
         }
         // the slopes: a column for each unknown
         let mut slopes = vec![0.0; n * n];
-        for j in 0..n {
-            let mut by = 1.5e-8 * x[j].abs().max(1e-3);
-            let mut column = None;
-            for by_sign in [1.0, -1.0] {
-                let mut p = x.clone();
-                p[j] += by * by_sign;
-                by = p[j] - x[j]; // (what it is after rounding)
-                let (v, c) = at(&p);
-                count = c;
-                if v.iter().all(|v| v.is_finite()) {
-                    column = Some(v);
-                    break;
-                }
-                by = by.abs();
-            }
-            let Some(v) = column else {
-                return Err(gave_up(format!("the functions are not finite around {x:?}")));
-            };
-            (0..n).for_each(|i| slopes[i * n + j] = (v[i] - y[i]) / by);
-        }
+        count = at(&x, &y, Some(&mut slopes))?.1;
         let scale: Vec<f64> = (0..n)
             .map(|j| size(&(0..n).map(|i| slopes[i * n + j]).collect::<Vec<_>>()))
             .map(|s| if s > 0.0 { s } else { 1.0 })
@@ -484,7 +544,7 @@ pub fn root_system(mut f: impl FnMut(&[f64], &mut [f64]), start: &[f64]) -> Resu
             if next == x {
                 break;
             }
-            let (v, c) = at(&next);
+            let (v, c) = at(&next, &[], None)?;
             count = c;
             let then = size(&v);
             if then < now * (1.0 - 1e-4 * f64::from(u8::from(!small(1e-7)))) {

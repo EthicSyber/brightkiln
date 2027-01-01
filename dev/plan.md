@@ -18,7 +18,9 @@ dependency, but for the formulas, which are in `web::Markdown`. Decided: the sam
    `AnyArray` is; SciPy's names are `cg`, `gmres`, `bicgstab`, `lsqr`, `kron`, `block_array`, `save_npz`, `load_npz`; SciPy counts `gmres`'s `maxiter` in rounds, we in steps.
 2. **Sparse Cholesky and LU** (written), with an ordering that keeps them sparse. For piece 6: SciPy's names are `spsolve`, `splu` (whose `L`, `U`, `perm_r`, `perm_c` are laid out another way: its
    `perm_r[i]` is where row `i` goes), and there is none for Cholesky.
-3. **Automatic differentiation**: for a few unknowns or thousands. Known slopes for every function of `num::math`.
+3. **Automatic differentiation** (written): for a few unknowns (`Dual`) or thousands (`Var` on a `Tape`), and second slopes. Known slopes for every function of `num::math`, and `erf`. For piece 6: in Python a tape of
+   plain numbers costs about 0.3 µs a step, 40 times the function itself, and a call into C another 0.25 µs; so there a step has to be able to hold a whole `num.Array`, and the tape is best written in Python itself.
+   In C each step is a call on a tape.
 4. **Fitting, and optimization within limits**: NIST's certified problems are in lmfit/lmfit-py on GitHub, folder `NIST_STRD`.
 5. **Differential equations**: ordinary, stiff, and an energy-keeping one for motion; events; values between steps.
 6. **C and Python** for 1 to 5; then `test_all.sh` on the Mac.

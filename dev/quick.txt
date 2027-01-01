@@ -1,10 +1,8 @@
-# piece 0.40 2, sparse equations solved at once: sparse::solve, cholesky, lu
-lib num::sparse
-lib num::linalg
-doc num::sparse
-doc num::linalg
-test num_sparse
-test num_sparse_direct
-test num_linalg
+# piece 0.40 3, automatic differentiation: num::autodiff, minimize_exact, root_system_exact
+lib num::
+doc num::autodiff
+doc num::optimize
+test num_autodiff
+test num_methods
 pytest test_docs.py
 pytest test_site.py

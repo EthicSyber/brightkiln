@@ -2800,6 +2800,14 @@ GitHub). None of this applies on the maintainer's Mac.
 - Dividing each row and then each column by its largest number is not enough when units are mixed: a good matrix looked singular. `scales` in `lu.rs` evens out the averages of the exponents first.
 - The small crate of the section before builds `num`'s examples and tests in 20 seconds, where a test of the whole library takes 2.5 minutes.
 
+## Automatic differentiation (0.40 3)
+
+- Each function's slope is written once, in `functions!` in `src/num/autodiff/mod.rs`, in terms of `Scalar`; so second slopes come by themselves, and a formula that loses digits shows in those first (`1 - x²` as
+  `(1 - x)(1 + x)` did for a small `x`).
+- Slopes are multiplied with `times`, for which 0 times infinity is 0: what does not depend on an unknown has the slope 0 also beside an infinite one. Forward and backward can still differ where slopes are infinite.
+- A generic function given by its name does not fit `for<'t> Fn(&[Var<'t>]) -> Var<'t>` ("not general enough"); `|x| f(x)` does. The documentation says so at `gradient`.
+- The 50-digit slopes in `tests/num_autodiff.rs` are mpmath's `diff`.
+
 ## Releases (0.36.1, 0.37.0, 0.38.0, 0.39.0)
 
 - The version number is in `Cargo.toml`, `Cargo.lock`, `python/brightkiln/__init__.py` and `bk_version` in `src/lib.rs` (`test_core.py`

@@ -8,6 +8,7 @@
 //! | as many equations as unknowns | [`root_system`] |
 //! | the least value between two places, or near one | [`minimize_between`], [`minimize_near`] |
 //! | the least value of a function of several numbers | [`minimize`], or [`minimize_with_slope`] |
+//! | the last two with slopes that are exact and work themselves out | [`root_system_exact`], [`minimize_exact`] |
 //!
 //! ```
 //! use brightkiln::num::{math, optimize};
@@ -29,8 +30,10 @@
 mod minimize;
 mod root;
 
-pub use minimize::{minimize, minimize_between, minimize_near, minimize_with_slope, How, LeastAt, Minimum, Search};
-pub use root::{polynomial_roots, root, root_near, root_newton, root_system, Root, SystemRoot};
+pub use minimize::{
+    minimize, minimize_between, minimize_exact, minimize_near, minimize_with_slope, How, LeastAt, Minimum, Search,
+};
+pub use root::{polynomial_roots, root, root_near, root_newton, root_system, root_system_exact, Root, SystemRoot};
 
 use super::NumError;
 use crate::ErrorKind;

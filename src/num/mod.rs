@@ -3,6 +3,7 @@
 //! - [`Array`]: numbers in any number of dimensions, with their arithmetic, sums and sorting; [`AnyArray`], one whose type is known only at run time.
 //! - [`linalg`]: solving equations, factorizations, eigenvalues and singular values. [`Vec2`] to [`Vec4`] and [`Mat2`] to [`Mat4`]: small vectors and matrices for geometry.
 //! - [`sparse`]: large matrices that are nearly all 0, and solvers for their equations (since 0.40).
+//! - [`autodiff`]: exact slopes of functions written as ordinary code (since 0.40).
 //! - [`fft`]: Fourier transforms, convolution and correlation.
 //! - [`chart`]: lines, scatter plots, bars, histograms and heat maps, as pictures.
 //! - [`npy`]: arrays from and to NumPy's files.
@@ -26,6 +27,7 @@
 
 mod any;
 mod array;
+pub mod autodiff;
 pub mod chart;
 mod dd;
 mod element;

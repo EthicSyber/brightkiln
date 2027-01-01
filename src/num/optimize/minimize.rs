@@ -1,5 +1,6 @@
 //! Where functions are least.
 
+use super::super::autodiff::{Tape, Var};
 use super::super::math::hypot;
 use super::super::NumError;
 use super::{gave_up, nan_at};
@@ -271,6 +272,38 @@ pub fn minimize_with_slope(
         (f(x, slope.unwrap_or(&mut unused)), calls)
     };
     slopes(both, start, search, false)
+}
+
+/// [`minimize`] with exact slopes that work themselves out ([`autodiff`](super::super::autodiff)): fewer calls and more digits, for a function of any number of unknowns that is written for
+/// [`Var`]s or any [`Scalar`](super::super::autodiff::Scalar) (one of those goes in as `|x| f(x)`, not by its name). It always looks by [`How::Slopes`].
+///
+/// ```
+/// use brightkiln::num::{autodiff::Scalar, optimize::minimize_exact};
+/// // Rosenbrock's valley again, now to the last digits
+/// let m = minimize_exact(|p| (1.0 - p[0]).powi(2) + 100.0 * (p[1] - p[0] * p[0]).powi(2), &[-1.2, 1.0], &Default::default())?;
+/// assert!((m.x[0] - 1.0).abs() < 1e-9 && (m.x[1] - 1.0).abs() < 1e-9 && m.calls < 60);
+/// # Ok::<(), brightkiln::num::NumError>(())
+/// ```
+pub fn minimize_exact(
+    f: impl for<'t> Fn(&[Var<'t>]) -> Var<'t>,
+    start: &[f64],
+    search: &Search,
+) -> Result<Minimum, NumError> {
+    let (mut tape, mut wrong) = (Tape::new(), None);
+    let found = minimize_with_slope(
+        |x, slope| {
+            tape.gradient(&f, x, slope).unwrap_or_else(|e| {
+                wrong = Some(e);
+                f64::NAN
+            })
+        },
+        start,
+        search,
+    );
+    match wrong {
+        Some(e) => Err(e),
+        None => found,
+    }
 }
 
 /// The most calls; an error for a search that cannot begin.
