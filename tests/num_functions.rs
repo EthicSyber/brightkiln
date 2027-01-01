@@ -83,6 +83,39 @@ fn ulp(y: f64) -> f64 {
     up - y.abs()
 }
 
+/// Rust's own `sin`, `exp`, `powi` and the like are the system's, with other last digits on each (`powi` only on Windows, where it is `pow`):
+/// nothing in `num` may use them. `mul_add` is exact everywhere.
+#[test]
+fn no_function_of_the_system_is_used() {
+    fn look(dir: &std::path::Path, seen: &mut usize) {
+        // (names that `num` has too are not looked for as methods: an array's `exp`, a generator's `gamma`)
+        let methods = ["powi(", "powf(", ".sin_cos()", ".exp_m1()", ".ln_1p()", ".log10()", ".atan2("];
+        let paths = "sin cos tan asin acos atan atan2 sinh cosh tanh asinh acosh atanh exp exp2 exp_m1 ln ln_1p log log2 log10 cbrt hypot";
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                look(&path, seen);
+                continue;
+            }
+            if path.ends_with("tests.rs") || path.extension().is_none_or(|e| e != "rs") {
+                continue;
+            }
+            *seen += 1;
+            for (n, line) in std::fs::read_to_string(&path).unwrap().lines().enumerate() {
+                let code = line.split("//").next().unwrap();
+                let bad = methods.iter().any(|m| code.contains(m))
+                    || paths
+                        .split(' ')
+                        .any(|f| code.contains(&format!("f64::{f}")) || code.contains(&format!("f32::{f}")));
+                assert!(!bad, "{}:{}: {}", path.display(), n + 1, line.trim());
+            }
+        }
+    }
+    let mut seen = 0;
+    look(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/num"), &mut seen);
+    assert!(seen > 30, "{seen} files");
+}
+
 #[test]
 fn within_the_documented_error_of_exact_values() {
     let mut worst: BTreeMap<&str, (f64, String)> = BTreeMap::new();

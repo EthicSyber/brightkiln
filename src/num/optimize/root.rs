@@ -299,7 +299,7 @@ fn power_of(x: f64) -> i32 {
     if x.is_normal() {
         exponent(x)
     } else {
-        exponent(x * 2f64.powi(60)) - 60
+        exponent(x * (1u64 << 60) as f64) - 60
     }
 }
 

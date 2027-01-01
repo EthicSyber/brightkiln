@@ -187,11 +187,14 @@ pub fn describe<T: Real>(a: &Array<T>) -> Result<Summary, NumError> {
     let mut v = values(a, 1)?;
     let n = v.len() as f64;
     let (mean, square) = spread(&v);
-    let power = |k: i32| pairwise(v.len(), &|i| (v[i] - mean).powi(k)) / n;
+    // (products and not `powi`, which is the system's `pow` on Windows, with other last digits)
+    let off = |i: usize| (v[i] - mean, (v[i] - mean) * (v[i] - mean));
+    let cubes = || pairwise(v.len(), &|i| off(i).0 * off(i).1) / n;
+    let fourths = || pairwise(v.len(), &|i| off(i).1 * off(i).1) / n;
     let var = square / n;
     let same = square <= 0.0 || square.is_nan();
-    let skew = if same { f64::NAN } else { power(3) / (var * var.sqrt()) };
-    let kurtosis = if same { f64::NAN } else { power(4) / (var * var) - 3.0 };
+    let skew = if same { f64::NAN } else { cubes() / (var * var.sqrt()) };
+    let kurtosis = if same { f64::NAN } else { fourths() / (var * var) - 3.0 };
     sort(&mut v);
     let at = |q| between(&v, q);
     Ok(Summary {

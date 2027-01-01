@@ -1,15 +1,6 @@
-# piece 0.39 10a: guide, tutorial chapter, demo, benches
-features default
-doc NumericsGuide
+# piece 0.39 10c: the same statistics on Windows
 lib num::
-test firing_lab
-test num_bench
-test editor_guide
-test ffi_imaging_batch
-pytest test_firing_lab.py
-pytest test_report.py
-pytest test_num.py
-pytest test_num_chart.py
-pytest test_docs.py
-pytest test_site.py
-pytest test_wheel.py
+test num_functions
+test num_stats
+test num_methods
+test num_linalg

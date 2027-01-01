@@ -614,7 +614,8 @@ fn gamma_quantile(a: f64, p: f64, above: bool) -> f64 {
         // Wilson and Hilferty's: the cube root is about normal
         let z = normal_below(p) * if above { -1.0 } else { 1.0 };
         let c = 1.0 / (9.0 * a);
-        a * (1.0 - c + z * c.sqrt()).max(0.01).powi(3)
+        let root = (1.0 - c + z * c.sqrt()).max(0.01);
+        a * (root * root * root)
     } else {
         a
     };

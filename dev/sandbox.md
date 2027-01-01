@@ -2767,6 +2767,13 @@ GitHub). None of this applies on the maintainer's Mac.
 - A new chapter before "When something goes wrong" moves that one up: its table names sections by number (three tutorials), as did 0.38's,
   where the numbers from 20 on were left one too low (corrected in 10a).
 
+## Other last digits on Windows (0.39 10c)
+
+- Rust's `powi` becomes the system's `pow` on Windows when the power is not known while compiling (`rustc --target x86_64-pc-windows-msvc --emit asm`
+  shows it, without a linker). Only CI's Windows job could see it. To make its number here: put `powf(f64::from(k))` in place of `powi(k)` on Linux.
+- Wine with the `-gnu` target runs the tests, but has MinGW's `pow`, and an optimized build knows the power: both hid this fault.
+- `no_function_of_the_system_is_used` in `tests/num_functions.rs` now looks for such calls in `src/num`.
+
 ## Releases (0.36.1, 0.37.0, 0.38.0)
 
 - The version number is in `Cargo.toml`, `Cargo.lock`, `python/brightkiln/__init__.py` and `bk_version` in `src/lib.rs` (`test_core.py`
