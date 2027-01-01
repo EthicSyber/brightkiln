@@ -95,21 +95,18 @@ docs and a demo.
   sets, sprite sheets with their CSS, icons); the cascade (origins, layers, specificity, custom properties, `@media`, computed values)
   and a page's text as rich text with its links; brightkiln's own site built with it, with the page addresses it had; HTML reports of
   golden-image failures, fuzz runs and benches; C and Python; a guide, a tutorial chapter and the site_lab demo in the three languages.
+- **0.39.0, Numerics I: arrays and statistics** (done): `num`, brightkiln's own numerical library, with no dependency and the same bits on
+  every system: functions; n-dimensional arrays by NumPy's rules, as values; `.npy` and `.npz` files; linear algebra, with small
+  vectors and matrices that 0.46's 3D math builds on; transforms of any length and convolution, which audio uses; random
+  numbers and layered noise; distributions, summaries, regression, tests and running statistics; roots, minimization, integrals,
+  splines and Bézier paths, which 0.43's curves use; charts of five kinds with logarithmic axes and error bars, on both renderers,
+  in the UI, as SVG and PNG. Checked against NumPy, SciPy and exact values. C and Python; a guide, a tutorial chapter and the
+  firing_lab demo in the three languages. On the way, bodies and characters stopped sticking to what they touch.
 
 ## Next, in order
 
 Each version is about five pieces, agreed at its start; the order can change as needs show up.
 
-- **0.39.0, Numerics I: arrays and statistics**: brightkiln's own numerical library, for the rest of it to build on:
-  n-dimensional arrays (integer, float and complex elements, strided views, slicing, broadcasting) and their
-  arithmetic; linear algebra (matrices of any size; LU, QR, Cholesky, SVD and eigenvalues; solving and least squares),
-  with small fixed-size vectors and matrices for geometry that 0.46's 3D math builds on; the FFT (real and complex,
-  any length) and convolution, shared by audio analysis, imaging and video; statistics (summaries, quantiles,
-  histograms, correlation, regression, the common distributions and tests) and seeded random generators; numerical
-  methods (roots, minimization, integration, interpolation and splines, which 0.43's curves use); and charts (line,
-  scatter, bar, histogram and heat map) drawn by brightkiln on the software and GPU renderers and in UI widgets, saved
-  as PNG or SVG. Each operation's rule and accuracy are documented and checked against NumPy and SciPy as test-only
-  references; from Rust, C and Python (arrays to and from numpy, and NumPy's `.npy` and `.npz` files).
 - **0.40.0, Numerics II: solvers, geometry and signals**: what later versions build on. Sparse matrices and their
   solvers (for UV unwrapping, mesh smoothing and large physics scenes); solvers for ordinary differential equations
   (simulation, springs, motion); nonlinear least squares and optimization within limits (inverse kinematics, camera

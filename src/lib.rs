@@ -54,7 +54,8 @@
 //! - **Numerics.** [`num`]: `sin`, `exp`, `ln`, `pow` and their relatives, and the error, gamma and beta functions, with the
 //!   same bits on every system; arrays of numbers with any number of dimensions; NumPy's `.npy` and `.npz` files;
 //!   linear algebra, from solving equations to eigenvalues; Fourier transforms and convolution;
-//!   random numbers, statistics and noise; and roots, minimization, integrals, splines and Bézier curves.
+//!   random numbers, statistics and noise; and roots, minimization, integrals, splines and Bézier curves;
+//!   and charts of all of it.
 //! - **The system.** [`platform`]: the local time zone, asked of the operating system.
 //! - **Audio** (`audio` feature). The `audio` module: decoding many file formats, buffers, synthesis, effects, a
 //!   mixer with buses and voices, streaming and a soundboard, played through the system's sound output.
@@ -516,7 +517,7 @@ unsafe fn text_arg<'a>(p: *const c_char, len: usize) -> Option<&'a str> {
 /// The library's version as `0x00MMmmpp` (major, minor, patch).
 #[no_mangle]
 pub extern "C" fn bk_version() -> u32 {
-    0x0000_2600
+    0x0000_2700
 }
 
 // ------------------------------------------------------------------ surfaces

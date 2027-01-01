@@ -32,6 +32,9 @@ What is in today:
 - **Web documents**: HTML read into the same tree as browsers read it, and written; CSS selectors, CSS as data, the web's text
   encodings, URLs and international host names, all checked with the standards' own test suites. Pages and whole sites made from
   code, templates and Markdown, with every link followed, pictures and icons; a sanitizer; and what a page's styles come to.
+- **Numbers and charts**: brightkiln's own numerical library, with the same bits on every system: arrays, linear algebra, Fourier
+  transforms, random numbers, statistics, roots and integrals, curves and NumPy's files; and charts as SVG, as PNG, on
+  either renderer or in a UI.
 - **Images**: rasters in any pixel format with their metadata; PNG and APNG, JPEG, WebP, TIFF, GIF, BMP, QOI and
   PNM read and written; filters, resampling, colour adjustments, compositing, animations, pipelines and batch runs
   over folders.
@@ -44,7 +47,7 @@ What is in today:
 - **Platform services**: the system's time zones, folders watched for changes, monitors' colour profiles, and files
   dragged out of a window to other programs.
 
-Numerics, a terminal, 3D, animation, modeling, video and more come next: see the [roadmap](ROADMAP.md).
+A terminal, 3D, animation, modeling, video and more come next: see the [roadmap](ROADMAP.md).
 
 ## Quick start
 
@@ -856,6 +859,8 @@ These tables are why Cargo.toml's license is `(MIT OR Apache-2.0) AND Unicode-3.
   microsecond per value; use a `Document` or a `Reader` for very large files.
 - Web documents are data: styles are worked out as browsers do (0.38), but nothing is laid out or fetched, and no script runs.
   HTML from people you do not trust has to be cleaned before it is shown (`web::sanitize`, `web.Sanitizer`), and so has Markdown from them (`Markdown::sanitize`). Pages may be 4,096 levels deep by default.
+- Numerics: large linear algebra takes two to five times as long as with NumPy. Decompositions take one matrix at a time. Fitting curves of any
+  form, differential equations, sparse matrices and derivatives worked out by the library come with 0.40. Charts are flat and still.
 - Image files load into surfaces (`bk.image.load`, `bk_surface_load`, `imageio::decode`) through brightkiln's own PNG
   and JPEG codecs as 8-bit sRGB RGBA: 16-bit and 12-bit samples are rounded to 8 bits, CMYK is converted to RGB
   and a PNG tagged as linear keeps its stored values. The `imaging` API keeps all of these as they are.

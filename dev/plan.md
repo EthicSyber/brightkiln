@@ -33,7 +33,9 @@ follow NumPy; integer overflow is an error, with separate wrapping calls; PCG64 
    (`optimize`, `interpolate`, distributions).
 9. **Charts** (written): smooth shapes in both renderers, five kinds, logarithmic axes, error bars, PNG and SVG, the UI widget, C and Python.
 10. **Guide, tutorial chapter, demo, benches with charts in their report, the release**: 10a (written) is all but the release:
-    `docs/numerics.md`, chapter 24, `demos/num/firing_lab`, `tests/num_bench.rs`. 10b is the release.
+    `docs/numerics.md`, chapter 24, `demos/num/firing_lab`, `tests/num_bench.rs`. 10b (written) is the release:
+    version 0.39.0, the CHANGELOG's section dated and summed up, README, ROADMAP and the home page. It goes on only after `test_all.sh`
+    and CI have passed on 10a, and the tag `v0.39.0` only after CI has passed on 10b.
 
 ## Pieces of 0.38, Web Kiln II
 
