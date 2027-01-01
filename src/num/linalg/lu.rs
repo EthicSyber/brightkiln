@@ -186,6 +186,19 @@ pub(super) fn singular<W: Work>(a: &Mat<W>, lu: &Mat<W>, order: &[usize]) -> Res
         x.iter_mut().zip(&columns).for_each(|(x, c)| *x = x.times(1.0 / c));
         Ok(())
     };
+    unsure(n, there, back)
+}
+
+/// Is the largest column of a matrix, of which only products with it (`there`) and with its conjugate transpose (`back`) are at hand, more than `1 / eps`, as far as Hager's
+/// method can tell?
+pub(in super::super) fn unsure<W: Work>(
+    n: usize,
+    mut there: impl FnMut(&mut Vec<W>) -> Result<(), NumError>,
+    mut back: impl FnMut(&mut Vec<W>) -> Result<(), NumError>,
+) -> Result<bool, NumError> {
+    if n < 2 {
+        return Ok(false);
+    }
     let size = |x: &[W]| x.iter().fold(0.0, |s, x| s + x.abs());
     let mut x = vec![W::of(1.0 / n as f64); n];
     let mut most = 0.0f64;
@@ -225,11 +238,11 @@ pub(super) fn singular<W: Work>(a: &Mat<W>, lu: &Mat<W>, order: &[usize]) -> Res
     Ok(!(most.is_finite() && most * EPS < 1.0))
 }
 
-/// The determinant as a number near 1 and the power of 2 it is to be taken times.
-pub(super) fn determinant<W: Work>(lu: &Mat<W>, order: &[usize]) -> (W, i64) {
+/// The product of the numbers on the diagonal of a triangle as a number near 1 and the power of 2 it is to be taken times.
+pub(in super::super) fn determinant<W: Work>(diagonal: impl Iterator<Item = W>) -> (W, i64) {
     let (mut det, mut power) = (W::one(), 0i64);
-    for i in 0..lu.n {
-        det = det * lu.at(i, i);
+    for x in diagonal {
+        det = det * x;
         let top = det.re().abs().max(det.im().abs());
         if top == 0.0 {
             return (W::default(), 0);
@@ -238,8 +251,13 @@ pub(super) fn determinant<W: Work>(lu: &Mat<W>, order: &[usize]) -> (W, i64) {
         det = det.times(shift(1.0, -e));
         power += i64::from(e);
     }
-    // each cycle of the order of even length is an odd number of swaps
-    let mut seen = vec![false; order.len()];
+    (det, power)
+}
+
+/// Does an order come from an odd number of swaps?
+pub(in super::super) fn swaps(order: &[usize]) -> bool {
+    // each cycle of even length is an odd number of them
+    let (mut seen, mut odd) = (vec![false; order.len()], false);
     for i in 0..order.len() {
         let (mut k, mut length) = (i, 0);
         while !seen[k] {
@@ -247,15 +265,13 @@ pub(super) fn determinant<W: Work>(lu: &Mat<W>, order: &[usize]) -> (W, i64) {
             k = order[k];
             length += 1;
         }
-        if length > 0 && length % 2 == 0 {
-            det = -det;
-        }
+        odd ^= length > 0 && length % 2 == 0;
     }
-    (det, power)
+    odd
 }
 
 /// The natural logarithm of `x * 2^e`.
-pub(super) fn log(x: f64, e: i64) -> f64 {
+pub(in super::super) fn log(x: f64, e: i64) -> f64 {
     math::ln(x) + e as f64 * std::f64::consts::LN_2
 }
 

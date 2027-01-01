@@ -41,6 +41,7 @@ use super::array::{count, room};
 use super::element::{Complex, Element, Field, Float, Number, Trouble};
 use super::{Array, NumError};
 use eig::Triangular;
+pub(super) use lu::{determinant, log, swaps, unsure};
 pub(super) use mat::Work;
 pub(super) use mat::{exponent, shift};
 use mat::{square, Mat};
@@ -335,9 +336,14 @@ impl<T: Linear> Lu<T> {
         written(&x, list)
     }
 
+    fn product(&self) -> (T::Work, i64) {
+        let (d, e) = lu::determinant((0..self.both.n).map(|i| self.both.at(i, i)));
+        (if d != T::Work::default() && lu::swaps(&self.order) { -d } else { d }, e)
+    }
+
     /// The determinant: infinite if it is too large for the type, and 0 if it is too small.
     pub fn det(&self) -> T {
-        let (d, e) = lu::determinant(&self.both, &self.order);
+        let (d, e) = self.product();
         let e = (e + i64::from(self.scale) * self.both.n as i64).clamp(-2500, 2500) as i32;
         // (in steps that `shift` has)
         T::down(
@@ -351,7 +357,7 @@ impl<T: Linear> Lu<T> {
     /// The determinant as its sign (for complex numbers, a number at distance 1 from 0) and the natural logarithm of its size, which stay in range for matrices
     /// of any size. For a determinant of 0 they are 0 and minus infinity.
     pub fn ln_det(&self) -> (T, f64) {
-        let (d, e) = lu::determinant(&self.both, &self.order);
+        let (d, e) = self.product();
         let size = d.abs();
         if size == 0.0 {
             return (T::default(), f64::NEG_INFINITY);

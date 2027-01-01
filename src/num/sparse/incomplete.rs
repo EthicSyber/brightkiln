@@ -71,7 +71,7 @@ impl<W: Work> Rough<W> {
 }
 
 pub(super) fn not_positive(why: String) -> NumError {
-    NumError::invalid(format!("the matrix does not have only positive eigenvalues ({why}): use gmres"))
+    NumError::invalid(format!("the matrix does not have only positive eigenvalues ({why}): use gmres or lu"))
 }
 
 /// Gauss's elimination that forgets what falls on places where nothing is stored, with the diagonal made heavier by `more` of each row's largest number.

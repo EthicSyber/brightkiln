@@ -8,6 +8,9 @@
   files. `conjugate_gradients`, `gmres` and `bicgstab` solve equations with them step by step, and `least_squares` those with more or fewer equations than unknowns,
   with the diagonal or incomplete factors as a help. 90,000 equations of a grid take about half a second, where a full matrix would take 65 GB. What a solver says it reached is
   worked out anew from the equations, and an answer that is not near enough is an error.
+- `sparse::solve` solves equations with sparse matrices at once, and `sparse::cholesky` and `sparse::lu` keep what it took, for one right side after another. Rows and columns are put in an order that
+  keeps the triangles sparse: 360,000 equations of a grid take 1.5 to 3 seconds. Units that differ by many powers of ten are evened out first, and a matrix so nearly singular that its solution means nothing is
+  an error.
 
 ## 0.39.0 (2027-01-01)
 

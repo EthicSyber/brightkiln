@@ -2792,6 +2792,14 @@ GitHub). None of this applies on the maintainer's Mac.
   (without `num::chart`), and `Runner` with `ImagingError` in an `imaging` module of its own, builds the same targets in 90 seconds.
 - The repository is public: `git clone --depth 1 -b <tag>` works without signing in. A release build of one test with `CARGO_PROFILE_RELEASE_LTO=false` takes 2.5 minutes on four cores.
 
+## Sparse equations at once (0.40 2)
+
+- Columns of a triangle with the same rows are worked on together (`within`, `below` in `src/num/sparse/direct/mod.rs`): that made LU of a grid of 600 x 600 3.5 times quicker, Cholesky twice. The order has to put such
+  columns next to each other (`families`), or there are none. SciPy 1.18.1's `splu` takes 2.3 s there, or 1.6 s with `MMD_AT_PLUS_A` and a low pivot threshold; ours 2.8 s, Cholesky 1.4 s.
+- Keeping the order for a second matrix saves only a tenth of the time, so there is no call for it.
+- Dividing each row and then each column by its largest number is not enough when units are mixed: a good matrix looked singular. `scales` in `lu.rs` evens out the averages of the exponents first.
+- The small crate of the section before builds `num`'s examples and tests in 20 seconds, where a test of the whole library takes 2.5 minutes.
+
 ## Releases (0.36.1, 0.37.0, 0.38.0, 0.39.0)
 
 - The version number is in `Cargo.toml`, `Cargo.lock`, `python/brightkiln/__init__.py` and `bk_version` in `src/lib.rs` (`test_core.py`

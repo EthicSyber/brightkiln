@@ -1,8 +1,9 @@
 //! Checks of `num::sparse` beside full matrices, on matrices made from bytes. `tests/num_sparse.rs` and the fuzz target `num_sparse` share it.
 
 use brightkiln::compress::zip::ZipLimits;
+use brightkiln::num::linalg::{self, Linear};
 use brightkiln::num::sparse::{self, Help, Solved, Sparse, Steps};
-use brightkiln::num::{linalg::Linear, Array, Number};
+use brightkiln::num::{Array, Number};
 use brightkiln::ErrorKind;
 
 /// That the parts are as the documentation has them.
@@ -144,6 +145,7 @@ pub fn run(bytes: &[u8]) {
     let right = Array::from((0..m).map(|_| f64::from(r.next() as i8)).collect::<Vec<_>>());
     if m == n {
         solvers(&of(&a), &right);
+        triangles(&of(&a), &right);
     }
     least(&of(&a), &right);
 }
@@ -157,12 +159,80 @@ fn least(a: &Sparse<f64>, b: &Array<f64>) {
     let long = b.iter().map(|b| b * b).sum::<f64>().sqrt();
     for help in [Help::Nothing, Help::Diagonal] {
         let s = sparse::least_squares(a, b, 0.0, None, &Steps { help, ..Steps::default() }).unwrap();
-        let want = brightkiln::num::linalg::lstsq(&a.to_array().unwrap(), b, None).unwrap().x;
+        let want = linalg::lstsq(&a.to_array().unwrap(), b, None).unwrap().x;
         let left = |x: &Array<f64>| {
             let d = a.matmul(x).unwrap().sub(b).unwrap();
             d.iter().map(|d| d * d).sum::<f64>().sqrt()
         };
         assert!(left(&s.x) <= left(&want) + 1e-7 * long, "{} {}", left(&s.x), left(&want));
         assert!((s.residual * long - left(&s.x)).abs() <= 1e-9 * long);
+    }
+}
+
+/// Cholesky and LU beside full matrices.
+pub fn triangles(a: &Sparse<f64>, b: &Array<f64>) {
+    let n = a.shape()[0];
+    let close = |x: &Sparse<f64>, y: &Sparse<f64>| {
+        assert_eq!(x.shape(), y.shape());
+        let (x, y) = (full(x), full(y));
+        let top = y.iter().fold(0.0f64, |t, y| t.max(y.abs()));
+        assert!(x.iter().zip(y.iter()).all(|(x, y)| (x - y).abs() <= 1e-12 * top), "{x:?} {y:?}");
+    };
+    let all = |v: &[usize]| {
+        let mut v = v.to_vec();
+        v.sort_unstable();
+        assert!(v.iter().copied().eq(0..n), "{v:?}");
+    };
+    let want = linalg::lu(&a.to_array().unwrap()).unwrap();
+    match sparse::lu(a) {
+        Ok(lu) => {
+            all(lu.rows());
+            all(lu.columns());
+            let (l, u) = (lu.lower().unwrap(), lu.upper().unwrap());
+            assert!(l.iter().all(|(i, j, x)| j < i || i == j && x == 1.0) && u.iter().all(|(i, j, _)| i <= j));
+            close(
+                &l.matmul_sparse(&u).unwrap(),
+                &a.select_rows(lu.rows()).unwrap().select_columns(lu.columns()).unwrap(),
+            );
+            let size = a.values().iter().fold(1.0f64, |t, x| t.max(x.abs()));
+            let (x, left) = (lu.solve(b).unwrap(), |x: &Array<f64>| a.matmul(x).unwrap().sub(b).unwrap());
+            let top = x.iter().fold(0.0f64, |t, x| t.max(x.abs())) * size * n as f64 + 1e-300;
+            assert!(left(&x).iter().all(|d| d.abs() <= 1e-14 * top), "{x:?}");
+            assert_eq!(sparse::solve(a, b).unwrap().shape(), x.shape());
+            assert!(left(&sparse::solve(a, b).unwrap()).iter().all(|d| d.abs() <= 1e-13 * top));
+            let (d, w) = (lu.det(), want.det());
+            assert!((d - w).abs() <= 1e-9 * w.abs().max(1e-6), "{d} {w}");
+            let (s, e) = lu.ln_det();
+            assert!(n == 0 || (s * brightkiln::num::math::exp(e) - d).abs() <= 1e-12 * d.abs());
+        }
+        // (whole numbers this small: nearly singular ones are singular)
+        Err(e) => assert!(e.kind == ErrorKind::Invalid && want.is_singular(), "{e} {a:?}"),
+    }
+    let t = a.transpose().unwrap();
+    let s = a.matmul_sparse(&t).unwrap().add(&Sparse::eye(n).unwrap()).unwrap();
+    for (m, positive) in [(s, true), (a.add(&t).unwrap(), false)] {
+        match sparse::cholesky(&m) {
+            Ok(c) => {
+                all(c.order());
+                let l = c.lower().unwrap();
+                assert!(l.iter().all(|(i, j, x)| j < i || i == j && x > 0.0));
+                assert_eq!(l.stored(), c.stored());
+                close(
+                    &l.matmul_sparse(&l.transpose().unwrap()).unwrap(),
+                    &m.select_rows(c.order()).unwrap().select_columns(c.order()).unwrap(),
+                );
+                let x = c.solve(b).unwrap();
+                let size = m.values().iter().fold(1.0f64, |t, x| t.max(x.abs()));
+                let top = x.iter().fold(0.0f64, |t, x| t.max(x.abs())) * size * n as f64 + 1e-300;
+                assert!(m.matmul(&x).unwrap().sub(b).unwrap().iter().all(|d| d.abs() <= 1e-14 * top));
+                let d = linalg::lu(&m.to_array().unwrap()).unwrap().ln_det().1;
+                assert!((c.ln_det() - d).abs() <= 1e-9 * d.abs().max(1.0));
+            }
+            Err(e) => {
+                assert!(!positive && e.kind == ErrorKind::Invalid, "{e}");
+                let least = linalg::eigvalsh(&m.to_array().unwrap()).unwrap().min().unwrap();
+                assert!(least < 1e-9, "{least} {m:?}");
+            }
+        }
     }
 }

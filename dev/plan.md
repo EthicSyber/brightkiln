@@ -16,7 +16,8 @@ dependency, but for the formulas, which are in `web::Markdown`. Decided: the sam
 
 1. **Sparse matrices** (written): `num::sparse`, with the step-by-step solvers and SciPy's files. For piece 6: `Sparse` needs a form whose type is known only at run time, as
    `AnyArray` is; SciPy's names are `cg`, `gmres`, `bicgstab`, `lsqr`, `kron`, `block_array`, `save_npz`, `load_npz`; SciPy counts `gmres`'s `maxiter` in rounds, we in steps.
-2. **Sparse Cholesky and LU**, with an ordering that keeps them sparse.
+2. **Sparse Cholesky and LU** (written), with an ordering that keeps them sparse. For piece 6: SciPy's names are `spsolve`, `splu` (whose `L`, `U`, `perm_r`, `perm_c` are laid out another way: its
+   `perm_r[i]` is where row `i` goes), and there is none for Cholesky.
 3. **Automatic differentiation**: for a few unknowns or thousands. Known slopes for every function of `num::math`.
 4. **Fitting, and optimization within limits**: NIST's certified problems are in lmfit/lmfit-py on GitHub, folder `NIST_STRD`.
 5. **Differential equations**: ordinary, stiff, and an energy-keeping one for motion; events; values between steps.

@@ -9,8 +9,9 @@
 //! | from its diagonals, its blocks, or a full matrix | [`Sparse::from_diagonals`], [`Sparse::from_blocks`], [`Sparse::from_array`] |
 //! | times a vector or a full matrix | [`Sparse::matmul`] |
 //! | times another sparse one | [`Sparse::matmul_sparse`] |
-//! | `A x = b`, symmetric with only positive eigenvalues | [`conjugate_gradients`] |
-//! | `A x = b`, any other | [`gmres`], or [`bicgstab`], which needs less memory |
+//! | `A x = b` | [`solve`]; for one right side after another [`cholesky`] or [`lu`] |
+//! | the same step by step, symmetric with only positive eigenvalues | [`conjugate_gradients`] |
+//! | step by step, any other | [`gmres`], or [`bicgstab`], which needs less memory |
 //! | more equations than unknowns, or fewer | [`least_squares`] |
 //! | SciPy's files | [`load`], [`save`] |
 //!
@@ -22,14 +23,18 @@
 //! let (side, middle) = (Array::scalar(-1.0f64), Array::scalar(2.0));
 //! let a = Sparse::from_diagonals([n, n], &[(-1, &side), (0, &middle), (1, &side)])?;
 //! assert_eq!(a.stored(), 2998); // of a million
-//! let sag = sparse::conjugate_gradients(&a, &Array::ones(&[n])?, None, &Default::default())?;
-//! assert!((sag.x.max()? - 125_250.0).abs() < 1e-3); // n (n + 2) / 8
+//! let sag = sparse::solve(&a, &Array::ones(&[n])?)?;
+//! assert!((sag.max()? - 125_250.0).abs() < 1e-6); // n (n + 2) / 8
 //! # Ok::<(), brightkiln::num::NumError>(())
 //! ```
 //!
-//! The solvers go towards the answer step by step, and end when it is as near as [`Steps`] asks for. What they say they reached is worked out anew from the
+//! [`solve`] takes the matrix apart into triangles, in an order that keeps them sparse. That is the surest way, and for grids and meshes in the plane mostly the quickest. In space, and with
+//! millions of unknowns, the triangles get large; the other solvers need little more memory than the matrix.
+//!
+//! Those go towards the answer step by step, and end when it is as near as [`Steps`] asks for. What they say they reached is worked out anew from the
 //! equations, so an answer that is not near enough is an error, never a number. Results are the same bits on every system and with any number of processor cores.
 
+mod direct;
 mod file;
 mod incomplete;
 mod iterate;
@@ -37,6 +42,7 @@ mod ops;
 #[cfg(test)]
 mod tests;
 
+pub use direct::{cholesky, lu, solve, Cholesky, Lu};
 pub use file::{load, read, save, write};
 pub use iterate::{bicgstab, conjugate_gradients, gmres, least_squares, Help, Solved, Steps};
 
