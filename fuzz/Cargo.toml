@@ -548,6 +548,12 @@ test = false
 doc = false
 
 [[bin]]
+name = "num_geometry"
+path = "fuzz_targets/num_geometry.rs"
+test = false
+doc = false
+
+[[bin]]
 name = "num_linalg"
 path = "fuzz_targets/num_linalg.rs"
 test = false

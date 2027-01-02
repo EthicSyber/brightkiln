@@ -22,6 +22,9 @@
 - `num::ode`: differential equations. `solve` follows values whose change is known, as exactly as asked, and notices by itself when equations are stiff and need another method (`Method`). A solution has the values at any
   time between its steps, and `Event`s find the moments when something happens, such as a ball reaching the ground, and can end it there. `solve_exact` uses exact slopes. `motion` is for planets, pendulums and whatever else
   moves without friction: it keeps the energy over millions of rounds. In C they are `bk_ode_solve` and `bk_motion`, in Python `num.ode`.
+- `num::geometry`: points on a plane and in space. `turn`, `side` and `in_circle` say which way three points turn, on which side of a plane a point is and whether it is in a circle, without a mistake for any numbers. `hull` and
+  `hull_3` find the outline of points and the sheet around them, with whole faces where many points are in one plane. `Neighbours` finds the points nearest to a place, all within a distance and all pairs that are close: a million
+  points are sorted in 0.6 s, and then the nearest one takes 2 µs. `scatter` makes random points that keep their distance, for trees, stars or places to measure at.
 
 ## 0.39.0 (2027-01-01)
 

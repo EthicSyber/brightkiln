@@ -28,7 +28,9 @@ dependency, but for the formulas, which are in `web::Markdown`. Decided: the sam
    callback that raises can give NaN from then on, which ends the search with an error.
 6. **C and Python** for 1 to 5, in two: 6a, sparse matrices (written: `src/ffi_num_sparse.rs`, `_num_sparse.py`; four types only, whole numbers become `f64`); 6b, slopes, fitting, limits and differential
    equations (written: `src/ffi_num_fit.rs`, `src/ffi_num_ode.rs`, `_num_autodiff.py`, `_num_ode.py`); then `test_all.sh` on the Mac.
-7. **Exact orientation and circle tests, convex hulls (2D, 3D), nearest neighbours**; evenly scattered random points.
+7. **Exact orientation and circle tests, convex hulls (2D, 3D), nearest neighbours**; evenly scattered random points (written: `num::geometry`). For piece 8: `exact::in_circle_of` is for triangles that are known to turn left. For
+   piece 11: `near::Tree` takes any number of dimensions at run time, as Python needs, and `scatter` takes one to three; SciPy's names are `ConvexHull` (`vertices`, `simplices`, `volume`, `area`), `cKDTree` (`query`, `query_ball_point`,
+   `query_pairs`) and `qmc.PoissonDisk`.
 8. **Triangulation** of points and outlines with holes, Voronoi cells; surfaces from scattered points; contour lines and a contour chart.
 9. **Combining outlines** (join, subtract, overlap), and growing or shrinking them.
 10. **Signals**: windows, filter design, filtering, spectrograms and back, power spectra, peaks; smoothing (Savitzky-Golay) and tracking (Kalman).

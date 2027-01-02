@@ -2843,6 +2843,16 @@ GitHub). None of this applies on the maintainer's Mac.
 - `tests/support/num_solve_calls.rs` drives the calls from bytes; the fuzz target `num_ffi_calls` takes it for first bytes from 170 to 209.
 - `test_handles.py` reads every class: a `__del__` takes the library's call from a default argument. It is in `dev/quick.txt` for every piece with a new class.
 
+## Points (0.40 7)
+
+- `exact.rs` asks with `f64`s first, and goes to whole numbers when the sum is within its rounding. That bound has a part for products that fell below the smallest `f64` (`factors` in `sure`): such a product can be multiplied with something
+  huge afterwards, and the random checks found a side that was wrong for it.
+- `hull_3` is quickhull with exact sides: points in the plane of a face are not outside it, so nothing has to be given up or nudged, and `flat` puts the triangles of one plane together at the end.
+- The tree of `near.rs` holds its points scaled to about 2^400, so that neither squares of large distances overflow nor those of small ones vanish. The distance to a box is added up in the order of a point's own distance, so
+  rounding cannot hide a point.
+- `scatter` counts only tries that are in the ring around a point. With those outside it counted too, a whole side stayed empty now and then (on a line, one in some thousand points).
+- Against SciPy 1.18.1, a million points: hulls take 0.53 s on a plane (0.11) and 0.43 s in space (0.20), the tree 0.63 s (0.52), 100,000 nearest ones 0.16 s (0.21).
+
 ## Releases (0.36.1, 0.37.0, 0.38.0, 0.39.0)
 
 - The version number is in `Cargo.toml`, `Cargo.lock`, `python/brightkiln/__init__.py` and `bk_version` in `src/lib.rs` (`test_core.py`

@@ -1,16 +1,6 @@
-# piece 0.40 6b, slopes, fitting, limits and differential equations in C and Python
+# piece 0.40 7, points: exact sides, hulls, nearest neighbours, scattered points
 lib num::
-test ffi_num
-test num_autodiff
-test num_fit
-test num_ode
-test num_methods
-test api_conventions
-pytest test_num_autodiff.py
-pytest test_num_solve.py
-pytest test_num_sparse.py
-pytest test_num.py
-pytest test_num_methods.py
-pytest test_handles.py
+test num_geometry
+test num_stats
 pytest test_docs.py
 pytest test_site.py
