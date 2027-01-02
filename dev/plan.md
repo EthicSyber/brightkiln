@@ -23,7 +23,9 @@ dependency, but for the formulas, which are in `web::Markdown`. Decided: the sam
    In C each step is a call on a tape.
 4. **Fitting, and optimization within limits** (written): `fit`, `least_squares`, `minimize_within` and their `_exact` forms. For piece 6: Python's `num.optimize.fit(lambda t, a, k: …, times, temps, start=…, low=…, high=…)`
    with `fit.x` and `fit.errors`. The functions that stand in `Limits` are `Fn`, not `FnMut`, and a NaN is a step too far here, so a callback that raises has to be remembered and give NaN from then on.
-5. **Differential equations**: ordinary, stiff, and an energy-keeping one for motion; events; values between steps.
+5. **Differential equations** (written): `ode::solve`, which changes from the ordinary method to the stiff one by itself, `solve_exact`, `motion`; events; values between steps. For piece 6: SciPy's name is `solve_ivp(fun, t_span,
+   y0, method, t_eval, dense_output, events, rtol, atol)`; ours are `within` and `least`, and its events have `terminal` and `direction` where ours have `stops`, `rising` and `falling`. The function is `FnMut` and the events are `Fn`; a
+   callback that raises can give NaN from then on, which ends the search with an error.
 6. **C and Python** for 1 to 5; then `test_all.sh` on the Mac.
 7. **Exact orientation and circle tests, convex hulls (2D, 3D), nearest neighbours**; evenly scattered random points.
 8. **Triangulation** of points and outlines with holes, Voronoi cells; surfaces from scattered points; contour lines and a contour chart.

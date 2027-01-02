@@ -4,6 +4,7 @@
 //! - [`linalg`]: solving equations, factorizations, eigenvalues and singular values. [`Vec2`] to [`Vec4`] and [`Mat2`] to [`Mat4`]: small vectors and matrices for geometry.
 //! - [`sparse`]: large matrices that are nearly all 0, and solvers for their equations (since 0.40).
 //! - [`autodiff`]: exact slopes of functions written as ordinary code (since 0.40).
+//! - [`ode`]: differential equations: where things go whose change is known (since 0.40).
 //! - [`fft`]: Fourier transforms, convolution and correlation.
 //! - [`chart`]: lines, scatter plots, bars, histograms and heat maps, as pictures.
 //! - [`npy`]: arrays from and to NumPy's files.
@@ -38,6 +39,7 @@ pub mod linalg;
 pub mod math;
 pub mod noise;
 pub mod npy;
+pub mod ode;
 pub mod optimize;
 pub mod random;
 mod small;

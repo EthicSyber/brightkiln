@@ -18,6 +18,9 @@
   right, all but one of them from both of its starts, the far one too.
 - `optimize::minimize_within` finds the least value of a function within `Limits`: the least and the most that each unknown may be, and conditions, linear or of any kind. Limits that leave no place at all are an error that says
   which ones are against each other. `fit_exact`, `least_squares_exact` and `minimize_within_exact` use exact slopes.
+- `num::ode`: differential equations. `solve` follows values whose change is known, as exactly as asked, and notices by itself when equations are stiff and need another method (`Method`). A solution has the values at any
+  time between its steps, and `Event`s find the moments when something happens, such as a ball reaching the ground, and can end it there. `solve_exact` uses exact slopes. `motion` is for planets, pendulums and whatever else
+  moves without friction: it keeps the energy over millions of rounds.
 
 ## 0.39.0 (2027-01-01)
 

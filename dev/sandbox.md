@@ -2818,6 +2818,15 @@ GitHub). None of this applies on the maintainer's Mac.
 - The step within limits is Goldfarb and Idnani's method, which needs no place to begin and proves that there is none. Its tolerances go by the longest that the step has been (`far`): at a corner where more
   lines meet than there are unknowns, rounding alone made limits look as if they were against each other.
 
+## Differential equations (0.40 5)
+
+- The ordinary method is Hairer's DOP853 and the stiff one his Radau of order 5; `numbers.rs` is generated from SciPy's `dop853_coefficients.py`. `motion` is Kahan and Li's composition of order 6 with nine parts, its sums kept
+  with what rounding took from them.
+- The values between DOP853's steps are of order 7 but can be 80 times less exact than its steps when those are long, which its error does not show. So a step also asks the function in the middle of the curve and
+  compares the slopes (`BETWEEN` in `steps.rs`), for some 2 to 10% more calls.
+- Differences for the stiff method's slopes: Robertson's second value is 1e-13 at the end, and a distance that goes by `least / within` went far over it. The distance begins as small as `least` allows and grows until a change shows.
+- The published ends of the stiff problems are from the test set of Bari and Amsterdam; Lorenz's and the pendulum's are mpmath's, to 30 digits.
+
 ## Releases (0.36.1, 0.37.0, 0.38.0, 0.39.0)
 
 - The version number is in `Cargo.toml`, `Cargo.lock`, `python/brightkiln/__init__.py` and `bk_version` in `src/lib.rs` (`test_core.py`
