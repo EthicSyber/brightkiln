@@ -182,7 +182,7 @@ def code_block(info, code, **attrs):
 
 # ---- The pages ----
 
-MARKDOWN = web.Markdown(heading_ids=True, code_blocks=code_block)
+MARKDOWN = web.Markdown(heading_ids=True, code_blocks=code_block, formulas=True)
 
 
 def level_of(node):

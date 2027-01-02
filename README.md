@@ -33,8 +33,8 @@ What is in today:
   encodings, URLs and international host names, all checked with the standards' own test suites. Pages and whole sites made from
   code, templates and Markdown, with every link followed, pictures and icons; a sanitizer; and what a page's styles come to.
 - **Numbers and charts**: brightkiln's own numerical library, with the same bits on every system: arrays, linear algebra, Fourier
-  transforms, random numbers, statistics, roots and integrals, curves and NumPy's files; and charts as SVG, as PNG, on
-  either renderer or in a UI.
+  transforms, random numbers, statistics, roots and integrals, curves and NumPy's files; sparse matrices, exact slopes, fitting,
+  differential equations, triangles and shapes, and signals; and charts as SVG, as PNG, on either renderer or in a UI.
 - **Images**: rasters in any pixel format with their metadata; PNG and APNG, JPEG, WebP, TIFF, GIF, BMP, QOI and
   PNM read and written; filters, resampling, colour adjustments, compositing, animations, pipelines and batch runs
   over folders.
@@ -560,7 +560,8 @@ reference](docs/reference.md#web) and the [C API](docs/c-api.md#web-documents).
 ## Numbers and charts
 
 `brightkiln.num` works with numbers: arrays in any number of dimensions, linear algebra, Fourier transforms, random numbers,
-statistics, roots and integrals of your functions, smooth curves, and NumPy's `.npy` files. Python has NumPy's names, and NumPy is
+statistics, roots and integrals of your functions, smooth curves, and NumPy's `.npy` files. It solves large sparse equations and
+differential ones, fits curves to measured values, joins and cuts shapes, and filters signals. Python has NumPy's names, and NumPy is
 not needed. The same call gives the same bits on every system. Whole numbers never overflow quietly. And it draws charts, as
 SVG, as PNG, on a surface or the GPU, or in a UI:
 
@@ -577,8 +578,9 @@ chart.save("laps.svg")
 ```
 
 The same from Rust (`brightkiln::num`) and C (`bk_array_*`, `bk_stats_*`, `bk_chart_*` and more). Try `python3 demos/num/firing_lab.py out`
-(twelve hours of a kiln's thermometers, from readings to five charts; also in Rust and C). See the [numerics guide](docs/numerics.md), the
-[tutorial](docs/tutorial.md#24-numbers-and-charts), the [Python reference](docs/reference.md#num) and the [C API](docs/c-api.md#numerics).
+(twelve hours of a kiln's thermometers, from readings to five charts) or `demos/num/kiln_design.py` (a kiln planned with shapes, sparse and
+differential equations, fits and limits); both are also in Rust and C. See the [numerics guide](docs/numerics.md), the
+[tutorial](docs/tutorial.md#24-numbers-and-charts) and its [next chapter](docs/tutorial.md#25-curves-motion-and-shapes), the [Python reference](docs/reference.md#num) and the [C API](docs/c-api.md#numerics).
 
 ## Images
 
@@ -657,7 +659,8 @@ All of it is also a website, with search: <https://ethicsyber.github.io/brightki
   images, 4 text, 5 opening a window (and several), 6 keyboard, mouse and focus, 7 the callback loop, 8 a small
   game, 9 timers, 10 the GPU, 11 sprites and transforms, 12 input actions (and gamepads), 13 collision (and
   physics), 14 camera and tile maps, 15 particles, 16 user interface, 17 entities and systems, 18 data formats, 19
-  web pages, 20 sound and music, 21 images and photos, 22 an image editor, 23 when something goes wrong.
+  web pages, 20 making a website, 21 sound and music, 22 images and photos, 23 an image editor, 24 numbers and charts, 25
+  curves, motion and shapes, 26 when something goes wrong.
 - [Reference](docs/reference.md): every function, class and constant of the Python package, in the tutorials' order.
 - [Keys](docs/keys.md): all 194 keys with their constants, codes and names.
 - [C API](docs/c-api.md): using the library from C and other languages, with every function described.
@@ -672,8 +675,8 @@ All of it is also a website, with search: <https://ethicsyber.github.io/brightki
   side, with examples that the tests run.
 - [Web documents](docs/web.md): pages read, searched, changed and written, streams, selectors, CSS as data; pages made in code, from
   templates and Markdown, whole sites, pictures for them, HTML cleaned; the web's encodings, URLs and host names, limits and safety, from Rust, C and Python, with examples that the tests run.
-- [Numerics](docs/numerics.md): functions, arrays, files, linear algebra, transforms, random numbers, statistics, searches, integrals, curves
-  and charts, from Rust, C and Python side by side, with examples that the tests run.
+- [Numerics](docs/numerics.md): functions, arrays, files, linear algebra, sparse matrices, transforms, signals, random numbers, statistics, searches,
+  exact slopes, fitting, differential equations, integrals, curves, shapes, surfaces and charts, with their formulas, from Rust, C and Python side by side, with examples that the tests run.
 - [Compression](docs/compress.md): DEFLATE in its three wrappers and zip archives read and written (ZIP64, UTF-8
   names, hostile archives refused), from Rust, C and Python side by side, with examples that the tests run.
 - [Audio](docs/audio.md): reading audio files, the `AudioBuffer`, synthesis, analysis, resampling, the mixer and its
@@ -786,6 +789,7 @@ text, text layout, styles as CSS, text layers and the text C API, draw ops, and 
 | The page_lab demo | the Rust, C and Python versions write the same ten files, byte for byte, for a page as people write them and for one made odd; twice the same in Rust |
 | The site_lab demo | the Rust, C and Python versions write the same 22 files, byte for byte: a site with its pictures and icons, and what its pages look like; twice the same in Rust |
 | The firing_lab demo | the Rust, C and Python versions write the same eight files, byte for byte: readings that NumPy opens, five charts and a summary; what was put into the made-up log is found again | `tests/firing_lab.rs`, `python/tests/test_firing_lab.py` |
+| The kiln_design demo | the Rust, C and Python versions write the same seven files, byte for byte: a log, four charts (one as a picture too) and a summary; what was put in is found again | `tests/kiln_design.rs`, `python/tests/test_kiln_design.py` |
 | Unicode | every case of Unicode 17.0's `GraphemeBreakTest.txt`, `WordBreakTest.txt`, `LineBreakTest.txt` and `NormalizationTest.txt` (NFC and NFD), from Rust, C and Python; finding text against its definition tried plainly; cell widths, scripts and properties | `src/unicode/tests.rs`, `tests/ffi_text.rs`, `python/tests/test_unicode.py` |
 | Text engine | styles and their CSS (round trips, strict reading), font matching, shaping and kerning by script, lines, alignment, line boxes, decorations, hit testing (by hand and randomized invariants), drawing on both renderers, a renderer of one's own giving the same pixels; UI labels and text fields on layouts; rich text layers and 0.34's files; the same from C and Python; the guide's pictures and bk_sans's coverage; the text_lab demo in Rust, C and Python writing the same files | `src/text/*_tests.rs`, `tests/text_*.rs`, `tests/ui_text.rs`, `tests/ffi_text.rs`, `tests/ffi_ui_text.rs`, `tests/c/text_smoke.c`, `python/tests/test_text.py`, `test_ui_text.py`, `test_text_lab.py`, `tests/text_lab.rs` |
 | Miri / ASan / coverage / cargo-deny | see `.github/workflows/ci.yml` | CI |
@@ -859,8 +863,8 @@ These tables are why Cargo.toml's license is `(MIT OR Apache-2.0) AND Unicode-3.
   microsecond per value; use a `Document` or a `Reader` for very large files.
 - Web documents are data: styles are worked out as browsers do (0.38), but nothing is laid out or fetched, and no script runs.
   HTML from people you do not trust has to be cleaned before it is shown (`web::sanitize`, `web.Sanitizer`), and so has Markdown from them (`Markdown::sanitize`). Pages may be 4,096 levels deep by default.
-- Numerics: large linear algebra takes two to five times as long as with NumPy. Decompositions take one matrix at a time. Fitting curves of any
-  form, differential equations, sparse matrices and derivatives worked out by the library come with 0.40. Charts are flat and still.
+- Numerics: large linear algebra takes two to five times as long as with NumPy. Decompositions take one matrix at a time. Triangles are
+  for a plane, not for space; linear programming, a search for the least of all valleys, and clustering are not there. Charts are flat and still.
 - Image files load into surfaces (`bk.image.load`, `bk_surface_load`, `imageio::decode`) through brightkiln's own PNG
   and JPEG codecs as 8-bit sRGB RGBA: 16-bit and 12-bit samples are rounded to 8 bits, CMYK is converted to RGB
   and a PNG tagged as linear keeps its stored values. The `imaging` API keeps all of these as they are.

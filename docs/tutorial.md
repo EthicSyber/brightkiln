@@ -5038,7 +5038,138 @@ menu.set_chart(box, chart)                                     # the widget show
 `python3 demos/num/firing_lab.py OUT_FOLDER` puts it all together: twelve hours of a kiln's
 thermometers, from the readings to what was wrong with one of them, when the kiln may be opened, and five charts.
 
-## 25. When something goes wrong
+## 25. Curves, motion and shapes
+
+The last chapter described numbers. This one finds what is behind them: the curve that a player's times follow, where a ball lands, the steps in a shaky
+signal, and the shape of an island. The [numerics guide](numerics.md) has the formulas and the rest.
+
+### A curve through measured values
+
+A new player gets quicker, a lot at first and then less: the times come down to a best one, $b + g\, e^{-k\, \text{lap}}$. `fit` finds the three numbers
+for which the curve comes nearest to what was driven. One lap went into a wall, and is not to count:
+
+```python
+from brightkiln import num
+
+laps = num.arange(1.0, 13)
+times = [70.1, 66.4, 64.0, 61.9, 60.6, 75.0, 59.1, 58.2, 58.1, 57.6, 57.3, 57.4]
+
+def model(lap, best, gain, k):
+    return best + gain * num.exp(-k * lap)
+
+fit = num.optimize.fit(model, laps, times, start=[55, 20, 0.5], low=0, outliers="ignore")
+best, gain, k = fit.x
+assert abs(best - 56.8) < 0.3 and fit.errors[0] < 0.3          # the best time there is for this player, and how sure that is
+assert fit.weights[5] == 0                                     # the lap with the wall
+ready = num.optimize.root(lambda lap: model(lap, *fit.x) - best - 0.1, 1, 100).x
+assert 12 < ready < 18                                         # from then on, practice gains less than a tenth
+```
+
+`start` is a rough guess: about the best time, how much slower the first laps are, and how quickly that goes. `low=0` keeps the search to numbers that make sense.
+
+### Where does it land?
+
+A catapult throws a stone, and the air slows it down. There is no formula for where it lands, but it is known how everything changes at each moment: the place by the
+speed, and the speed by weight and drag. `ode.solve` follows that, and an event says when the stone is on the ground:
+
+```python
+from brightkiln import num
+
+def fly(t, s):                                                 # s: x, y and the speeds along them
+    x, y, vx, vy = s
+    drag = 0.01 * num.hypot(vx, vy)
+    return [vx, vy, -drag * vx, -9.81 - drag * vy]
+
+ground = num.ode.Event(lambda t, s: s[1], "falling", stops=True)
+
+def throw(speed, angle=0.25):                                  # the angle in half turns: 45 degrees
+    return num.ode.solve(fly, 0, 60, [0, 0, speed * num.cos_pi(angle), speed * num.sin_pi(angle)], events=[ground])
+
+stone = throw(30)
+assert 55 < stone.end[0] < 60                                  # without the air it would be 92
+path = stone.at(num.linspace(0, stone.end_time, 30))[:, :2]    # 30 places along the way, to draw
+assert path.shape == (30, 2)
+
+# how fast must it be for a castle 80 away?
+speed = num.optimize.root(lambda v: throw(v).end[0] - 80, 10, 100).x
+assert abs(throw(speed).end[0] - 80) < 1e-6
+```
+
+The same bits come out on every system, so a stone that hits for one player of an online game hits for all.
+
+### Steps in a shaky signal
+
+A phone counts steps by how hard it is shaken. The signal has noise, and each step is a wave in it. A filter takes out what is quicker than any
+step, and `peaks` finds the waves:
+
+```python
+from brightkiln import num
+
+t = num.arange(1000) / 50                                      # 20 seconds, 50 numbers a second
+noise = num.random.Generator(3).normal(0, 0.6, size=1000)
+shaken = num.sin_pi(2 * 1.8 * t) + noise                       # 1.8 steps a second
+
+clean = num.signal.Filter.butterworth(4, below=4, rate=50).apply_both(shaken)
+steps = num.signal.peaks(clean, height=0.3, distance=12)       # no two steps within a quarter of a second
+assert len(steps.index) == 36
+assert len(num.signal.peaks(shaken).index) > 200               # without the filter, every shake counts
+```
+
+`apply_both` is for a signal that is there as a whole. Live, `Filter.run` takes one number after another.
+
+### An island
+
+Shapes are lists of corners, and can be joined, cut, and grown. Here is an island with a bay and a lake, a beach around it, and the question of who stands where:
+
+```python
+from brightkiln import num
+from brightkiln.num import geometry
+
+land = [(0, 0), (100, 0), (100, 60), (60, 90), (0, 70)]
+bay = [(40, -10), (60, -10), (50, 30)]
+lake = [(20, 40), (40, 40), (40, 60), (20, 60)]
+island = geometry.combine([land], [bay, lake], "subtract")
+assert geometry.inside(island, [(10, 10), (30, 50), (50, 5)]).tolist() == [1, -1, -1]    # on land, in the lake, in the bay
+
+beach = geometry.grow(island, 3, "round")
+assert geometry.area(beach) > geometry.area(island)
+triangles = geometry.triangulate_outlines(island)              # for the graphics card, or an editor
+corners = num.concat(island)                                   # each triangle is three places in these
+assert triangles.max() < len(corners)
+
+# trees that are nowhere nearer than 6 to each other, and only on land
+trees = geometry.scatter(num.random.Generator(8), (0, 0), (100, 90), 6)
+trees = trees[num.nonzero(geometry.inside(island, trees) > 0)[:, 0]]
+hero = (70, 40)
+tree, far = geometry.Neighbours(trees).nearest(hero)
+assert far < 8
+```
+
+Heights that are known at some places make a map: a surface goes through them, and contours show it.
+
+```python
+from brightkiln import num
+
+places = [(0, 0), (100, 0), (100, 90), (0, 90), (50, 45), (70, 30)]
+hills = num.interpolate.Surface(places, [0, 2, 1, 0, 30, 18], smooth=True)
+table = hills.grid(num.linspace(0, 100, 101), num.linspace(0, 90, 91))
+extent = (-0.5, 100.5, -0.5, 90.5)
+chart = num.Chart("The island", size=(640, 560)).heat_map(table, extent=extent).contours(table, [5, 10, 15, 20, 25], extent=extent)
+chart.save("island.svg")
+```
+
+### Pitfalls
+
+- A fit gives the best curve of the kind you ask for, also when the kind is wrong. Draw it over the values, and look at `errors`: a large one says that the values do not settle that number.
+- A search that begins far away can end in the wrong valley. Start with numbers of the right size.
+- Events are looked for between steps. If something is above 0 for a moment only, give `longest`, so that no step jumps over it.
+- A filter needs the `rate`, in numbers for each unit of time, and can only hold back frequencies below half of it.
+- Outlines go without the first corner again at the end.
+
+`python3 demos/num/kiln_design.py OUT_FOLDER` puts it all together: a kiln's wall made of shapes, the heat through it, a firing with its
+controller and its log, and the cheapest wall that is good enough.
+
+## 26. When something goes wrong
 
 | You see | Why, and what to do |
 |---|---|

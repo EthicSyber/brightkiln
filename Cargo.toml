@@ -60,6 +60,10 @@ name = "firing_lab"
 path = "demos/num/firing_lab.rs"
 
 [[example]]
+name = "kiln_design"
+path = "demos/num/kiln_design.rs"
+
+[[example]]
 name = "editor_lab"
 path = "demos/editor/editor_lab.rs"
 

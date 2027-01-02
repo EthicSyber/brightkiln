@@ -2156,6 +2156,8 @@ module others will reuse.
 - The firing_lab demo (0.39 10a): `demos/num/firing_lab.{rs,c,py}` make up a kiln's log from a seed, then use only the readings. The same
   bits in all three need every number to take the same steps: sums go through arrays, and where C adds a product itself, the product
   has a `volatile` line of its own, as clang and gcc may join the two (`python/tests/test_firing_lab.py`, `tests/firing_lab.rs`).
+- The kiln_design demo (0.40 13a): `demos/num/kiln_design.{rs,c,py}`, in the same way. It has many products in C, so that one is compiled with
+  `-ffp-contract=off` instead (`python/tests/test_kiln_design.py`, `tests/kiln_design.rs`).
 - Numbers of encodings (1 to 40, in the standard's order; 0 is none) and of a URL's parts are `repr(u32)` in Rust; the C constants
   are written out, and a unit test in each file holds them to Rust's.
 - A `str` in Python is read as UTF-8 whatever the page's `<meta>` says.

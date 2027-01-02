@@ -318,11 +318,19 @@ fn range(chart: &Chart, axis: usize) -> Along {
     Along { lo, hi, scale: a.scale }
 }
 
+/// Whether the colours of a series' lines say at which level they are: for contours without a colour of their own, and with no heat map below.
+fn by_level(chart: &Chart, s: &Series) -> bool {
+    let filled = chart.series.iter().any(|s| matches!(s.kind, Kind::Cells { .. }));
+    !filled && s.color.is_none() && matches!(s.kind, Kind::Contours { .. })
+}
+
 fn colors(chart: &Chart) -> Colors {
     let a = &chart.axes[Axis::Color as usize];
     let mut r = [f64::INFINITY, f64::NEG_INFINITY];
     for s in &chart.series {
         match &s.kind {
+            // (contours whose lines do not show their levels by colour may be of other numbers than the heat map)
+            Kind::Contours { .. } if !by_level(chart, s) => {}
             Kind::Cells { values, .. } => r = both(r, spread(values.iter().copied(), a.scale)),
             Kind::Contours { span, .. } => r = both(r, spread(span.iter().copied(), a.scale)),
             _ => {}
@@ -394,7 +402,7 @@ pub(super) fn plan(chart: &Chart, w: f64, h: f64, set: &FontSet) -> Plan {
     let axes = [range(chart, 0), range(chart, 1)];
     let colors = colors(chart);
     let filled = chart.series.iter().any(|s| matches!(s.kind, Kind::Cells { .. }));
-    let by_level = |s: &Series| !filled && s.color.is_none() && matches!(s.kind, Kind::Contours { .. });
+    let by_level = |s: &Series| by_level(chart, s);
     // is there something whose colours mean numbers?
     let cells = filled || chart.series.iter().any(|s| by_level(s));
     let flipped = chart.sideways;

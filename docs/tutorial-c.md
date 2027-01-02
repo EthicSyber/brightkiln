@@ -8326,7 +8326,264 @@ int main(void) {
 `demos/num/firing_lab.c` puts it all together: twelve hours of a kiln's
 thermometers, from the readings to what was wrong with one of them, when the kiln may be opened, and five charts.
 
-## 25. When something goes wrong
+## 25. Curves, motion and shapes
+
+The last chapter described numbers. This one finds what is behind them: the curve that a player's times follow, where a ball lands, the steps in a shaky
+signal, and the shape of an island. The [numerics guide](numerics.md) has the formulas and the rest.
+
+### A curve through measured values
+
+A new player gets quicker, a lot at first and then less: the times come down to a best one, $b + g\, e^{-k\, \text{lap}}$. `bk_fit` finds the three numbers
+for which the curve comes nearest to what was driven. One lap went into a wall, and is not to count:
+
+```c
+#include <math.h>
+#include <stdio.h>
+#include "brightkiln.h"
+
+static double model(double lap, const double *p, size_t n, double *slope, void *user) {
+  (void)n, (void)slope, (void)user;
+  return p[0] + p[1] * bk_num_exp(-p[2] * lap);
+}
+
+static double not_ready(double lap, void *p) {
+  return model(lap, p, 3, NULL, NULL) - ((double *)p)[0] - 0.1;
+}
+
+int main(void) {
+  const double times[12] = {70.1, 66.4, 64.0, 61.9, 60.6, 75.0, 59.1, 58.2, 58.1, 57.6, 57.3, 57.4}, low[3] = {0, 0, 0};
+  double laps[12], p[3] = {55, 20, 0.5}, errors[3] = {0}, weights[12] = {1};
+  for (int i = 0; i < 12; i++) laps[i] = i + 1;
+
+  const BkFitting how = {.low = low, .outliers = BK_OUTLIERS_IGNORE};    /* all that is left out is the usual way */
+  BkFit fit;
+  BkFound ready;
+  if (bk_fit(model, NULL, 0, laps, times, 12, p, 3, &how, &fit) < 0) return 1;
+  bk_array_read(fit.errors, errors, sizeof errors);
+  bk_array_read(fit.weights, weights, sizeof weights);
+  bk_fit_free(&fit);
+  printf("the best time there is for this player: %.1f s, give or take %.1f\n", p[0], errors[0]);
+  if (bk_root(not_ready, p, 1, 100, &ready) < 0) return 1;
+  printf("after %.0f laps, practice gains less than a tenth\n", ready.x);
+  return fabs(p[0] - 56.8) < 0.3 && errors[0] < 0.3 && weights[5] == 0 && 12 < ready.x && ready.x < 18 ? 0 : 1;
+}
+```
+
+`p` begins as a rough guess: about the best time, how much slower the first laps are, and how quickly that goes. `low` keeps the search to numbers that make sense.
+The parameters of `bk_fit` after the model are for a pointer of yours, and for models that write down their own slopes.
+
+### Where does it land?
+
+A catapult throws a stone, and the air slows it down. There is no formula for where it lands, but it is known how everything changes at each moment: the place by the
+speed, and the speed by weight and drag. `bk_ode_solve` follows that, and an event says when the stone is on the ground:
+
+```c
+#include <math.h>
+#include <stdio.h>
+#include "brightkiln.h"
+
+static void fly(double t, const double *s, size_t n, double *change, void *user) {   /* s: x, y and the speeds along them */
+  (void)t, (void)n, (void)user;
+  double drag = 0.01 * bk_num_hypot(s[2], s[3]);
+  change[0] = s[2];
+  change[1] = s[3];
+  change[2] = -drag * s[2];
+  change[3] = -9.81 - drag * s[3];
+}
+
+static double height(double t, const double *s, size_t n, void *user) {
+  (void)t, (void)n, (void)user;
+  return s[1];
+}
+
+/* How far a stone flies at 45 degrees. Writes 30 places on its way, to draw, if they are wanted. */
+static double throw(double speed, double path[30][4]) {
+  const BkEvent ground = {height, NULL, BK_EVENT_FALLING, 1};        /* 1: it ends there */
+  const BkSolving how = {.events = &ground, .n_events = 1};
+  const double start[4] = {0, 0, speed * bk_num_cos_pi(0.25), speed * bk_num_sin_pi(0.25)};
+  BkSolution *stone = NULL;
+  BkSolutionInfo info;
+  double end[4] = {NAN};
+  if (bk_ode_solve(fly, NULL, 0, 60, start, 4, &how, &stone) < 0) return NAN;
+  bk_solution_info(stone, &info);
+  bk_solution_at(stone, info.end, end);
+  for (int i = 0; path && i < 30; i++) bk_solution_at(stone, info.end * i / 29, path[i]);
+  bk_solution_free(stone);
+  return end[0];
+}
+
+static double too_far(double speed, void *user) {
+  return throw(speed, NULL) - *(double *)user;
+}
+
+int main(void) {
+  double path[30][4], castle = 80, far = throw(30, path);            /* without the air it would be 92 */
+  BkFound speed;                                                     /* how fast must it be for a castle 80 away? */
+  if (bk_root(too_far, &castle, 10, 100, &speed) < 0) return 1;
+  printf("at 30 it flies %.1f; for %.0f it takes %.1f\n", far, castle, speed.x);
+  return 55 < far && far < 60 && path[15][1] > 10 && fabs(throw(speed.x, NULL) - castle) < 1e-6 ? 0 : 1;
+}
+```
+
+The same bits come out on every system, so a stone that hits for one player of an online game hits for all. Your own functions are part of that: compile them with
+`-ffp-contract=off`, or some compilers round a product and a sum as one.
+
+### Steps in a shaky signal
+
+A phone counts steps by how hard it is shaken. The signal has noise, and each step is a wave in it. A filter takes out what is quicker than any
+step, and `bk_signal_peaks` finds the waves:
+
+```c
+#include <math.h>
+#include <stdio.h>
+#include "brightkiln.h"
+
+int main(void) {
+  const size_t n = 1000;                                             /* 20 seconds, 50 numbers a second */
+  const BkDistribution normal = {BK_DIST_NORMAL, 0, 0.6};
+  double x[1000];
+  BkGenerator *rng = NULL;
+  BkArray *noise = NULL, *shaken = NULL, *clean = NULL, *steps = NULL, *shakes = NULL;
+  BkFilter *slow = NULL;
+  BkArrayInfo many = {0}, few = {0};
+  int32_t ok = bk_random_new(3, &rng);
+  if (ok >= 0) ok = bk_random_array(rng, &n, 1, &normal, &noise);
+  if (ok >= 0) ok = bk_array_read(noise, x, sizeof x);
+  for (size_t i = 0; i < n && ok >= 0; i++) x[i] += bk_num_sin_pi(2 * 1.8 * (double)i / 50);   /* 1.8 steps a second */
+  if (ok >= 0) ok = bk_array_new(BK_DTYPE_F64, &n, 1, x, &shaken);
+
+  if (ok >= 0) ok = bk_filter_new(BK_DESIGN_BUTTERWORTH, 4, 0, BK_BAND_LOW, 4, 0, 50, &slow);
+  if (ok >= 0) ok = bk_filter_apply(slow, shaken, 1, &clean);                     /* 1: both ways */
+  if (ok >= 0) ok = bk_signal_peaks(clean, 0.3, NAN, NAN, 12, &steps, NULL);      /* no two steps within a quarter of a second */
+  if (ok >= 0) ok = bk_signal_peaks(shaken, NAN, NAN, NAN, 0, &shakes, NULL);     /* without the filter, every shake counts */
+  if (ok >= 0) ok = bk_array_info(steps, &few);
+  if (ok >= 0) ok = bk_array_info(shakes, &many);
+  printf("%zu steps, of %zu shakes\n", few.len, many.len);
+
+  BkArray *all[] = {noise, shaken, clean, steps, shakes};
+  for (int i = 0; i < 5; i++) bk_array_free(all[i]);
+  bk_filter_free(slow);
+  bk_random_free(rng);
+  return ok >= 0 && few.len == 36 && many.len > 200 ? 0 : 1;
+}
+```
+
+`bk_filter_apply` is for a signal that is there as a whole. Live, a `BkRunningFilter` takes one number after another.
+
+### An island
+
+Shapes are lists of corners, and can be joined, cut, and grown. Here is an island with a bay and a lake, a beach around it, and the question of who stands where. A shape is
+two arrays: the corners of all its outlines, and how many corners each outline has.
+
+```c
+#include <stdio.h>
+#include "brightkiln.h"
+
+static BkArray *numbers(const double *v, size_t rows, size_t cols) {
+  const size_t shape[2] = {rows, cols};
+  BkArray *a = NULL;
+  bk_array_new(BK_DTYPE_F64, shape, 2, v, &a);
+  return a;
+}
+
+static BkArray *counts(const int64_t *v, size_t n) {
+  BkArray *a = NULL;
+  bk_array_new(BK_DTYPE_I64, &n, 1, v, &a);
+  return a;
+}
+
+int main(void) {
+  const double land[10] = {0, 0, 100, 0, 100, 60, 60, 90, 0, 70}, people[6] = {10, 10, 30, 50, 50, 5}, hero[2] = {70, 40};
+  const double water[14] = {40, -10, 60, -10, 50, 30, /* the bay */ 20, 40, 40, 40, 40, 60, 20, 60 /* the lake */};
+  const int64_t five = 5, three_four[2] = {3, 4};
+  const double low[2] = {0, 0}, high[2] = {100, 90};
+  BkArray *a[13] = {numbers(land, 5, 2), counts(&five, 1), numbers(water, 7, 2), counts(three_four, 2), numbers(people, 3, 2), numbers(hero, 1, 2)};
+  BkArray **island = &a[6], **beach = &a[8], **where = &a[10], **triangles = &a[11], **trees = &a[12];
+  BkGenerator *rng = NULL;
+  double size = 0, with_beach = 0;
+  int8_t on_land[3] = {0};
+  BkArrayInfo drawn = {0}, planted = {0};
+  int32_t ok = bk_geometry_combine(a[0], a[1], a[2], a[3], BK_COMBINE_SUBTRACT, &island[0], &island[1]);
+  if (ok >= 0) ok = bk_geometry_inside(island[0], island[1], a[4], where);
+  if (ok >= 0) ok = bk_array_read(*where, on_land, sizeof on_land);
+
+  if (ok >= 0) ok = bk_geometry_grow(island[0], island[1], 3, BK_CORNERS_ROUND, &beach[0], &beach[1]);
+  if (ok >= 0) ok = bk_geometry_area(island[0], island[1], &size);
+  if (ok >= 0) ok = bk_geometry_area(beach[0], beach[1], &with_beach);
+  if (ok >= 0) ok = bk_geometry_triangulate_outlines(island[0], island[1], triangles);   /* three places in the corners for each */
+  if (ok >= 0) ok = bk_array_info(*triangles, &drawn);
+
+  /* trees that are nowhere nearer than 6 to each other; bk_geometry_inside says which are on land */
+  if (ok >= 0) ok = bk_random_new(8, &rng);
+  if (ok >= 0) ok = bk_geometry_scatter(rng, low, high, 2, 6, trees);
+  if (ok >= 0) ok = bk_array_info(*trees, &planted);
+  printf("%.0f of land, %.0f with the beach, %zu triangles, %zu trees\n", size, with_beach, drawn.shape[0], planted.shape[0]);
+
+  bk_random_free(rng);
+  for (int i = 0; i < 13; i++) bk_array_free(a[i]);
+  return ok >= 0 && on_land[0] == 1 && on_land[1] == -1 && on_land[2] == -1 && with_beach > size && planted.shape[0] > 100 ? 0 : 1;
+}
+```
+
+Heights that are known at some places make a map: a surface goes through them, and contours show it.
+
+```c
+#include <string.h>
+#include "brightkiln.h"
+
+#define S(t) (t), strlen(t)
+
+int main(void) {
+  const double places[12] = {0, 0, 100, 0, 100, 90, 0, 90, 50, 45, 70, 30}, heights[6] = {0, 2, 1, 0, 30, 18};
+  const double levels[5] = {5, 10, 15, 20, 25}, extent[4] = {-0.5, 100.5, -0.5, 90.5};
+  const size_t shape[2] = {6, 2};
+  static double map[91][101];
+  BkArray *p = NULL, *h = NULL, *x = NULL, *y = NULL, *table = NULL;
+  BkScattered *hills = NULL;
+  BkChart *chart = NULL;
+  int32_t ok = bk_array_new(BK_DTYPE_F64, shape, 2, places, &p);
+  if (ok >= 0) ok = bk_array_new(BK_DTYPE_F64, shape, 1, heights, &h);
+  if (ok >= 0) ok = bk_array_linspace(BK_DTYPE_F64, 0, 100, 101, &x);
+  if (ok >= 0) ok = bk_array_linspace(BK_DTYPE_F64, 0, 90, 91, &y);
+  if (ok >= 0) ok = bk_scattered_new(p, h, 1, &hills);               /* 1: smooth */
+  if (ok >= 0) ok = bk_scattered_grid(hills, x, y, &table);
+  if (ok >= 0) ok = bk_array_read(table, map, sizeof map);
+
+  if (ok >= 0) ok = bk_chart_new(&chart);
+  if (ok >= 0) ok = bk_chart_set_title(chart, S("The island"));
+  if (ok >= 0) ok = bk_chart_set_size(chart, 640, 560);
+  for (int lines = 0; lines < 2 && ok >= 0; lines++) {               /* the colours, and then the lines over them */
+    BkChartSeries s;
+    bk_chart_series_defaults(&s);
+    s.kind = lines ? BK_CHART_CONTOURS : BK_CHART_HEAT_MAP;
+    s.y = map[0], s.rows = 91, s.cols = 101;
+    if (lines) s.x = levels, s.n = 5;
+    s.has_extent = 1;
+    memcpy(s.extent, extent, sizeof extent);
+    ok = bk_chart_add(chart, &s);
+  }
+  if (ok >= 0) ok = bk_chart_save(chart, S("island.svg"));
+
+  bk_chart_free(chart);
+  bk_scattered_free(hills);
+  BkArray *all[] = {p, h, x, y, table};
+  for (int i = 0; i < 5; i++) bk_array_free(all[i]);
+  return ok >= 0 ? 0 : 1;
+}
+```
+
+### Pitfalls
+
+- A fit gives the best curve of the kind you ask for, also when the kind is wrong. Draw it over the values, and look at `errors`: a large one says that the values do not settle that number.
+- A search that begins far away can end in the wrong valley. Start with numbers of the right size.
+- Events are looked for between steps. If something is above 0 for a moment only, give `longest`, so that no step jumps over it.
+- A filter needs the rate, in numbers for each unit of time, and can only hold back frequencies below half of it.
+- Outlines go without the first corner again at the end.
+
+`demos/num/kiln_design.c` puts it all together: a kiln's wall made of shapes, the heat through it, a firing with its
+controller and its log, and the cheapest wall that is good enough.
+
+## 26. When something goes wrong
 
 | You see | Why, and what to do |
 |---|---|

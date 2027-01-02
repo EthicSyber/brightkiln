@@ -6360,7 +6360,153 @@ menu.set_chart(show, &chart).unwrap(); // the widget shows the new one from here
 `cargo run --example firing_lab -- OUT_FOLDER` puts it all together: twelve hours of a kiln's
 thermometers, from the readings to what was wrong with one of them, when the kiln may be opened, and five charts.
 
-## 25. When something goes wrong
+## 25. Curves, motion and shapes
+
+The last chapter described numbers. This one finds what is behind them: the curve that a player's times follow, where a ball lands, the steps in a shaky
+signal, and the shape of an island. The [numerics guide](numerics.md) has the formulas and the rest.
+
+### A curve through measured values
+
+A new player gets quicker, a lot at first and then less: the times come down to a best one, $b + g\, e^{-k\, \text{lap}}$. `fit` finds the three numbers
+for which the curve comes nearest to what was driven. One lap went into a wall, and is not to count:
+
+```rust
+use brightkiln::num::math;
+use brightkiln::num::optimize::{self, Fitting, Outliers};
+
+let laps: Vec<f64> = (1..13).map(f64::from).collect();
+let times = [70.1, 66.4, 64.0, 61.9, 60.6, 75.0, 59.1, 58.2, 58.1, 57.6, 57.3, 57.4];
+let model = |lap: f64, p: &[f64]| p[0] + p[1] * math::exp(-p[2] * lap);
+
+let how = Fitting { low: vec![0.0; 3], outliers: Outliers::Ignore(0.0), ..Default::default() };
+let fit = optimize::fit(model, &laps, &times, &[55.0, 20.0, 0.5], &how)?;
+assert!((fit.x[0] - 56.8).abs() < 0.3 && fit.errors[0] < 0.3);     // the best time there is for this player, and how sure that is
+assert_eq!(fit.weights[5], 0.0);                                   // the lap with the wall
+let ready = optimize::root(|lap| model(lap, &fit.x) - fit.x[0] - 0.1, 1.0, 100.0)?.x;
+assert!(12.0 < ready && ready < 18.0);                             // from then on, practice gains less than a tenth
+# Ok::<(), brightkiln::num::NumError>(())
+```
+
+The start is a rough guess: about the best time, how much slower the first laps are, and how quickly that goes. `low` keeps the search to numbers that make sense.
+With `0.0`, `Outliers::Ignore` works out for itself what is too far off.
+
+### Where does it land?
+
+A catapult throws a stone, and the air slows it down. There is no formula for where it lands, but it is known how everything changes at each moment: the place by the
+speed, and the speed by weight and drag. `ode::solve` follows that, and an event says when the stone is on the ground:
+
+```rust
+use brightkiln::num::ode::{self, Event, Solution, Solving};
+use brightkiln::num::{math, optimize, NumError};
+
+/// Thrown at 45 degrees. The values are x, y and the speeds along them.
+fn throw(speed: f64) -> Result<Solution, NumError> {
+    let fly = |_: f64, s: &[f64], change: &mut [f64]| {
+        let drag = 0.01 * math::hypot(s[2], s[3]);
+        change.copy_from_slice(&[s[2], s[3], -drag * s[2], -9.81 - drag * s[3]]);
+    };
+    let along = speed * math::cos_pi(0.25);
+    let ground = Event::new(|_, s| s[1]).falling().stops();
+    ode::solve(fly, 0.0, 60.0, &[0.0, 0.0, along, along], &Solving { events: vec![ground], ..Default::default() })
+}
+
+let stone = throw(30.0)?;
+assert!(55.0 < stone.end()[0] && stone.end()[0] < 60.0);           // without the air it would be 92
+let lands = stone.events[0].time;
+let path: Vec<Vec<f64>> = (0..30).map(|i| stone.at(lands * f64::from(i) / 29.0)).collect::<Result<_, _>>()?;   // to draw
+assert!(path[15][1] > 10.0);
+
+// how fast must it be for a castle 80 away?
+let speed = optimize::root(|v| throw(v).map_or(f64::NAN, |s| s.end()[0] - 80.0), 10.0, 100.0)?.x;
+assert!((throw(speed)?.end()[0] - 80.0).abs() < 1e-6);
+# Ok::<(), NumError>(())
+```
+
+The same bits come out on every system, so a stone that hits for one player of an online game hits for all.
+
+### Steps in a shaky signal
+
+A phone counts steps by how hard it is shaken. The signal has noise, and each step is a wave in it. A filter takes out what is quicker than any
+step, and `Peaks` finds the waves:
+
+```rust
+use brightkiln::num::random::Generator;
+use brightkiln::num::signal::{Band, Filter, Peaks};
+use brightkiln::num::stats::Distribution;
+use brightkiln::num::{math, Array};
+
+let noise = Generator::new(3).array(&[1000], &Distribution::normal(0.0, 0.6)?)?;
+let steps = Array::from_fn(&[1000], |at| math::sin_pi(2.0 * 1.8 * at[0] as f64 / 50.0))?;    // 1.8 steps a second, 50 numbers a second
+let shaken = steps.add(noise)?;
+
+let clean = Filter::butterworth(4, Band::Low(4.0), 50.0)?.apply_both(&shaken)?;
+let found = Peaks::new().height(0.3).distance(12).find(&clean)?;   // no two steps within a quarter of a second
+assert_eq!(found.len(), 36);
+assert!(Peaks::new().find(&shaken)?.len() > 200);                  // without the filter, every shake counts
+# Ok::<(), brightkiln::num::NumError>(())
+```
+
+`apply_both` is for a signal that is there as a whole. Live, `Filter::run` takes one number after another.
+
+### An island
+
+Shapes are lists of corners, and can be joined, cut, and grown. Here is an island with a bay and a lake, a beach around it, and the question of who stands where:
+
+```rust
+use brightkiln::num::geometry::{self, Combine, Corners, Neighbours};
+use brightkiln::num::random::Generator;
+
+let land = vec![[0.0, 0.0], [100.0, 0.0], [100.0, 60.0], [60.0, 90.0], [0.0, 70.0]];
+let bay = vec![[40.0, -10.0], [60.0, -10.0], [50.0, 30.0]];
+let lake = vec![[20.0, 40.0], [40.0, 40.0], [40.0, 60.0], [20.0, 60.0]];
+let island = geometry::combine(&[land], &[bay, lake], Combine::Subtract)?;
+let on_land = |at| geometry::inside(&island, at).is_gt();
+assert!(on_land([10.0, 10.0]) && !on_land([30.0, 50.0]) && !on_land([50.0, 5.0]));    // on land, in the lake, in the bay
+
+let beach = geometry::grow(&island, 3.0, Corners::Round)?;
+assert!(geometry::area(&beach) > geometry::area(&island));
+let triangles = geometry::triangulate_outlines(&island)?;          // for the graphics card, or an editor
+let corners = island.concat();                                     // each triangle is three places in these
+assert!(triangles.iter().flatten().all(|&i| i < corners.len()));
+
+// trees that are nowhere nearer than 6 to each other, and only on land
+let mut trees = geometry::scatter(&mut Generator::new(8), [0.0, 0.0], [100.0, 90.0], 6.0)?;
+trees.retain(|&at| on_land(at));
+let near = Neighbours::new(&trees)?.nearest([70.0, 40.0]).unwrap();
+assert!(near.distance < 8.0);
+# Ok::<(), brightkiln::num::NumError>(())
+```
+
+Heights that are known at some places make a map: a surface goes through them, and contours show it.
+
+```rust
+use brightkiln::num::chart::{Chart, Series};
+use brightkiln::num::interpolate::Surface;
+
+let places = [[0.0, 0.0], [100.0, 0.0], [100.0, 90.0], [0.0, 90.0], [50.0, 45.0], [70.0, 30.0]];
+let hills = Surface::smooth(&places, &[0.0, 2.0, 1.0, 0.0, 30.0, 18.0])?;
+let (x, y): (Vec<f64>, Vec<f64>) = ((0..=100).map(f64::from).collect(), (0..=90).map(f64::from).collect());
+let table = hills.grid(&x, &y)?;
+let mut chart = Chart::new();
+chart.set_title("The island").set_size(640, 560)?;
+chart.add(Series::heat_map(&table).extent(-0.5, 100.5, -0.5, 90.5))?;
+chart.add(Series::contours(&table, &[5.0, 10.0, 15.0, 20.0, 25.0]).extent(-0.5, 100.5, -0.5, 90.5))?;
+assert!(chart.to_svg().contains("The island"));
+# Ok::<(), brightkiln::num::NumError>(())
+```
+
+### Pitfalls
+
+- A fit gives the best curve of the kind you ask for, also when the kind is wrong. Draw it over the values, and look at `errors`: a large one says that the values do not settle that number.
+- A search that begins far away can end in the wrong valley. Start with numbers of the right size.
+- Events are looked for between steps. If something is above 0 for a moment only, give `longest`, so that no step jumps over it.
+- A filter needs the rate, in numbers for each unit of time, and can only hold back frequencies below half of it.
+- Outlines go without the first corner again at the end.
+
+`cargo run --example kiln_design -- OUT_FOLDER` puts it all together: a kiln's wall made of shapes, the heat through it, a firing with its
+controller and its log, and the cheapest wall that is good enough.
+
+## 26. When something goes wrong
 
 | You see | Why, and what to do |
 |---|---|

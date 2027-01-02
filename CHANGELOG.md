@@ -36,6 +36,8 @@
   17 ms, and their spectrogram 32 ms.
 - In C, points and shapes are `bk_geometry_*`, `bk_neighbours_*`, `bk_triangulation_*` and `bk_scattered_*`, and signals `bk_filter_*`, `bk_running_filter_*`, `bk_signal_*` and `bk_kalman_*`; `BK_CHART_CONTOURS` is the new kind of a
   chart's series. In Python they are `num.geometry`, `num.interpolate.Surface`, `num.signal` and `Chart.contours`.
+- The [numerics guide](docs/numerics.md) explains all of this with its formulas, chapter 25 of the tutorials, "Curves, motion and shapes", begins with it, and a demo, `demos/num/kiln_design`, plans a kiln: its wall as shapes, the heat through it,
+  a firing and its log, and the cheapest wall that is good enough. Each is there in Rust, C and Python.
 
 ### Web
 

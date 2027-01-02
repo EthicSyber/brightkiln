@@ -163,6 +163,25 @@ fn what_cannot_be_shown() {
     c.to_surface(1.0).unwrap();
 }
 
+/// Contours over a heat map may be of other numbers, and leave its colours alone.
+#[test]
+fn contours_of_something_else_over_a_heat_map() {
+    let map = Array::from_fn(&[4, 4], |at| at[1] as f64 / 3.0).unwrap();
+    let other = Array::from_fn(&[4, 4], |at| 1e6 + at[0] as f64).unwrap();
+    for color in [None, Some(Color::new(1, 2, 3, 255))] {
+        let mut alone = Chart::new();
+        alone.add(Series::heat_map(&map)).unwrap();
+        let mut both = alone.clone();
+        let lines = Series::contours(&other, &[1e6 + 1.5]);
+        both.add(if let Some(c) = color { lines.color(c) } else { lines }).unwrap();
+        assert_eq!(texts(&both.to_svg()), texts(&alone.to_svg()));
+    }
+    // by themselves with a colour of their own, they need no scale of colours
+    let mut c = Chart::new();
+    c.add(Series::contours(&other, &[1e6 + 1.5]).color(Color::new(1, 2, 3, 255))).unwrap();
+    assert!(c.to_svg().starts_with("<svg") && !texts(&c.to_svg()).iter().any(|t| t.contains("000")));
+}
+
 #[test]
 fn drawn_into_a_part_of_a_surface() {
     let (_, c) = chart_scene::charts().remove(0);

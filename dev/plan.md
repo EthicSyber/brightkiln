@@ -42,7 +42,9 @@ dependency, but for the formulas, which are in `web::Markdown`. Decided: the sam
 11. **C and Python** for 7 to 10 (written: `src/ffi_num_geometry.rs`, `src/ffi_num_signal.rs`, `_num_geometry.py`, `_num_signal.py`, `num.interpolate.Surface`, `Chart.contours`); then `test_all.sh` on the Mac.
 12. **Formulas in Markdown** as MathML, in all three languages (written: `web::formula::mathml`, `Markdown::formulas`, `BK_MARKDOWN_FORMULAS`, `bk_formula_to_mathml`, `web.formula`). For piece 13: `scripts/build_site.py`'s
     `web.Markdown(...)` needs `formulas=True` for a guide with formulas; GitHub shows `$...$` too, but knows more commands than we do.
-13. **Guide with formulas, tutorial chapter, demo, benches, the release.**
+13. **Guide with formulas, tutorial chapter, demo, benches, the release**: 13a (written) is all but the release: seven new sections in `docs/numerics.md`, which the website shows with its formulas,
+    chapter 25, `demos/num/kiln_design`, two more groups in `tests/num_bench.rs`. 13b is the release: version 0.40.0, the CHANGELOG's section dated and summed up, README, ROADMAP and the home page. It goes on only after
+    `test_all.sh` and CI have passed on 13a, and the tag `v0.40.0` only after CI has passed on 13b.
 
 ## Pieces of 0.39, Numerics I
 

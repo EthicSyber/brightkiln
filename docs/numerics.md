@@ -2,7 +2,8 @@
 
 brightkiln counts too: **arrays** of numbers in any number of dimensions, **linear algebra**, **Fourier transforms**,
 **random numbers**, **statistics**, **roots, least values and integrals** of your functions, smooth **curves**, NumPy's
-**files**, and **charts** of it all. It is written in brightkiln from the sine up, with nothing to install, and gives the same
+**files**, and **charts** of it all. Since 0.40 also **sparse matrices**, **exact slopes**, **fitting**, **differential
+equations**, **points and shapes**, **surfaces**, and **signals**. It is written in brightkiln from the sine up, with nothing to install, and gives the same
 bits on every system. It is the same library from every language: Rust (`brightkiln::num`), C (`bk_array_*`, `bk_stats_*`,
 `bk_chart_*` and more: [C API](c-api.md#numerics)) and Python (`brightkiln.num`: [reference](reference.md#num)). Python goes by
 NumPy's and SciPy's names where they have the same thing.
@@ -10,6 +11,9 @@ NumPy's and SciPy's names where they have the same thing.
 The firing_lab demo ([Rust](../demos/num/firing_lab.rs), [C](../demos/num/firing_lab.c), [Python](../demos/num/firing_lab.py))
 does a whole job with it: from the readings of three thermometers in a kiln it finds the one that is off, how the temperature
 swings, when the kiln may be opened and how much heat the pots had, and draws five charts.
+The kiln_design demo ([Rust](../demos/num/kiln_design.rs), [C](../demos/num/kiln_design.c), [Python](../demos/num/kiln_design.py))
+does the other way round: it draws the wall of a kiln as shapes, works out how the heat goes through it, follows a firing, and
+finds the cheapest wall that is good enough.
 
 Every example below is run by the test suite.
 
@@ -23,15 +27,22 @@ Every example below is run by the test suite.
 | sums, means, extremes | `sum`, `mean_axis` | `bk_array_reduce` | `a.sum()`, `a.mean(axis=0)` |
 | a part of one | `slice(&[at(0), ..])` | `bk_array_slice` with `BkSlice`s | `a[0, 2:5]` |
 | linear algebra | `num::linalg` | `bk_linalg_*` | `num.linalg` |
+| sparse matrices | `num::sparse::Sparse` | `BkSparse *` | `num.sparse` |
 | Fourier transforms | `num::fft` | `bk_fft_*` | `num.fft` |
+| filters, spectra, peaks, tracking | `num::signal` | `BkFilter *`, `bk_signal_*`, `BkKalman *` | `num.signal` |
 | random numbers | `num::random::Generator` | `BkGenerator *` | `num.random.default_rng` |
 | smooth noise | `num::noise::Noise` | `BkNoise` | `num.random.Noise` |
 | distributions | `num::stats::Distribution` | `BkDistribution` | `num.stats.normal(...)` and others |
 | statistics and tests | `num::stats` | `bk_stats_*` | `num.stats` |
 | statistics of a stream | `Running`, `RunningQuantiles` | `BkRunning *`, `BkRunningQuantiles *` | `num.stats.Running`, `RunningQuantiles` |
 | roots and least values | `num::optimize` | `bk_root`, `bk_minimize` | `num.optimize` |
+| exact slopes | `num::autodiff` | `BkTape *` | `num.autodiff` |
+| fitting, least values within limits | `optimize::fit`, `minimize_within` | `bk_fit`, `bk_minimize_within` | `num.optimize.fit`, `minimize_within` |
+| differential equations | `num::ode` | `bk_ode_solve`, `bk_motion` | `num.ode` |
 | integrals | `num::integrate` | `bk_quad`, `bk_integrate_*` | `num.integrate` |
 | curves | `num::interpolate` | `BkSpline *`, `BkBezierPath *` | `num.interpolate` |
+| points and shapes | `num::geometry` | `bk_geometry_*`, `BkNeighbours *`, `BkTriangulation *` | `num.geometry` |
+| surfaces through scattered values | `interpolate::Surface` | `BkScattered *` | `num.interpolate.Surface` |
 | `.npy` and `.npz` files | `num::npy` | `bk_npy_*`, `bk_npz_*` | `num.load`, `num.save` |
 | charts | `num::chart` | `BkChart *` | `num.Chart` |
 
@@ -221,6 +232,93 @@ int main(void) {
 }
 ```
 
+## Sparse matrices
+
+The equations of a grid, a net of springs or a mesh have a few numbers in each row and 0 everywhere else. A sparse matrix keeps only those
+few: 90,000 equations take 7 MB and half a second, where a full matrix would take 65 GB. The usual source of such equations is a
+quantity that evens out, such as heat. Where nothing heats or cools, each place has the mean of its neighbours,
+
+$$t_{i,j} = \frac{t_{i-1,j} + t_{i+1,j} + t_{i,j-1} + t_{i,j+1}}{4}$$
+
+and that is one row of $A t = b$ for each place, with five numbers in it.
+
+```rust
+use brightkiln::num::sparse::{self, Sparse, Steps};
+use brightkiln::num::Array;
+
+// a rod of 1,000 pieces, at 0 degrees at one end and at 100 at the other: each piece has the mean of its neighbours
+let n = 1000;
+let (side, middle) = (Array::scalar(-1.0_f64), Array::scalar(2.0));
+let a = Sparse::from_diagonals([n, n], &[(-1, &side), (0, &middle), (1, &side)]).unwrap();
+let mut ends = vec![0.0; n];
+ends[n - 1] = 100.0;
+let b = Array::from(ends);
+let t = sparse::solve(&a, &b).unwrap();
+assert!((t.get(&[499]).unwrap() - 100.0 * 500.0 / 1001.0).abs() < 1e-9);
+
+// for one right side after another, and for very large ones step by step
+let factors = sparse::cholesky(&a).unwrap();
+assert!(factors.solve(&b).unwrap().sub(&t).unwrap().to_vec().iter().all(|off| off.abs() < 1e-9));
+let stepwise = sparse::conjugate_gradients(&a, &b, None, &Steps::default()).unwrap();
+assert!(stepwise.residual <= 1e-10);
+```
+
+```python
+from brightkiln import num
+
+n = 1000                                                  # a rod of 1,000 pieces, 0 degrees at one end and 100 at the other
+a = num.sparse.diags([-1.0, 2.0, -1.0], [-1, 0, 1], shape=(n, n))
+b = num.zeros(n)
+b[-1] = 100
+t = num.sparse.solve(a, b)
+assert abs(t[499] - 100 * 500 / 1001) < 1e-9
+
+factors = num.sparse.cholesky(a)                          # for one right side after another
+assert num.allclose(factors.solve(b), t)
+assert num.sparse.cg(a, b).residual <= 1e-10              # for very large ones, step by step
+```
+
+```c
+#include <math.h>
+#include "brightkiln.h"
+
+int main(void) {
+  const size_t n = 1000;
+  const double side = -1, middle = 2;
+  double ends[1000] = {0}, t[1000];
+  ends[999] = 100;
+  const int64_t which[3] = {-1, 0, 1};
+  BkArray *s = NULL, *m = NULL, *b = NULL, *x = NULL;
+  BkSparse *a = NULL;
+  int32_t ok = bk_array_full(BK_DTYPE_F64, NULL, 0, &side, &s);
+  if (ok >= 0) ok = bk_array_full(BK_DTYPE_F64, NULL, 0, &middle, &m);
+  if (ok >= 0) ok = bk_array_new(BK_DTYPE_F64, &n, 1, ends, &b);
+  const BkArray *diagonals[3] = {s, m, s};
+  if (ok >= 0) ok = bk_sparse_from_diagonals(n, n, which, diagonals, 3, &a);
+  if (ok >= 0) ok = bk_sparse_solve(a, b, &x);
+  if (ok >= 0) ok = bk_array_read(x, t, sizeof t);
+  bk_sparse_free(a);
+  bk_array_free(s);
+  bk_array_free(m);
+  bk_array_free(b);
+  bk_array_free(x);
+  return ok >= 0 && fabs(t[499] - 100 * 500.0 / 1001) < 1e-9 ? 0 : 1;
+}
+```
+
+Matrices are also made from a list of places and numbers (`from_triplets`, `num.sparse.triplets`), where numbers for the same place add up: that is
+how the triangles of a mesh are put together. `solve` takes the matrix apart into triangles, in an order that keeps them sparse,
+and is the surest way. In space and with millions of unknowns those triangles get large; then take a solver that goes step by step:
+
+| The matrix | Rust | C | Python |
+|---|---|---|---|
+| any, at once | `solve`, `lu` | `bk_sparse_solve`, `bk_sparse_lu` | `solve`, `lu` |
+| symmetric, all eigenvalues above 0 | `cholesky`, `conjugate_gradients` | `bk_sparse_cholesky`, `bk_sparse_conjugate_gradients` | `cholesky`, `cg` |
+| any square one, step by step | `gmres`, `bicgstab` | `bk_sparse_gmres`, `bk_sparse_bicgstab` | `gmres`, `bicgstab` |
+| more rows than columns, or fewer | `least_squares` | `bk_sparse_least_squares` | `lsqr` |
+
+An answer that is not as near as it was asked for is an error. The files are SciPy's (`save_npz`).
+
 ## Fourier transforms
 
 A transform tells how strong each frequency is in numbers measured at equal steps. Any length works; those that are products of small
@@ -267,6 +365,97 @@ int main(void) {
   for (int i = 0; i < 4; i++) bk_array_free(all[i]);
   return ok >= 0 && strongest == 5 ? 0 : 1;
 }
+```
+
+## Signals
+
+Numbers taken at regular times: the readings of a sensor, a heartbeat, sound. A filter lets some frequencies through and holds back others;
+Butterworth's of order $n$ lets through
+
+$$\lvert H(f) \rvert = \frac{1}{\sqrt{1 + (f / f_c)^{2n}}}$$
+
+of a frequency $f$, so nearly all of what is below $f_c$ and little of what is above. Forwards and backwards, it is squared, and nothing comes late.
+
+```rust
+use brightkiln::num::signal::{self, Band, Filter, Peaks, Pieces};
+use brightkiln::num::{math, Array};
+
+// a heart that beats 72 times a minute, with the hum of the mains, 250 numbers a second for 10 seconds
+let wave = |t: f64, f: f64| math::sin_pi(2.0 * f * t);
+let x = Array::from((0..2500).map(|i| f64::from(i) / 250.0).map(|t| wave(t, 1.2) + 0.5 * wave(t, 50.0)).collect::<Vec<_>>());
+let clean = Filter::butterworth(4, Band::Low(10.0), 250.0).unwrap().apply_both(&x).unwrap();
+assert_eq!(Peaks::new().height(0.5).find(&clean).unwrap().len(), 12);
+
+let s = signal::power_spectrum(&x, 250.0, &Pieces::new(500)).unwrap();
+let (frequencies, power) = (s.frequencies.to_vec(), s.power.to_vec());
+let hum = (0..power.len()).filter(|i| frequencies[*i] > 10.0).max_by(|a, b| power[*a].total_cmp(&power[*b]));
+assert_eq!(frequencies[hum.unwrap()], 50.0);
+```
+
+```python
+from brightkiln import num
+
+t = num.arange(2500) / 250                                # 250 numbers a second for 10 seconds
+x = num.sin_pi(2.4 * t) + 0.5 * num.sin_pi(100 * t)       # a heart that beats 72 times a minute, with the hum of the mains
+clean = num.signal.Filter.butterworth(4, below=10, rate=250).apply_both(x)
+assert len(num.signal.peaks(clean, height=0.5).index) == 12
+
+s = num.signal.power_spectrum(x, 250, 500)
+fast = s.frequencies > 10
+assert s.frequencies[fast][s.power[fast].argmax()] == 50
+```
+
+```c
+#include <math.h>
+#include "brightkiln.h"
+
+int main(void) {
+  double x[2500];
+  for (int i = 0; i < 2500; i++) x[i] = bk_num_sin_pi(2.4 * i / 250) + 0.5 * bk_num_sin_pi(100.0 * i / 250);
+  const size_t n = 2500;
+  BkArray *a = NULL, *clean = NULL, *beats = NULL;
+  BkFilter *f = NULL;
+  BkArrayInfo info = {0};
+  int32_t ok = bk_array_new(BK_DTYPE_F64, &n, 1, x, &a);
+  if (ok >= 0) ok = bk_filter_new(BK_DESIGN_BUTTERWORTH, 4, 0, BK_BAND_LOW, 10, 0, 250, &f);
+  if (ok >= 0) ok = bk_filter_apply(f, a, 1, &clean);               /* 1: both ways */
+  if (ok >= 0) ok = bk_signal_peaks(clean, 0.5, NAN, NAN, 0, &beats, NULL);
+  if (ok >= 0) ok = bk_array_info(beats, &info);
+  bk_filter_free(f);
+  bk_array_free(a);
+  bk_array_free(clean);
+  bk_array_free(beats);
+  return ok >= 0 && info.len == 12 ? 0 : 1;
+}
+```
+
+Live, a filter runs number by number (`Filter::run`, `bk_running_filter_*`, `Filter.run`); then it cannot look ahead, and is a little late. A `spectrogram` says which
+frequencies there are when, and a heat map shows it. `smooth` evens out noise and leaves peaks as high as they are (Savitzky and
+Golay's way), and `smooth_derivative` gives the slope of noisy numbers.
+
+`Kalman` follows something that moves, by measurements that are off. It weighs what it expects, $\hat x$, against what was measured, $z$, by how sure
+each of them is:
+
+$$\hat x' = \hat x + K (z - H \hat x), \qquad K = P H^T (H P H^T + R)^{-1}$$
+
+`follow` goes along with the measurements, and `smooth` uses the later ones too. A measurement that is missing is a NaN.
+
+```rust
+use brightkiln::num::{signal::Kalman, Array};
+
+let k = Kalman::motion(1, 1.0, 0.1, 0.5).unwrap();                 // along a line, seen once a second, to half a unit
+let seen = Array::new(&[6, 1], vec![0.1, 2.3, 3.8, 6.2, f64::NAN, 9.9]).unwrap();
+let track = k.smooth(&seen).unwrap();
+let state = track.states.to_vec();                                 // two numbers for each time
+assert_eq!((state[8].round(), state[9].round()), (8.0, 2.0));      // where it was unseen, and how fast
+```
+
+```python
+from brightkiln import num
+
+k = num.signal.Kalman.motion(1, 1.0, 0.1, 0.5)            # along a line, seen once a second, to half a unit
+track = k.smooth([0.1, 2.3, 3.8, 6.2, float("nan"), 9.9])
+assert track.states[4].round().tolist() == [8, 2]         # where it was unseen, and how fast
 ```
 
 ## Random numbers
@@ -440,6 +629,222 @@ int main(void) {
 
 For values that were measured, and no function, there are `trapezoid` and `simpson`.
 
+## Exact slopes
+
+Searches are quicker and surer when they know how the function changes. `autodiff` works that out from the function's own code, step by step, by the chain rule:
+
+$$\frac{\partial f}{\partial x} = \sum_i \frac{\partial f}{\partial u_i} \frac{\partial u_i}{\partial x}$$
+
+It is no estimate: the slopes are right to about as many digits as the function. A gradient takes the time of a few calls, for two unknowns
+or for thousands. In Rust the function is written for any `Scalar`; in Python it is an ordinary one made of operators and `num`'s functions,
+of whole arrays too; in C its steps are written down on a `BkTape`.
+
+```rust
+use brightkiln::num::autodiff::{gradient, Scalar};
+use brightkiln::num::optimize::{self, Search};
+
+/// How far three points are from a line, squared.
+fn far<T: Scalar>(p: &[T]) -> T {
+    let points = [(0.0, 1.0), (1.0, 3.0), (2.0, 4.0)];
+    points.iter().fold(T::from(0.0), |sum, (x, y)| {
+        let off = p[0] + p[1] * *x - *y;
+        sum + off * off
+    })
+}
+let (value, slopes) = gradient(|p| far(p), &[1.0, 1.0]).unwrap();
+assert_eq!((value, slopes), (2.0, vec![-4.0, -6.0]));
+let best = optimize::minimize_exact(|p| far(p), &[0.0, 0.0], &Search::default()).unwrap();
+assert!((best.x[1] - 1.5).abs() < 1e-9);
+```
+
+```python
+from brightkiln import num
+
+def far(p):                                               # how far three points are from a line, squared
+    return sum((p[0] + p[1] * x - y) ** 2 for x, y in [(0, 1), (1, 3), (2, 4)])
+
+value, slopes = num.autodiff.gradient(far, [1.0, 1.0])
+assert value == 2 and slopes == [-4, -6]
+best = num.optimize.minimize(far, [0.0, 0.0], exact=True)
+assert abs(best.x[1] - 1.5) < 1e-9
+```
+
+```c
+#include "brightkiln.h"
+
+int main(void) {
+  /* x * sin(x) at 2, and its slope */
+  BkTape *tape = NULL;
+  if (bk_tape_new(&tape) < 0) return 1;
+  BkVar x, y;
+  double slope = 0;
+  bk_tape_variable(tape, 2, &x);
+  bk_tape_unary(tape, BK_ARRAY_SIN, x, &y);
+  bk_tape_binary(tape, BK_ARRAY_MUL, x, y, &y);
+  int32_t ok = bk_tape_slopes(tape, y, &x, 1, &slope);              /* a mistake on the way shows here */
+  bk_tape_free(tape);
+  double want = bk_num_sin(2) + 2 * bk_num_cos(2), off = slope - want;
+  return ok >= 0 && off < 1e-15 && off > -1e-15 ? 0 : 2;
+}
+```
+
+`jacobian` is for functions that give several numbers, and `hessian` says how the slopes change themselves.
+
+## Fitting, and least values within limits
+
+`fit` finds the parameters for which a model of yours comes nearest to measured values: those with the least sum
+
+$$S(p) = \sum_{i=1}^m \left( \frac{y_i - f(x_i, p)}{\sigma_i} \right)^2$$
+
+where $\sigma_i$ is how uncertain each value is, if that is known. It also says how sure each parameter is.
+
+```rust
+use brightkiln::num::{math, optimize::{self, Fitting, Outliers}};
+
+let times = [0.0, 5.0, 10.0, 15.0, 20.0, 25.0, 30.0];
+let mut heat = [902.0, 548.0, 331.0, 200.0, 123.0, 73.0, 46.0];    // a part that cools down
+let model = |t: f64, p: &[f64]| p[0] * math::exp(-p[1] * t);
+let found = optimize::fit(model, &times, &heat, &[500.0, 0.05], &Fitting::default()).unwrap();
+assert!((found.x[0] - 902.3).abs() < 0.1 && (found.errors[0] - 1.0).abs() < 0.1);
+
+heat[3] = 700.0;                                                   // one reading goes wrong
+let how = Fitting { outliers: Outliers::Ignore(0.0), ..Default::default() };
+let again = optimize::fit(model, &times, &heat, &[500.0, 0.05], &how).unwrap();
+assert!(again.weights[3] == 0.0 && (again.x[0] - 902.3).abs() < 0.5);
+```
+
+```python
+from brightkiln import num
+
+times = [0, 5, 10, 15, 20, 25, 30]
+heat = [902, 548, 331, 200, 123, 73, 46]                  # a part that cools down
+model = lambda t, a, k: a * num.exp(-k * t)
+fit = num.optimize.fit(model, times, heat, start=[500, 0.05])
+assert abs(fit.x[0] - 902.3) < 0.1 and abs(fit.errors[0] - 1) < 0.1
+
+heat[3] = 700                                             # one reading goes wrong
+again = num.optimize.fit(model, times, heat, start=[500, 0.05], outliers="ignore")
+assert again.weights[3] == 0 and abs(again.x[0] - 902.3) < 0.5
+```
+
+```c
+#include <math.h>
+#include "brightkiln.h"
+
+static double model(double t, const double *p, size_t n, double *slope, void *user) {
+  (void)n, (void)slope, (void)user;
+  return p[0] * bk_num_exp(-p[1] * t);
+}
+
+int main(void) {
+  const double times[7] = {0, 5, 10, 15, 20, 25, 30}, heat[7] = {902, 548, 331, 200, 123, 73, 46};
+  double p[2] = {500, 0.05};                                        /* where to begin, and then what was found */
+  BkFit fit;
+  if (bk_fit(model, NULL, 0, times, heat, 7, p, 2, NULL, &fit) < 0) return 1;
+  bk_fit_free(&fit);                                                /* (errors, weights and the rest) */
+  return fabs(p[0] - 902.3) < 0.1 ? 0 : 2;
+}
+```
+
+A search for a bent model begins at the numbers you give, so give some of the right size. `least_squares` does the same for what is no curve: a camera, or the joints of an
+arm that is to reach something.
+
+`minimize_within` finds the least value of a function among the places that are allowed: between a least and a most for each unknown, and
+where conditions hold. The largest box with sides $a$, $a$ and $h$ from 12 of sheet metal, open at the top and at most half as high as wide, has the
+greatest $a^2 h$ with $a^2 + 4 a h \le 12$ and $h \le a / 2$:
+
+```rust
+use brightkiln::num::optimize::{self, Limits, Search};
+
+let limits = Limits::new()
+    .between(&[0.0, 0.0], &[f64::INFINITY, f64::INFINITY])
+    .linear(&[0.5, -1.0], 0.0, f64::INFINITY)                      // h is at most a / 2
+    .condition(|b| b[0] * b[0] + 4.0 * b[0] * b[1], f64::NEG_INFINITY, 12.0);
+let box_ = optimize::minimize_within(|b| -b[0] * b[0] * b[1], &[1.0, 0.5], &limits, &Search::default()).unwrap();
+assert!((box_.x[0] - 2.0).abs() < 1e-6 && (box_.x[1] - 1.0).abs() < 1e-6);
+```
+
+```python
+from brightkiln import num
+
+inf = float("inf")
+box = num.optimize.minimize_within(
+    lambda b: -b[0] * b[0] * b[1], [1, 0.5], low=0,
+    linear=[([0.5, -1], 0, inf)],                         # h is at most a / 2
+    conditions=[(lambda b: b[0] * b[0] + 4 * b[0] * b[1], -inf, 12)])
+assert num.allclose(box.x, [2, 1])
+```
+
+Limits that leave no place at all are an error that says which ones are against each other. In C they are a `BkLimits`, whose `conditions` are functions.
+
+## Differential equations
+
+When it is known how quickly things change, and not where that leads, there is `ode`. It follows any number of values $y$ from one time to another:
+
+$$\frac{dy}{dt} = f(t, y), \qquad y(t_0) = y_0$$
+
+A ball in the air has a height and a speed. The height changes by the speed, and the speed by gravity and by the drag of the air, $-9.81 - 0.01\, v \lvert v \rvert$. An
+event is when something goes through 0, such as the height:
+
+```rust
+use brightkiln::num::ode::{self, Event, Solving};
+
+let fly = |_: f64, y: &[f64], change: &mut [f64]| {
+    change[0] = y[1];
+    change[1] = -9.81 - 0.01 * y[1] * y[1].abs();
+};
+let lands = Event::new(|_, y| y[0]).falling().stops();
+let ball = ode::solve(fly, 0.0, 60.0, &[0.0, 20.0], &Solving { events: vec![lands], ..Default::default() }).unwrap();
+assert!(ball.stopped && (ball.events[0].time - 3.735).abs() < 1e-3);
+assert!(ball.at(1.0).unwrap()[0] > 13.0);                          // the height at any time between
+```
+
+```python
+from brightkiln import num
+
+def fly(t, y):
+    return [y[1], -9.81 - 0.01 * y[1] * abs(y[1])]
+
+lands = num.ode.Event(lambda t, y: y[0], "falling", stops=True)
+ball = num.ode.solve(fly, 0, 60, [0, 20], events=[lands])
+assert ball.stopped and abs(ball.end_time - 3.735) < 1e-3
+assert ball.at(1)[0] > 13                                 # the height at any time between
+```
+
+```c
+#include <math.h>
+#include "brightkiln.h"
+
+static void fly(double t, const double *y, size_t n, double *change, void *user) {
+  (void)t, (void)n, (void)user;
+  change[0] = y[1];
+  change[1] = -9.81 - 0.01 * y[1] * fabs(y[1]);
+}
+
+static double height(double t, const double *y, size_t n, void *user) {
+  (void)t, (void)n, (void)user;
+  return y[0];
+}
+
+int main(void) {
+  const BkEvent lands = {height, NULL, BK_EVENT_FALLING, 1};        /* 1: it ends there */
+  const BkSolving how = {.events = &lands, .n_events = 1};
+  const double start[2] = {0, 20};
+  BkSolution *ball = NULL;
+  BkSolutionInfo info = {0};
+  double y[2] = {0};
+  int32_t ok = bk_ode_solve(fly, NULL, 0, 60, start, 2, &how, &ball);
+  if (ok >= 0) ok = bk_solution_info(ball, &info);
+  if (ok >= 0) ok = bk_solution_at(ball, 1, y);
+  bk_solution_free(ball);
+  return ok >= 0 && info.stopped && fabs(info.end - 3.735) < 1e-3 && y[0] > 13 ? 0 : 1;
+}
+```
+
+The steps are as long as the exactness asked for allows (`within`, a part of each value, is $10^{-8}$). Some equations hold something that would settle in an instant beside what is of interest;
+these are called stiff, and another method takes over by itself. `motion` is for planets, pendulums and whatever else moves
+without friction: it keeps the energy $\frac{1}{2} v^2 + U(x)$ over millions of rounds, where others lose or gain a little in each.
+
 ## Curves
 
 A `Spline` is a smooth curve through points, one `y` for each `x`. The cubic one is the smoothest; the monotone one never goes beyond
@@ -491,6 +896,152 @@ int main(void) {
   return ok >= 0 && at == 120 && slope > 0 ? 0 : 1;
 }
 ```
+
+## Points and shapes
+
+`geometry` is for points on a plane and in space. What it says about which way three points turn is never wrong by rounding, and everything else stands on that: hulls, triangles and
+combined shapes come out whole for any points, also for those in a line or on a circle.
+
+```rust
+use brightkiln::num::geometry::{self, Combine, Corners, Neighbours};
+use brightkiln::num::random::Generator;
+
+// stars that are nowhere nearer than 20 to each other, the one nearest to the middle, and all of them joined to triangles
+let stars = geometry::scatter(&mut Generator::new(1), [0.0, 0.0], [640.0, 480.0], 20.0).unwrap();
+let near = Neighbours::new(&stars).unwrap().nearest([320.0, 240.0]).unwrap();
+assert!(near.distance < 20.0);
+let net = geometry::triangulate(&stars).unwrap();
+assert!(net.triangles.len() > stars.len());
+
+// a wall with a window cut out, 0.1 thicker all around, and in triangles for drawing
+let wall = vec![[0.0, 0.0], [6.0, 0.0], [6.0, 3.0], [0.0, 3.0]];
+let window = vec![[1.0, 1.0], [2.0, 1.0], [2.0, 2.0], [1.0, 2.0]];
+let left = geometry::combine(&[wall], &[window], Combine::Subtract).unwrap();
+assert_eq!(geometry::area(&left), 17.0);
+let thicker = geometry::grow(&left, 0.1, Corners::Sharp).unwrap();
+assert!((geometry::area(&thicker) - (6.2 * 3.2 - 0.8 * 0.8)).abs() < 1e-9);
+assert_eq!(geometry::triangulate_outlines(&left).unwrap().len(), 8);
+```
+
+```python
+from brightkiln import num
+
+# stars that are nowhere nearer than 20 to each other, the one nearest to the middle, and all of them joined to triangles
+stars = num.geometry.scatter(num.random.Generator(1), (0, 0), (640, 480), 20)
+which, far = num.geometry.Neighbours(stars).nearest((320, 240))
+assert far < 20
+net = num.geometry.triangulate(stars)
+assert len(net.triangles) > len(stars)
+
+# a wall with a window cut out, 0.1 thicker all around, and in triangles for drawing
+wall = [(0, 0), (6, 0), (6, 3), (0, 3)]
+window = [(1, 1), (2, 1), (2, 2), (1, 2)]
+left = num.geometry.combine([wall], [window], "subtract")
+assert num.geometry.area(left) == 17
+thicker = num.geometry.grow(left, 0.1, "sharp")
+assert abs(num.geometry.area(thicker) - (6.2 * 3.2 - 0.8 * 0.8)) < 1e-9
+assert len(num.geometry.triangulate_outlines(left)) == 8
+```
+
+```c
+#include "brightkiln.h"
+
+int main(void) {
+  /* shapes are all their corners one after the other, and how many each outline has */
+  const double wall[8] = {0, 0, 6, 0, 6, 3, 0, 3}, window[8] = {1, 1, 2, 1, 2, 2, 1, 2};
+  const size_t corners[2] = {4, 2}, one = 1;
+  const int64_t four = 4;
+  BkArray *a = NULL, *b = NULL, *n = NULL, *left = NULL, *counts = NULL;
+  double area = 0;
+  int32_t ok = bk_array_new(BK_DTYPE_F64, corners, 2, wall, &a);
+  if (ok >= 0) ok = bk_array_new(BK_DTYPE_F64, corners, 2, window, &b);
+  if (ok >= 0) ok = bk_array_new(BK_DTYPE_I64, &one, 1, &four, &n);
+  if (ok >= 0) ok = bk_geometry_combine(a, n, b, n, BK_COMBINE_SUBTRACT, &left, &counts);
+  if (ok >= 0) ok = bk_geometry_area(left, counts, &area);
+  bk_array_free(a);
+  bk_array_free(b);
+  bk_array_free(n);
+  bk_array_free(left);
+  bk_array_free(counts);
+  return ok >= 0 && area == 17 ? 0 : 1;
+}
+```
+
+| For | Call |
+|---|---|
+| the outline of points, on a plane and in space | `hull`, `hull_3` |
+| what is near to what | `Neighbours`: `nearest`, `within`, `pairs` |
+| triangles between points, and in any outline with holes | `triangulate`, `triangulate_with`, `triangulate_outlines` |
+| the part of a field that is nearest to each point | `voronoi` |
+| shapes joined, overlapped, subtracted; crossings taken out | `combine`, `untangle` |
+| larger or smaller by a distance, with round, sharp or cut corners | `grow` |
+| how large, and whether a place is inside | `area`, `inside` |
+
+An outline is a list of corners, and a shape a list of outlines: one in another is a hole. The area of an outline is $\frac{1}{2} \sum_i (x_i y_{i+1} - x_{i+1} y_i)$, which
+is below 0 for a hole, so the areas of a shape's outlines add up.
+
+## Surfaces and contour lines
+
+Measured at a few scattered places, what is it like between them? A `Surface` goes through the values, `flat` in triangles or `smooth`, and `grid` gives a table of it, which a
+chart shows as a heat map with lines of equal height.
+
+```rust
+use brightkiln::num::chart::{Chart, Series};
+use brightkiln::num::interpolate::Surface;
+
+// how hot a shelf is at five places, over its width and depth
+let places = [[0.0, 0.0], [60.0, 0.0], [60.0, 40.0], [0.0, 40.0], [30.0, 20.0]];
+let shelf = Surface::smooth(&places, &[1030.0, 1034.0, 1046.0, 1044.0, 1040.0]).unwrap();
+assert!((shelf.at([30.0, 20.0]).unwrap() - 1040.0).abs() < 1e-9 && shelf.at([70.0, 0.0]).is_none());
+
+let (x, y): (Vec<f64>, Vec<f64>) = ((0..=60).map(f64::from).collect(), (0..=40).map(f64::from).collect());
+let table = shelf.grid(&x, &y).unwrap();
+let mut chart = Chart::new();
+chart.add(Series::heat_map(&table).extent(-0.5, 60.5, -0.5, 40.5)).unwrap();
+chart.add(Series::contours(&table, &[1035.0, 1040.0, 1045.0]).extent(-0.5, 60.5, -0.5, 40.5)).unwrap();
+assert!(chart.to_svg().starts_with("<svg"));
+```
+
+```python
+from brightkiln import num
+
+# how hot a shelf is at five places, over its width and depth
+places = [(0, 0), (60, 0), (60, 40), (0, 40), (30, 20)]
+shelf = num.interpolate.Surface(places, [1030, 1034, 1046, 1044, 1040], smooth=True)
+assert abs(shelf(30, 20) - 1040) < 1e-9
+
+table = shelf.grid(num.arange(61.0), num.arange(41.0))
+chart = num.Chart("The shelf", xlabel="width", ylabel="depth")
+chart.heat_map(table, extent=(-0.5, 60.5, -0.5, 40.5)).contours(table, [1035, 1040, 1045], extent=(-0.5, 60.5, -0.5, 40.5))
+assert chart.to_svg().startswith("<svg")
+```
+
+```c
+#include <math.h>
+#include "brightkiln.h"
+
+int main(void) {
+  const double places[10] = {0, 0, 60, 0, 60, 40, 0, 40, 30, 20}, heat[5] = {1030, 1034, 1046, 1044, 1040}, middle[2] = {30, 20};
+  const size_t table[2] = {5, 2}, five = 5, one[2] = {1, 2};
+  BkArray *p = NULL, *v = NULL, *at = NULL, *got = NULL;
+  BkScattered *shelf = NULL;
+  double t = 0;
+  int32_t ok = bk_array_new(BK_DTYPE_F64, table, 2, places, &p);
+  if (ok >= 0) ok = bk_array_new(BK_DTYPE_F64, &five, 1, heat, &v);
+  if (ok >= 0) ok = bk_array_new(BK_DTYPE_F64, one, 2, middle, &at);
+  if (ok >= 0) ok = bk_scattered_new(p, v, 1, &shelf);              /* 1: smooth */
+  if (ok >= 0) ok = bk_scattered_at(shelf, at, &got);
+  if (ok >= 0) ok = bk_array_read(got, &t, sizeof t);
+  bk_scattered_free(shelf);
+  bk_array_free(p);
+  bk_array_free(v);
+  bk_array_free(at);
+  bk_array_free(got);
+  return ok >= 0 && fabs(t - 1040) < 1e-9 ? 0 : 1;
+}
+```
+
+`geometry::contours` gives the lines themselves, as points to draw or count with.
 
 ## Charts
 
@@ -552,4 +1103,5 @@ int main(void) {
   times brightkiln's, and `scripts/report.py bench` makes charts of what it prints.
 - An array too large for memory is an error and not a crash, and so is any shape, number or file that makes no sense.
 - Whole numbers in arrays have up to 64 bits, floats 32 or 64. Dates, texts and tables with named columns are not here.
-- Fitting curves of any form, differential equations, sparse matrices and derivatives worked out by the library are planned for 0.40: see the [roadmap](../ROADMAP.md).
+- The steps of a sparse solver, a search and a differential equation end where the exactness that was asked for is reached, or with an error; none gives a number that only looks like a result.
+- Triangles are for a plane: there are none in space (tetrahedra). Linear programming, a search for the least of all valleys, and clustering are not here.

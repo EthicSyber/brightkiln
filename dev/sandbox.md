@@ -2897,6 +2897,13 @@ GitHub). None of this applies on the maintainer's Mac.
 - In Markdown, `$$` at the start of a line opens a block (`Kind::Formula`) that turns into a paragraph if nothing ends it or if there is text after its end.
 - `tests/support/formula_checks.rs` is for the test and the fuzz target `web_formula`: `BK_FORMULAS=300000 BK_SEED=1 cargo test --no-default-features --features html --test web_formula any_formula` runs many random ones.
 
+## The second numerics guide, demo and benches (0.40 13a)
+
+- The numerics guide's formulas go through `web.Markdown(formulas=True)` on the website and through GitHub's own typesetting there: keep to commands that both know, and look at both.
+  rustdoc shows the guide nowhere, it only runs its examples.
+- The demo's cost chart showed that contours with a colour of their own stretched the colours of the heat map below: now only contours that show their levels by colour have a say in them (`by_level` in `src/num/chart/plan.rs`).
+- Python and C run `target/release`'s library and the Rust demo a debug build of its own: after a change in `src/`, build the release library before comparing the three.
+
 ## Releases (0.36.1, 0.37.0, 0.38.0, 0.39.0)
 
 - The version number is in `Cargo.toml`, `Cargo.lock`, `python/brightkiln/__init__.py` and `bk_version` in `src/lib.rs` (`test_core.py`
