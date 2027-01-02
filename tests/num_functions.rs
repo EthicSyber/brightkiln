@@ -88,9 +88,10 @@ fn ulp(y: f64) -> f64 {
 #[test]
 fn no_function_of_the_system_is_used() {
     fn look(dir: &std::path::Path, seen: &mut usize) {
-        // (names that `num` has too are not looked for as methods: an array's `exp`, a generator's `gamma`)
-        let methods = ["powi(", "powf(", ".sin_cos()", ".exp_m1()", ".ln_1p()", ".log10()", ".atan2("];
-        let paths = "sin cos tan asin acos atan atan2 sinh cosh tanh asinh acosh atanh exp exp2 exp_m1 ln ln_1p log log2 log10 cbrt hypot";
+        // (names that `num` has too are not looked for as methods: an array's `exp`, a generator's `gamma`. `powi` and `powf` are also
+        // the names of `autodiff::Scalar`'s own, which has to be called as `T::powf(x, y)` here, as `T::atan2(y, x)` and `T::sin_cos(x)` have.)
+        let methods = [".powi(", ".powf(", ".sin_cos()", ".exp_m1()", ".ln_1p()", ".log10()", ".atan2("];
+        let paths = "sin cos tan asin acos atan atan2 sinh cosh tanh asinh acosh atanh powi powf exp exp2 exp_m1 ln ln_1p log log2 log10 cbrt hypot";
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
             if path.is_dir() {

@@ -136,7 +136,7 @@ macro_rules! functions {
                     2 => self * self,
                     3 => self * self * self,
                     -1 => Self::constant(1.0) / self,
-                    _ => self.powf(f64::from(n)),
+                    _ => Self::powf(self, f64::from(n)),
                 }
             }
             /// The length of the vector from `(0, 0)` to `(self, y)`, without overflow on the way.
@@ -252,10 +252,10 @@ macro_rules! functions {
                 self.two(y, h, lengths(self.value, y.value, h))
             }
             fn atan2(self, x: Self) -> Self {
-                self.two(x, self.value.atan2(x.value), turns(self.value, x.value))
+                self.two(x, T::atan2(self.value, x.value), turns(self.value, x.value))
             }
             fn sin_cos(self) -> (Self, Self) {
-                let (s, c) = self.value.sin_cos();
+                let (s, c) = T::sin_cos(self.value);
                 (self.one(s, c), self.one(c, -s))
             }
             $(#[inline]
@@ -369,7 +369,7 @@ functions! {
 /// `x` to the power `y`: for a `y` that carries nothing, by the way that asks for no logarithm.
 fn pow<T: Scalar>(x: T, y: T) -> T {
     if (y - y.value()).is_nothing() {
-        x.powf(y.value())
+        T::powf(x, y.value())
     } else {
         x.pow(y)
     }
