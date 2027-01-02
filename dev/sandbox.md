@@ -2913,3 +2913,14 @@ GitHub). None of this applies on the maintainer's Mac.
 - The version numbers were 0.36.1 since item 2, as the tag has to match `Cargo.toml`: a release after an rc changes only text.
 - `site/home.html` names versions as `{{release["X.Y.Z"]}}`, which takes the name from ROADMAP.md: add the version there first.
 - A file on PyPI cannot be replaced: what is found after the approval goes into the next version.
+
+## Terminals (0.41)
+
+- Two signal handlers at once do not fit on the 8 KB stack that Rust keeps for them: the registers saved for one take up to 11 KB on processors with AVX-512 or AMX (Ctrl+Z, then SIGCONT on top of it, was a crash). So only the handlers of
+  crashes have `SA_ONSTACK`.
+- `tests/term_session.rs` is the test, a small shell with job control, and the programs, all in one file without a harness: a program whose parent is no such shell cannot be stopped (the system drops SIGTSTP for it), and one in
+  libtest's threads cannot end as it should. `cargo test --test term_session -- <part of a case's name>` runs some of them.
+- In the sandbox, killing the shell of a pseudo-terminal does not close it for the program; letting go of its main side does, as when a window is closed.
+- macOS does not wake a program that waits in `select` when it goes on after `kill -STOP`, though it has a handler for SIGCONT (the Mac's first run of piece 1: "Resumed" never came). So there the
+  wait is cut in halves of a second, and each time the terminal's modes are looked at: a shell that took over has changed them.
+- On macOS `poll` refuses `/dev/tty`; `select` takes it. `tcgetattr` there shows `PENDIN`, which the system sets by itself.

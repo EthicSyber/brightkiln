@@ -1,4 +1,13 @@
 # Changelog
+## 0.41.0 (unreleased)
+
+### Terminals
+
+- `term::Terminal`: programs that run in a terminal (Rust; C and Python follow in this version). It gives them keys as they are pressed, a screen of their own and the terminal's
+  size, and puts the terminal back as it was however they end: at the end of `main` or by `exit`, a panic (whose message is then readable), Ctrl+C, a request to end, or a crash. Ctrl+Z and `fg`
+  work as in any other program, also while it is busy. `run` hands the terminal to another program, such as an editor, and `outside` to ordinary output. It is found also
+  when input and output are files or pipes. `term::size` tells a program that only prints how wide its lines may be. macOS and Linux for now.
+
 ## 0.40.0 (2027-01-02)
 
 Numerics II: solvers, geometry and signals. brightkiln solves large sparse equations and differential ones, works out exact slopes, fits curves to

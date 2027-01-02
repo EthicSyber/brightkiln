@@ -23,7 +23,8 @@ fi
 if [ "$(uname)" = "Linux" ] && ! printf '#include <xcb/xcb.h>\n#include <X11/Xlib.h>\n' | cc -fsyntax-only -x c - 2>/dev/null; then
   echo "platform: Linux skipped (libxcb1-dev and libx11-dev are not installed)"
 elif [ "$(uname)" = "Linux" ]; then
-  { consts src/platform/watch/inotify.rs ""; consts src/platform/xcb.rs "BUTTON_RELEASE_AND_MOTION"; } > "$tmp/linux.h"
+  { consts src/platform/watch/inotify.rs ""; consts src/platform/xcb.rs "BUTTON_RELEASE_AND_MOTION";
+    sed 's/^pub const/const/; s/: usize/: u32/' src/platform/terminal/linux.rs > "$tmp/term.rs"; consts "$tmp/term.rs" ""; } > "$tmp/linux.h"
   cc -std=gnu11 -fsyntax-only -Wall -Wextra -Werror "-DBK_RUST_CONSTS=\"$tmp/linux.h\"" tests/c/platform_linux_decls.c
   echo "platform: Linux's declarations match the C library's headers ($(grep -c _Static_assert "$tmp/linux.h") constants)"
 else
@@ -31,7 +32,9 @@ else
 fi
 
 if [ "$(uname)" = "Darwin" ]; then
-  cc -std=gnu11 -Wall -Wextra -Werror tests/c/platform_mac_decls.c -framework CoreServices -framework CoreGraphics -framework CoreFoundation \
+  sed 's/^pub const/const/; s/: usize/: u32/' src/platform/terminal/macos.rs > "$tmp/term.rs"
+  consts "$tmp/term.rs" "" > "$tmp/mac.h"
+  cc -std=gnu11 -Wall -Wextra -Werror "-DBK_RUST_CONSTS=\"$tmp/mac.h\"" tests/c/platform_mac_decls.c -framework CoreServices -framework CoreGraphics -framework CoreFoundation \
     -o "$tmp/mac"
   "$tmp/mac"
   cc -Wall -Wextra -Werror -fobjc-arc tests/c/platform_mac_decls.m -framework AppKit -o "$tmp/mac_m"

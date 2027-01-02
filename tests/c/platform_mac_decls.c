@@ -8,6 +8,11 @@
 #include <time.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <errno.h>
+#include <signal.h>
+#include <sys/ioctl.h>
+#include <termios.h>
+#include BK_RUST_CONSTS
 
 #define SIG(f, ...) _Static_assert(__builtin_types_compatible_p(__typeof__(&f), __VA_ARGS__), #f " has another type")
 #define SIZE(t, n) _Static_assert(sizeof(t) == (n), #t " is not " #n " bytes")
@@ -46,5 +51,39 @@ SIG(CGDisplayCopyColorSpace, CGColorSpaceRef (*)(CGDirectDisplayID));
 SIG(CGColorSpaceCopyICCData, CFDataRef (*)(CGColorSpaceRef));
 SIG(CFDataGetLength, CFIndex (*)(CFDataRef));
 SIG(CFDataGetBytePtr, const UInt8 *(*)(CFDataRef));
+
+/* terminal/unix.rs and terminal/macos.rs: signals and modes come from the Rust file; here the structures and functions */
+#include <signal.h>
+#include <stdlib.h>
+#include <sys/ioctl.h>
+#include <sys/select.h>
+#include <termios.h>
+SIG(tcgetattr, int (*)(int, struct termios *));
+SIG(tcsetattr, int (*)(int, int, const struct termios *));
+SIG(tcgetpgrp, pid_t (*)(int));
+SIG(getpgrp, pid_t (*)(void));
+SIG(getpid, pid_t (*)(void));
+SIG(pthread_sigmask, int (*)(int, const sigset_t *, sigset_t *));
+SIG(raise, int (*)(int));
+SIG(kill, int (*)(pid_t, int));
+SIG(atexit, int (*)(void (*)(void)));
+_Static_assert(sizeof(pid_t) == 4 && sizeof(struct winsize) == 8 && offsetof(struct winsize, ws_row) == 0 &&
+               offsetof(struct winsize, ws_col) == 2 && offsetof(struct winsize, ws_xpixel) == 4 &&
+               offsetof(struct winsize, ws_ypixel) == 6, "winsize");
+_Static_assert(sizeof(void *) == sizeof(SIG_DFL) && EIO == 5 && ENXIO == 6, "handlers, errors");
+/* (sigaction, sigemptyset and sigaddset are macros too, and sigemptyset's type is checked by calling it) */
+_Static_assert(__builtin_types_compatible_p(__typeof__(&(sigaction)), int (*)(int, const struct sigaction *, struct sigaction *)), "sigaction");
+_Static_assert(__builtin_types_compatible_p(__typeof__(&(sigemptyset)), int (*)(sigset_t *)), "sigemptyset");
+_Static_assert(__builtin_types_compatible_p(__typeof__(&(sigaddset)), int (*)(sigset_t *, int)), "sigaddset");
+SIG(ioctl, int (*)(int, unsigned long, ...));
+SIG(__error, int *(*)(void));
+SIG(select, int (*)(int, fd_set *, fd_set *, fd_set *, struct timeval *));
+_Static_assert(TIOCGWINSZ == 0x40087468, "TIOCGWINSZ");
+SIZE(fd_set, 128);
+_Static_assert(FD_SETSIZE == 1024 && sizeof(struct timeval) == 16 && offsetof(struct timeval, tv_usec) == 8, "select");
+_Static_assert(sizeof(struct termios) == 72 && offsetof(struct termios, c_lflag) == 24 && offsetof(struct termios, c_cc) == 32 &&
+               NCCS == 20 && offsetof(struct termios, c_ispeed) == 56, "termios");
+_Static_assert(sizeof(sigset_t) == 4 && sizeof(struct sigaction) == 16 && offsetof(struct sigaction, sa_mask) == 8 &&
+               offsetof(struct sigaction, sa_flags) == 12, "sigaction");
 
 int main(void) { return 0; }

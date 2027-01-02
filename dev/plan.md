@@ -1,12 +1,36 @@
-# The current version: 0.40
+# The current version: 0.41
 
 The versions after this one are in [ROADMAP.md](../ROADMAP.md). Each piece is one chat; its CHANGELOG bullet says what
 it did.
 
-The pieces of 0.39, 0.38 and 0.37 are below 0.40's.
+The pieces of 0.40, 0.39, 0.38 and 0.37 are below 0.41's.
 
 0.36.1 is released (v0.36.1, 8b21346). The pieces of 0.35 and 0.36 are in the CHANGELOG, grouped by area; their open points
 are below.
+
+## Pieces of 0.41, Terminal I
+
+The proposal was approved 2027-01-02, with five additions (Markdown, charts, command-line options, small touches, apps of a few lines). Base: v0.40.0 (902a1cc). Everything is in `brightkiln::term`, always built, with no new
+dependency. Decided: Ctrl+C ends a program unless it asks for the key (in a UI app it copies, and with nothing selected asks the app to quit); only terminals that understand xterm's codes, no terminfo;
+over SSH the clipboard is written, never read; the image editor has to open and pass its scripts in a terminal, but gets no layout for small screens; terminals on Windows later.
+
+1. **The terminal itself** (written): `term::Terminal`, on `src/platform/terminal/`. For piece 2: `wait_raw` gives bytes, and a `wait` that gives keys goes beside it. What is sent at the start and the end is fixed in a `Restore` that handlers
+   read, so a mode asked for later (mouse, paste, kitty's keys) needs a new `Restore` put in place of the old one, which is freed only when no handler is at work (`BUSY`). kitty's keys send Ctrl+C as a sequence, not as a
+   signal: with `signal_keys` it has to be raised by hand. Typed-ahead mouse reports have to be thrown away at the end (`tcflush`). For piece 8: Python has a SIGINT handler of its own, which stays.
+2. **Input**, and asking the terminal what it can do, its light or dark background included.
+3. **The screen of cells**, colours, sending only changes; apps of a few live lines; plain styled output and progress; links, title, notices.
+4. **Pictures**: kitty, sixel, iTerm, half-blocks.
+5. **Recordings** and playback.
+6. **Command-line options and prompts**. The demos read their options by hand (`demos/common/demo_common.rs`).
+7. **Markdown and charts** in the terminal, on `web::markdown` and `num::chart`'s plan.
+8. **C and Python** for 1 to 7; then `test_all.sh` on the Mac.
+9. **The UI toolkit in cells**: measuring, sizes as theme settings, terminal themes. A trial at 64 by 24 had layout, menus, lists and text fields right; about 25 sizes are fixed in pixels (`DIALOG_MARGIN`, `FIT_WIDTH`, ...), and `fontgen` maps
+   nothing above U+FFFE, so widths have to come from `unicode::cluster_width`.
+10. **The renderer for cells**, with marks for checkboxes, sliders and the rest; viewports as pictures.
+11. **UI apps in a terminal**, with the same app scripts.
+12. **The system clipboard** on macOS, Linux and Windows.
+13. **C and Python** for 9 to 12; then `test_all.sh` on the Mac.
+14. **Guide, tutorial chapter, demo** (a kiln monitor with a live chart), benches, the release.
 
 ## Pieces of 0.40, Numerics II
 

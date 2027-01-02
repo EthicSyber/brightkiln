@@ -180,3 +180,8 @@ required-features = ["gpu", "window"]
 name = "window_loop"
 harness = false
 required-features = ["window"]
+
+# Programs started, stopped and ended in terminals of their own, by a small shell: this file is all three.
+[[test]]
+name = "term_session"
+harness = false

@@ -38,6 +38,39 @@ mod posix_tz;
 // The system's own calls are declared in here; they are not part of the C interface (cbindgen: ignore)
 /// cbindgen:ignore
 mod system_tz;
+// The system's own calls are declared in here; they are not part of the C interface (cbindgen: ignore). Linux numbers
+// signals and modes differently on its rarer processors, so those are left out.
+/// cbindgen:ignore
+#[cfg(any(
+    target_os = "macos",
+    all(
+        target_os = "linux",
+        any(
+            target_arch = "x86_64",
+            target_arch = "aarch64",
+            target_arch = "x86",
+            target_arch = "arm",
+            target_arch = "riscv64"
+        )
+    )
+))]
+#[path = "terminal/unix.rs"]
+pub(crate) mod terminal;
+#[cfg(not(any(
+    target_os = "macos",
+    all(
+        target_os = "linux",
+        any(
+            target_arch = "x86_64",
+            target_arch = "aarch64",
+            target_arch = "x86",
+            target_arch = "arm",
+            target_arch = "riscv64"
+        )
+    )
+)))]
+#[path = "terminal/none.rs"]
+pub(crate) mod terminal;
 mod time_zone;
 mod tzif;
 mod watch;

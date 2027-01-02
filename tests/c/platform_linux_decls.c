@@ -11,6 +11,9 @@
 #include <sys/inotify.h>
 #include <unistd.h>
 #include <xcb/xcb.h>
+#include <signal.h>
+#include <sys/ioctl.h>
+#include <termios.h>
 #include BK_RUST_CONSTS
 
 #define SAME(f, ...) _Static_assert(__builtin_types_compatible_p(__typeof__(&f), __VA_ARGS__), #f " has another type")
@@ -121,3 +124,34 @@ SAME(dlopen, void *(*)(const char *, int));
 SAME(dlsym, void *(*)(void *, const char *));
 _Static_assert(sizeof(Time) == sizeof(unsigned long) && sizeof(Bool) == 4 && RTLD_NOW == 2, "Xlib and dl");
 _Static_assert(XC_hand2 == 60 && XC_circle == 24, "the cursor font");
+
+/* terminal/unix.rs and terminal/linux.rs: signals and modes come from the Rust file; here the structures and functions */
+#include <signal.h>
+#include <stdlib.h>
+#include <sys/ioctl.h>
+#include <sys/select.h>
+#include <termios.h>
+SAME(tcgetattr, int (*)(int, struct termios *));
+SAME(tcsetattr, int (*)(int, int, const struct termios *));
+SAME(tcgetpgrp, pid_t (*)(int));
+SAME(getpgrp, pid_t (*)(void));
+SAME(getpid, pid_t (*)(void));
+SAME(pthread_sigmask, int (*)(int, const sigset_t *, sigset_t *));
+SAME(raise, int (*)(int));
+SAME(kill, int (*)(pid_t, int));
+SAME(atexit, int (*)(void (*)(void)));
+_Static_assert(sizeof(pid_t) == 4 && sizeof(struct winsize) == 8 && offsetof(struct winsize, ws_row) == 0 &&
+               offsetof(struct winsize, ws_col) == 2 && offsetof(struct winsize, ws_xpixel) == 4 &&
+               offsetof(struct winsize, ws_ypixel) == 6, "winsize");
+_Static_assert(sizeof(void *) == sizeof(SIG_DFL) && EIO == 5 && ENXIO == 6, "handlers, errors");
+SAME(sigaction, int (*)(int, const struct sigaction *, struct sigaction *));
+SAME(sigemptyset, int (*)(sigset_t *));
+SAME(sigaddset, int (*)(sigset_t *, int));
+SAME(ioctl, int (*)(int, unsigned long, ...));
+_Static_assert(__builtin_types_compatible_p(__typeof__(__errno_location()), int *), "__errno_location"); /* (its own type says "const" too) */
+_Static_assert(TIOCGWINSZ == 0x5413 && POLLOUT == 4, "TIOCGWINSZ, POLLOUT");
+_Static_assert(sizeof(struct termios) == 60 && offsetof(struct termios, c_lflag) == 12 && offsetof(struct termios, c_line) == 16 &&
+               offsetof(struct termios, c_cc) == 17 && NCCS == 32 && offsetof(struct termios, c_ispeed) == 52, "termios");
+_Static_assert(sizeof(sigset_t) == 128 && offsetof(struct sigaction, sa_mask) == sizeof(void *) &&
+               offsetof(struct sigaction, sa_flags) == sizeof(void *) + 128 &&
+               offsetof(struct sigaction, sa_restorer) == (sizeof(void *) == 8 ? 144 : 136), "sigaction");

@@ -1,7 +1,9 @@
-# piece 0.40 13b, the release: version 0.40.0, the changelog, README, roadmap, home page and notes
-features gpu
-c abi_smoke.c
-pytest test_core.py
-pytest test_wheel.py
+# piece 0.41 1, the terminal itself: term::Terminal, put back however a program ends
+decls platform
+lib term
+lib platform
+doc term
+test term_session
+test api_conventions
 pytest test_docs.py
 pytest test_site.py

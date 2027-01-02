@@ -56,6 +56,7 @@
 //!   linear algebra, from solving equations to eigenvalues; Fourier transforms and convolution;
 //!   random numbers, statistics and noise; and roots, minimization, integrals, splines and Bézier curves;
 //!   and charts of all of it.
+//! - **Terminals.** [`term`]: programs that run in a terminal, which is put back as it was however they end.
 //! - **The system.** [`platform`]: the local time zone, asked of the operating system.
 //! - **Audio** (`audio` feature). The `audio` module: decoding many file formats, buffers, synthesis, effects, a
 //!   mixer with buses and voices, streaming and a soundboard, played through the system's sound output.
@@ -307,6 +308,7 @@ pub mod present;
 pub mod rng;
 pub mod sprite;
 mod surface;
+pub mod term;
 pub mod text;
 pub mod tile_collide;
 pub mod tiles;

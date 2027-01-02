@@ -129,7 +129,9 @@ Each version is about five pieces, agreed at its start; the order can change as 
   and the same app scripts, and viewports show as pictures. macOS and Linux first; the platform part (terminal modes,
   signals, size) is one module beside 0.36's platform services, so Windows (console, ConPTY) is added there alone.
   And the system clipboard as a platform service (with the primary selection on Linux), so that copy and paste work in
-  every app without a clipboard hook of its own.
+  every app without a clipboard hook of its own. What command-line tools need comes with it: options with their
+  `--help`, prompts, styled output and live progress, programs of a few live lines under the prompt, links, titles and
+  notices, and Markdown and charts drawn with characters.
 - **0.42.0, Terminal II: embedded terminal**: a terminal emulator inside brightkiln apps: a VT/xterm parser (the
   ECMA-48 state machine; CSI, OSC and DCS sequences; SGR; modes; the alternate screen), a screen with scrollback that
   reflows on resize, selection and copy, and a pseudo-terminal running a shell or a program (resizing, signals, exit
