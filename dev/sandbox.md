@@ -2904,7 +2904,7 @@ GitHub). None of this applies on the maintainer's Mac.
 - The demo's cost chart showed that contours with a colour of their own stretched the colours of the heat map below: now only contours that show their levels by colour have a say in them (`by_level` in `src/num/chart/plan.rs`).
 - Python and C run `target/release`'s library and the Rust demo a debug build of its own: after a change in `src/`, build the release library before comparing the three.
 
-## Releases (0.36.1, 0.37.0, 0.38.0, 0.39.0)
+## Releases (0.36.1, 0.37.0, 0.38.0, 0.39.0, 0.40.0)
 
 - The version number is in `Cargo.toml`, `Cargo.lock`, `python/brightkiln/__init__.py` and `bk_version` in `src/lib.rs` (`test_core.py`
   and `test_wheel.py` compare them).

@@ -1,5 +1,14 @@
 # Changelog
-## 0.40.0 (unreleased)
+## 0.40.0 (2027-01-02)
+
+Numerics II: solvers, geometry and signals. brightkiln solves large sparse equations and differential ones, works out exact slopes, fits curves to
+measured values and finds the best within limits. It joins points to triangles, combines and grows shapes, lays surfaces through scattered values, and filters
+and tracks signals. All of that is there from Rust, C and Python, with the same bits on every system, and still with nothing to install. Markdown learns formulas,
+and the numerics guide uses them. Nothing has to be changed in programs that used 0.39.
+
+### Moving from 0.39
+
+- Rust, C, Python: nothing to change. Formulas in Markdown are off unless asked for.
 
 ### Numerics
 
@@ -44,6 +53,11 @@
 - Formulas in Markdown: with `Markdown::formulas(true)` (`BK_MARKDOWN_FORMULAS` in C, `web.Markdown(formulas=True)` in Python), `$x^2$` and `$$x^2$$` are read in TeX's notation and written as MathML, which browsers show without a
   script. Fractions, roots, sums, matrices, equations under each other and some 300 signs can be written; prices stay prices. One that cannot be read is shown as it is written and says what is wrong. They come through a
   `Sanitizer` whole. `web::formula::mathml` (`bk_formula_to_mathml`, `web.formula`) does it for a single one.
+
+### Project
+
+- Roadmap: a third numerics version, Numerics III (0.54: linear programming, global search, clustering, principal components and small models that
+  learn), before the gameplay systems; every later version moves up by one. 3D physics (0.52) gains tetrahedra and solvers for heat, waves and fluids.
 
 ## 0.39.0 (2027-01-01)
 

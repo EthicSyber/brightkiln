@@ -102,21 +102,18 @@ docs and a demo.
   splines and Bézier paths, which 0.43's curves use; charts of five kinds with logarithmic axes and error bars, on both renderers,
   in the UI, as SVG and PNG. Checked against NumPy, SciPy and exact values. C and Python; a guide, a tutorial chapter and the
   firing_lab demo in the three languages. On the way, bodies and characters stopped sticking to what they touch.
+- **0.40.0, Numerics II: solvers, geometry and signals** (done): what later versions build on, with the same bits on every system as
+  Numerics I. Sparse matrices with solvers at once and step by step; exact slopes of functions written as ordinary code; fitting,
+  with outliers, and least values within limits; differential equations, with events, stiff ones, and motion that keeps its energy.
+  Geometry: exact orientation tests, convex hulls, nearest neighbours, evenly scattered points, triangulation of points and outlines,
+  Voronoi cells, outlines combined and grown, surfaces from scattered points and contour lines. Signals: filters, windows, spectra and
+  spectrograms, peaks, smoothing and tracking. Checked against NumPy, SciPy, NIST's fitting problems and exact values. Formulas in Markdown,
+  in TeX's notation, as MathML. C and Python; a guide with formulas, a tutorial chapter and the kiln_design demo in the three languages.
 
 ## Next, in order
 
 Each version is about five pieces, agreed at its start; the order can change as needs show up.
 
-- **0.40.0, Numerics II: solvers, geometry and signals**: what later versions build on. Sparse matrices and their
-  solvers (for UV unwrapping, mesh smoothing and large physics scenes); solvers for ordinary differential equations
-  (simulation, springs, motion); nonlinear least squares and optimization within limits (inverse kinematics, camera
-  matching, fitting data); geometry: exact orientation tests, triangulation, convex hulls, nearest-neighbour search,
-  combining and resizing outlines, surfaces from scattered points, contour lines and evenly scattered points
-  (for mesh booleans, navigation meshes and terrain); signal tools: filter design, window functions, spectrograms, smoothing
-  and tracking (for audio, video and motion); and automatic differentiation, exact derivatives that the optimizers use. Documented, checked
-  and offered in the three languages as Numerics I is. Its guide needs equations, so Markdown learns formulas too:
-  `$x^2 + y^2$` and `$$…$$` in TeX's notation become MathML, which browsers typeset themselves. (Drawing them without a
-  browser is the maths typesetting of Type III.)
 - **0.41.0, Terminal I: terminal apps**: brightkiln's own low-level terminal layer, doing what curses and blessed do
   and more: raw mode, the alternate screen, resizing, suspend and resume, and the terminal always restored, after a
   panic, a crash signal or Ctrl+C too; keys with their modifiers (legacy sequences and modern keyboard protocols such
@@ -177,41 +174,49 @@ Each version is about five pieces, agreed at its start; the order can change as 
   (extrude, inset, bevel, loop cut, merge); then modifiers (mirror, array, subdivision, booleans), UV unwrapping and
   editing, weight painting for skeletons, and export.
 - **0.52.0, 3D physics**: rigid bodies, shapes and joints, ray and shape casts, triggers, and a character controller
-  (slopes, steps, ledges) with a collision-aware follow camera.
+  (slopes, steps, ledges) with a collision-aware follow camera. Tetrahedra that fill a shape, for soft bodies and things that
+  break; and heat, waves and fluids worked out over a grid or a shape, on 0.40's sparse equations, for effects and simulation.
 - **0.53.0, compression, encryption and signatures**: more compression methods (bzip2, LZMA/xz, Zstandard; Brotli
   comes with 0.44) as codecs of their own and as zip methods; in-house cryptographic building blocks (SHA-2, and
   SHA-1 only where old formats need it; AES-GCM and ChaCha20-Poly1305; PBKDF2 and Argon2; X25519 and Ed25519),
   written to run in constant time and checked against the standard test vectors (NIST, RFCs, Wycheproof); encrypted
   zip archives (WinZip AES, and reading the old ZipCrypto); and signatures in use: signed asset packs, save games and
   updates, refusing anything altered.
-- **0.54.0 to 0.56.0, gameplay systems**: pathfinding (grids, navigation meshes, flow fields for crowds); AI (state
+- **0.54.0, Numerics III: planning, patterns and learning**: the best plan within limits (linear programming, with whole-number
+  answers too: budgets, schedules, packing); global search, for the least of all valleys and not only the nearest; patterns in data:
+  clustering and principal components (PCA), for palettes, image tools and statistics; and small models that learn from examples, trained
+  with 0.40's exact slopes, which the AI of the gameplay systems after it can use. The same bits on every system, in the three languages,
+  with a guide, as in Numerics I and II.
+- **0.55.0 to 0.57.0, gameplay systems**: pathfinding (grids, navigation meshes, flow fields for crowds); AI (state
   machines, behaviour trees, utility scoring); line of sight and cover; terrain; world streaming and level of detail for
   large open worlds; 3D positional audio and an audio sync for the ECS; a save-game layer on 0.32's data formats
   (versioned saves with migration from older versions, save slots, autosave, and saving only what changed since the last
   save) and saves for very large worlds; dialogue, quests, inventory and stats as data-driven systems; fog of war and
   box selection for many units; networking (deterministic lockstep, which brightkiln's bit-identical rule already suits,
   and client-server replication of ECS state).
-- **0.57.0 and 0.58.0, video**: in-house decoding and encoding of image sequences, GIF, APNG and an open video codec
+- **0.58.0 and 0.59.0, video**: in-house decoding and encoding of image sequences, GIF, APNG and an open video codec
   (patented formats only through an optional external encoder program at run time); clips, cutting, compositing,
   text, transitions, effects and audio on 0.43's timeline, as a scriptable pipeline; then a video editor in its own
   window.
-- **0.59.0, data stores**: an embedded in-house SQL database (tables, indexes, transactions, a practical SQL subset)
+- **0.60.0, data stores**: an embedded in-house SQL database (tables, indexes, transactions, a practical SQL subset)
   for saves, game data and asset catalogues, mapped to ECS components and Python objects; and data tables in memory
   (named columns; filter, group and join; from CSV and the database).
-- **0.60.0, Type III**: complex-script shaping, bidirectional text, font fallback across several
+- **0.61.0, Type III**: complex-script shaping, bidirectional text, font fallback across several
   fonts, and maths typesetting (TeX-style layout of fractions, roots, sub- and superscripts, large operators and
   matrices, written as TeX-like text or MathML), which Web Kiln III uses to draw MathML.
-- **0.61.0, font editor**: a font editing app reusing the image editor's canvas, editing fontgen's `.glyphs` sources
+- **0.62.0, font editor**: a font editing app reusing the image editor's canvas, editing fontgen's `.glyphs` sources
   live (outlines, metrics, kerning, the weight axis) with instant previews in real text.
-- **0.62.0, Web Kiln III: layout and rendering**: the CSS box model, block and inline layout, flexbox and grid, text
-  through brightkiln's own engine (complex scripts and bidi from 0.60's Type III), pages drawn to surfaces and shown in
+- **0.63.0, Web Kiln III: layout and rendering**: the CSS box model, block and inline layout, flexbox and grid, text
+  through brightkiln's own engine (complex scripts and bidi from 0.61's Type III), pages drawn to surfaces and shown in
   a UI viewport.
-- **0.63.0, Web Kiln IV: JavaScript**: an in-house ECMAScript engine with the DOM and events bound to Web Kiln's tree.
+- **0.64.0, Web Kiln IV: JavaScript**: an in-house ECMAScript engine with the DOM and events bound to Web Kiln's tree.
 
 ## Then
 
 - **Web Kiln V: fetching** (optional): an HTTP client with TLS on 0.53's in-house crypto, so pages can load what they
   link to.
+- **Large arrays on the GPU**: products, transforms and the like of very large arrays, for programs that can do without the same bits
+  on every system, which are hard to keep there: graphics processors and their drivers round in ways of their own.
 - **Editors**: a game editor (scenes, prefabs, an asset browser, play mode, the inspector and outliner of 0.30) and a
   modeling and animation app, both built from the layers above.
 - Together these cover third-person action-adventure, turn-based tactics, open-world role-playing and real-time

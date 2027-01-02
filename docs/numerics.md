@@ -1104,4 +1104,4 @@ int main(void) {
 - An array too large for memory is an error and not a crash, and so is any shape, number or file that makes no sense.
 - Whole numbers in arrays have up to 64 bits, floats 32 or 64. Dates, texts and tables with named columns are not here.
 - The steps of a sparse solver, a search and a differential equation end where the exactness that was asked for is reached, or with an error; none gives a number that only looks like a result.
-- Triangles are for a plane: there are none in space (tetrahedra). Linear programming, a search for the least of all valleys, and clustering are not here.
+- Triangles are for a plane: there are none in space (tetrahedra) yet. Linear programming, a search for the least of all valleys, and clustering are planned too: see the [roadmap](../ROADMAP.md).
