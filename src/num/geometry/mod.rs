@@ -7,6 +7,9 @@
 //! | the points nearest to a place, all within a distance, all pairs that are close | [`Neighbours`] |
 //! | points joined to triangles, also with edges that have to be there | [`triangulate`], [`triangulate_with`] |
 //! | the inside of any outline, with holes, in triangles | [`triangulate_outlines`] |
+//! | shapes joined, subtracted and overlapped, and outlines that cross untangled | [`combine`], [`untangle`] |
+//! | shapes made larger or smaller by a distance | [`grow`] |
+//! | the area of a shape, and whether a place is in it | [`area`], [`inside`] |
 //! | which part of a plane is nearest to which point | [`voronoi`] |
 //! | lines along which the values of a grid are the same | [`contours`] |
 //! | random points that keep their distance from each other | [`scatter`] |
@@ -26,10 +29,12 @@
 //!
 //! Points are arrays of two or three `f64`s, and results name points by their places in the list. The results are the same bits on every system.
 
+mod boxes;
 mod contour;
 mod exact;
 mod hull;
 mod near;
+mod outline;
 mod scatter;
 mod triangulate;
 mod voronoi;
@@ -38,6 +43,7 @@ pub use contour::{contours, Contour};
 pub use exact::{in_circle, side, turn};
 pub use hull::{hull, hull_3, Hull3};
 pub use near::{Near, Neighbours};
+pub use outline::{area, combine, grow, inside, untangle, Combine, Corners, Fill};
 pub use scatter::scatter;
 pub use triangulate::{triangulate, triangulate_outlines, triangulate_with, Triangulation};
 pub use voronoi::voronoi;

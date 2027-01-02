@@ -1,8 +1,8 @@
 //! Checks of `num::geometry` on any points, for `tests/num_geometry.rs` and the fuzz target `num_geometry`: beside whole numbers of any length, and beside looking at everything.
 
 use brightkiln::num::geometry::{
-    contours, hull, hull_3, in_circle, side, triangulate, triangulate_outlines, triangulate_with, turn, voronoi,
-    Neighbours, Triangulation,
+    area, combine, contours, grow, hull, hull_3, in_circle, inside, side, triangulate, triangulate_outlines,
+    triangulate_with, turn, untangle, voronoi, Combine, Corners, Fill, Neighbours, Triangulation,
 };
 use brightkiln::num::Array;
 use std::cmp::Ordering;
@@ -441,5 +441,90 @@ pub fn levels(values: &[f64], w: usize, level: f64) {
         }
         // what is higher is to the left: round a hill the area is above 0, and there is no hollow in a ring that has one
         assert!(n > 2 || !l.closed);
+    }
+}
+
+/// The outlines do not cross, turn the right way round, and have no needless corners: the area they go around is that of their triangles.
+fn tidy(all: &[Vec<[f64; 2]>]) {
+    let p: Vec<[f64; 2]> = all.iter().flatten().copied().collect();
+    let size = |t: &[usize; 3]| {
+        let [a, b, c] = t.map(|i| p[i]);
+        ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / 2.0
+    };
+    let triangles = triangulate_outlines(all).unwrap();
+    let (should, is) = (triangles.iter().map(size).sum::<f64>(), area(all));
+    assert!((should - is).abs() <= 1e-9 * should.abs(), "{should} {is} {all:?}");
+    assert!(all.iter().all(|o| o.len() > 2));
+}
+
+/// How far a place is from the sides of outlines.
+fn away(all: &[Vec<[f64; 2]>], at: [f64; 2]) -> f64 {
+    let sides = all.iter().flat_map(|o| (0..o.len()).map(move |i| (o[i], o[(i + 1) % o.len()])));
+    let one = |(a, b): ([f64; 2], [f64; 2])| {
+        let (d, e) = ([b[0] - a[0], b[1] - a[1]], [at[0] - a[0], at[1] - a[1]]);
+        let square = d[0] * d[0] + d[1] * d[1];
+        let t = if square > 0.0 { ((d[0] * e[0] + d[1] * e[1]) / square).clamp(0.0, 1.0) } else { 0.0 };
+        (e[0] - d[0] * t).hypot(e[1] - d[1] * t)
+    };
+    sides.map(one).fold(f64::INFINITY, f64::min)
+}
+
+/// [`combine`] and [`untangle`], for shapes about 10 across, by looking at places. Gives the first shape untangled.
+pub fn shapes(a: &[Vec<[f64; 2]>], b: &[Vec<[f64; 2]>], at: &[[f64; 2]]) -> Vec<Vec<[f64; 2]>> {
+    let ways = [Combine::Join, Combine::Overlap, Combine::Subtract, Combine::Differ];
+    let made = ways.map(|w| combine(a, b, w).unwrap());
+    let (one, two) = (untangle(a, Fill::EvenOdd).unwrap(), untangle(b, Fill::EvenOdd).unwrap());
+    made.iter().chain([&one, &two]).for_each(|m| tidy(m));
+    for &at in at {
+        if away(a, at).min(away(b, at)) < 1e-9 {
+            continue;
+        }
+        let (x, y) = (inside(a, at).is_gt(), inside(b, at).is_gt());
+        let should = [x || y, x && y, x && !y, x != y];
+        for (m, s) in made.iter().zip(should) {
+            assert_eq!(inside(m, at).is_gt(), s, "{at:?} {m:?}");
+        }
+        assert!(inside(&one, at).is_gt() == x && inside(&two, at).is_gt() == y);
+    }
+    let [join, overlap, subtract, differ] = made.each_ref().map(|m| area(m));
+    let (x, y) = (area(&one), area(&two));
+    let near = |p: f64, q: f64| assert!((p - q).abs() < 1e-8, "{p} {q}");
+    near(join + overlap, x + y);
+    near(subtract, x - overlap);
+    near(differ, join - overlap);
+    // the same again changes nothing
+    near(area(&combine(&one, &one, Combine::Join).unwrap()), x);
+    assert!(combine(&one, &one, Combine::Subtract).unwrap().is_empty());
+    // with the other rule: by how often a place is gone around
+    let solid = untangle(a, Fill::NonZero).unwrap();
+    tidy(&solid);
+    for &at in at.iter().filter(|at| away(a, **at) > 1e-9) {
+        let mut times = 0;
+        for (p, q) in a.iter().flat_map(|o| (0..o.len()).map(move |i| (o[i], o[(i + 1) % o.len()]))) {
+            if p[1] <= at[1] && at[1] < q[1] && turn(p, q, at).is_gt() {
+                times += 1;
+            } else if q[1] <= at[1] && at[1] < p[1] && turn(p, q, at).is_lt() {
+                times -= 1;
+            }
+        }
+        assert_eq!(inside(&solid, at).is_gt(), times != 0);
+    }
+    one
+}
+
+/// [`grow`] of a shape without crossings, by looking at places.
+pub fn grown(shape: &[Vec<[f64; 2]>], by: f64, at: &[[f64; 2]]) {
+    let all = [Corners::Round, Corners::Sharp, Corners::Cut].map(|c| grow(shape, by, c).unwrap());
+    all.iter().for_each(|m| tidy(m));
+    for &at in at {
+        let far = if inside(shape, at).is_gt() { -away(shape, at) } else { away(shape, at) };
+        if (far - by).abs() > 1e-3 * by.abs() + 1e-9 {
+            assert_eq!(inside(&all[0], at).is_gt(), far < by, "{at:?} {far} {by} {shape:?}");
+        }
+        // cut corners are the nearest (sharp ones are cut too where they would go far out)
+        let [round, sharp, cut] = all.each_ref().map(|m| inside(m, at).is_gt());
+        if all.iter().all(|m| away(m, at) > 1e-9) && (far - by).abs() > 1e-3 * by.abs() + 1e-9 {
+            assert!(if by > 0.0 { !cut || (round && sharp) } else { cut || !(round || sharp) });
+        }
     }
 }

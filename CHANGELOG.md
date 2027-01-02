@@ -28,6 +28,8 @@
 - `geometry::triangulate` joins points to triangles that are as even as can be (Delaunay's), a million in under a second, `triangulate_with` keeps edges that have to be there, and `triangulate_outlines` cuts any shape with
   holes into triangles for drawing. `voronoi` gives each point the part of a field that is nearest to it. `interpolate::Surface` lays a surface through values at scattered points, flat or smooth, and `geometry::contours` finds
   the lines of one height. Charts show those with `Series::contours`, by themselves or over a heat map.
+- `geometry::combine` joins, subtracts and overlaps shapes, `untangle` takes the crossings out of outlines, and `grow` makes shapes larger or smaller by a distance, with round, sharp or cut corners. What comes out never
+  crosses itself, whatever goes in. Two shapes with 200,000 corners each take 1.5 s, and two with a thousand 4 ms. `inside` says whether a place is in a shape, and `area` how large that is.
 
 ## 0.39.0 (2027-01-01)
 

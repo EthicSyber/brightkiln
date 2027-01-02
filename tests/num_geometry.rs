@@ -1,7 +1,8 @@
 //! Points (`num::geometry`, 0.40): the exact questions beside whole numbers of any length, hulls and neighbours beside looking at everything, and scattered points.
 
 use brightkiln::num::geometry::{
-    contours, hull, hull_3, scatter, triangulate, triangulate_outlines, triangulate_with, turn, voronoi, Neighbours,
+    area, combine, contours, grow, hull, hull_3, inside, scatter, triangulate, triangulate_outlines, triangulate_with,
+    turn, untangle, voronoi, Combine, Corners, Fill, Neighbours,
 };
 use brightkiln::num::interpolate::Surface;
 use brightkiln::num::random::Generator;
@@ -29,6 +30,16 @@ fn points<const N: usize>(most: usize) -> impl Strategy<Value = Vec<[f64; N]>> {
         of((-3i32..4).prop_map(f64::from).boxed()),
         of((-1000i32..1000).prop_map(|x| f64::from(x) / 7.0).boxed()),
         of(hard().prop_map(|x| if x != 0.0 && !(1e-100..1e100).contains(&x.abs()) { 1.0 } else { x }).boxed()),
+    ]
+}
+
+/// A few outlines, on a coarse grid, so that they share sides and corners, or anywhere.
+fn shape() -> impl Strategy<Value = Vec<Vec<[f64; 2]>>> {
+    let of = |x: BoxedStrategy<f64>| prop::collection::vec(prop::collection::vec(prop::array::uniform2(x), 0..7), 0..4);
+    prop_oneof![
+        of((-4i32..5).prop_map(f64::from).boxed()),
+        of((-5.0..5.0f64).boxed()),
+        of((-40i32..50).prop_map(|x| f64::from(x) * 0.1).boxed())
     ]
 }
 
@@ -80,6 +91,23 @@ proptest! {
     #[test]
     fn contours_meet_every_edge(w in 1usize..7, values in prop::collection::vec(prop_oneof![9 => (0i32..5).prop_map(f64::from), 1 => Just(f64::NAN)], 0..40), level in 0i32..4) {
         checks::levels(&values, w, f64::from(level) + 0.4);
+    }
+
+    #[test]
+    fn shapes_are_combined(a in shape(), b in shape(), at in prop::collection::vec(prop::array::uniform2(-6.0..6.0f64), 20), by in -1.5..1.5f64) {
+        let one = checks::shapes(&a, &b, &at);
+        checks::grown(&one, by, &at);
+    }
+
+    #[test]
+    fn any_outlines_become_ones_that_do_not_cross(a in prop::collection::vec(points::<2>(8), 0..3), b in prop::collection::vec(points::<2>(8), 0..3), by in hard()) {
+        for how in [Combine::Join, Combine::Overlap, Combine::Subtract, Combine::Differ] {
+            let c = combine(&a, &b, how).unwrap();
+            triangulate_outlines(&c).unwrap();
+        }
+        if let Ok(g) = grow(&a, by, Corners::Sharp) {
+            triangulate_outlines(&g).unwrap();
+        }
     }
 
     #[test]
@@ -226,6 +254,69 @@ fn what_has_no_triangles() {
 }
 
 #[test]
+fn outlines_by_hand() {
+    let square = |x: f64, y: f64, r: f64| vec![[x - r, y - r], [x + r, y - r], [x + r, y + r], [x - r, y + r]];
+    // side by side: the shared side goes, and so do the corners on what is then one side
+    let two = combine(&[square(0.0, 0.0, 1.0)], &[square(2.0, 0.0, 1.0)], Combine::Join).unwrap();
+    assert_eq!(two, [[[-1.0, -1.0], [3.0, -1.0], [3.0, 1.0], [-1.0, 1.0]]]);
+    // touching at a corner: two that each go round once
+    let two = combine(&[square(0.0, 0.0, 1.0)], &[square(2.0, 2.0, 1.0)], Combine::Join).unwrap();
+    assert!(two.len() == 2 && area(&two) == 8.0);
+    // a ring, its hole going the other way, and a place in each
+    let ring = combine(&[square(0.0, 0.0, 3.0)], &[square(0.0, 0.0, 1.0)], Combine::Subtract).unwrap();
+    assert!(ring.len() == 2 && area(&ring) == 32.0 && area(&ring[1..]).min(area(&ring[..1])) == -4.0);
+    assert!(
+        inside(&ring, [0.0, 0.0]).is_lt() && inside(&ring, [2.0, 0.0]).is_gt() && inside(&ring, [1.0, 0.5]).is_eq()
+    );
+    // it grows into its hole, until that is gone
+    assert_eq!(area(&grow(&ring, 0.5, Corners::Sharp).unwrap()), 48.0);
+    assert_eq!(grow(&ring, 1.0, Corners::Sharp).unwrap(), [square(0.0, 0.0, 4.0)]);
+    assert_eq!(area(&grow(&ring, 1.0, Corners::Cut).unwrap()), 62.0);
+    // two rooms with a narrow door come apart when they shrink
+    let rooms = [vec![
+        [0.0, 0.0],
+        [4.0, 0.0],
+        [4.0, 1.5],
+        [6.0, 1.5],
+        [6.0, 0.0],
+        [10.0, 0.0],
+        [10.0, 4.0],
+        [6.0, 4.0],
+        [6.0, 2.5],
+        [4.0, 2.5],
+        [4.0, 4.0],
+        [0.0, 4.0],
+    ]];
+    assert_eq!(grow(&rooms, -1.0, Corners::Round).unwrap().len(), 2);
+    // a corner too sharp to go on
+    let needle = [vec![[0.0, 0.0], [10.0, 0.0], [10.0, 0.5]]];
+    assert!(grow(&needle, 1.0, Corners::Sharp).unwrap().iter().flatten().all(|p| p[0] > -4.0));
+    // numbers stay as they were to the last digit, also far from 0
+    for (size, far) in [(0.1, 0.0), (0.1, 1e9), (1e300, 0.0), (1e-300, 0.0), (1.7e308, 0.0), (5e-324, 0.0)] {
+        let at =
+            |v: Vec<[f64; 2]>| vec![v.into_iter().map(|p| [p[0] * size + far, p[1] * size + far]).collect::<Vec<_>>()];
+        let (a, b) = (at(square(0.0, 0.0, 1.0)), at(vec![[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]]));
+        let c = combine(&a, &b, Combine::Subtract).unwrap();
+        assert!(
+            c.len() == 1 && c[0].len() == 6 && c[0].iter().all(|p| a[0].contains(p) || b[0].contains(p)),
+            "{size:e} {far:e} {c:?}"
+        );
+    }
+    let none: [Vec<[f64; 2]>; 0] = [];
+    assert!(combine(&none, &none, Combine::Join).unwrap().is_empty() && area(&none) == 0.0);
+    assert!(untangle(&[vec![[1.0, 1.0]; 5], vec![], vec![[0.0, 0.0], [3.0, 1.0]]], Fill::NonZero).unwrap().is_empty());
+    assert!(untangle(&[vec![[0.0, f64::NAN]]], Fill::EvenOdd)
+        .unwrap_err()
+        .to_string()
+        .contains("corner 0 of outline 0"));
+    assert!(
+        grow(&ring, f64::NAN, Corners::Cut).is_err()
+            && grow(&ring, 1.7e308, Corners::Round).is_ok() == grow(&ring, 1.7e308, Corners::Round).is_ok()
+    );
+    assert!(inside(&ring, [f64::NAN, 0.0]).is_lt());
+}
+
+#[test]
 fn surfaces_are_scipys() {
     let part = |x: f64| x - x.floor();
     let p: Vec<[f64; 2]> = (1..41)
@@ -329,5 +420,8 @@ fn the_same_bits_on_every_system() {
         .flat_map(|c| &c.points)
         .flatten()
         .for_each(|x| add(x.to_bits()));
-    assert_eq!(sum, 0x0c67_b895_823e_328d, "{sum:#x}");
+    let blob = |x: f64| -> Vec<[f64; 2]> { p.iter().skip(x as usize).step_by(40).map(|p| [p[0] + x, p[1]]).collect() };
+    let c = combine(&[blob(0.0)], &[blob(9.0)], Combine::Differ).unwrap();
+    grow(&c, -0.2, Corners::Round).unwrap().iter().chain(&c).flatten().flatten().for_each(|x| add(x.to_bits()));
+    assert_eq!(sum, 0x70d2_97f8_22ba_da47, "{sum:#x}");
 }

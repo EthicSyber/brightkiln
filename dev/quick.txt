@@ -1,7 +1,5 @@
-# piece 0.40 8, triangles, cells, surfaces from scattered points, contours
+# piece 0.40 9, outlines combined, grown and shrunk
 lib num::
 test num_geometry
-test num_methods
-test charts
 pytest test_docs.py
 pytest test_site.py

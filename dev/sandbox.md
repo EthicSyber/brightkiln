@@ -2863,6 +2863,15 @@ GitHub). None of this applies on the maintainer's Mac.
 - `Surface::smooth` is SciPy's `CloughTocher2DInterpolator` with its slopes worked out to the end (`tol=1e-15`). To compare the two, take points of which no four are on a circle: SciPy's triangles can differ there.
 - Contour lines are joined by the edges of the grid that they go over, not by their places, so equal places do no harm.
 
+## Outlines (0.40 9)
+
+- `outline.rs` rounds all corners and crossings to a grid and takes each side over every grid square with something in it that it runs through; after that nothing crosses, which is Hobby's theorem, and the exact edges of
+  `triangulate.rs` can take it over. Which triangles count is found by going from outside inwards, so holes and parts within holes need nothing of their own.
+- Corners get their own numbers back only if all triangles stay as they are with them (exact `turn`), and points on straight sides go only if nothing crosses without them; so `triangulate_outlines` takes every result.
+- `grow` is one line around each outline: its sides moved out, arcs where a corner opens, and back to the corner where it does not. That is the shape's own line plus strips and wedges that all go the same way, so what it goes around
+  more than 0 times is right, also for holes and for shrinking.
+- Curves with sides much shorter than the distance made that line cross itself millions of times: 200,000 corners took minutes. `grow` leaves out corners that are off by less than a ten-thousandth of the distance first, and it takes 0.7 s.
+
 ## Releases (0.36.1, 0.37.0, 0.38.0, 0.39.0)
 
 - The version number is in `Cargo.toml`, `Cargo.lock`, `python/brightkiln/__init__.py` and `bk_version` in `src/lib.rs` (`test_core.py`

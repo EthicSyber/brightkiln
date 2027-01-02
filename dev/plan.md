@@ -34,7 +34,8 @@ dependency, but for the formulas, which are in `web::Markdown`. Decided: the sam
 8. **Triangulation** of points and outlines with holes, Voronoi cells; surfaces from scattered points; contour lines and a contour chart (written: `geometry::triangulate`, `triangulate_with`, `triangulate_outlines`,
    `voronoi`, `contours`, `interpolate::Surface`, `Series::contours`). For piece 9: `triangulate_outlines` fills by odd and even and refuses outlines that cross. For piece 11: SciPy's names are `Delaunay` (`simplices`,
    `neighbors`, `find_simplex`), `Voronoi`, `LinearNDInterpolator`, `CloughTocher2DInterpolator`, `griddata`; `bk_chart` needs a kind for contours and their levels.
-9. **Combining outlines** (join, subtract, overlap), and growing or shrinking them.
+9. **Combining outlines** (join, subtract, overlap), and growing or shrinking them (written: `geometry::combine`, `untangle`, `grow`, `inside`, `area`). For piece 11: the enums have numbers; Shapely's names are `union`,
+   `intersection`, `difference`, `symmetric_difference`, `buffer` (`join_style` round, mitre, bevel).
 10. **Signals**: windows, filter design, filtering, spectrograms and back, power spectra, peaks; smoothing (Savitzky-Golay) and tracking (Kalman).
 11. **C and Python** for 7 to 10.
 12. **Formulas in Markdown** as MathML, in all three languages.

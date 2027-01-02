@@ -220,7 +220,7 @@ struct Fixed {
 }
 
 /// The triangles while they are made. Triangle `t` has the edges `3 * t` to `3 * t + 2`, seen from inside it.
-struct Net<'a> {
+pub(super) struct Net<'a> {
     points: &'a [[f64; 2]],
     /// Where each edge begins. The point that is not there is `points.len()`.
     from: Vec<u32>,
@@ -241,7 +241,7 @@ fn next(e: u32) -> u32 {
 }
 
 /// Where points on a square grid of 65,536 come on a line that fills it (Hilbert's).
-fn along(mut x: u32, mut y: u32) -> u32 {
+pub(super) fn along(mut x: u32, mut y: u32) -> u32 {
     let mut d = 0;
     let mut s = 1 << 15;
     while s > 0 {
@@ -264,7 +264,7 @@ fn between(a: [f64; 2], b: [f64; 2], q: [f64; 2]) -> bool {
 }
 
 impl<'a> Net<'a> {
-    fn new(points: &'a [[f64; 2]]) -> Result<Net<'a>, NumError> {
+    pub(super) fn new(points: &'a [[f64; 2]]) -> Result<Net<'a>, NumError> {
         finite(points)?;
         let n = points.len();
         if n > (u32::MAX / 7) as usize {
@@ -434,7 +434,7 @@ impl<'a> Net<'a> {
     }
 
     /// Makes the edges be there. The error is the places of two that cross.
-    fn fix(&mut self, edges: impl Iterator<Item = [usize; 2]>) -> Result<(), [usize; 2]> {
+    pub(super) fn fix(&mut self, edges: impl Iterator<Item = [usize; 2]>) -> Result<(), [usize; 2]> {
         // an edge that begins at each point
         self.fixed = vec![Fixed::default(); self.from.len()];
         let mut one = vec![u32::MAX; self.points.len() + 1];
@@ -595,6 +595,78 @@ impl<'a> Net<'a> {
         let mut all = room(points.len())?;
         all.extend_from_slice(points);
         Ok(Triangulation { points: all, triangles, beyond })
+    }
+
+    /// The corners of all triangles that are not of the ring around them.
+    pub(super) fn all(&self) -> impl Iterator<Item = [usize; 3]> + '_ {
+        (0..self.from.len() / 3).filter(|t| self.ghost(*t as u32).is_none()).map(|t| self.corners(t).0)
+    }
+
+    /// Which triangles count, by how often outlines go around each: `by` says how often an edge that has to be there goes from its first point, which it is given with the edge's place, to its second one.
+    pub(super) fn around(
+        &self,
+        by: impl Fn(usize, usize) -> [i64; 2],
+        counts: impl Fn([i64; 2]) -> bool,
+    ) -> Result<Vec<bool>, NumError> {
+        let many = self.from.len() / 3;
+        let mut times: Vec<Option<[i64; 2]>> = room(many)?;
+        times.extend((0..many as u32).map(|t| self.ghost(t).map(|_| [0; 2])));
+        let mut open: Vec<(usize, [i64; 2])> = room(many)?;
+        open.extend((0..many).filter_map(|t| times[t].map(|w| (t, w))));
+        while let Some((t, w)) = open.pop() {
+            for e in 3 * t..3 * t + 3 {
+                let o = self.twin[e] as usize / 3;
+                if times[o].is_none() {
+                    // (the triangle is to the left of its edge, and the one beyond to the right)
+                    let over = match self.fixed[e].by {
+                        0 => [0; 2],
+                        k => by(self.from[e] as usize, k as usize - 1),
+                    };
+                    let w = [w[0] - over[0], w[1] - over[1]];
+                    times[o] = Some(w);
+                    open.push((o, w));
+                }
+            }
+        }
+        let mut all = room(many)?;
+        all.extend(times.iter().map(|w| w.is_some_and(&counts)));
+        Ok(all)
+    }
+
+    /// The ways around the triangles that count, with those to the left. No way goes over a point twice.
+    pub(super) fn rings(&self, counts: &[bool]) -> Vec<Vec<usize>> {
+        let edge = |e: usize| counts[e / 3] && !counts[self.twin[e] as usize / 3];
+        let mut done = vec![false; self.from.len()];
+        // where a point is on the present way, counted from 1
+        let mut at = vec![0u32; self.points.len() + 1];
+        let mut all = Vec::new();
+        for first in 0..self.from.len() {
+            if done[first] || !edge(first) {
+                continue;
+            }
+            let mut way: Vec<usize> = Vec::new();
+            let mut e = first;
+            while !done[e] {
+                done[e] = true;
+                let p = self.from[e] as usize;
+                if at[p] > 0 {
+                    // back at a point: what lies between is a ring by itself
+                    let ring = way.split_off(at[p] as usize - 1);
+                    ring.iter().for_each(|p| at[*p] = 0);
+                    all.push(ring);
+                }
+                way.push(p);
+                at[p] = way.len() as u32;
+                // on around the end of the edge, as long as triangles count
+                e = next(e as u32) as usize;
+                while !edge(e) {
+                    e = next(self.twin[e]) as usize;
+                }
+            }
+            way.iter().for_each(|p| at[*p] = 0);
+            all.push(way);
+        }
+        all
     }
 
     /// The triangles inside: those to which the way from outside crosses an odd number of outlines.
