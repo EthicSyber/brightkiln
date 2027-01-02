@@ -3745,6 +3745,14 @@
 
 #if defined(BK_HTML)
 /**
+ * `bk_markdown_new`: formulas in TeX's notation as MathML: `$x^2$` in running text, `$$x^2$$` on a line of its own (see
+ * `bk_formula_to_mathml`).
+ */
+#define BK_MARKDOWN_FORMULAS 32
+#endif
+
+#if defined(BK_HTML)
+/**
  * `bk_markdown_new`: CommonMark and nothing else.
  */
 #define BK_MARKDOWN_COMMONMARK 0
@@ -3752,7 +3760,7 @@
 
 #if defined(BK_HTML)
 /**
- * `bk_markdown_new`: CommonMark with GitHub's additions, all of the above but the headings' ids.
+ * `bk_markdown_new`: CommonMark with GitHub's additions, all of the above but the headings' ids and formulas.
  */
 #define BK_MARKDOWN_DEFAULT 15
 #endif
@@ -23360,6 +23368,20 @@ int32_t bk_markdown_to_document(const BkMarkdown *markdown,
                                 const char *s,
                                 size_t len,
                                 BkDataDoc **out_doc);
+#endif
+
+#if defined(BK_HTML)
+/**
+ * Writes the MathML for a formula in TeX's notation (UTF-8, without `$` around it): a `<math>` element, as goes into a page (up to `cap`
+ * bytes, full length to `*html_len`). `display` 1 is for one on a line of its own, with big sums, 0 for running text. If the
+ * formula cannot be read, `bk_data_error_position` has the place. docs/web.md lists what can be written.
+ */
+int32_t bk_formula_to_mathml(const char *s,
+                             size_t len,
+                             int32_t display,
+                             uint8_t *buf,
+                             size_t cap,
+                             size_t *html_len);
 #endif
 
 #if defined(BK_HTML)

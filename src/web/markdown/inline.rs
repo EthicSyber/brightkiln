@@ -30,6 +30,8 @@ pub(super) enum Kind {
     /// An address that was found in the text, with nothing around it: no link where it is in one already.
     Bare(String),
     Image(String, String),
+    /// A formula, with its marks: where it is, and whether it stands alone (`$$`).
+    Formula(usize, usize, bool),
     /// Holds all the others.
     Root,
 }
@@ -88,6 +90,8 @@ pub(super) struct Inlines<'s, 'a> {
     backquotes: Option<HashMap<usize, usize>>,
     /// The kinds of tag whose end is not in the rest of the text: `-->`, `?>`, `>` and `]]>`.
     unended: [bool; 4],
+    /// There is no `$$` any more.
+    no_display: bool,
 }
 
 /// Reads a text. The first node holds the others.
@@ -104,6 +108,7 @@ pub(super) fn read<'a>(s: &'a str, shared: &mut Shared<'a>) -> Vec<Node> {
         dead: 0,
         backquotes: None,
         unended: [false; 4],
+        no_display: false,
     };
     while p.at < s.len() {
         p.step();
@@ -199,6 +204,7 @@ impl Inlines<'_, '_> {
                 self.bracket(node, at + 1, true);
             }
             b']' => self.close_bracket(),
+            b'$' if self.shared.opts.formulas => self.formula(),
             b'<' => self.angle(),
             b'&' => match link::reference(s, at) {
                 Some((c, end)) => {
@@ -214,6 +220,7 @@ impl Inlines<'_, '_> {
                 let special = |i: usize, b: u8| match b {
                     b'\n' | b'\\' | b'`' | b'*' | b'_' | b'[' | b']' | b'!' | b'<' | b'&' => true,
                     b'~' => self.shared.opts.strikethrough,
+                    b'$' => self.shared.opts.formulas,
                     // (only where a word begins, or every letter would be looked at twice)
                     b'h' | b'H' | b'w' | b'W' | b'f' | b'F' => {
                         self.shared.opts.bare_links && !self.byte(i - 1).is_ascii_alphabetic()
@@ -283,6 +290,37 @@ impl Inlines<'_, '_> {
         }
         self.at = end + len;
         self.push(Kind::Code(text));
+    }
+
+    /// `$x$` or `$$x$$`; any other `$` is text.
+    fn formula(&mut self) {
+        let (b, from) = (self.s.as_bytes(), self.at);
+        let len = b[from..].iter().take_while(|b| **b == b'$').count();
+        let before = self.s[..from].chars().next_back().is_some_and(char::is_alphanumeric);
+        if len > 2 || (len == 1 && before) || (len == 2 && self.no_display) {
+            self.text_to(from + len);
+            return;
+        }
+        // (`\$` in it does not end it)
+        let mut end = from + len;
+        while end < b.len() && !b[end..].starts_with(&b"$$"[..len]) {
+            end += if b[end] == b'\\' { 2 } else { 1 };
+        }
+        let found = end < b.len();
+        self.no_display |= !found && len == 2;
+        let inside = b.get(from + len..end).unwrap_or(&[]);
+        let good = if len == 2 {
+            inside.iter().any(|b| !is_space(*b) && *b != b'\n')
+        } else {
+            let space = |b: Option<&u8>| b.is_none_or(|b| is_space(*b) || *b == b'\n');
+            !space(inside.first()) && !space(inside.last()) && !self.byte(end + 1).is_ascii_digit()
+        };
+        if found && good {
+            self.at = end + len;
+            self.push(Kind::Formula(from, end + len, len == 2));
+        } else {
+            self.text_to(from + len);
+        }
     }
 
     fn angle(&mut self) {

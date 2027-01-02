@@ -2887,6 +2887,16 @@ GitHub). None of this applies on the maintainer's Mac.
 - `BkSurface` and `BK_WINDOW_*` were taken, so a surface through values is a `BkScattered`, and a window for spectra a `BkTaper`.
 - Beside SciPy 1.18.1, from Python: the same triangles, neighbours, pairs, hulls, filters, spectra and peaks.
 
+## Formulas (0.40 12)
+
+- `src/web/formula.rs` reads TeX's notation in one pass and writes MathML at once; TeX's classes (`Class`) say what a `-` is and where a function's name needs space. `SIGNS` and the other lists at its top are all that is known.
+- Everything it writes is on the HTML Standard's list for sanitizers, but for `mathvariant="normal"`, `linethickness="0"` and the styles that move a table's cells: `is_own` names those, and `Sanitizer::for_formulas` keeps just them.
+  `tests/web_sanitize.rs` holds our list against the standard's, so they must not go on that.
+- Looked at in Chrome with Latin Modern Math and STIX (from Ubuntu's `fonts-lmodern` and `fonts-stix`, unpacked, as `@font-face`). What that showed: `text-align: right` does nothing to a cell there without `-webkit-right`; a wide line is
+  U+0332 above and below, a wide hat U+0302, a wide tilde U+02DC, as the fonts have others in one size only. Firefox and Safari were not at hand.
+- In Markdown, `$$` at the start of a line opens a block (`Kind::Formula`) that turns into a paragraph if nothing ends it or if there is text after its end.
+- `tests/support/formula_checks.rs` is for the test and the fuzz target `web_formula`: `BK_FORMULAS=300000 BK_SEED=1 cargo test --no-default-features --features html --test web_formula any_formula` runs many random ones.
+
 ## Releases (0.36.1, 0.37.0, 0.38.0, 0.39.0)
 
 - The version number is in `Cargo.toml`, `Cargo.lock`, `python/brightkiln/__init__.py` and `bk_version` in `src/lib.rs` (`test_core.py`

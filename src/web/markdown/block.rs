@@ -43,6 +43,8 @@ pub(super) enum Kind {
     /// By the number of its start condition.
     Html(u8),
     Break,
+    /// Whether its end has been found; if none comes, it is a paragraph.
+    Formula(bool),
     Table(Vec<Align>),
     Row,
     Cell,
@@ -230,7 +232,7 @@ impl<'a> Blocks<'a> {
         }
         self.matched = at;
         let lazy = at != old_tip && matches!(self.all[old_tip].kind, Kind::Paragraph);
-        while !matches!(self.all[at].kind, Kind::Code(_) | Kind::Html(_)) {
+        while !matches!(self.all[at].kind, Kind::Code(_) | Kind::Html(_) | Kind::Formula(_)) {
             self.line.look();
             match self.starts(at, lazy && self.tip == old_tip) {
                 Start::Container => at = self.tip,
@@ -253,7 +255,7 @@ impl<'a> Blocks<'a> {
         }
         self.close_unmatched();
         match self.all[at].kind {
-            Kind::Paragraph | Kind::Code(_) => self.add_text(at),
+            Kind::Paragraph | Kind::Code(_) | Kind::Formula(false) => self.add_text(at),
             Kind::Html(kind) => {
                 self.add_text(at);
                 if ends_html(kind, &self.line.text[self.line.at..]) {
@@ -322,7 +324,26 @@ impl<'a> Blocks<'a> {
             }
             Kind::Html(kind) => !(line.is_blank() && *kind >= 6),
             Kind::Paragraph | Kind::Table(_) => !line.is_blank(),
-            Kind::Heading(_) | Kind::Break | Kind::Row | Kind::Cell => false,
+            Kind::Formula(false) => {
+                let rest = line.text[line.next..].trim_end_matches([' ', '\t']);
+                if rest.is_empty() {
+                    return Some(false);
+                }
+                line.pass_spaces();
+                let Some(i) = rest.find("$$") else { return Some(true) };
+                let b = &mut self.all[id];
+                if i + 2 < rest.len() || (i == 0 && b.text.trim().is_empty()) {
+                    // (more after its end: a paragraph with a formula in it)
+                    b.kind = Kind::Paragraph;
+                    b.text.insert_str(0, "$$");
+                    return Some(true);
+                }
+                b.text.push_str(&rest[..i]);
+                b.kind = Kind::Formula(true);
+                self.close(id, self.number);
+                return None;
+            }
+            Kind::Formula(true) | Kind::Heading(_) | Kind::Break | Kind::Row | Kind::Cell => false,
         };
         Some(yes)
     }
@@ -364,6 +385,21 @@ impl<'a> Blocks<'a> {
             self.close_unmatched();
             self.open(Kind::Code(Some(Fence { mark, len, indent: line.indent(), info })));
             return Start::Done;
+        }
+        if first == b'$' && self.opts.formulas {
+            if let Some((text, whole)) = formula(rest) {
+                // (the line may end one that began in the middle of the paragraph)
+                let tip = &self.all[self.tip];
+                let ends = !whole && matches!(tip.kind, Kind::Paragraph) && tip.text.matches("$$").count() % 2 == 1;
+                if !ends {
+                    let text = if whole { text.to_string() } else { format!("{text}\n") };
+                    self.close_unmatched();
+                    let id = self.open(Kind::Formula(whole));
+                    self.all[id].text = text;
+                    self.line.at = self.line.text.len();
+                    return Start::Done;
+                }
+            }
         }
         if first == b'<' {
             if let Some(kind) = html_start(rest).filter(|k| *k < 7 || !(in_paragraph || lazy)) {
@@ -525,6 +561,11 @@ impl<'a> Blocks<'a> {
         self.tip = self.all[id].parent;
         match self.all[id].kind {
             Kind::Paragraph => self.take_definitions(id),
+            Kind::Formula(false) => {
+                let b = &mut self.all[id];
+                b.kind = Kind::Paragraph;
+                b.text.insert_str(0, "$$");
+            }
             Kind::Code(None) => {
                 let b = &mut self.all[id];
                 let len = b.text.trim_end_matches([' ', '\t', '\n']).len();
@@ -605,6 +646,16 @@ fn heading(s: &str) -> Option<(u8, &str)> {
     let open = text.trim_end_matches('#');
     let text = if open.is_empty() || open.ends_with([' ', '\t']) { open.trim_end_matches([' ', '\t']) } else { text };
     Some((level as u8, text))
+}
+
+/// `$$` at the start of a line: the formula after it, and whether it ends there too.
+fn formula(s: &str) -> Option<(&str, bool)> {
+    let s = s.strip_prefix("$$")?.trim_end_matches([' ', '\t']);
+    match s.find("$$") {
+        None if s.starts_with('$') => None,
+        None => Some((s, false)),
+        Some(i) => (i + 2 == s.len() && !s[..i].trim().is_empty()).then_some((&s[..i], true)),
+    }
 }
 
 fn fence(s: &str) -> Option<(u8, usize)> {

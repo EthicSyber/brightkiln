@@ -3,6 +3,7 @@
 //! - [`html`]: pages and elements made in code.
 //! - [`template`]: pages made from templates, with components.
 //! - [`markdown`]: Markdown as HTML.
+//! - [`formula`]: formulas in TeX's notation as MathML.
 //! - [`site`]: whole sites, with menus, checked links, a sitemap and a search index.
 //! - [`pictures`]: pictures in the sizes and formats that pages need, sprite sheets, icons.
 //! - [`sanitize`]: HTML from people you do not trust, cleaned.
@@ -14,6 +15,7 @@
 mod address;
 pub mod css;
 pub mod encoding;
+pub mod formula;
 pub mod html;
 pub mod idna;
 pub mod markdown;

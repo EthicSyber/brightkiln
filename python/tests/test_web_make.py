@@ -246,6 +246,25 @@ def test_markdown():
         web.Markdown(sanitizer=3)
 
 
+def test_formulas():
+    m = web.Markdown(formulas=True)
+    assert m.to_html("$x$ for $5") == "<p><math><mi>x</mi></math> for $5</p>\n"
+    assert web.Markdown().to_html("$x$") == "<p>$x$</p>\n"
+    assert 'title="the command \\oops is not known here"' in m.to_html(r"$\oops$")
+    clean = web.Markdown(formulas=True, sanitizer=web.Sanitizer()).to_html(r"$$\binom nk$$ <script>x</script>")
+    assert 'linethickness="0"' in clean and "script" not in clean
+    f = web.formula(r"\frac{a}{2}")
+    assert f.html == "<math><mfrac><mi>a</mi><mn>2</mn></mfrac></math>"
+    assert web.formula("x", display=True) == web.TrustedHtml('<math display="block"><mi>x</mi></math>')
+    assert data.dumps_html(el("p", "so ", f)) == f"<p>so {f.html}</p>"
+    assert web.formula("") == web.TrustedHtml("<math></math>") and web.formula("+" * 10_000).html.count("+") == 10_000
+    with pytest.raises(data.DataError) as e:
+        web.formula("a\n b + {")
+    assert (e.value.line, e.value.column) == (2, 6) and "never closed" in str(e.value)
+    with pytest.raises(TypeError):
+        web.formula(3)
+
+
 def test_code_blocks():
     def make(info, code):
         if info == "raise":
@@ -537,6 +556,6 @@ def test_nothing_at_all():
     assert len(_web_make._CALLS) > 65
     for n in _web_make._CALLS:
         f = getattr(_L, n)
-        code = f(*(0 if a in (ctypes.c_size_t, ctypes.c_uint32) else None for a in f.argtypes))
+        code = f(*(0 if a in (ctypes.c_size_t, ctypes.c_uint32, ctypes.c_int32) else None for a in f.argtypes))
         assert code <= 0, n
         assert code < 0 or n.endswith("_free"), n

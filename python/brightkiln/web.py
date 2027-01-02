@@ -26,7 +26,7 @@ from ._web_cascade import (  # (each a file of its own)
 from ._web_make import (
     Built, Markdown, OutsideLink, Problem, Removed, Sanitizer,
     Site, SiteReport, Templates, TrustedHtml, WebFile, WebFiles,
-    css_at, css_rule, css_style_text, el, make_icons, make_picture,
+    css_at, css_rule, css_style_text, el, formula, make_icons, make_picture,
     make_sprites, menu_list, open_picture, page, svg,)
 from .data import (_READ_KEYS, DataError, Document, Node, _CAttr, _check, _number, _encoding, _err_text, _flag,
                    _input, _options, _Opts, _out, _query, _query_all, _root, _text_arg, _to_python, _free)
@@ -73,6 +73,7 @@ __all__ = [
     "encoding_from_bom",
     "encoding_from_html",
     "encoding_labels",
+    "formula",
     "encoding_name",
     "encoding_output",
     "encodings",

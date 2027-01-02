@@ -6,6 +6,7 @@ use super::block::{Align, Blocks, Kind as Block};
 use super::inline::{self, Kind, Node, Shared};
 use super::{link, Markdown};
 use crate::data::DataError;
+use crate::web::formula;
 use crate::web::slug::Slugs;
 
 /// What definitions may add to any text.
@@ -164,7 +165,7 @@ impl<'a> Writer<'a> {
                 } else {
                     self.out.push_str(&format!("<h{level}>"));
                 }
-                self.inlines(text, &nodes);
+                self.inlines(text, &nodes)?;
                 self.out.push_str(&format!("</h{level}>\n"));
             }
             Block::Code(fence) => {
@@ -173,6 +174,11 @@ impl<'a> Writer<'a> {
                 let made = self.shared.opts.code_blocks.as_ref().map(|make| make(info, &b.text)).transpose()?;
                 if let Some(html) = made.flatten() {
                     self.out.push_str(&html);
+                    self.out.push('\n');
+                    return Ok(false);
+                }
+                if self.shared.opts.formulas && info.split_ascii_whitespace().next() == Some("math") {
+                    self.formula(&b.text, &b.text, true)?;
                     self.out.push('\n');
                     return Ok(false);
                 }
@@ -185,6 +191,11 @@ impl<'a> Writer<'a> {
                 self.out.push('>');
                 escape(&mut self.out, &b.text);
                 self.out.push_str("</code></pre>\n");
+            }
+            Block::Formula(_) => {
+                self.line();
+                self.formula(&b.text, &format!("$${}$$", b.text), true)?;
+                self.out.push('\n');
             }
             Block::Html(_) => {
                 self.line();
@@ -252,6 +263,14 @@ impl<'a> Writer<'a> {
         Ok(())
     }
 
+    /// Writes a formula; `source` is how it is written in the text, for one that cannot be read.
+    fn formula(&mut self, tex: &str, source: &str, display: bool) -> Result<(), DataError> {
+        let html = formula::mathml(tex, display).unwrap_or_else(|e| formula::failed(source, &e));
+        self.count(html.matches("</").count())?;
+        self.out.push_str(&html);
+        Ok(())
+    }
+
     fn read(&mut self, text: &'a str) -> Result<Vec<Node>, DataError> {
         let nodes = inline::read(text, &mut self.shared);
         self.count(nodes.len())?;
@@ -260,11 +279,10 @@ impl<'a> Writer<'a> {
 
     fn text(&mut self, text: &'a str) -> Result<(), DataError> {
         let nodes = self.read(text)?;
-        self.inlines(text, &nodes);
-        Ok(())
+        self.inlines(text, &nodes)
     }
 
-    fn inlines(&mut self, s: &str, nodes: &[Node]) {
+    fn inlines(&mut self, s: &str, nodes: &[Node]) -> Result<(), DataError> {
         // (what to write after what is in a node, and the node that is then next)
         let mut open: Vec<(&str, usize)> = Vec::new();
         let mut links = 0;
@@ -328,6 +346,10 @@ impl<'a> Writer<'a> {
                             escape(&mut self.out, t);
                             self.out.push_str("</code>");
                         }
+                        Kind::Formula(from, to, display) => {
+                            let marks = 1 + usize::from(*display);
+                            self.formula(&s[from + marks..to - marks], &s[*from..*to], *display)?;
+                        }
                         Kind::Html(from, to) => self.out.push_str(&s[*from..*to]),
                         Kind::Hard => self.out.push_str("<br />\n"),
                         _ => self.out.push('\n'),
@@ -340,6 +362,7 @@ impl<'a> Writer<'a> {
             at = n.first;
         }
         self.words(&mut words, links);
+        Ok(())
     }
 
     /// Adds a title, if there is one, to a tag whose last attribute is still open.
@@ -396,7 +419,7 @@ fn plain(s: &str, nodes: &[Node], node: usize, tags: bool) -> String {
             continue;
         };
         match &n.kind {
-            Kind::Text(from, to) => out.push_str(&s[*from..*to]),
+            Kind::Text(from, to) | Kind::Formula(from, to, _) => out.push_str(&s[*from..*to]),
             Kind::Fixed(t) | Kind::Code(t) => out.push_str(t),
             Kind::Html(from, to) if tags => out.push_str(&s[*from..*to]),
             Kind::Soft | Kind::Hard => out.push('\n'),

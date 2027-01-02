@@ -63,6 +63,7 @@ pub struct Markdown {
     task_lists: bool,
     bare_links: bool,
     heading_ids: bool,
+    formulas: bool,
     code_blocks: Option<CodeBlocks>,
     sanitizer: Option<Sanitizer>,
     limits: Limits,
@@ -82,6 +83,7 @@ impl fmt::Debug for Markdown {
             .field("task_lists", &self.task_lists)
             .field("bare_links", &self.bare_links)
             .field("heading_ids", &self.heading_ids)
+            .field("formulas", &self.formulas)
             .field("code_blocks", &self.code_blocks.is_some())
             .field("sanitizer", &self.sanitizer)
             .field("limits", &self.limits)
@@ -110,6 +112,7 @@ impl Markdown {
             task_lists: false,
             bare_links: false,
             heading_ids: false,
+            formulas: false,
             code_blocks: None,
             sanitizer: None,
             limits: Limits::default(),
@@ -147,6 +150,27 @@ impl Markdown {
         self
     }
 
+    /// Reads formulas in TeX's notation as MathML (default false): `$x^2$` in running text, `$$x^2$$` on a line of its own, and blocks
+    /// of code that are marked `math`. [`formula`](super::formula) has the list of what can be written in them. One that cannot be
+    /// read is shown as it is written, marked as an error whose `title` says why.
+    ///
+    /// Prices stay what they are: there is no space after the `$` that begins a formula and none before the one that ends it, no
+    /// letter or digit before the first and no digit after the last. `\$` is always text. In a table, write `\vert` for `|`.
+    ///
+    /// ```
+    /// use brightkiln::web::markdown::Markdown;
+    ///
+    /// let md = Markdown::new().formulas(true);
+    /// let html = md.to_html("Area $r^2$, for $5 to $10.").unwrap();
+    /// assert_eq!(html, "<p>Area <math><msup><mi>r</mi><mn>2</mn></msup></math>, for $5 to $10.</p>\n");
+    /// assert_eq!(md.to_html("$$\nx\n$$").unwrap(), "<math display=\"block\"><mi>x</mi></math>\n");
+    /// assert!(md.to_html(r"$\oops$").unwrap().contains(r"the command \oops is not known here"));
+    /// ```
+    pub fn formulas(mut self, on: bool) -> Markdown {
+        self.formulas = on;
+        self
+    }
+
     /// Lets you make the element for a block of code, to colour it. The function gets what is written behind the fence (`rust` and what
     /// follows it; empty if there is nothing) and the code. With `None`, it is a `<pre>` as ever.
     ///
@@ -170,6 +194,7 @@ impl Markdown {
         self.task_lists = on(2);
         self.bare_links = on(3);
         self.heading_ids = on(4);
+        self.formulas = on(5);
     }
 
     pub(crate) fn set_code_blocks(&mut self, make: Option<CodeBlocks>) {
@@ -185,7 +210,8 @@ impl Markdown {
     }
 
     /// Cleans all that comes out: for texts from people you do not trust. A sanitizer keeps what is on its list, and the list it
-    /// starts with has no pictures, no boxes of task lists, no `class` for a code's language and no `id`.
+    /// starts with has no pictures, no boxes of task lists, no `class` for a code's language and no `id`. Formulas come through whole
+    /// if it keeps MathML's elements, as that list does.
     ///
     /// ```
     /// use brightkiln::web::{markdown::Markdown, sanitize::Sanitizer};
@@ -210,6 +236,7 @@ impl Markdown {
     pub fn to_html(&self, text: &str) -> Result<String, DataError> {
         let html = render::html(self, text)?;
         match &self.sanitizer {
+            Some(s) if self.formulas => s.for_formulas().clean(&html),
             Some(s) => s.clean(&html),
             None => Ok(html),
         }

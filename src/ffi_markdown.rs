@@ -1,4 +1,4 @@
-//! The C API for Markdown (`bk_markdown_*`).
+//! The C API for Markdown (`bk_markdown_*`) and formulas (`bk_formula_*`).
 #![allow(clippy::missing_safety_doc)]
 
 use crate::data::DataError;
@@ -9,6 +9,7 @@ use crate::ffi_html_make::text_out;
 use crate::ffi_imaging::free_keep;
 use crate::ffi_template::{sanitizer_copy, BkSanitizer};
 use crate::ffi_tiles::text;
+use crate::web::formula::mathml;
 use crate::web::markdown::Markdown;
 use crate::BK_OK;
 use std::os::raw::{c_char, c_void};
@@ -24,9 +25,12 @@ pub const BK_MARKDOWN_TASK_LISTS: u32 = 4;
 pub const BK_MARKDOWN_BARE_LINKS: u32 = 8;
 /// `bk_markdown_new`: headings get an `id` made from their words, as GitHub names them.
 pub const BK_MARKDOWN_HEADING_IDS: u32 = 16;
+/// `bk_markdown_new`: formulas in TeX's notation as MathML: `$x^2$` in running text, `$$x^2$$` on a line of its own (see
+/// `bk_formula_to_mathml`).
+pub const BK_MARKDOWN_FORMULAS: u32 = 32;
 /// `bk_markdown_new`: CommonMark and nothing else.
 pub const BK_MARKDOWN_COMMONMARK: u32 = 0;
-/// `bk_markdown_new`: CommonMark with GitHub's additions, all of the above but the headings' ids.
+/// `bk_markdown_new`: CommonMark with GitHub's additions, all of the above but the headings' ids and formulas.
 pub const BK_MARKDOWN_DEFAULT: u32 = 15;
 
 /// Makes HTML from Markdown. Free with `bk_markdown_free`.
@@ -121,7 +125,7 @@ fn edit(m: *mut BkMarkdown, f: impl FnOnce(&mut Markdown) -> Result<(), i32>) ->
 pub unsafe extern "C" fn bk_markdown_new(flags: u32, out_markdown: *mut *mut BkMarkdown) -> i32 {
     drun(|| {
         let o = out(out_markdown, "the new Markdown")?;
-        if flags > 31 {
+        if flags > 63 {
             return Err(invalid(format!("flags {flags:#x} has bits that are no BK_MARKDOWN_*")));
         }
         let mut m = Markdown::new();
@@ -222,5 +226,24 @@ pub unsafe extern "C" fn bk_markdown_to_document(
         let o = out(out_doc, "the new document")?;
         *o = add_doc(markdown_arc(markdown)?.to_document(text(s, len, "text")?).map_err(decode)?);
         Ok(BK_OK)
+    })
+}
+
+/// Writes the MathML for a formula in TeX's notation (UTF-8, without `$` around it): a `<math>` element, as goes into a page (up to `cap`
+/// bytes, full length to `*html_len`). `display` 1 is for one on a line of its own, with big sums, 0 for running text. If the
+/// formula cannot be read, `bk_data_error_position` has the place. docs/web.md lists what can be written.
+#[no_mangle]
+pub unsafe extern "C" fn bk_formula_to_mathml(
+    s: *const c_char,
+    len: usize,
+    display: i32,
+    buf: *mut u8,
+    cap: usize,
+    html_len: *mut usize,
+) -> i32 {
+    drun(|| {
+        out(html_len, "the length")?;
+        let html = mathml(text(s, len, "formula")?, display != 0).map_err(decode)?;
+        text_out(&html, buf, cap, html_len)
     })
 }

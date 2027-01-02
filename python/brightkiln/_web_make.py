@@ -96,6 +96,7 @@ _CALLS = {
     "bk_markdown_set_limits": [_P, _O],
     "bk_markdown_to_html": [_P, _B, _S, *_TEXT_OUT],
     "bk_markdown_to_document": [_P, _B, _S, _PP],
+    "bk_formula_to_mathml": [_B, _S, c_int32, *_TEXT_OUT],
     "bk_site_new": [_B, _S, _B, _S, _PP],
     "bk_site_free": [_P],
     "bk_site_page_default": [POINTER(_CSitePage)],
@@ -608,19 +609,20 @@ class Markdown(_Handle):
 
         web.Markdown().to_html("# Clay\\n\\nRed, *wet*")   # <h1>Clay</h1>\\n<p>Red, <em>wet</em></p>\\n
 
-    ``heading_ids=True`` gives headings an ``id`` made from their words. `code_blocks` is a function that makes the element for a block of
+    ``heading_ids=True`` gives headings an ``id`` made from their words. ``formulas=True`` reads ``$x^2$`` in running text and ``$$x^2$$`` on
+    a line of its own as formulas (see `web.formula`); one that cannot be read is shown as it is, marked as an error. `code_blocks` is a function that makes the element for a block of
     code, to colour it: it gets what is written behind the fence (``"rust"``) and the code, and returns what `web.el` takes as a child, or None for
     the usual ``<pre>``. What it raises comes out of the call it was for. `sanitizer` cleans all that comes out, for texts from
     people you do not trust (a copy: later changes to it do not count). The limits are max_depth, max_string, max_nodes and max_input."""
 
     _name = "markdown"
 
-    def __init__(self, *, tables=True, strikethrough=True, task_lists=True, bare_links=True, heading_ids=False, code_blocks=None,
-                 sanitizer=None, **limits):
+    def __init__(self, *, tables=True, strikethrough=True, task_lists=True, bare_links=True, heading_ids=False, formulas=False,
+                 code_blocks=None, sanitizer=None, **limits):
         self._h, self._held = None, _Held()
         o = _limits(limits)
         flags = ((tables, "tables"), (strikethrough, "strikethrough"), (task_lists, "task_lists"), (bare_links, "bare_links"),
-                 (heading_ids, "heading_ids"))
+                 (heading_ids, "heading_ids"), (formulas, "formulas"))
         self._h = _new(_L.bk_markdown_new, sum(_flag(v, name) << i for i, (v, name) in enumerate(flags)))
         _check(_L.bk_markdown_set_limits(self._h, o))
         if sanitizer is not None:
@@ -650,6 +652,18 @@ class Markdown(_Handle):
     def to_document(self, text):
         """The same as a `data.Document`, whose root is a list of what is in the text."""
         return Document._own(_again(_new, _L.bk_markdown_to_document, self._h, *_t(text, "text")))
+
+
+def formula(tex, *, display=False):
+    """A formula in TeX's notation as MathML, which browsers show by themselves: a `web.TrustedHtml` for `web.el`, whose ``html`` is the text.
+
+        web.formula(r"\\frac{a}{2}").html   # <math><mfrac><mi>a</mi><mn>2</mn></mfrac></math>
+
+    `tex` is without ``$`` around it. ``display=True`` is for one on a line of its own, with big sums. One that cannot be read is a
+    `data.DataError`, which has the place. What comes from here is safe, whoever wrote the formula."""
+    b = _text_arg(tex, "tex")
+    how = _flag(display, "display")
+    return TrustedHtml(_again(_out, _L.bk_formula_to_mathml, b, len(b), how, guess=40 * len(b) + 256).decode("utf-8"))
 
 
 # ------------------------------------------------------------------ sites

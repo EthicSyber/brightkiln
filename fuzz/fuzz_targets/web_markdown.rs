@@ -14,6 +14,8 @@ fuzz_target!(|data: &[u8]| {
         md = md.tables(on(4)).strikethrough(on(8)).task_lists(on(16)).bare_links(on(32));
     }
     md = md.heading_ids(on(64));
+    // (the same text with formulas too)
+    let _ = md.clone().formulas(true).to_html(&text);
     if on(128) {
         md = md.code_blocks(|info, code| (info.len() % 2 == 1).then(|| el("pre").attr("title", info).child(code)));
     }

@@ -488,6 +488,12 @@ test = false
 doc = false
 
 [[bin]]
+name = "web_formula"
+path = "fuzz_targets/web_formula.rs"
+test = false
+doc = false
+
+[[bin]]
 name = "web_markdown"
 path = "fuzz_targets/web_markdown.rs"
 test = false

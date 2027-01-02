@@ -28,6 +28,7 @@ cargo +nightly fuzz run -O editor_app fuzz/corpus/editor_app fuzz/seeds/editor_a
   dots, a user and a port, files with drives, IPv4 and IPv6, host names in several scripts.
 - `web_template` (0.38 2): a template, two components `a` and `b` and a value, with a byte 1 between: loops, slots, a whole page,
   addresses, expressions.
+- `web_formula` (0.40 12): a byte, then the text of a formula if four divides it, or else the numbers of TeX's parts, one a byte.
 - `web_markdown` (0.38 4): a byte of settings, then the text: lists in quotations, emphasis and links, definitions, tables with bare
   links and task lists, code and HTML.
 - `web_site` (0.38 5): a byte of settings, then threes of address, source and text with a byte 1 between; a source that starts with `!`

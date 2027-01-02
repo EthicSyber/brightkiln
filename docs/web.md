@@ -38,6 +38,7 @@ In Rust it is the cargo feature `html`, on by default. Every example below is ru
 | rules of CSS | `web::css::Rule` | `bk_css_rule`, `bk_css_at_rule` | `web.css_rule`, `web.css_at` |
 | templates | `web::template::Templates` | `BkTemplates *` | `web.Templates` |
 | Markdown | `web::markdown::Markdown` | `BkMarkdown *` | `web.Markdown` |
+| formulas | `web::formula::mathml` | `bk_formula_to_mathml` | `web.formula` |
 | a site | `web::site::Site` | `BkSite *` | `web.Site` |
 | pictures for pages | `web::pictures` | `BkWebFiles *` | `web.WebFiles` |
 | cleaning HTML | `web::sanitize::Sanitizer` | `BkSanitizer *` | `web.Sanitizer` |
@@ -699,6 +700,7 @@ In Python these are named arguments of `web.Markdown`, in C `BK_MARKDOWN_*` flag
 | `Markdown::new()`, `commonmark()` | with GitHub's additions; without |
 | `tables`, `strikethrough`, `task_lists`, `bare_links` | turn each of them on or off |
 | `heading_ids(true)` | gives headings the `id` that GitHub would, for links to them |
+| `formulas(true)` | reads `$x^2$` and `$$x^2$$` as [formulas](#making-pages-formulas) |
 | `code_blocks(function)` | your element for a block of code, by what is written behind its fence |
 | `sanitize(sanitizer)` | cleans all that comes out |
 | `limits` | how long the text may be, and how much it may become |
@@ -709,6 +711,79 @@ Its list has no pictures, `class` or `id` at first, so allow them if you want pi
 
 Every text is Markdown, so there are no errors but the limits. Quotations and lists nest 100 deep; marks past that are text. The
 time it takes grows in step with the text, also for one made to be slow.
+
+## Making pages: formulas
+
+With `formulas` on, Markdown reads what is between `$` as a formula in TeX's notation and makes MathML of it. Browsers show that by
+themselves, with no script and no style sheet, and it can be searched, copied and read aloud. It is off at first, as texts with prices have `$` too.
+
+```rust
+use brightkiln::web::{formula::mathml, html::{el, Child}, markdown::Markdown};
+
+let md = Markdown::new().formulas(true);
+let html = md.to_html("The glaze melts at $T_m$, and costs $5.").unwrap();
+assert_eq!(html, "<p>The glaze melts at <math><msub><mi>T</mi><mi>m</mi></msub></math>, and costs $5.</p>\n");
+
+// on lines of its own
+let html = md.to_html("$$\nQ = \\int_0^t P \\, dt\n$$").unwrap();
+assert!(html.starts_with("<math display=\"block\">"));
+
+// without Markdown
+let p = el("p").child("so ").child(Child::trusted_html(mathml("x^2", false).unwrap()));
+assert_eq!(p.to_html().unwrap(), "<p>so <math><msup><mi>x</mi><mn>2</mn></msup></math></p>");
+let e = mathml(r"\frac{1}{2", false).unwrap_err();
+assert_eq!((e.column, e.message.as_str()), (9, "a '{' is never closed"));
+```
+
+```python
+from brightkiln import data, web
+from brightkiln.web import el
+
+md = web.Markdown(formulas=True)
+assert md.to_html("At $T_m$, for $5.") == "<p>At <math><msub><mi>T</mi><mi>m</mi></msub></math>, for $5.</p>\n"
+
+p = el("p", "so ", web.formula("x^2"))                       # without Markdown
+assert data.dumps_html(p) == "<p>so <math><msup><mi>x</mi><mn>2</mn></msup></math></p>"
+```
+
+```c
+#include <string.h>
+#include "brightkiln.h"
+
+int main(void) {
+  char html[400];
+  size_t n = 0;
+  const char *tex = "\\sqrt{2}";
+  if (bk_formula_to_mathml(tex, strlen(tex), 0, (uint8_t *)html, sizeof html, &n)) return 1;
+  const char *want = "<math><msqrt><mn>2</mn></msqrt></math>";
+  return n == strlen(want) && memcmp(html, want, n) == 0 ? 0 : 2;   /* in Markdown: BK_MARKDOWN_FORMULAS */
+}
+```
+
+| In the text | What it is |
+|---|---|
+| `$x^2$` | a formula in running text |
+| `$$x^2$$` | one that stands alone: on a line of its own, over several lines, or in the middle of one |
+| a block of code marked `math` | the same |
+| `\$`, `$5 to $10`, `US$5` | dollars: there is no space just inside the two `$`, no letter or digit before the first, no digit after the last |
+| `$\oops$` | what cannot be read is shown as it is written, in a red box, and says why when it is pointed at |
+
+What can be written is a fixed list, and no command can be defined:
+
+| What | Commands |
+|---|---|
+| fractions, roots | `\frac` `\dfrac` `\tfrac` `\cfrac` `\binom` `\dbinom` `\tbinom` `\sqrt{x}` `\sqrt[3]{x}` |
+| letters | `\alpha` to `\Omega` and the `\var...` ones; `\mathbb` `\mathbf` `\mathcal` `\mathfrak` `\mathit` `\mathrm` `\mathscr` `\mathsf` `\mathtt` `\boldsymbol` `\bm` |
+| sums and the like | `\sum` `\prod` `\int` `\iint` `\iiint` `\oint` `\bigcup` `\bigcap` and the other `\big...` ones; `\limits` `\nolimits` `\substack` |
+| functions | `\sin` `\log` `\lim` `\max` and the other usual ones; `\operatorname{name}` `\operatorname*{name}` `\bmod` `\pmod{n}` |
+| signs | `\pm` `\times` `\cdot` `\leq` `\neq` `\approx` `\in` `\subseteq` `\to` `\implies` `\infty` `\partial` `\nabla` `\dots` and some 200 more; `\not` before a relation |
+| brackets | `\left( ... \middle| ... \right)` `\big` `\Big` `\bigg` `\Bigg` `\langle` `\lfloor` `\lceil` `\lvert` `\lVert` `\{` `\|` |
+| over and under | `\hat` `\bar` `\vec` `\tilde` `\dot` `\ddot` `\overline` `\underline` `\overbrace` `\underbrace` `\overset` `\underset` `\stackrel` `\xrightarrow[a]{b}` and others |
+| tables | `\begin{pmatrix} a & b \\ c & d \end{pmatrix}`, and so with `matrix` `bmatrix` `Bmatrix` `vmatrix` `Vmatrix` `smallmatrix` `cases` `rcases` `aligned` `align` `split` `gathered` `gather` `equation` `array{lcr}` |
+| words and space | `\text` `\textbf` `\textit`; `\,` `\:` `\;` `\!` `\quad` `\qquad` `~` `\phantom`; `\displaystyle` `\textstyle` `\scriptstyle` |
+
+In a table of Markdown a `|` ends the cell, so write `\vert` there. A [sanitizer](#html-from-others-the-sanitizer) lets formulas through whole if it keeps MathML's elements, as the
+usual one does. How good they look depends on the fonts for formulas that a system has: macOS and Windows bring one; for the others, a page can bring its own with `math { font-family: ... }`.
 
 ## Whole sites
 
@@ -1154,7 +1229,8 @@ assert web.host_to_unicode("xn--bcher-kva.example") == ("bücher.example", None)
 ## What it does not do yet
 
 - There is no layout: no element has a place or a size, but those that its styles name.
-- Markdown has no footnotes, no notes in boxes (`> [!NOTE]`) and no formulas: they are not in GitHub's specification.
+- Markdown has no footnotes and no notes in boxes (`> [!NOTE]`): they are not in GitHub's specification.
+- Formulas have no commands of their own, no numbers for equations, no lines in tables and no colours.
 - Showing pages comes later, and scripts after that ([the roadmap](../ROADMAP.md)).
 - What only a live page has is left out of the tree: declarative shadow roots, and the copy of the chosen option in a
   `<selectedcontent>`.
@@ -1166,6 +1242,7 @@ assert web.host_to_unicode("xn--bcher-kva.example") == ("bücher.example", None)
 - The sanitizer's list: the HTML Standard's, checked with web-platform-tests. It is stricter where the standard lets through
   what is not known to be harmful: schemes, attributes that begin with `on`.
 - Markdown: CommonMark 0.31.2, checked with all of its 652 examples, and GitHub Flavored Markdown.
+- Formulas: TeX's classes of signs and the spaces between them, in the elements of MathML Core.
 - CSS: CSS Syntax 3 and Selectors 4, checked with web-platform-tests and css-parsing-tests.
 - The cascade: CSS Cascade 5 with the modules of each property, checked with some 50,000 values that Chrome gave for
   web-platform-tests' pages and for random ones. HTML's own style sheet is the HTML Standard's.

@@ -40,7 +40,8 @@ dependency, but for the formulas, which are in `web::Markdown`. Decided: the sam
     SciPy's names are `butter`, `cheby1`, `cheby2`, `iirnotch`, `firwin`, `sosfilt` (`lfilter`), `sosfiltfilt` (`filtfilt`), `savgol_filter`, `welch`, `find_peaks`; a running filter and a `Kalman` are handles; the tests have no peaks of the same height nearer
     than `distance`, where SciPy's choice is by chance.
 11. **C and Python** for 7 to 10 (written: `src/ffi_num_geometry.rs`, `src/ffi_num_signal.rs`, `_num_geometry.py`, `_num_signal.py`, `num.interpolate.Surface`, `Chart.contours`); then `test_all.sh` on the Mac.
-12. **Formulas in Markdown** as MathML, in all three languages.
+12. **Formulas in Markdown** as MathML, in all three languages (written: `web::formula::mathml`, `Markdown::formulas`, `BK_MARKDOWN_FORMULAS`, `bk_formula_to_mathml`, `web.formula`). For piece 13: `scripts/build_site.py`'s
+    `web.Markdown(...)` needs `formulas=True` for a guide with formulas; GitHub shows `$...$` too, but knows more commands than we do.
 13. **Guide with formulas, tutorial chapter, demo, benches, the release.**
 
 ## Pieces of 0.39, Numerics I

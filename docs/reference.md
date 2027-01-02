@@ -8018,11 +8018,17 @@ Cleans HTML from people you do not trust, with the HTML Standard's list at first
 - `clean(html, context="div")`: the clean text. `clean_report(html, context="div")`: with a list of `web.Removed` (`kind`, `element`, `attribute`,
   `line`, `column`, `offset`). `clean_node(node)`: what is in a `data.Node`. `allows(name)`: whether an element is kept.
 
-### web.Markdown(*, tables=True, strikethrough=True, task_lists=True, bare_links=True, heading_ids=False, code_blocks=None, sanitizer=None, **limits)
+### web.Markdown(*, tables=True, strikethrough=True, task_lists=True, bare_links=True, heading_ids=False, formulas=False, code_blocks=None, sanitizer=None, **limits)
 
-Markdown as HTML: `to_html(text)`, or `to_document(text)`. `web.Markdown.commonmark(...)` has GitHub's additions off. `code_blocks` is a
+Markdown as HTML: `to_html(text)`, or `to_document(text)`. `web.Markdown.commonmark(...)` has GitHub's additions off. `formulas=True` reads
+`$x^2$` and `$$x^2$$` as [formulas](web.md#making-pages-formulas). `code_blocks` is a
 function that gets what is behind the fence and the code, and returns what `web.el` takes as a child, or None for the usual; it can be
 called twice for a block. What it raises comes out of the call. `sanitizer` is a `web.Sanitizer`, of which it takes a copy.
+
+### web.formula(tex, *, display=False)
+
+A formula in TeX's notation as MathML ([what can be written](web.md#making-pages-formulas)), as a `web.TrustedHtml`: its `html` is the text, and
+`web.el` takes it as a child. `display=True` is for one on a line of its own. One that cannot be read is a `data.DataError` with the place.
 
 ### web.Site(address, name, *, lang="en", folder=None, search_index="search.json", sitemap="sitemap.xml")
 

@@ -4186,6 +4186,8 @@ text may be left out, that is null and 0. The [web guide](web.md) has an example
   `bk_markdown_to_html(md, text, len, buf, cap, &len)` and `bk_markdown_to_document(md, text, len, &doc)`;
   `bk_markdown_set_sanitizer` (it takes a copy), `bk_markdown_set_limits`, `bk_markdown_free`. `bk_markdown_set_code_blocks` takes a
   `BkMarkdownCode`, whose `make` gives a document for a block of code. If `bk_markdown_to_html` had too little room, the second call runs it again.
+- **Formulas**: `BK_MARKDOWN_FORMULAS` has Markdown read `$x^2$` and `$$x^2$$`; `bk_formula_to_mathml(tex, len, display, buf, cap, &len)` writes
+  the MathML for one. `bk_data_error_position` has the place in one that cannot be read.
 - **Sites**: `bk_site_new(address, len, name, len, &site)`; `bk_site_add_page(site, address, len, title, len, content, page)` with a
   `BkSitePage` (`bk_site_page_default`) or null; `bk_site_add_file`, `bk_site_add_files`, `bk_site_copy`, `bk_site_copy_folder` and
   `bk_site_set_folder`; `bk_site_set_lang`, `bk_site_add_head`, `bk_site_stylesheet`; `bk_site_allow`, `bk_site_set_search_index` and

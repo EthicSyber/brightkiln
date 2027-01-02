@@ -47,6 +47,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::address::{addresses, check_address, is_address, runs};
 use super::css::{parse_components, parse_declarations, Component, ComponentKind, Item, Token};
+use super::formula::is_own;
 use super::html::context;
 use super::url::Url;
 use crate::data::{
@@ -216,6 +217,8 @@ pub struct Sanitizer {
     data: bool,
     keep_text: bool,
     rel: Option<String>,
+    /// Keeps what formulas need on MathML's elements.
+    formulas: bool,
     limits: Limits,
     error: Option<DataError>,
 }
@@ -286,6 +289,7 @@ impl Sanitizer {
             data: false,
             keep_text: false,
             rel: None,
+            formulas: false,
             limits: Limits::default(),
             error: None,
         }
@@ -436,6 +440,11 @@ impl Sanitizer {
     pub fn link_rel(mut self, rel: &str) -> Sanitizer {
         self.rel = Some(rel.to_string()).filter(|r| !r.is_empty());
         self
+    }
+
+    /// Keeps the few attributes that our own formulas have and that are not on the list.
+    pub(super) fn for_formulas(&self) -> Sanitizer {
+        Sanitizer { formulas: true, ..self.clone() }
     }
 
     /// Keeps comments (default false).
@@ -734,7 +743,9 @@ impl Pass<'_, '_> {
         let mut attrs: Vec<(String, String)> = Vec::new();
         for (attr, value) in n.attrs() {
             let pos = n.attr_pos(attr).unwrap_or(n.pos());
-            if attr == "style" && !by.styles.is_empty() {
+            if by.formulas && space == HtmlNamespace::MathMl && is_own(n.name()?, attr, value) {
+                attrs.push((attr.to_string(), value.to_string()));
+            } else if attr == "style" && !by.styles.is_empty() {
                 let (kept, less) = by.style(value);
                 if less {
                     self.note(RemovedKind::Value, name, attr, pos);

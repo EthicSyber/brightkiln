@@ -37,6 +37,12 @@
 - In C, points and shapes are `bk_geometry_*`, `bk_neighbours_*`, `bk_triangulation_*` and `bk_scattered_*`, and signals `bk_filter_*`, `bk_running_filter_*`, `bk_signal_*` and `bk_kalman_*`; `BK_CHART_CONTOURS` is the new kind of a
   chart's series. In Python they are `num.geometry`, `num.interpolate.Surface`, `num.signal` and `Chart.contours`.
 
+### Web
+
+- Formulas in Markdown: with `Markdown::formulas(true)` (`BK_MARKDOWN_FORMULAS` in C, `web.Markdown(formulas=True)` in Python), `$x^2$` and `$$x^2$$` are read in TeX's notation and written as MathML, which browsers show without a
+  script. Fractions, roots, sums, matrices, equations under each other and some 300 signs can be written; prices stay prices. One that cannot be read is shown as it is written and says what is wrong. They come through a
+  `Sanitizer` whole. `web::formula::mathml` (`bk_formula_to_mathml`, `web.formula`) does it for a single one.
+
 ## 0.39.0 (2027-01-01)
 
 Numerics I: arrays and statistics. brightkiln has a numerical library of its own, from the sine up: arrays in any number of dimensions,

@@ -332,6 +332,15 @@ static void markdown(void) {
     EXPECT(bk_markdown_set_code_blocks(m, &none) == BK_ERR_INVALID && released == 1);
     CHECK(bk_markdown_set_limits(m, NULL));
     CHECK(bk_markdown_free(m));
+    CHECK(bk_markdown_new(BK_MARKDOWN_FORMULAS, &m));
+    CHECK(bk_markdown_to_html(m, TEXT("$x$ for $5"), BUF));
+    EXPECT(is("<p><math><mi>x</mi></math> for $5</p>\n"));
+    CHECK(bk_markdown_free(m));
+    CHECK(bk_formula_to_mathml(TEXT("\\sqrt2"), 1, BUF));
+    EXPECT(is("<math display=\"block\"><msqrt><mn>2</mn></msqrt></math>"));
+    uint32_t line = 0, column = 0;
+    EXPECT(bk_formula_to_mathml(TEXT("1 + }"), 0, BUF) == BK_ERR_DECODE);
+    EXPECT(bk_data_error_position(&line, &column, NULL) > 0 && line == 1 && column == 5);
     EXPECT(bk_markdown_new(64, &m) == BK_ERR_INVALID);
     EXPECT(bk_markdown_live_handles() == 0);
 }
