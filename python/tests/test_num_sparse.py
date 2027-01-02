@@ -247,7 +247,8 @@ def test_beside_scipy(np, sci, tmp_path):
         s.save_npz(tmp_path / "b.npz", a)
         assert (sci.load_npz(tmp_path / "b.npz") != want).nnz == 0
     n = 300
-    a = sci.random_array((n, n), density=0.02, rng=rng, format="csr") + sci.eye_array(n) * 3
+    # not sci.random_array: its argument for the generator has another name before SciPy 1.15 (Python 3.9 has 1.13)
+    a = sci.csr_array(np.where(rng.random((n, n)) < 0.02, rng.random((n, n)), 0) + np.eye(n) * 3)
     b = rng.normal(size=n)
     want = sci.linalg.spsolve(a.tocsc(), b)
     for x in s.solve(a, b), s.lu(a).solve(b), s.gmres(a, b).x, s.bicgstab(a, b).x:
