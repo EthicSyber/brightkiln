@@ -90,6 +90,10 @@ C_ONLY = {
     "bk_key_count", "bk_key_info",
     # gamepad.py holds the names (test_gamepad.py compares them with these)
     "bk_gamepad_button_name", "bk_gamepad_axis_name",
+    # Python's model of a curve takes all places at once, so num.optimize.fit goes by bk_least_squares; its arrays are freed one by one
+    "bk_fit", "bk_fit_free",
+    # num.autodiff is written in Python, for whole arrays and slopes of slopes: a call for each number would take far longer
+    "bk_tape_new", "bk_tape_free", "bk_tape_live_handles", "bk_tape_clear", "bk_tape_variable", "bk_tape_binary", "bk_tape_unary", "bk_tape_known", "bk_tape_slopes",
     # Python takes every output's bytes when it makes a Report
     "bk_img_report_item_output_bytes",
     # Python reads a type's layout once (names, kinds, options) and finds fields by name in it

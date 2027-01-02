@@ -94,6 +94,15 @@ impl Tape {
         self.fault.set(None);
     }
 
+    /// The number that was step `at`, for those who cannot keep a [`Var`] (C). `None` if there is no such step; [`Var::place`] says what `at` is.
+    pub(crate) fn number(&self, at: u32, value: f64) -> Option<Var<'_>> {
+        match at {
+            NONE => Some(Var::constant(value)),
+            _ if (at as usize) < self.len() => Some(Var { tape: Some(self), at, value }),
+            _ => None,
+        }
+    }
+
     #[inline(always)]
     fn put(&self, value: f64, from: [u32; 2], by: [f64; 2]) -> Var<'_> {
         let mut steps = self.steps.borrow_mut();
@@ -215,6 +224,11 @@ impl<'t> Var<'t> {
     #[inline(always)]
     pub(super) fn constant(value: f64) -> Var<'t> {
         Var { tape: None, at: NONE, value }
+    }
+
+    /// Which step it is; the largest `u32` for one that is on no tape.
+    pub(crate) fn place(self) -> u32 {
+        self.at
     }
 
     #[inline(always)]

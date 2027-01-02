@@ -305,6 +305,40 @@ impl<F: FnMut(f64, &[Dual<8>], &mut [Dual<8>])> Change for Exact<F> {
     }
 }
 
+/// A function with another that writes the slopes, a row for each change.
+struct Given<F, S>(F, S, usize);
+
+impl<F: FnMut(f64, &[f64], &mut [f64]), S: FnMut(f64, &[f64], &mut [f64])> Change for Given<F, S> {
+    fn at(&mut self, t: f64, y: &[f64], out: &mut [f64]) {
+        self.2 += 1;
+        out.fill(0.0);
+        (self.0)(t, y, out);
+    }
+
+    fn slopes(&mut self, t: f64, y: &[f64], _: &[f64], _: (f64, &[f64])) -> Result<Vec<f64>, NumError> {
+        self.2 += 1;
+        let mut all = vec![0.0; y.len() * y.len()];
+        (self.1)(t, y, &mut all);
+        Ok(all)
+    }
+
+    fn calls(&self) -> usize {
+        self.2
+    }
+}
+
+/// [`solve`] with a function that works out the slopes, as C's do: `slopes(time, values, out)` writes how much each change changes with each value, a row for each change. What it does not write is 0.
+pub(crate) fn solve_given(
+    f: impl FnMut(f64, &[f64], &mut [f64]),
+    slopes: impl FnMut(f64, &[f64], &mut [f64]),
+    from: f64,
+    to: f64,
+    start: &[f64],
+    how: &Solving,
+) -> Result<Solution, NumError> {
+    follow(Given(f, slopes, 0), from, to, start, how)
+}
+
 /// Follows values from the time `from` to `to`, which may be earlier. `f(time, values, change)` writes how quickly each value changes; what it does not write is 0.
 ///
 /// ```

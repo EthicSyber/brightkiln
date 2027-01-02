@@ -17,6 +17,7 @@ import ctypes
 from collections import namedtuple as _namedtuple
 from ctypes import POINTER, Structure, c_char_p, c_double, c_int32, c_int64, c_size_t, c_uint8, c_uint32, c_uint64, c_void_p
 
+from ._num_autodiff import Var as _Var
 from ._paths import fspath as _fspath
 from .num import _A, _DTYPES, _L, _P, _PP, Array, _all, _check, _dtype, _index, _int64s, _new, _operand, _several, _sign, _take, arange, array as _array, searchsorted as _searchsorted
 
@@ -297,6 +298,8 @@ class Sparse:
     def __matmul__(self, other):
         if isinstance(other, Sparse):
             return self._other(other, _L.bk_sparse_matmul_sparse)
+        if isinstance(other, _Var):
+            return NotImplemented
         return _new(_L.bk_sparse_matmul, self, _operand(other))
 
     def __rmatmul__(self, other):

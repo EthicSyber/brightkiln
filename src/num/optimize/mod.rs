@@ -37,11 +37,14 @@ mod quadratic;
 mod root;
 mod within;
 
+pub(crate) use fit::least_squares_given;
 pub use fit::{fit, fit_exact, least_squares, least_squares_exact, Fit, Fitting, Outliers};
 pub use minimize::{
     minimize, minimize_between, minimize_exact, minimize_near, minimize_with_slope, How, LeastAt, Minimum, Search,
 };
+pub(crate) use root::root_system_given;
 pub use root::{polynomial_roots, root, root_near, root_newton, root_system, root_system_exact, Root, SystemRoot};
+pub(crate) use within::minimize_within_given;
 pub use within::{minimize_within, minimize_within_exact, Limits};
 
 use super::NumError;

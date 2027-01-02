@@ -6012,6 +6012,26 @@
 #define BK_CHART_LEGEND_ON 2
 
 /**
+ * `BkVar.at` of a number that depends on no unknown: `{3.0, BK_VAR_CONSTANT}` is 3.
+ */
+#define BK_VAR_CONSTANT UINT32_MAX
+
+/**
+ * `BkFitting.outliers`: all values count fully, by the square of how far they are off.
+ */
+#define BK_OUTLIERS_COUNT 0
+
+/**
+ * Values that are off by more than `outlier_size` count by how far they are off, not by its square (Huber's way), so that wild ones pull much less.
+ */
+#define BK_OUTLIERS_SOFTEN 1
+
+/**
+ * Values that are off by more than `outlier_size` do not count at all, and ones near it count little (Tukey's way).
+ */
+#define BK_OUTLIERS_IGNORE 2
+
+/**
  * `bk_linalg_norm`'s `which`: the square root of the sum of all squares, for an array of any shape.
  */
 #define BK_NORM_LENGTH 0
@@ -6095,6 +6115,36 @@
  * It begins again after the last point.
  */
 #define BK_SPLINE_PERIODIC 3
+
+/**
+ * `BkSolving.method`: steps, until the equations turn out to be stiff; from there, `BK_ODE_STIFF`.
+ */
+#define BK_ODE_CHOOSE 0
+
+/**
+ * From one place to the next, with 12 calls for each (Dormand and Prince's method of order 8). Quick and exact for most equations.
+ */
+#define BK_ODE_STEPS 1
+
+/**
+ * By solving equations for each step (Radau's method of order 5). For stiff ones, where something would settle very quickly beside what is of interest.
+ */
+#define BK_ODE_STIFF 2
+
+/**
+ * `BkEvent.way`: it happens whenever the number changes its sign.
+ */
+#define BK_EVENT_ANY 0
+
+/**
+ * Only when the number goes from below 0 to above it, in the direction that the solution goes.
+ */
+#define BK_EVENT_RISING 1
+
+/**
+ * Only when it goes from above 0 to below it.
+ */
+#define BK_EVENT_FALLING 2
 
 /**
  * `BkSteps.help`: the diagonal of the matrix, which costs next to nothing and evens out rows of different sizes.
@@ -6714,6 +6764,11 @@ typedef struct BkSanitizer BkSanitizer;
 typedef struct BkSite BkSite;
 #endif
 
+/**
+ * What `bk_ode_solve` found: the values at every time from the start to the end. Free with `bk_solution_free`.
+ */
+typedef struct BkSolution BkSolution;
+
 #if defined(BK_AUDIO)
 /**
  * A soundboard: pads over one mixer.
@@ -6735,6 +6790,14 @@ typedef struct BkSparseFactors BkSparseFactors;
  * A curve through points. Free with `bk_spline_free`.
  */
 typedef struct BkSpline BkSpline;
+
+/**
+ * The steps of a calculation, which are read backwards for the slopes. Free with `bk_tape_free`.
+ *
+ * Every call writes down one step. If one fails, its result is NaN and the tape remembers the error, which `bk_tape_slopes` then gives: in a long calculation it is enough to look at what that returns.
+ * A tape is for one thread at a time.
+ */
+typedef struct BkTape BkTape;
 
 #if defined(BK_HTML)
 /**
@@ -12548,6 +12611,204 @@ typedef struct {
 } BkChartLayout;
 
 /**
+ * A number whose every step is written down on a tape.
+ */
+typedef struct {
+  /**
+   * The number.
+   */
+  double value;
+  /**
+   * Which step of the tape it is, or `BK_VAR_CONSTANT`.
+   */
+  uint32_t at;
+} BkVar;
+
+/**
+ * The height of a curve at `x` for `n` parameters `p`. If `slope` is not null, it also writes there how much that changes with each parameter.
+ */
+typedef double (*BkCurve)(double x, const double *p, size_t n, double *slope, void *user);
+
+/**
+ * How `bk_fit` and `bk_least_squares` look. All zeros is the usual way.
+ */
+typedef struct {
+  /**
+   * The least that each parameter may be; null for no limits. `-INFINITY` is none for one of them.
+   */
+  const double *low;
+  /**
+   * The most that each may be.
+   */
+  const double *high;
+  /**
+   * How uncertain each measured value is (its standard deviation); null if all are alike.
+   */
+  const double *noise;
+  /**
+   * Not 0 if `noise` is known in the units of the values. If it is 0, only how the values compare matters, and the size of the noise is taken from how well the curve fits.
+   */
+  int32_t noise_is_known;
+  /**
+   * A `BK_OUTLIERS_*`.
+   */
+  uint32_t outliers;
+  /**
+   * The size for that, in the units of the values (if `noise` is given, in multiples of it). 0 works it out from the spread of most of the values.
+   */
+  double outlier_size;
+  /**
+   * It ends when the next step would be smaller than this part of the parameters' uncertainty; 0 stands for 1e-8.
+   */
+  double tolerance;
+  /**
+   * After so many calls for all the numbers it gives up; 0 stands for 1,000 for each parameter and one more.
+   */
+  size_t most_calls;
+} BkFitting;
+
+/**
+ * What a fit found, beside the parameters. Free the arrays in it with `bk_fit_free`.
+ */
+typedef struct {
+  /**
+   * How uncertain each parameter is (its standard deviation). 0 for one that ended at a limit, infinite for one that the values do not settle.
+   */
+  BkArray *errors;
+  /**
+   * The squares of `errors` on the diagonal, and beside it how the uncertainties go together (the covariance).
+   */
+  BkArray *covariance;
+  /**
+   * How far each value is off: the measured one less the curve's, over its noise if that is given.
+   */
+  BkArray *residuals;
+  /**
+   * How much each value counted, from 0 to 1: below 1 only for outliers.
+   */
+  BkArray *weights;
+  /**
+   * The sum of the squares of `residuals`, each by its weight.
+   */
+  double squares;
+  /**
+   * The size of the noise that `residuals` show. NaN if there are no more values than free parameters.
+   */
+  double deviation;
+  /**
+   * How often all the numbers were asked for.
+   */
+  size_t calls;
+} BkFit;
+
+/**
+ * Writes `m` numbers for `n` unknowns. If `slopes` is not null, also how much each number changes with each unknown: a row of `n` for each number.
+ */
+typedef void (*BkFunctionNumbers)(const double *x,
+                                  size_t n,
+                                  double *out,
+                                  size_t m,
+                                  double *slopes,
+                                  void *user);
+
+/**
+ * A function of `n` numbers. If `slope` is not null, it also writes there how much it changes with each of them.
+ */
+typedef double (*BkFunctionN)(const double *x, size_t n, double *slope, void *user);
+
+/**
+ * A condition on the sum of the unknowns, each times its number in `by`: it is to be from `low` to `high`.
+ */
+typedef struct {
+  /**
+   * A number for each unknown.
+   */
+  const double *by;
+  /**
+   * `-INFINITY` is no limit on that side.
+   */
+  double low;
+  /**
+   * The same as `low` for a sum that is to be exactly that.
+   */
+  double high;
+} BkLinearCondition;
+
+/**
+ * A condition of any kind: what `f` gives is to be from `low` to `high`. It should be smooth, as the search goes by its slopes.
+ */
+typedef struct {
+  /**
+   * The function. Its `slope` is null if only the value is asked for, and always if `with_slope` is 0.
+   */
+  BkFunctionN f;
+  /**
+   * What it gets.
+   */
+  void *user;
+  /**
+   * Not 0 if it can write its slope.
+   */
+  int32_t with_slope;
+  /**
+   * `-INFINITY` is no limit on that side.
+   */
+  double low;
+  /**
+   * The same as `low` for a number that is to be exactly that.
+   */
+  double high;
+} BkCondition;
+
+/**
+ * Where `bk_minimize_within` may look. All zeros is no limits.
+ */
+typedef struct {
+  /**
+   * The least that each unknown may be; null for no limits.
+   */
+  const double *low;
+  /**
+   * The most that each may be.
+   */
+  const double *high;
+  /**
+   * The linear conditions.
+   */
+  const BkLinearCondition *linear;
+  /**
+   * How many there are.
+   */
+  size_t n_linear;
+  /**
+   * The other conditions.
+   */
+  const BkCondition *conditions;
+  /**
+   * How many there are.
+   */
+  size_t n_conditions;
+} BkLimits;
+
+/**
+ * How `bk_minimize` looks. All zeros is the usual way.
+ */
+typedef struct {
+  /**
+   * A `BK_MINIMIZE_*`.
+   */
+  uint32_t how;
+  /**
+   * It ends when it expects to get no lower than by this part of the value; 0 stands for 1e-14.
+   */
+  double tolerance;
+  /**
+   * After so many calls of the function it gives up; 0 stands for 5,000 for each unknown.
+   */
+  size_t most_calls;
+} BkSearch;
+
+/**
  * A function of one number. `user` is what was given beside it. One that gives NaN ends the search or the integral with an error, which is also the way to
  * break one off.
  */
@@ -12580,29 +12841,6 @@ typedef double (*BkFunctionSlope)(double x, double *slope, void *user);
  * Writes the values of `n` functions of `n` numbers.
  */
 typedef void (*BkFunctionSystem)(const double *x, size_t n, double *values, void *user);
-
-/**
- * A function of `n` numbers. If `slope` is not null, it also writes there how much it changes with each of them.
- */
-typedef double (*BkFunctionN)(const double *x, size_t n, double *slope, void *user);
-
-/**
- * How `bk_minimize` looks. All zeros is the usual way.
- */
-typedef struct {
-  /**
-   * A `BK_MINIMIZE_*`.
-   */
-  uint32_t how;
-  /**
-   * It ends when it expects to get no lower than by this part of the value; 0 stands for 1e-14.
-   */
-  double tolerance;
-  /**
-   * After so many calls of the function it gives up; 0 stands for 5,000 for each unknown.
-   */
-  size_t most_calls;
-} BkSearch;
 
 /**
  * An integral.
@@ -12649,6 +12887,111 @@ typedef struct {
    */
   double distance;
 } BkNearest;
+
+/**
+ * Writes how quickly each of `n` values changes at a time, to `change`, where all is 0 before. As `BkSolving.slopes`, it writes how much each change changes with each value instead: a row of `n` for
+ * each change.
+ */
+typedef void (*BkChange)(double time, const double *y, size_t n, double *change, void *user);
+
+/**
+ * A number that depends on the time and the values, for an event.
+ */
+typedef double (*BkEventNumber)(double time, const double *y, size_t n, void *user);
+
+/**
+ * Something that happens when a number goes through 0.
+ */
+typedef struct {
+  /**
+   * The number.
+   */
+  BkEventNumber of;
+  /**
+   * What `of` gets.
+   */
+  void *user;
+  /**
+   * A `BK_EVENT_*`.
+   */
+  uint32_t way;
+  /**
+   * Not 0 if the solution ends there.
+   */
+  int32_t stops;
+} BkEvent;
+
+/**
+ * How `bk_ode_solve` goes. All zeros is the usual way.
+ */
+typedef struct {
+  /**
+   * A `BK_ODE_*`.
+   */
+  uint32_t method;
+  /**
+   * How exact each step is, as a part of each value; 0 stands for 1e-8.
+   */
+  double within;
+  /**
+   * Mistakes smaller than this do not matter, however small a value is; 0 stands for 1e-10.
+   */
+  double least;
+  /**
+   * The longest step; 0 is no limit.
+   */
+  double longest;
+  /**
+   * After so many steps it gives up; 0 stands for 100,000.
+   */
+  size_t most_steps;
+  /**
+   * What to look out for.
+   */
+  const BkEvent *events;
+  /**
+   * How many events there are.
+   */
+  size_t n_events;
+  /**
+   * How much each change changes with each value, which `BK_ODE_STIFF` needs; null works it out from small differences. It gets the `user` of the equations.
+   */
+  BkChange slopes;
+} BkSolving;
+
+/**
+ * What `bk_solution_info` says.
+ */
+typedef struct {
+  /**
+   * How many values there are at each time.
+   */
+  size_t values;
+  /**
+   * How many times there are: the start, and the end of each step.
+   */
+  size_t times;
+  /**
+   * How often an event happened.
+   */
+  size_t events;
+  /**
+   * Not 0 if an event ended it before its time.
+   */
+  int32_t stopped;
+  /**
+   * Not 0 if it went on by `BK_ODE_STIFF`, or was told to.
+   */
+  int32_t stiff;
+  /**
+   * How often the functions were asked.
+   */
+  size_t calls;
+  /**
+   * When it ends.
+   */
+  double end;
+} BkSolutionInfo;
 
 /**
  * What `bk_sparse_info` says.
@@ -29725,6 +30068,121 @@ int32_t bk_gpu_chart_draw(const BkChart *chart,
 #endif
 
 /**
+ * Makes an empty tape.
+ */
+int32_t bk_tape_new(BkTape **out_tape);
+
+/**
+ * Frees a tape. Null is fine.
+ */
+int32_t bk_tape_free(BkTape *tape);
+
+/**
+ * How many tapes are not freed yet.
+ */
+size_t bk_tape_live_handles(void);
+
+/**
+ * Takes all steps away and keeps the memory for the next ones: for a function that is asked many times. Numbers from before must not be used any more.
+ */
+int32_t bk_tape_clear(BkTape *tape);
+
+/**
+ * An unknown.
+ */
+int32_t bk_tape_variable(BkTape *tape, double value, BkVar *out_var);
+
+/**
+ * A step with two numbers. `op` is one of `BK_ARRAY_ADD`, `_SUB`, `_MUL`, `_DIV`, `_POW`, `_MINIMUM`, `_MAXIMUM`, `_HYPOT` and `_ATAN2`.
+ */
+int32_t bk_tape_binary(BkTape *tape,
+                       uint32_t op,
+                       BkVar a,
+                       BkVar b,
+                       BkVar *out_var);
+
+/**
+ * A step with one number. `op` is `BK_ARRAY_NEG`, `_ABS` or one of those from `BK_ARRAY_SQRT` to `BK_ARRAY_ERFC`.
+ */
+int32_t bk_tape_unary(BkTape *tape,
+                      uint32_t op,
+                      BkVar a,
+                      BkVar *out_var);
+
+/**
+ * The result of a function of your own, whose value and slope at `a` you know.
+ */
+int32_t bk_tape_known(BkTape *tape, BkVar a, double value, double slope, BkVar *out_var);
+
+/**
+ * How much `y` changes with each of the `n` numbers in `x`, which can be unknowns or any numbers between: written to `slopes`. Gives the first error of the steps before, if there was one.
+ */
+int32_t bk_tape_slopes(BkTape *tape,
+                       BkVar y,
+                       const BkVar *x,
+                       size_t n,
+                       double *slopes);
+
+/**
+ * Finds the parameters for which a curve comes nearest to `m` measured values: `curve` at each of the places is to be the value there. The search begins at the `n` parameters in `x`, which it writes
+ * what it found to. With `with_slopes` not 0, the curve is always asked for its slope too, which makes for fewer calls and more digits; else its `slope` is always null. `how` null is the
+ * usual way, and `out_fit` null is fine.
+ */
+int32_t bk_fit(BkCurve curve,
+               void *user,
+               int32_t with_slopes,
+               const double *places,
+               const double *values,
+               size_t m,
+               double *x,
+               size_t n,
+               const BkFitting *how,
+               BkFit *out_fit);
+
+/**
+ * Finds where the squares of `m` numbers have the least sum: `f` writes the numbers, which say how far something is off. It is what `bk_fit` does, for what is not a curve, and has the same arguments.
+ */
+int32_t bk_least_squares(BkFunctionNumbers f,
+                         void *user,
+                         int32_t with_slopes,
+                         size_t m,
+                         double *x,
+                         size_t n,
+                         const BkFitting *how,
+                         BkFit *out_fit);
+
+/**
+ * Frees the arrays of a fit, and makes their pointers null. Null is fine.
+ */
+int32_t bk_fit_free(BkFit *fit);
+
+/**
+ * `bk_root_system` with slopes: `f` always writes the values of the `n` functions and their slopes, a row for each function.
+ */
+int32_t bk_root_system_slopes(BkFunctionNumbers f,
+                              void *user,
+                              double *x,
+                              size_t n,
+                              double *values,
+                              size_t *out_calls);
+
+/**
+ * `bk_minimize` within limits: finds a place where the function is less than around it, among those that `limits` allows (null: all). The start may be outside. Each unknown's own limits are kept
+ * exactly, and the function is never asked outside them; the conditions are kept to about eleven digits. `BK_MINIMIZE_SIMPLEX` copes with the unknowns' own limits only.
+ *
+ * Limits that leave no place at all are an error that says which ones are against each other.
+ */
+int32_t bk_minimize_within(BkFunctionN f,
+                           void *user,
+                           int32_t with_slope,
+                           double *x,
+                           size_t n,
+                           const BkLimits *limits,
+                           const BkSearch *search,
+                           double *out_value,
+                           size_t *out_calls);
+
+/**
  * The matrix product: each row of `a` times each column of `b`, summed up. A list counts as one row in `a` and as one column in `b`, and that axis is
  * not in the result; two lists give one number. With more than two axes the last two are matrices, and the others are matched as in `bk_array_binary`.
  */
@@ -30204,6 +30662,84 @@ int32_t bk_bezier_flat(const BkBezierPath *p,
  */
 int32_t bk_bezier_curves(const BkBezierPath *p,
                          BkArray **out_array);
+
+/**
+ * Follows `n` values from the time `from` to `to`, which may be earlier, given how quickly each changes. `start` has the values at the start; `how` null is the usual way.
+ *
+ * It chooses its steps by how exact the result is to be. A function that gives NaN makes the steps shorter until there is an error, which is also the way to break one off.
+ */
+int32_t bk_ode_solve(BkChange f,
+                     void *user,
+                     double from,
+                     double to,
+                     const double *start,
+                     size_t n,
+                     const BkSolving *how,
+                     BkSolution **out_solution);
+
+/**
+ * Frees a solution. Null is fine.
+ */
+int32_t bk_solution_free(BkSolution *s);
+
+/**
+ * How many solutions are not freed yet.
+ */
+size_t bk_solution_live_handles(void);
+
+/**
+ * How many values, times and events there are, and when it ends.
+ */
+int32_t bk_solution_info(const BkSolution *s, BkSolutionInfo *out_info);
+
+/**
+ * The times of the steps, and the values at each of them, a row for each time. Null: not wanted.
+ */
+int32_t bk_solution_steps(const BkSolution *s, BkArray **out_times, BkArray **out_values);
+
+/**
+ * Which event happened as number `i`, in order, when, and the values then (room for all of them). Null: not wanted.
+ */
+int32_t bk_solution_event(const BkSolution *s,
+                          size_t i,
+                          size_t *out_event,
+                          double *out_time,
+                          double *values);
+
+/**
+ * The values at any time from the start to the end, nearly as exact as at the steps, into `values`, which has room for all of them.
+ */
+int32_t bk_solution_at(const BkSolution *s,
+                       double time,
+                       double *values);
+
+/**
+ * The values at `n` times, a row for each.
+ */
+int32_t bk_solution_at_all(const BkSolution *s,
+                           const double *times,
+                           size_t n,
+                           BkArray **out_values);
+
+/**
+ * Follows `n` things that are pushed about by forces that depend on where they are, and on the time, but not on how quickly they move: planets, springs, a pendulum without friction. `force` writes the push on
+ * each place (its acceleration). The energy is kept, over any number of rounds.
+ *
+ * The steps are all of one length, `steps` of them, with nine calls each; some 30 for the quickest round or swing are enough for five digits, and twice as many for 64 times less off. `keep` says how many
+ * steps lie between two rows of the result; the end is always there. Gives the times, and a row of places and one of speeds for each. Null: not wanted.
+ */
+int32_t bk_motion(BkChange force,
+                  void *user,
+                  double from,
+                  double to,
+                  const double *places,
+                  const double *speeds,
+                  size_t n,
+                  size_t steps,
+                  size_t keep,
+                  BkArray **out_times,
+                  BkArray **out_places,
+                  BkArray **out_speeds);
 
 /**
  * A matrix of `rows` times `columns` from triplets: number `k` of `values` is in row `i[k]` and column `j[k]`, lists of whole numbers from 0, in any order. Numbers for the

@@ -1,5 +1,5 @@
 """Numerics (0.39): the basic functions, with the same bits on every system, arrays of numbers in any number of dimensions, and NumPy's
-files; and in `num.linalg`, `num.fft`, `num.random`, `num.stats`, `num.optimize`, `num.integrate`, `num.interpolate` and `num.sparse` what their names say. A thin
+files; and in `num.linalg`, `num.fft`, `num.random`, `num.stats`, `num.optimize`, `num.integrate`, `num.interpolate`, `num.ode`, `num.sparse` and `num.autodiff` what their names say. A thin
 layer over the C calls (Rust's ``brightkiln::num``); NumPy is not needed, and what both have goes by NumPy's names and rules.
 
     from brightkiln import num
@@ -758,7 +758,7 @@ class Array:
     __xor__, __rxor__ = _operator_of("xor"), _operator_of("xor", True)
 
     def __matmul__(self, other):
-        if isinstance(other, sparse.Sparse):
+        if isinstance(other, (sparse.Sparse, autodiff.Var)):
             return NotImplemented
         return matmul(self, other)
 
@@ -831,12 +831,18 @@ def _all(arrays):
 
 def concat(arrays, axis=0):
     """Arrays one after the other along an axis, in the type that has the numbers of all."""
+    arrays = list(arrays)
+    if any(isinstance(a, autodiff.Var) for a in arrays):
+        return autodiff._joined(concat, arrays, axis)
     keep, p, n = _all(arrays)
     return _new(_L.bk_array_concat, p, n, _index(axis, "axis"))
 
 
 def stack(arrays, axis=0):
     """Arrays of one shape side by side along a new axis."""
+    arrays = list(arrays)
+    if any(isinstance(a, autodiff.Var) for a in arrays):
+        return autodiff._joined(stack, arrays, axis)
     keep, p, n = _all(arrays)
     return _new(_L.bk_array_stack, p, n, _index(axis, "axis"))
 
@@ -893,6 +899,8 @@ def searchsorted(a, values, side="left"):
 
 def where(mask, yes, no):
     """`yes` where the mask is true, `no` elsewhere; the three shapes are matched as in any operation."""
+    if any(isinstance(a, autodiff.Var) for a in (mask, yes, no)):
+        return autodiff._where(mask, yes, no)
     if not isinstance(yes, Array):
         yes = _operand(yes, no if isinstance(no, Array) else None)
     no = _operand(no, yes)
@@ -922,6 +930,8 @@ def allclose(a, b, rtol=1e-5, atol=1e-8):
 
 def _pairs(name, doc):
     def call(a, b):
+        if isinstance(a, autodiff.Var) or isinstance(b, autodiff.Var):
+            return autodiff._call(call, name, a, b)
         return _binary(name, a, b)
 
     call.__name__ = call.__qualname__ = name
@@ -945,6 +955,8 @@ def _function(name, own, doc):
     def call(x):
         if plain is not None and isinstance(x, (int, float)):
             return plain(float(x))
+        if isinstance(x, autodiff.Var):
+            return autodiff._call(call, name, x)
         a = _unary(own, _operand(x))
         return a if isinstance(x, Array) or a.shape else a.item()
 
@@ -996,6 +1008,8 @@ def _function2(name, doc):
     def call(a, b):
         if isinstance(a, (int, float)) and isinstance(b, (int, float)):
             return plain(float(a), float(b))
+        if isinstance(a, autodiff.Var) or isinstance(b, autodiff.Var):
+            return autodiff._call(call, name, a, b)
         r = _binary(name, a, b)
         return r if isinstance(a, Array) or isinstance(b, Array) or r.shape else r.item()
 
@@ -1145,6 +1159,8 @@ def npz_bytes(arrays, compressed=False):
 def matmul(a, b):
     """The matrix product, which ``a @ b`` is too: each row of `a` times each column of `b`, summed up. A list counts as one row in `a` and as one column in `b`, and two lists give one
     number. With more than two axes the last two are matrices, and the others are matched as in any operation."""
+    if isinstance(a, autodiff.Var) or isinstance(b, autodiff.Var):
+        return autodiff._matmul(a, b)
     a = _operand(a)
     r = _new(_L.bk_array_matmul, a, _operand(b))
     return r if r.shape else r.item()
@@ -1239,10 +1255,12 @@ def interp(x, xp, fp):
 del _n
 
 from ._num_chart import Chart, ChartLayout  # noqa: E402
-from . import _num_fft as fft  # noqa: E402 (they need what is above)
+from . import _num_autodiff as autodiff  # noqa: E402 (they need what is above)
+from . import _num_fft as fft  # noqa: E402
 from . import _num_integrate as integrate  # noqa: E402
 from . import _num_interpolate as interpolate  # noqa: E402
 from . import _num_linalg as linalg  # noqa: E402
+from . import _num_ode as ode  # noqa: E402
 from . import _num_optimize as optimize  # noqa: E402
 from . import _num_random as random  # noqa: E402
 from . import _num_sparse as sparse  # noqa: E402

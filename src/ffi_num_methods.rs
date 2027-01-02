@@ -111,7 +111,7 @@ enum Path {
 static SPLINES: Mutex<Option<Table<Spline>>> = Mutex::new(None);
 static PATHS: Mutex<Option<Table<Path>>> = Mutex::new(None);
 
-fn no_function() -> i32 {
+pub(crate) fn no_function() -> i32 {
     fail(BK_ERR_NULL, "the function is null")
 }
 
@@ -196,7 +196,7 @@ pub unsafe extern "C" fn bk_root_system(
 }
 
 /// Writes numbers to where the caller has room for as many; null: not wanted.
-fn write(to: *mut f64, numbers: &[f64]) {
+pub(crate) fn write(to: *mut f64, numbers: &[f64]) {
     if !to.is_null() {
         // SAFETY: the caller promises room for as many numbers as there are unknowns or dimensions.
         unsafe { std::ptr::copy_nonoverlapping(numbers.as_ptr(), to, numbers.len()) }
@@ -240,6 +240,22 @@ pub unsafe extern "C" fn bk_minimize_near(
     })
 }
 
+/// What a `BkSearch` says; null is the usual way.
+pub(crate) fn search_of(search: *const BkSearch) -> Result<Search, i32> {
+    // SAFETY: the caller promises a null or readable pointer.
+    let s = unsafe { search.as_ref() }.copied().unwrap_or_default();
+    let usual = Search::default();
+    Ok(Search {
+        how: match s.how {
+            BK_MINIMIZE_SLOPES => How::Slopes,
+            BK_MINIMIZE_SIMPLEX => How::Simplex,
+            n => return Err(invalid(format!("{n} is no BK_MINIMIZE_*"))),
+        },
+        tolerance: if s.tolerance == 0.0 { usual.tolerance } else { s.tolerance },
+        most_calls: s.most_calls,
+    })
+}
+
 /// Finds a place where a function of `n` numbers is less than around it, starting at the one in `x`, which it writes the place to if it finds one. With `with_slope` not 0, `f`
 /// is always asked for its slope too, which makes for fewer calls and more digits, and `how` has to be `BK_MINIMIZE_SLOPES`; else its `slope` is always null.
 /// `search` null is the usual way. `out_value` and `out_calls` (null is fine) get the least value, and how often `f` was asked.
@@ -257,18 +273,10 @@ pub unsafe extern "C" fn bk_minimize(
     nrun(|| {
         let f = f.ok_or_else(no_function)?;
         let start = slice(x, n, "place")?.to_vec();
-        // SAFETY: the caller promises a null or readable pointer.
-        let s = unsafe { search.as_ref() }.copied().unwrap_or_default();
-        let mut search = Search { most_calls: s.most_calls, ..Search::default() };
-        if s.tolerance != 0.0 {
-            search.tolerance = s.tolerance;
+        let search = search_of(search)?;
+        if with_slope != 0 && search.how == How::Simplex {
+            return Err(invalid("this way of looking takes no slope"));
         }
-        search.how = match s.how {
-            BK_MINIMIZE_SLOPES => How::Slopes,
-            BK_MINIMIZE_SIMPLEX if with_slope != 0 => return Err(invalid("this way of looking takes no slope")),
-            BK_MINIMIZE_SIMPLEX => How::Simplex,
-            n => return Err(invalid(format!("{n} is no BK_MINIMIZE_*"))),
-        };
         let r = if with_slope != 0 {
             let both = |x: &[f64], slope: &mut [f64]| {
                 slope.fill(f64::NAN); // (if the function forgets it)

@@ -12,15 +12,16 @@
   keeps the triangles sparse: 360,000 equations of a grid take 1.5 to 3 seconds. Units that differ by many powers of ten are evened out first, and a matrix so nearly singular that its solution means nothing is
   an error.
 - `num::autodiff`: exact slopes of functions written as ordinary code for any `Scalar`. `slope`, `gradient`, `jacobian` and `hessian` are right to about as many digits as the function is, and a gradient takes the time of a few
-  calls, for a few unknowns or thousands. `optimize::minimize_exact` and `root_system_exact` search with them.
+  calls, for a few unknowns or thousands. `optimize::minimize_exact` and `root_system_exact` search with them. In Python, `num.autodiff` does it for whole arrays too, and in C a `BkTape`.
 - `optimize::fit` finds the parameters of any curve that come nearest to measured values, within limits if there are some, and says how sure each of them is. Values that went wrong can count less or not at all
   (`Outliers`), and values with unlike noise by how good they are. `least_squares` does the same for what is not a curve, such as a camera or the joints of an arm. The American standards institute's 27 test problems come out
   right, all but one of them from both of its starts, the far one too.
 - `optimize::minimize_within` finds the least value of a function within `Limits`: the least and the most that each unknown may be, and conditions, linear or of any kind. Limits that leave no place at all are an error that says
-  which ones are against each other. `fit_exact`, `least_squares_exact` and `minimize_within_exact` use exact slopes.
+  which ones are against each other. `fit_exact`, `least_squares_exact` and `minimize_within_exact` use exact slopes. In C these are `bk_fit`, `bk_least_squares` and `bk_minimize_within`; in Python `num.optimize` has them,
+  and `exact=True` there works out the slopes.
 - `num::ode`: differential equations. `solve` follows values whose change is known, as exactly as asked, and notices by itself when equations are stiff and need another method (`Method`). A solution has the values at any
   time between its steps, and `Event`s find the moments when something happens, such as a ball reaching the ground, and can end it there. `solve_exact` uses exact slopes. `motion` is for planets, pendulums and whatever else
-  moves without friction: it keeps the energy over millions of rounds.
+  moves without friction: it keeps the energy over millions of rounds. In C they are `bk_ode_solve` and `bk_motion`, in Python `num.ode`.
 
 ## 0.39.0 (2027-01-01)
 

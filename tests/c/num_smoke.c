@@ -150,6 +150,98 @@ static void methods(void) {
 }
 
 /* a chart, its layout, and smooth shapes */
+/* a curve that gets its slopes from a tape: how hot something is that cools down */
+static double cooling(double t, const double *p, size_t n, double *slope, void *user) {
+    BkTape *tape = user;
+    BkVar x[2], y, minus = {-t, BK_VAR_CONSTANT};
+    bk_tape_clear(tape);
+    for (size_t i = 0; i < n; i++) bk_tape_variable(tape, p[i], &x[i]);
+    bk_tape_binary(tape, BK_ARRAY_MUL, x[1], minus, &y);
+    bk_tape_unary(tape, BK_ARRAY_EXP, y, &y);
+    bk_tape_binary(tape, BK_ARRAY_MUL, x[0], y, &y);
+    if (slope && bk_tape_slopes(tape, y, x, n, slope)) return NAN;
+    return y.value;
+}
+
+static double volume(const double *b, size_t n, double *slope, void *user) {
+    (void)n, (void)slope, (void)user;
+    return -b[0] * b[0] * b[1];
+}
+
+static double sheet(const double *b, size_t n, double *slope, void *user) {
+    (void)n, (void)user;
+    if (slope) slope[0] = 4 * b[0] + 4 * b[1], slope[1] = 4 * b[0];
+    return 2 * b[0] * b[0] + 4 * b[0] * b[1];
+}
+
+static void ball(double t, const double *y, size_t n, double *change, void *user) {
+    (void)t, (void)n, (void)user;
+    change[0] = y[1];
+    change[1] = -9.81 - 0.01 * y[1] * fabs(y[1]);
+}
+
+static double height(double t, const double *y, size_t n, void *user) {
+    (void)t, (void)n, (void)user;
+    return y[0];
+}
+
+static void spring(double t, const double *x, size_t n, double *push, void *user) {
+    (void)t, (void)user;
+    for (size_t i = 0; i < n; i++) push[i] = -x[i];
+}
+
+/* fitting, limits and differential equations */
+static void solve(void) {
+    BkTape *tape = NULL;
+    CHECK(bk_tape_new(&tape));
+    const double times[7] = {0, 5, 10, 15, 20, 25, 30}, heat[7] = {902, 548, 331, 200, 123, 73, 46};
+    double p[2] = {500, 0.05};
+    BkFit fit;
+    CHECK(bk_fit(cooling, tape, 1, times, heat, 7, p, 2, NULL, &fit));
+    EXPECT(fabs(p[0] - 902.3) < 0.1 && fabs(p[1] - 0.1001) < 1e-4);
+    double errors[2];
+    CHECK(bk_array_read(fit.errors, errors, sizeof errors));
+    EXPECT(fabs(errors[0] - 1.03) < 0.01);
+    CHECK(bk_fit_free(&fit));
+    EXPECT(fit.errors == NULL);
+    /* an error on the way is kept until the slopes are asked for */
+    BkVar v;
+    bk_tape_unary(tape, BK_ARRAY_GAMMA, (BkVar){2, BK_VAR_CONSTANT}, &v);
+    bk_tape_variable(tape, 1, &v);
+    EXPECT(bk_tape_slopes(tape, v, &v, 1, errors) == BK_ERR_INVALID);
+    CHECK(bk_tape_free(tape));
+
+    /* the largest box from 12 of sheet metal, no taller than 3 */
+    const double low[2] = {0, 0}, high[2] = {INFINITY, 3};
+    const BkCondition metal = {sheet, NULL, 1, -INFINITY, 12};
+    const BkLimits limits = {.low = low, .high = high, .conditions = &metal, .n_conditions = 1};
+    double box[2] = {1, 1}, value;
+    CHECK(bk_minimize_within(volume, NULL, 0, box, 2, &limits, NULL, &value, NULL));
+    EXPECT(fabs(box[0] - sqrt(2)) < 1e-6 && fabs(box[1] - sqrt(2)) < 1e-6);
+
+    /* when a ball lands */
+    const BkEvent lands = {height, NULL, BK_EVENT_FALLING, 1};
+    const BkSolving how = {.events = &lands, .n_events = 1};
+    const double start[2] = {0, 20};
+    BkSolution *s = NULL;
+    CHECK(bk_ode_solve(ball, NULL, 0, 60, start, 2, &how, &s));
+    BkSolutionInfo info;
+    CHECK(bk_solution_info(s, &info));
+    EXPECT(info.stopped && info.events == 1 && fabs(info.end - 3.735) < 1e-3);
+    double y[2];
+    CHECK(bk_solution_at(s, 1, y));
+    EXPECT(y[0] > 13 && y[0] < 15);
+    CHECK(bk_solution_free(s));
+
+    const double one = 1, zero = 0;
+    BkArray *places = NULL;
+    CHECK(bk_motion(spring, NULL, 0, 100, &one, &zero, 1, 1000, 1000, NULL, &places, NULL));
+    CHECK(bk_array_read(places, y, sizeof y));
+    EXPECT(fabs(y[1] - cos(100)) < 1e-6);
+    CHECK(bk_array_free(places));
+    EXPECT(bk_tape_live_handles() == 0 && bk_solution_live_handles() == 0);
+}
+
 static void charts(void) {
     const double x[] = {1, 10, 100}, y[] = {3, 5, 4}, off[] = {1, 1, 1};
     BkChart *chart = NULL;
@@ -257,6 +349,7 @@ int main(void) {
     EXPECT(bk_array_live_handles() == 0 && bk_npz_live_handles() == 0);
     methods();
     sparse();
+    solve();
     charts();
     puts("numerics C smoke test ok");
     return 0;

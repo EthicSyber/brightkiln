@@ -27,7 +27,7 @@ dependency, but for the formulas, which are in `web::Markdown`. Decided: the sam
    y0, method, t_eval, dense_output, events, rtol, atol)`; ours are `within` and `least`, and its events have `terminal` and `direction` where ours have `stops`, `rising` and `falling`. The function is `FnMut` and the events are `Fn`; a
    callback that raises can give NaN from then on, which ends the search with an error.
 6. **C and Python** for 1 to 5, in two: 6a, sparse matrices (written: `src/ffi_num_sparse.rs`, `_num_sparse.py`; four types only, whole numbers become `f64`); 6b, slopes, fitting, limits and differential
-   equations; then `test_all.sh` on the Mac.
+   equations (written: `src/ffi_num_fit.rs`, `src/ffi_num_ode.rs`, `_num_autodiff.py`, `_num_ode.py`); then `test_all.sh` on the Mac.
 7. **Exact orientation and circle tests, convex hulls (2D, 3D), nearest neighbours**; evenly scattered random points.
 8. **Triangulation** of points and outlines with holes, Voronoi cells; surfaces from scattered points; contour lines and a contour chart.
 9. **Combining outlines** (join, subtract, overlap), and growing or shrinking them.

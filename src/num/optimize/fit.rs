@@ -232,40 +232,85 @@ pub fn least_squares(
 /// # Ok::<(), brightkiln::num::NumError>(())
 /// ```
 pub fn least_squares_exact(
-    mut f: impl FnMut(&[Dual<8>], &mut [Dual<8>]),
+    f: impl FnMut(&[Dual<8>], &mut [Dual<8>]),
     many: usize,
     start: &[f64],
     how: &Fitting,
 ) -> Result<Fit, NumError> {
-    let n = start.len();
-    let limits = edges(n, &how.low, &how.high)?;
+    let limits = edges(start.len(), &how.low, &how.high)?;
+    fitted(together(exactly(f, many)), many, start, (&limits.0, &limits.1), how)
+}
+
+/// [`least_squares`] for a function that works out its slopes itself, as C's do: it writes the numbers, and how much each changes with each unknown, a row for each number.
+pub(crate) fn least_squares_given(
+    f: impl FnMut(&[f64], &mut [f64], &mut [f64]),
+    many: usize,
+    start: &[f64],
+    how: &Fitting,
+) -> Result<Fit, NumError> {
+    let limits = edges(start.len(), &how.low, &how.high)?;
+    fitted(together(given(f, many)), many, start, (&limits.0, &limits.1), how)
+}
+
+/// The numbers at a place, all their slopes, and how many calls it took.
+type Both = (Vec<f64>, Vec<f64>, usize);
+
+/// Asks a function for [`Dual`]s for both.
+pub(super) fn exactly(
+    mut f: impl FnMut(&[Dual<8>], &mut [Dual<8>]),
+    many: usize,
+) -> impl FnMut(&[f64]) -> Result<Both, NumError> {
+    move |x| {
+        let mut calls = 0;
+        let counted = |p: &[Dual<8>], out: &mut [Dual<8>]| {
+            calls += 1;
+            f(p, out);
+        };
+        let (y, slopes) = autodiff::jacobian(counted, x, many)?;
+        Ok((y, slopes.to_vec(), calls))
+    }
+}
+
+/// Asks a function that works out its slopes itself.
+pub(super) fn given(
+    mut f: impl FnMut(&[f64], &mut [f64], &mut [f64]),
+    many: usize,
+) -> impl FnMut(&[f64]) -> Result<Both, NumError> {
+    move |x| {
+        let all = many.saturating_mul(x.len());
+        let (mut y, mut slopes) = (room(many)?, room(all)?);
+        y.resize(many, 0.0);
+        slopes.resize(all, 0.0);
+        f(x, &mut y, &mut slopes);
+        Ok((y, slopes, 1))
+    }
+}
+
+/// The way to ask a function that gives both at once: the slopes are mostly asked for right after the numbers, so they are kept.
+pub(super) fn together(mut ask: impl FnMut(&[f64]) -> Result<Both, NumError>) -> impl At {
     let mut calls = 0;
-    let mut last: Option<(Vec<f64>, Array<f64>)> = None;
-    let at = |x: &[f64], _: &[f64], slopes: Option<&mut [f64]>| {
-        let mut all = || {
-            let counted = |p: &[Dual<8>], out: &mut [Dual<8>]| {
-                calls += 1;
-                f(p, out);
-            };
-            autodiff::jacobian(counted, x, many)
+    let mut last: Option<(Vec<f64>, Vec<f64>)> = None;
+    move |x: &[f64], _: &[f64], slopes: Option<&mut [f64]>| {
+        let mut both = || {
+            let (y, slopes, more) = ask(x)?;
+            calls += more;
+            Ok::<_, NumError>((y, slopes))
         };
         let Some(slopes) = slopes else {
-            let (y, s) = all()?;
+            let (y, s) = both()?;
             last = Some((x.to_vec(), s));
             return Ok((y, calls));
         };
-        // (those of the last place that was asked for, mostly)
         let all = match last.take() {
             Some((p, s)) if p == x => s,
-            _ => all()?.1,
+            _ => both()?.1,
         };
-        slopes.iter_mut().zip(all.iter()).for_each(|(to, s)| *to = s);
+        slopes.copy_from_slice(&all);
         if slopes.iter().any(|s| !s.is_finite()) {
             return Err(gave_up(format!("the slopes are not finite at {x:?}")));
         }
         Ok((Vec::new(), calls))
-    };
-    fitted(at, many, start, (&limits.0, &limits.1), how)
+    }
 }
 
 /// The limits of each of `n` unknowns, checked.

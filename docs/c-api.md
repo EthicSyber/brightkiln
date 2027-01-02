@@ -4361,7 +4361,7 @@ int main(void) {
 
 - `bk_root` (between two places with different signs), `bk_root_near`, `bk_root_newton`, `bk_root_system` and
   `bk_root_polynomial`; `bk_minimize_between`, `bk_minimize_near` and `bk_minimize` (several unknowns, with a `BkSearch` or null);
-  `bk_quad` and `bk_quad_2`. The place `x` of `bk_root_system` and `bk_minimize` is the start before, and the result after.
+  `bk_quad` and `bk_quad_2`. The place `x` of `bk_root_system`, `bk_minimize` and the like is the start before, and the result after.
 - The function runs on the thread that made the call, which holds no lock: it may call the library. To end early, return
   NaN: the call fails with `BK_ERR_INVALID`. It must not jump out of the call (`longjmp`, a C++ exception).
 - Measured values: `bk_integrate_trapezoid`, `_simpson`, `_running`, and `bk_interp`.
@@ -4410,6 +4410,84 @@ int main(void) {
   that has a `BK_HELP_DIAGONAL`, `_NOTHING` or `_INCOMPLETE`. A `BkSolved` says how it went; not getting there is `BK_ERR_LIMIT`.
 - SciPy's files: `bk_sparse_read`, `_load`, `_save` and `_write` (free its bytes with `bk_buffer_free`).
 - `bk_sparse_free` frees a matrix, and `bk_sparse_live_handles` counts matrices and factors.
+
+**Curves through measured values, and exact slopes.** `bk_fit` finds the parameters of a curve, and says how sure each of them is. A `BkTape` works out the curve's slopes: each call writes down one step.
+
+```c
+#include <math.h>
+#include <stdio.h>
+#include "brightkiln.h"
+
+/* how hot a part is that cools down: p[0] * exp(-p[1] * t) */
+static double cooling(double t, const double *p, size_t n, double *slope, void *user) {
+  BkTape *tape = user;
+  BkVar a, k, y;
+  bk_tape_clear(tape);
+  bk_tape_variable(tape, p[0], &a);
+  bk_tape_variable(tape, p[1], &k);
+  bk_tape_binary(tape, BK_ARRAY_MUL, k, (BkVar){-t, BK_VAR_CONSTANT}, &y);
+  bk_tape_unary(tape, BK_ARRAY_EXP, y, &y);
+  bk_tape_binary(tape, BK_ARRAY_MUL, a, y, &y);
+  const BkVar unknowns[] = {a, k};
+  return bk_tape_slopes(tape, y, unknowns, n, slope) ? NAN : y.value;
+}
+
+int main(void) {
+  const double times[] = {0, 5, 10, 15, 20, 25, 30}, heat[] = {902, 548, 331, 200, 123, 73, 46};
+  double p[] = {500, 0.05}, sure[2]; /* a rough guess, and then the result */
+  BkTape *tape = NULL;
+  BkFit fit = {0};
+  bk_tape_new(&tape);
+  int32_t code = bk_fit(cooling, tape, 1, times, heat, 7, p, 2, NULL, &fit);
+  if (!code) code = bk_array_read(fit.errors, sure, sizeof sure);
+  printf("%.1f +- %.1f, %.4f +- %.4f\n", p[0], sure[0], p[1], sure[1]);
+  bk_fit_free(&fit);
+  bk_tape_free(tape);
+  return !code && fabs(p[0] - 902.3) < 0.1 ? 0 : 1;
+}
+```
+
+- `bk_tape_variable` makes an unknown, `bk_tape_binary` and `bk_tape_unary` a step with one of the `BK_ARRAY_*` that have a slope, and `bk_tape_known` one whose slope you know. `bk_tape_slopes` reads them backwards.
+  A step that fails gives NaN, and the tape keeps the error for `bk_tape_slopes`, so that is the only code to look at. `bk_tape_clear` keeps the memory; `bk_tape_live_handles` counts tapes.
+- Without slopes of your own, pass 0 for `with_slopes`: they come from small differences then. A `BkFitting` has limits, the noise of the values and what to do with outliers (`BK_OUTLIERS_COUNT`, `_SOFTEN`, `_IGNORE`).
+- `bk_least_squares` does the same for any numbers that are to be small, and `bk_root_system_slopes` is `bk_root_system` with slopes.
+- `bk_minimize_within` is `bk_minimize` with a `BkLimits`: the least and the most of each unknown, `BkLinearCondition`s and `BkCondition`s.
+
+**Differential equations.** `bk_ode_solve` follows values given how quickly each changes. Here a ball is thrown up, against the drag of the air:
+
+```c
+#include <math.h>
+#include <stdio.h>
+#include "brightkiln.h"
+
+static void fly(double t, const double *y, size_t n, double *change, void *user) {
+  (void)t, (void)n, (void)user;
+  change[0] = y[1];                                /* the height changes by the speed */
+  change[1] = -9.81 - 0.01 * y[1] * fabs(y[1]);
+}
+
+static double height(double t, const double *y, size_t n, void *user) {
+  (void)t, (void)n, (void)user;
+  return y[0];
+}
+
+int main(void) {
+  const double start[] = {0, 20};
+  const BkEvent lands = {height, NULL, BK_EVENT_FALLING, 1}; /* and it ends there */
+  const BkSolving how = {.events = &lands, .n_events = 1};
+  BkSolution *s = NULL;
+  BkSolutionInfo info;
+  if (bk_ode_solve(fly, NULL, 0, 60, start, 2, &how, &s)) return 1;
+  bk_solution_info(s, &info);
+  printf("it lands after %.3f s\n", info.end);
+  bk_solution_free(s);
+  return fabs(info.end - 3.735) < 1e-3 ? 0 : 1;
+}
+```
+
+- A `BkSolving` (or null) has the method (`BK_ODE_CHOOSE`, `_STEPS`, `_STIFF`), how exact the steps are, and the events (`BK_EVENT_ANY`, `_RISING`, `_FALLING`). `slopes` in it is for stiff equations.
+- Read by `bk_solution_info`, `_steps` (the times and the values there), `_at` and `_at_all` (any times between) and `_event`. `bk_solution_free` frees one, and `bk_solution_live_handles` counts them.
+- `bk_motion` is for planets, springs and whatever else moves without friction: it keeps the energy.
 
 **Charts.** A `BkChart` holds numbers and how they are to look:
 

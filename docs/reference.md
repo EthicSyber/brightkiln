@@ -8436,10 +8436,61 @@ assert num.allclose(low.x, [3, -1])
 - `num.optimize.root(f, low, high)`: where `f` is 0, between two places at which its signs differ; always finds one.
   `num.optimize.root_near(f, start)` looks for such places itself. `num.optimize.root_newton(f, slope, start)` is the
   quickest near a root.
-- `num.optimize.root_system(f, start)`: where several functions are 0 at once; `f` gives a list of their values.
+- `num.optimize.root_system(f, start, slope=None, exact=False)`: where several functions are 0 at once; `f` gives a list of their values.
 - `num.optimize.minimize_between(f, low, high)` and `num.optimize.minimize_near(f, start)`: the least value of a function of one number.
-- `num.optimize.minimize(f, start, slope=None, method="slopes", tolerance=None, max_calls=None)`: of several numbers.
+- `num.optimize.minimize(f, start, slope=None, method="slopes", tolerance=None, max_calls=None, exact=False)`: of several numbers.
   `slope` gives a list of slopes, and saves calls; `method="simplex"` is for functions with edges.
+- `num.optimize.minimize_within(f, start, low=None, high=None, linear=(), conditions=(), slope=None, exact=False, method="slopes", tolerance=None, max_calls=None)`: the same within
+  limits (since 0.40). `low` and `high` are for each unknown; `linear` has `(by, low, high)` for sums of the unknowns, each times its number in `by`; `conditions` has
+  `(g, low, high)` for any function `g` of the place. Limits that are against each other are an error that names them.
+
+`exact=True` has `num.autodiff` work out the slopes: fewer calls, and more digits. It needs functions made of operators and the functions of `num`, not those of `math`.
+
+### Curves through measured values: num.optimize.fit
+
+`num.optimize.fit(model, x, y, start, low=None, high=None, noise=None, noise_is_known=False, outliers=None, outlier_size=None, slope=None, exact=False, tolerance=None, max_calls=None)`
+finds the parameters for which `model(x, a, b, ...)` comes nearest to `y`, and how sure each of them is (since 0.40). The model gets all of `x` at once.
+
+```python
+from brightkiln import num
+
+times = [0, 5, 10, 15, 20, 25, 30]
+heat = [902, 548, 331, 200, 123, 73, 46]                     # a part that cools down
+fit = num.optimize.fit(lambda t, a, k: a * num.exp(-k * t), times, heat, start=[500, 0.05])
+assert abs(fit.x[0] - 902.3) < 0.1 and abs(fit.errors[0] - 1.0) < 0.1
+heat[3] = 700                                                # one reading goes wrong
+again = num.optimize.fit(lambda t, a, k: a * num.exp(-k * t), times, heat, start=[500, 0.05], outliers="ignore")
+assert again.weights[3] == 0 and abs(again.x[0] - 902.3) < 0.5
+```
+
+- The search begins at `start`, and for a bent model it can matter where that is: take a rough guess of the right size. `low` and `high` are limits, for each parameter or all of them.
+- `noise` is how uncertain each value is. `outliers="soften"` makes values far from the curve pull less, and `"ignore"` not at all.
+- It gives a `num.optimize.Fit`: `x`, `errors`, `covariance`, `residuals`, `weights`, `squares`, `deviation` and `calls`.
+- `num.optimize.least_squares(f, start, ...)`, with the arguments of `fit`, makes the numbers that `f` gives as small as they can be together: for what is not a curve, such as the joints of an arm.
+
+### Exact slopes: num.autodiff
+
+How much the result of a function changes with what goes in, for functions written as ordinary Python (since 0.40). It is as exact as the function itself, and a gradient takes the time of a few calls, for a few unknowns or thousands.
+
+```python
+from brightkiln import num
+
+def far(p):                     # how far three points are from a line, squared
+    return sum((p[0] + p[1] * x - y) ** 2 for x, y in [(0, 1), (1, 3), (2, 4)])
+
+value, slopes = num.autodiff.gradient(far, [1.0, 1.0])
+assert value == 2 and slopes == [-4, -6]
+
+w = num.ones((3, 3))            # the same for whole arrays, which is much quicker than number by number
+value, slopes = num.autodiff.gradient(lambda w: num.tanh(w @ w).sum(), w)
+assert slopes.shape == (3, 3)
+```
+
+- `num.autodiff.slope(f, x)` is for one number, `num.autodiff.gradient(f, x)` for a list or an array of them; both give the value and the slopes.
+- `num.autodiff.jacobian(f, x)` is for functions that give several numbers, and `num.autodiff.hessian(f, x)` gives the value, the slopes, and how those change.
+- The function gets a `num.autodiff.Var` for each number or array. It has the operators, `@`, slices, `Var.sum`, `Var.mean`, `Var.reshape`, `Var.flatten`, `Var.transpose`, `Var.T`, `Var.clip`,
+  `Var.shape`, `Var.ndim`, `Var.size` and `Var.value`, and goes into the functions of `num`, `num.where`, `num.concat` and `num.stack`. Comparisons go by the value.
+- `Var.known(value, slope)` is the result of a function of your own, whose slope you know.
 
 ### Integrals: num.integrate
 
@@ -8448,6 +8499,38 @@ assert num.allclose(low.x, [3, -1])
   two numbers, or the two that `sides(x)` gives.
 - `num.integrate.trapezoid(y, x=None, dx=1.0, axis=-1)` and `num.integrate.simpson(y, x=None, dx=1.0, axis=-1)`: the area under measured
   values; `num.integrate.running_trapezoid(y, x=None, dx=1.0)`: the area so far at each of them.
+
+### Differential equations: num.ode
+
+`num.ode.solve(f, start_time, end_time, start, events=(), method=None, within=None, least=None, longest=None, max_steps=None, slope=None, exact=False)` follows
+values from one time to another, given how quickly each of them changes (since 0.40). It chooses its steps by how exact the result is to be.
+
+```python
+from brightkiln import num
+
+def fly(t, y):                                       # the height and the speed of a ball, with the drag of the air
+    return [y[1], -9.81 - 0.01 * y[1] * abs(y[1])]
+
+lands = num.ode.Event(lambda t, y: y[0], "falling", stops=True)
+ball = num.ode.solve(fly, 0, 60, [0, 20], events=[lands])
+assert abs(ball.end_time - 3.735) < 1e-3
+heights = ball.at(num.linspace(0, ball.end_time, 50))[:, 0]
+assert heights.shape == (50,) and abs(heights.max() - 17.1) < 0.1
+```
+
+- `f` gets the values as a list, or as an array if `start` is one, and gives their changes in the same form.
+- A `num.ode.Event(of, way=None, stops=False)` happens when `of(t, y)` goes through 0, `"rising"`, `"falling"` or either way.
+- Equations in which something would settle very quickly beside what is of interest are stiff. They are noticed, and `method` can say `"stiff"` or `"steps"` from the beginning. `exact=True` makes the stiff method surer.
+- `within` (1e-8) is how exact each step is, as a part of each value, and mistakes below `least` (1e-10) do not matter.
+
+`num.ode.motion(force, start_time, end_time, places, speeds, steps, keep=1)` is for planets, pendulums and whatever else moves without friction: it keeps the energy over any number of rounds, and gives a
+`num.ode.Motion` (`times`, `places`, `speeds`).
+
+### num.ode.Solution
+
+What `num.ode.solve` gives: `Solution.at(time)`, the values at any time or times between, `Solution.end` and `Solution.end_time`, `Solution.times` and `Solution.values` at the steps, and `Solution.events`, a list of
+`num.ode.Happened` (`event`, `time`, `values`). `Solution.stopped` says whether an event ended it, `Solution.stiff` which method it went by, and `Solution.calls` how often `f` was asked. `Solution.live_handles()` counts
+those that are alive.
 
 ### num.sparse.Sparse
 

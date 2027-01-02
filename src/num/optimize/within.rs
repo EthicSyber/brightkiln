@@ -35,7 +35,11 @@ type Ask<'a, T> = Box<dyn Fn(&[T]) -> T + 'a>;
 enum Condition<'a> {
     Plain(Ask<'a, f64>),
     Exact(Ask<'a, Dual<8>>),
+    Given(Box<Given<'a>>),
 }
+
+/// A function that writes its slope too, if it is given room for it.
+type Given<'a> = dyn Fn(&[f64], Option<&mut [f64]>) -> f64 + 'a;
 
 impl<'a> Limits<'a> {
     /// No limits yet.
@@ -73,6 +77,17 @@ impl<'a> Limits<'a> {
     /// [`Limits::condition`] with exact slopes that work themselves out ([`autodiff`](super::super::autodiff)).
     pub fn condition_exact(mut self, f: impl Fn(&[Dual<8>]) -> Dual<8> + 'a, low: f64, high: f64) -> Limits<'a> {
         self.conditions.push((Condition::Exact(Box::new(f)), low, high));
+        self
+    }
+
+    /// [`Limits::condition`] for a function that works out its slope itself, as C's do.
+    pub(crate) fn condition_given(
+        mut self,
+        f: impl Fn(&[f64], Option<&mut [f64]>) -> f64 + 'a,
+        low: f64,
+        high: f64,
+    ) -> Limits<'a> {
+        self.conditions.push((Condition::Given(Box::new(f)), low, high));
         self
     }
 }
@@ -166,6 +181,26 @@ pub fn minimize_within_exact(
         return Err(NumError::invalid("How::Simplex uses no slopes: it goes with minimize_within"));
     }
     let (mut tape, mut wrong) = (Tape::new(), None);
+    let value = |x: &[f64], g: &mut [f64]| {
+        tape.gradient(&f, x, g).unwrap_or_else(|e| {
+            wrong = Some(e);
+            f64::NAN
+        })
+    };
+    let found = minimize_within_given(value, start, limits, search);
+    match wrong {
+        Some(e) => Err(e),
+        None => found,
+    }
+}
+
+/// [`minimize_within`] for a function that works out its slope itself, as C's do.
+pub(crate) fn minimize_within_given(
+    mut f: impl FnMut(&[f64], &mut [f64]) -> f64,
+    start: &[f64],
+    limits: &Limits,
+    search: &Search,
+) -> Result<Minimum, NumError> {
     let mut calls = 0;
     // (the slope comes with the value, and is mostly asked for right after it)
     let mut last = (Vec::new(), start.to_vec());
@@ -173,10 +208,7 @@ pub fn minimize_within_exact(
         let mut value = y;
         if g.is_none() || last.0 != x {
             calls += 1;
-            value = tape.gradient(&f, x, &mut last.1).unwrap_or_else(|e| {
-                wrong = Some(e);
-                f64::NAN
-            });
+            value = f(x, &mut last.1);
             last.0 = x.to_vec();
         }
         if let Some(g) = g {
@@ -184,11 +216,7 @@ pub fn minimize_within_exact(
         }
         (value, calls)
     };
-    let found = look(both, start, limits, search, false);
-    match wrong {
-        Some(e) => Err(e),
-        None => found,
-    }
+    look(both, start, limits, search, false)
 }
 
 /// The slope of a function at `x`, where it is `y`, from its values around there but within the limits.
@@ -301,6 +329,7 @@ impl<'a, 'b> Bounds<'a, 'b> {
         let linear = self.limits.linear.iter().map(|l| dot(&l.0, x));
         let others = self.limits.conditions.iter().map(|c| match &c.0 {
             Condition::Plain(f) => f(x),
+            Condition::Given(f) => f(x, None),
             Condition::Exact(f) => f(&x.iter().map(|&x| Dual::constant(x)).collect::<Vec<_>>()).value,
         });
         linear.chain(others).collect()
@@ -312,6 +341,9 @@ impl<'a, 'b> Bounds<'a, 'b> {
             let mut g = vec![0.0; x.len()];
             match &c.0 {
                 Condition::Plain(f) => guess(f, x, *y, &mut g, &mut self.sizes, (&self.low, &self.high)),
+                Condition::Given(f) => {
+                    f(x, Some(&mut g));
+                }
                 Condition::Exact(f) => {
                     for from in (0..x.len()).step_by(8) {
                         let p: Vec<_> =

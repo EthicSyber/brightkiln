@@ -1,10 +1,11 @@
 //! Where functions are 0.
 
 use super::super::array::room;
-use super::super::autodiff::{self, Dual};
+use super::super::autodiff::Dual;
 use super::super::dd::scalb;
 use super::super::linalg;
 use super::super::{Array, Complex, NumError, Real};
+use super::fit::{exactly, given, together};
 use super::{gave_up, nan_at};
 
 /// Where a function is 0.
@@ -440,7 +441,7 @@ pub fn root_system(mut f: impl FnMut(&[f64], &mut [f64]), start: &[f64]) -> Resu
     system(at, start)
 }
 
-/// [`root_system`] with exact slopes that work themselves out ([`autodiff`]), for functions written for [`Dual`]s or any [`Scalar`](autodiff::Scalar): fewer calls, and
+/// [`root_system`] with exact slopes that work themselves out ([`autodiff`](super::super::autodiff)), for functions written for [`Dual`]s or any [`Scalar`](super::super::autodiff::Scalar): fewer calls, and
 /// it gets there where small differences drown in rounding.
 ///
 /// ```
@@ -452,38 +453,16 @@ pub fn root_system(mut f: impl FnMut(&[f64], &mut [f64]), start: &[f64]) -> Resu
 /// assert!((r.x[0] - 0.5671432904097838).abs() < 1e-15);
 /// # Ok::<(), brightkiln::num::NumError>(())
 /// ```
-pub fn root_system_exact(mut f: impl FnMut(&[Dual<8>], &mut [Dual<8>]), start: &[f64]) -> Result<SystemRoot, NumError> {
-    let n = start.len();
-    let mut calls = 0;
-    let mut last: Option<(Vec<f64>, Array<f64>)> = None;
-    let at = |x: &[f64], _: &[f64], slopes: Option<&mut [f64]>| {
-        if let Some(slopes) = slopes {
-            // (those of the last place that was asked for, mostly)
-            let all = match last.take() {
-                Some((p, s)) if p == x => s,
-                _ => {
-                    let counted = |p: &[Dual<8>], out: &mut [Dual<8>]| {
-                        calls += 1;
-                        f(p, out);
-                    };
-                    autodiff::jacobian(counted, x, n)?.1
-                }
-            };
-            slopes.iter_mut().zip(all.iter()).for_each(|(to, s)| *to = s);
-            if slopes.iter().any(|s| !s.is_finite()) {
-                return Err(gave_up(format!("the slopes of the functions are not finite at {x:?}")));
-            }
-            return Ok((Vec::new(), calls));
-        }
-        let counted = |p: &[Dual<8>], out: &mut [Dual<8>]| {
-            calls += 1;
-            f(p, out);
-        };
-        let (y, s) = autodiff::jacobian(counted, x, n)?;
-        last = Some((x.to_vec(), s));
-        Ok((y, calls))
-    };
-    system(at, start)
+pub fn root_system_exact(f: impl FnMut(&[Dual<8>], &mut [Dual<8>]), start: &[f64]) -> Result<SystemRoot, NumError> {
+    system(together(exactly(f, start.len())), start)
+}
+
+/// [`root_system`] for functions that work out their slopes themselves, as C's do: a row for each function, a column for each unknown.
+pub(crate) fn root_system_given(
+    f: impl FnMut(&[f64], &mut [f64], &mut [f64]),
+    start: &[f64],
+) -> Result<SystemRoot, NumError> {
+    system(together(given(f, start.len())), start)
 }
 
 /// The search of both. `at` gives the functions' values at a place and how many calls there were; or, if it is given room for them, writes the slopes there, where the values are known.

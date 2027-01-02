@@ -2833,6 +2833,16 @@ GitHub). None of this applies on the maintainer's Mac.
 - `tests/support/num_sparse_calls.rs` drives the calls from bytes; the fuzz target `num_ffi_calls` takes it for first bytes from 100 to 169.
 - `Array @ Sparse` only works because `Array.__matmul__` gives `NotImplemented` for a `Sparse`: a new kind of matrix needs the same.
 
+## Slopes, fitting and differential equations in C and Python (0.40 6b)
+
+- C's functions give their slopes themselves, which Rust's public calls have no form for: `least_squares_given`, `root_system_given`, `minimize_within_given`, `Limits::condition_given` and `solve_given` are for the C API only.
+- `_num_autodiff.py` works out slopes of slopes with one tape above the other (`level`): the numbers of the inner tape are `Var`s of the outer one. Every rule is written with `num`'s own functions, so it works on both.
+- `_back` takes 0 times infinity as 0, as Rust's `Scalar::times` does: what does not matter does not matter times infinity either.
+- A `Var` and its tape hold each other, so `_Unknowns` empties the tape at the end; without that, arrays would wait for Python's garbage collector.
+- `num.optimize.fit` gives the model all places at once and goes by `bk_least_squares`: 100,000 values and three parameters take 0.2 s.
+- `tests/support/num_solve_calls.rs` drives the calls from bytes; the fuzz target `num_ffi_calls` takes it for first bytes from 170 to 209.
+- `test_handles.py` reads every class: a `__del__` takes the library's call from a default argument. It is in `dev/quick.txt` for every piece with a new class.
+
 ## Releases (0.36.1, 0.37.0, 0.38.0, 0.39.0)
 
 - The version number is in `Cargo.toml`, `Cargo.lock`, `python/brightkiln/__init__.py` and `bk_version` in `src/lib.rs` (`test_core.py`
