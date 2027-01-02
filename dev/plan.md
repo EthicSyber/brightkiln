@@ -31,7 +31,9 @@ dependency, but for the formulas, which are in `web::Markdown`. Decided: the sam
 7. **Exact orientation and circle tests, convex hulls (2D, 3D), nearest neighbours**; evenly scattered random points (written: `num::geometry`). For piece 8: `exact::in_circle_of` is for triangles that are known to turn left. For
    piece 11: `near::Tree` takes any number of dimensions at run time, as Python needs, and `scatter` takes one to three; SciPy's names are `ConvexHull` (`vertices`, `simplices`, `volume`, `area`), `cKDTree` (`query`, `query_ball_point`,
    `query_pairs`) and `qmc.PoissonDisk`.
-8. **Triangulation** of points and outlines with holes, Voronoi cells; surfaces from scattered points; contour lines and a contour chart.
+8. **Triangulation** of points and outlines with holes, Voronoi cells; surfaces from scattered points; contour lines and a contour chart (written: `geometry::triangulate`, `triangulate_with`, `triangulate_outlines`,
+   `voronoi`, `contours`, `interpolate::Surface`, `Series::contours`). For piece 9: `triangulate_outlines` fills by odd and even and refuses outlines that cross. For piece 11: SciPy's names are `Delaunay` (`simplices`,
+   `neighbors`, `find_simplex`), `Voronoi`, `LinearNDInterpolator`, `CloughTocher2DInterpolator`, `griddata`; `bk_chart` needs a kind for contours and their levels.
 9. **Combining outlines** (join, subtract, overlap), and growing or shrinking them.
 10. **Signals**: windows, filter design, filtering, spectrograms and back, power spectra, peaks; smoothing (Savitzky-Golay) and tracking (Kalman).
 11. **C and Python** for 7 to 10.

@@ -1,7 +1,11 @@
 //! Points (`num::geometry`, 0.40): the exact questions beside whole numbers of any length, hulls and neighbours beside looking at everything, and scattered points.
 
-use brightkiln::num::geometry::{hull, hull_3, scatter, turn, Neighbours};
+use brightkiln::num::geometry::{
+    contours, hull, hull_3, scatter, triangulate, triangulate_outlines, triangulate_with, turn, voronoi, Neighbours,
+};
+use brightkiln::num::interpolate::Surface;
 use brightkiln::num::random::Generator;
+use brightkiln::num::Array;
 use proptest::prelude::*;
 
 #[path = "support/geometry_checks.rs"]
@@ -55,6 +59,35 @@ proptest! {
         pick in 0usize..80,
     ) {
         checks::neighbours(&p, to, many, far, pick);
+    }
+
+    #[test]
+    fn triangles_are_even_and_fill_the_hull(p in points::<2>(40), at in prop::array::uniform2(-4.0..4.0f64)) {
+        checks::triangles(&p, at);
+    }
+
+    #[test]
+    fn edges_are_there(p in points::<2>(25), pick in prop::collection::vec((0usize..25, 0usize..25), 0..8)) {
+        let edges: Vec<[usize; 2]> = pick.into_iter().filter(|e| e.0.max(e.1) < p.len()).map(|e| [e.0, e.1]).collect();
+        checks::edges(&p, &edges);
+    }
+
+    #[test]
+    fn outlines_are_filled(all in prop::collection::vec(prop::collection::vec(prop::array::uniform2((0i32..6).prop_map(f64::from)), 0..6), 0..4)) {
+        checks::outlines(&all);
+    }
+
+    #[test]
+    fn contours_meet_every_edge(w in 1usize..7, values in prop::collection::vec(prop_oneof![9 => (0i32..5).prop_map(f64::from), 1 => Just(f64::NAN)], 0..40), level in 0i32..4) {
+        checks::levels(&values, w, f64::from(level) + 0.4);
+    }
+
+    #[test]
+    fn cells_are_what_is_nearest(
+        p in prop::collection::vec(prop::array::uniform2(prop_oneof![-3.0..4.0f64, (-3i32..4).prop_map(f64::from)]), 0..30),
+        at in prop::collection::vec(prop::array::uniform2(-2.0..3.0f64), 20),
+    ) {
+        checks::cells(&p, [-2.0, -2.0], [3.0, 2.5], &at);
     }
 }
 
@@ -143,6 +176,134 @@ fn scattered_points_keep_their_distance() {
 }
 
 #[test]
+fn many_triangles() {
+    let mut g = Generator::new(8);
+    let p: Vec<[f64; 2]> = (0..50_000).map(|_| [g.fraction(), g.fraction()]).collect();
+    let t = triangulate(&p).unwrap();
+    assert_eq!(
+        t.triangles.len()
+            + 2
+            + t.triangles
+                .iter()
+                .enumerate()
+                .map(|(k, _)| t.beyond(k).iter().filter(|b| b.is_none()).count())
+                .sum::<usize>(),
+        100_000
+    );
+    // a circle, where any corner could go with any other, and a grid
+    let ring: Vec<[f64; 2]> = (0..3000)
+        .map(|i| {
+            let a = f64::from(i) * 0.002;
+            [a.cos(), a.sin()]
+        })
+        .collect();
+    assert_eq!(triangulate(&ring).unwrap().triangles.len(), 2998);
+    let grid: Vec<[f64; 2]> = (0..40_000).map(|i| [f64::from(i % 200), f64::from(i / 200)]).collect();
+    assert_eq!(triangulate(&grid).unwrap().triangles.len(), 2 * 199 * 199);
+    // a long wall across all of them
+    let wall = triangulate_with(&grid, &[[0, 39_998]]).unwrap();
+    assert!(wall.triangles.len() == 2 * 199 * 199 && wall.edges().unwrap().contains(&[0, 39_998]));
+}
+
+#[test]
+fn what_has_no_triangles() {
+    assert!(
+        triangulate(&[]).unwrap().triangles.is_empty() && triangulate(&[[1.0, 1.0]; 4]).unwrap().triangles.is_empty()
+    );
+    let line: Vec<[f64; 2]> = (0..9).map(|i| [f64::from(i) * 0.1; 2]).collect();
+    let t = triangulate(&line).unwrap();
+    assert!(t.triangles.is_empty() && t.find([0.1, 0.1]).is_none() && t.edges().unwrap().is_empty());
+    assert!(triangulate(&[[f64::NAN, 0.0]]).is_err() && triangulate_with(&line, &[[0, 9]]).is_err());
+    assert!(triangulate_outlines::<Vec<[f64; 2]>>(&[]).unwrap().is_empty());
+    let bow = [vec![[0.0, 0.0], [1.0, 1.0], [1.0, 0.0], [0.0, 1.0]]];
+    let say = triangulate_outlines(&bow).unwrap_err().to_string();
+    assert!(say.contains("corner 0 of outline 0 and corner 2 of outline 0"), "{say}");
+    // cells of points on a line, and of one alone
+    let c = voronoi(&[[1.0, 5.0], [1.0, 5.0], [3.0, 5.0]], [0.0, 0.0], [4.0, 1.0]).unwrap();
+    assert!(c[0] == [[0.0, 0.0], [2.0, 0.0], [2.0, 1.0], [0.0, 1.0]] && c[1].is_empty() && c[2].len() == 4);
+    assert_eq!(voronoi(&[[9.0, 9.0]], [0.0, 0.0], [1.0, 1.0]).unwrap()[0].len(), 4);
+    assert!(voronoi(&[], [0.0, 0.0], [1.0, 1.0]).unwrap().is_empty() && voronoi(&[], [0.0, 0.0], [0.0, 1.0]).is_err());
+}
+
+#[test]
+fn surfaces_are_scipys() {
+    let part = |x: f64| x - x.floor();
+    let p: Vec<[f64; 2]> = (1..41)
+        .map(|i| [part(f64::from(i) * 0.7548776662466927), part(f64::from(i * i) * 0.5698402909980532)])
+        .collect();
+    let v: Vec<f64> = p.iter().map(|p| p[0] * (1.0 - p[1]) + 3.0 * p[0] * p[0] * p[1]).collect();
+    let (flat, smooth) = (Surface::flat(&p, &v).unwrap(), Surface::smooth(&p, &v).unwrap());
+    // SciPy 1.18.1, CloughTocher2DInterpolator(p, v, tol=1e-15) and LinearNDInterpolator
+    let should = [
+        ([0.5, 0.5], 0.6260261874097127, 0.6339587129171232),
+        ([0.31, 0.62], 0.2968222300242992, 0.31560472229645586),
+        ([0.8, 0.25], 1.0808489142921136, 1.0820692200558604),
+        ([0.13, 0.4], 0.09815886810302826, 0.1013706183063338),
+    ];
+    for (at, s, f) in should {
+        assert!(
+            (smooth.at(at).unwrap() - s).abs() < 1e-13 && (flat.at(at).unwrap() - f).abs() < 1e-14,
+            "{at:?} {:?}",
+            smooth.at(at)
+        );
+    }
+    for (p, v) in p.iter().zip(&v) {
+        assert!(smooth.at(*p) == Some(*v) && flat.at(*p) == Some(*v));
+    }
+    let ticks: Vec<f64> = (0..50).map(|i| f64::from(i) * 0.02).collect();
+    let grid = smooth.grid(&ticks, &ticks).unwrap();
+    for (i, g) in grid.iter().enumerate() {
+        match smooth.at([ticks[i % 50], ticks[i / 50]]) {
+            Some(v) => assert!((v - g).abs() < 1e-14),
+            None => assert!(g.is_nan()),
+        }
+    }
+    // a plane stays one, however large its numbers are and however far away, and a smooth surface has no edges
+    for (size, far) in [(1.0, 0.0), (1e150, 0.0), (1e-150, 0.0), (1.0, 1e6)] {
+        let q: Vec<[f64; 2]> = p.iter().map(|p| p.map(|x| x * size + far)).collect();
+        let plane = |p: [f64; 2]| (p[0] - far) / size * 2.0 - (p[1] - far) / size + 1.0;
+        let s = Surface::smooth(&q, &q.iter().map(|p| plane(*p)).collect::<Vec<_>>()).unwrap();
+        let at = [0.41 * size + far, 0.52 * size + far];
+        assert!((s.at(at).unwrap() - plane(at)).abs() < 1e-9, "{size} {far}");
+    }
+    let mut g = Generator::new(2);
+    for _ in 0..2000 {
+        let at = [0.35 + g.fraction() * 0.3, 0.35 + g.fraction() * 0.3];
+        let h = 1e-5;
+        let v = |d: f64| smooth.at([at[0] + d * h, at[1] + d * h * 0.7]).unwrap();
+        // (an edge would show as a jump of the slope, about 1, over h; a bend is about 10 h)
+        assert!((v(1.0) - 2.0 * v(0.0) + v(-1.0)).abs() < 1e-2 * h);
+    }
+    assert!(Surface::flat(&p[..2], &v[..2]).is_err() && Surface::flat(&p, &v[1..]).is_err());
+    assert!(Surface::smooth(&p[..3], &[1.0, f64::INFINITY, 0.0]).is_err());
+}
+
+#[test]
+fn contours_by_hand() {
+    // a saddle: what is in the middle says how the two hills are joined
+    let saddle =
+        |a: f64| contours(&Array::new(&[2, 2], vec![a, 0.0, 0.0, a]).unwrap(), &[0.0, 1.0], &[0.0, 1.0], 1.0).unwrap();
+    assert_eq!(
+        saddle(4.0).iter().map(|c| c.points.clone()).collect::<Vec<_>>(),
+        [[[0.75, 0.0], [1.0, 0.25]], [[0.25, 1.0], [0.0, 0.75]]]
+    );
+    assert_eq!(saddle(1.5)[0].points[0][1], 0.0);
+    assert_eq!(saddle(1.5)[0].points[1][0], 0.0);
+    // a peak that is just as high as the line is no line; a hollow goes round clockwise
+    let round = |v: f64, l: f64| {
+        let mut all = vec![0.0; 9];
+        all[4] = v;
+        contours(&Array::new(&[3, 3], all).unwrap(), &[0.0, 1.0, 2.0], &[0.0, 1.0, 2.0], l).unwrap()
+    };
+    assert!(round(1.0, 1.0).is_empty());
+    assert_eq!(round(-2.0, -1.0)[0].points, [[0.5, 1.0], [1.0, 1.5], [1.5, 1.0], [1.0, 0.5]]);
+    let a = Array::new(&[1, 2], vec![0.0, 1.0]).unwrap();
+    assert!(contours(&a, &[0.0, 1.0], &[0.0], 0.5).unwrap().is_empty());
+    assert!(contours(&a, &[1.0, 0.0], &[0.0], 0.5).is_err() && contours(&a, &[0.0], &[0.0], 0.5).is_err());
+    assert!(contours(&a, &[0.0, 1.0], &[0.0], f64::NAN).is_err());
+}
+
+#[test]
 fn the_same_bits_on_every_system() {
     let mut g = Generator::new(11);
     let p = scatter(&mut g, [0.0, 0.0], [50.0, 50.0], 1.0).unwrap();
@@ -156,5 +317,17 @@ fn the_same_bits_on_every_system() {
     add(h.area(&q).to_bits());
     let tree = Neighbours::new(&p).unwrap();
     tree.within([20.0, 30.0], 7.0).unwrap().iter().for_each(|n| add(n.distance.to_bits() ^ n.index as u64));
-    assert_eq!(sum, 0xb543_9845_e348_aa9d, "{sum:#x}");
+    let t = triangulate(&p).unwrap();
+    t.triangles.iter().flatten().for_each(|i| add(*i as u64));
+    voronoi(&p, [0.0, 0.0], [50.0, 50.0]).unwrap().iter().flatten().flatten().for_each(|x| add(x.to_bits()));
+    let v: Vec<f64> = p.iter().map(|p| p[0] * p[0] - 3.0 * p[1]).collect();
+    let ticks: Vec<f64> = (0..40).map(|i| f64::from(i) * 1.25).collect();
+    let grid = Surface::smooth(&p, &v).unwrap().grid(&ticks, &ticks).unwrap();
+    contours(&grid, &ticks, &ticks, 500.0)
+        .unwrap()
+        .iter()
+        .flat_map(|c| &c.points)
+        .flatten()
+        .for_each(|x| add(x.to_bits()));
+    assert_eq!(sum, 0x0c67_b895_823e_328d, "{sum:#x}");
 }

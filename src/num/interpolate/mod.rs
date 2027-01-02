@@ -1,7 +1,8 @@
-//! Curves through points (since 0.39).
+//! Curves and surfaces through points (since 0.39).
 //!
 //! - [`interp`]: straight lines between values.
 //! - [`Spline`]: a smooth curve through values, one for each place: cubic, or one that never goes beyond its neighbours.
+//! - [`Surface`]: through values at any points of a plane, smooth or of flat triangles (since 0.40).
 //! - [`Bezier`] and [`BezierPath`]: curves in the plane, in space, or with any number of coordinates, as drawing programs, fonts and animations have them.
 //!
 //! ```
@@ -18,9 +19,11 @@
 
 mod bezier;
 mod spline;
+mod surface;
 
 pub use bezier::{Bezier, BezierPath, Nearest};
 pub use spline::{Ends, Spline};
+pub use surface::Surface;
 
 use super::array::room;
 use super::{Array, NumError, Real};

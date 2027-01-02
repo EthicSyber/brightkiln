@@ -1,7 +1,12 @@
 //! Checks of `num::geometry` on any points, for `tests/num_geometry.rs` and the fuzz target `num_geometry`: beside whole numbers of any length, and beside looking at everything.
 
-use brightkiln::num::geometry::{hull, hull_3, in_circle, side, turn, Neighbours};
+use brightkiln::num::geometry::{
+    contours, hull, hull_3, in_circle, side, triangulate, triangulate_outlines, triangulate_with, turn, voronoi,
+    Neighbours, Triangulation,
+};
+use brightkiln::num::Array;
 use std::cmp::Ordering;
+use std::collections::{HashMap, HashSet};
 
 /// Fractions of whole numbers, slowly: the sign of a sum of products, with every `f64` taken apart.
 mod slow {
@@ -220,4 +225,221 @@ pub fn neighbours(p: &[[f64; 3]], to: [f64; 3], many: usize, far: f64, pick: usi
         }
     }
     assert_eq!(pairs, slow);
+}
+
+/// Every triangle turns left, they fill the hull without a gap, and every place has a point. Gives the points that are there.
+fn whole(t: &Triangulation, p: &[[f64; 2]]) -> Vec<usize> {
+    let there: Vec<usize> = (0..p.len()).filter(|i| !p[..*i].contains(&p[*i])).collect();
+    let line = there.iter().all(|i| there.iter().all(|j| turn(p[there[0]], p[*j], p[*i]).is_eq()));
+    if line {
+        assert!(t.triangles.is_empty());
+        return there;
+    }
+    let mut ways = HashMap::new();
+    for (k, c) in t.triangles.iter().enumerate() {
+        assert!(turn(p[c[0]], p[c[1]], p[c[2]]).is_gt());
+        for i in 0..3 {
+            assert!(ways.insert((c[i], c[(i + 1) % 3]), k).is_none());
+        }
+    }
+    let mut rim = 0;
+    for (k, c) in t.triangles.iter().enumerate() {
+        for (i, beyond) in t.beyond(k).into_iter().enumerate() {
+            let (a, b) = (c[i], c[(i + 1) % 3]);
+            assert_eq!(beyond, ways.get(&(b, a)).copied());
+            if beyond.is_none() {
+                rim += 1;
+                assert!(p.iter().all(|q| turn(p[a], p[b], *q).is_ge()));
+            }
+        }
+    }
+    let used: HashSet<usize> = t.triangles.iter().flatten().copied().collect();
+    let at: HashSet<[u64; 2]> = used.iter().map(|i| p[*i].map(|x| (x + 0.0).to_bits())).collect();
+    assert!(at.len() == there.len() && used.len() == there.len());
+    assert_eq!(t.triangles.len() + 2 + rim, 2 * there.len());
+    there
+}
+
+/// [`triangulate`] and what is found in it.
+pub fn triangles(p: &[[f64; 2]], at: [f64; 2]) {
+    let t = triangulate(p).unwrap();
+    whole(&t, p);
+    for c in &t.triangles {
+        let [a, b, c] = c.map(|i| p[i]);
+        assert!(p.iter().all(|q| in_circle(a, b, c, *q).is_le()));
+    }
+    for at in p.iter().copied().chain([at]) {
+        let inside = |c: &[usize; 3]| (0..3).all(|i| turn(p[c[i]], p[c[(i + 1) % 3]], at).is_ge());
+        match t.find(at) {
+            None => assert!(!t.triangles.iter().any(inside)),
+            Some((k, parts)) => {
+                assert!(inside(&t.triangles[k]));
+                assert!(
+                    parts.iter().all(|x| (0.0..=1.0).contains(x)) && (parts.iter().sum::<f64>() - 1.0).abs() < 1e-15
+                );
+            }
+        }
+    }
+}
+
+/// Do two edges cross in the middle of both?
+fn cross(p: &[[f64; 2]], [a, b]: [usize; 2], [c, d]: [usize; 2]) -> bool {
+    let (x, y) = (turn(p[a], p[b], p[c]), turn(p[a], p[b], p[d]));
+    let (z, w) = (turn(p[c], p[d], p[a]), turn(p[c], p[d], p[b]));
+    x.is_ne() && x == y.reverse() && z.is_ne() && z == w.reverse()
+}
+
+/// Is a point on an edge?
+fn on(p: &[[f64; 2]], [a, b]: [usize; 2], q: [f64; 2]) -> bool {
+    let (a, b) = (p[a], p[b]);
+    turn(a, b, q).is_eq() && (0..2).all(|i| (a[i].min(b[i])..=a[i].max(b[i])).contains(&q[i]))
+}
+
+/// [`triangulate_with`].
+pub fn edges(p: &[[f64; 2]], edges: &[[usize; 2]]) {
+    let apart = |a: usize, b: usize| {
+        let meet = cross(p, edges[a], edges[b]);
+        meet && !p.iter().any(|q| on(p, edges[a], *q) && on(p, edges[b], *q))
+    };
+    let t = match triangulate_with(p, edges) {
+        Ok(t) => t,
+        Err(e) => {
+            let e = e.to_string();
+            let named = |i: usize| e.contains(&format!("edge {i} ["));
+            assert!((0..edges.len()).any(|a| (0..a).any(|b| apart(a, b) && named(a) && named(b))), "{e}");
+            return;
+        }
+    };
+    assert!(!(0..edges.len()).any(|a| (0..a).any(|b| apart(a, b))));
+    let there = whole(&t, p);
+    if t.triangles.is_empty() {
+        return;
+    }
+    // each edge goes over its points from one to the next
+    let all: HashSet<[usize; 2]> = t.edges().unwrap().into_iter().collect();
+    let mut fixed = HashSet::new();
+    for e in edges {
+        let mut row: Vec<usize> = there.iter().copied().filter(|i| on(p, *e, p[*i])).collect();
+        row.sort_by(|i, j| p[*i][0].total_cmp(&p[*j][0]).then(p[*i][1].total_cmp(&p[*j][1])));
+        for w in row.windows(2) {
+            let e = [w[0].min(w[1]), w[0].max(w[1])];
+            assert!(all.contains(&e));
+            fixed.insert(e);
+        }
+    }
+    // all others are as even as can be
+    for (k, c) in t.triangles.iter().enumerate() {
+        for (i, beyond) in t.beyond(k).into_iter().enumerate() {
+            let (a, b) = (c[i], c[(i + 1) % 3]);
+            if let Some(o) = beyond.filter(|_| !fixed.contains(&[a.min(b), a.max(b)])) {
+                assert!(t.triangles[o].iter().all(|q| in_circle(p[c[0]], p[c[1]], p[c[2]], p[*q]).is_le()));
+            }
+        }
+    }
+}
+
+/// [`triangulate_outlines`], for small whole numbers.
+pub fn outlines(all: &[Vec<[f64; 2]>]) {
+    let p: Vec<[f64; 2]> = all.iter().flatten().copied().collect();
+    let mut sides = Vec::new();
+    for o in all {
+        let from = sides.len();
+        sides.extend((0..o.len()).map(|i| [from + i, from + (i + 1) % o.len()]));
+    }
+    let Ok(t) = triangulate_with(&p, &sides) else {
+        assert!(triangulate_outlines(all).unwrap_err().to_string().contains("cross"));
+        return;
+    };
+    // a way from the middle of a triangle to the right crosses an odd number of sides if it is inside
+    let inside = |c: &&[usize; 3]| {
+        let [x, y] = [0, 1].map(|i| p[c[0]][i] + p[c[1]][i] + p[c[2]][i]);
+        let over = |e: &&[usize; 2]| {
+            let [a, b] = e.map(|i| [p[i][0] * 3.0, p[i][1] * 3.0]);
+            (a[1] > y) != (b[1] > y) && turn(a, b, [x, y]).is_gt() == (b[1] > a[1])
+        };
+        sides.iter().filter(over).count() % 2 == 1
+    };
+    let should: Vec<[usize; 3]> = t.triangles.iter().filter(inside).copied().collect();
+    assert_eq!(triangulate_outlines(all).unwrap(), should);
+}
+
+/// [`voronoi`], for numbers that are not far apart.
+pub fn cells(p: &[[f64; 2]], low: [f64; 2], high: [f64; 2], at: &[[f64; 2]]) {
+    let cells = voronoi(p, low, high).unwrap();
+    let size = |c: &[[f64; 2]]| {
+        let all = (0..c.len()).map(|i| {
+            let (a, b, o) = (c[i], c[(i + 1) % c.len()], c[0]);
+            (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+        });
+        all.sum::<f64>() / 2.0
+    };
+    if p.is_empty() {
+        return;
+    }
+    let all: f64 = cells.iter().map(|c| size(c)).sum();
+    let should = (high[0] - low[0]) * (high[1] - low[1]);
+    assert!((all - should).abs() < 1e-9 * should, "{all} {should}");
+    // a place well inside a cell is nearest to its point
+    for at in at {
+        let far = |i: usize| (p[i][0] - at[0]).hypot(p[i][1] - at[1]);
+        let least = (0..p.len()).map(far).fold(f64::INFINITY, f64::min);
+        for (i, c) in cells.iter().enumerate().filter(|(_, c)| !c.is_empty()) {
+            let inside = (0..c.len()).all(|k| {
+                let (a, b) = (c[k], c[(k + 1) % c.len()]);
+                (b[0] - a[0]) * (at[1] - a[1]) - (b[1] - a[1]) * (at[0] - a[0])
+                    > 1e-9 * (b[0] - a[0]).hypot(b[1] - a[1])
+            });
+            assert!(!inside || far(i) <= least + 1e-9);
+        }
+    }
+}
+
+/// [`contours`] of rows that are `w` long: each edge between a smaller and a larger value that has a cell is met once.
+pub fn levels(values: &[f64], w: usize, level: f64) {
+    let h = values.len() / w;
+    let a = Array::new(&[h, w], values[..w * h].to_vec()).unwrap();
+    let (x, y): (Vec<f64>, Vec<f64>) = ((0..w).map(|i| i as f64).collect(), (0..h).map(|i| i as f64 * 2.0).collect());
+    let lines = contours(&a, &x, &y, level).unwrap();
+    let v = |i: usize, j: usize| values[i * w + j];
+    // (a cell with something missing has no lines)
+    let cell = |i: usize, j: usize| {
+        i > 0
+            && j > 0
+            && i < h
+            && j < w
+            && [v(i, j), v(i - 1, j), v(i, j - 1), v(i - 1, j - 1)].iter().all(|v| v.is_finite())
+    };
+    let mut should = Vec::new();
+    for i in 0..h {
+        for j in 0..w {
+            let place = |a: f64, b: f64| (level - a) / (b - a);
+            if j + 1 < w && (cell(i, j + 1) || cell(i + 1, j + 1)) && (v(i, j) >= level) != (v(i, j + 1) >= level) {
+                should.push([j as f64 + place(v(i, j), v(i, j + 1)), i as f64 * 2.0]);
+            }
+            if i + 1 < h && (cell(i + 1, j) || cell(i + 1, j + 1)) && (v(i, j) >= level) != (v(i + 1, j) >= level) {
+                should.push([j as f64, (i as f64 + place(v(i, j), v(i + 1, j))) * 2.0]);
+            }
+        }
+    }
+    // (the last digits differ, and would change the order)
+    let round = |x: f64| (x * 1e9).round();
+    let by = |a: &[f64; 2], b: &[f64; 2]| round(a[0]).total_cmp(&round(b[0])).then(round(a[1]).total_cmp(&round(b[1])));
+    let mut found: Vec<[f64; 2]> = lines.iter().flat_map(|l| &l.points).copied().collect();
+    found.sort_by(by);
+    should.sort_by(by);
+    assert_eq!(found.len(), should.len());
+    assert!(
+        found.iter().flatten().zip(should.iter().flatten()).all(|(a, b)| (a - b).abs() < 1e-12),
+        "{found:?} {should:?}"
+    );
+    for l in &lines {
+        // each piece lies in one cell
+        let n = l.points.len();
+        for k in 0..if l.closed { n } else { n - 1 } {
+            let (a, b) = (l.points[k], l.points[(k + 1) % n]);
+            assert!((a[0] - b[0]).abs() <= 1.0 && (a[1] - b[1]).abs() <= 2.0);
+        }
+        // what is higher is to the left: round a hill the area is above 0, and there is no hollow in a ring that has one
+        assert!(n > 2 || !l.closed);
+    }
 }

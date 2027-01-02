@@ -25,6 +25,9 @@
 - `num::geometry`: points on a plane and in space. `turn`, `side` and `in_circle` say which way three points turn, on which side of a plane a point is and whether it is in a circle, without a mistake for any numbers. `hull` and
   `hull_3` find the outline of points and the sheet around them, with whole faces where many points are in one plane. `Neighbours` finds the points nearest to a place, all within a distance and all pairs that are close: a million
   points are sorted in 0.6 s, and then the nearest one takes 2 µs. `scatter` makes random points that keep their distance, for trees, stars or places to measure at.
+- `geometry::triangulate` joins points to triangles that are as even as can be (Delaunay's), a million in under a second, `triangulate_with` keeps edges that have to be there, and `triangulate_outlines` cuts any shape with
+  holes into triangles for drawing. `voronoi` gives each point the part of a field that is nearest to it. `interpolate::Surface` lays a surface through values at scattered points, flat or smooth, and `geometry::contours` finds
+  the lines of one height. Charts show those with `Series::contours`, by themselves or over a heat map.
 
 ## 0.39.0 (2027-01-01)
 

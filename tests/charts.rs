@@ -150,6 +150,13 @@ fn what_cannot_be_shown() {
     assert!(c.add(Series::histogram(&[1.0, 2.0], &[1.0, 2.0])).is_err());
     assert!(c.add(Series::line(&[1.0], &[1.0]).y_error(&[1.0, 2.0])).is_err());
     assert!(c.add(Series::heat_map(&Array::from(vec![1.0, 2.0]))).is_err());
+    assert!(c.add(Series::contours(&Array::from(vec![1.0, 2.0]), &[])).is_err());
+    let m = Array::new(&[2, 2], vec![1.0, 2.0, f64::NAN, 4.0]).unwrap();
+    assert!(c.add(Series::contours(&m, &[f64::NAN])).is_err());
+    let mut none = Chart::new();
+    for m in [m, Array::zeros(&[0, 3]).unwrap(), Array::zeros(&[1, 1]).unwrap(), Array::ones(&[3, 3]).unwrap()] {
+        none.add(Series::contours(&m, &[])).unwrap().to_surface(1.0).unwrap();
+    }
     assert!(c.set_size(0, 5).is_err() && c.set_size(5, 20_000).is_err());
     assert!(c.is_empty() && c.save("chart.jpg").is_err() && c.to_surface(f64::NAN).is_err());
     assert!(c.to_surface(0.0).is_err() && c.to_surface(1e9).is_err());

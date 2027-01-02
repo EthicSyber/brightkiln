@@ -251,7 +251,7 @@ fn both(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
 impl Series {
     /// What the series has along an axis.
     fn reach(&self, axis: usize, scale: Scale) -> [f64; 2] {
-        if let Kind::Cells { extent, rows, cols, .. } = &self.kind {
+        if let Kind::Cells { extent, rows, cols, .. } | Kind::Contours { extent, rows, cols, .. } = &self.kind {
             let e = extent.unwrap_or([-0.5, *cols as f64 - 0.5, -0.5, *rows as f64 - 0.5]);
             return spread([e[2 * axis], e[2 * axis + 1]].into_iter(), scale);
         }
@@ -301,10 +301,10 @@ fn range(chart: &Chart, axis: usize) -> Along {
                 }
             }
             room = 0.0;
-        } else if chart.series.iter().all(|s| matches!(s.kind, Kind::Histogram | Kind::Cells { .. })) {
+        } else if chart.series.iter().all(|s| s.kind == Kind::Histogram || s.kind.is_grid()) {
             room = 0.0;
         }
-    } else if chart.series.iter().all(|s| matches!(s.kind, Kind::Cells { .. })) {
+    } else if chart.series.iter().all(|s| s.kind.is_grid()) {
         room = 0.0;
     }
     if !a.names.is_empty() {
@@ -322,8 +322,10 @@ fn colors(chart: &Chart) -> Colors {
     let a = &chart.axes[Axis::Color as usize];
     let mut r = [f64::INFINITY, f64::NEG_INFINITY];
     for s in &chart.series {
-        if let Kind::Cells { values, .. } = &s.kind {
-            r = both(r, spread(values.iter().copied(), a.scale));
+        match &s.kind {
+            Kind::Cells { values, .. } => r = both(r, spread(values.iter().copied(), a.scale)),
+            Kind::Contours { span, .. } => r = both(r, spread(span.iter().copied(), a.scale)),
+            _ => {}
         }
     }
     if let (Some(m), Scale::Linear, true) = (chart.middle, a.scale, r[0] <= r[1]) {
@@ -391,14 +393,19 @@ pub(super) fn plan(chart: &Chart, w: f64, h: f64, set: &FontSet) -> Plan {
     let mut marks = Vec::new();
     let axes = [range(chart, 0), range(chart, 1)];
     let colors = colors(chart);
-    let cells = chart.series.iter().any(|s| matches!(s.kind, Kind::Cells { .. }));
+    let filled = chart.series.iter().any(|s| matches!(s.kind, Kind::Cells { .. }));
+    let by_level = |s: &Series| !filled && s.color.is_none() && matches!(s.kind, Kind::Contours { .. });
+    // is there something whose colours mean numbers?
+    let cells = filled || chart.series.iter().any(|s| by_level(s));
     let flipped = chart.sideways;
     // the axis at the bottom and the one at the side
     let (hor, ver) = if flipped { (1, 0) } else { (0, 1) };
     let down = if flipped {
         !chart.axes[0].names.is_empty()
     } else {
-        cells && chart.series.iter().all(|s| matches!(s.kind, Kind::Cells { extent: None, .. }))
+        let plain =
+            |s: &Series| matches!(s.kind, Kind::Cells { extent: None, .. } | Kind::Contours { extent: None, .. });
+        !chart.series.is_empty() && chart.series.iter().all(|s| plain(s))
     };
     if look.background.a > 0 {
         marks.push(Mark::Box { r: [0.0, 0.0, w, h], color: look.background });
@@ -491,7 +498,7 @@ pub(super) fn plan(chart: &Chart, w: f64, h: f64, set: &FontSet) -> Plan {
 
     // The grid, under the data.
     let bars = chart.series.iter().any(|s| s.is_bars());
-    if let (Some((b, l)), false, true) = (&sides, cells, chart.grid) {
+    if let (Some((b, l)), false, true) = (&sides, filled, chart.grid) {
         if chart.axes[ver].names.is_empty() && !(bars && ver == 0) {
             for t in &l.ticks {
                 let y = frame.along(ver, t.at);
@@ -517,6 +524,28 @@ pub(super) fn plan(chart: &Chart, w: f64, h: f64, set: &FontSet) -> Plan {
             let r = [a[0].min(b[0]).max(x0), a[1].min(b[1]).max(y0), a[0].max(b[0]).min(x1), a[1].max(b[1]).min(y1)];
             if r[2] > r[0] && r[3] > r[1] {
                 marks.push(Mark::Cells { r, series: i });
+            }
+        }
+    }
+    for s in &chart.series {
+        let Kind::Contours { lines, extent, rows, cols, .. } = &s.kind else { continue };
+        let place = |v: f64, axis: usize, count: usize| match extent {
+            Some(e) => {
+                let t = (v + 0.5) / count as f64;
+                e[2 * axis] * (1.0 - t) + e[2 * axis + 1] * t
+            }
+            None => v,
+        };
+        let width = s.width.unwrap_or(1.5);
+        for same in lines.chunk_by(|a, b| a.0 == b.0) {
+            let color = if by_level(s) { colors.of(same[0].0) } else { Some(s.color.unwrap_or(look.text)) };
+            let Some(color) = color else { continue };
+            let points = |l: &(f64, Vec<P>)| {
+                visible(l.1.iter().map(|p| [place(p[0], 0, *cols), place(p[1], 1, *rows)]), &frame, width + 4.0)
+            };
+            let runs: Vec<Vec<P>> = same.iter().flat_map(points).collect();
+            if !runs.is_empty() {
+                marks.push(Mark::Lines { runs, width, color, dashed: s.dashed });
             }
         }
     }
@@ -606,6 +635,11 @@ pub(super) fn plan(chart: &Chart, w: f64, h: f64, set: &FontSet) -> Plan {
 fn key(chart: &Chart, i: usize, at: P, marks: &mut Vec<Mark>) {
     let (s, color) = (&chart.series[i], chart.color_of(i));
     match s.kind {
+        Kind::Contours { .. } => {
+            let runs = vec![vec![at, [at[0] + 16.0, at[1]]]];
+            let color = s.color.unwrap_or(chart.look().text);
+            marks.push(Mark::Lines { runs, width: s.width.unwrap_or(1.5).min(8.0), color, dashed: s.dashed });
+        }
         Kind::Bars | Kind::Histogram | Kind::Cells { .. } => {
             marks.push(Mark::Bar {
                 r: [at[0] + 3.0, at[1] - 5.0, at[0] + 13.0, at[1] + 5.0],
@@ -760,7 +794,7 @@ fn point_marks(chart: &Chart, i: usize, frame: &Frame, marks: &mut Vec<Mark>) {
     }
     if s.kind == Kind::Line {
         let width = s.width.unwrap_or(2.0);
-        let runs = visible(s, frame, width + 4.0);
+        let runs = visible(s.x.iter().zip(&s.y).map(|(x, y)| [*x, *y]), frame, width + 4.0);
         if !runs.is_empty() {
             marks.push(Mark::Lines { runs, width, color, dashed: s.dashed });
         }
@@ -786,13 +820,13 @@ fn point_marks(chart: &Chart, i: usize, frame: &Frame, marks: &mut Vec<Mark>) {
 
 /// The parts of a line that show, with `more` around the plot: cut where it leaves, broken at numbers without a place, and without the points
 /// that make no difference to what is drawn.
-fn visible(s: &Series, frame: &Frame, more: f64) -> Vec<Vec<P>> {
+fn visible(points: impl Iterator<Item = P>, frame: &Frame, more: f64) -> Vec<Vec<P>> {
     let [x0, y0, x1, y1] = frame.plot;
     let bounds = [x0 - more, y0 - more, x1 + more, y1 + more];
     let mut runs: Vec<Vec<P>> = Vec::new();
     let mut run: Vec<P> = Vec::new();
     let mut last: Option<P> = None;
-    for (&x, &y) in s.x.iter().zip(&s.y) {
+    for [x, y] in points {
         let p = frame.at(x, y);
         if p[0].is_nan() || p[1].is_nan() {
             runs.push(std::mem::take(&mut run));

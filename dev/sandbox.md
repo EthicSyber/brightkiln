@@ -2853,6 +2853,16 @@ GitHub). None of this applies on the maintainer's Mac.
 - `scatter` counts only tries that are in the ring around a point. With those outside it counted too, a whole side stayed empty now and then (on a line, one in some thousand points).
 - Against SciPy 1.18.1, a million points: hulls take 0.53 s on a plane (0.11) and 0.43 s in space (0.20), the tree 0.63 s (0.52), 100,000 nearest ones 0.16 s (0.21).
 
+## Triangles, cells, surfaces and contours (0.40 8)
+
+- `triangulate.rs` has a ring of triangles to a point that is not there around all others, so no edge is special. Points go in by rounds, each along Hilbert's curve, so the way to the next one is short and no order is bad: 100,000 points
+  on a parabola take 0.04 s. Of points at one place the first is the one in the triangles, whichever went in first.
+- A million random points take 0.75 s, those of a grid 2.8 s, as there every question is a tie and is answered with whole numbers. SciPy 1.18.1 takes 8.4 s.
+- A walk from triangle to triangle can go round in a circle when edges had to be there, so `find_from` looks at all after a while.
+- `voronoi` cuts the rectangle by the line in the middle to each neighbour, so the corners that cells share can differ in the last digit.
+- `Surface::smooth` is SciPy's `CloughTocher2DInterpolator` with its slopes worked out to the end (`tol=1e-15`). To compare the two, take points of which no four are on a circle: SciPy's triangles can differ there.
+- Contour lines are joined by the edges of the grid that they go over, not by their places, so equal places do no harm.
+
 ## Releases (0.36.1, 0.37.0, 0.38.0, 0.39.0)
 
 - The version number is in `Cargo.toml`, `Cargo.lock`, `python/brightkiln/__init__.py` and `bk_version` in `src/lib.rs` (`test_core.py`

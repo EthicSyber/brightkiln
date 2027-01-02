@@ -46,5 +46,23 @@ pub fn charts() -> Vec<(&'static str, Chart)> {
     c.set_middle(Some(0.0)).set_label(Axis::Color, "strength").set_size(360, 240).unwrap();
     c.add(Series::heat_map(&Array::from(cells).reshape(&[8, 12]).unwrap())).unwrap();
     all.push(("chart_heat_map", c));
+
+    let hills = |at: &[usize]| {
+        let (x, y) = (at[1] as f64 * 0.1 - 3.0, at[0] as f64 * 0.1 - 2.0);
+        40.0 / (1.0 + (x - 1.2) * (x - 1.2) + y * y)
+            + 30.0 / (1.0 + (x + 1.3) * (x + 1.3) + 3.0 * (y - 0.4) * (y - 0.4))
+    };
+    let land = Array::from_fn(&[40, 60], hills).unwrap();
+    let mut c = Chart::new();
+    c.set_title("Two hills").set_label(Axis::Color, "metres").set_size(360, 240).unwrap();
+    c.add(Series::contours(&land, &[]).extent(0.0, 600.0, 0.0, 400.0)).unwrap();
+    all.push(("chart_contours", c));
+
+    let mut c = Chart::new();
+    c.set_theme(Theme::Dark).set_legend(Some(true)).set_size(360, 240).unwrap();
+    c.add(Series::heat_map(&land).extent(0.0, 600.0, 0.0, 400.0)).unwrap();
+    c.add(Series::contours(&land, &[15.0, 25.0, 35.0]).extent(0.0, 600.0, 0.0, 400.0).width(1.0).label("every 10 m"))
+        .unwrap();
+    all.push(("chart_contours_over", c));
     all
 }

@@ -1,4 +1,4 @@
-//! Charts of numbers: lines, scatter plots, bars, histograms and heat maps, on linear or logarithmic axes, with error bars. (0.39)
+//! Charts of numbers: lines, scatter plots, bars, histograms, heat maps and contours, on linear or logarithmic axes, with error bars. (0.39)
 //!
 //! A [`Chart`] takes [`Series`], and is drawn on a [`Surface`] ([`Chart::draw`]) or a GPU canvas (`Chart::draw_gpu`), shown in a UI
 //! ([`Ui::add_chart`](crate::ui::Ui::add_chart)), or saved as a PNG or SVG file ([`Chart::save`]). What it shows is the same everywhere.
@@ -30,7 +30,7 @@ mod look;
 mod plan;
 mod svg;
 
-use super::{Array, NumError, Real};
+use super::{geometry, Array, NumError, Real};
 use crate::surface::{Color, Surface};
 use crate::text::FontSet;
 use std::path::Path;
@@ -130,6 +130,23 @@ enum Kind {
         /// The first and the last edge along x, then along y.
         extent: Option<[f64; 4]>,
     },
+    /// Lines through the cells of a heat map that is not shown itself.
+    Contours {
+        /// Each with its height, and with its places in columns and rows.
+        lines: Vec<(f64, Vec<[f64; 2]>)>,
+        /// The smallest and the largest of the values.
+        span: [f64; 2],
+        rows: usize,
+        cols: usize,
+        extent: Option<[f64; 4]>,
+    },
+}
+
+impl Kind {
+    /// Does it go by columns and rows?
+    fn is_grid(&self) -> bool {
+        matches!(self, Kind::Cells { .. } | Kind::Contours { .. })
+    }
 }
 
 /// Numbers to show in a [`Chart`], and how. What does not fit together is told by [`Chart::add`].
@@ -218,6 +235,33 @@ impl Series {
         s
     }
 
+    /// Lines along which the numbers of a matrix are the same, as heights on a map, at each of the `levels`; if that is empty, at some eight round numbers. They lie as the cells of
+    /// [`heat_map`](Series::heat_map) do, so both can be shown together, and [`extent`](Series::extent) is for both. Each line has the colour of its level, or that of the text over a heat map; with
+    /// [`color`](Series::color) all have that one. Around numbers that are not finite there are no lines. (since 0.40)
+    ///
+    /// ```
+    /// use brightkiln::num::{chart::{Chart, Series}, Array};
+    ///
+    /// let hill = Array::from_fn(&[40, 60], |at| {
+    ///     let (x, y) = (at[1] as f64 - 30.0, at[0] as f64 - 20.0);
+    ///     100.0 / (1.0 + (x * x + 2.0 * y * y) / 200.0)
+    /// })?;
+    /// let mut c = Chart::new();
+    /// c.add(Series::heat_map(&hill).extent(0.0, 6.0, 0.0, 4.0))?;
+    /// c.add(Series::contours(&hill, &[]).extent(0.0, 6.0, 0.0, 4.0).width(1.0))?;
+    /// # Ok::<(), brightkiln::num::NumError>(())
+    /// ```
+    ///
+    /// The lines themselves are in [`geometry::contours`].
+    pub fn contours<T: Real>(values: &Array<T>, levels: &[f64]) -> Series {
+        let mut s = Series::new(Kind::Line, &[], &[]);
+        match contour_lines(values, levels) {
+            Ok(kind) => s.kind = kind,
+            Err(what) => s.wrong = Some(what),
+        }
+        s
+    }
+
     /// The name in the legend.
     pub fn label(mut self, text: &str) -> Series {
         self.label = one_line(text);
@@ -271,12 +315,12 @@ impl Series {
         self
     }
 
-    /// Where a heat map lies: its first column begins at `x0` and its last ends at `x1`, its first row begins at `y0` and its last ends at
+    /// Where a heat map or contours lie: its first column begins at `x0` and its last ends at `x1`, its first row begins at `y0` and its last ends at
     /// `y1`. With this the y axis goes up, as in other charts; give the larger `y` first for a matrix with its first row at the top.
     pub fn extent(mut self, x0: f64, x1: f64, y0: f64, y1: f64) -> Series {
         match &mut self.kind {
-            Kind::Cells { extent, .. } => *extent = Some([x0, x1, y0, y1]),
-            _ => self.wrong = self.wrong.or(Some("only a heat map has an extent")),
+            Kind::Cells { extent, .. } | Kind::Contours { extent, .. } => *extent = Some([x0, x1, y0, y1]),
+            _ => self.wrong = self.wrong.or(Some("only heat maps and contours have an extent")),
         }
         self
     }
@@ -307,12 +351,12 @@ impl Series {
                     return wrong("the edges of a histogram are finite and go up");
                 }
             }
-            Kind::Cells { extent: Some(e), .. } => {
+            Kind::Cells { extent: Some(e), .. } | Kind::Contours { extent: Some(e), .. } => {
                 if !e.iter().all(|v| v.is_finite()) || e[0] == e[1] || e[2] == e[3] {
                     return wrong("the extent of a heat map is finite, and has some width and height");
                 }
             }
-            Kind::Cells { .. } => {}
+            Kind::Cells { .. } | Kind::Contours { .. } => {}
             _ if nx != ny => return Err(NumError::invalid(format!("{nx} numbers for x but {ny} for y"))),
             _ => {}
         }
@@ -331,6 +375,33 @@ impl Series {
         }
         Ok(())
     }
+}
+
+/// The contours of a matrix, in columns and rows.
+fn contour_lines<T: Real>(values: &Array<T>, levels: &[f64]) -> Result<Kind, &'static str> {
+    let &[rows, cols] = values.shape() else { return Err("contours need a matrix") };
+    let count = |n: usize| -> Vec<f64> { (0..n).map(|i| i as f64).collect() };
+    let (x, y) = (count(cols), count(rows));
+    let span = values.iter().map(T::to_f64).filter(|v| v.is_finite());
+    let span = span.fold([f64::INFINITY, f64::NEG_INFINITY], |[a, b], v| [a.min(v), b.max(v)]);
+    let mut all = levels.to_vec();
+    if levels.is_empty() && span[0] < span[1] {
+        let axis = axis::Along { lo: span[0], hi: span[1], scale: Scale::Linear };
+        all = axis::ticks(&axis, 9).0.iter().map(|t| t.at).filter(|v| span[0] < *v && *v < span[1]).collect();
+    }
+    let mut lines = Vec::new();
+    for level in all {
+        if !level.is_finite() {
+            return Err("the levels of contours are finite");
+        }
+        for mut c in geometry::contours(values, &x, &y, level).map_err(|_| "there is no memory for the contours")? {
+            if c.closed {
+                c.points.push(c.points[0]);
+            }
+            lines.push((level, c.points));
+        }
+    }
+    Ok(Kind::Contours { lines, span, rows, cols, extent: None })
 }
 
 /// Text for one line: what would break it, and what no file can hold, becomes a space; at most 500 characters.
@@ -389,7 +460,7 @@ impl Chart {
         }
     }
 
-    /// Adds numbers to show. Heat maps are drawn first, then bars, then lines and markers in the order they were added.
+    /// Adds numbers to show. Heat maps are drawn first, then contours, then bars, then lines and markers in the order they were added.
     ///
     /// ```
     /// use brightkiln::num::chart::{Chart, Series};
