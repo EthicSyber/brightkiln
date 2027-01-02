@@ -4489,6 +4489,71 @@ int main(void) {
 - Read by `bk_solution_info`, `_steps` (the times and the values there), `_at` and `_at_all` (any times between) and `_event`. `bk_solution_free` frees one, and `bk_solution_live_handles` counts them.
 - `bk_motion` is for planets, springs and whatever else moves without friction: it keeps the energy.
 
+**Points and shapes.** An outline is the corners around a shape. Calls that take shapes take the corners of all outlines one after the other, and how many each has; an outline within another is a hole.
+
+```c
+#include <stdio.h>
+#include "brightkiln.h"
+
+int main(void) {
+  const double corners[] = {0, 0, 6, 0, 6, 3, 0, 3, /* a wall */ 1, 1, 2, 1, 2, 2, 1, 2 /* and a window */};
+  const int64_t four = 4;
+  const size_t shape[] = {4, 2}, one = 1;
+  BkArray *wall = NULL, *window = NULL, *n = NULL, *left = NULL, *counts = NULL;
+  bk_array_new(BK_DTYPE_F64, shape, 2, corners, &wall);
+  bk_array_new(BK_DTYPE_F64, shape, 2, corners + 8, &window);
+  bk_array_new(BK_DTYPE_I64, &one, 1, &four, &n);
+  double area = 0;
+  int32_t code = bk_geometry_combine(wall, n, window, n, BK_COMBINE_SUBTRACT, &left, &counts);
+  if (!code) code = bk_geometry_area(left, counts, &area);
+  printf("%g square units of wall\n", area);
+  bk_array_free(wall), bk_array_free(window), bk_array_free(n), bk_array_free(left), bk_array_free(counts);
+  return !code && area == 17 ? 0 : 1;
+}
+```
+
+- Shapes: `bk_geometry_combine` (`BK_COMBINE_JOIN`, `_OVERLAP`, `_SUBTRACT`, `_DIFFER`), `bk_geometry_untangle` (`BK_OUTLINE_EVEN_ODD`, `_NON_ZERO`), `bk_geometry_grow` (`BK_CORNERS_ROUND`, `_SHARP`, `_CUT`),
+  `bk_geometry_inside`, `bk_geometry_area` and `bk_geometry_triangulate_outlines`, for drawing them.
+- Points: `bk_geometry_hull` and `bk_geometry_hull_3`, `bk_geometry_scatter`, `bk_geometry_voronoi`, and without a mistake by rounding `bk_geometry_turn`, `bk_geometry_side` and `bk_geometry_in_circle`.
+- The nearest: `bk_neighbours_new` sorts points of any number of dimensions into a `BkNeighbours` for `bk_neighbours_nearest`, `_within` and `_pairs`; `bk_neighbours_free`.
+- Triangles: a `BkTriangulation` by `bk_triangulation_new`, read by `bk_triangulation_arrays` and `_find`; `bk_triangulation_free`.
+- Values at scattered places: a `BkScattered` by `bk_scattered_new`, for `bk_scattered_at` and `_grid`; `bk_scattered_free`. `bk_geometry_contours` finds the lines of one height of a table.
+- `bk_geometry_live_handles` counts all three kinds.
+
+**Signals.** A `BkFilter` lets some frequencies through and holds back others:
+
+```c
+#include <math.h>
+#include <stdio.h>
+#include "brightkiln.h"
+
+int main(void) {
+  BkFilter *f = NULL;
+  BkRunningFilter *live = NULL;
+  /* what is slower than 10 Hz, of 250 numbers a second */
+  int32_t code = bk_filter_new(BK_DESIGN_BUTTERWORTH, 4, 0, BK_BAND_LOW, 10, 0, 250, &f);
+  if (!code) code = bk_running_filter_new(f, &live);
+  double worst = 0;
+  for (int i = 0; !code && i < 1000; i++) {
+    double x = 3 + sin(i * 1.2566); /* 50 Hz, around 3 */
+    if (i == 0) bk_running_filter_settle(live, x);
+    code = bk_running_filter_push(live, &x, 1, &x);
+    if (i > 100) worst = fmax(worst, fabs(x - 3));
+  }
+  printf("off by %.4f\n", worst);
+  bk_running_filter_free(live);
+  bk_filter_free(f);
+  return !code && worst < 0.01 ? 0 : 1;
+}
+```
+
+- Made by `bk_filter_new` (`BK_DESIGN_BUTTERWORTH`, `_CHEBYSHEV`, `_CHEBYSHEV_STOP`, with a `BK_BAND_LOW`, `_HIGH`, `_PASS` or `_STOP`), `bk_filter_weights`, `bk_filter_notch`, `bk_filter_ratio` and `bk_filter_from_sections`; used by
+  `bk_filter_apply`, also both ways so that nothing is late; looked at by `bk_filter_response` and `bk_filter_parts`. Live, `bk_running_filter_new`, `_push`, `_settle` and `_free`.
+- `bk_signal_power_spectrum` and `bk_signal_spectrogram`; `bk_signal_stft` and, back again, `bk_signal_istft`. They take a `BkPieces`, with a `BkTaper` for the ends of the pieces (`BK_TAPER_HANN` and others, whose numbers `bk_signal_taper` gives).
+- `bk_signal_peaks` and `bk_signal_smooth`, which also gives slopes.
+- A `BkKalman` follows something by noisy measurements: `bk_kalman_motion` or `bk_kalman_new`, `_start`, `_predict`, `_update` and `_state`, or `bk_kalman_follow` for all at once; `bk_kalman_clone` and `bk_kalman_free`.
+- `bk_signal_live_handles` counts filters of all kinds.
+
 **Charts.** A `BkChart` holds numbers and how they are to look:
 
 ```c
@@ -4519,7 +4584,7 @@ int main(void) {
 ```
 
 - `bk_chart_add` takes a `BkChartSeries` (filled first by `bk_chart_series_defaults`) of a kind: `BK_CHART_LINE`, `_SCATTER`, `_BARS`, `_HISTOGRAM`
-  (`n + 1` edges in `x`) or `_HEAT_MAP` (`rows` by `cols` cells in `y`). `bk_chart_clear` takes all of them out and `bk_chart_count` counts them.
+  (`n + 1` edges in `x`), `_HEAT_MAP` (`rows` by `cols` cells in `y`) or `_CONTOURS` (cells too, and `n` levels in `x`, or none). `bk_chart_clear` takes all of them out and `bk_chart_count` counts them.
 - Axes: `bk_chart_set_label`, `bk_chart_set_scale` (`BK_CHART_SCALE_LOG`), `bk_chart_set_range` (NaN for an end that follows the numbers),
   `bk_chart_set_names` (names instead of numbers) and `bk_chart_set_grid`.
 - Looks: `bk_chart_set_title`, `bk_chart_set_theme`, `bk_chart_set_background` (null for the theme's), `bk_chart_set_legend`, `bk_chart_set_sideways`,

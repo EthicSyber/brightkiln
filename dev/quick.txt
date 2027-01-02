@@ -1,5 +1,13 @@
-# piece 0.40 10, signals
+# piece 0.40 11, points, shapes and signals in C and Python
 lib num::
+test ffi_num
+test num_geometry
 test num_signal
+test api_conventions
+pytest test_num_geometry.py
+pytest test_num_signal.py
+pytest test_num.py
+pytest test_num_methods.py
+pytest test_handles.py
 pytest test_docs.py
 pytest test_site.py

@@ -5937,6 +5937,11 @@
 #define BK_CHART_HEAT_MAP 4
 
 /**
+ * The lines of one height of a matrix, `y` as in a heat map; `x` holds `n` levels, or none for about eight round ones. (0.40)
+ */
+#define BK_CHART_CONTOURS 5
+
+/**
  * The axis along the bottom.
  */
 #define BK_CHART_AXIS_X 0
@@ -6030,6 +6035,51 @@
  * Values that are off by more than `outlier_size` do not count at all, and ones near it count little (Tukey's way).
  */
 #define BK_OUTLIERS_IGNORE 2
+
+/**
+ * `how` of `bk_geometry_combine`: what is in one of the shapes or in both.
+ */
+#define BK_COMBINE_JOIN 0
+
+/**
+ * What is in both.
+ */
+#define BK_COMBINE_OVERLAP 1
+
+/**
+ * What is in the first but not in the second.
+ */
+#define BK_COMBINE_SUBTRACT 2
+
+/**
+ * What is in one of them but not in both.
+ */
+#define BK_COMBINE_DIFFER 3
+
+/**
+ * `fill` of `bk_geometry_untangle`: what an odd number of outlines go around, so an outline within another is a hole.
+ */
+#define BK_OUTLINE_EVEN_ODD 0
+
+/**
+ * What is gone around more often in one direction than in the other, as in fonts.
+ */
+#define BK_OUTLINE_NON_ZERO 1
+
+/**
+ * `corners` of `bk_geometry_grow`: arcs.
+ */
+#define BK_CORNERS_ROUND 0
+
+/**
+ * The sides go on until they meet, or are cut off where that would be farther than four times the distance.
+ */
+#define BK_CORNERS_SHARP 1
+
+/**
+ * A straight line from one side to the next.
+ */
+#define BK_CORNERS_CUT 2
 
 /**
  * `bk_linalg_norm`'s `which`: the square root of the sum of all squares, for an array of any shape.
@@ -6145,6 +6195,91 @@
  * Only when it goes from above 0 to below it.
  */
 #define BK_EVENT_FALLING 2
+
+/**
+ * `BkTaper.kind`: half a wave, from 0 to 1 and back (Hann's).
+ */
+#define BK_TAPER_HANN 0
+
+/**
+ * None: all 1.
+ */
+#define BK_TAPER_RECTANGLE 1
+
+/**
+ * One that does not go down to 0, but hides the nearest frequencies better.
+ */
+#define BK_TAPER_HAMMING 2
+
+/**
+ * Hides what is 58 dB weaker, and blurs more.
+ */
+#define BK_TAPER_BLACKMAN 3
+
+/**
+ * Hides what is 92 dB weaker.
+ */
+#define BK_TAPER_BLACKMAN_HARRIS 4
+
+/**
+ * For reading off how strong a frequency is, wherever it falls.
+ */
+#define BK_TAPER_FLAT_TOP 5
+
+/**
+ * Kaiser's with the number `BkTaper.number`: 0 is a rectangle, and 14 a strong one.
+ */
+#define BK_TAPER_KAISER 6
+
+/**
+ * A bell curve whose standard deviation is so many numbers of the signal.
+ */
+#define BK_TAPER_GAUSS 7
+
+/**
+ * Flat, with half waves at the ends that take this part of the whole, from 0 to 1 (Tukey's).
+ */
+#define BK_TAPER_TUKEY 8
+
+/**
+ * Kaiser's, as strong as it needs to be to hide what is so many decibels weaker.
+ */
+#define BK_TAPER_HIDING 9
+
+/**
+ * `band` of a filter: what is below `low` comes through (`high` is not used).
+ */
+#define BK_BAND_LOW 0
+
+/**
+ * What is above `low` (`high` is not used).
+ */
+#define BK_BAND_HIGH 1
+
+/**
+ * What is from `low` to `high`.
+ */
+#define BK_BAND_PASS 2
+
+/**
+ * All but that.
+ */
+#define BK_BAND_STOP 3
+
+/**
+ * `kind` of `bk_filter_new`: the one that is flattest in its band (Butterworth's). `decibels` is not used.
+ */
+#define BK_DESIGN_BUTTERWORTH 0
+
+/**
+ * One that cuts more sharply, with ripples of so many decibels in its band (Chebyshev's first kind).
+ */
+#define BK_DESIGN_CHEBYSHEV 1
+
+/**
+ * One that is flat in its band, and holds back the rest by at least so many decibels (Chebyshev's second kind).
+ */
+#define BK_DESIGN_CHEBYSHEV_STOP 2
 
 /**
  * `BkSteps.help`: the diagonal of the matrix, which costs next to nothing and evens out rows of different sizes.
@@ -6552,6 +6687,11 @@ typedef struct BkEncodingStream BkEncodingStream;
 #endif
 
 /**
+ * A filter: lets some frequencies through and holds back others. Free with `bk_filter_free`. It never changes, so threads can share it.
+ */
+typedef struct BkFilter BkFilter;
+
+/**
  * A folder watched through the system ([`FolderWatch`], shared so that a wait holds no lock).
  */
 typedef struct BkFolderWatch BkFolderWatch;
@@ -6701,6 +6841,11 @@ typedef struct BkImgTransform BkImgTransform;
 typedef struct BkImgView BkImgView;
 
 /**
+ * Follows something by noisy measurements (Kalman's filter). Free with `bk_kalman_free`.
+ */
+typedef struct BkKalman BkKalman;
+
+/**
  * Rich text laid out in lines, owning its text and a copy of its font set. Free with `bk_layout_free`.
  */
 typedef struct BkLayout BkLayout;
@@ -6719,6 +6864,11 @@ typedef struct BkMarkdown BkMarkdown;
  */
 typedef struct BkMixer BkMixer;
 #endif
+
+/**
+ * Points, sorted so that the nearest to a place are found quickly. Free with `bk_neighbours_free`. It never changes, so threads can share it.
+ */
+typedef struct BkNeighbours BkNeighbours;
 
 /**
  * An `.npz` file open for reading. Free with `bk_npz_free`.
@@ -6746,6 +6896,11 @@ typedef struct BkRichText BkRichText;
 typedef struct BkRunning BkRunning;
 
 /**
+ * A filter at work on a signal that comes in bit by bit. Free with `bk_running_filter_free`.
+ */
+typedef struct BkRunningFilter BkRunningFilter;
+
+/**
  * About the quantiles of numbers that come one at a time. Free with `bk_running_quantiles_free`.
  */
 typedef struct BkRunningQuantiles BkRunningQuantiles;
@@ -6756,6 +6911,11 @@ typedef struct BkRunningQuantiles BkRunningQuantiles;
  */
 typedef struct BkSanitizer BkSanitizer;
 #endif
+
+/**
+ * A surface through values at scattered points. Free with `bk_scattered_free`. It never changes, so threads can share it.
+ */
+typedef struct BkScattered BkScattered;
 
 #if defined(BK_HTML)
 /**
@@ -6815,6 +6975,11 @@ typedef struct BkTileCollider BkTileCollider;
  * A grid of tile ids.
  */
 typedef struct BkTileLayer BkTileLayer;
+
+/**
+ * Points joined to triangles. Free with `bk_triangulation_free`. It never changes, so threads can share it.
+ */
+typedef struct BkTriangulation BkTriangulation;
 
 /**
  * A tree of widgets with its layout, look and input state.
@@ -6938,7 +7103,20 @@ typedef struct Mods Mods;
 typedef struct Projective Projective;
 
 /**
- * An RGBA image in memory that the software renderer draws on, with a clip rectangle.
+ * A surface through values at any points of a plane, such as heights that were measured here and there, temperatures of weather stations, or a few expensive results.
+ *
+ * ```
+ * use brightkiln::num::interpolate::Surface;
+ * // heights at five places
+ * let places = [[0.0, 0.0], [10.0, 0.0], [0.0, 10.0], [10.0, 10.0], [4.0, 5.0]];
+ * let ground = Surface::smooth(&places, &[1.0, 2.0, 2.0, 3.0, 4.0])?;
+ * assert_eq!(ground.at([4.0, 5.0]), Some(4.0));
+ * assert!(ground.at([7.0, 5.0]).is_some_and(|h| h > 2.0 && h < 4.0));
+ * assert_eq!(ground.at([11.0, 5.0]), None); // beyond the places, nobody knows
+ * # Ok::<(), brightkiln::num::NumError>(())
+ * ```
+ *
+ * Where several values are given for one place, the first counts.
  */
 typedef struct BkSurface BkSurface;
 
@@ -12519,7 +12697,7 @@ typedef struct {
    */
   size_t struct_size;
   /**
-   * A `BK_CHART_LINE`, `_SCATTER`, `_BARS`, `_HISTOGRAM` or `_HEAT_MAP`.
+   * A `BK_CHART_LINE`, `_SCATTER`, `_BARS`, `_HISTOGRAM`, `_HEAT_MAP` or `_CONTOURS`.
    */
   uint32_t kind;
   /**
@@ -12527,7 +12705,7 @@ typedef struct {
    */
   uint32_t color;
   /**
-   * The numbers for x (null in a heat map).
+   * The numbers for x, or the levels of contours (null in a heat map).
    */
   const double *x;
   /**
@@ -12535,11 +12713,11 @@ typedef struct {
    */
   const double *y;
   /**
-   * How many numbers `y` has (not used in a heat map).
+   * How many numbers `y` has, or how many levels there are (not used in a heat map).
    */
   size_t n;
   /**
-   * The rows of a heat map.
+   * The rows of a heat map or of contours.
    */
   size_t rows;
   /**
@@ -12583,7 +12761,7 @@ typedef struct {
    */
   const double *x_error_below;
   /**
-   * Not 0 if `extent` says where a heat map lies; else its cells lie around the numbers of their columns and rows, the first row at the top.
+   * Not 0 if `extent` says where a heat map or contours lie; else its cells lie around the numbers of their columns and rows, the first row at the top.
    */
   uint32_t has_extent;
   /**
@@ -12992,6 +13170,38 @@ typedef struct {
    */
   double end;
 } BkSolutionInfo;
+
+/**
+ * How the ends of a piece of a signal are faded. All zeros is Hann's window.
+ */
+typedef struct {
+  /**
+   * A `BK_TAPER_*`.
+   */
+  uint32_t kind;
+  /**
+   * The number that some of them need.
+   */
+  double number;
+} BkTaper;
+
+/**
+ * How a signal is cut into pieces, for its spectrum.
+ */
+typedef struct {
+  /**
+   * How many numbers each has: powers of two are quickest.
+   */
+  size_t length;
+  /**
+   * How many numbers the next one begins after the one before; 0 stands for half the length.
+   */
+  size_t step;
+  /**
+   * How its ends are faded.
+   */
+  BkTaper taper;
+} BkPieces;
 
 /**
  * What `bk_sparse_info` says.
@@ -30183,6 +30393,227 @@ int32_t bk_minimize_within(BkFunctionN f,
                            size_t *out_calls);
 
 /**
+ * Which way it turns from `a` over `b` to `c`, each two numbers: 1 to the left (with y going up), -1 to the right, 0 straight on. Without a mistake for any finite numbers.
+ */
+int32_t bk_geometry_turn(const double *a,
+                         const double *b,
+                         const double *c,
+                         int32_t *out_turn);
+
+/**
+ * On which side of the plane through `a`, `b` and `c` the point `d` is, each three numbers: 1 where they are seen to go counterclockwise, -1 on the other side, 0 on the plane. Without a mistake for any finite numbers.
+ */
+int32_t bk_geometry_side(const double *a,
+                         const double *b,
+                         const double *c,
+                         const double *d,
+                         int32_t *out_side);
+
+/**
+ * Whether `d` is in the circle through `a`, `b` and `c`, each two numbers: 1 inside, -1 outside, 0 on it. Without a mistake for any finite numbers.
+ */
+int32_t bk_geometry_in_circle(const double *a,
+                              const double *b,
+                              const double *c,
+                              const double *d,
+                              int32_t *out_inside);
+
+/**
+ * The corners of the smallest convex shape around points on a plane (`n` rows of 2), counterclockwise: their places in `points` (`BK_DTYPE_I64`).
+ */
+int32_t bk_geometry_hull(const BkArray *points_2d,
+                         BkArray **out_corners);
+
+/**
+ * The sheet around points in space (`n` rows of 3): the places of its corners in `points`, in order, and its faces, each seen from outside counterclockwise. Those come one after the other in `out_faces`,
+ * with how many corners each has in `out_counts`; `out_triangles` has them cut into triangles, in rows of 3. Null: not wanted.
+ */
+int32_t bk_geometry_hull_3(const BkArray *points_3d,
+                           BkArray **out_corners,
+                           BkArray **out_faces,
+                           BkArray **out_counts,
+                           BkArray **out_triangles,
+                           double *out_volume,
+                           double *out_area);
+
+/**
+ * Random points that are nowhere nearer to each other than `apart`, and fill the box from `low` to `high` evenly: a row of `dims` numbers (1 to 3) for each.
+ */
+int32_t bk_geometry_scatter(BkGenerator *generator,
+                            const double *low,
+                            const double *high,
+                            size_t dims,
+                            double apart,
+                            BkArray **out_points);
+
+/**
+ * Sorts points of any number of dimensions, a row for each.
+ */
+int32_t bk_neighbours_new(const BkArray *points, BkNeighbours **out_neighbours);
+
+/**
+ * Frees them. Null is fine.
+ */
+int32_t bk_neighbours_free(BkNeighbours *n);
+
+/**
+ * How many `BkNeighbours`, `BkTriangulation` and `BkScattered` are not freed yet.
+ */
+size_t bk_geometry_live_handles(void);
+
+/**
+ * The `many` points nearest to each place (a row of `at`), the nearest first: where they are in the points (`BK_DTYPE_I64`), and how far away, each with a row for a place. Where there are not so many points, -1 and infinity. Null: not wanted.
+ */
+int32_t bk_neighbours_nearest(const BkNeighbours *n,
+                              const BkArray *at,
+                              size_t many,
+                              BkArray **out_which,
+                              BkArray **out_distances);
+
+/**
+ * All points at most `radius` from each place (a row of `at`), the nearest first: how many there are for each place, and then, for one place after the other, where they are in the points and how far away. Null: not wanted.
+ */
+int32_t bk_neighbours_within(const BkNeighbours *n,
+                             const BkArray *at,
+                             double radius,
+                             BkArray **out_counts,
+                             BkArray **out_which,
+                             BkArray **out_distances);
+
+/**
+ * All pairs of points that are at most `radius` from each other: their places, in rows of 2, the smaller first, in order.
+ */
+int32_t bk_neighbours_pairs(const BkNeighbours *n,
+                            double radius,
+                            BkArray **out_pairs);
+
+/**
+ * Joins points on a plane (`n` rows of 2) to triangles that are as even as can be (Delaunay's). `edges`, rows of 2 places in the points, have to be there as sides, and must not cross; null for none.
+ */
+int32_t bk_triangulation_new(const BkArray *points_2d,
+                             const BkArray *edges,
+                             BkTriangulation **out_triangulation);
+
+/**
+ * Frees a triangulation. Null is fine.
+ */
+int32_t bk_triangulation_free(BkTriangulation *t);
+
+/**
+ * The triangles, as rows of 3 places in the points, counterclockwise; which triangle is beyond each side, the first one that from the first corner to the second, with -1 for none; and all sides, as rows of 2 places. Null: not wanted.
+ */
+int32_t bk_triangulation_arrays(const BkTriangulation *t,
+                                BkArray **out_triangles,
+                                BkArray **out_beyond,
+                                BkArray **out_edges);
+
+/**
+ * Which triangle each place is in (a row of `at`), -1 for none, and the shares of its corners in the place, which are 1 together: rows of 3, NaN for none. Null: not wanted.
+ */
+int32_t bk_triangulation_find(const BkTriangulation *t,
+                              const BkArray *at,
+                              BkArray **out_triangle,
+                              BkArray **out_shares);
+
+/**
+ * Cuts a shape into triangles, for drawing it: rows of 3 places in `corners`. Outlines are their corners one after the other (`n` rows of 2), and how many corners each has, as in all calls that take them. An outline within another is a hole; they must not cross (`bk_geometry_untangle`).
+ */
+int32_t bk_geometry_triangulate_outlines(const BkArray *corners,
+                                         const BkArray *counts,
+                                         BkArray **out_triangles);
+
+/**
+ * Which part of a box, from `low` to `high` (2 numbers each), is nearest to each point: an outline for each, in the order of the points, counterclockwise. One without corners has no part of the box.
+ */
+int32_t bk_geometry_voronoi(const BkArray *points_2d,
+                            const double *low,
+                            const double *high,
+                            BkArray **out_corners,
+                            BkArray **out_counts);
+
+/**
+ * The lines on which a table of values has a level, with straight lines between its numbers. Its columns are at the places `x` and its rows at `y`. `out_closed` says for each line whether it is a ring (`BK_DTYPE_BOOL`); null if not wanted.
+ */
+int32_t bk_geometry_contours(const BkArray *values,
+                             const BkArray *x,
+                             const BkArray *y,
+                             double level,
+                             BkArray **out_points,
+                             BkArray **out_counts,
+                             BkArray **out_closed);
+
+/**
+ * Combines two shapes as a `BK_COMBINE_*` says. What comes out never crosses itself; it goes counterclockwise (with y going up) around what is filled, and clockwise around holes.
+ */
+int32_t bk_geometry_combine(const BkArray *a_corners,
+                            const BkArray *a_counts,
+                            const BkArray *b_corners,
+                            const BkArray *b_counts,
+                            uint32_t how,
+                            BkArray **out_corners,
+                            BkArray **out_counts);
+
+/**
+ * Takes the crossings out of outlines; `fill`, a `BK_OUTLINE_*`, says what is inside.
+ */
+int32_t bk_geometry_untangle(const BkArray *corners,
+                             const BkArray *counts,
+                             uint32_t fill,
+                             BkArray **out_corners,
+                             BkArray **out_counts);
+
+/**
+ * Makes a shape larger by a distance all around, or smaller by a negative one; `corners_as` is a `BK_CORNERS_*`.
+ */
+int32_t bk_geometry_grow(const BkArray *corners,
+                         const BkArray *counts,
+                         double by,
+                         uint32_t corners_as,
+                         BkArray **out_corners,
+                         BkArray **out_counts);
+
+/**
+ * Whether places (rows of 2) are in a shape: for each 1 inside, 0 on an outline, -1 outside (`BK_DTYPE_I8`). Without a mistake.
+ */
+int32_t bk_geometry_inside(const BkArray *corners,
+                           const BkArray *counts,
+                           const BkArray *at,
+                           BkArray **out_inside);
+
+/**
+ * How large outlines are: what goes counterclockwise (with y going up) counts, and what goes clockwise is taken away, as holes are in what `bk_geometry_combine` and the like give.
+ */
+int32_t bk_geometry_area(const BkArray *corners,
+                         const BkArray *counts,
+                         double *out_area);
+
+/**
+ * Lays a surface through values at scattered points on a plane (`n` rows of 2, and `n` values): of flat triangles, or if `smooth` is not 0 without edges.
+ */
+int32_t bk_scattered_new(const BkArray *points_2d,
+                         const BkArray *values,
+                         int32_t smooth,
+                         BkScattered **out_surface);
+
+/**
+ * Frees a surface. Null is fine.
+ */
+int32_t bk_scattered_free(BkScattered *s);
+
+/**
+ * The values at places (rows of 2); NaN outside the hull of the points.
+ */
+int32_t bk_scattered_at(const BkScattered *s, const BkArray *at, BkArray **out_values);
+
+/**
+ * The values on a grid: a row for each place in `y`, with a column for each in `x`, as heat maps and `bk_geometry_contours` take them. NaN outside the hull of the points.
+ */
+int32_t bk_scattered_grid(const BkScattered *s,
+                          const BkArray *x,
+                          const BkArray *y,
+                          BkArray **out_values);
+
+/**
  * The matrix product: each row of `a` times each column of `b`, summed up. A list counts as one row in `a` and as one column in `b`, and that axis is
  * not in the result; two lists give one number. With more than two axes the last two are matrices, and the others are matched as in `bk_array_binary`.
  */
@@ -30740,6 +31171,238 @@ int32_t bk_motion(BkChange force,
                   BkArray **out_times,
                   BkArray **out_places,
                   BkArray **out_speeds);
+
+/**
+ * The `n` numbers of a window; if `periodic` is not 0 the first `n` of one for `n + 1`, as pieces of a signal need it.
+ */
+int32_t bk_signal_taper(uint32_t kind,
+                        double number,
+                        size_t n,
+                        int32_t periodic,
+                        BkArray **out_numbers);
+
+/**
+ * Designs a filter of a kind (a `BK_DESIGN_*`) and an order, 1 to 50; a higher one cuts more sharply and rings longer. The `band` is a `BK_BAND_*`, and its edges are in the units of `rate`, which is how many numbers there are to a unit of time.
+ */
+int32_t bk_filter_new(uint32_t kind,
+                      size_t order,
+                      double decibels,
+                      uint32_t band,
+                      double low,
+                      double high,
+                      double rate,
+                      BkFilter **out_filter);
+
+/**
+ * A filter that takes out one frequency; `quality` is that divided by the width of what goes with it, such as 30.
+ */
+int32_t bk_filter_notch(double frequency,
+                        double quality,
+                        double rate,
+                        BkFilter **out_filter);
+
+/**
+ * A filter that weighs the last `many` numbers (an FIR filter): every frequency is late by the same `(many - 1) / 2` numbers. `taper` null is Hamming's.
+ */
+int32_t bk_filter_weights(size_t many,
+                          uint32_t band,
+                          double low,
+                          double high,
+                          double rate,
+                          const BkTaper *taper,
+                          BkFilter **out_filter);
+
+/**
+ * A filter from coefficients: `a[0] y[n] = b[0] x[n] + b[1] x[n - 1] + ... - a[1] y[n - 1] - ...`.
+ */
+int32_t bk_filter_ratio(const double *b,
+                        size_t n_b,
+                        const double *a,
+                        size_t n_a,
+                        BkFilter **out_filter);
+
+/**
+ * A filter from `n` sections one after the other, each with the 6 numbers `b0, b1, b2, a0, a1, a2`.
+ */
+int32_t bk_filter_from_sections(const double *sections, size_t n, BkFilter **out_filter);
+
+/**
+ * Frees a filter. Null is fine.
+ */
+int32_t bk_filter_free(BkFilter *f);
+
+/**
+ * How many `BkFilter`, `BkRunningFilter` and `BkKalman` are not freed yet.
+ */
+size_t bk_signal_live_handles(void);
+
+/**
+ * What a filter is made of: its sections, in rows of `b0, b1, b2, 1, a1, a2` (none for one from weights or coefficients), its coefficients `b` and `a` (none for one in sections), and whether it comes to rest. Null: not wanted.
+ */
+int32_t bk_filter_parts(const BkFilter *f,
+                        BkArray **out_sections,
+                        BkArray **out_b,
+                        BkArray **out_a,
+                        int32_t *out_stable);
+
+/**
+ * What comes out for waves of these frequencies, as complex numbers (`BK_DTYPE_C128`): how much of each, and by how much of a turn it is late.
+ */
+int32_t bk_filter_response(const BkFilter *f,
+                           const BkArray *frequencies,
+                           double rate,
+                           BkArray **out_response);
+
+/**
+ * A signal as it comes out of a filter, each number from those before it; in an array of several dimensions each last line is one. If `both_ways` is not 0 it goes over it forwards and then backwards, so that nothing is late.
+ */
+int32_t bk_filter_apply(const BkFilter *f,
+                        const BkArray *x,
+                        int32_t both_ways,
+                        BkArray **out_signal);
+
+/**
+ * A filter that remembers what came before, for a signal that comes in bit by bit. The filter itself may be freed then.
+ */
+int32_t bk_running_filter_new(const BkFilter *f,
+                              BkRunningFilter **out_running);
+
+/**
+ * Frees a running filter. Null is fine.
+ */
+int32_t bk_running_filter_free(BkRunningFilter *f);
+
+/**
+ * Takes the next `n` numbers in, and writes as many that come out to `out_numbers`, which may be the same place.
+ */
+int32_t bk_running_filter_push(BkRunningFilter *f,
+                               const double *numbers,
+                               size_t n,
+                               double *out_numbers);
+
+/**
+ * As if the signal had been `x` forever, so that it does not start with a jump. NaN forgets what came before, as if it had been 0.
+ */
+int32_t bk_running_filter_settle(BkRunningFilter *f,
+                                 double x);
+
+/**
+ * How strong each frequency of a signal is, as the mean over its pieces (Welch's way): the frequencies, and the power for each unit of frequency. Null: not wanted.
+ */
+int32_t bk_signal_power_spectrum(const BkArray *x,
+                                 double rate,
+                                 const BkPieces *pieces,
+                                 BkArray **out_frequencies,
+                                 BkArray **out_power);
+
+/**
+ * How strong each frequency is at each time: the frequencies, the times of the middles of the pieces, and the power, with a row for each frequency and a column for each time. Null: not wanted.
+ */
+int32_t bk_signal_spectrogram(const BkArray *x,
+                              double rate,
+                              const BkPieces *pieces,
+                              BkArray **out_frequencies,
+                              BkArray **out_times,
+                              BkArray **out_power);
+
+/**
+ * The Fourier transforms of the pieces of a signal (`BK_DTYPE_C128`), with a row for each frequency and a column for each piece; piece `k` has its middle at number `k * step`. `bk_signal_istft` puts them together again.
+ */
+int32_t bk_signal_stft(const BkArray *x,
+                       const BkPieces *pieces,
+                       BkArray **out_transforms);
+
+/**
+ * The signal of `n` numbers whose `bk_signal_stft`, with the same pieces, is nearest to this one.
+ */
+int32_t bk_signal_istft(const BkArray *transforms,
+                        const BkPieces *pieces,
+                        size_t n,
+                        BkArray **out_signal);
+
+/**
+ * The peaks of a signal: where they are (`BK_DTYPE_I64`), and for each a row with its height, its prominence, its width, and where that begins and ends. Only those at least as high, as prominent and as wide (NaN: any), and not nearer to each other than `distance` (0: any). Null: not wanted.
+ */
+int32_t bk_signal_peaks(const BkArray *x,
+                        double height,
+                        double prominence,
+                        double width,
+                        size_t distance,
+                        BkArray **out_which,
+                        BkArray **out_measures);
+
+/**
+ * Smooths a signal by polynomials of a degree through each `window` numbers, an odd number (Savitzky and Golay's way), or gives their slope (`derivative` 1), bend (2) and so on, for numbers that are `spacing` apart. In an array of several dimensions each last line is a signal.
+ */
+int32_t bk_signal_smooth(const BkArray *x,
+                         size_t window,
+                         size_t degree,
+                         size_t derivative,
+                         double spacing,
+                         BkArray **out_signal);
+
+/**
+ * For any model. With `n` numbers in a state and `m` in a measurement: the next state is `step` (`n` by `n`) times the last one, and a measurement is `sees` (`m` by `n`) times the state; `drift` (`n` by `n`) says how much a state changes by itself, and `noise` (`m` by `m`) how far measurements are off, as covariances.
+ */
+int32_t bk_kalman_new(const BkArray *step,
+                      const BkArray *sees,
+                      const BkArray *drift,
+                      const BkArray *noise,
+                      BkKalman **out_kalman);
+
+/**
+ * For something that moves in `dims` directions and whose place is measured every `time`. A state has the place and then the speed for each direction. `drift` is how much the speed changes in a unit of time, and `noise` how far measurements are off, as standard deviations.
+ */
+int32_t bk_kalman_motion(size_t dims,
+                         double time,
+                         double drift,
+                         double noise,
+                         BkKalman **out_kalman);
+
+/**
+ * A copy, which goes on from the same place.
+ */
+int32_t bk_kalman_clone(const BkKalman *k, BkKalman **out_kalman);
+
+/**
+ * Frees one. Null is fine.
+ */
+int32_t bk_kalman_free(BkKalman *k);
+
+/**
+ * Begins at a state (`n` numbers), with how sure it is, as a covariance (`n` by `n`).
+ */
+int32_t bk_kalman_start(BkKalman *k, const double *state, size_t n, const BkArray *spread);
+
+/**
+ * Moves on by one step, as far as that is known without a measurement.
+ */
+int32_t bk_kalman_predict(BkKalman *k);
+
+/**
+ * Takes a measurement in, of `m` numbers; NaN stands for what was not seen. If it fails nothing changes.
+ */
+int32_t bk_kalman_update(BkKalman *k,
+                         const double *seen,
+                         size_t m);
+
+/**
+ * The state, how sure it is, as a covariance, and the logarithm of how likely the measurements so far were. Null: not wanted.
+ */
+int32_t bk_kalman_state(const BkKalman *k,
+                        BkArray **out_state,
+                        BkArray **out_spread,
+                        double *out_likelihood);
+
+/**
+ * The states at all measurements (a row for each), how sure each is, as a covariance, and the logarithm of how likely the measurements are. It begins at the present state, which is the one at the first measurement, and stays as it is. If `back` is not 0, each state is from all measurements, also those after it. Null: not wanted.
+ */
+int32_t bk_kalman_follow(const BkKalman *k,
+                         const BkArray *seen,
+                         int32_t back,
+                         BkArray **out_states,
+                         BkArray **out_spreads,
+                         double *out_likelihood);
 
 /**
  * A matrix of `rows` times `columns` from triplets: number `k` of `values` is in row `i[k]` and column `j[k]`, lists of whole numbers from 0, in any order. Numbers for the

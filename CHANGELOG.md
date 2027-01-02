@@ -34,6 +34,8 @@
   late, or number by number as they come. `power_spectrum` and `spectrogram` say which frequencies there are and when, `stft` and `istft` take a signal apart and put it together again. `Peaks` finds peaks by height, prominence, width
   and distance, `smooth` and `smooth_derivative` smooth without flattening them (Savitzky and Golay's way), and `Kalman` follows something by noisy measurements, live or looking back. A million numbers through a filter of order 4 take
   17 ms, and their spectrogram 32 ms.
+- In C, points and shapes are `bk_geometry_*`, `bk_neighbours_*`, `bk_triangulation_*` and `bk_scattered_*`, and signals `bk_filter_*`, `bk_running_filter_*`, `bk_signal_*` and `bk_kalman_*`; `BK_CHART_CONTOURS` is the new kind of a
+  chart's series. In Python they are `num.geometry`, `num.interpolate.Surface`, `num.signal` and `Chart.contours`.
 
 ## 0.39.0 (2027-01-01)
 

@@ -1,5 +1,6 @@
 /* Numerics' C API smoke test: the basic functions, arrays made, sliced, changed and counted with, NumPy's files,
- * linear algebra, transforms, random numbers, statistics, searches, integrals, curves and sparse matrices. */
+ * linear algebra, transforms, random numbers, statistics, searches, integrals, curves, sparse matrices,
+ * points, shapes and signals. */
 #include "brightkiln.h"
 #include <math.h>
 #include <stdio.h>
@@ -40,6 +41,90 @@ static double valley(const double *x, size_t n, double *slope, void *user) {
         slope[1] = 8 * b;
     }
     return a * a + 4 * b * b;
+}
+
+/* a wall with a window, and the points around it */
+static void shapes(void) {
+    const double corners[] = {0, 0, 6, 0, 6, 3, 0, 3, 1, 1, 2, 1, 2, 2, 1, 2};
+    const int64_t fours[] = {4, 4};
+    const size_t table[] = {8, 2}, two = 2;
+    BkArray *all = NULL, *counts = NULL, *more = NULL, *numbers = NULL, *t = NULL;
+    CHECK(bk_array_new(BK_DTYPE_F64, table, 2, corners, &all));
+    CHECK(bk_array_new(BK_DTYPE_I64, &two, 1, fours, &counts));
+    double area = 0;
+    CHECK(bk_geometry_grow(all, counts, 0.5, BK_CORNERS_SHARP, &more, &numbers));
+    EXPECT(bk_geometry_area(more, numbers, &area) == BK_OK && area == 7 * 4);
+    BkArrayInfo info;
+    CHECK(bk_geometry_triangulate_outlines(all, counts, &t));
+    CHECK(bk_array_info(t, &info));
+    EXPECT(info.dtype == BK_DTYPE_I64 && info.len == 8 * 3);
+    bk_array_free(t);
+    CHECK(bk_geometry_hull(all, &t));
+    int64_t hull[4];
+    CHECK(bk_array_read(t, hull, sizeof hull));
+    EXPECT(hull[0] == 0 && hull[3] == 3);
+    bk_array_free(t);
+    BkNeighbours *n = NULL;
+    BkTriangulation *joined = NULL;
+    CHECK(bk_neighbours_new(all, &n));
+    CHECK(bk_neighbours_nearest(n, all, 1, &t, NULL));
+    CHECK(bk_triangulation_new(all, NULL, &joined));
+    EXPECT(bk_geometry_live_handles() == 2);
+    EXPECT(bk_geometry_combine(all, counts, all, NULL, 0, &more, &numbers) == BK_ERR_NULL);
+    EXPECT(bk_geometry_untangle(all, counts, 9, &more, &numbers) == BK_ERR_INVALID);
+    int32_t left = 0;
+    EXPECT(bk_geometry_turn(corners, corners + 2, corners + 4, &left) == BK_OK && left == 1);
+    bk_neighbours_free(n);
+    bk_triangulation_free(joined);
+    bk_array_free(t);
+    bk_array_free(all);
+    bk_array_free(counts);
+    bk_array_free(more);
+    bk_array_free(numbers);
+}
+
+/* a wave, without the faster one on it */
+static void signals(void) {
+    double x[400], y[400];
+    for (int i = 0; i < 400; i++) x[i] = sin(i * 0.1) + sin(i * 2.5);
+    const size_t n = 400;
+    BkArray *a = NULL, *b = NULL, *at = NULL;
+    CHECK(bk_array_new(BK_DTYPE_F64, &n, 1, x, &a));
+    BkFilter *f = NULL;
+    BkRunningFilter *live = NULL;
+    CHECK(bk_filter_new(BK_DESIGN_BUTTERWORTH, 4, 0, BK_BAND_LOW, 0.05, 0, 1, &f));
+    CHECK(bk_filter_apply(f, a, 1, &b));
+    CHECK(bk_array_read(b, y, sizeof y));
+    EXPECT(fabs(y[200] - sin(20.0)) < 1e-2);
+    CHECK(bk_signal_peaks(b, 0.5, NAN, NAN, 0, &at, NULL));
+    BkArrayInfo info;
+    CHECK(bk_array_info(at, &info));
+    EXPECT(info.len == 7);
+    bk_array_free(b);
+    CHECK(bk_filter_apply(f, a, 0, &b));
+    CHECK(bk_array_read(b, y, sizeof y));
+    CHECK(bk_running_filter_new(f, &live));
+    CHECK(bk_running_filter_push(live, x, 400, x)); /* in its own place */
+    EXPECT(memcmp(x, y, sizeof x) == 0);
+    bk_array_free(b);
+    const BkPieces pieces = {.length = 100};
+    BkArray *back = NULL;
+    CHECK(bk_signal_stft(a, &pieces, &b));
+    CHECK(bk_signal_istft(b, &pieces, 400, &back));
+    CHECK(bk_array_read(back, y, sizeof y));
+    EXPECT(fabs(y[200] - sin(20.0) - sin(500.0)) < 1e-12);
+    BkKalman *k = NULL;
+    CHECK(bk_kalman_motion(1, 1, 0.1, 0.5, &k));
+    double likelihood = 1;
+    CHECK(bk_kalman_follow(k, a, 1, NULL, NULL, &likelihood));
+    EXPECT(likelihood < 0 && bk_signal_live_handles() == 3);
+    bk_kalman_free(k);
+    bk_filter_free(f);
+    bk_running_filter_free(live);
+    bk_array_free(a);
+    bk_array_free(b);
+    bk_array_free(at);
+    bk_array_free(back);
 }
 
 /* a hundred springs in a row, as a matrix that is nearly all 0 */
@@ -349,6 +434,8 @@ int main(void) {
     EXPECT(bk_array_live_handles() == 0 && bk_npz_live_handles() == 0);
     methods();
     sparse();
+    shapes();
+    signals();
     solve();
     charts();
     puts("numerics C smoke test ok");

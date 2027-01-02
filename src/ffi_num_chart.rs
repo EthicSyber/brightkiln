@@ -28,6 +28,8 @@ pub const BK_CHART_BARS: u32 = 2;
 pub const BK_CHART_HISTOGRAM: u32 = 3;
 /// A matrix as colours: `y` holds `rows * cols` numbers, row by row.
 pub const BK_CHART_HEAT_MAP: u32 = 4;
+/// The lines of one height of a matrix, `y` as in a heat map; `x` holds `n` levels, or none for about eight round ones. (0.40)
+pub const BK_CHART_CONTOURS: u32 = 5;
 
 /// The axis along the bottom.
 pub const BK_CHART_AXIS_X: u32 = 0;
@@ -76,17 +78,17 @@ pub struct BkChart {
 pub struct BkChartSeries {
     /// `sizeof(BkChartSeries)` as the caller's header has it (`bk_chart_series_defaults` sets it).
     pub struct_size: usize,
-    /// A `BK_CHART_LINE`, `_SCATTER`, `_BARS`, `_HISTOGRAM` or `_HEAT_MAP`.
+    /// A `BK_CHART_LINE`, `_SCATTER`, `_BARS`, `_HISTOGRAM`, `_HEAT_MAP` or `_CONTOURS`.
     pub kind: u32,
     /// The colour as `0xRRGGBBAA`; 0 for the next of eight.
     pub color: u32,
-    /// The numbers for x (null in a heat map).
+    /// The numbers for x, or the levels of contours (null in a heat map).
     pub x: *const f64,
     /// The numbers for y, the heights, or the cells.
     pub y: *const f64,
-    /// How many numbers `y` has (not used in a heat map).
+    /// How many numbers `y` has, or how many levels there are (not used in a heat map).
     pub n: usize,
-    /// The rows of a heat map.
+    /// The rows of a heat map or of contours.
     pub rows: usize,
     /// Its columns.
     pub cols: usize,
@@ -108,7 +110,7 @@ pub struct BkChartSeries {
     pub x_error: *const f64,
     /// And to smaller ones, if that differs.
     pub x_error_below: *const f64,
-    /// Not 0 if `extent` says where a heat map lies; else its cells lie around the numbers of their columns and rows, the first row at the top.
+    /// Not 0 if `extent` says where a heat map or contours lie; else its cells lie around the numbers of their columns and rows, the first row at the top.
     pub has_extent: u32,
     /// Where the first column begins and the last ends along x, then the same for the rows along y.
     pub extent: [f64; 4],
@@ -229,10 +231,15 @@ fn series_of(s: *const BkChartSeries) -> Result<Series, i32> {
             let edges = s.n.checked_add(1).ok_or_else(|| invalid("too many numbers"))?;
             Series::histogram(x(if s.n == 0 { 0 } else { edges })?, y()?)
         }
-        BK_CHART_HEAT_MAP => {
+        BK_CHART_HEAT_MAP | BK_CHART_CONTOURS => {
             let n = s.rows.checked_mul(s.cols).ok_or_else(|| invalid("too many cells"))?;
-            let cells = slice(s.y, n, "cells")?.to_vec();
-            Series::heat_map(&Array::from(cells).reshape(&[s.rows as isize, s.cols as isize]).map_err(NumError::fail)?)
+            let cells = Array::from(slice(s.y, n, "cells")?.to_vec());
+            let cells = cells.reshape(&[s.rows as isize, s.cols as isize]).map_err(NumError::fail)?;
+            if s.kind == BK_CHART_CONTOURS {
+                Series::contours(&cells, slice(s.x, s.n, "levels")?)
+            } else {
+                Series::heat_map(&cells)
+            }
         }
         k => return Err(invalid(format!("{k} is no kind of series"))),
     };

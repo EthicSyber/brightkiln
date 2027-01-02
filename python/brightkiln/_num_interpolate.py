@@ -1,4 +1,4 @@
-"""Curves through points (0.39), as `num.interpolate`: splines and Bézier curves (Rust's ``num::interpolate``). Straight lines between points are `num.interp`.
+"""Curves and surfaces through points (0.39), as `num.interpolate`: splines and Bézier curves, and surfaces through values at scattered places (0.40) (Rust's ``num::interpolate``). Straight lines between points are `num.interp`.
 
     from brightkiln import num
 
@@ -11,7 +11,7 @@ import ctypes
 from collections import namedtuple as _namedtuple
 from ctypes import POINTER, Structure, c_double, c_int32, c_size_t, c_uint32
 
-from .num import _A, _L, _P, _PP, Array, _check, _index, _new, _operand, _sign
+from .num import _A, _L, _P, _PP, Array, _check, _index, _new, _operand, _sign, stack
 
 _PD = POINTER(c_double)
 
@@ -40,6 +40,10 @@ _sign({
     "bk_bezier_even": [_P, c_size_t, _PP],
     "bk_bezier_flat": [_P, c_double, _PP],
     "bk_bezier_curves": [_P, _PP],
+    "bk_scattered_new": [_A, _A, c_int32, _PP],
+    "bk_scattered_free": [_P],
+    "bk_scattered_at": [_P, _A, _PP],
+    "bk_scattered_grid": [_P, _A, _A, _PP],
 })
 _L.bk_spline_live_handles.restype, _L.bk_spline_live_handles.argtypes = c_size_t, []
 
@@ -114,6 +118,41 @@ class Spline:
         v = c_double()
         _check(_L.bk_spline_area(self._h, low, high, ctypes.byref(v)))
         return v.value
+
+
+class Surface:
+    """A surface through values at scattered places on a plane: for heights, temperatures, or anything that was measured where it could be. It is made of flat triangles, or with ``smooth=True`` it has no edges.
+
+    >>> s = num.interpolate.Surface([(0, 0), (4, 0), (0, 4), (4, 4)], [1.0, 2.0, 3.0, 4.0])
+    >>> s(2, 1)
+    2.0
+
+    Outside the hull of the places it is NaN. `grid` gives a table for a chart's heat map and contours."""
+
+    __slots__ = ("_h", "__weakref__")
+
+    def __init__(self, points, values, smooth=False):
+        points = _operand(points if hasattr(points, "shape") else [tuple(p) for p in points])
+        self._h = ctypes.c_void_p()
+        _check(_L.bk_scattered_new(points, _operand(values), bool(smooth), ctypes.byref(self._h)))
+
+    def __del__(self, _free=_L.bk_scattered_free):
+        h = getattr(self, "_h", None)
+        if h:
+            self._h = None
+            _free(h)
+
+    def __call__(self, x, y):
+        """The value at a place; for arrays of places along x and along y, which have the same shape, an array of values."""
+        x, y = _operand(x), _operand(y)
+        if x.shape != y.shape:
+            raise ValueError(f"places along x of shape {x.shape}, and along y of shape {y.shape}")
+        r = _new(_L.bk_scattered_at, self._h, stack([x.reshape(-1), y.reshape(-1)], 1)).reshape(x.shape)
+        return r if r.shape else r.item()
+
+    def grid(self, x, y):
+        """The values on a grid: a row for each number in `y`, with a column for each in `x`."""
+        return _new(_L.bk_scattered_grid, self._h, _operand(x), _operand(y))
 
 
 Nearest = _namedtuple("Nearest", "t point distance")

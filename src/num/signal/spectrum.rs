@@ -178,7 +178,7 @@ fn middle(k: usize, step: usize) -> usize {
 
 /// So many pieces that the last one has its middle at the end or after it.
 fn columns(n: usize, step: usize) -> usize {
-    n.div_ceil(step) + 1
+    n.div_ceil(step).saturating_add(1)
 }
 
 /// The signal of `n` numbers whose [`stft`], with the same pieces, is nearest to this one; if nothing was changed in it, the signal that it was made of.

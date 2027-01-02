@@ -2880,6 +2880,13 @@ GitHub). None of this applies on the maintainer's Mac.
 - Of two peaks as high as each other and nearer than `distance`, SciPy keeps either, by its sorting; we keep the later one.
 - `Kalman::update` uses Joseph's form: the shorter one loses the covariance when it starts very unsure.
 
+## Points, shapes and signals in C and Python (0.40 11)
+
+- `tests/support/num_point_calls.rs` drives the C calls with random bytes (`tests/ffi_num.rs`, and the first bytes 200 to 234 of the fuzz target `num_ffi_calls`). It found `istft` adding 1 to the largest `usize`.
+- In C outlines are two arrays: all corners, and how many each outline has. Python makes them from lists, and splits what comes back.
+- `BkSurface` and `BK_WINDOW_*` were taken, so a surface through values is a `BkScattered`, and a window for spectra a `BkTaper`.
+- Beside SciPy 1.18.1, from Python: the same triangles, neighbours, pairs, hulls, filters, spectra and peaks.
+
 ## Releases (0.36.1, 0.37.0, 0.38.0, 0.39.0)
 
 - The version number is in `Cargo.toml`, `Cargo.lock`, `python/brightkiln/__init__.py` and `bk_version` in `src/lib.rs` (`test_core.py`

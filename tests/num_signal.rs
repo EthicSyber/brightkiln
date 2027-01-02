@@ -525,6 +525,7 @@ fn what_is_wrong_is_an_error() {
     assert!(istft(&stft(&x, &far).unwrap(), &far, 16).is_err());
     assert!(istft(&stft(&x, &far).unwrap(), &far, usize::MAX).is_err());
     assert!(istft(&stft(&x, &Pieces::new(4)).unwrap(), &Pieces::new(4), 90).is_err());
+    assert!(istft(&stft(&x, &Pieces::new(1)).unwrap(), &Pieces::new(1), usize::MAX).is_err());
     assert!(smooth(&x, 4, 2).is_err() && smooth(&x, 5, 5).is_err() && smooth(&x, 17, 2).is_err());
     assert!(smooth(&x, usize::MAX, 2).is_err() && smooth_derivative(&x, 5, 2, 1, 0.0).is_err());
     assert!(

@@ -8576,6 +8576,112 @@ For very large ones, these go step by step and give a `num.sparse.Solved` (`x`, 
 
 `help="incomplete"` often needs a third of the steps, each about twice as long; `None` is no help.
 
+### Points: num.geometry
+
+Hulls, nearest neighbours, triangles, cells and contour lines (since 0.40). Points are rows of an array or a list of pairs, and results that say which points are their places in that.
+
+```python
+from brightkiln import num
+
+stars = num.geometry.scatter(num.random.Generator(1), (0, 0), (640, 480), 20)     # nowhere nearer than 20
+sky = num.geometry.triangulate(stars)
+which, far = num.geometry.Neighbours(stars).nearest((320, 240))
+assert far < 20 and sky.triangles.shape[1] == 3
+```
+
+- `num.geometry.turn(a, b, c)`: 1 if it turns left at `b` (with y going up), -1 right, 0 straight on. `num.geometry.side(a, b, c, d)`: on which side of a plane a point is; `num.geometry.in_circle(a, b, c, d)`: whether `d` is in the circle
+  through three points. All three are never wrong by rounding.
+- `num.geometry.hull(points)`: the corners of the convex shape around points on a plane. `num.geometry.hull_3(points)`: that in space, a `num.geometry.Hull3` (`corners`, `faces`, `triangles`, `volume`, `area`).
+- `num.geometry.scatter(random, low, high, apart)`: random points that keep their distance and fill a box evenly, in one to three dimensions.
+- `num.geometry.Neighbours(points)`, in any number of dimensions: `Neighbours.nearest(at, many=None)` gives where the nearest point is and how far away, or arrays of `many`; `Neighbours.within(at, radius)` all up to a distance,
+  and `Neighbours.pairs(radius)` all pairs that are so near to each other. `at` may be one place or several.
+- `num.geometry.triangulate(points, edges=None)`: a `num.geometry.Triangulation` (Delaunay's), with `Triangulation.points`, `Triangulation.triangles`, `Triangulation.beyond` (the triangle beyond each side, or -1) and
+  `Triangulation.edges`; `Triangulation.find(at)` says which triangle a place is in, with the shares of its corners. `edges` have to be there as sides.
+- `num.geometry.voronoi(points, low, high)`: for each point the part of a box that is nearest to it, as an outline.
+- `num.geometry.contours(values, x, y, level)`: the lines on which a table has a level, a list of `num.geometry.Contour` (`points`, `closed`). For a chart there is `Chart.contours`.
+- `num.geometry.live_handles()`: how many of these and of `num.interpolate.Surface` are alive, for finding leaks.
+
+### Shapes: num.geometry.combine
+
+Shapes on a plane, joined, cut, grown and shrunk (since 0.40). A shape is a list of outlines, each a list of corners without the first again at the end; an outline within another is a hole.
+
+```python
+from brightkiln import num
+
+wall = [(0, 0), (6, 0), (6, 3), (0, 3)]
+window = [(1, 1), (2, 1), (2, 2), (1, 2)]
+left = num.geometry.combine([wall], [window], "subtract")
+assert num.geometry.area(left) == 17 and num.geometry.inside(left, (1.5, 1.5)) == -1
+border = num.geometry.grow(left, 0.1, "sharp")
+triangles = num.geometry.triangulate_outlines(left)          # for drawing it
+```
+
+- `num.geometry.combine(a, b, how="join")`: `"join"`, `"overlap"`, `"subtract"` or `"differ"`. What comes out never crosses itself: it goes counterclockwise (with y going up) around what is filled, and clockwise around holes.
+- `num.geometry.untangle(outlines, fill="even-odd")`, or `"non-zero"`: takes the crossings out. `num.geometry.grow(outlines, by, corners="round")`, or `"sharp"` or `"cut"`: larger by a distance, or smaller by a negative one.
+- `num.geometry.inside(outlines, at)`: 1 inside, 0 on an outline, -1 outside, for one place or several. `num.geometry.area(outlines)`.
+- `num.geometry.triangulate_outlines(outlines)`: rows of three places in the corners of all outlines, one after the other.
+
+### Filters: num.signal.Filter
+
+A filter lets some frequencies of a signal through and holds back others (since 0.40). Which, is said by one of `below=`, `above=`, `between=(low, high)` and `without=(low, high)`, in the units of `rate`, the numbers in a unit of time.
+
+```python
+from brightkiln import num
+
+t = num.arange(1000) / 250                                   # 250 numbers a second
+heart = num.sin(t * 7.5) + 0.5 * num.sin(t * 314)            # with the hum of the mains
+slow = num.signal.Filter.butterworth(4, below=10, rate=250)
+clean = slow.apply_both(heart)
+assert abs(clean - num.sin(t * 7.5))[100:900].max() < 0.01
+live = slow.run(settled=0.0)
+first = live.push(0.1)                                       # number by number
+```
+
+- `Filter.butterworth(order, ..., rate)` is flattest; `Filter.chebyshev(order, ripple, ..., rate)` cuts more sharply, with ripples of so many decibels; `Filter.chebyshev_stop(order, hold, ..., rate)` holds back the rest by so many decibels.
+- `Filter.weights(many, ..., rate, window="hamming")` weighs the last `many` numbers, and delays all frequencies by the same time. `Filter.notch(frequency, quality=30.0, rate)` takes out one frequency.
+- `Filter.ratio(b, a=(1.0,))` and `Filter.from_sections(sections)` take SciPy's `b, a` and `sos`; `Filter.coefficients` and `Filter.sections` give them, or None.
+- `Filter.apply(x)` is late, as any filter; `Filter.apply_both(x)` goes both ways and is not, for signals that are there as a whole. `Filter.response(frequencies, rate)` gives complex numbers, whose `abs` is how much comes through.
+  `Filter.is_stable` says whether it comes to rest.
+- `Filter.run(settled=0.0)`: a `num.signal.RunningFilter` for live numbers, with `RunningFilter.push(x)`, `RunningFilter.settle(x)` and `RunningFilter.clear()`.
+
+### Spectra, peaks and smoothing: num.signal
+
+- `num.signal.power_spectrum(x, rate, length=256, step=None, window="hann")`: how strong each frequency is, a `num.signal.PowerSpectrum` (`frequencies`, `power`), as the mean over pieces of `length` numbers (SciPy's `welch`).
+  `num.signal.spectrogram(x, rate, length=256, step=None, window="hann")`: that over time, a `num.signal.Spectrogram` (`frequencies`, `times`, `power`), which a chart's heat map shows.
+- `num.signal.stft(x, length=256, step=None, window="hann")` takes a signal apart into the transforms of its pieces, and `num.signal.istft(transforms, n, length=256, step=None, window="hann")` puts `n` numbers together again.
+- `num.signal.window(window, n, periodic=False)`: `"hann"`, `"rectangle"`, `"hamming"`, `"blackman"`, `"blackman-harris"`, `"flat-top"`, or with a number `("kaiser", strength)`, `("gauss", deviation)`, `("tukey", part)`, `("hiding", decibels)`.
+- `num.signal.peaks(x, height=None, prominence=None, width=None, distance=0)`: a `num.signal.Peaks` of arrays (`index`, `height`, `prominence`, `width`, `left`, `right`).
+- `num.signal.smooth(x, window, degree=2, derivative=0, spacing=1.0)`: smooths without flattening peaks (Savitzky and Golay's way), or gives the slope of noisy numbers.
+
+```python
+from brightkiln import num
+
+x = num.sin(num.arange(4000) * 0.314159265)                  # 50 Hz, 1,000 numbers a second
+s = num.signal.power_spectrum(x, 1000, 500)
+assert s.frequencies[s.power.argmax()] == 50
+assert num.signal.peaks([0, 3, 1, 1.5, 1, 7, 7, 7, 2, 4], prominence=2).index.tolist() == [1, 6]
+```
+
+### num.signal.Kalman(step, sees, drift, noise)
+
+Follows something that moves or changes by noisy measurements, and says how sure that is (since 0.40).
+
+```python
+from brightkiln import num
+
+k = num.signal.Kalman.motion(1, 1.0, 0.1, 0.5)                # along a line, once a second, measured to half a unit
+track = k.smooth([0.1, 2.3, 3.8, 6.2, float("nan"), 9.9])    # once it was not seen
+assert track.states[4].round().tolist() == [8, 2]            # where it was then, and how fast it went
+```
+
+- `Kalman.motion(dims, time, drift, noise)` is for things that move: a state is `x, vx, y, vy`. For another model, a state times `step` is the next, and times `sees` a measurement; `drift` and `noise` are covariances.
+- Live: `Kalman.predict()` and `Kalman.update(seen)`, and then `Kalman.state`, `Kalman.spread` and `Kalman.likelihood`. `Kalman.start(state, spread)` says what is known at the beginning. `Kalman.copy()`.
+- All at once: `Kalman.follow(seen)` and `Kalman.smooth(seen)`, which also uses later measurements, give a `num.signal.Track` (`states`, `spreads`, `likelihood`).
+
+### num.signal.live_handles()
+
+How many filters and `Kalman`s are alive, for finding leaks.
+
 ### num.interpolate.Spline
 
 A smooth curve through points: `Spline.cubic(x, y, ends="smooth")` (or `"natural"`, `"periodic"`, or the slopes at the two ends),
@@ -8602,6 +8708,18 @@ beads = path.even(20)                          # an array of 20 places, equally 
 - `Bezier.even(n)`, `BezierPath.even(n)`: places equally far apart. `Bezier.flat(within=0.25)`, `BezierPath.flat(within=0.25)`: points for
   straight lines that are nowhere further off than that, for drawing.
 - `Bezier.split(t)`, `Bezier.part(start, end)`, `Bezier.reversed()`, `Bezier.points`; `BezierPath.curves`, a list of `Bezier`.
+
+### num.interpolate.Surface(points, values, smooth=False)
+
+A surface through values at scattered places on a plane (since 0.40): of flat triangles, or with `smooth=True` without edges. Called with `x` and `y`, numbers or arrays, it gives the values there, NaN outside the hull of the places.
+`Surface.grid(x, y)` gives a table with a row for each `y`, for a heat map and contours.
+
+```python
+from brightkiln import num
+
+s = num.interpolate.Surface([(0, 0), (4, 0), (0, 4), (4, 4)], [1.0, 2.0, 3.0, 4.0])
+assert s(2, 1) == 2.0
+```
 
 ### num.interpolate.live_handles()
 
@@ -8637,6 +8755,7 @@ back. `len(chart)` is how many series it has. A notebook shows a chart by itself
 - `Chart.histogram(a, bins=10, range=None, density=False, ...)`: the numbers in `a`, counted as by `num.histogram`.
 - `Chart.heat_map(values, extent=None)`: a matrix as colours, its first row at the top. `extent`, `(x0, x1, y0, y1)`, says where
   the first column begins and the last ends, then the same for the rows; the y axis then goes up.
+- `Chart.contours(values, levels=None, label="", color=None, width=None, dashed=False, extent=None)`: lines along which a matrix has each of the `levels`, or some eight round numbers; over a heat map, or by themselves (since 0.40).
 - `Chart.clear()`: takes out what was added. `Chart.copy()`: a chart of its own, which shares the numbers.
 
 ### Chart.set_title(text) and the rest of a chart's looks

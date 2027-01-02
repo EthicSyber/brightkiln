@@ -33,7 +33,7 @@ mod boxes;
 mod contour;
 mod exact;
 mod hull;
-mod near;
+pub(crate) mod near;
 mod outline;
 mod scatter;
 mod triangulate;

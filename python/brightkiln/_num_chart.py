@@ -1,4 +1,4 @@
-"""Charts (0.39), as `num.Chart`: lines, scatter plots, bars, histograms and heat maps, on linear or logarithmic axes, with error bars (Rust's ``num::chart``)."""
+"""Charts (0.39), as `num.Chart`: lines, scatter plots, bars, histograms, heat maps and contours, on linear or logarithmic axes, with error bars (Rust's ``num::chart``)."""
 import ctypes
 from ctypes import POINTER, Structure, c_char_p, c_double, c_int32, c_size_t, c_uint32, c_void_p
 
@@ -13,7 +13,7 @@ AXES = ("x", "y", "color")
 SCALES = ("linear", "log")
 MARKERS = ("circle", "square", "triangle", "diamond")
 THEMES = ("light", "dark")
-_LINE, _SCATTER, _BARS, _HISTOGRAM, _HEAT_MAP = range(5)
+_LINE, _SCATTER, _BARS, _HISTOGRAM, _HEAT_MAP, _CONTOURS = range(6)
 
 
 class _CSeries(Structure):
@@ -160,8 +160,11 @@ class Chart:
         _check(_L.bk_chart_series_defaults(ctypes.byref(s)))
         s.kind = kind
         hold = []
-        if kind == _HEAT_MAP:
+        if kind in (_HEAT_MAP, _CONTOURS):
             y, (s.rows, s.cols) = _doubles(y, "the matrix", 2)
+            if x is not None:
+                x, (s.n,) = _doubles(x, "the levels")
+                s.x = ctypes.cast(x, _P)
         else:
             (y, (s.n,)), (x, (n,)) = _doubles(y, "the numbers"), _doubles(x, "x")
             if n != s.n + (kind == _HISTOGRAM):
@@ -225,6 +228,12 @@ class Chart:
         """Add a matrix as colours, the first row at the top, each cell around the numbers of its column and row; NaN is left empty. `extent`, ``(x0, x1, y0, y1)``, says
         where the first column begins and the last ends, then the same for the rows; the y axis then goes up, as in other charts."""
         return self._add(_HEAT_MAP, None, values, extent=extent)
+
+    def contours(self, values, levels=None, *, label="", color=None, width=None, dashed=False, extent=None):
+        """Add lines along which the numbers of a matrix are the same, as heights on a map, at each of the `levels`, or at some eight round numbers. They lie as the cells of a `heat_map` do, which may be under them. Without a `color` they take
+        the colours of their levels."""
+        levels = None if levels is None or len(levels) == 0 else levels
+        return self._add(_CONTOURS, levels, values, label, color, width, dashed=dashed, extent=extent)
 
     def clear(self):
         """Take out all that was added; titles, axes and the like stay."""

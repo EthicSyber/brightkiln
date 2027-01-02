@@ -39,7 +39,7 @@ dependency, but for the formulas, which are in `web::Markdown`. Decided: the sam
 10. **Signals**: windows, filter design, filtering, spectrograms and back, power spectra, peaks; smoothing (Savitzky-Golay) and tracking (Kalman) (written: `num::signal`). For piece 11:
     SciPy's names are `butter`, `cheby1`, `cheby2`, `iirnotch`, `firwin`, `sosfilt` (`lfilter`), `sosfiltfilt` (`filtfilt`), `savgol_filter`, `welch`, `find_peaks`; a running filter and a `Kalman` are handles; the tests have no peaks of the same height nearer
     than `distance`, where SciPy's choice is by chance.
-11. **C and Python** for 7 to 10.
+11. **C and Python** for 7 to 10 (written: `src/ffi_num_geometry.rs`, `src/ffi_num_signal.rs`, `_num_geometry.py`, `_num_signal.py`, `num.interpolate.Surface`, `Chart.contours`); then `test_all.sh` on the Mac.
 12. **Formulas in Markdown** as MathML, in all three languages.
 13. **Guide with formulas, tutorial chapter, demo, benches, the release.**
 

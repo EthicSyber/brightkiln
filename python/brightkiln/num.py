@@ -1257,11 +1257,13 @@ del _n
 from ._num_chart import Chart, ChartLayout  # noqa: E402
 from . import _num_autodiff as autodiff  # noqa: E402 (they need what is above)
 from . import _num_fft as fft  # noqa: E402
+from . import _num_geometry as geometry  # noqa: E402
 from . import _num_integrate as integrate  # noqa: E402
 from . import _num_interpolate as interpolate  # noqa: E402
 from . import _num_linalg as linalg  # noqa: E402
 from . import _num_ode as ode  # noqa: E402
 from . import _num_optimize as optimize  # noqa: E402
 from . import _num_random as random  # noqa: E402
+from . import _num_signal as signal  # noqa: E402
 from . import _num_sparse as sparse  # noqa: E402
 from . import _num_stats as stats  # noqa: E402

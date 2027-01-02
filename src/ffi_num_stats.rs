@@ -336,6 +336,16 @@ fn draw<T: Copy>(g: *const BkGenerator, o: *mut T, f: impl FnOnce(&mut Generator
     })
 }
 
+/// What something makes with a generator, which goes on by it.
+pub(crate) fn with_generator<T>(
+    g: *const BkGenerator,
+    f: impl FnOnce(&mut Generator) -> Result<T, NumError>,
+) -> Result<T, i32> {
+    let h = find(&GENERATORS, g as usize, "generator")?;
+    let mut g = lock(&h);
+    f(&mut g).map_err(NumError::fail)
+}
+
 fn draw_array(
     g: *mut BkGenerator,
     o: *mut *mut BkArray,

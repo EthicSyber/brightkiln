@@ -1,4 +1,4 @@
-//! The C API of `num`: random calls (`support/num_calls.rs`, `num_method_calls.rs`, `num_solve_calls.rs` and `num_sparse_calls.rs` there), and wrong handles, pointers and files.
+//! The C API of `num`: random calls (`support/num_calls.rs`, `num_method_calls.rs`, `num_point_calls.rs`, `num_solve_calls.rs` and `num_sparse_calls.rs` there), and wrong handles, pointers and files.
 
 use brightkiln::num::{math, special};
 use brightkiln::*;
@@ -10,6 +10,8 @@ use std::sync::Mutex;
 mod calls;
 #[path = "support/num_method_calls.rs"]
 mod method_calls;
+#[path = "support/num_point_calls.rs"]
+mod point_calls;
 #[path = "support/num_solve_calls.rs"]
 mod solve_calls;
 #[path = "support/num_sparse_calls.rs"]
@@ -18,11 +20,13 @@ mod sparse_calls;
 /// (the handles are counted, so one test at a time)
 static ONE: Mutex<()> = Mutex::new(());
 
-fn alive() -> [usize; 7] {
+fn alive() -> [usize; 9] {
     [
         bk_array_live_handles(),
         bk_buffer_live_handles(),
+        bk_geometry_live_handles(),
         bk_random_live_handles(),
+        bk_signal_live_handles(),
         bk_solution_live_handles(),
         bk_spline_live_handles(),
         bk_sparse_live_handles(),
@@ -54,6 +58,14 @@ proptest! {
         let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         let before = alive();
         solve_calls::run(&bytes);
+        prop_assert_eq!(alive(), before);
+    }
+
+    #[test]
+    fn random_calls_of_points_and_signals(bytes in prop::collection::vec(any::<u8>(), 0..500)) {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let before = alive();
+        point_calls::run(&bytes);
         prop_assert_eq!(alive(), before);
     }
 
