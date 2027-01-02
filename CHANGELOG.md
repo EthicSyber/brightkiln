@@ -3,7 +3,7 @@
 
 ### Numerics
 
-- `num::sparse`: matrices that are nearly all 0, of which only the other numbers are kept (Rust; C and Python follow in this version). They are
+- `num::sparse`: matrices that are nearly all 0, of which only the other numbers are kept (`bk_sparse_*` in C, `num.sparse` in Python). They are
   made from triplets, diagonals, blocks or full matrices, added, scaled and multiplied, with each other and with arrays, and read from and written to SciPy's `.npz`
   files. `conjugate_gradients`, `gmres` and `bicgstab` solve equations with them step by step, and `least_squares` those with more or fewer equations than unknowns,
   with the diagonal or incomplete factors as a help. 90,000 equations of a grid take about half a second, where a full matrix would take 65 GB. What a solver says it reached is

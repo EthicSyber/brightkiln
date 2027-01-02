@@ -1,5 +1,5 @@
 """Numerics (0.39): the basic functions, with the same bits on every system, arrays of numbers in any number of dimensions, and NumPy's
-files; and in `num.linalg`, `num.fft`, `num.random`, `num.stats`, `num.optimize`, `num.integrate` and `num.interpolate` what their names say. A thin
+files; and in `num.linalg`, `num.fft`, `num.random`, `num.stats`, `num.optimize`, `num.integrate`, `num.interpolate` and `num.sparse` what their names say. A thin
 layer over the C calls (Rust's ``brightkiln::num``); NumPy is not needed, and what both have goes by NumPy's names and rules.
 
     from brightkiln import num
@@ -758,6 +758,8 @@ class Array:
     __xor__, __rxor__ = _operator_of("xor"), _operator_of("xor", True)
 
     def __matmul__(self, other):
+        if isinstance(other, sparse.Sparse):
+            return NotImplemented
         return matmul(self, other)
 
     def __rmatmul__(self, other):
@@ -1243,4 +1245,5 @@ from . import _num_interpolate as interpolate  # noqa: E402
 from . import _num_linalg as linalg  # noqa: E402
 from . import _num_optimize as optimize  # noqa: E402
 from . import _num_random as random  # noqa: E402
+from . import _num_sparse as sparse  # noqa: E402
 from . import _num_stats as stats  # noqa: E402

@@ -2827,6 +2827,12 @@ GitHub). None of this applies on the maintainer's Mac.
 - Differences for the stiff method's slopes: Robertson's second value is 1e-13 at the end, and a distance that goes by `least / within` went far over it. The distance begins as small as `least` allows and grows until a change shows.
 - The published ends of the stiff problems are from the test set of Bari and Amsterdam; Lorenz's and the pendulum's are mpmath's, to 30 digits.
 
+## Sparse matrices in C and Python (0.40 6a)
+
+- `ffi_num_sparse.rs` keeps each matrix behind an `Arc`, so that no lock is held while something long is worked out and `a + a` does not wait for itself.
+- `tests/support/num_sparse_calls.rs` drives the calls from bytes; the fuzz target `num_ffi_calls` takes it for first bytes from 100 to 169.
+- `Array @ Sparse` only works because `Array.__matmul__` gives `NotImplemented` for a `Sparse`: a new kind of matrix needs the same.
+
 ## Releases (0.36.1, 0.37.0, 0.38.0, 0.39.0)
 
 - The version number is in `Cargo.toml`, `Cargo.lock`, `python/brightkiln/__init__.py` and `bk_version` in `src/lib.rs` (`test_core.py`

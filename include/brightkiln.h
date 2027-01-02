@@ -6097,6 +6097,22 @@
 #define BK_SPLINE_PERIODIC 3
 
 /**
+ * `BkSteps.help`: the diagonal of the matrix, which costs next to nothing and evens out rows of different sizes.
+ */
+#define BK_HELP_DIAGONAL 0
+
+/**
+ * No help.
+ */
+#define BK_HELP_NOTHING 1
+
+/**
+ * Triangles that are stored only where the matrix is ("incomplete LU"): each step takes about twice as long, and there are often a third as many.
+ * Not for `bk_sparse_least_squares`.
+ */
+#define BK_HELP_INCOMPLETE 2
+
+/**
  * `BkDistribution.kind`: the normal distribution; `a` is its mean and `b` its standard deviation.
  */
 #define BK_DIST_NORMAL 0
@@ -6704,6 +6720,16 @@ typedef struct BkSite BkSite;
  */
 typedef struct BkSoundboard BkSoundboard;
 #endif
+
+/**
+ * A matrix that is nearly all 0, of which only the other numbers are kept. It does not change once it is made, so threads can share it. Free with `bk_sparse_free`.
+ */
+typedef struct BkSparse BkSparse;
+
+/**
+ * The triangles of a sparse matrix, which solve its equations for one right side after another. Free with `bk_sparse_factors_free`.
+ */
+typedef struct BkSparseFactors BkSparseFactors;
 
 /**
  * A curve through points. Free with `bk_spline_free`.
@@ -12623,6 +12649,64 @@ typedef struct {
    */
   double distance;
 } BkNearest;
+
+/**
+ * What `bk_sparse_info` says.
+ */
+typedef struct {
+  /**
+   * The type of the numbers: `BK_DTYPE_F32`, `_F64`, `_C64` or `_C128`.
+   */
+  uint32_t dtype;
+  /**
+   * How many rows there are.
+   */
+  size_t rows;
+  /**
+   * How many columns.
+   */
+  size_t columns;
+  /**
+   * How many numbers are stored.
+   */
+  size_t stored;
+} BkSparseInfo;
+
+/**
+ * How far a solver goes, and how. All zeros is the usual way.
+ */
+typedef struct {
+  /**
+   * It ends when `b - A x` is no longer than this part of `b`; 0 stands for 1e-10.
+   */
+  double tolerance;
+  /**
+   * After so many steps it gives up; 0 stands for ten for each unknown, and at least 1,000.
+   */
+  size_t most;
+  /**
+   * A `BK_HELP_*`.
+   */
+  uint32_t help;
+  /**
+   * For `bk_sparse_gmres` only: it begins anew after so many steps, each of which keeps a vector; 0 stands for 50.
+   */
+  size_t restart;
+} BkSteps;
+
+/**
+ * How a solver got there.
+ */
+typedef struct {
+  /**
+   * How many steps it took.
+   */
+  size_t steps;
+  /**
+   * How long `b - A x` is, as a part of the length of `b`, worked out from the answer.
+   */
+  double residual;
+} BkSolved;
 
 /**
  * A distribution of random numbers. One that cannot be, such as a normal one with a negative standard deviation, is `BK_ERR_INVALID` where it is used.
@@ -30120,6 +30204,277 @@ int32_t bk_bezier_flat(const BkBezierPath *p,
  */
 int32_t bk_bezier_curves(const BkBezierPath *p,
                          BkArray **out_array);
+
+/**
+ * A matrix of `rows` times `columns` from triplets: number `k` of `values` is in row `i[k]` and column `j[k]`, lists of whole numbers from 0, in any order. Numbers for the
+ * same place are added up. Whole numbers become `double`s, here and everywhere else with sparse matrices.
+ */
+int32_t bk_sparse_from_triplets(size_t rows,
+                                size_t columns,
+                                const BkArray *i,
+                                const BkArray *j,
+                                const BkArray *values,
+                                BkSparse **out_matrix);
+
+/**
+ * A matrix from its parts, as `bk_sparse_parts` gives them: row `i` is what lies from `starts[i]` to `starts[i + 1]` in the other two ("compressed sparse rows").
+ */
+int32_t bk_sparse_from_parts(size_t rows,
+                             size_t columns,
+                             const BkArray *starts,
+                             const BkArray *places,
+                             const BkArray *values,
+                             BkSparse **out_matrix);
+
+/**
+ * A matrix from `n` diagonals: number 0 begins at the top left, 1 a column to the right of that, -1 a row below it. Each has as many numbers as that diagonal has places, or
+ * one number for all of them.
+ */
+int32_t bk_sparse_from_diagonals(size_t rows,
+                                 size_t columns,
+                                 const int64_t *which,
+                                 const BkArray *const *diagonals,
+                                 size_t n,
+                                 BkSparse **out_matrix);
+
+/**
+ * A matrix put together from others, `high` rows of `wide` blocks, one row after the other. A null handle is a block of zeros; each row and column of blocks needs one that is
+ * there, to know its size.
+ */
+int32_t bk_sparse_from_blocks(const BkSparse *const *blocks,
+                              size_t high,
+                              size_t wide,
+                              BkSparse **out_matrix);
+
+/**
+ * The numbers of a full matrix that are not 0.
+ */
+int32_t bk_sparse_from_array(const BkArray *a, BkSparse **out_matrix);
+
+/**
+ * The matrix in full.
+ */
+int32_t bk_sparse_to_array(const BkSparse *a, BkArray **out_array);
+
+/**
+ * Frees a matrix. Null is fine.
+ */
+int32_t bk_sparse_free(BkSparse *a);
+
+/**
+ * How many handles of sparse matrices and their factors are not freed yet.
+ */
+size_t bk_sparse_live_handles(void);
+
+/**
+ * The type and the sizes of a matrix.
+ */
+int32_t bk_sparse_info(const BkSparse *a, BkSparseInfo *out_info);
+
+/**
+ * The parts of a matrix: where each row begins in the other two, and where the last one ends (`rows + 1` numbers); the column of each number, from left to right in each row; and
+ * the numbers. A null pointer: not wanted. The first two are of `BK_DTYPE_I64`.
+ */
+int32_t bk_sparse_parts(const BkSparse *a,
+                        BkArray **out_starts,
+                        BkArray **out_places,
+                        BkArray **out_values);
+
+/**
+ * The number at a place, which is 0 where none is stored. `out_im` gets the imaginary part, 0 for real numbers (null is fine).
+ */
+int32_t bk_sparse_get(const BkSparse *a,
+                      size_t row,
+                      size_t column,
+                      double *out_re,
+                      double *out_im);
+
+/**
+ * The numbers from the top left down to the right, zeros too.
+ */
+int32_t bk_sparse_diagonal(const BkSparse *a, BkArray **out_array);
+
+/**
+ * The matrix in another type, one of the four of `BkSparseInfo`. From complex numbers to real ones, the imaginary parts are left out.
+ */
+int32_t bk_sparse_cast(const BkSparse *a,
+                       uint32_t element_type,
+                       BkSparse **out_matrix);
+
+/**
+ * The matrix without the zeros that are stored in it, such as where a sum came to 0.
+ */
+int32_t bk_sparse_prune(const BkSparse *a, BkSparse **out_matrix);
+
+/**
+ * Rows and columns changed over. (Complex numbers stay as they are.)
+ */
+int32_t bk_sparse_transpose(const BkSparse *a, BkSparse **out_matrix);
+
+/**
+ * The sum of two matrices of one shape.
+ */
+int32_t bk_sparse_add(const BkSparse *a, const BkSparse *b, BkSparse **out_matrix);
+
+/**
+ * The first less the second.
+ */
+int32_t bk_sparse_sub(const BkSparse *a, const BkSparse *b, BkSparse **out_matrix);
+
+/**
+ * Each number of one matrix times the one at the same place of the other.
+ */
+int32_t bk_sparse_mul(const BkSparse *a, const BkSparse *b, BkSparse **out_matrix);
+
+/**
+ * A matrix times numbers: with an array of one number, all of it; with a list and `columns` 0, each row times its own number; with `columns` 1, each column.
+ */
+int32_t bk_sparse_scale(const BkSparse *a,
+                        const BkArray *by,
+                        int32_t columns,
+                        BkSparse **out_matrix);
+
+/**
+ * The product of a matrix and a list, or each column of a full matrix.
+ */
+int32_t bk_sparse_matmul(const BkSparse *a, const BkArray *x, BkArray **out_array);
+
+/**
+ * The product of two sparse matrices, which is sparse too.
+ */
+int32_t bk_sparse_matmul_sparse(const BkSparse *a, const BkSparse *b, BkSparse **out_matrix);
+
+/**
+ * Kronecker's product: each number of `a` becomes a block, `b` times that number.
+ */
+int32_t bk_sparse_kronecker(const BkSparse *a, const BkSparse *b, BkSparse **out_matrix);
+
+/**
+ * Some of the rows, in the order given, and some of the columns (null: all of them), as lists of whole numbers from 0.
+ */
+int32_t bk_sparse_select(const BkSparse *a,
+                         const BkArray *rows,
+                         const BkArray *columns,
+                         BkSparse **out_matrix);
+
+/**
+ * Reads the bytes of an `.npz` file that SciPy's `save_npz` or `bk_sparse_write` made, in any of SciPy's layouts. `max_bytes` is the most that one array in it may have (0: 1 GiB).
+ */
+int32_t bk_sparse_read(const uint8_t *data,
+                       size_t len,
+                       uint64_t max_bytes,
+                       BkSparse **out_matrix);
+
+/**
+ * Reads the `.npz` file of a sparse matrix at `path` (the system's bytes).
+ */
+int32_t bk_sparse_load(const char *path,
+                       size_t path_len,
+                       uint64_t max_bytes,
+                       BkSparse **out_matrix);
+
+/**
+ * The bytes of an `.npz` file that SciPy's `load_npz` reads, to release with `bk_buffer_free`.
+ */
+int32_t bk_sparse_write(const BkSparse *a, int32_t compressed, uint8_t **out_data, size_t *out_len);
+
+/**
+ * Writes an `.npz` file that SciPy's `load_npz` reads, over any that is there.
+ */
+int32_t bk_sparse_save(const BkSparse *a, const char *path, size_t path_len, int32_t compressed);
+
+/**
+ * Solves `A x = b` for a symmetric matrix (Hermitian, if complex) whose eigenvalues are above 0, such as those of grids, springs and heat ("conjugate gradients"). `start` is where
+ * to begin, if there is a guess (null is fine), and `how` null is the usual way. `out_solved` (null is fine) says how it went. An answer that is not near enough is an error.
+ */
+int32_t bk_sparse_conjugate_gradients(const BkSparse *a,
+                                      const BkArray *b,
+                                      const BkArray *start,
+                                      const BkSteps *how,
+                                      BkArray **out_x,
+                                      BkSolved *out_solved);
+
+/**
+ * Solves `A x = b` for any square matrix ("GMRES"), as `bk_sparse_conjugate_gradients` does for symmetric ones. It keeps a vector for each step until it begins anew.
+ */
+int32_t bk_sparse_gmres(const BkSparse *a,
+                        const BkArray *b,
+                        const BkArray *start,
+                        const BkSteps *how,
+                        BkArray **out_x,
+                        BkSolved *out_solved);
+
+/**
+ * Solves `A x = b` for any square matrix with little memory ("BiCGSTAB"); `bk_sparse_gmres` is steadier.
+ */
+int32_t bk_sparse_bicgstab(const BkSparse *a,
+                           const BkArray *b,
+                           const BkArray *start,
+                           const BkSteps *how,
+                           BkArray **out_x,
+                           BkSolved *out_solved);
+
+/**
+ * The `x` for which `A x` comes nearest to `b`, for a matrix of any shape ("LSQR"). `damp` above 0 keeps the unknowns small. Where many `x` are equally good, as with fewer equations
+ * than unknowns, `BK_HELP_NOTHING` gives the shortest.
+ */
+int32_t bk_sparse_least_squares(const BkSparse *a,
+                                const BkArray *b,
+                                double damp,
+                                const BkArray *start,
+                                const BkSteps *how,
+                                BkArray **out_x,
+                                BkSolved *out_solved);
+
+/**
+ * Solves `A x = b` at once, for a list `b` or for each column of a matrix. A matrix so nearly singular that its solution means nothing is an error.
+ */
+int32_t bk_sparse_solve(const BkSparse *a,
+                        const BkArray *b,
+                        BkArray **out_x);
+
+/**
+ * The triangle of a symmetric matrix (Hermitian, if complex) whose eigenvalues are above 0; the numbers above the diagonal are not looked at. Half the work and memory of
+ * `bk_sparse_lu`. Any other matrix is an error, which is also a way to find out.
+ */
+int32_t bk_sparse_cholesky(const BkSparse *a,
+                           BkSparseFactors **out_factors);
+
+/**
+ * The two triangles of any square matrix.
+ */
+int32_t bk_sparse_lu(const BkSparse *a, BkSparseFactors **out_factors);
+
+/**
+ * Solves `A x = b` with the factors of `A`, for a list `b` or for each column of a matrix. The result is of the factors' type, and a complex `b` needs complex factors.
+ */
+int32_t bk_sparse_factors_solve(const BkSparseFactors *f,
+                                const BkArray *b,
+                                BkArray **out_x);
+
+/**
+ * The triangles themselves: `L U` is the matrix with its rows and columns in the order of `out_rows` and `out_columns`, lists of whole numbers. After `bk_sparse_cholesky` the
+ * upper one is the lower one on its side (conjugated), and both orders are the same. A null pointer: not wanted.
+ */
+int32_t bk_sparse_factors_parts(const BkSparseFactors *f,
+                                BkSparse **out_lower,
+                                BkSparse **out_upper,
+                                BkArray **out_rows,
+                                BkArray **out_columns);
+
+/**
+ * The determinant as its sign, an array of one number (for complex ones, at distance 1 from 0), and the natural logarithm of its size. `out_stored` gets how many numbers the
+ * triangles have. A null pointer: not wanted.
+ */
+int32_t bk_sparse_factors_ln_det(const BkSparseFactors *f,
+                                 BkArray **out_sign,
+                                 double *out_ln,
+                                 size_t *out_stored);
+
+/**
+ * Frees factors. Null is fine.
+ */
+int32_t bk_sparse_factors_free(BkSparseFactors *f);
 
 /**
  * Makes a generator from a seed: with the same seed, the same numbers on every system, and the same raw ones as NumPy's `default_rng(seed)`.

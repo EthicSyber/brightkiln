@@ -336,6 +336,8 @@ mod ffi_num_linalg;
 pub use ffi_num_linalg::*;
 mod ffi_num_methods;
 pub use ffi_num_methods::*;
+mod ffi_num_sparse;
+pub use ffi_num_sparse::*;
 mod ffi_num_stats;
 pub use ffi_num_stats::*;
 

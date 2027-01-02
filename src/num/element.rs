@@ -63,7 +63,7 @@ impl DType {
     }
 
     /// Is it one of the eight types of whole numbers?
-    pub(super) fn is_integer(self) -> bool {
+    pub(crate) fn is_integer(self) -> bool {
         !matches!(self, DType::Bool | DType::F32 | DType::F64 | DType::C64 | DType::C128)
     }
 

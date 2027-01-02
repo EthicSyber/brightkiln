@@ -4372,6 +4372,45 @@ answers `bk_spline_at`, `_array` (0 the value, 1 the slope, 2 the bend) and `_ar
 `_nearest`, `_even`, `_flat` and `_curves`. `bk_random_live_handles` counts generators and running statistics,
 `bk_spline_live_handles` splines and paths; they are freed with `bk_spline_free` and `bk_bezier_free`.
 
+**Sparse matrices.** A `BkSparse` holds a matrix that is nearly all 0, of `BK_DTYPE_F32`, `_F64`, `_C64` or `_C128`. It never changes, so
+threads can share it. This one is a hundred springs in a row:
+
+```c
+#include <math.h>
+#include <stdio.h>
+#include "brightkiln.h"
+
+int main(void) {
+  const double side = -1, middle = 2, pull = 1;
+  const size_t n = 100;
+  BkArray *s = NULL, *m = NULL, *b = NULL, *x = NULL;
+  bk_array_full(BK_DTYPE_F64, NULL, 0, &side, &s);
+  bk_array_full(BK_DTYPE_F64, NULL, 0, &middle, &m);
+  bk_array_full(BK_DTYPE_F64, &n, 1, &pull, &b);
+  const int64_t which[] = {-1, 0, 1}; /* beside the diagonal, on it, and beside it */
+  const BkArray *lines[] = {s, m, s};
+  BkSparse *a = NULL;
+  int32_t code = bk_sparse_from_diagonals(n, n, which, lines, 3, &a);
+  double far[100] = {0};
+  if (!code) code = bk_sparse_solve(a, b, &x);
+  if (!code) code = bk_array_read(x, far, sizeof far);
+  printf("the middle one goes %g\n", far[50]);
+  bk_sparse_free(a);
+  bk_array_free(x), bk_array_free(b), bk_array_free(m), bk_array_free(s);
+  return !code && fabs(far[50] - 1275) < 1e-6 ? 0 : 1;
+}
+```
+
+- Made by `bk_sparse_from_triplets`, `_from_parts`, `_from_diagonals`, `_from_blocks` and `_from_array`, and by others from those: `_add`, `_sub`, `_mul`,
+  `_scale` (by one number, or one for each row or column), `_matmul_sparse`, `_kronecker`, `_select` (rows and columns), `_transpose`, `_prune` and `_cast`.
+- Read by `bk_sparse_info` (`BkSparseInfo`), `_get`, `_diagonal`, `_parts` and `_to_array`. `bk_sparse_matmul` takes a list or a full matrix.
+- Equations at once: `bk_sparse_solve`. For one right side after another, `bk_sparse_cholesky` or `bk_sparse_lu` gives a `BkSparseFactors` for
+  `bk_sparse_factors_solve`, `_ln_det`, `_parts` and `_free`.
+- Equations step by step, for very large ones: `bk_sparse_conjugate_gradients`, `bk_sparse_gmres`, `bk_sparse_bicgstab` and `bk_sparse_least_squares`, with a `BkSteps` (or null)
+  that has a `BK_HELP_DIAGONAL`, `_NOTHING` or `_INCOMPLETE`. A `BkSolved` says how it went; not getting there is `BK_ERR_LIMIT`.
+- SciPy's files: `bk_sparse_read`, `_load`, `_save` and `_write` (free its bytes with `bk_buffer_free`).
+- `bk_sparse_free` frees a matrix, and `bk_sparse_live_handles` counts matrices and factors.
+
 **Charts.** A `BkChart` holds numbers and how they are to look:
 
 ```c

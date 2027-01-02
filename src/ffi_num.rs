@@ -1178,7 +1178,7 @@ pub unsafe extern "C" fn bk_npy_save(a: *const BkArray, path: *const c_char, pat
     })
 }
 
-fn limits(max_bytes: u64) -> ZipLimits {
+pub(crate) fn limits(max_bytes: u64) -> ZipLimits {
     match max_bytes {
         0 => ZipLimits::default(),
         n => ZipLimits { max_entry_size: n, max_total: n, ..ZipLimits::default() },

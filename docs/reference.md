@@ -8449,6 +8449,50 @@ assert num.allclose(low.x, [3, -1])
 - `num.integrate.trapezoid(y, x=None, dx=1.0, axis=-1)` and `num.integrate.simpson(y, x=None, dx=1.0, axis=-1)`: the area under measured
   values; `num.integrate.running_trapezoid(y, x=None, dx=1.0)`: the area so far at each of them.
 
+### num.sparse.Sparse
+
+A matrix that is nearly all 0, of which only the other numbers are kept (since 0.40): a million equations fit where a full matrix would take terabytes.
+It does not change once it is made. The type is `float32`, `float64`, `complex64` or `complex128`; whole numbers become `float64`.
+
+```python
+from brightkiln import num
+
+# a hundred springs in a row, each pulled by its neighbours
+a = num.sparse.diags([-1.0, 2.0, -1.0], [-1, 0, 1], shape=(100, 100))
+x = num.sparse.solve(a, num.ones(100))
+assert abs(x[50] - 1275) < 1e-6 and num.allclose(a @ x, 1)
+```
+
+- `a @ b` is the matrix product with a list, a full matrix or a sparse one; `+`, `-` and `*` go place by place with another sparse matrix, and `*` and `/` take a number.
+- `a[i, j]` is a number, `a[i]` and `a[:, j]` a row and a column in full, and `a[2:5]`, `a[:, [3, 1]]` and `a[mask]` are sparse again.
+- `Sparse.shape`, `Sparse.dtype`, `Sparse.nnz` (how many numbers are stored), `Sparse.T`, `Sparse.conj()`, `Sparse.diagonal()`, `Sparse.toarray()`, `Sparse.astype(dtype)`.
+- `Sparse.indptr`, `Sparse.indices` and `Sparse.data` are the parts, as in SciPy, and `Sparse.triplets()` the values, rows and columns.
+- `Sparse.scale_rows(by)` and `Sparse.scale_columns(by)` take a number for each; `Sparse.prune()` leaves out zeros that are stored. `Sparse.live_handles()` counts matrices and
+  factors that are alive.
+
+### Making sparse matrices: num.sparse
+
+- `num.sparse.array(a)`: from a full matrix, or one of SciPy's in any layout.
+- `num.sparse.triplets(values, rows, columns, shape)`: numbers and their places, in any order; numbers for the same place are added up.
+- `num.sparse.diags(diagonals, offsets=(0,), shape=None)` and `num.sparse.eye(n, dtype="float64")`; `num.sparse.from_parts(indptr, indices, data, shape)`.
+- `num.sparse.block_array(blocks)`: put together from others, with `None` for zeros; `num.sparse.kron(a, b)`: each number of `a` becomes a block, `b` times that number.
+- `num.sparse.load_npz(file, max_bytes=None)`, `num.sparse.save_npz(path, a, compressed=True)` and `num.sparse.npz_bytes(a, compressed=True)`: SciPy's files.
+
+### Sparse equations: num.sparse
+
+`num.sparse.solve(a, b)` solves `a @ x == b` at once. For one right side after another, `num.sparse.lu(a)`, or for symmetric matrices whose eigenvalues are above 0
+`num.sparse.cholesky(a)`, gives a `num.sparse.Factors`: `Factors.solve(b)`, `Factors.slogdet()`, `Factors.nnz`, and the triangles `Factors.lower` and
+`Factors.upper`, whose product is `a[f.rows][:, f.columns]` with `Factors.rows` and `Factors.columns`.
+
+For very large ones, these go step by step and give a `num.sparse.Solved` (`x`, `steps`, `residual`). One that does not get there is a `NumError`.
+
+- `num.sparse.cg(a, b, x0=None, rtol=1e-10, maxiter=None, help="diagonal")`: for symmetric matrices whose eigenvalues are above 0, such as grids, springs and heat.
+- `num.sparse.gmres(a, b, x0=None, rtol=1e-10, maxiter=None, help="diagonal", restart=None)`: for any square matrix. `maxiter` counts steps, not rounds.
+- `num.sparse.bicgstab(a, b, x0=None, rtol=1e-10, maxiter=None, help="diagonal")`: for any square matrix, with little memory.
+- `num.sparse.lsqr(a, b, damp=0.0, x0=None, rtol=1e-10, maxiter=None, help="diagonal")`: the `x` for which `a @ x` comes nearest to `b`, for a matrix of any shape.
+
+`help="incomplete"` often needs a third of the steps, each about twice as long; `None` is no help.
+
 ### num.interpolate.Spline
 
 A smooth curve through points: `Spline.cubic(x, y, ends="smooth")` (or `"natural"`, `"periodic"`, or the slopes at the two ends),

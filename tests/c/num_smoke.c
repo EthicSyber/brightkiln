@@ -1,5 +1,5 @@
 /* Numerics' C API smoke test: the basic functions, arrays made, sliced, changed and counted with, NumPy's files,
- * linear algebra, transforms, random numbers, statistics, searches, integrals and curves. */
+ * linear algebra, transforms, random numbers, statistics, searches, integrals, curves and sparse matrices. */
 #include "brightkiln.h"
 #include <math.h>
 #include <stdio.h>
@@ -40,6 +40,51 @@ static double valley(const double *x, size_t n, double *slope, void *user) {
         slope[1] = 8 * b;
     }
     return a * a + 4 * b * b;
+}
+
+/* a hundred springs in a row, as a matrix that is nearly all 0 */
+static void sparse(void) {
+    const size_t n = 100;
+    const double side = -1, middle = 2, pull = 1;
+    const int64_t which[3] = {-1, 0, 1};
+    BkArray *s = NULL, *m = NULL, *b = NULL, *x = NULL, *y = NULL;
+    CHECK(bk_array_full(BK_DTYPE_F64, NULL, 0, &side, &s));
+    CHECK(bk_array_full(BK_DTYPE_F64, NULL, 0, &middle, &m));
+    CHECK(bk_array_full(BK_DTYPE_F64, &n, 1, &pull, &b));
+    const BkArray *diagonals[3] = {s, m, s};
+    BkSparse *a = NULL;
+    CHECK(bk_sparse_from_diagonals(n, n, which, diagonals, 3, &a));
+    BkSparseInfo info;
+    CHECK(bk_sparse_info(a, &info));
+    EXPECT(info.rows == n && info.columns == n && info.stored == 298 && info.dtype == BK_DTYPE_F64);
+    double got[100], im = 7;
+    CHECK(bk_sparse_get(a, 4, 5, &got[0], &im));
+    EXPECT(got[0] == -1 && im == 0);
+    /* at once, step by step, and with the triangle kept: spring i gives (i + 1) (100 - i) / 2 */
+    BkSolved how;
+    const BkSteps steps = {.tolerance = 1e-12, .help = BK_HELP_INCOMPLETE};
+    BkSparseFactors *f = NULL;
+    CHECK(bk_sparse_cholesky(a, &f));
+    for (int k = 0; k < 3; k++) {
+        if (k == 0) CHECK(bk_sparse_solve(a, b, &x));
+        if (k == 1) CHECK(bk_sparse_conjugate_gradients(a, b, NULL, &steps, &x, &how));
+        if (k == 2) CHECK(bk_sparse_factors_solve(f, b, &x));
+        CHECK(bk_array_read(x, got, sizeof got));
+        for (int i = 0; i < 100; i++) EXPECT(fabs(got[i] - (i + 1) * (100.0 - i) / 2) < 1e-6);
+        CHECK(bk_sparse_matmul(a, x, &y));
+        CHECK(bk_array_read(y, got, sizeof got));
+        EXPECT(fabs(got[50] - 1) < 1e-8);
+        bk_array_free(x);
+        bk_array_free(y);
+    }
+    EXPECT(how.steps < 5 && how.residual <= 1e-12);
+    EXPECT(bk_sparse_add(a, NULL, &a) == BK_ERR_NULL);
+    bk_array_free(s);
+    bk_array_free(m);
+    bk_array_free(b);
+    bk_sparse_free(a);
+    bk_sparse_factors_free(f);
+    EXPECT(bk_sparse_live_handles() == 0);
 }
 
 /* linear algebra, transforms, random numbers, statistics, and functions of the program's own */
@@ -211,6 +256,7 @@ int main(void) {
     for (size_t i = 0; i < sizeof all / sizeof *all; i++) CHECK(bk_array_free(all[i]));
     EXPECT(bk_array_live_handles() == 0 && bk_npz_live_handles() == 0);
     methods();
+    sparse();
     charts();
     puts("numerics C smoke test ok");
     return 0;

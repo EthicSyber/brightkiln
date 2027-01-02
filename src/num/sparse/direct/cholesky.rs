@@ -213,6 +213,11 @@ impl<T: Linear> Cholesky<T> {
         self.lower.matrix(|k| T::Work::of(self.diagonal[k]), |i, _, x| by(x, -self.scale[self.order[i]]))
     }
 
+    /// The triangle on its side, conjugated.
+    pub(crate) fn upper(&self) -> Result<Sparse<T>, NumError> {
+        self.lower()?.transpose()?.map(|x| T::down(x.up().conj()))
+    }
+
     /// Which row and column of the matrix each one of the triangle is.
     pub fn order(&self) -> &[usize] {
         &self.order
