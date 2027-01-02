@@ -2808,6 +2808,16 @@ GitHub). None of this applies on the maintainer's Mac.
 - A generic function given by its name does not fit `for<'t> Fn(&[Var<'t>]) -> Var<'t>` ("not general enough"); `|x| f(x)` does. The documentation says so at `gradient`.
 - The 50-digit slopes in `tests/num_autodiff.rs` are mpmath's `diff`.
 
+## Fitting and limits (0.40 4)
+
+- NIST's 27 nonlinear problems are `tests/assets/num/nist-nonlinear.txt` (from lmfit's repository, by raw.githubusercontent.com). What it took to get them from both starts: the last steps go by the slopes alone, as the sum of
+  squares shows a change only to half its digits; and if a parameter ends where it has no effect any more, the search begins again with shorter steps. MGH10 from its far start is the one that is not found.
+- SciPy 1.18.1's `least_squares` ended above our sum for Kirby2 with a limit (4.016073 for 4.016009), so that case is not among the comparisons.
+- Differences for a slope need a distance, and an unknown near 0 says nothing about its own size. `Sizes` in `fit.rs` is what it was before, at most 1 or its start: with the largest it ever was, a search that had once gone far
+  out took slopes over distances of 10^17, and the random checks found conditions that "held" by rounding beside such slopes.
+- The step within limits is Goldfarb and Idnani's method, which needs no place to begin and proves that there is none. Its tolerances go by the longest that the step has been (`far`): at a corner where more
+  lines meet than there are unknowns, rounding alone made limits look as if they were against each other.
+
 ## Releases (0.36.1, 0.37.0, 0.38.0, 0.39.0)
 
 - The version number is in `Cargo.toml`, `Cargo.lock`, `python/brightkiln/__init__.py` and `bk_version` in `src/lib.rs` (`test_core.py`

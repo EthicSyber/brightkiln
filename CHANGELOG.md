@@ -13,6 +13,11 @@
   an error.
 - `num::autodiff`: exact slopes of functions written as ordinary code for any `Scalar`. `slope`, `gradient`, `jacobian` and `hessian` are right to about as many digits as the function is, and a gradient takes the time of a few
   calls, for a few unknowns or thousands. `optimize::minimize_exact` and `root_system_exact` search with them.
+- `optimize::fit` finds the parameters of any curve that come nearest to measured values, within limits if there are some, and says how sure each of them is. Values that went wrong can count less or not at all
+  (`Outliers`), and values with unlike noise by how good they are. `least_squares` does the same for what is not a curve, such as a camera or the joints of an arm. The American standards institute's 27 test problems come out
+  right, all but one of them from both of its starts, the far one too.
+- `optimize::minimize_within` finds the least value of a function within `Limits`: the least and the most that each unknown may be, and conditions, linear or of any kind. Limits that leave no place at all are an error that says
+  which ones are against each other. `fit_exact`, `least_squares_exact` and `minimize_within_exact` use exact slopes.
 
 ## 0.39.0 (2027-01-01)
 

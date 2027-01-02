@@ -572,6 +572,12 @@ test = false
 doc = false
 
 [[bin]]
+name = "num_fit"
+path = "fuzz_targets/num_fit.rs"
+test = false
+doc = false
+
+[[bin]]
 name = "num_stats"
 path = "fuzz_targets/num_stats.rs"
 test = false

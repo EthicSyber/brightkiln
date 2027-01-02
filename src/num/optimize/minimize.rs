@@ -307,7 +307,7 @@ pub fn minimize_exact(
 }
 
 /// The most calls; an error for a search that cannot begin.
-fn begin(start: &[f64], search: &Search) -> Result<usize, NumError> {
+pub(super) fn begin(start: &[f64], search: &Search) -> Result<usize, NumError> {
     if start.is_empty() || start.iter().any(|x| !x.is_finite()) || !(0.0..1.0).contains(&search.tolerance) {
         return Err(NumError::invalid(format!("a search from {start:?} to within {}", search.tolerance)));
     }
@@ -464,7 +464,7 @@ fn slopes(
 }
 
 /// Nelder and Mead's method, with Gao and Han's numbers for many unknowns.
-fn simplex(mut f: impl FnMut(&[f64]) -> f64, start: &[f64], search: &Search) -> Result<Minimum, NumError> {
+pub(super) fn simplex(mut f: impl FnMut(&[f64]) -> f64, start: &[f64], search: &Search) -> Result<Minimum, NumError> {
     let most = begin(start, search)?;
     let n = start.len();
     let calls = Cell::new(0);

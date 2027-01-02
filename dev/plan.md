@@ -21,7 +21,8 @@ dependency, but for the formulas, which are in `web::Markdown`. Decided: the sam
 3. **Automatic differentiation** (written): for a few unknowns (`Dual`) or thousands (`Var` on a `Tape`), and second slopes. Known slopes for every function of `num::math`, and `erf`. For piece 6: in Python a tape of
    plain numbers costs about 0.3 µs a step, 40 times the function itself, and a call into C another 0.25 µs; so there a step has to be able to hold a whole `num.Array`, and the tape is best written in Python itself.
    In C each step is a call on a tape.
-4. **Fitting, and optimization within limits**: NIST's certified problems are in lmfit/lmfit-py on GitHub, folder `NIST_STRD`.
+4. **Fitting, and optimization within limits** (written): `fit`, `least_squares`, `minimize_within` and their `_exact` forms. For piece 6: Python's `num.optimize.fit(lambda t, a, k: …, times, temps, start=…, low=…, high=…)`
+   with `fit.x` and `fit.errors`. The functions that stand in `Limits` are `Fn`, not `FnMut`, and a NaN is a step too far here, so a callback that raises has to be remembered and give NaN from then on.
 5. **Differential equations**: ordinary, stiff, and an energy-keeping one for motion; events; values between steps.
 6. **C and Python** for 1 to 5; then `test_all.sh` on the Mac.
 7. **Exact orientation and circle tests, convex hulls (2D, 3D), nearest neighbours**; evenly scattered random points.
