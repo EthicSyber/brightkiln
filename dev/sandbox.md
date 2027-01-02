@@ -2872,6 +2872,14 @@ GitHub). None of this applies on the maintainer's Mac.
   more than 0 times is right, also for holes and for shrinking.
 - Curves with sides much shorter than the distance made that line cross itself millions of times: 200,000 corners took minutes. `grow` leaves out corners that are off by less than a ten-thousandth of the distance first, and it takes 0.7 s.
 
+## Signals (0.40 10)
+
+- All filters, windows, spectra and peaks were put beside SciPy 1.18.1: 126 designs agree to about 1e-12 in their response. Where the two differ by more, 60 digits (mpmath) say that ours is the nearer one: SciPy's `savgol_filter` over 51
+  numbers with degree 9 is off by 4e-8 (it solves with powers), ours by 1e-16 (polynomials at right angles).
+- SciPy's first-order section in an odd high pass or stop is with another pair of zeros than ours; the products are the same.
+- Of two peaks as high as each other and nearer than `distance`, SciPy keeps either, by its sorting; we keep the later one.
+- `Kalman::update` uses Joseph's form: the shorter one loses the covariance when it starts very unsure.
+
 ## Releases (0.36.1, 0.37.0, 0.38.0, 0.39.0)
 
 - The version number is in `Cargo.toml`, `Cargo.lock`, `python/brightkiln/__init__.py` and `bk_version` in `src/lib.rs` (`test_core.py`

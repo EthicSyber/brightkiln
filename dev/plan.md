@@ -36,7 +36,9 @@ dependency, but for the formulas, which are in `web::Markdown`. Decided: the sam
    `neighbors`, `find_simplex`), `Voronoi`, `LinearNDInterpolator`, `CloughTocher2DInterpolator`, `griddata`; `bk_chart` needs a kind for contours and their levels.
 9. **Combining outlines** (join, subtract, overlap), and growing or shrinking them (written: `geometry::combine`, `untangle`, `grow`, `inside`, `area`). For piece 11: the enums have numbers; Shapely's names are `union`,
    `intersection`, `difference`, `symmetric_difference`, `buffer` (`join_style` round, mitre, bevel).
-10. **Signals**: windows, filter design, filtering, spectrograms and back, power spectra, peaks; smoothing (Savitzky-Golay) and tracking (Kalman).
+10. **Signals**: windows, filter design, filtering, spectrograms and back, power spectra, peaks; smoothing (Savitzky-Golay) and tracking (Kalman) (written: `num::signal`). For piece 11:
+    SciPy's names are `butter`, `cheby1`, `cheby2`, `iirnotch`, `firwin`, `sosfilt` (`lfilter`), `sosfiltfilt` (`filtfilt`), `savgol_filter`, `welch`, `find_peaks`; a running filter and a `Kalman` are handles; the tests have no peaks of the same height nearer
+    than `distance`, where SciPy's choice is by chance.
 11. **C and Python** for 7 to 10.
 12. **Formulas in Markdown** as MathML, in all three languages.
 13. **Guide with formulas, tutorial chapter, demo, benches, the release.**

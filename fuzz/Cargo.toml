@@ -560,6 +560,12 @@ test = false
 doc = false
 
 [[bin]]
+name = "num_signal"
+path = "fuzz_targets/num_signal.rs"
+test = false
+doc = false
+
+[[bin]]
 name = "num_sparse"
 path = "fuzz_targets/num_sparse.rs"
 test = false

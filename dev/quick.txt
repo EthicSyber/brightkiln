@@ -1,5 +1,5 @@
-# piece 0.40 9, outlines combined, grown and shrunk
+# piece 0.40 10, signals
 lib num::
-test num_geometry
+test num_signal
 pytest test_docs.py
 pytest test_site.py

@@ -6,6 +6,7 @@
 //! - [`autodiff`]: exact slopes of functions written as ordinary code (since 0.40).
 //! - [`ode`]: differential equations: where things go whose change is known (since 0.40).
 //! - [`geometry`]: which side a point is on, convex hulls, nearest neighbours, scattered points (since 0.40).
+//! - [`signal`]: filters, spectra, peaks, smoothing and tracking (since 0.40).
 //! - [`fft`]: Fourier transforms, convolution and correlation.
 //! - [`chart`]: lines, scatter plots, bars, histograms and heat maps, as pictures.
 //! - [`npy`]: arrays from and to NumPy's files.
@@ -44,6 +45,7 @@ pub mod npy;
 pub mod ode;
 pub mod optimize;
 pub mod random;
+pub mod signal;
 mod small;
 pub mod sparse;
 pub mod special;
